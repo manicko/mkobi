@@ -1453,6 +1453,15 @@ describe('paired frame geometry follows the measured card width (task 160 rechec
       // The rows wrapped to more than one line, so a fixed 24 px pitch cannot hold them.
       expect(Math.max(...rects.map((rect) => rect.lines))).toBeGreaterThanOrEqual(2)
       expect(rowPitch(figure)).toBeGreaterThan(24)
+      // The pitch is one line ADVANCE per rendered line plus the 4 px gap — the real
+      // 46.2 px class box pays `lines x ceil(12 x 1.3)`, never a doubled line box.
+      const tallestLines = Math.max(...rects.map((rect) => rect.lines))
+      const lineAdvance = Math.ceil(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.3)
+      const doubledBoxPitch = tallestLines * Math.ceil(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.3 + MANAGED_SCREEN_FIGURE_TYPE.axisPx * 0.7) + 4
+      // The row band holds the full block plus the 4 px gap (the plotted span rounds
+      // the margin arithmetic, so compare at whole-pixel resolution).
+      expect(rowPitch(figure)).toBeGreaterThanOrEqual(tallestLines * lineAdvance + 4)
+      expect(Math.round(rowPitch(figure))).toBeLessThan(doubledBoxPitch)
       // Every adjacent pair of FULL label rectangles is disjoint.
       expect(adjacentOverlaps(rects)).toBe(0)
       // The pre-repair fixed-24 rule would have overlapped every neighbor pair.

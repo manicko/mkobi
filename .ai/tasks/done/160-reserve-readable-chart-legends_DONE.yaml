@@ -784,3 +784,176 @@ repair_20261124b:
       focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 26 files, 527 tests passed'
       lint: 'eslint on the changed test file: clean (the only remaining fe-lint problems are another agent''s untracked zz-* scratch files)'
       build: 'npm run build -> tsc -b && vite build -> built, exit 0'
+
+codex_review_aff7b7af:
+  date: '2026-11-23'
+  revision: aff7b7af
+  verifier: Codex
+  report: .ai/plans/codex/63-dashboard-geometry-and-artifact-review.md
+  verdict: reopened
+  next_action_owner: DeepSeek V4.1 Flash
+  verified_improvements:
+  - Narrow paired tick labels have zero adjacent overlaps.
+  - Shared baselines and the ordinary-entry legend formula are retained.
+  failed_criteria:
+  - Horizontal groupLabelWrapLength divides its width by row count; 30 groups yield 7464 px G05-G09 at
+    logical width 1600 and all lower tested widths. Dense G05 PNG/PDF refuse.
+  - A 580 px right legend is reserved in a 588 px figure leaving a 486 px plot; five of 30 entries are
+    clipped in actual UI and PNG.
+  - The row-pitch estimate calls a real three-line, 46.2 px tick two lines and double-counts line-box
+    height. The narrow pair grows to 2448 px unnecessarily.
+  - The small PDF clips the complete Av label at the G05 right image boundary in the PDF typography profile.
+  revision_instructions:
+  - Derive horizontal label wrap/gutter from actual logical width, typography and reserved bands, never
+    divide available width by entity-row count. Keep ordinary wide names on one line when space allows.
+  - Derive group row pitch from actual wrapped line advance plus a measured safety gap. Correct the false
+    two-line premise; retain zero overlaps, complete labels and aligned pairs.
+  - Treat legendGeometry.needPx as a legend envelope and add the actual top/bottom/anchor space once when
+    deriving whole figure height. Validate Plotly legend clip rectangles, not only an entry-height assertion.
+  - Reserve the full Av text and paper offset in the right band at both profiles while preserving x=1.025
+    and the source average. Coordinate whole-number formatting with 167; do not depend on one fixture
+    text length.
+  - Keep all values, shared API group rank, native axes, palettes and original caps/floors. Return a truthful
+    limit only for a genuine bounded case; do not classify the faulty 7464 px producer as a successful
+    technical limit.
+  required_evidence:
+  - Use the preserved exact three-/30-entity eleven-family fixture. At 1600 and narrower headless widths
+    inspect actual labels/heights; test a renamed entity and a changed row count without proportional
+    width collapse.
+  - At 1920/1366/390 and both typography profiles verify all legend entries are inside the actual clip
+    rectangle; no legend scroll, pair overlap or row drift.
+  - Recheck the ordinary production PNG and PDF G05 rail. Update the previous eight-row/fabricated-height
+    tests; no replacement G11 height may manufacture a page-plan pass.
+
+repair_20261123:
+  date: '2026-11-23'
+  baseline_revision: 0da48bcc
+  executor: DeepSeek V4.1 Flash
+  review_consumed:
+    - .ai/tmp/research-160c.md (wrap divisor, legend envelope, corrected pitch, Av band)
+    - .ai/plans/60-dashboard-geometry-and-labels-repair.md (block 160)
+    - .ai/plans/codex/63-dashboard-geometry-and-artifact-review.md (codex_review_aff7b7af)
+  premises_verified_in_code: |
+    All four reopened defects were read in the source and the real captures before editing:
+      - groupLabelWrapLength divided the card width by the entity-row count
+        (managedChartV2Figure.ts, `(width * 0.5) / ids.length`), so 30 groups wrapped every
+        name to four characters and the export (which compiles NO pair frame) grew to 7464 px
+        at every tested width 600-1600;
+      - marketStack and the vertical profileStack used rightLegendHeight (the legend
+        ENVELOPE) as the WHOLE figure height, so the chart's own 48 + 54 bands ate the legend
+        (a 580 px legend in a 588 px figure left a 486 px plot and clipped 5 of 30 entries);
+      - groupLabelLineHeight added a line box PER LINE
+        (ceil(axisPx * 1.3 + axisPx * 0.7)) so a real three-line 12 px tick (46.2 px) was
+        charged 3 x 24 + 4 = 76 px instead of 3 x 16 + 4 = 52 px;
+      - margin.r was a fixed 96 px while the Av rail is a paper annotation at x = 1.025
+        (0.025 x plot.w past the plot) drawn at labelPx, so the PDF 17 px text overflowed the
+        band and was clipped at the plot-side clip rectangle.
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    - .ai/tasks/done/160-reserve-readable-chart-legends_DONE.yaml
+  not_changed_deliberately:
+    - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (pre-existing
+      other-agent newline edit, left dirty and unstaged)
+    - model/managedExportRenderPlan.repair.test.ts (163-owned)
+    - the G11 scatter functions and the 1576 tripwire (163-owned)
+    - 167's integer label text ('25%', 'Av 18 s', '561'); no label literal was rewritten
+  wrap: |
+    groupLabelWrapLength no longer divides by the row count. The label column is ONE left
+    band, so the wrap is derived once from the real logical width, the selected typography
+    and the reserved bands:
+      band       = min(width x CATEGORY_LABEL_BAND_SHARE_HORIZONTAL (0.5),
+                       width x MAX_LABEL_SHARE_OF_SLOT (0.25))
+      wrapLength = max(4, floor((band - GUTTER_ROOM_PX 16) / (0.7 x axisPx)))
+    MAX_LABEL_SHARE_OF_SLOT now has ONE owner (exported from managedChartV2Figure.ts) and
+    managedChartPairFrame.ts imports it, so a single exported chart and a pair choose the same
+    wrap for the same width. The export compiles without a pair frame and takes this branch,
+    so the fix holds there. No new cap constant, no new module, no new input field.
+    Measured: a 30-group horizontal share stack at logical width 1600 (PDF) is 888 px tall
+    (was 7464), every ordinary 25-character name on ONE line, left gutter 314, plot width
+    1600 - 314 - 20 = 1266; the wrap is identical at 15 and 30 rows.
+  legend_envelope: |
+    legendGeometry().needPx is a CONTENT envelope (entries + 10 px container pad + 8 allowance).
+    Both whole-figure branches add the chart's own top/bottom bands ONCE:
+      figureHeight = verticalLegendFigureHeight(envelope)  =  envelope + 48 + 54
+    with VERTICAL_LEGEND_TOP_BAND_PX = 48 and VERTICAL_LEGEND_BOTTOM_BAND_PX = 54 now shared by
+    marketStack and the vertical profileStack as their own margin.t / margin.b. The entry
+    formula is NOT inflated and the 1200 ceiling still compares the envelope (1302 whole
+    figure at the cap). 30 single-line screen entries: envelope 588, figure 690, plot 588
+    (was 588 / 486). 30 PDF entries: envelope 772, figure 874 (was 772 / 670).
+  row_pitch: |
+    groupLabelLineHeight now returns ceil(axisPx x LEGEND_LINE_SPACING) (12 -> 16, 17 -> 23)
+    and the per-line +0.7 em line-box term (PLOT_LINE_HEIGHT_EM) was deleted. groupRowPitch
+    stays `max(24, tallest x advance + GROUP_ROW_GAP_PX 4)`; both horizontalPlotHeight and the
+    pair frame read it. A real three-line 12 px tick: 3 x 16 + 4 = 52 px (was 76). The 390
+    pair's 30-row figure is now 888 px (was the doubled-box 2448 class); zero adjacent
+    overlaps and complete labels are asserted on the reconstructed tick rectangles.
+  av_band: |
+    margin.r = chart.show_duration_average ? averageRailBandPx(width, leftGutter, railText, type) : 20
+      averageRailBandPx = max(96, ceil(0.025 x plot.w + ceil(len(text) x 0.7 x labelPx) + 2 x borderpad + 16))
+    where plot.w = width - leftGutter - 96 and `text` is read from the SAME durationRail
+    annotations the figure draws (widestRailText), Cyrillic-aware via Array.from().length.
+    x = 1.025, xref 'paper', xanchor 'left' and the source average are untouched; 167's integer
+    text flows through with no pinned literal and a longer value widens the band. Measured at
+    1600 PDF: margin.r = 109..131 for the 17 px 'Av N s' text (was the clipped 96); the short
+    label at a narrow card keeps the 96 floor. A legacy call without a viewport uses 960 px.
+  tests_written_first: |
+    Written before the fixes and run against the pre-fix code (all six failed for the intended reason):
+      1. managedChartPairFrame.test.ts "pays one line advance per rendered line: a real
+         three-line 46.2 px tick takes 52 px, not 76" -> `expected 76 to be 52`.
+      2. managedChartPairFrame.test.ts "derives a row pitch from the wrapped line count that
+         fails the fixed-24 rule" -> `expected 172 to be 116` (7 x 24 + 4 -> 7 x 16 + 4).
+      3. managedChartConversion.test.ts "reserves the legend envelope as CONTENT ..." ->
+         `expected 588 to be 690`.
+      4. managedChartConversion.test.ts "reserves the complete Av text and its paper offset in
+         the right band at the PDF profile" -> `expected 96 to be 122` (fixed band vs the
+         complete text + paper offset).
+      5. managedChartConversion.test.ts "wraps a single horizontal chart from its real width,
+         never dividing by the row count" -> `expected Set{ 6, 7 } to deeply equal Set{ 1 }`
+         (a 25-character name wrapped to 6-7 four-character lines).
+      6. managedChartConversion.test.ts "keeps a narrow pair at one real line advance per label
+         line, far under the doubled-box height" -> the figure's measured pitch was `76`, not 52.
+    Updated assertions (only those research-160c section 5 marks as conflation):
+      - managedChartConversion.test.ts "keeps the base envelope for short legends ..." -> 350 is
+        the ENVELOPE, the figure is 452 (350 + 48 + 54).
+      - "reserves the same complete legend envelope at each typography ..." -> the envelope is
+        588 / 772 and the whole figure is 690 / 874 (772 is kept as the legend BAND constant).
+      - dense floor cases -> G01's figure is 874 (envelope 772 + the figure's own bands, read
+        from the composed margin), still under the ~1085 px lone-page limit.
+      - "wraps the duration tick identically in the PDF profile ..." -> margin.r is the derived
+        band read from the rail text, not a fixed 96; the screen legacy call keeps 96.
+    Kept unchanged: zero adjacent overlaps, complete-label round trips, aligned pairs, the
+    ordinary-entry legend formula (entryHeight 19 / 25.1), x = 1.025, the G11 1576 tripwire,
+    `plan.chartCodes === ['G11']`, and the no-plotWidths case. No 167 label literal touched.
+  results:
+    focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 543 tests passed'
+    full_suite: 'npm run test (frontend) -> 87 files, 1593 tests passed'
+    lint: '.\Makefile.ps1 fe-lint -> eslint . -> no errors, no warnings'
+    build: 'npm run build -> tsc -b && vite build -> built (only the pre-existing >500 kB chunk notice)'
+  measured_outcomes:
+    g05_30_group_height_px: 888
+    g05_30_group_previous_height_px: 7464
+    g05_30_group_plot_width_px: 1266
+    g01_30_entry_envelope_screen: 588
+    g01_30_entry_figure_screen: 690
+    g01_30_entry_envelope_pdf: 772
+    g01_30_entry_figure_pdf: 874
+    three_line_pitch_screen: 52
+    narrow_pair_figure_px: 888
+    narrow_pair_previous_2448_class: superseded (pitch 76 -> 52 per line advance)
+    av_band_pdf_1600: 'derived from the drawn text (109..131 px; the fixed 96 clipped it)'
+  dense_pdf_outcome: |
+    Still refuses, honestly: planManagedPdfPages over the eleven-family snapshot returns
+    ok=false, reason=chart_label_floor, chartCodes=['G11']. G05-G09 are no longer a 7464 px
+    producer (888 px), G01's 874 px figure clears alone at 9.1047 pt, and the sole refusal
+    remains the 163-owned G11 scatter height (1576 px, asserted as a tripwire only). No page
+    plan is claimed and no height literal was changed to manufacture a pass.
+  codex_owned_visual_acceptance:
+    - >-
+      NOT produced, NOT claimed. Required: rendered Plotly legend clip rectangles for the
+      30-entry G01 at 1920 / 1366 / 390 in both profiles (all 30 inside the clip, no scroll),
+      the real tick rectangles at 390, the G05 Av rail complete at the PDF boundary, and the
+      ordinary production PNG/PDF. Logical-pixel assertions are explicitly not visual acceptance.

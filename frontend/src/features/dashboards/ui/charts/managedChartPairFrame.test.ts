@@ -69,10 +69,31 @@ describe('paired chart frame (task 160 repair)', () => {
     const tallest = wrapped.reduce((most, label) => Math.max(most, label.split('<br>').length), 1)
     expect(tallest).toBeGreaterThan(2)
     // The pitch is the row-pitch owner's answer for those real wrapped labels.
-    // Seven rows at the screen profile: 7 x ceil(12 x 1.3 + 12 x 0.7) + 4 = 172 px.
+    // Seven rows at the screen profile: 7 x ceil(12 x 1.3) + 4 = 116 px — one
+    // line ADVANCE per rendered line plus the inter-row gap.
     expect(resolved.rowPitch).toBe(groupRowPitch(wrapped, type))
-    expect(resolved.rowPitch).toBe(tallest * Math.ceil(axisPx * 1.3 + axisPx * 0.7) + 4)
+    expect(resolved.rowPitch).toBe(tallest * Math.ceil(axisPx * 1.3) + 4)
     expect(resolved.rowPitch).toBeGreaterThan(24)
+  })
+  it('pays one line advance per rendered line: a real three-line 46.2 px tick takes 52 px, not 76', () => {
+    // Codex measured a real THREE-line 12 px tick as a 46.2 px box
+    // (`46.19921875 / (12 x 1.3) = 2.96 -> 3`). Plotly advances each line by
+    // `fontPx x 1.3` and the first line's own box is inside that advance, so the
+    // figure must charge 3 x ceil(12 x 1.3) = 48 px plus the 4 px gap = 52 px.
+    // The pre-repair rule read it as two lines AND added a line box per line
+    // (2 x ceil(12 x 1.3 + 12 x 0.7) = 48) — a coincidence that doubled the box.
+    const threeLineTick = 'Обычный<br>бренд 1<br>компании'
+    const measuredBoxPx = 46.19921875
+    expect(threeLineTick.split('<br>')).toHaveLength(3)
+    expect(Math.ceil(measuredBoxPx / (axisPx * 1.3))).toBe(3)
+    expect(groupRowPitch([threeLineTick], type)).toBe(52)
+    // The measured box fits the pitch with a real gap and never overlaps.
+    expect(groupRowPitch([threeLineTick], type) - 3 * Math.ceil(axisPx * 1.3)).toBe(4)
+    // The PDF profile pays the same one-advance rule: 3 x ceil(17 x 1.3) + 4 = 73.
+    expect(groupRowPitch([threeLineTick], MANAGED_PDF_FIGURE_TYPE))
+      .toBe(3 * Math.ceil(MANAGED_PDF_FIGURE_TYPE.axisPx * 1.3) + 4)
+    // A narrow pair whose shared wrap needs three lines no longer pays 24 px per line.
+    expect(groupRowPitch([threeLineTick], type)).toBeLessThan(3 * 24 + 4)
   })
   it('keeps labels that never wrap on the smallest legal pitch', () => {
     // A single-row label fits its own category band, so the shared pitch stays the

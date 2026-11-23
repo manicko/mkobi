@@ -13,7 +13,7 @@
  * shared values. The frame is pure (no React, Plotly or DOM).
  */
 
-import { groupRowPitch } from './managedChartV2Figure'
+import { groupRowPitch, MAX_LABEL_SHARE_OF_SLOT } from './managedChartV2Figure'
 import type { ManagedFigureTypography } from './managedChartFigureType'
 
 /** The average advance of one wrapped character, as a fraction of the axis font size. */
@@ -26,15 +26,16 @@ const GUTTER_ROOM_PX = 16
 const MIN_GUTTER_PX = 20
 
 /**
- * The share of one slot's real width the group labels may reserve.
+ * The share of one slot's real width the group labels may reserve
+ * ({@link MAX_LABEL_SHARE_OF_SLOT}).
  *
  * A horizontal stack draws its bars to the right of the label gutter, so a gutter
  * wider than this share leaves only a sliver of bars at a narrow card width. The
  * wrap length therefore shortens until the widest member's gutter fits this share,
  * keeping a usable bar area beside the Av rail instead of spending a constant
- * column of the measured width.
+ * column of the measured width. The budget has ONE owner (the figure module), so
+ * a single exported chart and a pair choose the same wrap for the same width.
  */
-const MAX_LABEL_SHARE_OF_SLOT = 0.25
 
 /** One chart's declared labels and shared typography at a candidate frame. */
 export interface PairFrameChart {

@@ -241,18 +241,6 @@ function estimatedLineWidth(line: string, type: ManagedFigureTypography): number
   return Math.ceil(Array.from(longest).length * AVERAGE_CHARACTER_EM * themeOf(type).plotFont.size)
 }
 
-/**
- * The extra line advance one plain text row carries beyond its glyph height, as
- * a multiple of the font size.
- *
- * Plotly advances a line of text by `fontPx x LINE_SPACING` for its glyphs
- * (`components/legend/draw.js:771`); a plain `<tspan>` row also occupies its
- * font's line box, so a wrapped group label takes this advance as well. It is
- * what turns a two-line 12 px tick into the 46.2 px box Codex measured
- * (`native.log`, task 160 recheck): `2 x (12 x 1.3 + 12 x 0.7) = 48`.
- */
-const PLOT_LINE_HEIGHT_EM = 0.7
-
 /** Wrap long labels without dropping any source characters. */
 function wrapPlotlyLabel(label: string, width: number): string {
   const characters = Array.from(label)
@@ -619,6 +607,25 @@ function stackTotals(
   })
 }
 
+/**
+ * The top and bottom bands a whole-figure legend chart draws its plot inside.
+ *
+ * A right legend occupies the whole figure, so the legend envelope
+ * ({@link legendGeometry}.`needPx`) is CONTENT: the chart's own `t` and `b`
+ * bands are added once on top of it. Using the envelope as the whole height left
+ * the plot at `height - t - b`, smaller than the legend it must show, and the
+ * last entries were clipped (task 160 recheck: 580 px of entries in a 486 px
+ * plot). Both whole-figure branches (`marketStack`, vertical `profileStack`)
+ * read these same values as their margins, so the arithmetic has one owner.
+ */
+const VERTICAL_LEGEND_TOP_BAND_PX = 48
+const VERTICAL_LEGEND_BOTTOM_BAND_PX = 54
+
+/** The figure height a whole-figure right legend needs: its envelope, then its own bands once. */
+function verticalLegendFigureHeight(envelopePx: number): number {
+  return envelopePx + VERTICAL_LEGEND_TOP_BAND_PX + VERTICAL_LEGEND_BOTTOM_BAND_PX
+}
+
 function marketStack(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
   options: { omitTitle?: boolean } = {},
@@ -657,11 +664,12 @@ function marketStack(
   }
 
   return withLegendLimit(figure(chart, traces, {
-    height: rightLegendHeight(traces, weekly ? 420 : 350, type), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
+    // The right legend occupies the whole figure: its envelope, then its bands once.
+    height: verticalLegendFigureHeight(rightLegendHeight(traces, weekly ? 420 : 350, type)), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
     showlegend: true, legend: { ...theme.rightLegend, font: { ...theme.plotFont } }, xaxis: categoricalAxis(categories, undefined, type),
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
     annotations: chart.show_totals ? stackTotals(result, categories, categoryFor, type) : [],
-    margin: { t: 48, r: 16, b: 54, l: 20 },
+    margin: { t: VERTICAL_LEGEND_TOP_BAND_PX, r: 16, b: VERTICAL_LEGEND_BOTTOM_BAND_PX, l: 20 },
   }, type, input, options), traces, weekly ? 420 : 350, type, 'right')
 }
 
@@ -710,6 +718,49 @@ function durationRail(result: ChartResult, ids: readonly string[], type: Managed
 }
 
 /**
+ * The G05 Av rail is a paper annotation placed `0.025 x plot width` past the
+ * plot's right edge (`x: 1.025`, `xref: 'paper'`), plus Plotly's 1 px
+ * `borderpad` (`annotations/attributes.js`). The reserved right band must hold
+ * that paper offset AND the complete formatted text, or the tail is clipped at
+ * the plot-side clip rectangle (the reopened `aff7b7af` defect).
+ */
+const AVERAGE_RAIL_PAPER_OFFSET = 0.025
+const ANNOTATION_BORDER_PAD_PX = 1
+
+/** The documented minimum right band the Av rail keeps, in logical pixels. */
+const AVERAGE_RAIL_MIN_BAND_PX = 96
+
+/** The logical width a G05 figure assumes when the caller supplied no measured viewport. */
+const AVERAGE_RAIL_DEFAULT_WIDTH_PX = 960
+
+/**
+ * The right band the Av rail's complete text needs, in logical pixels.
+ *
+ * Sized from the FORMATTED text at the call site (Cyrillic-aware character
+ * count), never a fixture length: a shorter integer label (task 167) narrows
+ * the band automatically and a longer value widens it. `plotWidth` is the plot
+ * width the paper fraction multiplies, so the invariant holds exactly:
+ * `band >= 0.025 x plotWidth + text + 2 x borderpad`.
+ *
+ * Exported so a test reads this one owner instead of re-deriving its arithmetic.
+ */
+export function averageRailBandPx(
+  width: number, leftGutter: number, text: string, type: ManagedFigureTypography,
+): number {
+  const plotWidth = Math.max(0, width - leftGutter - AVERAGE_RAIL_MIN_BAND_PX)
+  const textPx = Math.ceil(Array.from(text).length * AVERAGE_CHARACTER_EM * type.labelPx)
+  return Math.max(AVERAGE_RAIL_MIN_BAND_PX, Math.ceil(
+    AVERAGE_RAIL_PAPER_OFFSET * plotWidth + textPx + 2 * ANNOTATION_BORDER_PAD_PX + GUTTER_ROOM_PX,
+  ))
+}
+
+/** The widest of a chart's own rail texts, the one the shared band must hold. */
+function widestRailText(annotations: readonly Annotation[]): string {
+  return annotations.reduce((widest, annotation) => String(annotation.text).length > widest.length
+    ? String(annotation.text) : widest, '')
+}
+
+/**
  * The one geometry policy for a horizontal chart's group labels (task 160).
  *
  * A paired share/stack pair must line up: both members wrap the group names
@@ -744,22 +795,34 @@ const MIN_GROUP_LINE_CHARS = 4
  */
 const CATEGORY_LABEL_BAND_SHARE_HORIZONTAL = 0.5
 
+/**
+ * The share of a card's real width the group labels may reserve, at most.
+ *
+ * A horizontal stack draws its bars right of the label gutter, so a single
+ * label column never spends more than this share of the card: at 1920 the
+ * category band's 0.5 share would leave the plot visibly half the card. A
+ * single exported chart (this figure) and a paired frame (`resolvePairFrame`)
+ * read the SAME value, so both choose the same wrap for the same width.
+ */
+export const MAX_LABEL_SHARE_OF_SLOT = 0.25
+
 /** The reserved left gutter: the widest wrapped group line, plus breathing room. */
 function horizontalLabelGutter(ticktext: readonly string[], type: ManagedFigureTypography): number {
   return ticktext.reduce((widest, line) => Math.max(widest, estimatedLineWidth(line, type) + GUTTER_ROOM_PX), 20)
 }
 
 /**
- * The full reserved height of one group-label line, in logical pixels.
+ * The one line advance of a wrapped group label, in logical pixels.
  *
- * A wrapped tick renders `n` text rows; Plotly advances each row by the font's
- * `LINE_SPACING` (`components/legend/draw.js:771`), and each row additionally
- * occupies the font's line box, which the figure declares once as
- * `axisPx x PLOT_LINE_HEIGHT_EM`. Two 12 px rows therefore measure 46 px, the
- * box Codex observed for a two-line tick (`native.log`, task 160 recheck).
+ * Plotly advances each text line by `fontPx x LINE_SPACING`
+ * (`components/legend/draw.js:771`, `alignment.js:34`), and the first line's own
+ * font box is already inside that advance. A plain text row therefore costs ONE
+ * advance, never the advance plus a second line box: the real three-line 12 px
+ * tick Codex measured as a 46.2 px box is `3 x ceil(12 x 1.3) = 48`, and the
+ * pre-repair `+ 0.7 em` per line counted that box twice (task 160 recheck).
  */
 function groupLabelLineHeight(type: ManagedFigureTypography): number {
-  return Math.ceil(type.axisPx * LEGEND_LINE_SPACING + type.axisPx * PLOT_LINE_HEIGHT_EM)
+  return Math.ceil(type.axisPx * LEGEND_LINE_SPACING)
 }
 
 /**
@@ -769,9 +832,10 @@ function groupLabelLineHeight(type: ManagedFigureTypography): number {
  * it, so a SINGLE-LINE label already fits its band and keeps the smallest legal
  * pitch ({@link MIN_ROW_PITCH_PX}). A label that wraps into several rows renders
  * taller than that band, and a fixed pitch then overlaps every neighbour (task
- * 160 recheck: 29 adjacent overlaps at 390, each two-line label 46.2 px tall) —
- * so such a chart takes one pitch per rendered label line plus a small inter-row
- * gap, from the real wrapped text and the selected typography, never a constant.
+ * 160 recheck: 29 adjacent overlaps at 390, each label over 46 px tall) — so such
+ * a chart takes one real line advance per rendered label line plus the small
+ * inter-row gap, from the real wrapped text and the selected typography, never a
+ * constant and never a doubled line box.
  *
  * Exported so the paired frame derives its shared pitch from this same rule.
  */
@@ -789,23 +853,26 @@ function horizontalPlotHeight(rows: number, topMargin: number, rowPitch = MIN_RO
 /**
  * The line length group labels wrap to.
  *
- * A paired frame supplies the one shared length both members use. Without one,
- * the length comes from the REAL logical width and the selected typography: the
- * label share of a horizontal card's band, minus the gutter's breathing room, at
- * the average character advance. A chart with no measured width keeps the
- * declared wrap of its own type (G05's narrower column, else the shared default)
- * — a fixed length is only a fallback where no width is known.
+ * A paired frame supplies the one shared length both members use. Without one
+ * (the export path compiles no pair frame), the length comes from the REAL
+ * logical width and the selected typography: the label column is ONE left band
+ * shared by every row, so its allowed width never depends on how many rows are
+ * drawn. It is the smaller of the category band's share of the card and the
+ * pair frame's own `MAX_LABEL_SHARE_OF_SLOT` budget — the value the paired
+ * charts already prove leaves a usable bar area — minus the gutter's breathing
+ * room, at the average character advance. A chart with no measured width keeps
+ * the declared wrap of its own type (G05's narrower column, else the shared
+ * default); a fixed length is only a fallback where no width is known.
  */
 function groupLabelWrapLength(
-  input: ManagedV2FigureInput, ids: readonly string[], type: ManagedFigureTypography, duration: boolean,
+  input: ManagedV2FigureInput, type: ManagedFigureTypography, duration: boolean,
 ): number {
   const shared = pairWrapLength(input)
   if (shared !== undefined) return shared
   const width = validViewport(input)?.width
   if (width === undefined) return duration ? G05_LINE_LENGTH : DEFAULT_LABEL_WIDTH
   const tickPx = themeOf(type).plotFont.size
-  const perRow = Math.max(1, ids.length)
-  const band = (width * CATEGORY_LABEL_BAND_SHARE_HORIZONTAL) / perRow
+  const band = Math.min(width * CATEGORY_LABEL_BAND_SHARE_HORIZONTAL, width * MAX_LABEL_SHARE_OF_SLOT)
   const textPx = Math.max(1, band - GUTTER_ROOM_PX)
   return Math.max(MIN_GROUP_LINE_CHARS, Math.floor(textPx / (AVERAGE_CHARACTER_EM * tickPx)))
 }
@@ -850,7 +917,7 @@ function profileStack(
   // their group rows align; otherwise the chart derives both from its own real
   // width and the selected typography (the fixed lengths remain only for a caller
   // that has no measured width).
-  const wrapLength = groupLabelWrapLength(input, ids, type, duration)
+  const wrapLength = groupLabelWrapLength(input, type, duration)
   const namesAxis = categoricalAxis(
     ids, result.groups.map(entityLabel), type, wrapLength,
   )
@@ -868,20 +935,32 @@ function profileStack(
   // multi-line labels never overlap their neighbours; a paired frame supplies one
   // pitch for both members so corresponding rows sit on one baseline.
   const rowPitch = input.pairFrame?.rowPitch ?? groupRowPitch(namesAxis.ticktext ?? [], type)
+  const leftMargin = horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter(namesAxis.ticktext ?? [], type)) : 20
+  const annotations = chart.show_duration_average ? durationRail(result, ids, type) : []
+  // The Av rail's complete formatted text and its paper offset are reserved in the
+  // right band at the figure's real width; `96` stays the floor for a short label.
+  const railBand = averageRailBandPx(
+    validViewport(input)?.width ?? AVERAGE_RAIL_DEFAULT_WIDTH_PX, leftMargin, widestRailText(annotations), type,
+  )
+  // A vertical profile stack's right legend occupies the whole figure, so the
+  // reservation is its legend ENVELOPE plus the chart's own bands, added once.
+  const verticalLegend = rightLegendHeight(traces, 400, type)
   const compiled = figure(chart, traces, {
     height: horizontal
       // The reserved band is real space: the height grows with it, so the plot
       // keeps its own rows and nothing is squeezed or hidden.
       ? horizontalPlotHeight(ids.length, pairTopBand(input, topMargin), rowPitch) + (pairTopBand(input, topMargin) - 48)
-      : rightLegendHeight(traces, 400, type),
+      // The envelope is CONTENT: the top and bottom bands are added once on top of
+      // it, so the plot keeps the whole legend instead of losing its own margins.
+      : verticalLegendFigureHeight(verticalLegend),
     barmode: 'stack', showlegend: true, legend: { ...(horizontal ? theme.topLegend : theme.rightLegend), font: { ...theme.plotFont } },
     xaxis: horizontal ? valueAxis : namesAxis,
     yaxis: horizontal ? { ...namesAxis, autorange: 'reversed' } : { ...valueAxis, visible: false },
-    annotations: chart.show_duration_average ? durationRail(result, ids, type) : [],
+    annotations,
     margin: {
       // The shared top band is reserved exactly once, never added to the chart's own.
-      t: pairTopBand(input, topMargin), r: chart.show_duration_average ? 96 : 20, b: 54,
-      l: horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter(namesAxis.ticktext ?? [], type)) : 20,
+      t: pairTopBand(input, topMargin), r: chart.show_duration_average ? railBand : 20, b: VERTICAL_LEGEND_BOTTOM_BAND_PX,
+      l: leftMargin,
     },
   }, type, input, options)
   // At the technical ceiling the legend is reported as an explicit typed limit,

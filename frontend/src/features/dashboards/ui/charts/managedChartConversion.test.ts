@@ -31,6 +31,7 @@ import {
   type ManagedV2FigureInput,
 } from './managedChartPalette'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE } from './managedChartFigureType'
+import { averageRailBandPx } from './managedChartV2Figure'
 import {
   MANAGED_PDF_CHART_GAP_PT,
   MANAGED_PDF_PAGE,
@@ -1062,13 +1063,25 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
   }
 
   /**
-   * The real rendered G01 height at the PDF profile, measured for this population
-   * (`.ai/tmp/codex-review-2d5592f7-20261123/browser-results.json`: 1040 px before
-   * the repair). The honest reservation of 30 single-line entries lands here.
+   * The real rendered G01 legend BAND at the PDF profile, measured for this
+   * population (`.ai/tmp/codex-review-2d5592f7-20261123/browser-results.json`:
+   * 1040 px before the repair). The honest reservation of 30 single-line entries
+   * lands here. It is the legend ENVELOPE, not the figure: the whole figure adds
+   * the chart's own top and bottom bands once on top of it (task 160 recheck).
    */
-  const LIVE_G01_PDF_HEIGHT_PX = 772
-  /** The honest PDF reservation of 30 single-line entries: 30 x (17 x 1.3 + 3) + 10 + 8. */
-  const PDF_THIRTY_ENTRY_NEED_PX = 772
+  const LIVE_G01_PDF_LEGEND_BAND_PX = 772
+  /** The honest PDF legend envelope of 30 single-line entries: 30 x (17 x 1.3 + 3) + 10 + 8. */
+  const PDF_THIRTY_ENTRY_NEED_PX = LIVE_G01_PDF_LEGEND_BAND_PX
+
+  /**
+   * The G01 figure's own top and bottom bands, read from the composed margin of
+   * the very figure the dense plan measures — never a copied constant.
+   */
+  const G01_FIGURE_BANDS_PX = (() => {
+    const figure = convertManagedChartPresentation(chart(), longLegendFixture([BRAND_A]), v2, MANAGED_PDF_FIGURE_TYPE).figure
+    const margin = figure.layout.margin as MarginContract
+    return (margin.t as number) + (margin.b as number)
+  })()
 
   function wideLegendBrand(id: string): GroupIdentity {
     return { kind: 'brand', id: brandGroupId(id), value: id, label: LONG_BRAND.label }
@@ -1114,20 +1127,64 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       verticalLegendNeed(MANAGED_SCREEN_FIGURE_TYPE.axisPx, legendLineCounts(figure.data)))
   })
 
-  it('keeps the base height for short legends and only ever grows for wrapped ones', () => {
-    const short = convertManagedChart(chart(), longLegendFixture([BRAND_A, BRAND_B]), v2).layout.height ?? 0
-    const wrapped = convertManagedChart(chart(), longLegendFixture([wideLegendBrand('wide')]), v2).layout.height ?? 0
-    const more = convertManagedChart(chart(), longLegendFixture([wideLegendBrand('wide'), wideLegendBrand('wide-2')]), v2).layout.height ?? 0
-    const many = convertManagedChart(chart(), longLegendFixture(longLegendGroups()), v2).layout.height ?? 0
-    expect(short).toBe(350)
-    // The reservation is a floor: a few wrapped lines still fit under the 350 px base.
-    expect(wrapped).toBe(short)
-    expect(more).toBeGreaterThanOrEqual(wrapped)
+  it('keeps the base envelope for short legends and only ever grows for wrapped ones', () => {
+    const figureOf = (groups: GroupIdentity[]) => convertManagedChart(chart(), longLegendFixture(groups), v2)
+    const short = figureOf([BRAND_A, BRAND_B])
+    const wrapped = figureOf([wideLegendBrand('wide')])
+    const more = figureOf([wideLegendBrand('wide'), wideLegendBrand('wide-2')])
+    const many = figureOf(longLegendGroups())
+    /** The legend envelope the whole figure reserved: its height minus its own bands. */
+    const envelopeOf = (figure: ReturnType<typeof convertManagedChart>) => {
+      const margin = figure.layout.margin as MarginContract
+      return (figure.layout.height as number) - (margin.t as number) - (margin.b as number)
+    }
+    const bandsOf = (figure: ReturnType<typeof convertManagedChart>) => {
+      const margin = figure.layout.margin as MarginContract
+      return (margin.t as number) + (margin.b as number)
+    }
+    // The 350 px floor is the legend ENVELOPE; the figure is the envelope plus its bands once.
+    expect(envelopeOf(short)).toBe(350)
+    expect(short.layout.height).toBe(350 + bandsOf(short))
+    expect(short.layout.height).toBe(452)
+    // The reservation is a floor: a few wrapped lines still fit under the 350 px envelope.
+    expect(envelopeOf(wrapped)).toBe(envelopeOf(short))
+    expect(wrapped.layout.height).toBe(short.layout.height)
+    expect(envelopeOf(more)).toBeGreaterThanOrEqual(envelopeOf(wrapped))
     // Past the floor it grows with the wrapped lines; it never shrinks.
-    expect(many).toBeGreaterThan(short)
+    expect(envelopeOf(many)).toBeGreaterThan(envelopeOf(short))
+    expect(many.layout.height as number).toBeGreaterThan(short.layout.height as number)
+    // Every figure keeps the same chart bands, so the growth is the legend's alone.
+    expect(bandsOf(many)).toBe(bandsOf(short))
   })
 
-  it('reserves the same complete legend at each typography, inside the ceiling, for 30 ordinary entries', () => {
+  it('reserves the legend envelope as CONTENT: the whole figure adds its own top and bottom bands once', () => {
+    // The reopened defect: `needPx` (entries + container padding + allowance) was
+    // used as the WHOLE figure height, so the chart's own `48 + 54` margins ate
+    // the legend and the plot was left at 486 px for 580 px of entries. The
+    // envelope is content; the figure's bands are added once on top of it.
+    const fixture = longLegendFixture(Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`ordinary-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+    })))
+    const figure = convertManagedChartPresentation(chart(), fixture, v2).figure
+    const margin = figure.layout.margin as MarginContract
+    const envelope = verticalLegendNeed(MANAGED_SCREEN_FIGURE_TYPE.axisPx, legendLineCounts(figure.data))
+    const height = figure.layout.height ?? 0
+    // The complete legend reservation is exactly the documented envelope.
+    expect(envelope).toBe(588)
+    // The figure is the envelope PLUS its own bands, added once each.
+    expect(height).toBe(envelope + (margin.t as number) + (margin.b as number))
+    expect(height).toBe(690)
+    // So the plot keeps the whole legend's room: nothing is clipped or scrolled.
+    const plotHeight = height - (margin.t as number) - (margin.b as number)
+    expect(plotHeight).toBe(envelope)
+    // The plot area is the legend's real drawn height (30 entries + container pad
+    // + auto-margin pad), not a fraction of the reservation.
+    const actualLegendPx = 30 * (entryHeight(MANAGED_SCREEN_FIGURE_TYPE.axisPx, 1) - ENTRY_ROOM_PX)
+      + CONTAINER_PADDING_PX + 12
+    expect(plotHeight).toBeGreaterThanOrEqual(actualLegendPx)
+  })
+
+  it('reserves the same complete legend envelope at each typography, inside the ceiling, for 30 ordinary entries', () => {
     // The dense G01 population Codex rechecked: 30 ordinary single-line entries.
     const fixture = longLegendFixture(Array.from({ length: 30 }, (_, index): GroupIdentity => ({
       kind: 'brand', id: brandGroupId(`ordinary-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
@@ -1135,6 +1192,13 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     const screen = convertManagedChartPresentation(chart(), fixture, v2).figure
     const pdf = convertManagedChartPresentation(chart(), fixture, v2, MANAGED_PDF_FIGURE_TYPE).figure
     const heightOf = (figure: ReturnType<typeof convertManagedChartPresentation>['figure']) => figure.layout.height ?? 0
+    const bandsOf = (figure: ReturnType<typeof convertManagedChartPresentation>['figure']) => {
+      const margin = figure.layout.margin as MarginContract
+      return (margin.t as number) + (margin.b as number)
+    }
+    /** The legend envelope the whole figure reserved: its height minus its own bands. */
+    const envelopeOf = (figure: ReturnType<typeof convertManagedChartPresentation>['figure']) =>
+      heightOf(figure) - bandsOf(figure)
     const screenLines = legendLineCounts(screen.data)
     const pdfLines = legendLineCounts(pdf.data)
 
@@ -1145,17 +1209,24 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect(entryHeight(MANAGED_SCREEN_FIGURE_TYPE.axisPx, 1)).toBe(19)
     expect(entryHeight(MANAGED_PDF_FIGURE_TYPE.axisPx, 1)).toBeCloseTo(25.1, 10)
     expect(verticalLegendNeed(MANAGED_PDF_FIGURE_TYPE.axisPx, pdfLines)).toBe(PDF_THIRTY_ENTRY_NEED_PX)
-    expect(heightOf(screen)).toBe(verticalLegendNeed(MANAGED_SCREEN_FIGURE_TYPE.axisPx, screenLines))
-    expect(heightOf(pdf)).toBe(verticalLegendNeed(MANAGED_PDF_FIGURE_TYPE.axisPx, pdfLines))
-    // The dense PDF now reserves what its legend draws and stays far below the
-    // old blanket 1.9 em reservation (1040 px) for the very same 30 entries.
-    expect(heightOf(pdf)).toBe(LIVE_G01_PDF_HEIGHT_PX)
-    // Larger text reserves more for the same names, and nothing exceeds the ceiling.
-    expect(heightOf(pdf)).toBeGreaterThan(heightOf(screen))
-    expect(Math.max(heightOf(screen), heightOf(pdf))).toBeLessThanOrEqual(MAX_LEGEND_HEIGHT_PX)
+    // The envelope is exactly the pinned per-entry need; the figure adds its bands once.
+    expect(envelopeOf(screen)).toBe(verticalLegendNeed(MANAGED_SCREEN_FIGURE_TYPE.axisPx, screenLines))
+    expect(envelopeOf(pdf)).toBe(verticalLegendNeed(MANAGED_PDF_FIGURE_TYPE.axisPx, pdfLines))
+    expect(heightOf(screen)).toBe(envelopeOf(screen) + bandsOf(screen))
+    expect(heightOf(pdf)).toBe(envelopeOf(pdf) + bandsOf(pdf))
+    // The dense PDF legend envelope is 772 px; its whole figure is 772 + 48 + 54 = 874 px,
+    // still far below the old blanket 1.9 em reservation (1040 px) for the very same entries.
+    expect(envelopeOf(pdf)).toBe(LIVE_G01_PDF_LEGEND_BAND_PX)
+    expect(heightOf(pdf)).toBe(LIVE_G01_PDF_LEGEND_BAND_PX + bandsOf(pdf))
+    expect(heightOf(pdf)).toBe(874)
+    // Larger text reserves more for the same names, and neither envelope exceeds the ceiling.
+    expect(envelopeOf(pdf)).toBeGreaterThan(envelopeOf(screen))
+    expect(Math.max(envelopeOf(screen), envelopeOf(pdf))).toBeLessThanOrEqual(MAX_LEGEND_HEIGHT_PX)
+    // The ceiling is a ceiling for the ENVELOPE; the whole figure adds its bands on top.
+    expect(MAX_LEGEND_HEIGHT_PX + bandsOf(pdf)).toBe(1302)
     // The blanket 1.9 em estimate reserved 80 + 30 x round(17 x 1.9) = 1040 for this very data.
     expect(80 + 30 * Math.round(MANAGED_PDF_FIGURE_TYPE.axisPx * 1.9)).toBe(1040)
-    expect(heightOf(pdf)).toBeLessThan(1040)
+    expect(envelopeOf(pdf)).toBeLessThan(1040)
   })
 
   /**
@@ -1349,7 +1420,8 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     it('refuses the real dense document on G11, while G01 and every fitting row clear 9 pt', () => {
       const heights = liveDenseHeights()
       // Both legend-exempt families are measured by the converter, not chosen here.
-      expect(heights.G01).toBe(LIVE_G01_PDF_HEIGHT_PX)
+      // G01's whole figure is its 772 px legend envelope plus its own 48 + 54 bands.
+      expect(heights.G01).toBe(LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX)
       // G11's height is task 163's scatter frame and the same at every plan width;
       // 1576 is converter-owned, so this assertion is only a tripwire for 163's work.
       expect(heights.G11).toBe(1576)
@@ -1366,8 +1438,8 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       expect(plan.chartCodes).toEqual(['G11'])
 
       // G01's room at the floor, restated from the planner's own constants: the
-      // repaired 772 px sits well inside ~1085 px, and the pre-repair 1040 px does not
-      // share a pair page. This is the criterion the reopened defect named.
+      // repaired 874 px figure sits well inside ~1085 px, and the pre-repair 1040 px
+      // legend band does not share a pair page. This is the reopened defect named.
       const MAX_LONE_HEIGHT_PX = (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / (MANAGED_PDF_TYPE.chartLabelFloorPt / PDF_FIGURE_LABEL_PT)
       expect(heights.G01).toBeLessThan(MAX_LONE_HEIGHT_PX)
       const SHARE_WIDTH_LIMIT_PX =
@@ -1387,12 +1459,12 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
 
       // The heights the document is judged at, each one stated and accounted for.
       const heights = liveDenseHeights()
-      expect(heights.G01).toBe(LIVE_G01_PDF_HEIGHT_PX)
+      expect(heights.G01).toBe(LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX)
       expect(heights.G11).toBe(1576)
       // The per-row heights of the document as they are judged, and the point size each
       // row keeps once its own page is fitted (G04 by its own split, the rest alone).
       const ROW_MARKS: Readonly<Record<string, { height: number; pt: number }>> = Object.freeze({
-        G01: { height: LIVE_G01_PDF_HEIGHT_PX, pt: 9.1047 },
+        G01: { height: LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX, pt: 9.1047 },
         G02: { height: 739, pt: 9.1047 },
         G03: { height: 430, pt: 9.1047 },
         G04: { height: 1072, pt: 9.1047 },
@@ -1419,12 +1491,12 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     })
 
     it('refuses on the legend page itself once G01 outgrows the room a page keeps at 9 pt', () => {
-      // The cases above pin G01's measured 772 px. This one guards a FUTURE overflow:
-      // the page a lone figure needs is (content height - caption) / (floor / natural
-      // label size), here ~1085 px, and a legend reserving past it would refuse
-      // `chart_label_floor` on G01's own column — the reopened defect.
+      // The cases above pin G01's measured 874 px figure. This one guards a FUTURE
+      // overflow: the page a lone figure needs is (content height - caption) /
+      // (floor / natural label size), here ~1085 px, and a legend reserving past it
+      // would refuse `chart_label_floor` on G01's own column — the reopened defect.
       const MAX_LONE_PX = (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / (MANAGED_PDF_TYPE.chartLabelFloorPt / PDF_FIGURE_LABEL_PT)
-      expect(MAX_LONE_PX).toBeGreaterThan(LIVE_G01_PDF_HEIGHT_PX)
+      expect(MAX_LONE_PX).toBeGreaterThan(LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX)
 
       const overrun = planManagedPdfPages(denseInput({ ...liveDenseHeights(), G01: Math.floor(MAX_LONE_PX) + 1 }))
       expect(overrun.ok).toBe(false)
@@ -1435,6 +1507,7 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
         expect(PDF_FIGURE_LABEL_PT * loneImagePt(Math.floor(MAX_LONE_PX)))
           .toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
       }
+
     })
   })
   it('aligns an asymmetric pair: shared gutter, shared top band and shared row pitch align matching baselines', () => {
@@ -1551,6 +1624,40 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect(barArea(620, wide.share)).toBeGreaterThan(barArea(320, narrow.share))
     // Nothing is dropped: every source character survives the wrap.
     expect(wrap(narrow.share).map((line) => line.replaceAll('<br>', ''))).toEqual(shareGroups.map((group) => group.label))
+  })
+
+  it('keeps a narrow pair at one real line advance per label line, far under the doubled-box height', () => {
+    // The reopened defect: the row-pitch estimate read a real three-line 46.2 px
+    // tick as two lines AND added a line box per line, so the 390 pair grew to
+    // 2448 px. The pitch is `tallest x ceil(12 x 1.3) + 4` per figure now; this
+    // case bounds the FIGURE, which is what the capture measured.
+    const groups = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`ordinary-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+    }))
+    const frame = resolvePairFrame({
+      charts: [{ chartId: 'duration', labels: groups.map((group) => group.label) }],
+      axisPx: MANAGED_SCREEN_FIGURE_TYPE.axisPx,
+      typography: MANAGED_SCREEN_FIGURE_TYPE,
+      topBands: { duration: 76 },
+      slotWidth: 390,
+    })
+    const definition = chart({ kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'duration_seconds' })
+    const rows = groups.map((group) => row({ group: group.id, segment: '10' }, { value: known(1000), share: known(1) }))
+    const figure = convertManagedChart(definition, result({ groups, rows }), { ...v2, pairFrame: frame })
+    const margin = figure.layout.margin as MarginContract
+    const ticktext = (figure.layout.yaxis as AxisContract).ticktext ?? []
+    const tallest = Math.max(...ticktext.map((text) => linesOf(text).length))
+    const lineAdvance = Math.ceil(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.3)
+    expect(tallest).toBeGreaterThanOrEqual(2)
+    // The pitch the figure really places: (height - top band - 64 - band growth) / rows.
+    const pitch = ((figure.layout.height ?? 0) - 2 * (margin.t as number) + 48 - 64) / groups.length
+    expect(pitch).toBe(tallest * lineAdvance + 4)
+    // The old doubled-box pitch for the same labels, for the control below.
+    const doubledBoxPitch = tallest * Math.ceil(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.3 + MANAGED_SCREEN_FIGURE_TYPE.axisPx * 0.7) + 4
+    // The pre-repair rule would have reserved this many more rows of height.
+    const doubledBoxHeight = (figure.layout.height ?? 0) + (doubledBoxPitch - pitch) * groups.length
+    expect(doubledBoxHeight).toBeGreaterThan(figure.layout.height ?? 0)
+    expect((figure.layout.height ?? 0)).toBeLessThan(2448)
   })
 
   it('reserves the shared top band from the legend content, not the group count', () => {
@@ -1672,6 +1779,50 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     ])
     expect((rail.layout.margin as MarginContract).r).toBe(96)
   })
+
+  /**
+   * The Av rail is drawn with Plotly's paper annotation: its left edge sits
+   * `0.025 x plot.w` past the plot's right edge, plus the 1 px border pad
+   * (`annotations/attributes.js`). The reserved right band must hold that offset
+   * AND the complete formatted text, so the tail is never clipped at the plot-side
+   * clip rectangle. `96` stays the floor for the short-label case.
+   */
+  const AVERAGE_RAIL_PAPER_OFFSET = 0.025
+  const ANNOTATION_BORDER_PAD_PX = 1
+
+  it('reserves the complete Av text and its paper offset in the right band at the PDF profile', () => {
+    // At the PDF profile the 17 px "Av N s" text is wider than the 0.025 x plot.w
+    // offset plus the fixed 96 px band, so the tail was clipped at the plot-side
+    // clip. The band is measured from the FORMATTED text read back from the figure
+    // (167's integer rule flows through with no pinned literal).
+    const width = 1600
+    const figure = convertManagedChartPresentation(
+      durationDefinition, durationResult(), { ...v2, viewport: { width, sizing: 'content' } }, MANAGED_PDF_FIGURE_TYPE,
+    ).figure
+    const rail = (figure.layout.annotations ?? []).find((annotation) => String(annotation.text).startsWith('Av '))
+    if (!rail) throw new Error('the G05 rail annotation is missing')
+    const text = String(rail.text)
+    const margin = figure.layout.margin as MarginContract
+    const leftGutter = margin.l ?? 0
+    const plotWidth = width - leftGutter - (margin.r as number)
+
+    // The complete reservation, from the figure's own band owner over the text it draws.
+    expect(margin.r).toBe(averageRailBandPx(width, leftGutter, text, MANAGED_PDF_FIGURE_TYPE))
+    // The hard invariant: the annotation's right edge lands inside the image and the
+    // text is wider than the old fixed band, so a 96 px band would have clipped it.
+    const textPx = Math.ceil(Array.from(text).length * AVERAGE_CHARACTER_EM * MANAGED_PDF_FIGURE_TYPE.labelPx)
+    const annotationLeft = leftGutter + AVERAGE_RAIL_PAPER_OFFSET * plotWidth + ANNOTATION_BORDER_PAD_PX
+    const annotationRight = annotationLeft + textPx
+    expect(annotationRight).toBeLessThanOrEqual(width)
+    expect((margin.r as number) - AVERAGE_RAIL_PAPER_OFFSET * plotWidth).toBeGreaterThanOrEqual(textPx)
+    // The rail identity and the source average are untouched.
+    expect(rail).toMatchObject({ x: 1.025, xref: 'paper', xanchor: 'left' })
+    expect(rail.text).toBe(`Av ${String(Math.round(17.5))} s`)
+    // The band is genuinely wider than the old fixed 96 px and narrower than the image.
+    expect(margin.r).toBeGreaterThan(96)
+    // The 96 px floor still holds a short label whose text fits inside the paper offset's share.
+    expect(averageRailBandPx(96 + 20 + 40, 20, 'Av 8 s', MANAGED_PDF_FIGURE_TYPE)).toBe(96)
+  })
 })
 
 describe('narrow-screen labels — G05 duration tick (task 116)', () => {
@@ -1746,7 +1897,15 @@ describe('narrow-screen labels — G05 duration tick (task 116)', () => {
       estimatedWidthOf(pdfTick, MANAGED_PDF_FIGURE_TYPE.axisPx) + GUTTER_ROOM_PX,
     )
     expect(pdfGutter).toBeGreaterThanOrEqual(screenGutter)
-    expect((pdf.figure.layout.margin as MarginContract).r).toBe(96)
+    // The Av band is the complete rail text plus its paper offset (96 is only the floor),
+    // read from the rail the PDF figure actually draws — no pinned text length.
+    const pdfMargin = pdf.figure.layout.margin as MarginContract
+    const pdfRail = (pdf.figure.layout.annotations ?? []).find((annotation) => String(annotation.text).startsWith('Av '))
+    if (!pdfRail) throw new Error('the PDF rail annotation is missing')
+    const pdfWidth = 960
+    expect(pdfMargin.r).toBe(averageRailBandPx(pdfWidth, pdfMargin.l ?? 0, String(pdfRail.text), MANAGED_PDF_FIGURE_TYPE))
+    // A legacy call without a viewport keeps the documented 96 px floor for the short label.
+    expect((screen.figure.layout.margin as MarginContract).r).toBe(96)
   })
 })
 
@@ -2425,6 +2584,51 @@ describe('optional logical viewport for the V2 figure (task 162)', () => {
   it('leaves the V1 caller without viewport support untouched', () => {
     const figure = convertManagedChart(chart(), result({ groups: [BRAND_A], rows: [row({ year: 2024, group: BRAND_A.id }, { value: known(3) })] }))
     expect(figure.layout.width).toBeUndefined()
+  })
+
+  it('wraps a single horizontal chart from its real width, never dividing by the row count', () => {
+    // The EXPORT compiles the figure without a pair frame, so this is the path the
+    // reopened defect named: `groupLabelWrapLength` divided the card width by the
+    // entity-row count, so 30 groups collapsed the wrap to 4 characters and the
+    // figure grew to 7464 px at every tested width. A single label column is one
+    // band: the wrap comes from the real logical width, the selected typography and
+    // the reserved bands — the same width at every row count.
+    const group = (index: number): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`ordinary-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+    })
+    const horizontal = (groups: GroupIdentity[]): ChartResult => result({
+      groups,
+      rows: groups.map((entity) => row({ group: entity.id, segment: 'A' }, { value: known(1), share: known(1) })),
+    })
+    const shareBar = chart({ kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent' })
+    const figureAt = (rowCount: number) => convertManagedChartPresentation(
+      shareBar, horizontal(Array.from({ length: rowCount }, (_, index) => group(index))),
+      { ...v2, viewport: { width: 1600, sizing: 'content' } }, MANAGED_PDF_FIGURE_TYPE,
+    ).figure
+    const thirty = figureAt(30)
+    const fifteen = figureAt(15)
+    const ticktext = (figure: ReturnType<typeof figureAt>) => ((figure.layout.yaxis as AxisContract).ticktext ?? [])
+
+    // An ordinary 25-character name fits one line at 1600 in both profiles.
+    expect(new Set(ticktext(thirty).map((text) => text.split('<br>').length))).toEqual(new Set([1]))
+    // The wrap does not depend on how many rows are drawn: the first fifteen rows
+    // wrap identically whether 15 or 30 groups share the same width.
+    expect(ticktext(thirty).slice(0, 15)).toEqual(ticktext(fifteen))
+    // So the figure is a real 30-row chart, nowhere near the 7464 px artifact.
+    expect(thirty.layout.height).toBeLessThan(2400)
+    // The measured result: one 24 px row per group plus the legend band and the plot's own room.
+    const thirtyMargin = thirty.layout.margin as MarginContract
+    expect(thirtyMargin.l).toBe(314)
+    expect(thirtyMargin.r).toBe(20)
+    expect(thirty.layout.height).toBe(888)
+    // Complete labels: every source character survives.
+    expect(ticktext(thirty).map((text) => text.replaceAll('<br>', ''))).toEqual(Array.from({ length: 30 }, (_, index) => group(index).label))
+    // The screen profile keeps the same single-line wrap at 1600.
+    const screen = convertManagedChartPresentation(
+      shareBar, horizontal(Array.from({ length: 30 }, (_, index) => group(index))),
+      { ...v2, viewport: { width: 1600, sizing: 'content' } }, MANAGED_SCREEN_FIGURE_TYPE,
+    ).figure
+    expect(new Set(((screen.layout.yaxis as AxisContract).ticktext ?? []).map((text) => text.split('<br>').length))).toEqual(new Set([1]))
   })
 })
 
