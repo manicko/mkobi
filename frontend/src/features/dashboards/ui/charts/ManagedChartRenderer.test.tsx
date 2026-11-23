@@ -276,17 +276,15 @@ describe('screen geometry follows the measured width (task 162 recheck)', () => 
   }, 30_000)
 
   it('settles a caller-supplied figure frame as the ceiling, not as a pinned height', () => {
-    // n=30 names cannot be placed in a 1024 px plot at this width, so the caller's
-    // frame must never be re-pinned as a request; whichever height is drawn or
-    // limited, the card never reports one larger than the frame it declared.
+    // An EXACT frame is a caller's own authoring (a fixed export frame), so it is
+    // never re-sized by a host measurement: 960 x 1200 stays the frame, and every
+    // one of the thirty names is placed inside it.
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const chartResult = result({ profile_scatter: ordinary30() })
     render(<ManagedChartRenderer chart={definition} result={chartResult} v2={{ ...v2, viewport: { width: 960, height: 1200 } }} />)
     act(() => observer.emit(960, 1200))
     expect(plotProps.last?.layout.width).toBe(960)
-    // The re-repair placement fits all thirty names at a 1096 px plot, inside the
-    // caller's 1200 px frame, so the card reports its own geometry, not the pinned frame.
-    expect(plotProps.last?.layout.height).toBe(1096)
+    expect(plotProps.last?.layout.height).toBe(1200)
     expect(drawnLabels(plotProps.last!)).toBe(30)
 
     // Same width, fewer names: the frame settles strictly inside the caller's own
@@ -342,6 +340,162 @@ describe('screen geometry follows the measured width (task 162 recheck)', () => 
     fetchSpy.mockRestore()
     readSpy.mockRestore()
     xhrOpen.mockRestore()
+  }, 30_000)
+})
+
+/**
+ * Task 162 round-3 repair: the screen requests an intrinsic size for the
+ * MEASURED width and never promotes a computed height into a ceiling.
+ *
+ * `settledFrame` used to hand the builder the declared frame of the current
+ * rendering (the default-width compiler output) as a `content` ceiling, so a
+ * real 390 px screen — a 332 px content width — was capped at the 1096 px that
+ * the fallback width happened to need and settled as a typed `label_layout_limit`
+ * with zero labels, although the same width fits all thirty at 1748 px.
+ */
+describe('screen geometry requests the measured width only (task 162 repair)', () => {
+  /** The ordinary shape the review measured: thirty brands with a two-line name. */
+  function ordinary30(): ProfileScatter {
+    const groups = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand',
+      id: brandGroupId(`ordinary-${index}`),
+      value: String(index),
+      label: `Обычный бренд ${index + 1} компании`,
+    }))
+    return {
+      year: 2026, x_center: { value: 7.5, reason: null }, y_center: { value: 100, reason: null },
+      points: groups.map((group, index) => ({
+        group,
+        observed_weeks: 1 + (index % 14),
+        total_rating: 100 + index * 30,
+        aww: 10 + ((index * 7) % 90),
+      })),
+    }
+  }
+
+  const scatterDefinition = () => chart({
+    id: 'weekly-weight-scatter', code: 'G11', kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks',
+  })
+  const scatterResult = () => result({ profile_scatter: ordinary30() })
+
+  /** Every label of the ordinary fixture actually drawn by a figure. */
+  function drawnLabels(figure: { layout: unknown } | null): number {
+    const annotations = (figure?.layout as {
+      annotations?: Array<{ showarrow?: boolean; text?: string | number }>
+    } | undefined)?.annotations ?? []
+    return annotations.filter((annotation) => annotation.showarrow === false
+      && typeof annotation.text === 'string' && annotation.text.includes('Обычный')).length
+  }
+
+  /** The independent builder's figure for one explicit request, without the adapter. */
+  function builtWith(width: number, height?: number) {
+    return convertManagedChartPresentation(
+      scatterDefinition(), scatterResult(),
+      { ...v2, viewport: height === undefined
+        ? { width, sizing: 'content' }
+        : { width, height, sizing: 'content' } },
+    ).figure
+  }
+
+  /** The independent builder's figure for any chart/result at an explicit request. */
+  function builtWithFor(
+    definition: PackageChartDefinition, chartResult: ChartResult, width: number, height: number,
+    sizing: 'fixed' | 'content' = 'content',
+  ) {
+    return convertManagedChartPresentation(
+      definition, chartResult, { ...v2, viewport: { width, height, sizing } },
+    ).figure
+  }
+
+  beforeEach(() => {
+    observer.reset()
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly entry: (typeof observer.instances)[number]
+      constructor(callback: (entries: Array<{ contentRect: { width: number; height: number } }>) => void) {
+        this.entry = { callback, observer: this, targets: [] }
+        observer.instances.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      unobserve(target: Element) { this.entry.targets = this.entry.targets.filter((item) => item !== target) }
+      disconnect() { this.entry.targets = [] }
+    })
+  })
+
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('places all thirty labels at a 332 px content width on a 390 px screen, with no false 1096 cap', () => {
+    // Pre-fix witness (measured on the unchanged code with the same fixture):
+    //   { width: 332, sizing: 'content' }                  -> height 1748, 30 labels
+    //   { width: 332, height: 1096, sizing: 'content' }    -> height 1096,  0 labels
+    // The screen path produced the second one: the 1096 px the fallback width
+    // needed came back as a ceiling.
+    render(<ManagedChartRenderer chart={scatterDefinition()} result={scatterResult()} v2={v2} />)
+    const before = plotProps.last?.layout.height
+    act(() => observer.emit(332, 460))
+
+    // The measured width is the whole request: no promoted 1096 / stale 460 cap.
+    expect(plotProps.last?.layout.width).toBe(332)
+    expect(plotProps.last?.layout.height).toBe(1748)
+    expect(plotProps.last?.layout.height).toBeLessThanOrEqual(2400)
+    expect(plotProps.last?.layout.height).not.toBe(1096)
+    expect(plotProps.last?.layout.height).not.toBe(before)
+    // Every ordinary label is placed: no typed limit and nothing is hidden.
+    expect(drawnLabels(plotProps.last)).toBe(30)
+    expect(screen.getByTestId('managed-chart-weekly-weight-scatter')).toHaveAttribute('data-chart-state', 'ready')
+    expect(screen.queryByTestId('managed-chart-state-weekly-weight-scatter')).not.toBeInTheDocument()
+    // The drawn geometry is exactly the independent builder's for that width.
+    expect(plotProps.last?.layout).toEqual(builtWith(332).layout)
+  }, 30_000)
+
+  it('widens then narrows again: the compact wide result returns and no height accumulates', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const readSpy = vi.spyOn(axiosInstance, 'get')
+    const xhrOpen = vi.spyOn(XMLHttpRequest.prototype, 'open')
+    render(<ManagedChartRenderer chart={scatterDefinition()} result={scatterResult()} v2={v2} />)
+
+    // Narrow phone card first: the content needs its own tall geometry.
+    act(() => observer.emit(332, 460))
+    expect(plotProps.last?.layout.width).toBe(332)
+    expect(plotProps.last?.layout.height).toBe(1748)
+    expect(drawnLabels(plotProps.last)).toBe(30)
+
+    // Widen: the enlarged narrow geometry is NOT fed back, so the card returns to
+    // the compact wide result (all thirty labels in the default 460 px figure).
+    act(() => observer.emit(1366, 1748))
+    expect(plotProps.last?.layout.width).toBe(1366)
+    expect(plotProps.last?.layout.height).toBe(460)
+    expect(drawnLabels(plotProps.last)).toBe(30)
+
+    // Narrow again: that width's own honest geometry, never the wide compact frame
+    // and never an accumulated height.
+    act(() => observer.emit(332, 460))
+    expect(plotProps.last?.layout.width).toBe(332)
+    expect(plotProps.last?.layout.height).toBe(1748)
+    expect(plotProps.last?.layout.height).toBeLessThanOrEqual(2400)
+    expect(drawnLabels(plotProps.last)).toBe(30)
+
+    // Geometry is presentation only: the resize reaches the figure and nothing else.
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(readSpy).not.toHaveBeenCalled()
+    expect(xhrOpen).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
+    readSpy.mockRestore()
+    xhrOpen.mockRestore()
+  }, 30_000)
+
+  it('keeps an explicitly caller-authored frame as the effective ceiling', () => {
+    // A caller's own frame is authored, not computed: it stays the bound the
+    // discovery may not exceed, and its width stays authoritative. At 210 px no
+    // thirty-label layout fits even the whole-figure limit (measured: 2400 px,
+    // typed limit, zero labels), so a 600 px authored ceiling is a real bound.
+    const authored = chart({ id: 'authored-frame', code: 'G11', kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const ceilingResult = result({ profile_scatter: ordinary30() })
+    render(<ManagedChartRenderer chart={authored} result={ceilingResult} v2={{ ...v2, viewport: { width: 600, height: 600, sizing: 'content' } }} />)
+    act(() => observer.emit(210, 600))
+    expect(plotProps.last?.layout.width).toBe(210)
+    expect(plotProps.last?.layout.height).toBe(600)
+    expect(drawnLabels(plotProps.last)).toBe(0)
+    expect(drawnLabels(plotProps.last)).toBe(drawnLabels(builtWithFor(authored, ceilingResult, 210, 600)))
   }, 30_000)
 })
 

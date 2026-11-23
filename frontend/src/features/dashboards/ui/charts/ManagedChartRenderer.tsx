@@ -12,7 +12,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box } from '@mui/material'
 import type { Config, ModeBarDefaultButtons } from 'plotly.js'
-import type { Layout } from 'react-plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
 import { PLOTLY_CHART_DEFAULT_CONFIG } from '../../../../shared/components/plotlyChartConfig'
@@ -81,13 +80,14 @@ function plotlyConfig(
  * scroll and sub-pixel jitter of one logical pixel must not re-allocate a figure,
  * so a width is rounded and compared with the last accepted one.
  *
- * The measurement is a sizing REQUEST for the measured width
- * (`sizing: 'content'`), never an exact frame. A host reports the height the
- * previously drawn figure had, so echoing it back would pin an enlarged geometry
- * that was computed for an older width and keep the card tall after it widened
- * (task 162 recheck). `{@link useLogicalViewport}` also hands over the declared
- * frame of the current rendering, which the builder uses as the ceiling a
- * content discovery must not exceed.
+ * The measurement is an intrinsic sizing REQUEST for the measured width
+ * (`sizing: 'content'`), never an exact frame and never capped by a height. A
+ * host reports the height the previously drawn figure had, so echoing it back —
+ * or adopting the figure compiled at the fallback width — would pin a geometry
+ * that was computed for another width: a 390 px card capped at the fallback
+ * width's height settled as a typed limit with no labels at all (task 162
+ * repair). The builder therefore discovers the height the width needs, bounded
+ * by its own whole-figure limit; only a frame a caller authored itself bounds it.
  */
 function useLogicalViewport(host: HTMLDivElement | null, enabled: boolean): ManagedFigureViewport | null {
   const [measured, setMeasured] = useState<{ readonly width: number } | null>(null)
@@ -114,23 +114,39 @@ function useLogicalViewport(host: HTMLDivElement | null, enabled: boolean): Mana
 }
 
 /**
- * The sizing request a measured width becomes, bounded by the declared frame.
+ * The viewport the screen figure is compiled with, for one measured width.
  *
- * The width is the measurement's authority. The height is the declared frame of
- * the current rendering (a caller's own measured frame, or the builder's default),
- * and it is supplied as a `content` ceiling: the builder discovers the height the
- * width actually needs and may not exceed that frame. A previously enlarged
- * height therefore never returns as a new requirement, and a caller's exact frame
- * stays the bound (task 162 recheck).
+ * The measured width is the authority, and the request is always a `content`
+ * (intrinsic) discovery. The only height that survives is one the CALLER authored
+ * on its own viewport: an explicit bound keeps its height as the ceiling the
+ * discovery may not exceed. A caller that pinned an exact `fixed` frame keeps it
+ * exactly, byte-for-byte as before the adapter existed. No height computed from
+ * a previous or fallback-width rendering is ever promoted into a bound.
  */
-function settledFrame(
+function authoredViewport(
   measured: ManagedFigureViewport,
-  declared: Partial<Layout> | null,
+  authored: ManagedFigureViewport | undefined,
 ): ManagedFigureViewport {
-  const ceiling = declared?.height
-  return typeof ceiling === 'number' && Number.isFinite(ceiling) && ceiling > 0
-    ? { width: measured.width, height: Math.round(ceiling), sizing: 'content' }
-    : measured
+  // A caller-authored exact frame is not re-sized by a host measurement.
+  if (authored?.sizing !== 'content') return authored ?? measuredRequest(measured)
+  const bound = authored.height
+  return typeof bound === 'number' && Number.isFinite(bound) && bound > 0
+    ? { width: measured.width, height: Math.round(bound), sizing: 'content' }
+    : measuredRequest(measured)
+}
+
+/**
+ * The sizing request a measured width becomes.
+ *
+ * The measurement is the whole request: `useLogicalViewport` already returns a
+ * width-only `content` request, and the builder owns the intrinsic height
+ * discovery and its whole-figure limit. No layout height is promoted into a
+ * bound here — the declared frame of the current rendering is a computed
+ * output, and a caller's own frame travels in `v2.viewport` and is honoured by
+ * the builder as its ceiling.
+ */
+function measuredRequest(measured: ManagedFigureViewport): ManagedFigureViewport {
+  return { width: measured.width, sizing: 'content' }
 }
 
 /**
@@ -150,21 +166,16 @@ function settledFrame(
 export function ManagedChartRenderer({
   chart, result, onState, showTitle = true, v2, replacePngModeBarButton = false,
 }: ManagedChartRendererProps) {
-  // V2 plots discover their geometry at the measured host width. The conversion
-  // without a viewport gives the declared frame of that rendering, which the
-  // measured request settles against (task 162 recheck).
+  // A V2 plot discovers its intrinsic geometry at the measured host width. Only
+  // the width is taken from the measurement; a height is used solely when the
+  // CALLER authored one on its own viewport (a fixed export frame or an explicit
+  // bound), never the computed height of the current rendering (task 162 repair).
   const enabledViewport = v2 !== undefined
-  const declared = useMemo(
-    () => v2 === undefined
-      ? null
-      : convertManagedChartPresentation(chart, result, v2).figure.layout,
-    [chart, result, v2],
-  )
   const [host, setHost] = useState<HTMLDivElement | null>(null)
   const measured = useLogicalViewport(host, enabledViewport)
   const input = useMemo<ManagedV2FigureInput | undefined>(
-    () => v2 === undefined ? v2 : (measured === null ? v2 : { ...v2, viewport: settledFrame(measured, declared) }),
-    [v2, measured, declared],
+    () => v2 === undefined || measured === null ? v2 : { ...v2, viewport: authoredViewport(measured, v2.viewport) },
+    [v2, measured],
   )
   const presentation = useMemo(
     () => convertManagedChartPresentation(chart, result, input),

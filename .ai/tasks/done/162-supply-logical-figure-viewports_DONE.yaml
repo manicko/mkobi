@@ -373,3 +373,143 @@ repair_20261124:
       NOT claimed. Replay a production drag-resize on a 30-point G11: confirm the
       card settles at the measured width's compact height, keeps every label at wide
       widths, and shows the typed limit instead of a stale tall frame when narrow.
+
+codex_review_2d5592f7:
+  date: '2026-11-23'
+  revision: 2d5592f7
+  report: .ai/plans/codex/62-dashboard-rendering-boundaries.md
+  verdict: reopened
+  failed_criteria:
+  - 'settledFrame invents a ceiling from the default-width compiler output: width332 + height1096 yields
+    zero labels; uncapped width332 yields 30 labels at height1748.'
+  revision_instructions:
+  - Pass the measured width as an intrinsic screen-size request without promoting a computed/default or
+    previous layout height to a caller-authored ceiling. Only preserve an actually explicit supported
+    caller bound; the global whole-figure limit remains authoritative.
+  - Retain wide shrinking, width deduplication, zero/nonfinite/unmount guards, fixed-export compatibility
+    and zero analytic requests. Do not solve this by accepting a typed limit where the same legal compiler
+    input demonstrably fits.
+  required_evidence:
+  - Through the real renderer and converter, use actual 332 px content width on a 390 screen, then widen
+    and narrow again. Require all ordinary30 labels within2400 and no false 1096 cap, plus the existing
+    compact wide result and request-free resize.
+  next_action_owner: DeepSeek V4.1 Flash
+  verification_owner: Codex
+
+repair_20261124b:
+  date: '2026-11-24'
+  executor: DeepSeek V4.1 Flash
+  baseline_revision: a0b27ef5
+  review_consumed:
+    - codex_review_2d5592f7 (this file)
+    - .ai/plans/59-dashboard-rendering-boundaries-repair.md (block 162)
+    - .ai/tmp/audit-166.md (section 1, 162)
+  finding: >-
+    Confirmed in code before changing anything. ManagedChartRenderer::settledFrame
+    took `declared.height` — the layout height of the figure compiled at the
+    FALLBACK width (no viewport: the G11 default 960) — and passed it as the
+    `content` CEILING for the measurement. managedChartV2Figure::viewportFrame
+    then settled min(ceiling, needed), so a real 390 px screen (332 px content
+    width) was capped at the 1096 px the fallback width happened to need and
+    reported a typed label_layout_limit with ZERO labels. The same width without
+    a cap needs 1748 px for all thirty labels. A computed/default/previous output
+    was therefore promoted into a caller-authored bound.
+  representation: |
+    The screen request is now width-only: `{ width, sizing: 'content' }`.
+    ManagedChartRenderer:
+      useLogicalViewport is unchanged in measurement policy (rounds, dedupes,
+        ignores zero/non-finite, disconnects on unmount) and returns a
+        width-only content request.
+      settledFrame (which read the computed `declared.height`) is removed, with the
+        redundant `declared` conversion it needed. `authoredViewport(measured,
+        v2.viewport)` is the only place a height can survive, and it reads only
+        the CALLER's own viewport:
+          - `fixed` (a bare `{ width, height }`, e.g. a fixed export frame):
+            kept exactly as authored, never re-sized by a host measurement.
+          - `content` WITH an explicit caller height: that height stays the
+            ceiling the discovery may not exceed, width from the measurement.
+          - anything else (no caller viewport, or a content request without a
+            height): `{ width, sizing: 'content' }`.
+      No layout height and no measured host height is ever promoted into a bound.
+    managedChartFigureType.ts / managedChartV2Figure.ts are UNCHANGED: the
+    content/fixed discriminator, the explicit `content` ceiling and the
+    whole-figure limit (G11_MIN_GROWTH_CEILING_PX = 2400, plot ceiling 2264)
+    already express exactly this contract. The ManagedFigureViewport type was
+    not widened; no second input was added.
+  caller_authored_vs_computed: |
+    The two are now different sources, not different values:
+      - computed/default/previous: produced by convertManagedChartPresentation from
+        the current data at the fallback width, or the host's reported content
+        height. The screen path never reads either into the request any more (the
+        `declared` conversion that fed settledFrame is gone).
+      - caller-authored: the `v2.viewport` object the caller passed in — a fixed
+        export frame (`{ width, height }`) or an explicit `content` bound. Only
+        this object supplies a height, and only its height is honoured.
+    A caller-authored frame stays byte-compatible: a fixed frame is used verbatim
+    (960x1200 stays 960x1200); an explicit content ceiling still bounds the
+    discovery (210 px width under a 600 px authored ceiling settles at 600 with
+    the typed limit, never past it).
+  files:
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  pre_fix_failure: |
+    The new cases were written first, against the unchanged renderer and the real
+    converter, and run:
+      - "places all thirty labels at a 332 px content width on a 390 px screen,
+        with no false 1096 cap" ->
+        AssertionError: expected 1096 to be 1748 (the emitted figure carried the
+        invented 1096 px ceiling).
+      - "widens then narrows again: the compact wide result returns and no height
+        accumulates" -> AssertionError: expected 1096 to be 1748 (same cause).
+    Result at that point: 2 failed / 1 passed (the caller-authored case already
+    held) out of 45 tests in the file.
+    A temporary probe (deleted, never staged) reproduced the exact Codex witness
+    with the ordinary-30 fixture on the real converter:
+      {width:332, sizing:content}                 -> height 1748, 30 labels, ready
+      {width:332, height:1096, sizing:content}    -> height 1096,  0 labels,
+                                                     label_layout_limit
+  tests: |
+    ManagedChartRenderer.test.tsx, describe "screen geometry requests the measured
+    width only (task 162 repair)" (real renderer + real convertManagedChartPresentation):
+      1. 332 px content width (390 screen): width 332, height 1748, <= 2400,
+         height is neither 1096 nor the pre-measurement declared frame, all 30
+         labels drawn, data-chart-state ready with no limit notice, and the whole
+         emitted layout equals the independent builder's for {332, content}.
+      2. 332 -> 1366 -> 332: 1748 -> 460 -> 1748, all 30 labels at each step, no
+         accumulated height, and fetch / axiosInstance.get / XMLHttpRequest.open
+         spies stay uncalled across the whole sequence (zero-request negative
+         control).
+      3. an explicit caller-authored frame is still the effective ceiling: 210 px
+         width under a 600 px authored content ceiling settles at 600 with the
+         typed limit and zero labels — identical to the independent builder.
+    Retained recheck case "settles a caller-supplied figure frame as the ceiling,
+    not as a pinned height": a caller's EXACT 960x1200 frame is its own authoring,
+    so it is not re-sized by a measurement (960x1200, all 30 labels) — fixed
+    export compatibility, unchanged from the pre-adapter contract.
+    Also retained: zero/non-finite ignored, dedupe of an unchanged width, observer
+    disconnect on unmount, V1/unobserved caller.
+  commands:
+    - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
+      status: passed
+      detail: 24 files, 513 tests passed (505 at baseline + 8 new cases).
+    - command: .\Makefile.ps1 fe-lint
+      status: passed
+      detail: eslint . -> no errors, no warnings.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built in 5.07s.
+  notes:
+    - >-
+      Export path untouched: managedDashboardExport::planForInput still discovers
+      { width, sizing: 'content' } and pins { width, height: settled } for the
+      render; fixed/omitted callers keep their exact viewport. No export test
+      changed or loosened.
+    - >-
+      Unrelated working-tree file left untouched and unstaged:
+      model/managedDashboardPdfPlan.test.ts (pre-existing newline change).
+  codex_owned_visual_acceptance:
+    - >-
+      NOT claimed. Replay in a real browser: a 390 px screen on a 30-point G11
+      card must settle at the measured width's own content height with all thirty
+      labels and no limit notice, widening must return the compact card, and the
+      devtools request panel must stay empty across the resize.
