@@ -69,7 +69,7 @@ import { ManagedChartCard } from './ManagedChartCard'
 import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
 import { resolveFigureCaptions, resolveV2DashboardPresentation, acceptedSelectionLabels } from './managedDashboardLayoutState'
-import { pairFramesFor, DEFAULT_PAIR_SLOT_WIDTH_PX } from './managedDashboardPairFrames'
+import { pairFramesFor, pairMemberRailText, DEFAULT_PAIR_SLOT_WIDTH_PX } from './managedDashboardPairFrames'
 import type { PairFrame } from '../charts/managedChartPairFrame'
 import { MANAGED_SCREEN_FIGURE_TYPE } from '../charts/managedChartFigureType'
 import { ManagedDashboardActions } from './ManagedDashboardActions'
@@ -1247,17 +1247,17 @@ function ManagedV2DashboardView({
   // figure packs at that real paper width and the pair band covers both members
   // (task 160 4d8ce734). Without a frame nothing is added. A member that draws no
   // rail keeps the `20` px band and therefore packs the slightly wider paper.
-  const figureFor = (definitionId: string, frame: PairFrame | null): ManagedV2FigureInput => frame === null
+  const figureFor = (drawsRail: boolean, frame: PairFrame | null): ManagedV2FigureInput => frame === null
     ? figureInput
     : {
       ...figureInput,
       pairFrame: {
         wrapLength: frame.wrapLength, labelGutter: frame.labelGutter, topBand: frame.topBand,
         rowPitch: frame.rowPitch,
-        legendInset: {
-          labelGutter: frame.labelGutter,
-          railText: pairSources.get(definitionId)?.definition?.show_duration_average === true ? frame.railText ?? '' : '',
-        },
+        // The frame's rail text goes only to the member that DRAWS the rail - the
+        // pair's own condition, from the same owner that resolved the paper width
+        // (task 160 R4).
+        legendInset: { labelGutter: frame.labelGutter, railText: pairMemberRailText(frame, drawsRail) },
       },
     }
   let state: ReactNode = null
@@ -1306,7 +1306,7 @@ function ManagedV2DashboardView({
           measureLabel={row.response.context.measures.selected_label} audience={row.chart.scope.audience}
           effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
           businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage}
-          v2={row ? figureFor(definition.id, frame) : figureInput}
+          v2={row ? figureFor(definition.show_duration_average === true, frame) : figureInput}
           exportCapture={exportCapture} /> : null
       }} />}
   </Stack>

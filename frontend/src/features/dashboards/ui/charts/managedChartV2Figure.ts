@@ -1139,7 +1139,16 @@ function profileStack(
   // A paired section hands over its shared rail TEXT, but the band is always the
   // member's own band at its own gutter: handing over a band computed at another
   // gutter would let the rail overflow this member's plot.
-  const railText = pairLegendInset(input)?.railText ?? widestRailText(annotations)
+  //
+  // A paired section hands its shared text to the member that DRAWS the rail only
+  // (`managedDashboardPairFrames::pairMemberRailText`), the same condition the
+  // pair resolves each paper width with, so `railText` and `rightBand` below
+  // always describe the same member. An inset that carries an EMPTY text must
+  // therefore stay empty: `averageRailBandPx` floors at 96, and falling back to
+  // the figure's own text would only mask that with an arbitrary band. The
+  // `widestRailText` fallback belongs to a caller with no pair frame at all.
+  const inset = pairLegendInset(input)
+  const railText = inset === undefined ? widestRailText(annotations) : inset.railText
   const railBand = averageRailBandPx(
     validViewport(input)?.width ?? AVERAGE_RAIL_DEFAULT_WIDTH_PX, leftMargin, railText, type,
   )

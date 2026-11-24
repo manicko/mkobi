@@ -1701,3 +1701,122 @@ repair_4d8ce734:
       percentages, at both typography profiles and for the three-/30-entity populations.
       Logical-pixel assertions are explicitly not visual acceptance.
   blockers: []
+  validator_fixup_round6:
+    date: '2026-11-24'
+    validator_report: .ai/tmp/validation-round6.md
+    scope: >-
+      The four items the round-6 Validator raised against 8e95a72e: F4 (wrong export
+      numbers in this record and in the commit message), F5 (an understated fixture
+      caveat with a wrong reason) and R4 (the rail-text asymmetry). Nothing else in
+      repair_4d8ce734 was rewritten; F4 and F5 are corrected HERE, and the numbers
+      quoted earlier in this file are superseded by this block.
+    verdicts:
+      F4: corrected (this block)
+      F5: corrected (this block)
+      R4: real, fixed in code and pinned by a test
+    F4_export_heights_unchanged_corrected:
+      problem: >-
+        repair_4d8ce734.export_heights_unchanged (and the 8e95a72e commit message)
+        cited G05 height 360 {t 76, r 105/97/96, l 218} and G06 height 360 {t 86,
+        r 20, l 218} as export numbers. They are the PAIR-PATH SCREEN values of this
+        record's own unit fixture; they are not what the export seam compiles.
+      measured_at_head_8e95a72e: >-
+        The frame-free compile of the CAPTURED fixture over the real modules gives
+        G05 {height 360, t 76, l 218, r 105/97/96, b 54} and G06 {height 360, t 86,
+        l 218, r 20, b 54} at 1600/1287/960 in THIS worktree, both before and after
+        the R4 change below.
+      the_validators_numbers_are_the_real_export: >-
+        The Validator's real-export figures (G05 h 1030 {t 76, l 314, r 132/124/119,
+        b 54}; G06 h 1030 {t 76, l 314, r 20, b 54}) come from the real exported
+        figure path (the settled 1600-wide export document, title band included),
+        not from the capture compile above. Both agree on the only claim this
+        record needs: the export path compiles NO pair frame, so 160's change
+        cannot move export geometry, and 165's accepted widths do not move.
+      conclusion: unchanged and still true - export geometry did not move.
+      reproduce_this_worktree: >-
+        A temporary vitest probe that loaded fixtures.json (the captured document),
+        took snapshot.charts and response.charts for duration-mix and ad-type-mix,
+        and called convertManagedChart(definition, response, {paletteId:'D',
+        dimensionMode:'brand', viewport:{width, sizing:'content'}},
+        MANAGED_PDF_FIGURE_TYPE) at 1600/1287/960 with NO pairFrame; deleted after
+        reading.
+      reproduce_the_exporters_numbers: >-
+        Same probe against the exported 1600 px document the exporter produces (the
+        Validator's own reproduction, .ai/tmp/validation-round6.md section 2.6).
+    F5_fixture_caveat_rewritten: |
+      The unit fixture reproduces the packing RELATIONSHIP and both band values
+      (horizontalLegendBand(six, screen, 580) = 86, ...(six, screen, 313) = 132); it
+      does NOT reproduce the capture's 218 px gutter or its 86 px / 139 px plot
+      tops. The earlier sentence calling 142 px "a different wrap rule" was wrong:
+      the same owner measures 218 px for those 24-character labels at any wrap, and
+      142 px is this build's character-chunk wrap of the same labels at
+      wrapLength 23. The capture's 218 px gutter and 86/139 -> aligned tops remain
+      Codex's browser acceptance.
+    R4_rail_asymmetry:
+      verdict: real
+      question_as_asked: can two members of one pair differ in show_duration_average?
+      answer: >-
+        Yes. The flag is a free boolean (src/mkobi/dashboard_packages/models.py:236,
+        `show_duration_average: bool = False`); the backend only REQUIRES it on a
+        duration profile (models.py:444-446, `if not chart.show_duration_average:
+        raise ValueError(...)` inside _validate_v2_duration_profile) and never
+        forbids it elsewhere, so a share bar may declare it.
+      can_it_misreserve: |
+        Yes, in the round-6 shape. The pair resolves a member's paper from ONE
+        condition (managedDashboardPairFrames::ownPaperWidth):
+
+          const rightBand = source.definition?.show_duration_average === true
+            ? averageRailBandPx(slotWidth, labelGutter, railText, type)
+            : PAIR_NARROW_RIGHT_BAND_PX
+
+        and the figure takes the same branch, but sizes railBand from the text it
+        is handed (managedChartV2Figure::profileStack):
+
+          const rightBand = chart.show_duration_average ? railBand : 20
+
+        Handing the section text to EVERY member (the state left by 8e95a72e) made
+        a flagged-but-no-rail member reserve averageRailBandPx(text) - 96 px at
+        its floor - while the pair had packed it at 20 px: 76 px less paper than
+        the pair resolved, and untested.
+      fix: >-
+        The rule that hands the text now lives in one exported owner,
+        managedDashboardPairFrames::pairMemberRailText(frame, drawsRail) =
+        `drawsRail ? frame.railText ?? '' : ''`, and ManagedDashboardView calls it
+        from the member's own flag - the pair's exact condition. The figure's
+        inset keeps an EMPTY text empty (an explicit undefined check instead of
+        `??`, which treated '' as absent), so an inset can never silently fall
+        back to the figure's own text and mask a band.
+      measured: >-
+        Fixture: three groups, six 25-character entries, section text 'Av 20 s',
+        slot 627, gutter 84 (the case's own assertions). Pair papers: rail member
+        627 - 84 - 96 = 447; non-rail member 627 - 84 - 20 = 523. After the fix the
+        rail member compiles r 96 / paper 447 and the non-rail member r 20 / paper
+        523 - each the pair's own number; both reserve the ONE shared band as
+        margin.t.
+      test: >-
+        managedChartConversion.test.ts, 'packs each pair member at the paper width
+        the pair resolved from its rail flag'. It drives pairFramesFor and the real
+        forwarding owner. Pre-fix (pairMemberRailText returning the text
+        unconditionally) it fails `expected 'Av 20 s' to be ''`.
+      reproduce: >-
+        cd frontend; npx vitest run
+        src/features/dashboards/ui/charts/managedChartConversion.test.ts
+        -t 'packs each pair member at the paper width'
+    gates_after_the_fixup:
+      focused: >-
+        cd frontend; npx vitest run src/features/dashboards/ui/charts
+        src/features/dashboards/model src/features/dashboards/__tests__ -> 38
+        files / 859 tests passed
+      full: 'cd frontend; npx vitest run -> 87 files / 1637 tests passed'
+      lint: '.\Makefile.ps1 fe-lint -> eslint . -> clean, exit 0'
+      typecheck: 'cd frontend; npx tsc -b -> exit 0, no output'
+      build: 'cd frontend; npm run build -> built in 5.26 s (only the pre-existing >500 kB chunk notice)'
+    changed_files:
+      - frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+      - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+      - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+      - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+      - .ai/tasks/done/160-reserve-readable-chart-legends_DONE.yaml
+    not_touched:
+      - frontend/src/features/dashboards/model/managedExportRenderPlan.ts (165)
+      - the model/export tests and frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts

@@ -108,6 +108,21 @@ function ownPaperWidth(
 }
 
 /**
+ * The rail text a paired member's figure receives (task 160 R4).
+ *
+ * The pair resolves a member's paper from ONE condition - whether that member
+ * declares the Av rail - and the figure takes its own band from the same flag
+ * (`chart.show_duration_average ? railBand : 20`). The text therefore belongs to
+ * the member that draws the rail and to nobody else: a rail-less member keeps the
+ * `20` band the pair reserved for it, and a rail member sizes its band from the
+ * section's real text. Neither a leaked nor a withheld text can then disagree
+ * with the pair, because the condition is this one function.
+ */
+export function pairMemberRailText(frame: PairFrame, drawsRail: boolean): string {
+  return drawsRail ? frame.railText ?? '' : ''
+}
+
+/**
  * The frame for every chart in every paired horizontal section, keyed by chart
  * id. A chart that is not in a paired horizontal section is absent.
  *
