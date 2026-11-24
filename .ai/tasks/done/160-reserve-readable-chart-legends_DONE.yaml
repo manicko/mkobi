@@ -997,3 +997,185 @@ repair_20261123:
       30-entry G01 at 1920 / 1366 / 390 in both profiles (all 30 inside the clip, no scroll),
       the real tick rectangles at 390, the G05 Av rail complete at the PDF boundary, and the
       ordinary production PNG/PDF. Logical-pixel assertions are explicitly not visual acceptance.
+codex_review_d2fb5359:
+  date: '2026-11-23'
+  revision: d2fb5359
+  verifier: Codex
+  report: .ai/plans/codex/64-dashboard-visible-labels-and-work-budgets.md
+  verdict: reopened
+  next_action_owner: DeepSeek V4.1 Flash
+  verified_improvements:
+  - Horizontal wrapping no longer divides by entity count.
+  - Full right legends, narrow tick alignment and PDF Av rails pass real rendering.
+  failed_criteria:
+  - Dense production PDF G05 has zero visible percentage labels out of 90; actual Plotly marks all bartext
+    display:none at width 1368 / height 924 despite wide one-third segments.
+  - Single-line groupRowPitch=24 ignores PDF in-bar typography and Plotly TEXTPAD=3 on each side. Horizontal
+    top-band room is still charged twice.
+  - 'verticalLegendFigureHeight adds bands to the old whole-figure minima: unpressured small G01 350->452,
+    weekly 420->522, vertical profile 400->502. This needlessly changes the reference-shaped layout.'
+  revision_instructions:
+  - Derive horizontal row space from both full wrapped tick labels and actual in-bar text/padding at the
+    selected profile. Preserve the usual gap where it fits; use a compact positive 0.05 gap for dense
+    horizontal figures when needed. Derive pitch and gap together through the existing shared policy,
+    never a fixed fixture height.
+  - Reserve actual top/bottom bands once; remove the duplicate topBand-48 charge. Preserve full Av text
+    and paired alignment.
+  - Preserve whole-figure minima with max(existingWholeFigureMinimum, legendEnvelope + actualBands), not
+    max(minimum,envelope)+bands. Keep correctly enlarged dense legends and explicit overflow limits.
+  - Preserve source numeric values, complete API-ranked groups, integer label formatting, colour identity,
+    actual fonts, 9 pt floor and all resource bounds. Do not disable uniformtext protection for truly
+    tiny segments or count hidden SVG nodes as visible labels.
+  required_evidence:
+  - Use the preserved exact thirty-entity eleven-family fixture. On production G05/G06 and corresponding
+    horizontal families, count visible nonzero-bbox bartext with computed display, not only trace.text/DOM
+    nodes. Ordinary wide one-third segments must retain all required integer percentages.
+  - Real Plotly diagnostics prove 1020px/gap0.05 draws all 90 labels at the declared 17px, unlike the
+    current 924px/gap0.2. Derive actual geometry and recheck the real command/page planner; diagnostic
+    variants are not production artifacts.
+  - Verify effective drawn font size including Plotly transforms, not only textfont.size or a CSS
+    declaration; an auto-shrunk visible label must not falsely qualify the 9 pt PDF floor.
+  - Small reference-shaped figures retain baseline minimum heights when legends fit; dense legends remain
+    fully inside actual clip rectangles. Recheck both profiles, 1920/1366/390, pairs, Av rail, PNG and
+    full PDF.
+
+repair_d2fb5359:
+  date: '2026-11-24'
+  baseline_revision: acfe1694
+  executor: DeepSeek V4.1 Flash
+  review_consumed:
+    - .ai/plans/codex/64-dashboard-visible-labels-and-work-budgets.md (section '## 160 — visible bar labels')
+    - .ai/tmp/research-160d.md (full)
+  premises_verified_in_code: |
+    All three reopened criteria were read in the installed Plotly 3.5.1 source and in
+    managedChartV2Figure.ts before editing:
+      (i) dense horizontal figures hid every in-bar label because the row band was sized
+          only from tick labels: groupRowPitch returned MIN_ROW_PITCH_PX = 24 for a
+          single-line group, so the PDF row band (plot/30 ~ 25.9) x (1 - again coerced
+          0.2) - 2*TEXTPAD(3) left ~14.7 px for a 17 px label whose uniformtext.minsize
+          is 16 (traces/bar/plot.js:611-612, :780-783, :806-808; uniform_text.js:49);
+      (ii) no horizontal trace emitted bargap, so Plotly coerced its own 0.2
+          (traces/bar/layout_defaults.js:58) and primary figure height charged the top band
+          twice: horizontalPlotHeight(...) + (topBand - 48), with horizontalPlotHeight
+          already containing topMargin once;
+      (iii) verticalLegendFigureHeight(envelope) = envelope + 48 + 54 took the chart's
+          whole-figure minimum as content and added bands after it, so an unpressured
+          small G01 grew 350 -> 452, weekly 420 -> 522, vertical profile 400 -> 502.
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  not_changed_deliberately:
+    - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (pre-existing
+      other-agent newline edit, left dirty and unstaged)
+    - frontend/src/features/dashboards/ui/charts/managedScatterLabels.ts (task 163's charge
+      repair, do not touch)
+  geometry_policy: |
+    One pure function, managedChartV2Figure.ts::rowBand(labels, type, floorPx,
+    widestLabelText), decides the row pitch and the bar gap together:
+      tickPitch = groupRowPitch(labels, type)        (the existing floor, unchanged as a floor)
+      textBox   = ceil(len(widest drawn label) * AVERAGE_CHARACTER_EM(0.7) * labelPx)
+      required  = textBox * (labelPx - 1)/labelPx + 2 * BAR_TEXT_PAD_PX(3)   (the §3.2 inequality)
+      pitch     = max(tickPitch, floorPx)            (floorPx = pairFrame.rowPitch when paired)
+      if pitch * (1 - USUAL_BAR_GAP(0.2)) >= required:
+          barGap = 0.2, pitch unchanged
+      else:
+          barGap = COMPACT_BAR_GAP(0.05), pitch = max(pitch, ceil(required / (1 - 0.05)))
+    The widest label is read from the traces' own `text` (widestBarLabel), never a
+    fixture literal. groupRowPitch keeps its public shape and now returns
+    rowBand(labels, type, MIN_ROW_PITCH_PX, null).pitch, so the pair frame is unchanged
+    and the tick floor is preserved for both members.
+  band_charged_once: |
+    profileStack horizontal: height = horizontalPlotHeight(ids.length, topBand, band.pitch)
+    (the duplicate `+ (topBand - 48)` removed); horizontalPlotHeight already contains
+    topMargin once. bargap: band.barGap is emitted explicitly on every horizontal
+    profileStack, so Plotly can no longer coerce 0.2 (traces/bar/layout_defaults.js:58).
+  minima_composition: |
+    verticalLegendFigureHeight(minimumPx, envelopePx) = max(minimumPx, envelopePx + 48 + 54).
+    marketStack passes legendMinimum = weekly ? 420 : 350 and rightLegendHeight(traces, 0, type)
+    (minimum 0 so the floor can never be double-charged); vertical profileStack passes
+    400 and rightLegendHeight(traces, 0, type). The dense 30-entry cases are past the
+    minimum and keep envelope + 102.
+  tests_written_first: |
+    Written first and run against the HEAD source (acfe1694) with only
+    managedChartV2Figure.ts reverted; six failed for the intended reasons:
+      1. 'derives a horizontal row band from the in-bar label at the fleet width, and emits
+         the gap explicitly' -> expected 14.693333333333335 to be greater than or equal to
+         33.88235294117647 (row inner band vs the 33% label box * minsize/labelPx).
+      2. 'keeps the usual 0.2 gap where it already fits, and takes the compact 0.05 only
+         where needed' -> expected undefined to be close to 0.2 (no bargap was emitted).
+      3. 'charges the horizontal top band once: the figure height already contains it' ->
+         expected 1248 to be 1220 (the 28 px duplicate `topBand - 48` charge).
+      4. 'preserves the whole-figure minima while keeping the enlarged dense legends' ->
+         expected 452 to be 350 (the small G01 minimum).
+      5. 'keeps the base envelope for short legends and only ever grows for wrapped ones'
+         (rewritten old-behaviour assertion) -> expected 452 to be 350.
+      6. 'wraps a single horizontal chart from its real width, never dividing by the row
+         count' (rewritten literal) -> expected 14.213333333333335 to be greater than or
+         equal to 22.588235294117645 at HEAD.
+    The pair-frame and renderer cases encode the KEPT controls (floors, zero overlaps,
+    alignment) and passed at HEAD, as intended; they also pass after the fix.
+  updated_assertions: |
+    Only the assertions research-160d §7.2 names as old behaviour were changed:
+      - managedChartConversion.test.ts 'keeps the base envelope for short legends...'
+        (350 is the WHOLE-FIGURE minimum; 452 -> 350);
+      - managedChartConversion.test.ts dense G05 pitch algebra (drop the duplicate
+        `- 2*margin.t + 48 - 64`; the pitch is (H - t - b)/rows and >= the tick floor);
+      - managedChartConversion.test.ts 'wraps a single horizontal chart...' (drop the
+        copied 888 literal; read the pitch from the figure and assert the inequality);
+      - managedChartPairFrame.test.ts 'keeps labels that never wrap...' (single-line
+        rowPitch is a floor now, >= 24; groupRowPitch([...]) still answers 24);
+      - ManagedChartRenderer.test.tsx 390 case (pitch is a floor: >= the one-advance
+        rule; the owner still answers exactly one advance per line + 4).
+    Kept unchanged: zero adjacent overlaps at 390, complete-label round trips, paired
+    alignment (one wrap/gutter/topBand/pitch, equal height), the G05 Av rail (x 1.025),
+    decl-era legend order/Others, the legend ceiling/typed limit, integer labels (167).
+  measured_outcomes:
+    dense_g05_pdf_1368_height_px: 1418
+    dense_g05_pdf_1368_previous_height_px: 924
+    dense_g05_pdf_1368_gap: 0.05
+    dense_g05_pdf_1368_band_px: '42.333 (30 rows; plot = H - 94 - 54)'
+    dense_g05_pdf_1368_inner_band_px: '34.217 >= 33.882 required (33% box 36 x 16/17)'
+    dense_g05_screen_1368_height_px: 1040
+    dense_g05_screen_1368_previous_height_px: 888
+    dense_g05_screen_1368_gap: 0.05
+    dense_g05_pdf_390_height_px: 4418
+    dense_g05_pdf_390_previous_height_px: 4464
+    single_row_g05_screen_gap: 0.2
+    restored_minima: 'small G01 350, weekly 420, vertical profile 400'
+    dense_legend_figures_unchanged: 'G01 screen 690, G01 PDF 874'
+    figure_bound_headroom:
+      note: >-
+        The dense PDF G05 at the 1368 export width is 1418 px, i.e. 982 px under the 2400
+        admission bound; the screen profile is 1040 px. At the 390 phone width the figure
+        is 4418 px (its many-line tick labels), which is BELOW HEAD's 4464 px for the same
+        input (the band moved the pitch by less than the removed duplicate charge), so this
+        change does not push any figure closer to the 2400 bound than it already was; no
+        bound was raised.
+  results:
+    focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 567 tests passed'
+    full_suite: 'npx vitest run (frontend) -> 87 files, 1617 tests passed'
+    lint: '.\Makefile.ps1 fe-lint -> eslint . -> no errors, no warnings'
+    build: 'npm run build -> tsc -b && vite build -> built (only the pre-existing >500 kB chunk notice)'
+  preserved:
+    - integer label formatting (167), the 9 pt PDF floor, complete 30-entry legends and the
+      typed legend_overflow_limit
+    - paired alignment (one wrap, one gutter, one top band, equal height)
+    - zero adjacent tick overlaps at 390, the G05 Av rail (x 1.025, margin.r derived) and
+      100-percent widths
+    - declared legend order and Others, source numeric values, API group order, colour
+      identity and real fonts
+    - "uniformtext { minsize: labelPx - 1, mode: 'hide' } — genuinely tiny segments keep the documented hide"
+  not_asserted:
+    - >-
+      No test asserts a rendered `display:none` or counts a hidden node as a visible
+      label: vitest has no font engine. The tests assert the §3.2 visibility INEQUALITY on
+      the figure's own constants, the explicit positive gap, the single band charge, the
+      restored minima and the unchanged uniformtext policy.
+  codex_owned_visual_acceptance:
+    - >-
+      NOT produced, NOT claimed. Required: real Plotly boxes over the dense thirty-entity
+      eleven-family replay showing G05/G06 percentage labels with a non-zero bbox and
+      computed display at 1368 and both profiles, the paired rows' baselines, the small
+      reference-shaped 350/420/400 figures, the G05 Av rail, and the PNG/PDF artifacts.

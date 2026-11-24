@@ -30,8 +30,8 @@ import {
   readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
   type ManagedV2FigureInput,
 } from './managedChartPalette'
-import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE } from './managedChartFigureType'
-import { averageRailBandPx } from './managedChartV2Figure'
+import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from './managedChartFigureType'
+import { averageRailBandPx, groupRowPitch } from './managedChartV2Figure'
 import {
   MANAGED_PDF_CHART_GAP_PT,
   MANAGED_PDF_PAGE,
@@ -1142,17 +1142,16 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       const margin = figure.layout.margin as MarginContract
       return (margin.t as number) + (margin.b as number)
     }
-    // The 350 px floor is the legend ENVELOPE; the figure is the envelope plus its bands once.
-    expect(envelopeOf(short)).toBe(350)
-    expect(short.layout.height).toBe(350 + bandsOf(short))
-    expect(short.layout.height).toBe(452)
-    // The reservation is a floor: a few wrapped lines still fit under the 350 px envelope.
-    expect(envelopeOf(wrapped)).toBe(envelopeOf(short))
+    // 350 is the WHOLE-FIGURE minimum, not content: an unpressured short legend keeps
+    // it, instead of the minimum plus the bands once (452) the reopened defect produced
+    // (task 160 d2fb5359). A few wrapped lines still fit under the 350 px envelope.
+    expect(short.layout.height).toBe(350)
+    expect(envelopeOf(short)).toBe(350 - bandsOf(short))
     expect(wrapped.layout.height).toBe(short.layout.height)
     expect(envelopeOf(more)).toBeGreaterThanOrEqual(envelopeOf(wrapped))
-    // Past the floor it grows with the wrapped lines; it never shrinks.
-    expect(envelopeOf(many)).toBeGreaterThan(envelopeOf(short))
-    expect(many.layout.height as number).toBeGreaterThan(short.layout.height as number)
+    // Past the floor the whole figure grows past the minimum with the wrapped lines; it never shrinks.
+    expect(many.layout.height as number).toBeGreaterThan(350)
+    expect(envelopeOf(many)).toBeGreaterThan(350)
     // Every figure keeps the same chart bands, so the growth is the legend's alone.
     expect(bandsOf(many)).toBe(bandsOf(short))
   })
@@ -1655,9 +1654,14 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     const tallest = Math.max(...ticktext.map((text) => linesOf(text).length))
     const lineAdvance = Math.ceil(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.3)
     expect(tallest).toBeGreaterThanOrEqual(2)
-    // The pitch the figure really places: (height - top band - 64 - band growth) / rows.
-    const pitch = ((figure.layout.height ?? 0) - 2 * (margin.t as number) + 48 - 64) / groups.length
-    expect(pitch).toBe(tallest * lineAdvance + 4)
+    // The pitch the figure really places: the plot span divided by the rows. The top
+    // band is charged ONCE now, so its duplicate `(topBand - 48)` algebra is gone
+    // (task 160 d2fb5359).
+    const pitch = ((figure.layout.height ?? 0) - (margin.t as number) - (margin.b as number)) / groups.length
+    // The label pitch is a FLOOR: the row band is the larger of the label need and the
+    // in-bar label need (`rowBand`), so the exact tick formula holds only until the
+    // band term wins.
+    expect(pitch).toBeGreaterThanOrEqual(tallest * lineAdvance + 4)
     // The old doubled-box pitch for the same labels, for the control below.
     const doubledBoxPitch = tallest * Math.ceil(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.3 + MANAGED_SCREEN_FIGURE_TYPE.axisPx * 0.7) + 4
     // The pre-repair rule would have reserved this many more rows of height.
@@ -1828,6 +1832,206 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect(margin.r).toBeGreaterThan(96)
     // The 96 px floor still holds a short label whose text fits inside the paper offset's share.
     expect(averageRailBandPx(96 + 20 + 40, 20, 'Av 8 s', MANAGED_PDF_FIGURE_TYPE)).toBe(96)
+  })
+
+  /**
+   * Plotly 3.5.1's bar-label geometry: the bar label lives inside the row band
+   * minus `2 x TEXTPAD` (`traces/bar/constants.js:5`, `traces/bar/plot.js:611-612`,
+   * `:780-783`, `:806-808`), and `uniformtext` hides it when the scaled size falls
+   * below `minsize` (`traces/bar/uniform_text.js:49`). A row is therefore visible
+   * iff `band x (1 - bargap) - 2 x TEXTPAD >= textBox x minsize / labelPx`.
+   */
+  const TEXTPAD = 3
+  /** The average advance the figure already uses for every text width (`AVERAGE_CHARACTER_EM`). */
+  const AVERAGE_ADVANCE_EM = 0.7
+  /** The dense G05 fixture: 30 groups, three one-third segments each. */
+  function denseShareFigure(type: ManagedFigureTypography, width: number) {
+    const groups = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`dense-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+    }))
+    const segments = ['10', '20', '30']
+    const rows = groups.flatMap((group) => segments.map((segment) => row(
+      { group: group.id, segment }, { value: known(1), share: known(1 / 3) },
+    )))
+    const definition = chart({
+      kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent',
+    })
+    return convertManagedChartPresentation(
+      definition, result({ groups, rows, segment_order: segments }),
+      { ...v2, viewport: { width, sizing: 'content' } }, type,
+    ).figure
+  }
+
+  /** The row inner band the figure draws: plot span per row, minus the gap and Plotly's padding. */
+  function rowInnerBand(figure: ReturnType<typeof denseShareFigure>): { inner: number; gap: number; band: number } {
+    const margin = figure.layout.margin as MarginContract
+    const rows = ((figure.layout.yaxis as AxisContract).ticktext ?? []).length
+    const band = ((figure.layout.height as number) - (margin.t as number) - (margin.b as number)) / rows
+    const gap = (figure.layout as { bargap?: number }).bargap ?? 0.2
+    return { inner: band * (1 - gap) - 2 * TEXTPAD, gap, band }
+  }
+
+  /** The text box of a bar label at a profile: its own characters at the average advance. */
+  function labelBoxPx(text: string, labelPx: number): number {
+    return Math.ceil(Array.from(text).length * AVERAGE_ADVANCE_EM * labelPx)
+  }
+
+  it('derives a horizontal row band from the in-bar label at the fleet width, and emits the gap explicitly', () => {
+    // The reopened defect: `groupRowPitch` returned 24 for a single-line group, so
+    // the PDF row band (25.9 px) minus the 0.2 gap and TEXTPAD left 14.7 px for a
+    // 17 px label whose `minsize` requires 16 -> every one of the 90 labels hidden.
+    // The band now accommodates the label the figure draws, and the gap is emitted.
+    const figure = denseShareFigure(MANAGED_PDF_FIGURE_TYPE, 1368)
+    const { inner, gap } = rowInnerBand(figure)
+    const labelText = ((figure.data[0] as { text?: string[] }).text ?? [])[0] ?? ''
+    const { labelPx } = MANAGED_PDF_FIGURE_TYPE
+    const minsize = labelPx - 1
+    // The figure's own string and `uniformtext.minsize`, never a fixture literal.
+    expect(labelText).toBe('33%')
+    expect(((figure.layout as { uniformtext?: { minsize?: number } }).uniformtext)?.minsize).toBe(minsize)
+    // The inequality the row band must satisfy (traces/bar/plot.js:611-612, :780-783, uniform_text.js:49).
+    expect(inner).toBeGreaterThanOrEqual(labelBoxPx(labelText, labelPx) * (minsize / labelPx))
+    // The gap is explicit and positive, never Plotly's silent coercion.
+    expect(gap).toBeCloseTo(0.05, 10)
+    expect(gap).toBeGreaterThan(0)
+    expect((figure.layout as { bargap?: number }).bargap).toBeDefined()
+    // The drawn size of a surviving label is `minsize`, not `labelPx`, so the 9 pt floor uses 16.
+    expect(minsize / labelPx).toBeCloseTo(16 / 17, 10)
+  })
+
+  it('keeps the usual 0.2 gap where it already fits, and takes the compact 0.05 only where needed', () => {
+    // A reference-shaped figure whose labels already fit at the tick floor keeps the
+    // usual gap: the compaction is not universal. `durationResult` is one group, a
+    // 25 % / 75 % stack, drawn on the 360 px plot floor.
+    const short = convertManagedChart(durationDefinition, durationResult(), v2)
+    const shortGap = (short.layout as { bargap?: number }).bargap
+    expect(shortGap).toBeCloseTo(0.2, 10)
+    // The DERIVATION, from the figure's own widest label: at 0.2 the row already holds it.
+    const widest = (short.data as Array<{ text?: string[] }>).flatMap((trace) => trace.text ?? [])
+      .reduce((most, label) => (label.length > most.length ? label : most), '')
+    const box = Math.ceil(Array.from(widest).length * AVERAGE_ADVANCE_EM * MANAGED_SCREEN_FIGURE_TYPE.labelPx)
+    const { band: shortBand } = rowInnerBand(short)
+    expect(shortBand * (1 - 0.2) - 2 * TEXTPAD)
+      .toBeGreaterThanOrEqual(box * ((MANAGED_SCREEN_FIGURE_TYPE.labelPx - 1) / MANAGED_SCREEN_FIGURE_TYPE.labelPx))
+    // The dense PDF figure cannot hold a 17 px label at 0.2, so it takes the compact gap.
+    const dense = denseShareFigure(MANAGED_PDF_FIGURE_TYPE, 1368)
+    const { gap } = rowInnerBand(dense)
+    expect(gap).toBeCloseTo(0.05, 10)
+    // The inter-row gap stays visible: a positive fraction of a positive band.
+    expect(gap).toBeGreaterThan(0)
+    expect(1 - gap).toBeGreaterThan(0)
+    // The G01/G04 vertical gaps are a different chart family and are untouched by this policy.
+    const weekly = convertManagedChart(
+      chart({ period: 'iso_week_previous_year' }),
+      result({ groups: [BRAND_A, BRAND_B], rows: [
+        row({ iso_year: 2026, iso_week: 5, group: BRAND_A.id }, { value: known(1) }),
+        row({ iso_year: 2026, iso_week: 5, group: BRAND_B.id }, { value: known(1) }),
+      ] }),
+      v2,
+    )
+    expect((weekly.layout as { bargap?: number }).bargap).toBeCloseTo(0.06, 10)
+  })
+
+  it('charges the horizontal top band once: the figure height already contains it', () => {
+    // The reopened defect: `horizontalPlotHeight(...) + (topBand - 48)` charged the
+    // band a second time (a 76 px band paid 104 px). The height is now exactly
+    // `max(360, topBand + 64 + rows x pitch)` for both a paired and a lone figure.
+    const groups = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`rows-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+    }))
+    const definition = chart({ kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent' })
+    const rows = groups.map((group) => row({ group: group.id, segment: '10' }, { value: known(1000), share: known(1) }))
+    const frame = resolvePairFrame({
+      charts: [{ chartId: 'duration', labels: groups.map((group) => group.label) }],
+      axisPx: MANAGED_SCREEN_FIGURE_TYPE.axisPx, typography: MANAGED_SCREEN_FIGURE_TYPE, topBands: { duration: 76 }, slotWidth: 620,
+    })
+    const paired = convertManagedChart(definition, result({ groups, rows }), { ...v2, pairFrame: frame })
+    const lone = convertManagedChart(definition, result({ groups, rows }), v2)
+    const emittedGap = (figure: ReturnType<typeof convertManagedChart>) =>
+      (figure.layout as { bargap?: number }).bargap ?? 0.2
+    for (const figure of [paired, lone]) {
+      const margin = figure.layout.margin as MarginContract
+      const topBand = margin.t as number
+      const pitch = groupRowPitch((figure.layout.yaxis as AxisContract).ticktext ?? [], MANAGED_SCREEN_FIGURE_TYPE)
+      expect(margin.b).toBe(54)
+      expect(margin.t).toBeGreaterThanOrEqual(76)
+      // The height is exactly `horizontalPlotHeight`: `max(360, topBand + 64 + rows x pitch)`,
+      // i.e. the top band occurs ONCE. A duplicate `+ (topBand - 48)` would add 28 px.
+      expect(figure.layout.height).toBe(Math.max(360, topBand + 64 + groups.length * pitch))
+      // And the pitch is an honest row band: a 1 % label clears the visibility inequality.
+      const box = Math.ceil(Array.from('1%').length * AVERAGE_ADVANCE_EM * MANAGED_SCREEN_FIGURE_TYPE.labelPx)
+      expect(pitch * (1 - emittedGap(figure)) - 2 * TEXTPAD)
+        .toBeGreaterThanOrEqual(box * ((MANAGED_SCREEN_FIGURE_TYPE.labelPx - 1) / MANAGED_SCREEN_FIGURE_TYPE.labelPx))
+    }
+    // The lone and paired figures agree: the frame's band equals the figure's own here
+    // and the frame's pitch floor agrees with the figure's own tick floor.
+    expect(paired.layout.height).toBe(lone.layout.height)
+    // The pre-fix duplicate charge would have made each figure 28 px taller (76 - 48).
+    expect(lone.layout.height).not.toBe(1220 + 28)
+  })
+
+  it('preserves the whole-figure minima while keeping the enlarged dense legends', () => {
+    // The reopened defect: `max(minimum, envelope) + bands` grew an unpressured
+    // figure by its bands alone (350 -> 452, 420 -> 522, 400 -> 502). The minimum
+    // belongs to the WHOLE figure: `max(minimum, envelope + bands)`.
+    const two = [BRAND_A, BRAND_B]
+    const twoRows = two.map((group) => row({ year: 2024, group: group.id }, { value: known(1) }))
+    const small = convertManagedChart(chart(), result({ groups: two, rows: twoRows }), v2)
+    expect(small.layout.height).toBe(350)
+    const smallMargin = small.layout.margin as MarginContract
+    expect((smallMargin.t as number) + (smallMargin.b as number)).toBe(102)
+
+    const weekly = convertManagedChart(
+      chart({ period: 'iso_week_previous_year' }),
+      result({ groups: two, rows: two.map((group) => row({ iso_year: 2026, iso_week: 5, group: group.id }, { value: known(1) })) }),
+      v2,
+    )
+    expect(weekly.layout.height).toBe(420)
+
+    const verticalProfile = convertManagedChart(
+      chart({ kind: 'share_bar', orientation: 'v', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type' }),
+      result({ groups: two, rows: two.map((group) => row({ group: group.id, segment: 'A' }, { value: known(1), share: known(1) })) }),
+      v2,
+    )
+    expect(verticalProfile.layout.height).toBe(400)
+
+    // The dense 30-entry cases are past the minimum and keep their measured heights.
+    const thirty = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`ordinary-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+    }))
+    const dense = longLegendFixture(thirty)
+    // `convertManagedChartPresentation` compiles the screen profile by default.
+    expect(convertManagedChartPresentation(chart(), dense, v2).figure.layout.height).toBe(690)
+    expect(convertManagedChartPresentation(chart(), dense, v2, MANAGED_PDF_FIGURE_TYPE).figure.layout.height).toBe(874)
+  })
+
+  /** `@types/plotly.js` omits `layout.uniformtext`, which Plotly renders (the figure module casts too). */
+  function uniformtextOf(figure: { readonly layout: Partial<import('plotly.js').Layout> }) {
+    return (figure.layout as { uniformtext?: { minsize?: number; mode?: string } }).uniformtext
+  }
+
+  it('keeps the uniformtext protection for genuinely tiny segments unchanged', () => {
+    // `uniformtext` is the documented hide for a segment that cannot hold its label;
+    // it must never be disabled to "make labels visible". The tiny segment compiles
+    // its label, and the policy stays the declared `{minsize: labelPx - 1, mode: 'hide'}`.
+    const narrow = convertManagedChart(
+      chart({ kind: 'share_bar', orientation: 'v', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type' }),
+      result({
+        groups: [BRAND_A],
+        rows: [
+          row({ group: BRAND_A.id, segment: 'A' }, { value: known(1), share: known(0.999) }),
+          row({ group: BRAND_A.id, segment: 'B' }, { value: known(0.001), share: known(0.001) }),
+        ],
+      }),
+      v2,
+    )
+    expect(uniformtextOf(narrow)).toEqual({ minsize: MANAGED_SCREEN_FIGURE_TYPE.labelPx - 1, mode: 'hide' })
+    // The label is still compiled; the test does not claim it is drawn.
+    const labels = (narrow.data as Array<{ text?: string[] }>).flatMap((trace) => trace.text ?? [])
+    expect(labels).toEqual(expect.arrayContaining(['0%']))
+    expect(uniformtextOf(convertManagedChartPresentation(chart(), longLegendFixture([BRAND_A]), v2, MANAGED_PDF_FIGURE_TYPE).figure))
+      .toEqual({ minsize: MANAGED_PDF_FIGURE_TYPE.labelPx - 1, mode: 'hide' })
   })
 })
 
@@ -2629,11 +2833,21 @@ describe('optional logical viewport for the V2 figure (task 162)', () => {
     expect(ticktext(thirty).slice(0, 15)).toEqual(ticktext(fifteen))
     // So the figure is a real 30-row chart, nowhere near the 7464 px artifact.
     expect(thirty.layout.height).toBeLessThan(2400)
-    // The measured result: one 24 px row per group plus the legend band and the plot's own room.
+    // The measured result: the shared top band once, then one row band per group.
+    // The band is derived from the in-bar label and the gap, not a fixture height
+    // (task 160 d2fb5359), so the height is read back from the figure it produced.
     const thirtyMargin = thirty.layout.margin as MarginContract
     expect(thirtyMargin.l).toBe(314)
     expect(thirtyMargin.r).toBe(20)
-    expect(thirty.layout.height).toBe(888)
+    const thirtyPitch = ((thirty.layout.height as number) - (thirtyMargin.t as number) - (thirtyMargin.b as number)) / 30
+    // The 30-row figure stays a declared, bounded height — nowhere near the 7464 px artifact.
+    expect(thirty.layout.height).toBeLessThan(2400)
+    // The single-line names carry 1 % labels here, and every drawn label clears the
+    // visibility inequality at the figure's own emitted gap, at the PDF profile.
+    const thirtyGap = (thirty.layout as { bargap?: number }).bargap ?? 0.2
+    const labelBox = Math.ceil(Array.from('1%').length * 0.7 * MANAGED_PDF_FIGURE_TYPE.labelPx)
+    expect(thirtyPitch * (1 - thirtyGap) - 2 * 3)
+      .toBeGreaterThanOrEqual(labelBox * ((MANAGED_PDF_FIGURE_TYPE.labelPx - 1) / MANAGED_PDF_FIGURE_TYPE.labelPx))
     // Complete labels: every source character survives.
     expect(ticktext(thirty).map((text) => text.replaceAll('<br>', ''))).toEqual(Array.from({ length: 30 }, (_, index) => group(index).label))
     // The screen profile keeps the same single-line wrap at 1600.

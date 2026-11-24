@@ -97,13 +97,16 @@ describe('paired chart frame (task 160 repair)', () => {
   })
   it('keeps labels that never wrap on the smallest legal pitch', () => {
     // A single-row label fits its own category band, so the shared pitch stays the
-    // smallest legal one instead of inventing a taller row.
+    // smallest legal one instead of inventing a taller row. The pitch is now a FLOOR
+    // for the in-bar label band too (task 160 d2fb5359), so a long in-bar string can
+    // raise it; the frame without one keeps the floor.
     const resolved = frame({ charts: [
       { chartId: 'a', labels: ['Alpha', 'Beta'] },
       { chartId: 'b', labels: ['Gamma', 'Delta'] },
     ] })
     expect(resolved.wrapLength).toBe(5)
-    expect(resolved.rowPitch).toBe(24)
+    expect(resolved.rowPitch).toBeGreaterThanOrEqual(24)
+    expect(groupRowPitch(['Alpha', 'Beta'], type)).toBe(24)
   })
   it('derives the wrap and gutter from the real slot width', () => {
     const wide = frame({ slotWidth: 620 })

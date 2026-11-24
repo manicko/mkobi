@@ -617,13 +617,18 @@ function stackTotals(
  * last entries were clipped (task 160 recheck: 580 px of entries in a 486 px
  * plot). Both whole-figure branches (`marketStack`, vertical `profileStack`)
  * read these same values as their margins, so the arithmetic has one owner.
+ *
+ * The chart's own MINIMUM is a property of the whole figure, not content: it is
+ * taken with the composed height (`max(minimum, envelope + bands)`), so a
+ * reference-shaped chart whose legend needs nothing keeps its baseline height
+ * instead of growing by the bands alone (task 160 d2fb5359).
  */
 const VERTICAL_LEGEND_TOP_BAND_PX = 48
 const VERTICAL_LEGEND_BOTTOM_BAND_PX = 54
 
-/** The figure height a whole-figure right legend needs: its envelope, then its own bands once. */
-function verticalLegendFigureHeight(envelopePx: number): number {
-  return envelopePx + VERTICAL_LEGEND_TOP_BAND_PX + VERTICAL_LEGEND_BOTTOM_BAND_PX
+/** The figure height a whole-figure right legend needs: on top of the whole-figure minimum. */
+function verticalLegendFigureHeight(minimumPx: number, envelopePx: number): number {
+  return Math.max(minimumPx, envelopePx + VERTICAL_LEGEND_TOP_BAND_PX + VERTICAL_LEGEND_BOTTOM_BAND_PX)
 }
 
 function marketStack(
@@ -663,14 +668,16 @@ function marketStack(
     })
   }
 
+  const legendMinimum = weekly ? 420 : 350
   return withLegendLimit(figure(chart, traces, {
-    // The right legend occupies the whole figure: its envelope, then its bands once.
-    height: verticalLegendFigureHeight(rightLegendHeight(traces, weekly ? 420 : 350, type)), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
+    // The right legend occupies the whole figure: its envelope, then its bands
+    // once, and never below the whole-figure minimum the chart declares.
+    height: verticalLegendFigureHeight(legendMinimum, rightLegendHeight(traces, 0, type)), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
     showlegend: true, legend: { ...theme.rightLegend, font: { ...theme.plotFont } }, xaxis: categoricalAxis(categories, undefined, type),
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
     annotations: chart.show_totals ? stackTotals(result, categories, categoryFor, type) : [],
     margin: { t: VERTICAL_LEGEND_TOP_BAND_PX, r: 16, b: VERTICAL_LEGEND_BOTTOM_BAND_PX, l: 20 },
-  }, type, input, options), traces, weekly ? 420 : 350, type, 'right')
+  }, type, input, options), traces, legendMinimum, type, 'right')
 }
 
 function comparableBars(
@@ -687,12 +694,15 @@ function comparableBars(
     category: (key) => rowDimension(key, 'group'), label: (id) => entityHoverLabel(groups.get(id), id),
     verticalText: true, legendRank: index, offsetGroup: year,
   }, type))
+  // The declared 370 px figure already contains the 76 px top band once, and the
+  // band's own growth carries the legend above the plot: the band is never added
+  // a second time (task 160 d2fb5359).
+  const topBand = topLegendMargin(traces, 76, type)
   return withLegendLimit(figure(chart, traces, {
-    // Same wrapped top-legend reservation, then the matching height growth.
-    height: 370 + (topLegendMargin(traces, 76, type) - 76),
+    height: 370 + (topBand - 76),
     barmode: 'group', showlegend: true, legend: { ...theme.topLegend, font: { ...theme.plotFont } },
     xaxis: categoricalAxis(ids, result.groups.map(entityLabel), type), yaxis: { ...hiddenValueAxis },
-    margin: { t: topLegendMargin(traces, 76, type), r: 22, b: 58, l: 20 },
+    margin: { t: topBand, r: 22, b: 58, l: 20 },
   }, type, input, options), traces, 76, type, 'top')
 }
 
@@ -761,6 +771,22 @@ function widestRailText(annotations: readonly Annotation[]): string {
 }
 
 /**
+ * The widest in-bar label string the figure's bar traces draw.
+ *
+ * The row-band inequality needs the drawn box of the label Plotly measures, and
+ * the figure already computed every string in its trace `text`: this reads the
+ * widest of them, so no fixture literal or source-share guess can disagree with
+ * what is drawn.
+ */
+function widestBarLabel(traces: readonly PlotTrace[]): string {
+  return traces.reduce((widest, trace) => {
+    const text = trace.text
+    const labels = Array.isArray(text) ? text : text === undefined || text === null ? [] : [text]
+    return labels.reduce((most, label) => (Array.from(String(label)).length > Array.from(most).length ? String(label) : most), widest)
+  }, '')
+}
+
+/**
  * The one geometry policy for a horizontal chart's group labels (task 160).
  *
  * A paired share/stack pair must line up: both members wrap the group names
@@ -825,6 +851,15 @@ function groupLabelLineHeight(type: ManagedFigureTypography): number {
   return Math.ceil(type.axisPx * LEGEND_LINE_SPACING)
 }
 
+/** Plotly's own per-side padding inside a bar before an in-bar label fits (`traces/bar/constants.js:5`). */
+const BAR_TEXT_PAD_PX = 3
+
+/** Plotly's coerced default `bargap` for a gapped categorical bar chart (`traces/bar/layout_defaults.js:58`). */
+const USUAL_BAR_GAP = 0.2
+
+/** The compact gap a dense horizontal figure takes when the usual gap cannot hold its labels. */
+const COMPACT_BAR_GAP = 0.05
+
 /**
  * The row pitch a set of wrapped group labels needs, in logical pixels.
  *
@@ -837,12 +872,50 @@ function groupLabelLineHeight(type: ManagedFigureTypography): number {
  * inter-row gap, from the real wrapped text and the selected typography, never a
  * constant and never a doubled line box.
  *
+ * That tick pitch is a FLOOR, not the whole answer: an in-bar label shares the
+ * same row (`traces/bar/plot.js:611-612`, `:780-783`, `:806-808`) and is hidden by
+ * `uniformtext` when the row cannot hold it (`uniform_text.js:49`). {@link rowBand}
+ * raises the floor to the band the drawn bar label needs; the gap is chosen with
+ * it, so the two are one decision.
+ *
  * Exported so the paired frame derives its shared pitch from this same rule.
  */
 export function groupRowPitch(labels: readonly string[], type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE): number {
+  return rowBand(labels, type, MIN_ROW_PITCH_PX, null).pitch
+}
+
+/** The row pitch and the bar gap one horizontal figure draws, decided together. */
+export interface RowBand {
+  /** The category band each row is drawn on, in logical pixels. */
+  readonly pitch: number
+  /** The `bargap` the figure must emit explicitly, so Plotly cannot coerce its own default. */
+  readonly barGap: number
+}
+
+/**
+ * Plotly hides an in-bar label when the row cannot hold it at the `uniformtext`
+ * floor: `rowInnerBand - 2 x TEXTPAD >= textBox x minsize / labelPx`
+ * (`traces/bar/plot.js:611-612`, `:780-783`, `:806-808`, `uniform_text.js:49`).
+ * The box is the widest label the figure draws, measured as its own characters at
+ * the average advance, and `minsize` is `labelPx - 1` (task 160 d2fb5359).
+ *
+ * The gap is the usual 0.2 while the tick floor already satisfies the inequality;
+ * otherwise the row takes the compact positive 0.05 and the pitch its own band.
+ */
+function rowBand(
+  labels: readonly string[],
+  type: ManagedFigureTypography,
+  floorPx: number,
+  widestLabelText: string | null,
+): RowBand {
   const tallest = labels.reduce((most, label) => Math.max(most, label.split('<br>').length), 1)
-  if (tallest <= 1) return MIN_ROW_PITCH_PX
-  return Math.max(MIN_ROW_PITCH_PX, tallest * groupLabelLineHeight(type) + GROUP_ROW_GAP_PX)
+  const tickPitch = Math.max(MIN_ROW_PITCH_PX, tallest <= 1
+    ? MIN_ROW_PITCH_PX : tallest * groupLabelLineHeight(type) + GROUP_ROW_GAP_PX)
+  const textBox = widestLabelText === null ? 0 : Math.ceil(Array.from(widestLabelText).length * AVERAGE_CHARACTER_EM * type.labelPx)
+  const required = textBox * ((type.labelPx - 1) / type.labelPx) + 2 * BAR_TEXT_PAD_PX
+  const pitch = Math.max(tickPitch, floorPx)
+  if (pitch * (1 - USUAL_BAR_GAP) >= required) return { pitch, barGap: USUAL_BAR_GAP }
+  return { pitch: Math.max(pitch, Math.ceil(required / (1 - COMPACT_BAR_GAP))), barGap: COMPACT_BAR_GAP }
 }
 
 /** The height of a horizontal structure plot: the shared top band, then one row per group. */
@@ -931,10 +1004,14 @@ function profileStack(
     ? horizontalLegendBand(segments.filter((segment) => bySegment.has(segment)).map((segment) => segmentLegendName(field, segment)), type)
     : null
   const topMargin = legendBand ?? 48
-  // The row pitch follows the real wrapped label heights, so a narrow card's
-  // multi-line labels never overlap their neighbours; a paired frame supplies one
+  // The row band holds BOTH inputs: the wrapped tick label AND the drawn in-bar
+  // label with Plotly's own padding. The gap is decided with the band (one policy,
+  // `rowBand`), so a dense figure takes the compact positive gap only when the
+  // usual one cannot hold its own percentage strings. A paired frame supplies one
   // pitch for both members so corresponding rows sit on one baseline.
-  const rowPitch = input.pairFrame?.rowPitch ?? groupRowPitch(namesAxis.ticktext ?? [], type)
+  const band = horizontal
+    ? rowBand(namesAxis.ticktext ?? [], type, input.pairFrame?.rowPitch ?? 0, widestBarLabel(traces))
+    : null
   const leftMargin = horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter(namesAxis.ticktext ?? [], type)) : 20
   const annotations = chart.show_duration_average ? durationRail(result, ids, type) : []
   // The Av rail's complete formatted text and its paper offset are reserved in the
@@ -943,23 +1020,24 @@ function profileStack(
     validViewport(input)?.width ?? AVERAGE_RAIL_DEFAULT_WIDTH_PX, leftMargin, widestRailText(annotations), type,
   )
   // A vertical profile stack's right legend occupies the whole figure, so the
-  // reservation is its legend ENVELOPE plus the chart's own bands, added once.
-  const verticalLegend = rightLegendHeight(traces, 400, type)
+  // reservation is its legend ENVELOPE plus the chart's own bands, added once,
+  // and never below the 400 px whole-figure minimum.
+  const verticalLegend = rightLegendHeight(traces, 0, type)
+  const topBand = pairTopBand(input, topMargin)
   const compiled = figure(chart, traces, {
-    height: horizontal
-      // The reserved band is real space: the height grows with it, so the plot
-      // keeps its own rows and nothing is squeezed or hidden.
-      ? horizontalPlotHeight(ids.length, pairTopBand(input, topMargin), rowPitch) + (pairTopBand(input, topMargin) - 48)
-      // The envelope is CONTENT: the top and bottom bands are added once on top of
-      // it, so the plot keeps the whole legend instead of losing its own margins.
-      : verticalLegendFigureHeight(verticalLegend),
+    // The shared top band is already inside this height once, so it is never
+    // added a second time (task 160 d2fb5359: the duplicate `+ (topBand - 48)`).
+    height: band === null
+      ? verticalLegendFigureHeight(400, verticalLegend)
+      : horizontalPlotHeight(ids.length, topBand, band.pitch),
+    ...(band === null ? {} : { bargap: band.barGap }),
     barmode: 'stack', showlegend: true, legend: { ...(horizontal ? theme.topLegend : theme.rightLegend), font: { ...theme.plotFont } },
     xaxis: horizontal ? valueAxis : namesAxis,
     yaxis: horizontal ? { ...namesAxis, autorange: 'reversed' } : { ...valueAxis, visible: false },
     annotations,
     margin: {
       // The shared top band is reserved exactly once, never added to the chart's own.
-      t: pairTopBand(input, topMargin), r: chart.show_duration_average ? railBand : 20, b: VERTICAL_LEGEND_BOTTOM_BAND_PX,
+      t: topBand, r: chart.show_duration_average ? railBand : 20, b: VERTICAL_LEGEND_BOTTOM_BAND_PX,
       l: leftMargin,
     },
   }, type, input, options)

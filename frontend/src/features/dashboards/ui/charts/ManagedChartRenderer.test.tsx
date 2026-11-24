@@ -17,6 +17,7 @@ import {
 } from '../../../../shared/types/managedDashboard.types'
 import { COMPARISON_LINE_COLOR, convertManagedChartPresentation } from './managedChartConversion'
 import { MANAGED_SCREEN_FIGURE_TYPE } from './managedChartFigureType'
+import { groupRowPitch } from './managedChartV2Figure'
 import { pairFramesFor } from '../managed/managedDashboardPairFrames'
 import axiosInstance from '../../../../shared/api/axiosInstance'
 
@@ -1457,11 +1458,14 @@ describe('paired frame geometry follows the measured card width (task 160 rechec
       // 46.2 px class box pays `lines x ceil(12 x 1.3)`, never a doubled line box.
       const tallestLines = Math.max(...rects.map((rect) => rect.lines))
       const lineAdvance = Math.ceil(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.3)
-      const doubledBoxPitch = tallestLines * Math.ceil(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.3 + MANAGED_SCREEN_FIGURE_TYPE.axisPx * 0.7) + 4
       // The row band holds the full block plus the 4 px gap (the plotted span rounds
-      // the margin arithmetic, so compare at whole-pixel resolution).
+      // the margin arithmetic, so compare at whole-pixel resolution). It is a floor now:
+      // the in-bar label band (task 160 d2fb5359) may raise it further, never lower it.
       expect(rowPitch(figure)).toBeGreaterThanOrEqual(tallestLines * lineAdvance + 4)
-      expect(Math.round(rowPitch(figure))).toBeLessThan(doubledBoxPitch)
+      // The pitch owner still answers with one line advance per rendered line (plus the
+      // 4 px gap) for these labels, never the pre-repair doubled line box.
+      expect(groupRowPitch((figure.layout.yaxis as { ticktext?: string[] }).ticktext ?? [], MANAGED_SCREEN_FIGURE_TYPE))
+        .toBe(tallestLines * lineAdvance + 4)
       // Every adjacent pair of FULL label rectangles is disjoint.
       expect(adjacentOverlaps(rects)).toBe(0)
       // The pre-repair fixed-24 rule would have overlapped every neighbor pair.
