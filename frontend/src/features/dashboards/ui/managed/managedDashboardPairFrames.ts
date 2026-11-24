@@ -59,11 +59,15 @@ export const DEFAULT_PAIR_SLOT_WIDTH_PX = 620
  * both produced by the figure's own owners ({@link segmentLegendName},
  * {@link horizontalLegendBand}), so the pair reserves exactly what the figure
  * draws and no legend arithmetic is duplicated here (task 160 validator P-11).
+ *
+ * The band is packed at the REAL card slot width — the same width Plotly packs the
+ * figure's own legend at — so a narrow card lets entries take their own row while a
+ * wide one packs them (task 160 c7097885).
  */
-function ownTopBand(source: PairFrameChartSource, type: ManagedFigureTypography): number {
+function ownTopBand(source: PairFrameChartSource, type: ManagedFigureTypography, slotWidth: number): number {
   const field = source.definition?.segment_field ?? ''
   const names = (source.result.segment_order ?? []).map((segment) => segmentLegendName(field, segment))
-  return horizontalLegendBand(names, type)
+  return horizontalLegendBand(names, type, slotWidth)
 }
 
 /**
@@ -96,7 +100,7 @@ export function pairFramesFor(
       axisPx: type.axisPx,
       typography: type,
       topBands: Object.fromEntries(horizontal.map((source) => [
-        source.result.chart_id, ownTopBand(source, type),
+        source.result.chart_id, ownTopBand(source, type, slotWidth),
       ])),
       slotWidth,
     })

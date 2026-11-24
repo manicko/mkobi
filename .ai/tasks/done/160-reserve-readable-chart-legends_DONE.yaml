@@ -2,7 +2,7 @@ id: '160'
 title: Keep full legends readable and align paired structure plots
 roadmap_milestone: DV2-3D
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -1237,3 +1237,139 @@ repair_d2fb5359:
       eleven-family replay showing G05/G06 percentage labels with a non-zero bbox and
       computed display at 1368 and both profiles, the paired rows' baselines, the small
       reference-shaped 350/420/400 figures, the G05 Av rail, and the PNG/PDF artifacts.
+
+repair_c7097885:
+  date: '2026-11-24'
+  baseline_revision: c7097885
+  executor: DeepSeek V4.1 Flash
+  review_consumed:
+  - .ai/plans/codex/65-dashboard-heading-aware-export-review.md (codex_review_c7097885)
+  - .ai/tmp/research-160e.md (full)
+  - .ai/tmp/codex-review-c7097885-20261124/ (fixtures.json, native/results.json,
+    section-heading-fit.json, horizontal-band-feasibility.json, probe.mjs)
+  status: complete
+  changes:
+  - >-
+    width-aware horizontalLegendBand(names, type, usableWidth?): with a usable width the
+    band is Plotly 3.5.1's real packing - entry advance = LEGEND_ENTRY_SYMBOL_PX (30) +
+    estimatedLineWidth(name, type), itemGap 5 between entries, new row only on overflow,
+    row height = tallest entry - summed over rows plus the container 10 and allowance 8
+    once, under the unchanged max(76, 50 + 6n) floor and MAX_LEGEND_HEIGHT_PX. An unknown
+    width keeps the previous vertical estimate verbatim as the conservative fallback. Both
+    existing call sites pass their real width: profileStack uses validViewport(input).width,
+    pairFramesFor/ownTopBand use the slotWidth it already receives.
+  - >-
+    horizontalPlotHeight is max(360, topMargin + VERTICAL_LEGEND_BOTTOM_BAND_PX + rows x
+    rowPitch) - the implicit 64 px is gone, the real margin.b (54) is charged once. The
+    single caller and the max(360, ...) floor are unchanged.
+  - >-
+    rowBand takes allocation(rowBandPx) and chooses the usual 0.2 only when the COMPOSED
+    figure's real per-row band (allocatedRowBand = (horizontalPlotHeight - top - 54) / rows,
+    minimum height included) satisfies Plotly's visibility inequality; otherwise 0.05.
+    groupRowPitch (the pair frame's pure pitch owner) keeps the identity allocation.
+  - >-
+    Production-equivalent integration fixture frontend/src/test/managedExportRealFixture.ts:
+    the real eight sections with the two verbatim headings ('01 · Рынок и динамика',
+    '02 · Структура размещения'), the real eleven families in their real positions with the
+    production captions/segment membership, and two scoped responses that pass the capture's
+    own identity and audience echo. The new case in
+    managedDashboardExport.onePlan.test.ts drives createManagedExportCommands(ports)
+    .exportManagedDashboardPdf({ sizing: 'content' }) through admission and the real
+    planManagedPdfPages - no stripped binding.
+  failing_then_passing:
+    pre_fix_baseline_c7097885:
+      note: >-
+        Measured by temporarily restoring managedChartV2Figure.ts and
+        managedDashboardPairFrames.ts to HEAD bytes and running the new cases.
+      compiled_figures_at_width_1287: 'G05/G06/G07/G08/G09 height 1058, margin.t 94, margin.b 54'
+      real_page_plan: 'refused chart_label_floor ["G05"]'
+      public_content_command: '{"ok":false,"reason":"render_failed","chartIds":[],"message":"A chart could not be rendered for export."}, renders 0'
+    post_fix:
+      compiled_figures_at_width_1287: 'G05..G09 height 1030, margin.t 76, margin.b 54'
+      public_content_command: '{"ok":true}, renders 11'
+      real_page_plan_pages: 11
+      decoded_pixels: 47989656
+      decoded_cap: 48000000
+      working_bytes: 312362244
+      working_cap: 402653184
+      per_image_scaled_pt:
+        G01: 10.6244
+        G02: 10.6244
+        G03: 11.3190
+        G04: 11.3190
+        G05: 9.0152
+        G06: 9.0152
+        G07: 9.4856
+        G08: 9.4856
+        G09: 9.4856
+        G10: 11.1787
+        G11: 11.3190
+      floor_pt: 9
+      ratio_note: >-
+        Each scaledLabelPt is asserted equal (within 1e-9) to
+        managedFigureSmallestTextPx(MANAGED_PDF_FIGURE_TYPE) x CAPTION_CSS_PX_TO_PT x
+        min(availableWidthPt / sourceWidth, availableHeightPt / sourceHeight) - recomputed
+        from the placed geometry, never a copied 9.1047 literal.
+  reviewed_feasibility_numbers:
+    reproduced: false
+    measured: >-
+      The width-fixed part of the plan (the four annual/weekly families and G11 at the PDF
+      profile) sums to 3,778 logical px; each of the five dense horizontal families adds
+      R + 54 + 30 x pitch, so the sum grows with width until the row pitch freezes. Decoded
+      pixels are width x sum(height) x imageScale^2 (imageScale 2 -> x4). With the repaired
+      heights the sum is 9,345 px: 1287 -> 47,989,656 (the real command) and 1280 ->
+      47,846,400. The review's 47,846,400 therefore equals 1280 x 9,345 x 4 under these
+      heights and is consistent with its own G11 = 760; 48,563,200 is a different product
+      and does not follow. The REAL public command does not pick 1280: it selects
+      1,287 x 47,989,656 and an 11-page plan (a plan rebuilt at the 1,304 probe width gives
+      47,995,920 and 12 pages). Reported as measured, not as claimed.
+  settled_pair:
+    width_px: 1287
+    decoded_pixels: 47989656
+    inside_cap: true
+    page_count: 11
+    probe_at_1304:
+      decoded_pixels: 47995920
+      page_count: 12
+  legend_band_reproduced:
+    wide_case_entries: '["10","20","30"] (duration segment names)'
+    wide_case_width: 1287
+    band_px: 76
+    previous_band_px: 94
+    unknown_width_fallback_px: 94
+    note: >-
+      One packed 36 px entry row + container 10 + allowance 8 = 54, lifted to the 76 floor;
+      exactly the band Plotly draws, asserted for several slot widths (960/620/420/320/240)
+      against the figure's own margin.t.
+  gap_decisions:
+    dense_thirty_row_figure: 'bargap 0.05 at height 850 (52 rows at 620/320 width: 0.05, unchanged)'
+    spacious_three_row_figure: 'bargap 0.2 at height 360 (allocated row band 76.7 px fits the usual gap)'
+    reproduced_by: 'src/test probe that compiled three fixtures and printed h/t/b/bargap'
+  gates:
+    focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 568 tests passed'
+    full: 'npx vitest run (frontend) -> 87 files, 1618 tests passed'
+    lint: '.\Makefile.ps1 fe-lint -> eslint . -> no errors, no warnings'
+    build: 'npm run build -> built in 5.03s (only the pre-existing >500 kB chunk notice)'
+    typecheck: 'npx tsc --noEmit -p tsconfig.app.json -> clean'
+  preserved:
+  - 'ninety visible integer percentages (the dense case asserts 30 tick rows, gap < 0.06, and the visibility inequality from the figure constants)'
+  - 'full wrapped group names, complete legends and Av rail, paired baselines'
+  - '350/420/400 vertical minima, original font profiles, source values/ranking, all caps, uniformtext'
+  - '9 pt floor, page-planner source, real headings, snapshots, all resource limits'
+  - 'no new renderer, engine, setting, generic layout abstraction or analytic field'
+  corrected_claims:
+  - >-
+    Earlier rings claimed a 'nine-page dense success' measured over a heading-free fixture.
+    That was not the production document: with its real headings the same layout refuses
+    chart_label_floor / G05 and the public command refused with zero render calls. The nine
+    page figure is void; the real path now produces eleven pages at width 1287.
+  not_owned:
+  - >-
+    G11 (weekly-weight-scatter) refused labels_incomplete for the synthetic 30-brand scatter
+    population at several candidate widths inside the real command; the accepted placement
+    bound (managedScatterLabels.ts, task 163) is authoritative and was not touched. A
+    real-shaped profile population may still be refused there.
+  - >-
+    Rendered Plotly clip boxes at 1920/1366/390 remain Codex's browser acceptance; this
+    record asserts the visibility inequality on the compiled constants only.
+  commit: pending

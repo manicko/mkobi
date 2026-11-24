@@ -442,15 +442,82 @@ export function topLegendMargin(
 /**
  * The reserved top band a horizontal stack needs for the legend it actually draws.
  *
- * This is the complete policy for such a band, in one place: each series' wrapped
- * `<br>` line is one rendered line of the legend, and the band is
- * `topLegendMargin` over those lines with the chart's entry-count floor.
- * `profileStack` renders from it, and the paired frame reserves its shared band
- * through it, so neither can drift from the other (task 160 validator P-11).
+ * This is the complete policy for such a band, in one place. `profileStack`
+ * renders from it, and the paired frame reserves its shared band through it, so
+ * neither can drift from the other (task 160 validator P-11).
+ *
+ * With a usable width, the band is what Plotly 3.5.1 really draws at that width:
+ * each entry advances by its symbol gap plus its estimated text width
+ * ({@link estimatedLineWidth}) and its neighbours by `itemGap` 5
+ * (`components/legend/draw.js:505-515,875-877,993-1032`); a new row starts only
+ * when the next entry no longer fits, and a row is as tall as its TALLEST entry.
+ * The band is that sum over rows, plus the container padding and allowance once,
+ * under the chart's own `max(76, 50 + n x 6)` floor. The 94 px it replaced stacked
+ * three one-line entries vertically that Plotly drew as one 36 px row.
+ *
+ * Without a width a caller keeps the conservative vertical estimate: a narrow card
+ * can make every entry take its own row, so nothing can be under-reserved for a
+ * caller whose card was never measured.
  */
-export function horizontalLegendBand(names: readonly string[], type: ManagedFigureTypography): number {
+export function horizontalLegendBand(
+  names: readonly string[], type: ManagedFigureTypography, usableWidth?: number | null,
+): number {
   const traces = names.map((name) => ({ name: wrapPlotlyLabel(name, DEFAULT_LABEL_WIDTH) }))
-  return topLegendMargin(traces, Math.max(76, 50 + traces.length * 6), type, 'vertical')
+  const floor = Math.max(76, 50 + traces.length * 6)
+  if (usableWidth === undefined || usableWidth === null || !Number.isFinite(usableWidth) || usableWidth <= 0) {
+    return topLegendMargin(traces, floor, type, 'vertical')
+  }
+  return Math.min(MAX_LEGEND_HEIGHT_PX,
+    Math.max(floor, packedLegendBand(packedLegendRows(traces, usableWidth, type), type)))
+}
+
+/**
+ * The line counts of a horizontal legend packed at one usable width.
+ *
+ * Entries are placed in drawn order; an entry whose advance would overflow the
+ * available width starts a new row, and each row reports the line count of its
+ * tallest entry — the `_height += maxItemHeightInRow` step of
+ * `components/legend/draw.js:1015-1031`.
+ */
+function packedLegendRows(
+  traces: readonly { readonly name?: string }[], usableWidth: number, type: ManagedFigureTypography,
+): number[] {
+  const rows: number[] = []
+  let rowWidth = 0
+  let rowLines = 0
+  for (const trace of traces) {
+    const name = trace.name ?? ''
+    const advance = legendEntryAdvancePx(name, type)
+    if (rowLines > 0 && rowWidth + advance + LEGEND_ITEM_GAP_PX > usableWidth) {
+      rows.push(rowLines)
+      rowWidth = 0
+      rowLines = 0
+    }
+    rowWidth += advance + LEGEND_ITEM_GAP_PX
+    rowLines = Math.max(rowLines, Math.max(1, name.split('<br>').length))
+  }
+  if (rowLines > 0) rows.push(rowLines)
+  return rows
+}
+
+/** Plotly's legend `itemGap` between two entries of one row (`components/legend/constants.js`). */
+const LEGEND_ITEM_GAP_PX = 5
+
+/** The symbol and indent a horizontal legend draws before an entry's text (`draw.js:505-515`). */
+const LEGEND_ENTRY_SYMBOL_PX = 30
+
+/** The band of already-packed rows: each row's tallest entry, then the container once. */
+function packedLegendBand(rows: readonly number[], type: ManagedFigureTypography): number {
+  const fontPx = themeOf(type).plotFont.size
+  const entryHeight = (lineCount: number) =>
+    Math.max(fontPx * LEGEND_LINE_SPACING * Math.max(1, lineCount), LEGEND_ENTRY_MIN_PX) + LEGEND_ENTRY_ROOM_PX
+  return Math.ceil(rows.reduce((sum, lineCount) => sum + entryHeight(lineCount), 0)
+    + LEGEND_CONTAINER_PADDING_PX + LEGEND_SAFETY_ALLOWANCE_PX)
+}
+
+/** One entry's drawn advance: its symbol, then the estimated width of its longest line. */
+function legendEntryAdvancePx(name: string, type: ManagedFigureTypography): number {
+  return LEGEND_ENTRY_SYMBOL_PX + estimatedLineWidth(name, type)
 }
 
 /**
@@ -902,14 +969,22 @@ export interface RowBand {
  * the width 39.92, so a character-width metric over-estimates by nearly 2x).
  * `minsize` is `labelPx - 1` (task 160 d2fb5359/e).
  *
- * The gap is the usual 0.2 while the tick floor already satisfies the inequality;
- * otherwise the row takes the compact positive 0.05 and the pitch its own band.
+ * The gap is the usual 0.2 while the real per-row allocation of the COMPOSED
+ * figure already satisfies the inequality; otherwise the row takes the compact
+ * positive 0.05 and its own band.
+ *
+ * `allocation(rowBandPx)` is the room the figure will actually give each row at
+ * that pitch ({@link allocatedRowBand}), so a sparse three-row figure whose
+ * minimum height already provides ample rows keeps the usual gap instead of
+ * taking 0.05 from a nominal 24 px floor (task 160 c7097885). A caller with no
+ * figure to compose (the pair frame's pure pitch owner) defaults to the identity.
  */
 function rowBand(
   labels: readonly string[],
   type: ManagedFigureTypography,
   floorPx: number,
   widestLabelText: string | null,
+  allocation: (rowBandPx: number) => number = (rowBandPx) => rowBandPx,
 ): RowBand {
   const tallest = labels.reduce((most, label) => Math.max(most, label.split('<br>').length), 1)
   const tickPitch = Math.max(MIN_ROW_PITCH_PX, tallest <= 1
@@ -919,13 +994,33 @@ function rowBand(
     ? 0 : Math.max(1, widestLabelText.split('<br>').length) * groupLabelLineHeight(type)
   const required = textHeight * ((type.labelPx - 1) / type.labelPx) + 2 * BAR_TEXT_PAD_PX
   const pitch = Math.max(tickPitch, floorPx)
-  if (pitch * (1 - USUAL_BAR_GAP) >= required) return { pitch, barGap: USUAL_BAR_GAP }
+  if (allocation(pitch) * (1 - USUAL_BAR_GAP) >= required) return { pitch, barGap: USUAL_BAR_GAP }
   return { pitch: Math.max(pitch, Math.ceil(required / (1 - COMPACT_BAR_GAP))), barGap: COMPACT_BAR_GAP }
 }
 
-/** The height of a horizontal structure plot: the shared top band, then one row per group. */
+/**
+ * The height of a horizontal structure plot: the shared top band, the figure's
+ * real bottom band and one row per group.
+ *
+ * The bottom band is {@link VERTICAL_LEGEND_BOTTOM_BAND_PX}, exactly the `margin.b`
+ * the same figure draws, so each band is charged once. An implicit 64 px used to
+ * stand there while the margin carried 54, so 10 px of every horizontal figure went
+ * uncharged (task 160 c7097885).
+ */
 function horizontalPlotHeight(rows: number, topMargin: number, rowPitch = MIN_ROW_PITCH_PX): number {
-  return Math.max(360, topMargin + 64 + rows * rowPitch)
+  return Math.max(360, topMargin + VERTICAL_LEGEND_BOTTOM_BAND_PX + rows * rowPitch)
+}
+
+/**
+ * The row space the composed horizontal figure will really give each row.
+ *
+ * `horizontalPlotHeight` keeps its own minimum, so a sparse figure allocates more
+ * than `rows x pitch`; the gap decision must read that real allocation, not the
+ * nominal pitch (task 160 c7097885).
+ */
+function allocatedRowBand(rows: number, topMargin: number, pitch: number): number {
+  return (horizontalPlotHeight(rows, topMargin, pitch) - topMargin - VERTICAL_LEGEND_BOTTOM_BAND_PX)
+    / Math.max(1, rows)
 }
 
 /**
@@ -1002,20 +1097,30 @@ function profileStack(
   const valueAxis: Partial<Axis> = share
     ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }
     : { tickformat: '~s', showgrid: false, zeroline: false }
-  // A horizontal legend sits above the plot and wraps entry by entry, so its band
-  // is reserved from the wrapped lines at the selected typography. Both the drawn
-  // band and the overflow report come from the one band policy.
+  // A horizontal legend sits above the plot and packs entry by entry across the
+  // figure's usable width, so its band is what Plotly draws at that width (the
+  // conservative vertical estimate remains the unknown-width fallback). Both the
+  // drawn band and the overflow report come from the one band policy.
+  const usableWidth = validViewport(input)?.width ?? null
   const legendBand = horizontal
-    ? horizontalLegendBand(segments.filter((segment) => bySegment.has(segment)).map((segment) => segmentLegendName(field, segment)), type)
+    ? horizontalLegendBand(
+      segments.filter((segment) => bySegment.has(segment)).map((segment) => segmentLegendName(field, segment)),
+      type, usableWidth,
+    )
     : null
   const topMargin = legendBand ?? 48
+  const topBand = pairTopBand(input, topMargin)
   // The row band holds BOTH inputs: the wrapped tick label AND the drawn in-bar
   // label with Plotly's own padding. The gap is decided with the band (one policy,
-  // `rowBand`), so a dense figure takes the compact positive gap only when the
-  // usual one cannot hold its own percentage strings. A paired frame supplies one
-  // pitch for both members so corresponding rows sit on one baseline.
+  // `rowBand`) against the row space the COMPOSED figure really allocates, so the
+  // compact positive gap is taken only where the usual one cannot hold the figure's
+  // own percentage strings and a sparse figure keeps the usual gap. A paired frame
+  // supplies one pitch for both members so corresponding rows sit on one baseline.
   const band = horizontal
-    ? rowBand(namesAxis.ticktext ?? [], type, input.pairFrame?.rowPitch ?? 0, widestBarLabel(traces))
+    ? rowBand(
+      namesAxis.ticktext ?? [], type, input.pairFrame?.rowPitch ?? 0, widestBarLabel(traces),
+      (rowBandPx) => allocatedRowBand(ids.length, topBand, rowBandPx),
+    )
     : null
   const leftMargin = horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter(namesAxis.ticktext ?? [], type)) : 20
   const annotations = chart.show_duration_average ? durationRail(result, ids, type) : []
@@ -1028,7 +1133,6 @@ function profileStack(
   // reservation is its legend ENVELOPE plus the chart's own bands, added once,
   // and never below the 400 px whole-figure minimum.
   const verticalLegend = rightLegendHeight(traces, 0, type)
-  const topBand = pairTopBand(input, topMargin)
   const compiled = figure(chart, traces, {
     // The shared top band is already inside this height once, so it is never
     // added a second time (task 160 d2fb5359: the duplicate `+ (topBand - 48)`).

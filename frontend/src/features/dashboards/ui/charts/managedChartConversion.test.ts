@@ -31,7 +31,7 @@ import {
   type ManagedV2FigureInput,
 } from './managedChartPalette'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from './managedChartFigureType'
-import { averageRailBandPx, groupRowPitch } from './managedChartV2Figure'
+import { averageRailBandPx, groupRowPitch, horizontalLegendBand } from './managedChartV2Figure'
 import {
   MANAGED_PDF_CHART_GAP_PT,
   MANAGED_PDF_PAGE,
@@ -1058,11 +1058,6 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       + CONTAINER_PADDING_PX + SAFETY_ALLOWANCE_PX)
   }
 
-  /** The complete vertical band of every entry, per rendered line, then the padding once. */
-  function legendBand(entryLines: readonly number[], axisPx: number = MANAGED_SCREEN_FIGURE_TYPE.axisPx): number {
-    return verticalLegendNeed(axisPx, entryLines)
-  }
-
   /**
    * The real rendered G01 legend BAND at the PDF profile, measured for this
    * population (`.ai/tmp/codex-review-2d5592f7-20261123/browser-results.json`:
@@ -1803,32 +1798,39 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
         definition: { id: share.id, kind: 'share_bar', orientation: 'h', segment_field: 'ad_type' },
       }],
     ] as const)
+    const slotWidth = 620
     const frames = pairFramesFor(
       { sections: [{ id: 'structure', chart_ids: [duration.id, share.id], filter_ids: [] }] },
-      sources, MANAGED_SCREEN_FIGURE_TYPE, 620,
+      sources, MANAGED_SCREEN_FIGURE_TYPE, slotWidth,
     )
     const frame = frames.get(share.id)
     if (!frame) throw new Error('the paired section produced no frame')
-    // The reservation is the pinned per-entry policy over the entries the figure
-    // draws: every entry's real rendered lines, then the padding and allowance once.
-    const expected = (entryLines: readonly number[]) =>
-      Math.max(76, 50 + segments.length * 6, legendBand(entryLines))
-    // The share side wins: four multi-line segment names need more than the
-    // single-line band the duration side would reserve.
-    expect(frame.topBand).toBeGreaterThan(expected(Array(segments.length).fill(1)))
-    // The chart's own band agrees, so the shared value is the figure's real one.
+    // The pair reserves the band the FIGURE draws at the same slot width: the
+    // pinned per-entry policy over the entries it really renders, packed across
+    // that width (task 160 c7097885), not a group-count rule and not a copy of it.
     const shareRows = segments.map((segment) => row({ group: groups[0].id, segment }, { value: known(1), share: known(1) }))
-    const figure = convertManagedChart(share, result({ groups, rows: shareRows, segment_order: segments }), v2)
+    const figure = convertManagedChart(
+      share, result({ groups, rows: shareRows, segment_order: segments }),
+      { ...v2, viewport: { width: slotWidth, sizing: 'content' } },
+    )
+    const drawnBand = (figure.layout.margin as MarginContract).t
     const entryLines = figure.data.map((trace) => linesOf((trace as { name?: string }).name ?? '').length)
     expect(Math.max(...entryLines)).toBeGreaterThanOrEqual(2)
-    expect(frame.topBand).toBe(expected(entryLines))
+    expect(frame.topBand).toBe(drawnBand)
+    // The chart's own lone band is the unknown-width fallback, which stacks the
+    // wrapped entries: a conservative value that this paired, width-aware frame
+    // must not exceed while every entry fits.
+    const loneBand = horizontalLegendBand(segments, MANAGED_SCREEN_FIGURE_TYPE)
+    expect(frame.topBand).toBeLessThanOrEqual(loneBand)
   })
 
   it('reserves exactly the band the figure draws, at every slot width, for the same legend entries', () => {
     // The pair frame must not carry its own copy of the legend policy: whatever
     // width it resolves, its shared top band has to be the band the figure itself
-    // draws for the same segment_order. A table over real card widths, both a
-    // duration stack (its names carry the ` s` unit) and a share stack.
+    // draws for the same segment_order AT THAT WIDTH (task 160 c7097885: the band is
+    // packed across the real usable width, so a wide card packs entries and a
+    // narrow one stacks them). A table over real card widths, both a duration stack
+    // (its names carry the ` s` unit) and a share stack.
     const groups = ['5 s', '10 s'].map((label, index): GroupIdentity => ({
       kind: 'brand', id: brandGroupId('d-' + index), value: label, label,
     }))
@@ -1846,11 +1848,13 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       const rows = scenario.segmentOrder.map((segment) => row(
         { group: groups[0].id, segment }, { value: known(100), share: known(1) },
       ))
-      const drawn = convertManagedChart(
-        definition, result({ groups, rows, segment_order: scenario.segmentOrder }), v2,
-      )
-      const drawnBand = (drawn.layout.margin as MarginContract).t
+      const bands: { slotWidth: number; band: number }[] = []
       for (const slotWidth of [960, 620, 420, 320, 240]) {
+        const drawn = convertManagedChart(
+          definition, result({ groups, rows, segment_order: scenario.segmentOrder }),
+          { ...v2, viewport: { width: slotWidth, sizing: 'content' } },
+        )
+        const drawnBand = (drawn.layout.margin as MarginContract).t
         const frame = pairFramesFor(
           { sections: [{ id: 'structure', chart_ids: [scenario.id, `${scenario.id}-peer`], filter_ids: [] }] },
           new Map([
@@ -1866,10 +1870,16 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
           MANAGED_SCREEN_FIGURE_TYPE, slotWidth,
         ).get(scenario.id)
         if (!frame) throw new Error('the paired section produced no frame')
-        // The shared band is the figure's own legend band, unchanged by the width.
+        // The shared band is the figure's own legend band at the same width.
         expect({ scenario: scenario.id, slotWidth, band: frame.topBand })
           .toEqual({ scenario: scenario.id, slotWidth, band: drawnBand })
+        bands.push({ slotWidth, band: frame.topBand })
       }
+      // The width really packs: a wide card never reserves more than a narrow one.
+      const wide = bands[0]
+      const narrow = bands[bands.length - 1]
+      expect(narrow.band).toBeGreaterThanOrEqual(wide.band)
+      expect(wide.band).toBeGreaterThanOrEqual(76)
     }
   })
 
@@ -2051,7 +2061,9 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
   it('charges the horizontal top band once: the figure height already contains it', () => {
     // The reopened defect: `horizontalPlotHeight(...) + (topBand - 48)` charged the
     // band a second time (a 76 px band paid 104 px). The height is now exactly
-    // `max(360, topBand + 64 + rows x pitch)` for both a paired and a lone figure.
+    // `max(360, topBand + margin.b + rows x pitch)` for both a paired and a lone
+    // figure: the top band and the figure's REAL bottom band are each charged once,
+    // with no implicit 64 px (task 160 c7097885).
     const groups = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
       kind: 'brand', id: brandGroupId(`rows-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
     }))
@@ -2068,22 +2080,28 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     for (const figure of [paired, lone]) {
       const margin = figure.layout.margin as MarginContract
       const topBand = margin.t as number
+      const bottomBand = margin.b as number
       const pitch = groupRowPitch((figure.layout.yaxis as AxisContract).ticktext ?? [], MANAGED_SCREEN_FIGURE_TYPE)
-      expect(margin.b).toBe(54)
-      expect(margin.t).toBeGreaterThanOrEqual(76)
-      // The height is exactly `horizontalPlotHeight`: `max(360, topBand + 64 + rows x pitch)`,
-      // i.e. the top band occurs ONCE. A duplicate `+ (topBand - 48)` would add 28 px.
-      expect(figure.layout.height).toBe(Math.max(360, topBand + 64 + groups.length * pitch))
+      expect(bottomBand).toBe(54)
+      expect(topBand).toBeGreaterThanOrEqual(76)
+      // The height is exactly `horizontalPlotHeight`: `max(360, topBand + margin.b
+      // + rows x pitch)`, i.e. each band occurs ONCE and no implicit 64 px is added.
+      expect(figure.layout.height).toBe(Math.max(360, topBand + bottomBand + groups.length * pitch))
       // And the pitch is an honest row band: a 1 % label's drawing HEIGHT clears the inequality.
       const box = labelBoxPx(MANAGED_SCREEN_FIGURE_TYPE.labelPx)
       expect(pitch * (1 - emittedGap(figure)) - 2 * TEXTPAD)
         .toBeGreaterThanOrEqual(box * ((MANAGED_SCREEN_FIGURE_TYPE.labelPx - 1) / MANAGED_SCREEN_FIGURE_TYPE.labelPx))
     }
-    // The lone and paired figures agree: the frame's band equals the figure's own here
-    // and the frame's pitch floor agrees with the figure's own tick floor.
-    expect(paired.layout.height).toBe(lone.layout.height)
-    // The pre-fix duplicate charge would have made each figure 28 px taller (76 - 48).
-    expect(lone.layout.height).not.toBe(1220 + 28)
+    // The lone figure agrees on every band; only the row pitch may differ, since a
+    // paired frame hands its members ONE pitch derived from the wrap length and a
+    // lone figure derives its own from the labels it drew.
+    expect((lone.layout.margin as MarginContract).t).toBe((paired.layout.margin as MarginContract).t)
+    expect((lone.layout.margin as MarginContract).b).toBe((paired.layout.margin as MarginContract).b)
+    // The deleted implicit bottom band: under the old `topBand + 64 + rows x pitch`
+    // formula the same figure would be 10 px taller (64 instead of the real 54).
+    const loneMargin = lone.layout.margin as MarginContract
+    const lonePitch = groupRowPitch((lone.layout.yaxis as AxisContract).ticktext ?? [], MANAGED_SCREEN_FIGURE_TYPE)
+    expect(lone.layout.height).not.toBe(Math.max(360, (loneMargin.t as number) + 64 + groups.length * lonePitch))
   })
 
   it('preserves the whole-figure minima while keeping the enlarged dense legends', () => {
@@ -2959,8 +2977,10 @@ describe('optional logical viewport for the V2 figure (task 162)', () => {
     expect(thirty.layout.height).toBeLessThan(2400)
     // The single-line names carry 1 % labels here, and every drawn label clears the
     // visibility inequality at the figure's own emitted gap, at the PDF profile.
+    // The inequality is Plotly's own: the row inner band holds the label's HEIGHT
+    // (`traces/bar/plot.js`), not its character-width estimate.
     const thirtyGap = (thirty.layout as { bargap?: number }).bargap ?? 0.2
-    const labelBox = Math.ceil(Array.from('1%').length * 0.7 * MANAGED_PDF_FIGURE_TYPE.labelPx)
+    const labelBox = Math.ceil(MANAGED_PDF_FIGURE_TYPE.labelPx * 1.3)
     expect(thirtyPitch * (1 - thirtyGap) - 2 * 3)
       .toBeGreaterThanOrEqual(labelBox * ((MANAGED_PDF_FIGURE_TYPE.labelPx - 1) / MANAGED_PDF_FIGURE_TYPE.labelPx))
     // Complete labels: every source character survives.

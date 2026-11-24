@@ -19,12 +19,18 @@ import {
   MANAGED_PDF_PAIR_SLOT_RATIO,
 } from './managedExportGeometryPolicy'
 import {
+  MANAGED_PDF_DOCUMENT_TITLE,
   MANAGED_PDF_PLAN_SOURCE_WIDTH_PX,
   MANAGED_PDF_TYPE,
+  managedFigureSmallestTextPx,
+  managedPdfSnapshotContext,
   planManagedPdfPages,
+  type ManagedPdfChartGeometry,
 } from './managedDashboardPdfPlan'
 import { captureInput, marketVolume, wideCaptureInput } from '../../../test/managedExportFixture'
 import type { ManagedChartFigure } from '../ui/charts/managedChartConversion'
+import { MANAGED_PDF_FIGURE_TYPE } from '../ui/charts/managedChartFigureType'
+import { REAL_CHART_IDS, REAL_SECTIONS, realDenseCapture } from '../../../test/managedExportRealFixture'
 
 /**
  * Task 164 repair — the four findings the Codex batch review reopened.
@@ -323,6 +329,8 @@ describe('task 164 repair — the full PDF is feasible from one plan', () => {
       expect(geometry.width).toBeGreaterThan(0)
       expect(geometry.height).toBeGreaterThan(0)
     }
+    await settleAll(h)
+    await driveTo(() => h.encodeRequests.length === 1, 'the PDF encoder')
     h.encodeDeferreds.forEach((pending) => pending.resolve(PDF_BLOB))
     artifact(await run)
   })
@@ -341,6 +349,8 @@ describe('task 164 repair — the real printed size decides page splits', () => 
       pending.resolve(PNG_URL)
     }
     await driveTo(() => h.encodeRequests.length === 1, 'the encoder')
+    await settleAll(h)
+    await driveTo(() => h.encodeRequests.length === 1, 'the PDF encoder')
     h.encodeDeferreds.forEach((pending) => pending.resolve(PDF_BLOB))
     artifact(await run)
 
@@ -421,6 +431,8 @@ describe('task 164 repair — admission prices the plan, not a max-height surrog
     expect(images.length).toBeGreaterThan(1)
     expect(shared).toBeLessThan(MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes - MANAGED_EXPORT_LIMITS.maxPdfBytes)
 
+    await settleAll(h)
+    await driveTo(() => h.encodeRequests.length === 1, 'the PDF encoder')
     h.encodeDeferreds.forEach((pending) => pending.resolve(PDF_BLOB))
     artifact(await run)
   })
@@ -460,5 +472,103 @@ describe('task 164 repair — single title ownership is preserved', () => {
     expect(pdfFigure?.layout?.title).toBeUndefined()
     pdf.encodeDeferreds.forEach((pending) => pending.resolve(PDF_BLOB))
     artifact(await pdfRun)
+  })
+})
+
+/**
+ * Task 160 c7097885 — the production document, through the PUBLIC command.
+ *
+ * Reproduced on `c7097885`: the dense unit fixture set `heading: null`, so the
+ * nine-page "success" was never the heading-equipped document. With the two real
+ * section headings the real eleven-family layout refused `chart_label_floor / G05`
+ * at 1058 px, and the public content command refused at every width 700–1600 with
+ * zero render calls. These cases rebuild the REAL captured dashboard (headings,
+ * captions, eleven families in their real positions) and drive
+ * `createManagedExportCommands(...).exportManagedDashboardPdf` through resource
+ * admission and the actual page planner — no stripped binding.
+ */
+describe('task 160 repair — the real headed dashboard exports through the public command', () => {
+  const HEADED_VIEWPORT = { width: 1304, height: 650 }
+
+  beforeEach(() => {
+    beginAuthenticatedSession()
+  })
+
+  it('renders every family, clears the 9 pt floor with its real geometry, and plans a whole document', async () => {
+    const capture = realDenseCapture()
+    const h = harness()
+    const run = createManagedExportCommands(h.ports).exportManagedDashboardPdf({
+      capture, viewport: HEADED_VIEWPORT, sizing: 'content', signal: new AbortController().signal,
+    })
+    await settleAll(h)
+    await driveTo(() => h.encodeRequests.length === 1, 'the PDF encoder')
+    h.encodeDeferreds.forEach((pending) => pending.resolve(PDF_BLOB))
+    artifact(await run)
+
+    // One render per declared chart, in declared order — every family is drawn.
+    expect(h.renders).toHaveLength(REAL_CHART_IDS.length)
+    expect(h.renders.map((render) => render.chartId)).toEqual([...REAL_CHART_IDS])
+
+    // The plan's own single width, the one admission, every render and the
+    // encoder consume; a single width means no chart fell back to the caller's.
+    const widths = new Set(h.renders.map((render) => render.width))
+    expect(widths.size).toBe(1)
+    const heights: Record<string, ManagedPdfChartGeometry> = {}
+    for (const render of h.renders) {
+      heights[render.chartId] = { width: render.width, height: render.height, labelPt: 12.75, typography: MANAGED_PDF_FIGURE_TYPE }
+    }
+    // The cumulative decoded cost stays inside the job cap the plan selected for.
+    const decoded = Object.values(heights)
+      .reduce((total, image) => total + image.width * image.height * MANAGED_EXPORT_LIMITS.imageScale ** 2, 0)
+    expect(decoded).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+
+    // The REAL page planner then places the whole document, headings included.
+    const snapshot = h.encodeRequests[0].snapshot
+    const plan = planManagedPdfPages({
+      snapshot, binding: capture.binding, charts: heights,
+      title: MANAGED_PDF_DOCUMENT_TITLE, context: managedPdfSnapshotContext(snapshot),
+    })
+    if (!plan.ok) throw new Error(`the real page plan refused ${plan.reason}: ${plan.chartCodes.join(',')}`)
+    const headings = plan.pages.flatMap((page) => page.blocks.filter((block) => block.kind === 'heading'))
+    // Every declared heading is drawn, in document order. A section that runs onto
+    // a later page repeats its heading as the continuation breadcrumb, so the
+    // FIRST occurrences, in order, are exactly the declared headings.
+    const headingTexts = headings.map((block) => block.kind === 'heading' ? block.heading : '')
+    const declaredHeadings = REAL_SECTIONS.flatMap((section) => section.heading === null ? [] : [section.heading])
+    expect([...new Set(headingTexts)]).toEqual(declaredHeadings)
+
+    // Every placed image clears the 9 pt floor WITH ITS REAL GEOMETRY: the ratio
+    // is recomputed from the placed size, never a copied pixel literal.
+    const placed = plan.pages.flatMap((page) => page.blocks.filter((block) => block.kind === 'chart'))
+    expect(placed).toHaveLength(Object.keys(heights).length)
+    for (const block of placed) {
+      if (block.kind !== 'chart') continue
+      const image = block.image
+      const ratio = Math.min(image.availableWidthPt / image.sourceWidth, image.availableHeightPt / image.sourceHeight)
+      const expectedPt = managedFigureSmallestTextPx(MANAGED_PDF_FIGURE_TYPE) * CAPTION_CSS_PX_TO_PT * ratio
+      expect(image.scaledLabelPt).toBeCloseTo(expectedPt, 9)
+      expect(image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+    }
+    // The dense G05 still draws all THIRTY integer percentages: its header band is
+    // the width-packed one (76, not the old 94), the bottom band is the real 54, and
+    // the row band is the compact 0.05 the dense figure needs. Assert the visibility
+    // inequality from the figure's OWN emitted constants — the row inner band must
+    // hold a 33% label at the drawn font (a browser render remains a separate check).
+    const dense = h.renders.find((render) => render.chartId === 'duration-mix')?.figure as
+      { layout: { margin: { t?: number; b?: number }; bargap?: number; yaxis?: { ticktext?: string[] }; font?: { size?: number } } } | undefined
+    if (!dense) throw new Error('the dense duration figure was not rendered')
+    const denseMargin = dense.layout.margin
+    const denseGap = dense.layout.bargap ?? 0.2
+    const denseRows = (dense.layout.yaxis?.ticktext ?? []).length
+    expect(denseRows).toBe(30)
+    expect(denseMargin.t).toBe(76)
+    expect(denseMargin.b).toBe(54)
+    expect(denseGap).toBeLessThan(0.06)
+    const pitch = ((heights['duration-mix'].height) - (denseMargin.t as number) - (denseMargin.b as number)) / denseRows
+    // The 33% label's drawn HEIGHT at the PDF profile, and the minsize floor.
+    const labelPx = dense.layout.font?.size ?? 17
+    const labelHeight = Math.ceil(labelPx * 1.3)
+    expect(pitch * (1 - denseGap) - 2 * 3)
+      .toBeGreaterThanOrEqual(labelHeight * ((labelPx - 1) / labelPx))
   })
 })

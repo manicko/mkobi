@@ -51,7 +51,7 @@ const modeControl: PackageFilterDefinition = {
   scope: 'global', default: 'brand', chart_ids: [],
 }
 
-function chart(
+export function chart(
   partial: Partial<PackageChartDefinition> &
     Pick<PackageChartDefinition, 'id' | 'code' | 'title' | 'kind' | 'period' | 'denominator'>,
 ): PackageChartDefinition {
