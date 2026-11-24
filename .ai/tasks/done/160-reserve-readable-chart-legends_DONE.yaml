@@ -1075,8 +1075,8 @@ repair_d2fb5359:
     One pure function, managedChartV2Figure.ts::rowBand(labels, type, floorPx,
     widestLabelText), decides the row pitch and the bar gap together:
       tickPitch = groupRowPitch(labels, type)        (the existing floor, unchanged as a floor)
-      textBox   = ceil(len(widest drawn label) * AVERAGE_CHARACTER_EM(0.7) * labelPx)
-      required  = textBox * (labelPx - 1)/labelPx + 2 * BAR_TEXT_PAD_PX(3)   (the §3.2 inequality)
+      textHeight = max(1, lines in widest drawn label) * groupLabelLineHeight(type)  (a line advance)
+      required  = textHeight * (labelPx - 1)/labelPx + 2 * BAR_TEXT_PAD_PX(3)   (the §1 inequality, HEIGHT not width)
       pitch     = max(tickPitch, floorPx)            (floorPx = pairFrame.rowPitch when paired)
       if pitch * (1 - USUAL_BAR_GAP(0.2)) >= required:
           barGap = 0.2, pitch unchanged
@@ -1085,6 +1085,9 @@ repair_d2fb5359:
     The widest label is read from the traces' own `text` (widestBarLabel), never a
     fixture literal. groupRowPitch keeps its public shape and now returns
     rowBand(labels, type, MIN_ROW_PITCH_PX, null).pitch, so the pair frame is unchanged
+    The label box is its HEIGHT (task 160 d2fb5359-e): Codex measured `33%` as
+    39.92 x 21 px at the 17 px profile, so the height is what the inequality must hold;
+    the previous width metric (len * 0.7 * labelPx = 36) over-required and forced 1418 px.
     and the tick floor is preserved for both members.
   band_charged_once: |
     profileStack horizontal: height = horizontalPlotHeight(ids.length, topBand, band.pitch)
@@ -1102,7 +1105,7 @@ repair_d2fb5359:
     managedChartV2Figure.ts reverted; six failed for the intended reasons:
       1. 'derives a horizontal row band from the in-bar label at the fleet width, and emits
          the gap explicitly' -> expected 14.693333333333335 to be greater than or equal to
-         33.88235294117647 (row inner band vs the 33% label box * minsize/labelPx).
+         the inner band at HEAD (width metric) vs the label box (task 160 d2fb5359-e).
       2. 'keeps the usual 0.2 gap where it already fits, and takes the compact 0.05 only
          where needed' -> expected undefined to be close to 0.2 (no bargap was emitted).
       3. 'charges the horizontal top band once: the figure height already contains it' ->
@@ -1132,27 +1135,49 @@ repair_d2fb5359:
     alignment (one wrap/gutter/topBand/pitch, equal height), the G05 Av rail (x 1.025),
     decl-era legend order/Others, the legend ceiling/typed limit, integer labels (167).
   measured_outcomes:
-    dense_g05_pdf_1368_height_px: 1418
-    dense_g05_pdf_1368_previous_height_px: 924
-    dense_g05_pdf_1368_gap: 0.05
-    dense_g05_pdf_1368_band_px: '42.333 (30 rows; plot = H - 94 - 54)'
-    dense_g05_pdf_1368_inner_band_px: '34.217 >= 33.882 required (33% box 36 x 16/17)'
-    dense_g05_screen_1368_height_px: 1040
-    dense_g05_screen_1368_previous_height_px: 888
-    dense_g05_screen_1368_gap: 0.05
+    dense_g05_pdf_1600_height_px: 1058
+    dense_g05_pdf_1368_height_px: 1058
+    dense_g05_pdf_height_before_fix_width_metric_px: 1418
+    dense_g05_pdf_height_at_head_before_any_repair_px: 924
+    dense_g05_pdf_band_px: "30.333 (30 rows; plot = H - 94 - 54); gap 0.05"
+    dense_g05_pdf_inner_band_vs_required: "22.817 >= 21.647 (33% height 23 x 16/17), inequality holds"
+    dense_g05_screen_1600_height_px: 860
+    dense_g05_screen_1368_height_px: 860
+    dense_g05_screen_height_before_fix_width_metric_px: 1040
     dense_g05_pdf_390_height_px: 4418
-    dense_g05_pdf_390_previous_height_px: 4464
+    dense_g05_pdf_390_at_head_px: 4464
     single_row_g05_screen_gap: 0.2
-    restored_minima: 'small G01 350, weekly 420, vertical profile 400'
-    dense_legend_figures_unchanged: 'G01 screen 690, G01 PDF 874'
+    uniformtext_unchanged: "screen {minsize:11,mode:hide}; pdf {minsize:16,mode:hide}"
+    restored_minima: "small G01 350, weekly 420, vertical profile 400"
+    dense_legend_figures_unchanged: "G01 screen 690, G01 PDF 874"
+    dense_plan_verdict: "ok=true, pageCount=9 (live-measured heights, see dense_plan_verdict)"
     figure_bound_headroom:
       note: >-
-        The dense PDF G05 at the 1368 export width is 1418 px, i.e. 982 px under the 2400
-        admission bound; the screen profile is 1040 px. At the 390 phone width the figure
-        is 4418 px (its many-line tick labels), which is BELOW HEAD's 4464 px for the same
-        input (the band moved the pitch by less than the removed duplicate charge), so this
-        change does not push any figure closer to the 2400 bound than it already was; no
-        bound was raised.
+        The dense PDF G05 at the 1368 export width is 1058 px after the height-based
+        correction (it was 1418 px under the defectively width-based row band, and 924 px
+        at HEAD), i.e. 1342 px under the 2400 admission bound; the screen profile is
+        860 px. At the 390 phone width the figure is 4418 px (its many-line tick labels),
+        BELOW HEAD's 4464 px for the same input, so no figure is pushed closer to the
+        2400 bound than it already was; no bound was raised.
+  dense_plan_verdict:
+    scope: "planManagedPdfPages over the eleven-family dense document, EVERY bar height
+      measured live by the converter at MANAGED_PDF_PLAN_SOURCE_WIDTH_PX (1600), never a
+      frozen SHIPPED_BAR_HEIGHTS literal (task 160 d2fb5359-e)"
+    live_heights_px: "G01 874, G02 874, G03 370, G04 420, G05 1058, G06 1058, G07 1058,
+      G08 1058, G09 1058, G10 400, G11 611"
+    ok: true
+    pageCount: 9
+    per_row_scaled_label_pt: "every row 9.1047 pt (width clamp binds; height term above the
+      clamp until ~1073 px), all >= the 9 pt chartLabelFloorPt"
+    floor_holds: true
+    note: >-
+      With the LIVE heights G04 is measured at its real previous-ISO-week shape (420 px),
+      not the frozen 1072 px, so it now fits a shared pair page at 11.1 pt instead of
+      splitting; the previous assertion that G04 split (a 1072 px-only fact) was replaced
+      by the honest per-row floor check. The earlier defect had hidden a genuine floor
+      regression: the width-metric 1418 px would have placed G05 at 12.75 x 766.29/1418 =
+      6.898 pt, BELOW 9 — the frozen 542 literal kept the test green. After the
+      height-based correction G05 is 1058 px and reads 9.1047 pt, so the floor holds.
   results:
     focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 567 tests passed'
     full_suite: 'npx vitest run (frontend) -> 87 files, 1617 tests passed'

@@ -894,10 +894,13 @@ export interface RowBand {
 
 /**
  * Plotly hides an in-bar label when the row cannot hold it at the `uniformtext`
- * floor: `rowInnerBand - 2 x TEXTPAD >= textBox x minsize / labelPx`
- * (`traces/bar/plot.js:611-612`, `:780-783`, `:806-808`, `uniform_text.js:49`).
- * The box is the widest label the figure draws, measured as its own characters at
- * the average advance, and `minsize` is `labelPx - 1` (task 160 d2fb5359).
+ * floor: `rowInnerBand - 2 x TEXTPAD >= t_y x minsize / labelPx`
+ * (`traces/bar/plot.js:611-612`, `:780-783`, `:806-808`, `uniform_text.js:49`),
+ * where `t_y` is the text box HEIGHT, not its width. A single-line label's height
+ * is one line advance, the same `groupLabelLineHeight` the group-label rows use
+ * (Codex measured `33%` as 39.92 x 21 px at the 17 px profile: the height is 21,
+ * the width 39.92, so a character-width metric over-estimates by nearly 2x).
+ * `minsize` is `labelPx - 1` (task 160 d2fb5359/e).
  *
  * The gap is the usual 0.2 while the tick floor already satisfies the inequality;
  * otherwise the row takes the compact positive 0.05 and the pitch its own band.
@@ -911,8 +914,10 @@ function rowBand(
   const tallest = labels.reduce((most, label) => Math.max(most, label.split('<br>').length), 1)
   const tickPitch = Math.max(MIN_ROW_PITCH_PX, tallest <= 1
     ? MIN_ROW_PITCH_PX : tallest * groupLabelLineHeight(type) + GROUP_ROW_GAP_PX)
-  const textBox = widestLabelText === null ? 0 : Math.ceil(Array.from(widestLabelText).length * AVERAGE_CHARACTER_EM * type.labelPx)
-  const required = textBox * ((type.labelPx - 1) / type.labelPx) + 2 * BAR_TEXT_PAD_PX
+  // The drawn box height: one line advance per line the label wraps into.
+  const textHeight = widestLabelText === null
+    ? 0 : Math.max(1, widestLabelText.split('<br>').length) * groupLabelLineHeight(type)
+  const required = textHeight * ((type.labelPx - 1) / type.labelPx) + 2 * BAR_TEXT_PAD_PX
   const pitch = Math.max(tickPitch, floorPx)
   if (pitch * (1 - USUAL_BAR_GAP) >= required) return { pitch, barGap: USUAL_BAR_GAP }
   return { pitch: Math.max(pitch, Math.ceil(required / (1 - COMPACT_BAR_GAP))), barGap: COMPACT_BAR_GAP }

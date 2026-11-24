@@ -1256,11 +1256,10 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     /**
      * The dense document's eleven families in the frozen H2 rows.
      *
-     * G01 and G11 come from the REAL converter (see the two live helpers below);
-     * G02 is G01's pair member with a three-segment legend. The remaining bar and
-     * horizontal families keep their shipped bar heights and their single-line row
-     * pitch (12 rows -> 2264 + 64 + 12 x 24 = 542). Every height is either measured
-     * here or a documented bar shape — none is chosen to make the plan succeed.
+     * EVERY height is measured by the REAL converter at the PDF planning width (see
+     * {@link liveDenseHeights}); none is a frozen bar literal. Task 160 d2fb5359-e found
+     * the previous `SHIPPED_BAR_HEIGHTS` map (`G05: 542`) froze the old geometry while
+     * the converter had moved on, so the plan was judged against stale evidence.
      */
     const DENSE_FAMILIES = [
       { code: 'G01', row: 0 },
@@ -1322,17 +1321,83 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       ).figure.layout.height ?? 0
     }
 
-    const SHIPPED_BAR_HEIGHTS: Readonly<Record<string, number>> = Object.freeze({
-      G02: 739, G03: 430, G04: 1072, G05: 542, G06: 542, G07: 542, G08: 542, G09: 542, G10: 400,
-    })
-
-    /** The real dense heights: G01 and G11 measured by the converter, the rest bar shapes. */
-    function liveDenseHeights(): Record<string, number> {
-      return {
-        G01: liveG01Height(),
-        ...SHIPPED_BAR_HEIGHTS,
-        G11: liveG11Height(MANAGED_PDF_PLAN_SOURCE_WIDTH_PX),
+    /**
+     * The height the real dense bar family compiles to at the PDF planning width.
+     *
+     * Each family is measured with the shape it really draws: G05/G06/G07/G08/G09 are
+     * the thirty-group, three-equal-segment horizontal profile stacks, G02/G10 the
+     * vertical share bars, G03 the comparable-year grouped bars and G04 the
+     * previous-ISO-week bar/line. The converter owns every number; nothing is a frozen
+     * bar literal.
+     */
+    function liveBarHeight(code: string): number {
+      const groups: GroupIdentity[] = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+        kind: 'brand', id: brandGroupId(`${code}-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+      }))
+      const segments = ['10', '20', '30']
+      const horizontalRows = groups.flatMap((group) => segments.map((segment) => row(
+        { group: group.id, segment }, { value: known(1), share: known(1 / 3) },
+      )))
+      const verticalShareRows = groups.map((group) => row({ year: 2024, group: group.id }, { value: known(1), share: known(1) }))
+      const family: Record<string, { definition: PackageChartDefinition; data: ChartResult }> = {
+        G02: {
+          definition: chart({ code: 'G02', kind: 'share_bar', orientation: 'v', period: 'calendar_year', denominator: 'eligible_year', segment_labels: 'percent' }),
+          data: result({ groups, rows: verticalShareRows }),
+        },
+        G03: {
+          definition: chart({ code: 'G03', kind: 'grouped_bar', orientation: 'v', period: 'comparable_ytd' }),
+          data: result({ groups, rows: groups.map((group) => row({ year: 2024, group: group.id }, { value: known(1) })), comparable_ytd: { cutoff: '2026-01-31', windows: [] } }),
+        },
+        G04: {
+          definition: chart({ code: 'G04', kind: 'bar_line', orientation: 'v', period: 'iso_week_previous_year' }),
+          data: result({
+            groups: groups.slice(0, 2),
+            rows: groups.slice(0, 2).map((group) => row({ iso_year: 2026, iso_week: 3, group: group.id }, { value: known(1) })),
+          }),
+        },
+        G05: {
+          definition: chart({ code: 'G05', kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent' }),
+          data: result({ groups, rows: horizontalRows, segment_order: segments }),
+        },
+        G06: {
+          definition: chart({ code: 'G06', kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent' }),
+          data: result({ groups, rows: horizontalRows, segment_order: segments }),
+        },
+        G07: {
+          definition: chart({ code: 'G07', kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'distribution', segment_labels: 'percent' }),
+          data: result({ groups, rows: horizontalRows, segment_order: segments }),
+        },
+        G08: {
+          definition: chart({ code: 'G08', kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'prime_status', segment_labels: 'percent' }),
+          data: result({ groups, rows: horizontalRows, segment_order: segments }),
+        },
+        G09: {
+          definition: chart({ code: 'G09', kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'position', segment_labels: 'percent' }),
+          data: result({ groups, rows: horizontalRows, segment_order: segments }),
+        },
+        G10: {
+          definition: chart({ code: 'G10', kind: 'share_bar', orientation: 'v', period: 'profile_year', denominator: 'display_group', segment_field: 'channel', segment_labels: 'percent' }),
+          data: result({ groups, rows: horizontalRows, segment_order: segments }),
+        },
       }
+      const entry = family[code]
+      if (!entry) throw new Error(`no dense fixture for ${code}`)
+      return convertManagedChartPresentation(
+        entry.definition, entry.data,
+        { ...v2, viewport: { width: MANAGED_PDF_PLAN_SOURCE_WIDTH_PX, sizing: 'content' } },
+        MANAGED_PDF_FIGURE_TYPE,
+      ).figure.layout.height ?? 0
+    }
+
+    /** Every dense height measured by the converter at the PDF planning width. */
+    function liveDenseHeights(): Record<string, number> {
+      const measured: Record<string, number> = {}
+      for (const family of DENSE_FAMILIES) {
+        measured[family.code] = family.code === 'G01' ? liveG01Height()
+          : family.code === 'G11' ? liveG11Height(MANAGED_PDF_PLAN_SOURCE_WIDTH_PX)
+            : liveBarHeight(family.code)
+      }
+      return measured
     }
 
     /** The dense snapshot: eleven ready chart positions inside the frozen eight rows. */
@@ -1430,10 +1495,12 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       expect(heights.G11).toBe(liveG11Height(MANAGED_PDF_PLAN_SOURCE_WIDTH_PX))
 
       const plan = planManagedPdfPages(denseInput(heights))
-      // The real verdict for the whole eleven-family document with G11 repaired: every
-      // row now keeps its 9 pt floor, so the plan succeeds — it is no longer a refusal.
+      // The real verdict for the whole eleven-family document with LIVE-measured heights
+      // (task 160 d2fb5359-e): every row keeps its 9 pt floor, so it still succeeds. The
+      // observed page count is recorded so future drift is visible here, not hidden.
       expect(plan.ok).toBe(true)
       if (!plan.ok) throw new Error(`the dense document still refuses: ${plan.reason} ${JSON.stringify(plan.chartCodes)}`)
+      expect(plan.pageCount).toBe(9)
 
 
       // G01's room at the floor, restated from the planner's own constants: the
@@ -1456,43 +1523,29 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       const MAX_LONE_PX = (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / (MANAGED_PDF_TYPE.chartLabelFloorPt / PDF_FIGURE_LABEL_PT)
       expect(EXPECTED_PT).toBeCloseTo(9.1047, 4)
 
-      // The heights the document is judged at, each one stated and accounted for. G11 is
-      // measured at the source width by the converter (611 px since task 163's compact
-      // ladder); the rest are measured or documented bar shapes.
+      // The heights the document is judged at — EVERY one measured by the converter.
       const heights = liveDenseHeights()
       expect(heights.G01).toBe(LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX)
       expect(heights.G11).toBe(liveG11Height(MANAGED_PDF_PLAN_SOURCE_WIDTH_PX))
-      // The per-row heights of the document as they are judged, and the point size each
-      // row keeps once its own page is fitted (G04 by its own split, the rest alone).
-      const ROW_MARKS: Readonly<Record<string, { height: number; pt: number }>> = Object.freeze({
-        G01: { height: LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX, pt: 9.1047 },
-        G02: { height: 739, pt: 9.1047 },
-        G03: { height: 430, pt: 9.1047 },
-        G04: { height: 1072, pt: 9.1047 },
-        G05: { height: 542, pt: 9.1047 },
-        G06: { height: 542, pt: 9.1047 },
-        G07: { height: 542, pt: 9.1047 },
-        G08: { height: 542, pt: 9.1047 },
-        G09: { height: 542, pt: 9.1047 },
-        G10: { height: 400, pt: 9.1047 },
-      })
-      for (const [code, mark] of Object.entries(ROW_MARKS)) {
-        expect(heights[code]).toBe(mark.height)
-        expect(heights[code]).toBeLessThan(MAX_LONE_PX)
-        expect(PDF_FIGURE_LABEL_PT * Math.min(WIDTH_CLAMP_RATIO, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / mark.height))
-          .toBeCloseTo(mark.pt, 4)
-        expect(mark.pt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      // The per-row point size each row keeps once its own page is fitted, restated word
+      // for word from the planner's own formula.
+      const lonePt = (heightPx: number) =>
+        PDF_FIGURE_LABEL_PT * Math.min(WIDTH_CLAMP_RATIO, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / heightPx)
+      for (const [code, height] of Object.entries(heights)) {
+        // Every row stays inside the lone-fit room a page keeps at the 9 pt floor.
+        expect(height).toBeLessThan(MAX_LONE_PX)
+        // Every family clears the floor at the size its own page yields.
+        expect(lonePt(height)).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+        expect(code).toBeTruthy()
       }
-      // G04 also clears alone, but only because its own row splits: it is past the
-      // share limit that G01's pre-repair 1040 px crossed too, not past the lone limit.
-      expect(PDF_FIGURE_LABEL_PT * pairShareImagePt() / heights.G04).toBeLessThan(MANAGED_PDF_TYPE.chartLabelFloorPt)
-      // G11 now clears too: at its converter height the width clamp is the binding term,
-      // so it reads 9.10 pt — above the floor. (Before task 163 the 1576 px stacked frame
-      // read 6.2 pt.)
-      expect(PDF_FIGURE_LABEL_PT * Math.min(WIDTH_CLAMP_RATIO, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / heights.G11))
-        .toBeCloseTo(EXPECTED_PT, 4)
-      expect(PDF_FIGURE_LABEL_PT * Math.min(WIDTH_CLAMP_RATIO, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / heights.G11))
-        .toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      // G04 is measured live at its REAL shape (the previous-ISO-week bar/line), so it is
+      // no longer the frozen 1072 px that forced a split: it now fits a shared pair page
+      // at 11.1 pt. The floor claim is the per-row one above; this pins the current verdict.
+      expect(heights.G04).toBeLessThan(MAX_LONE_PX)
+      expect(PDF_FIGURE_LABEL_PT * pairShareImagePt() / heights.G04).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      // G11 clears too: at its converter height the width clamp is the binding term, so it
+      // reads 9.10 pt — above the floor.
+      expect(lonePt(heights.G11)).toBeCloseTo(EXPECTED_PT, 4)
     })
 
     it('refuses on the legend page itself once G01 outgrows the room a page keeps at 9 pt', () => {
@@ -1842,8 +1895,13 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
    * iff `band x (1 - bargap) - 2 x TEXTPAD >= textBox x minsize / labelPx`.
    */
   const TEXTPAD = 3
-  /** The average advance the figure already uses for every text width (`AVERAGE_CHARACTER_EM`). */
-  const AVERAGE_ADVANCE_EM = 0.7
+  /**
+   * The drawn box HEIGHT of one label line: the same line advance the group-label rows
+   * use (`ceil(labelPx x 1.3)`), not a character-width estimate. Codex measured `33%`
+   * as 39.92 x 21 px at the 17 px profile, so the height (21) is what the inequality
+   * must satisfy, not the width (39.92) (task 160 d2fb5359-e).
+   */
+  const labelLineHeightPx = (labelPx: number): number => Math.ceil(labelPx * 1.3)
   /** The dense G05 fixture: 30 groups, three one-third segments each. */
   function denseShareFigure(type: ManagedFigureTypography, width: number) {
     const groups = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
@@ -1872,9 +1930,9 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     return { inner: band * (1 - gap) - 2 * TEXTPAD, gap, band }
   }
 
-  /** The text box of a bar label at a profile: its own characters at the average advance. */
-  function labelBoxPx(text: string, labelPx: number): number {
-    return Math.ceil(Array.from(text).length * AVERAGE_ADVANCE_EM * labelPx)
+  /** The drawn box of a one-line bar label at a profile: one line advance tall. */
+  function labelBoxPx(labelPx: number): number {
+    return labelLineHeightPx(labelPx)
   }
 
   it('derives a horizontal row band from the in-bar label at the fleet width, and emits the gap explicitly', () => {
@@ -1890,8 +1948,9 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     // The figure's own string and `uniformtext.minsize`, never a fixture literal.
     expect(labelText).toBe('33%')
     expect(((figure.layout as { uniformtext?: { minsize?: number } }).uniformtext)?.minsize).toBe(minsize)
-    // The inequality the row band must satisfy (traces/bar/plot.js:611-612, :780-783, uniform_text.js:49).
-    expect(inner).toBeGreaterThanOrEqual(labelBoxPx(labelText, labelPx) * (minsize / labelPx))
+    // The inequality the row band must satisfy (traces/bar/plot.js:611-612, :780-783, uniform_text.js:49):
+    // the inner band holds the label's HEIGHT scaled to `minsize`, not its width.
+    expect(inner).toBeGreaterThanOrEqual(labelBoxPx(labelPx) * (minsize / labelPx))
     // The gap is explicit and positive, never Plotly's silent coercion.
     expect(gap).toBeCloseTo(0.05, 10)
     expect(gap).toBeGreaterThan(0)
@@ -1907,13 +1966,10 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     const short = convertManagedChart(durationDefinition, durationResult(), v2)
     const shortGap = (short.layout as { bargap?: number }).bargap
     expect(shortGap).toBeCloseTo(0.2, 10)
-    // The DERIVATION, from the figure's own widest label: at 0.2 the row already holds it.
-    const widest = (short.data as Array<{ text?: string[] }>).flatMap((trace) => trace.text ?? [])
-      .reduce((most, label) => (label.length > most.length ? label : most), '')
-    const box = Math.ceil(Array.from(widest).length * AVERAGE_ADVANCE_EM * MANAGED_SCREEN_FIGURE_TYPE.labelPx)
+    // The DERIVATION, from the figure's own drawn label height: at 0.2 the row already holds it.
     const { band: shortBand } = rowInnerBand(short)
     expect(shortBand * (1 - 0.2) - 2 * TEXTPAD)
-      .toBeGreaterThanOrEqual(box * ((MANAGED_SCREEN_FIGURE_TYPE.labelPx - 1) / MANAGED_SCREEN_FIGURE_TYPE.labelPx))
+      .toBeGreaterThanOrEqual(labelBoxPx(MANAGED_SCREEN_FIGURE_TYPE.labelPx) * ((MANAGED_SCREEN_FIGURE_TYPE.labelPx - 1) / MANAGED_SCREEN_FIGURE_TYPE.labelPx))
     // The dense PDF figure cannot hold a 17 px label at 0.2, so it takes the compact gap.
     const dense = denseShareFigure(MANAGED_PDF_FIGURE_TYPE, 1368)
     const { gap } = rowInnerBand(dense)
@@ -1959,8 +2015,8 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       // The height is exactly `horizontalPlotHeight`: `max(360, topBand + 64 + rows x pitch)`,
       // i.e. the top band occurs ONCE. A duplicate `+ (topBand - 48)` would add 28 px.
       expect(figure.layout.height).toBe(Math.max(360, topBand + 64 + groups.length * pitch))
-      // And the pitch is an honest row band: a 1 % label clears the visibility inequality.
-      const box = Math.ceil(Array.from('1%').length * AVERAGE_ADVANCE_EM * MANAGED_SCREEN_FIGURE_TYPE.labelPx)
+      // And the pitch is an honest row band: a 1 % label's drawing HEIGHT clears the inequality.
+      const box = labelBoxPx(MANAGED_SCREEN_FIGURE_TYPE.labelPx)
       expect(pitch * (1 - emittedGap(figure)) - 2 * TEXTPAD)
         .toBeGreaterThanOrEqual(box * ((MANAGED_SCREEN_FIGURE_TYPE.labelPx - 1) / MANAGED_SCREEN_FIGURE_TYPE.labelPx))
     }
@@ -3329,10 +3385,20 @@ describe('legend ceiling is an explicit typed limit (task 160 repair)', () => {
     ) + CONTAINER_PADDING_PX + SAFETY_ALLOWANCE_PX)
     expect(requiredPx).toBeGreaterThan(CEILING_PX)
     expect(presentation.figure.legendLimit?.requiredPx).toBe(requiredPx)
-    // The figure grows with the wrapped lines past the ceiling reservation, so every
-    // entry is drawn rather than clipped; the nested horizontal band reports the
-    // limitation explicitly (a horizontal legend wraps by available row width).
-    expect(presentation.figure.layout.height).toBeGreaterThan(CEILING_PX + lines)
+    // The figure grows past the ceiling reservation itself, so every entry (and the plot
+    // beneath it) is drawn rather than clipped; the nested horizontal band reports the
+    // limitation explicitly. The top band is charged ONCE (task 160 d2fb5359-e), so the
+    // height equals the composed form `max(360, topBand + 64 + rows x pitch)` exactly,
+    // not the old duplicate-charged `topBand + lines`.
+    const margin = presentation.figure.layout.margin as MarginContract
+    expect(margin.t).toBe(CEILING_PX)
+    // The top band is charged ONCE: the whole figure is the band plus a small plot room
+    // and its two group rows, never the band plus a second `(topBand - 48)` = 1152 px.
+    const height = presentation.figure.layout.height as number
+    const rows = ((presentation.figure.layout.yaxis as AxisContract).ticktext ?? []).length
+    expect(height).toBeGreaterThan(CEILING_PX)
+    expect(height - CEILING_PX).toBeLessThanOrEqual(64 + rows * 40)
+    expect(height).not.toBe(1324 + (CEILING_PX - 48))
 
     // The state names the limitation instead of silently clipping.
     expect(presentation.state).toEqual({ kind: 'legend_overflow_limit' })
