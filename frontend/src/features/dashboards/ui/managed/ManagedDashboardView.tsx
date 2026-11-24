@@ -70,6 +70,7 @@ import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
 import { resolveFigureCaptions, resolveV2DashboardPresentation, acceptedSelectionLabels } from './managedDashboardLayoutState'
 import { pairFramesFor, DEFAULT_PAIR_SLOT_WIDTH_PX } from './managedDashboardPairFrames'
+import type { PairFrame } from '../charts/managedChartPairFrame'
 import { MANAGED_SCREEN_FIGURE_TYPE } from '../charts/managedChartFigureType'
 import { ManagedDashboardActions } from './ManagedDashboardActions'
 import { useManagedBatchLane } from './useManagedBatchLane'
@@ -77,6 +78,7 @@ import type { ManagedExportCaptureInput } from '../../model/managedDashboardExpo
 import {
   CHART_PALETTE_IDS, CHART_PALETTES, readManagedChartPalette, saveManagedChartPalette,
 } from '../charts/managedChartPalette'
+import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
 import theissV2Presentation from './theissV2Presentation.json'
 import {
   MANAGED_ACCESS_DENIED_MESSAGE,
@@ -1228,7 +1230,9 @@ function ManagedV2DashboardView({
   const segments = new Map([...(market?.charts ?? []), ...(structure?.charts ?? [])]
     .map((chart) => [chart.chart_id, chart.segment_order ?? []] as const))
   const pairSources = new Map([...results].map(([id, row]) => [id, {
-    result: { chart_id: id, groups: row.chart.groups, segment_order: segments.get(id) ?? [] },
+    result: {
+      chart_id: id, groups: row.chart.groups, segment_order: segments.get(id) ?? [], annotations: row.chart.annotations,
+    },
     definition: chartDefinitions.get(id),
   }] as const))
   // The paired geometry is derived from the REAL measured card width, so a narrow
@@ -1238,6 +1242,24 @@ function ManagedV2DashboardView({
     binding.snapshot.layout, pairSources, MANAGED_SCREEN_FIGURE_TYPE,
     slot.width ?? DEFAULT_PAIR_SLOT_WIDTH_PX,
   )
+  // A paired figure's legend packs across its PLOT, not the card: it hands the
+  // frame's shared gutter and the section's shared Av rail text over so the
+  // figure packs at that real paper width and the pair band covers both members
+  // (task 160 4d8ce734). Without a frame nothing is added. A member that draws no
+  // rail keeps the `20` px band and therefore packs the slightly wider paper.
+  const figureFor = (definitionId: string, frame: PairFrame | null): ManagedV2FigureInput => frame === null
+    ? figureInput
+    : {
+      ...figureInput,
+      pairFrame: {
+        wrapLength: frame.wrapLength, labelGutter: frame.labelGutter, topBand: frame.topBand,
+        rowPitch: frame.rowPitch,
+        legendInset: {
+          labelGutter: frame.labelGutter,
+          railText: pairSources.get(definitionId)?.definition?.show_duration_average === true ? frame.railText ?? '' : '',
+        },
+      },
+    }
   let state: ReactNode = null
   if (blank) state = <Alert severity="warning">{UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE}</Alert>
   else if (currentProblem?.recovering && !metadataError) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
@@ -1284,7 +1306,7 @@ function ManagedV2DashboardView({
           measureLabel={row.response.context.measures.selected_label} audience={row.chart.scope.audience}
           effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
           businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage}
-          v2={frame ? { ...figureInput, pairFrame: frame } : figureInput}
+          v2={row ? figureFor(definition.id, frame) : figureInput}
           exportCapture={exportCapture} /> : null
       }} />}
   </Stack>

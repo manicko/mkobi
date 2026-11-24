@@ -61,6 +61,8 @@ export interface PairFrameInput {
   readonly topBands: Readonly<Record<string, number>>
   /** The REAL measured logical width of one paired card slot. */
   readonly slotWidth: number
+  /** The Av rail text the section draws, shared with every member (task 160 4d8ce734). */
+  readonly railText?: string
 }
 
 /** The shared frame every figure of the pair receives. */
@@ -73,6 +75,12 @@ export interface PairFrame {
   readonly topBand: number
   /** The shared row pitch, in logical pixels. */
   readonly rowPitch: number
+  /**
+   * The Av rail text the section draws, shared with every member (task 160
+   * 4d8ce734). The figure reserves its right band from it, so a member without a
+   * rail still keeps clear of the one beside it; absent when the section draws none.
+   */
+  readonly railText?: string
 }
 
 /** The estimated logical width of one tick line at the given axis font size. */
@@ -135,7 +143,9 @@ function sharedWrapLength(charts: readonly PairFrameChart[], axisPx: number, slo
  *      share of the REAL `slotWidth` (see {@link sharedWrapLength}).
  *   2. `labelGutter` = the shared maximum gutter at that length.
  *   3. `topBand`    = the shared maximum reserved top band (no double counting:
- *      each figure reserves exactly this once).
+ *      each figure reserves exactly this once). Each member's band was packed at
+ *      its OWN paper width by the figure before it arrived here, so this maximum
+ *      is over genuinely different numbers (task 160 4d8ce734).
  *   4. `rowPitch`   = the pitch the SHARED wrapped labels need at the selected
  *      typography, from the one row-pitch owner
  *      (`managedChartV2Figure::groupRowPitch`) — so a narrow card whose labels
@@ -145,8 +155,11 @@ function sharedWrapLength(charts: readonly PairFrameChart[], axisPx: number, slo
 export function resolvePairFrame(input: PairFrameInput): PairFrame {
   const ids = input.charts.map((chart) => chart.chartId)
   const topBand = Math.max(0, ...ids.map((id) => input.topBands[id] ?? 0))
+  const rail = input.railText === undefined ? {} : { railText: input.railText }
   if (input.charts.length === 0) {
-    return { wrapLength: 0, labelGutter: MIN_GUTTER_PX, topBand, rowPitch: groupRowPitch([], input.typography) }
+    return {
+      wrapLength: 0, labelGutter: MIN_GUTTER_PX, topBand, rowPitch: groupRowPitch([], input.typography), ...rail,
+    }
   }
 
   const wrapLength = sharedWrapLength(input.charts, input.axisPx, input.slotWidth)
@@ -157,5 +170,5 @@ export function resolvePairFrame(input: PairFrameInput): PairFrame {
     chart.labels.flatMap((label) => wrapPairLabel(label, wrapLength).join('<br>')))
   const labelGutter = Math.max(MIN_GUTTER_PX, ...input.charts.map((chart) =>
     intrinsicGutter(chart.labels.flatMap((label) => wrapPairLabel(label, wrapLength)), input.axisPx)))
-  return { wrapLength, labelGutter, topBand, rowPitch: groupRowPitch(sharedLabels, input.typography) }
+  return { wrapLength, labelGutter, topBand, rowPitch: groupRowPitch(sharedLabels, input.typography), ...rail }
 }

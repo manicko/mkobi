@@ -780,7 +780,7 @@ export function comparableWindowNotes(result: ChartResult): string[] {
   })
 }
 
-function durationRail(result: ChartResult, ids: readonly string[], type: ManagedFigureTypography): Annotation[] {
+function durationRail(result: Pick<ChartResult, 'annotations'>, ids: readonly string[], type: ManagedFigureTypography): Annotation[] {
   const ordinals = new Map(ids.map((id, index) => [id, index]))
   return result.annotations.flatMap((annotation) => {
     if (annotation.kind !== DashboardQueryAnnotationKind.DURATION_AVERAGE) return []
@@ -835,6 +835,25 @@ export function averageRailBandPx(
 function widestRailText(annotations: readonly Annotation[]): string {
   return annotations.reduce((widest, annotation) => String(annotation.text).length > widest.length
     ? String(annotation.text) : widest, '')
+}
+
+/**
+ * The widest Av rail text a paired section draws, from its shared results.
+ *
+ * A paired member reserves a right band for the legend's paper width, and that
+ * band must hold the rail of ANY member of the section: a member without the rail
+ * itself still sits beside one that draws it. The text is read from the same
+ * `duration_average` annotations the figures render (task 167 formats them), so
+ * no fixture length or copied constant can disagree with what is drawn.
+ */
+export function sectionRailText(
+  results: readonly Pick<ChartResult, 'annotations'>[], type: ManagedFigureTypography,
+): string {
+  return results.reduce((widest, result) => {
+    const ids = result.annotations.map((annotation) => rowDimension(annotation.dimensions, 'group') ?? '')
+    const text = widestRailText(durationRail(result, ids, type))
+    return text.length > widest.length ? text : widest
+  }, '')
 }
 
 /**
@@ -1060,6 +1079,22 @@ function pairWrapLength(input: ManagedV2FigureInput): number | undefined {
   return input.pairFrame?.wrapLength
 }
 
+/**
+ * The insets a paired frame supplies for the legend's paper width, if any.
+ *
+ * A paired figure's horizontal legend sits above the plot and therefore packs
+ * across the plot's own width, not the card's: the shared group gutter (already
+ * fixed by the frame) and the member's right band are outside it. The frame
+ * carries the section's shared Av rail text so a member that draws no rail still
+ * reserves the one beside it. An absent inset keeps the whole measured width —
+ * the standalone and export path compiles no pair frame (task 160 4d8ce734).
+ */
+function pairLegendInset(
+  input: ManagedV2FigureInput,
+): NonNullable<NonNullable<ManagedV2FigureInput['pairFrame']>['legendInset']> | undefined {
+  return input.pairFrame?.legendInset
+}
+
 function profileStack(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
   options: { omitTitle?: boolean } = {},
@@ -1097,11 +1132,30 @@ function profileStack(
   const valueAxis: Partial<Axis> = share
     ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }
     : { tickformat: '~s', showgrid: false, zeroline: false }
-  // A horizontal legend sits above the plot and packs entry by entry across the
-  // figure's usable width, so its band is what Plotly draws at that width (the
-  // conservative vertical estimate remains the unknown-width fallback). Both the
-  // drawn band and the overflow report come from the one band policy.
-  const usableWidth = validViewport(input)?.width ?? null
+  const leftMargin = horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter(namesAxis.ticktext ?? [], type)) : 20
+  const annotations = chart.show_duration_average ? durationRail(result, ids, type) : []
+  // The Av rail's complete formatted text and its paper offset are reserved in the
+  // right band at the figure's real width; `96` stays the floor for a short label.
+  // A paired section hands over its shared rail TEXT, but the band is always the
+  // member's own band at its own gutter: handing over a band computed at another
+  // gutter would let the rail overflow this member's plot.
+  const railText = pairLegendInset(input)?.railText ?? widestRailText(annotations)
+  const railBand = averageRailBandPx(
+    validViewport(input)?.width ?? AVERAGE_RAIL_DEFAULT_WIDTH_PX, leftMargin, railText, type,
+  )
+  // A horizontal legend sits above the plot and packs entry by entry, so its real
+  // usable width is the PLOT's: the measured card minus the left gutter and the
+  // member's own right/Av band, both from the existing inset owners — never the
+  // whole card, which ignored the rail altogether. A paired frame fixes the
+  // gutter for both members and shares the section's rail text, so each member
+  // packs its own legend in its own paper width and the pair band is the max of
+  // those packings (task 160 4d8ce734). A caller with no frame (the export path)
+  // keeps the measured card width, unchanged.
+  const measuredWidth = validViewport(input)?.width ?? null
+  const rightBand = chart.show_duration_average ? railBand : 20
+  const usableWidth = measuredWidth === null
+    ? null
+    : Math.max(0, measuredWidth - leftMargin - rightBand)
   const legendBand = horizontal
     ? horizontalLegendBand(
       segments.filter((segment) => bySegment.has(segment)).map((segment) => segmentLegendName(field, segment)),
@@ -1122,13 +1176,6 @@ function profileStack(
       (rowBandPx) => allocatedRowBand(ids.length, topBand, rowBandPx),
     )
     : null
-  const leftMargin = horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter(namesAxis.ticktext ?? [], type)) : 20
-  const annotations = chart.show_duration_average ? durationRail(result, ids, type) : []
-  // The Av rail's complete formatted text and its paper offset are reserved in the
-  // right band at the figure's real width; `96` stays the floor for a short label.
-  const railBand = averageRailBandPx(
-    validViewport(input)?.width ?? AVERAGE_RAIL_DEFAULT_WIDTH_PX, leftMargin, widestRailText(annotations), type,
-  )
   // A vertical profile stack's right legend occupies the whole figure, so the
   // reservation is its legend ENVELOPE plus the chart's own bands, added once,
   // and never below the 400 px whole-figure minimum.
@@ -1146,14 +1193,17 @@ function profileStack(
     annotations,
     margin: {
       // The shared top band is reserved exactly once, never added to the chart's own.
-      t: topBand, r: chart.show_duration_average ? railBand : 20, b: VERTICAL_LEGEND_BOTTOM_BAND_PX,
+      t: topBand, r: rightBand, b: VERTICAL_LEGEND_BOTTOM_BAND_PX,
       l: leftMargin,
     },
   }, type, input, options)
   // At the technical ceiling the legend is reported as an explicit typed limit,
-  // never silently clipped or scrolled. The reservation itself stays clamped.
+  // never silently clipped or scrolled. The verdict reads the SAME packed band the
+  // reservation used (the packed horizontal result), so a legend that really packs
+  // into its paper width is never refused by the obsolete vertical estimate — that
+  // estimate survives only as `horizontalLegendBand`'s unknown-width fallback.
   return horizontal
-    ? withLegendLimit(compiled, traces, pairTopBand(input, legendBand ?? 76), type, 'top', 'vertical')
+    ? withLegendLimit(compiled, traces, pairTopBand(input, topMargin), type, 'top', 'horizontal')
     : withLegendLimit(compiled, traces, 400, type, 'right')
 }
 

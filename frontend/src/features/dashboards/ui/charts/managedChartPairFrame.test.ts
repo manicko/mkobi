@@ -114,11 +114,16 @@ describe('paired chart frame (task 160 repair)', () => {
     // A narrower real slot has to wrap the long names shorter and reserves less.
     expect(narrow.wrapLength).toBeLessThan(wide.wrapLength)
     expect(narrow.labelGutter).toBeLessThan(wide.labelGutter)
-    // The shared top band is width-independent: the legend does not re-wrap.
+    // The frame takes the max of the member bands it is GIVEN (it packs nothing
+    // itself), so these two declared bands stay equal at any slot: the legend
+    // band now depends on each member's own paper width, which the figure packs
+    // and forwards as its input (task 160 4d8ce734).
     expect(narrow.topBand).toBe(wide.topBand)
+    expect(narrow.topBand).toBe(122)
     // A narrower card wraps more lines, so its row pitch is never smaller.
     expect(narrow.rowPitch).toBeGreaterThanOrEqual(wide.rowPitch)
   })
+
 
   it('provides no plot-width map: the slot width is the only width input', () => {
     // The frame used to carry an unconsumed `plotWidths` redistribution; the width

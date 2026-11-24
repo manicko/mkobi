@@ -1543,3 +1543,161 @@ codex_review_4d8ce734:
     three/30 populations and full visible legends/Av text. Codex performs the live acceptance.
   worktree_rule: 'Shared workspace: preserve other edits; no workspace-wide checkout/reset/restore/clean/stash.
     Commit only explicitly owned paths.'
+repair_4d8ce734:
+  date: '2026-11-24'
+  baseline_revision: 4d8ce734
+  intervention_base: 82841206
+  executor: DeepSeek V4.1 Flash
+  review_consumed:
+    - .ai/tmp/research-160f.md (full)
+    - .ai/plans/codex/66-dashboard-legend-and-adaptive-width-review.md (section '## 160 - pack inside the plot, not the card')
+    - codex_review_4d8ce734 (this file)
+  status: implementation_complete_pending_codex_browser_acceptance
+  worktree_rule_honoured: >-
+    No git checkout/restore/reset/stash/clean ran at any point. Files were reverted to HEAD
+    bytes and rebuilt with scripted, byte-exact writes only, and the round trip was proven
+    byte-stable before the gates; only the owned paths are staged, by explicit path.
+  defect_reproduced: |
+    Both horizontalLegendBand callers packed at the whole card: profileStack at
+    validViewport(input).width and ownTopBand at the pair's slotWidth. A paper-anchored
+    legend above the plot occupies the PLOT width, so six 25-character ad-type names
+    under-reserved on both members while the pair frame's shared Math.max could not see a
+    difference between them.
+  true_width_owner: |
+    profileStack now packs its horizontal legend at
+      measuredWidth - leftMargin - rightBand
+    where leftMargin is the frame's shared labelGutter (or the figure's own
+    horizontalLabelGutter), and rightBand is the figure's own
+    averageRailBandPx(measuredWidth, leftMargin, railText, type) for the Av member or the
+    figure's own 20 px narrow band otherwise. The 0.025 x plotWidth paper anchor, the
+    2 x borderpad and GUTTER_ROOM_PX are inside averageRailBandPx, and Plotly's
+    margin `pad` is already covered by the existing margins; no new term was added.
+  pair_path_scoped: >-
+    The rail subtraction runs on the pair path only: a caller with no pairFrame (the
+    standalone and export path) passes no legendInset, so `rightBand` is the same
+    `show_duration_average ? railBand : 20` that the margin drew before and `usableWidth`
+    is the whole measured card, exactly as at HEAD.
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.ts
+    - frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.test.ts
+  not_changed_deliberately:
+    - frontend/src/features/dashboards/model/managedExportRenderPlan.ts and its model/export
+      regression tests (165 owns the content width search; it landed at 82841206 and was not touched)
+    - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (pre-existing
+      other-agent newline edit, left dirty and unstaged)
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx (no change needed)
+  changes:
+    - >-
+      managedChartV2Figure::profileStack computes `rightBand` BEFORE the legend band and
+      packs at measuredWidth - leftMargin - rightBand. The rail band itself is unchanged:
+      averageRailBandPx(measuredWidth, leftMargin, railText, type), where railText is the
+      pair's shared text on the pair path and the figure's own widestRailText otherwise.
+    - >-
+      managedChartV2Figure::sectionRailText (new export) reads the widest `duration_average`
+      annotation text of a section through the same durationRail formatter the figures draw
+      with, so the figure and the pair cannot disagree. durationRail now takes a
+      Pick<ChartResult, 'annotations'> result; durationRail's behaviour is untouched.
+    - >-
+      managedChartV2Figure::profileStack's overflow verdict now uses the SAME packed result
+      the reservation used: withLegendLimit(..., pairTopBand(input, topMargin), type, 'top',
+      'horizontal'). The obsolete vertical estimate no longer judges a horizontal legend;
+      it survives only inside horizontalLegendBand as the unknown-width fallback.
+    - >-
+      managedChartPairFrame::resolvePairFrame accepts an optional section `railText`, carries
+      it on the frame, and changes nothing else: wrapLength, labelGutter, rowPitch and the
+      unchanged Math.max over the member bands are the accepted implementation.
+    - >-
+      managedDashboardPairFrames::pairFramesFor resolves the frame in three steps from one
+      owner each: the shared wrap/gutter, then each member's band at ITS OWN paper width
+      (ownPaperWidth = slotWidth - labelGutter - own right band, the right band from
+      averageRailBandPx at the section's shared rail text), then the frame again with those
+      member bands. ownTopBand keeps only the horizontalLegendBand call.
+    - >-
+      managedChartPalette::ManagedV2FigureInput.pairFrame gains an optional `legendInset`
+      ({ labelGutter, railText }) and PairFrameChartSource gains optional `annotations` and
+      `definition.show_duration_average`. ManagedDashboardView forwards both through a
+      `figureFor` helper; the view performs no rail arithmetic and subtracts no constant.
+  preserved:
+    - three-/30-entity fixtures and visible integer percentages (existing cases unchanged and passing)
+    - complete legend labels, the G05 Av rail (x 1.025, margin.r from averageRailBandPx) and the Av text
+    - the 350/420/400 whole-figure minima, the single bottom charge, the sparse 0.2 gap, the 9 pt floor
+    - the unknown-width conservative fallback (horizontalLegendBand with no width)
+    - fixed callers and the export path (no pair frame: measured export geometry identical to HEAD)
+    - every resource limit and the accepted scatter solver (163 untouched)
+  tests_written_first: |
+    Written before the fix and run with the five owned production files at their HEAD bytes
+    (`.ai/tmp/160f-edits.py revert`), then rebuilt byte-identically (`.ai/tmp/160f-edits.py`).
+    The new case failed for the intended reason; every other case in both files passed at HEAD.
+  pre_fix_failure: |
+    FAIL src/features/dashboards/ui/charts/managedChartConversion.test.ts >
+      bounded content-aware legends and aligned paired rows (task 160) >
+      packs each member of a paired legend in its own paper width, so both plot tops align
+    AssertionError: expected 86 to be 132 // Object.is equality
+    - Expected
+    + Received
+    - 132
+    + 86
+    At the 1366 pair both members took the whole 627 px slot: their real papers (389 and 465
+    px) each need 132 px, while the pair reserved 86 px for both - the whole-slot packing the
+    review measured as plot tops 86/139.
+  measured_fix:
+    reproduce: >-
+      cd frontend; npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts
+      -t 'packs each member of a paired legend'. A throwaway probe that printed the same
+      helper state was added to the case, run at both trees and deleted; the committed case
+      asserts the relationships.
+    note: >-
+      Slot widths are the figure widths the fixture compiles at (the capture's figure inside
+      the 1366 card is 627 px); the group labels are the capture's own three 24-character
+      names, which wrap to this build's 142 px shared gutter (the capture itself drew 218 px
+      of gutter, which is a different wrap rule and not claimed here).
+    before:
+      '1920-slot (894)': 'band 86, both margins t 86, papers 580/656 (g05OwnBand 86, g06OwnBand 86)'
+      '1366-slot (627)': 'band 86, both margins t 86, papers 389/465 (g05OwnBand 132, g06OwnBand 132)'
+      '390-slot (332)': 'band 132, both margins t 132, papers 161/237 (g05OwnBand 132, g06OwnBand 132)'
+    after:
+      '1920-slot (894)': 'band 86, margins G05 {t 86,l 218,r 96} G06 {t 86,l 218,r 20}, papers 580/656'
+      '1366-slot (627)': 'band 132, margins G05 {t 132,l 142,r 96} G06 {t 132,l 142,r 20}, papers 389/465'
+      '390-slot (332)': 'band 132, margins G05 {t 132,l 75,r 96} G06 {t 132,l 75,r 20}, papers 161/237'
+    per_member_difference: >-
+      The two members' paper widths differ by exactly the rail (76 px at 1366: 389 vs 465),
+      and their top margins are now the ONE shared band. Each member's own packing is asserted
+      at its own paper: horizontalLegendBand(six, MANAGED_SCREEN_FIGURE_TYPE, 580) = 86 and
+      ...(six, ..., 313) = 132, which are the review's own 1920 and 1366 numbers. In this
+      fixture both papers already need the same row count, so the members' bands agree while
+      their widths differ; the general asymmetry is covered by the shared gutter/height case.
+  export_heights_unchanged: |
+    Measured on both trees with the same throwaway probe (deleted afterwards): G05 with 30
+    groups and the six-long-name G06 compiled WITHOUT a pair frame at the PDF profile at
+    widths 1600/1287/960 produce identical heights and margins on HEAD and on this fix:
+      G05  height 360, {t 76, r 105/97/96, b 54, l 218}
+      G06  height 360, {t 86, r 20, b 54, l 218}
+    165's accepted export geometry therefore does not move.
+  gates:
+    focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model src/features/dashboards/__tests__ (frontend/) -> 38 files, 855 tests passed'
+    full: 'npx vitest run (frontend/) -> 87 files, 1633 tests passed'
+    lint: '.\Makefile.ps1 fe-lint -> eslint . -> no errors, no warnings'
+    typecheck: 'npx tsc -b (frontend/) -> exit 0, no output'
+    build: 'npm run build -> tsc -b && vite build -> built (only the pre-existing >500 kB chunk notice)'
+  files_touched_by_the_change_only:
+    - 'managedChartV2Figure.ts: +70/-12 (sectionRailText, pairLegendInset, the paper width, the packed verdict)'
+    - 'managedChartPairFrame.ts: +19/-2 (optional railText on the input and the frame)'
+    - 'managedChartPalette.ts: +15 (optional legendInset)'
+    - 'managedDashboardPairFrames.ts: +62/-12 (ownTopBand at the paper width, ownPaperWidth, the three-step frame)'
+    - 'ManagedDashboardView.tsx: +26/-1 (forward the inset and the rail text)'
+    - 'managedChartConversion.test.ts: +130 (the six-category case)'
+    - 'managedChartPairFrame.test.ts: +7/-2 (the frame packs nothing itself: its given bands are width-independent)'
+  codex_owned_visual_acceptance:
+    - >-
+      NOT produced, NOT claimed by this repair. Required: renderer-coerced
+      `_fullLayout._size.t` for BOTH members at 1920/1366/390 and after returning to 1920,
+      relative tick centres of corresponding group rows, the six-entry legend drawn complete
+      inside the reserved band (124 px inside 132 px), the full Av text and integer
+      percentages, at both typography profiles and for the three-/30-entity populations.
+      Logical-pixel assertions are explicitly not visual acceptance.
+  blockers: []

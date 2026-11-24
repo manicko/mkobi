@@ -11,6 +11,7 @@ import type {
   TypedRow,
 } from '../../../../shared/types/managedDashboard.types'
 import { brandGroupId, POOLED_OTHERS_GROUP_ID } from '../../../../shared/types/managedDashboard.types'
+import { DashboardQueryAnnotationKind } from '../../../../shared/types/enums'
 import {
   COMPARISON_LINE_COLOR,
   GROUP_COLOR_PALETTE,
@@ -1880,6 +1881,135 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       const narrow = bands[bands.length - 1]
       expect(narrow.band).toBeGreaterThanOrEqual(wide.band)
       expect(wide.band).toBeGreaterThanOrEqual(76)
+    }
+  })
+
+  it('packs each member of a paired legend in its own paper width, so both plot tops align', () => {
+    // Codex's reopened defect (4d8ce734): at 1366x768 six ordinary 25-character
+    // ad-type categories drew G05's plot top at 86 px and G06's at 139 px, i.e. up
+    // to 44.17 px row drift, because BOTH horizontalLegendBand callers packed at the
+    // whole card slot. The real paper width is the slot minus the shared group
+    // gutter minus the member's own Av rail (managedChartV2Figure::averageRailBandPx),
+    // and the pair band is the max over those per-member packings. This case drives
+    // the REAL wiring (pairFramesFor -> convertManagedChart) and checks the
+    // relationships only: equal top bands and plot tops, each band following its own
+    // width. Rendered Plotly boxes stay Codex's browser acceptance.
+    const six = Array.from({ length: 6 }, (_, index) =>
+      `Commercial category # ${String(index + 1).padStart(3, '0')}`)
+    // The fixture's names are the six 25-character categories Codex used.
+    expect(six.every((name) => name.length === 25)).toBe(true)
+    // The real capture's three group labels and the card that actually held them:
+    // at 1366 the chart box is 661 px wide and the plot starts after a 627 px
+    // figure, i.e. 34 px of card chrome (16 px padding each side plus the border).
+    // The legend packs across the FIGURE (the slot), so this is the width the pair
+    // must resolve as its slot to reproduce the capture.
+    const groups = Array.from({ length: 3 }, (_, index) => `Обычный бренд ${index + 1} компании`)
+      .map((label, index): GroupIdentity => ({
+        kind: 'brand', id: brandGroupId('ordinary-' + String(index)), value: String(index), label,
+      }))
+    const figureSlotWidth = 627
+    const duration = chart({
+      id: 'duration-mix', code: 'G05', kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent', show_duration_average: true,
+    })
+    const share = chart({
+      id: 'ad-type-mix', code: 'G06', kind: 'share_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent',
+    })
+    const durationSegments = ['10', '20', '30']
+    const durationRows = groups.flatMap((group) => durationSegments.map((segment) => row(
+      { group: group.id, segment }, { value: known(100), share: known(1 / 3) },
+    )))
+    const durationAnnotations = groups.map((group) => ({
+      key: group.id, kind: DashboardQueryAnnotationKind.DURATION_AVERAGE,
+      dimensions: { group: group.id }, value: known(20),
+    }))
+    const shareRows = groups.flatMap((group) => six.map((segment) => row(
+      { group: group.id, segment }, { value: known(100), share: known(1 / 6) },
+    )))
+    const sources = new Map([
+      [duration.id, {
+        result: { chart_id: duration.id, groups, segment_order: durationSegments, annotations: durationAnnotations },
+        definition: {
+          id: duration.id, kind: 'stacked_bar', orientation: 'h', segment_field: 'duration_seconds', show_duration_average: true,
+        },
+      }],
+      [share.id, {
+        result: { chart_id: share.id, groups, segment_order: six },
+        definition: { id: share.id, kind: 'share_bar', orientation: 'h', segment_field: 'ad_type' },
+      }],
+    ] as const)
+    const layout = { sections: [{ id: 'duration-and-ad-type', chart_ids: [duration.id, share.id], filter_ids: [] }] }
+
+    // The screen widths the review measured, with the slot width each card really
+    // gets inside the section grid (1366 -> 627, 1920 -> 894, 390 -> 332).
+    const figuresAt = (slotWidth: number) => {
+      const frame = pairFramesFor(layout, sources, MANAGED_SCREEN_FIGURE_TYPE, slotWidth).get(share.id)
+      if (!frame) throw new Error('the paired section produced no frame')
+      const toFigure = (converted: ReturnType<typeof convertManagedChart>): ReturnType<typeof convertManagedChart> => {
+        if (converted === null || converted === undefined || !converted.layout) throw new Error('a paired member produced no figure')
+        return converted
+      }
+      const durationFigure = toFigure(convertManagedChart(
+        duration, result({ groups, rows: durationRows, annotations: durationAnnotations, segment_order: durationSegments }),
+        { ...v2, viewport: { width: slotWidth, sizing: 'content' }, pairFrame: frame },
+      ))
+      const shareFigure = toFigure(convertManagedChart(
+        share, result({ groups, rows: shareRows, segment_order: six }),
+        { ...v2, viewport: { width: slotWidth, sizing: 'content' }, pairFrame: frame },
+      ))
+      const marginOf = (figure: ReturnType<typeof convertManagedChart>) => figure.layout.margin as MarginContract
+      return {
+        frame,
+        duration: durationFigure,
+        share: shareFigure,
+        // The paper width each member's legend actually packs across, read from the
+        // drawn figure itself (the inset owner's own output).
+        durationPaper: slotWidth - (marginOf(durationFigure).l ?? 0) - (marginOf(durationFigure).r ?? 0),
+        sharePaper: slotWidth - (marginOf(shareFigure).l ?? 0) - (marginOf(shareFigure).r ?? 0),
+      }
+    }
+
+    const desktop = figuresAt(figureSlotWidth)
+    // The Av rail member's paper is genuinely narrower than the share member's: the
+    // rail is exactly what a whole-slot packing ignored. On the pre-fix code both
+    // members packed at the whole slot, so their papers were equal and this failed.
+    const insetOf = (figure: ReturnType<typeof convertManagedChart>) => [
+      (figure.layout.margin as MarginContract).l ?? 0, (figure.layout.margin as MarginContract).r ?? 0,
+    ] as const
+    expect(desktop.durationPaper).toBe(figureSlotWidth - insetOf(desktop.duration)[0] - insetOf(desktop.duration)[1])
+    expect(desktop.sharePaper).toBe(figureSlotWidth - insetOf(desktop.share)[0] - insetOf(desktop.share)[1])
+    expect(desktop.durationPaper).toBeLessThan(desktop.sharePaper)
+    // Both members' margins come from the shared gutter, and the paper difference
+    // is exactly the Av rail band the G05 member reserves.
+    expect(insetOf(desktop.duration)[0]).toBe(insetOf(desktop.share)[0])
+    expect(desktop.sharePaper - desktop.durationPaper).toBe(insetOf(desktop.duration)[1] - insetOf(desktop.share)[1])
+    // The shared band is the max over the members' OWN packings — a real maximum of
+    // two different widths, not each figure's own value at the whole slot.
+    expect(desktop.frame.topBand).toBe(Math.max(
+      horizontalLegendBand(six, MANAGED_SCREEN_FIGURE_TYPE, desktop.durationPaper),
+      horizontalLegendBand(six, MANAGED_SCREEN_FIGURE_TYPE, desktop.sharePaper),
+    ))
+    // ...and a narrower paper never packs fewer rows than the wider one: the six
+    // 25-character names need at least as many rows at the Av-rail member's paper.
+    expect(horizontalLegendBand(six, MANAGED_SCREEN_FIGURE_TYPE, desktop.durationPaper))
+      .toBeGreaterThanOrEqual(horizontalLegendBand(six, MANAGED_SCREEN_FIGURE_TYPE, desktop.sharePaper))
+    // The G06 legend needs 86 px from 580 px of paper and 132 px at 313 px — the two
+    // band values the review's own 1366/1920 captures show.
+    expect(horizontalLegendBand(six, MANAGED_SCREEN_FIGURE_TYPE, 580)).toBe(86)
+    expect(horizontalLegendBand(six, MANAGED_SCREEN_FIGURE_TYPE, 313)).toBe(132)
+
+    // The aligned plot: ONE top band in both margins, plus equal bottom bands,
+    // heights and bar gaps, so corresponding tick centres coincide.
+    for (const measured of [desktop, figuresAt(894), figuresAt(332)]) {
+      const durationMargin = measured.duration.layout.margin as MarginContract
+      const shareMargin = measured.share.layout.margin as MarginContract
+      expect(durationMargin.t).toBe(measured.frame.topBand)
+      expect(shareMargin.t).toBe(measured.frame.topBand)
+      expect(durationMargin.b).toBe(shareMargin.b)
+      expect(measured.duration.layout.height).toBe(measured.share.layout.height)
+      expect((measured.duration.layout as { bargap?: number }).bargap)
+        .toBe((measured.share.layout as { bargap?: number }).bargap)
     }
   })
 

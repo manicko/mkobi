@@ -11,13 +11,16 @@
  * their intrinsic geometry.
  */
 import type { PackageLayoutDefinition } from '../../../../shared/types/api.types'
+import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
 import {
   resolvePairFrame,
   type PairFrame,
   type PairFrameChart,
 } from '../charts/managedChartPairFrame'
 import { MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from '../charts/managedChartFigureType'
-import { horizontalLegendBand, segmentLegendName } from '../charts/managedChartV2Figure'
+import {
+  averageRailBandPx, horizontalLegendBand, sectionRailText, segmentLegendName,
+} from '../charts/managedChartV2Figure'
 
 /** One resolved row the view holds: the chart result plus the response it came from. */
 export interface PairFrameChartSource {
@@ -31,6 +34,12 @@ export interface PairFrameChartSource {
      * band then falls back to the chart's own minimum.
      */
     readonly segment_order?: readonly string[]
+    /**
+     * The result's annotations. The section's Av rail text is read from them (the
+     * same `duration_average` entries the figures draw), so a member that draws no
+     * rail still reserves the one beside it (task 160 4d8ce734).
+     */
+    readonly annotations?: ChartResult['annotations']
   }
   /** The chart definition, when the caller has it (kind/orientation/segment field). */
   readonly definition?: {
@@ -38,6 +47,8 @@ export interface PairFrameChartSource {
     readonly kind?: string
     readonly orientation?: string
     readonly segment_field?: string | null
+    /** Whether the member draws the Av rail, which reserves its right band. */
+    readonly show_duration_average?: boolean
   }
 }
 
@@ -50,6 +61,9 @@ export interface PairFrameChartSource {
  */
 export const DEFAULT_PAIR_SLOT_WIDTH_PX = 620
 
+/** The figure's own narrow right band for a member that draws no Av rail, in logical pixels. */
+const PAIR_NARROW_RIGHT_BAND_PX = 20
+
 /**
  * The reserved top band a chart's own legend needs, from its real legend entries.
  *
@@ -60,14 +74,37 @@ export const DEFAULT_PAIR_SLOT_WIDTH_PX = 620
  * {@link horizontalLegendBand}), so the pair reserves exactly what the figure
  * draws and no legend arithmetic is duplicated here (task 160 validator P-11).
  *
- * The band is packed at the REAL card slot width — the same width Plotly packs the
- * figure's own legend at — so a narrow card lets entries take their own row while a
- * wide one packs them (task 160 c7097885).
+ * The band is packed at the member's OWN paper width — the plot width Plotly
+ * actually packs that member's legend across, after the group gutter and the right
+ * band — so a narrow plot lets entries take their own row while a wide one packs
+ * them (task 160 c7097885, 4d8ce734).
  */
-function ownTopBand(source: PairFrameChartSource, type: ManagedFigureTypography, slotWidth: number): number {
+function ownTopBand(source: PairFrameChartSource, type: ManagedFigureTypography, paperWidth: number): number {
   const field = source.definition?.segment_field ?? ''
   const names = (source.result.segment_order ?? []).map((segment) => segmentLegendName(field, segment))
-  return horizontalLegendBand(names, type, slotWidth)
+  return horizontalLegendBand(names, type, paperWidth)
+}
+
+/**
+ * The paper width one member's horizontal legend really occupies (task 160
+ * 4d8ce734).
+ *
+ * The card slot minus the section's shared group gutter and the member's own
+ * right band. The right band is the figure's own inset owner
+ * ({@link averageRailBandPx}) at the member's rail text — the section's shared
+ * text, because the figure reserves its band from the same text — and
+ * {@link PAIR_NARROW_RIGHT_BAND_PX} is the figure's own band for a member without
+ * a rail. An unmeasured, non-positive slot keeps the whole width, which is the
+ * figure's own unknown-width behaviour.
+ */
+function ownPaperWidth(
+  source: PairFrameChartSource, type: ManagedFigureTypography, slotWidth: number, labelGutter: number, railText: string,
+): number {
+  if (!Number.isFinite(slotWidth) || slotWidth <= 0) return slotWidth
+  const rightBand = source.definition?.show_duration_average === true
+    ? averageRailBandPx(slotWidth, labelGutter, railText, type)
+    : PAIR_NARROW_RIGHT_BAND_PX
+  return Math.max(0, slotWidth - labelGutter - rightBand)
 }
 
 /**
@@ -77,6 +114,12 @@ function ownTopBand(source: PairFrameChartSource, type: ManagedFigureTypography,
  * `slotWidth` is the REAL measured width of one card in the section, so a narrow
  * card wraps its labels more instead of paying a constant column. Omitted, the
  * frame keeps the declared paired slot default.
+ *
+ * The frame is resolved in three steps, each from one owner: the shared wrap and
+ * gutter first (`resolvePairFrame`), then each member's band at ITS OWN paper
+ * width from that gutter and the section's shared rail text, and finally the frame
+ * again with those member bands — so its unchanged `Math.max` is a maximum over
+ * truly different packings (task 160 4d8ce734).
  */
 export function pairFramesFor(
   layout: Pick<PackageLayoutDefinition, 'sections'>,
@@ -95,14 +138,19 @@ export function pairFramesFor(
       chartId: source.result.chart_id,
       labels: source.result.groups.map((group) => group.label),
     }))
+    const railText = sectionRailText(horizontal.map((source) => ({ annotations: source.result.annotations ?? [] })), type)
+    const rail = railText === '' ? {} : { railText }
+    // Step 1: the shared wrap and gutter (the legend bands do not shape them).
+    const geometry = resolvePairFrame({
+      charts, axisPx: type.axisPx, typography: type, topBands: {}, slotWidth, ...rail,
+    })
+    // Step 2: each member packs its own legend at its own paper width.
+    const topBands = Object.fromEntries(horizontal.map((source) => [
+      source.result.chart_id,
+      ownTopBand(source, type, ownPaperWidth(source, type, slotWidth, geometry.labelGutter, railText)),
+    ]))
     const frame = resolvePairFrame({
-      charts,
-      axisPx: type.axisPx,
-      typography: type,
-      topBands: Object.fromEntries(horizontal.map((source) => [
-        source.result.chart_id, ownTopBand(source, type, slotWidth),
-      ])),
-      slotWidth,
+      charts, axisPx: type.axisPx, typography: type, topBands, slotWidth, ...rail,
     })
     for (const source of horizontal) frames.set(source.result.chart_id, frame)
   }

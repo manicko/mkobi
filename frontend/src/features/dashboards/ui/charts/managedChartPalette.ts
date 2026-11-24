@@ -54,6 +54,21 @@ export interface ManagedV2FigureInput {
     readonly labelGutter: number
     readonly topBand: number
     readonly rowPitch: number
+    /**
+     * The insets the figure's horizontal legend packs inside (task 160 4d8ce734).
+     *
+     * A paper-anchored legend above the plot occupies the PLOT width, not the card:
+     * its entries cannot run under the shared group gutter on the left or under
+     * the right/Av band. The frame fixes the gutter for the whole section and
+     * carries its shared Av rail text, so every member packs its own legend in its
+     * own real paper width and the pair's top band is the max of those packings.
+     * Absent for a caller without a frame (the standalone/export path), which keeps
+     * packing across the whole measured width.
+     */
+    readonly legendInset?: {
+      readonly labelGutter: number
+      readonly railText: string
+    }
   }
   viewport?: ManagedFigureViewport
 }
