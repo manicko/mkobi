@@ -1,3 +1,26 @@
+record_integrity:
+  lost_on: '2026-11-24'
+  status: placeholder_for_codex_to_restore
+  lost_records:
+    - codex_review_d2fb5359
+    - codex_review_c7097885
+  cause: >-
+    Two uncommitted review records for this task were lost on 2026-11-24 by an
+    accidental `git checkout -- .` run during task 160 work. They were never
+    committed, so they cannot be recovered from git. The loss was not caused by
+    Codex and says nothing about either review's verdict.
+  authoritative_content:
+    - path: .ai/plans/codex/64-dashboard-visible-labels-and-work-budgets.md
+      covers: codex_review_d2fb5359
+    - path: .ai/plans/codex/65-dashboard-heading-aware-export-review.md
+      covers: codex_review_c7097885
+  note: >-
+    This key is a placeholder for Codex to re-materialise its own review records
+    in this file. The authoritative content of both records lives in the plan
+    documents above, and nothing recorded here is a substitute for those verdicts.
+    No verdict text, failed criteria, completed checks or other Codex content has
+    been reconstructed. The task remains `executor: Codex`, verification-only, and
+    this note implies no implementation work.
 id: '164'
 title: Preserve design geometry and single titles in PNG and PDF
 roadmap_milestone: DV2-4
