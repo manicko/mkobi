@@ -2,7 +2,7 @@
 
 Codex owns this roadmap and the supporting plans in this folder. Agent batch plans and research live in the parent planning directory.
 
-**87.5% accepted · 14 of 16 milestones · Reviewed 2026-11-15**
+**75% accepted · 12 of 16 milestones · Reviewed 2026-11-24**
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -15,57 +15,50 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 | `DV2-3A` · Callable frontend commands | Accepted | `5f0d3b65` | — |
 | `B06-A0` · Shared session safety | Accepted | `83ba630e` and [browser evidence](../_code-context/theiss-b06-a0-browser-verification-2026-11-06.md) | — |
 | `DV2-3B` · Scoped host and controls | Accepted | `a7fafc50` | — |
-| `DV2-3C` · Trusted layout and context | Accepted | `8ca501ea` | — |
-| `DV2-3D` · Figures and palettes | Accepted | `7096e46f`, `3de7bac1`, typography repair 038 | — |
-| `DV2-3-VERIFY` · Live V2 browser acceptance | Accepted | 116 passed live browser geometry, native hover and the actual G11 PDF page. This closes `G-PRESENTATION`. [Evidence](48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579) | — |
+| `DV2-3C` · Trusted layout and context | Accepted | `8ca501ea`, design repairs 156/158 accepted in [Reviews 61–62](62-dashboard-rendering-boundaries.md) | — |
+| `DV2-3D` · Figures and palettes | In progress | Accepted 155/159/161/162/163/167 retained. Actual paired rows still drift with six legend categories at 1366. [Review 66](66-dashboard-legend-and-adaptive-width-review.md) | 160 · DeepSeek ready |
+| `DV2-3-VERIFY` · Live V2 browser acceptance | Blocked | G-PRESENTATION awaits 160, then Codex restores/consumes the real-response matrix. Ordinary and category-variation browser checks ran this review. | Codex · after 160 |
 | `B05` · V1 and shared browser regression | Accepted | Codex verified V1 and unmanaged routing, audience discovery, filters, keyboard selection, paging, Select all, Clear, and recovery from a failed option read on `8120387a` (`G-B05`). [Evidence](48-theiss-browser-handoff-acceptance.md#v1-browser-acceptance-on-2026-11-14) | — |
-| `DV2-4` · PNG and full-dashboard PDF | Accepted | Task 119 and `G-EXPORT` passed on `d28dc1a3`. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
-| `B06` · Batch upload and reset | Accepted | 117 and 118 passed. Live reset suppressed a delayed chart response and `G-PRESENTATION` is satisfied (`G-BATCH-ACCEPT`). [Evidence](48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579) | — |
+| `DV2-4` · PNG and full-dashboard PDF | In progress | Eight PNGs and fresh small six-page PDF pass. Actual width search skips feasible geometry; no default dense artifact. | 165a · DeepSeek ready; 165v/164 · Codex |
+| `B06` · Batch upload and reset | Accepted | 117 and 118 passed. Historical batch/reset acceptance retained; live reset suppressed a delayed chart response (`G-BATCH-ACCEPT`). Current presentation redesign is separately open. [Evidence](48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579) | — |
 | `DV2-5` · Integrated candidate and rollback | Accepted | Codex reconciled the accepted browser and batch evidence with the export retest and a rollback replay on the pinned `d28dc1a3` production image. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
-| `B07` · Installed candidate, sizing and real-data release | In progress | Declared numeric blanks become null with a warning. DeepSeek can start 123 and 126. Codex requalifies the revised candidate in 129 before 047 reruns. [Plan](55-managed-import-blank-cells.md) | [123](../../tasks/todo/123-normalize-managed-csv-blanks.yaml), [124](../../tasks/todo/124-preserve-null-aggregate-coverage.yaml), [125](../../tasks/todo/125-expose-managed-blank-diagnostics.yaml), [126](../../tasks/todo/126-show-managed-blank-cell-notice.yaml), [127](../../tasks/todo/127-query-null-aware-market-metrics.yaml), [128](../../tasks/todo/128-present-metric-coverage-in-charts-and-export.yaml), [129](../../tasks/todo/129-requalify-null-aware-b07-candidate.yaml), [047](../../tasks/todo/047-measure-theiss-sizing-inventory.yaml), [098](../../tasks/todo/098-approve-measured-import-bounds.yaml), [028](../../tasks/todo/028-apply-approved-import-bounds.yaml) |
-| `D01/V01` · Release documentation and final acceptance | Blocked | 059 passed on `a911e54b`. Update release documentation after `G-REAL-DATA` and perform final review. [059 evidence](../../tasks/done/059-verify-residual-quality-gates_DONE.yaml) | — |
+| `B07` · Installed candidate, sizing and real-data release | Accepted | Historical installed/sizing/full-data/publication acceptance retained in dated reviews. [Approved bounds](29-theiss-b07-approved-bounds.json), 047 r2, 098, 028 (`6268c023`); later deadline/query capacity amendments retained. Recovery is bookkeeping, not a new run. | — |
+| `D01/V01` · Release documentation and final acceptance | Blocked | Codex completes remaining presentation/export acceptance, synchronizes release docs and executes G-FINAL immediately afterward. | Codex · G-PRESENTATION + G-EXPORT |
 
 ## Release dependencies
 
 Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
 
-Tasks 045 and 046 closed `G-INSTALLED` for the earlier candidate. Task 129 obtains new evidence for the revised import behavior.
+Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. **165a/165v are two actions in task 165, not new task IDs.**
 
 ```mermaid
 flowchart TD
-    T123["123 · Numeric blank parser<br/>DeepSeek · Ready"]
-    T124["124 · Aggregate coverage<br/>DeepSeek · Blocked"]
-    T125["125 · Warning API<br/>DeepSeek · Blocked"]
-    T126["126 · Upload warning<br/>DeepSeek · Ready"]
-    T127["127 · Query coverage<br/>DeepSeek · Blocked"]
-    T128["128 · Charts and exports<br/>DeepSeek · Blocked"]
-    T129["129 · Requalify candidate<br/>Codex · Blocked"]
-    T047["047 · Measure 35-file inventory<br/>DeepSeek · Blocked"]
-    T098["098 · Approve import bounds<br/>Codex · Blocked"]
-    T028["028 · Apply import bounds<br/>DeepSeek · Blocked"]
-    R["G-REAL-DATA · Real import acceptance<br/>Codex · Blocked"]
-    F["D01/V01 · Release documentation and final acceptance<br/>Docs specialist and Validator support Codex · Blocked"]
-
-    T123 --> T124
-    T124 --> T125
-    T124 --> T127 --> T128
-    T125 --> T129
-    T126 --> T129
-    T128 --> T129
-    T129 --> T047
-    T047 --> T098
-    T098 --> T028
-    T028 -.-> R
-    R -.-> F
+    L["160 · Actual plot-width legend packing<br/>DeepSeek · Ready"]
+    P["165a · Adaptive content width search<br/>DeepSeek · Ready"]
+    V["165v · Content-plan acceptance<br/>Codex · Waits on 160 + 165a"]
+    E["164 · Full artifact matrix<br/>Codex · Waits on 165v"]
+    GP["G-PRESENTATION<br/>Codex · Waits on 160 + real-response replay"]
+    GE["G-EXPORT<br/>Codex · Waits on 164"]
+    F["G-FINAL<br/>Codex · Waits on visual gates"]
+    I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
+    Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
+    L --> V
+    P --> V
+    V --> E
+    L -.-> GP
+    E -.-> GE
+    GP -.-> F
+    GE -.-> F
+    I -.-> Q
 ```
 
 ## Current work
 
-- **Latest release review** · The approved rule accepts blank cells in declared numeric columns independent of header names and row values. The 35 input files are still the sizing target. [Plan](55-managed-import-blank-cells.md)
-- **Release sequence** · DeepSeek implements the numeric policy. Codex qualifies the revised candidate and authorizes 047. Codex reviews the complete sizing report in 098 before releasing 028.
-- **059 complete** · Two full backend runs passed 3,170 tests each with 13 skips. Three full frontend runs passed 1,182 tests each on `a911e54b`. The new test-improvement work can use this revision as a baseline and record fresh evidence for any changed runner or test scope. [059 evidence](../../tasks/done/059-verify-residual-quality-gates_DONE.yaml)
-- **Owners** · DeepSeek V4.1 Flash executes scoped YAML tasks. Codex owns browser checks, gate decisions and roadmap updates. The docs specialist and independent Validator support D01/V01. [Earlier agent work](26-theiss-dashboard-design-v2-execution.md#agent-ownership)
-- **Forecast.** The next checkpoint is the parser and upload notice. Release timing depends on candidate verification and the first complete sizing and real-data runs.
+- **Reviewed `4d8ce734`** · 1619 frontend tests, lint/build pass. Eight actual PNGs and a fresh six-page small PDF pass independent inspection. No release gate closes. [Review 66](66-dashboard-legend-and-adaptive-width-review.md)
+- **Two ready coding actions** · DeepSeek repairs 160's actual plot-width legend packing and 165a's adaptive width search independently. File ownership is separated in their YAML records. Preserve accepted 163 and all analytical/resource contracts.
+- **Codex next** · Accept delivered geometry, run 165v → 164 and restore/consume the real-response matrix. Walk G-PRESENTATION/G-EXPORT → G-FINAL immediately when prerequisites pass. All currently ready independent browser/artifact/planning checks ran this review.
+- **Planning recovery** · Implementor commits `e5d52ff4`/`03af9f65` admit a workspace-wide checkout erased uncommitted reviews. Surviving review dictionaries/dated reports restore task statuses and B07 history; duplicate/stale records are retired with before-state evidence. [Recovery and decisions](66-dashboard-legend-and-adaptive-width-review.md#planning-recovery-and-implementation-quality)
+- **Ownership / forecast** · DeepSeek implements; Codex validates and owns all gate decisions. No subagent was launched. TQ-03 alone needs CI-maintainer runner/PR inputs. No measured implementation ETA is available.
 
 ## Repository test workflow
 
@@ -75,7 +68,7 @@ Track repository-wide test improvements here independently of the sixteen Theiss
 | --- | --- | --- | --- |
 | `TQ-01` · Scoped developer commands and covered backend entry point | Accepted | 113 restored the Linux rollback tests. The verified covered run passed 3,226 tests at 84.10% coverage. The host checks cover the PowerShell cases skipped in Linux. [113 evidence](../../tasks/done/113-run-rollback-tests-in-linux-suite_DONE.yaml), [execution plan](../43-test-improvement-execution.md) | — |
 | `TQ-02` · Independent test behavior and resource ownership | Accepted | Browser teardown and the two-worker PostgreSQL pair passed. Explicit token checks reject worker aliases and invalid paths before setup. Only the verified worker scope is qualified. [105](../../tasks/done/105-close-test-harness-follow-ups_DONE.yaml), [106](../../tasks/done/106-isolate-explicit-token-worker-staging_DONE.yaml), [110](../../tasks/done/110-reject-ambiguous-test-run-tokens_DONE.yaml) | — |
-| `TQ-03` · Measured optimization and focused PR feedback | In progress | The 116 diff routed to the complete gate. A clean `76f07579` checkout ran the explicit host scope (58 passed). A real mapped diff paired with the complete gate and a confirmed hosted runner remain open. [Frontend evidence](47-tq03-frontend-worker-evidence.md), [PostgreSQL evidence](51-tq03-postgresql-worker-evidence.md) | Codex shadow checks |
+| `TQ-03` · Measured optimization and focused PR feedback | Blocked · external input | Scoped checks remain accepted. A confirmed hosted runner and mapped PR are missing; CI maintainer owns both inputs. Independent of MVP. [Frontend evidence](47-tq03-frontend-worker-evidence.md), [PostgreSQL evidence](51-tq03-postgresql-worker-evidence.md) | Codex after CI inputs |
 
 ## Maintenance
 

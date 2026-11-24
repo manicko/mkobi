@@ -3,7 +3,7 @@ title: Round displayed chart values to whole numbers
 roadmap_milestone: DV2-3D
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
-status: pending
+status: done
 priority: normal
 depends_on: []
 source_reference: .ai/plans/codex/63-dashboard-geometry-and-artifact-review.md
@@ -157,3 +157,19 @@ implementation_20261123:
     whole_frontend: 'npx vitest run -> 87 files, 1588 tests passed'
     lint: '.\Makefile.ps1 fe-lint -> eslint clean (0 problems)'
     build: 'npm run build -> built in 4.97s (only the pre-existing >500 kB chunk notice)'
+
+codex_review_d2fb5359:
+  date: '2026-11-23'
+  revision: d2fb5359
+  verifier: Codex
+  report: .ai/plans/codex/64-dashboard-visible-labels-and-work-budgets.md
+  verdict: accepted
+  evidence: Whole-number percentages/absolute/Av values pass source-preserving tests and appear in actual
+    production PNG/PDF. Half cases and zero normalization pass. 1605 frontend tests, lint/build clean.
+    Dense hidden labels are a 160 geometry defect, not a formatter defect.
+
+codex_acceptance_recovery_20261124:
+  verdict: accepted
+  tested_revision: d2fb5359
+  authority: .ai/plans/codex/64-dashboard-visible-labels-and-work-budgets.md
+  scope: Historical acceptance restored after the recorded workspace checkout; no new gate verdict.

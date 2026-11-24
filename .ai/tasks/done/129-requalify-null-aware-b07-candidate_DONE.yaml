@@ -3,8 +3,7 @@ title: Requalify the null-aware B07 candidate
 roadmap_milestone: B07
 type: verification
 executor: Codex
-status: blocked
-blocked_by: ['125', '126', '128']
+status: done
 depends_on: ['125', '126', '128']
 priority: high
 source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
@@ -13,3 +12,13 @@ verification_steps:
   - Pin one exact source, lock and role image. Reuse the 045 offline wheel and 046 role parity procedures with new evidence for that candidate. Reconcile the existing 35-member read-only inventory and issue revised sizing authorization.
 pass_criteria:
   - New candidate identity, matching installed evidence, and the full inventory authorization are recorded before 047 reruns. Earlier 045 and 046 records remain attributable to the old candidate.
+
+codex_acceptance_recovery_20261124:
+  verdict: accepted_historical_carry_forward
+  authority:
+  - .ai/plans/codex/29-theiss-b07-approved-bounds.json
+  - .ai/plans/codex/58-dashboard-design-conformance.md
+  - .ai/plans/codex/60-dashboard-design-batch-review.md
+  evidence: Approved candidate 19038507, passing 047 r2 and bounds application 6268c023. Surviving dated
+    reviews retain B07 installation/sizing/publication acceptance.
+  scope: Repair stale task bookkeeping only; no new run, deployment or acceptance decision.

@@ -153,3 +153,9 @@ implementation_evidence:
       - All points draw as circles at 16 logical px with the white 1 px border — visibly larger than the previous 10 px, and no diamond/hexagon/square/triangle shapes remain.
       - Screen live render at 1920x1080, 1366x768 and the 390 px regression: no point crosses the plot clip, the outer numeric rails, the mean-crossing axes, the caption bands or the wrapped point labels.
       - Real G11 per-chart PNG and the dashboard PDF page: uniform circles, single colour, native hover still lists identity, weeks, total rating and AWW; bounds, rails and captions intact; both typography profiles consistent with the approved text sizes.
+
+codex_acceptance_recovery_20261124:
+  verdict: accepted
+  tested_revision: b74397e0
+  authority: .ai/plans/codex/60-dashboard-design-batch-review.md
+  scope: Historical acceptance restored after the recorded workspace checkout; no new gate verdict.

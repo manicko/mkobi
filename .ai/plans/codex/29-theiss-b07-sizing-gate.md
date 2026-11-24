@@ -1,5 +1,7 @@
 # Theiss B07 sizing gate
 
+**Current disposition at `4d8ce734` (2026-11-24):** [Plan 66](66-dashboard-legend-and-adaptive-width-review.md) retains earlier acceptances, including 163. Two coding actions are ready: 160 actual plot-width legend packing and 165 adaptive content search. Codex owns 165 final acceptance/164 and real-response gate replay afterward. MVP remains 12/16 (75%).
+
 Use the [Theiss roadmap](theiss-roadmap.md) for current B07 status and blockers. The 2026-11-08 inventory recorded 35 gzip files totaling 352,112,434 compressed bytes. A byte-only check expanded one member to 116,349,395 bytes, above the then-current 100 MiB development limit. The worker-equivalent run below supplies the evidence for approved limits. [Original sizing record](23-theiss-dashboard-implementation-execution.md).
 
 ## Sizing and installed verification design

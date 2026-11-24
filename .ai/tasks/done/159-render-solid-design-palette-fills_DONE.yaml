@@ -98,3 +98,9 @@ implementation_evidence:
     - Confirm coordinates, order, hover text and inside-label contrast are
       unchanged. A small reference-shaped fixture is also part of the
       acceptance.
+
+codex_acceptance_recovery_20261124:
+  verdict: accepted
+  tested_revision: b74397e0
+  authority: .ai/plans/codex/60-dashboard-design-batch-review.md
+  scope: Historical acceptance restored after the recorded workspace checkout; no new gate verdict.

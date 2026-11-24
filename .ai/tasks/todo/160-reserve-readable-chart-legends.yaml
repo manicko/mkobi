@@ -1,6 +1,6 @@
 record_integrity:
   lost_on: '2026-11-24'
-  status: placeholder_for_codex_to_restore
+  status: restored_from_saved_literal_reviews
   lost_records:
     - codex_review_c7097885
   cause: >-
@@ -18,39 +18,51 @@ record_integrity:
       covers: repair_c7097885
       note: the work performed against that review, recorded in this file
   note: >-
-    This key is a placeholder for Codex to re-materialise its own review block
+    The missing review block has been restored from its saved literal dictionary.
     in this file. The authoritative review content lives in the plan document
     above, and the implementation answering it is `repair_c7097885` in this
     file; nothing recorded here is a substitute for Codex's verdict. No verdict
-    text, failed criteria, completed checks or dates have been reconstructed.
+    text was guessed; exact historical blocks are appended below.
   status_meaning: >-
-    This task's `status: done` reflects the implementation only, not Codex
-    acceptance. Independent visual and PDF acceptance is Codex's and has not been
-    recorded here.
+    Current root status is pending: the latest Codex review below reopens the failed criterion. Prior implementation and historical acceptance claims remain attributable.
 id: '160'
 title: Keep full legends readable and align paired structure plots
 roadmap_milestone: DV2-3D
 executor: DeepSeek V4.1 Flash
-status: done
+status: pending
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
 source_section: Evidence and findings
 files:
-  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
-    targets: [rightLegendHeight, marketStack, comparableBars, profileStack]
-  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
-  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
-description: Full-data right legends scroll instead of showing every item; wrapped horizontal legends and toolbar content compete for space, while G05/G06 use inconsistent group gutters and row origins.
+- path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+- path: frontend/src/features/dashboards/ui/charts/managedChartPairFrame.ts
+- path: frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+- path: frontend/src/features/dashboards/ui/charts/managedChartPairFrame.test.ts
+- path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+- path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+description: At 1366x768 the six 25-character ad-type categories produce actual paired plot tops 86/139
+  and corresponding row drift up to 44.17 px. Both horizontalLegendBand callers pass whole viewport/slot
+  width instead of actual available plot/paper width.
 changes:
-  - Reserve sufficient actual legend area from wrapped names, selected typography and plot geometry. Right legends stay one complete vertical column; horizontal legends wrap only above the plot, without covering bars, titles or the hover toolbar. Grow chart height within existing bounds rather than shrinking fonts or hiding entries.
-  - Use the same group-label wrapping/gutter policy and row pitch for paired horizontal structure charts so corresponding entities align. Preserve G05 absolute bar lengths and Av rail, 100-percent widths on other profiles, declared rank and Others position.
-  - Keep G01/G02/G04 legend top-to-bottom order equal to stack top-to-bottom; keep G03's years above; keep G10 channels in the server-supplied order with the right legend matching the visible layer order. Do not sort/recalculate data in the UI.
-  - Replace inadequate fixed/trace-count-only spacing where needed with a small deterministic geometry calculation. Use actual rendered text/legend bounds for verification because Plotly can coerce requested layout anchors.
+- Resolve group gutter/shared wrapping and each actual right/Av rail through the existing inset owner
+  before packing each legend. Supply true available paper width, including anchor position; derive the
+  pair top band from both actual packed legends.
+- Account for the existing above-plot anchor offset and Plotly auto-margin padding. Reuse one packed result
+  for reservation and overflow; do not later apply an obsolete vertical-size estimate to a horizontal
+  legend.
+- Preserve full legend labels/percentages, Av text, defaults, baseline minima, actual single bottom charge,
+  sensible sparse gap, unknown-width fallback, fixed callers and every resource/readability limit.
+- Use only existing figure/inset/legend/pair-frame helpers and focused tests. Do not edit the export width-search
+  implementation/model regression files; 165 owns that independent repair.
 acceptance_criteria:
-  - At 1920 and 1366 all legend items are visible without internal legend scrolling or clipping on the small reference-shaped fixture and captured dense response. Paired rows, full labels and Av values remain readable and aligned.
-  - Screen and PDF typography profiles reserve valid geometry. Existing geometry, ordering and value tests pass; add a long multiline legend case that fails the prior sizing rule. Run focused renderer/conversion tests, lint and build.
-  - Codex inspects actual Plotly legend and bar rectangles and exported images; no source orientation/height assertion substitutes for visual acceptance. Respect technical ceilings with explicit refusal rather than a product population cap.
+- Use six ordinary 25-character category names, not provider-specific dispatch. Retained synthetic fixture
+  and actual 1366 screenshot are in the linked report.
+- Verify renderer-coerced plot tops and tick centres at 1920/1366/390/return for both typography profiles,
+  three/30 populations and full visible legends/Av text. Codex performs the live acceptance.
+- Preserve accepted ordinary cases, all legend entries, actual visible percentages/Av rail, 350/420/400
+  minima and all unchanged resource/readability limits. Run focused chart/pair tests, lint and build.
+  Codex owns actual browser/artifact acceptance.
 verification_owner: Codex
 coordination: You are not alone. Own bar-family geometry only; preserve 155/159/161 scatter/style changes and coordinate sequential edits to the shared figure file.
 
@@ -1436,3 +1448,98 @@ repair_c7097885:
       decoded 47,989,656, 11 pages, 11 renders) and the per-image point sizes all match the
       validator's independent run and are left as recorded.
   commit: pending
+
+codex_review_c7097885:
+  date: '2026-11-24'
+  revision: c7097885
+  verifier: Codex
+  report: .ai/plans/codex/65-dashboard-heading-aware-export-review.md
+  verdict: reopened
+  next_action_owner: DeepSeek V4.1 Flash
+  verified_improvements:
+  - All90 ordinary G05 percentage labels are now actually visible at the PDF profile.
+  - The350/420/400 vertical whole-figure minima are restored; complete dense legends, Av rail and paired
+    ticks remain correct.
+  failed_criteria:
+  - The actual eleven-family resource layout refuses chart_label_floor/G05 at1058px with its section heading.
+    The public content command refuses at every tested starting width700-1600 before any rendering; no
+    dense PDF is produced.
+  - denseInput in managedChartConversion.test.ts sets all section headings to null. Removing headings
+    from the actual snapshot makes the same heights pass; the claimed real dense success is not a production-equivalent
+    test.
+  - The wide PDF horizontal legend draws one36px row but reserves94px using vertical estimation; horizontalPlotHeight
+    also reserves64px while margin.b is54px.
+  - The compact0.05 gap is chosen from a nominal row floor even in a spacious three-row figure whose real
+    allocated band fits the usual0.2 gap.
+  revision_instructions:
+  - Make horizontalLegendBand width-aware through the existing pure helpers and pair-frame/standalone
+    callers. Estimate packed rows from actual usable legend width, names and selected typography; retain
+    the existing76px floor where appropriate and conservative unknown-width fallback. Do not hard-code
+    three entries or source names.
+  - Compose actual margin.t and margin.b once around required row area; remove the implicit64px bottom
+    reservation when the real band is54px. Derive actual allocated row space including the minimum figure
+    height before choosing usual versus compact gap. Keep compact0.05 only where needed, using the actual
+    bar-label typography separately from axis typography.
+  - Preserve90 visible integer percentages, full wrapped group names, shared pair baselines, complete
+    legends/Av rail, original font profiles, source values/ranking and all caps. Verify effective drawn
+    font transforms and the9pt post-fit floor.
+  - Replace or supplement the heading-free integration fixture with the actual package layout and all
+    eleven real chart families/positions, retaining headings and caption lengths. Exercise the public
+    content command with resource admission and the actual page planner, not only planManagedPdfPages
+    over a stripped binding.
+  - Keep PDF planner source, headings, snapshots, selected data and all resource limits unchanged. No
+    new renderer, engine, setting or generic layout abstraction. Update misleading full-document claims
+    in this task record after the exact path passes.
+  required_evidence:
+  - The new actual-layout test fails on c7097885 with chart_label_floor/G05 or zero render calls. Preserve
+    headings rather than converting them to null or placeholders; every actual placed image must clear9pt
+    with its real geometry, not a copied9.1047 expectation.
+  - 'The preserved diagnostic shows excess-band correction to1030px yields a twelve-page plan with the
+    actual headings; width1280 costs47846400 decoded pixels, below48000000. These are feasibility measurements
+    only: derive production heights and candidate widths rather than inserting those literals.'
+  - Rendered wide G05 legend is36px inside94px reservation. Keep all entries inside actual clip boxes
+    at both profiles/1920/1366/390; preserve sensible gap and baseline minima on the reference-shaped
+    case. Codex reruns full production PNG/PDF after delivery.
+  authorized_companion_files:
+  - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.ts
+  - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.test.ts
+  - frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+  - frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts (narrow real-layout
+    regression)
+  - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (test only if needed; preserve
+    pre-existing newline edit)
+type: implementation
+
+codex_review_4d8ce734:
+  date: '2026-11-24'
+  revision: 4d8ce734
+  verifier: Codex
+  report: .ai/plans/codex/66-dashboard-legend-and-adaptive-width-review.md
+  verdict: reopened
+  next_action_owner: DeepSeek V4.1 Flash
+  verified_improvements:
+  - Visible percentages, actual fixed-width headed PDF fit, single bottom reservation, usual sparse gap
+    and baseline minima pass.
+  - Ordinary 3/30 browser replay, eight real PNG inspections and the small six-page PDF pass.
+  failed_criterion: At 1366x768 the six 25-character ad-type categories produce actual paired plot tops
+    86/139 and corresponding row drift up to 44.17 px. Both horizontalLegendBand callers pass whole viewport/slot
+    width instead of actual available plot/paper width.
+  revision_instructions:
+  - Resolve group gutter/shared wrapping and each actual right/Av rail through the existing inset owner
+    before packing each legend. Supply true available paper width, including anchor position; derive the
+    pair top band from both actual packed legends.
+  - Account for the existing above-plot anchor offset and Plotly auto-margin padding. Reuse one packed
+    result for reservation and overflow; do not later apply an obsolete vertical-size estimate to a horizontal
+    legend.
+  - Preserve full legend labels/percentages, Av text, defaults, baseline minima, actual single bottom
+    charge, sensible sparse gap, unknown-width fallback, fixed callers and every resource/readability
+    limit.
+  - Use only existing figure/inset/legend/pair-frame helpers and focused tests. Do not edit the export
+    width-search implementation/model regression files; 165 owns that independent repair.
+  required_evidence:
+  - Use six ordinary 25-character category names, not provider-specific dispatch. Retained synthetic fixture
+    and actual 1366 screenshot are in the linked report.
+  - Verify renderer-coerced plot tops and tick centres at 1920/1366/390/return for both typography profiles,
+    three/30 populations and full visible legends/Av text. Codex performs the live acceptance.
+  worktree_rule: 'Shared workspace: preserve other edits; no workspace-wide checkout/reset/restore/clean/stash.
+    Commit only explicitly owned paths.'

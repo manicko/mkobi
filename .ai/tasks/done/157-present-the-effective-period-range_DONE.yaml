@@ -92,3 +92,9 @@ implementation_evidence:
       value reads dd.MM.yyyy as the truthful effective range.
     - Open: the single range calendar surface; open/cancel/Escape must not change
       the query. Six-filter order and query behaviour unchanged.
+
+codex_acceptance_recovery_20261124:
+  verdict: accepted
+  tested_revision: b74397e0
+  authority: .ai/plans/codex/60-dashboard-design-batch-review.md
+  scope: Historical acceptance restored after the recorded workspace checkout; no new gate verdict.

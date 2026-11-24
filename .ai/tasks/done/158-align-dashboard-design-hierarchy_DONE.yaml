@@ -302,3 +302,9 @@ repair_evidence:
     - The routine-detail info toggle sits in the card title/action row next to the
       PNG action, opens keyboard-operably, and the warnings stay visible.
     - Left-aligned ancillary actions and the right-aligned shared year remain.
+
+codex_acceptance_recovery_20261124:
+  verdict: accepted
+  tested_revision: df028947
+  authority: .ai/plans/codex/61-dashboard-design-repair-recheck.md
+  scope: Historical acceptance restored after the recorded workspace checkout; no new gate verdict.

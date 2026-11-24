@@ -1,30 +1,28 @@
 id: '165'
-title: Plan readable content export geometry within existing job budgets
+title: Refine content export widths using actual compiled geometry
 roadmap_milestone: DV2-4
 executor: DeepSeek V4.1 Flash
+type: implementation
 status: pending
 priority: high
-depends_on: ['160', '162', '163']
+depends_on:
+- '162'
+- '163'
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
 source_section: Export geometry constraint
 files:
-  - path: frontend/src/features/dashboards/model/managedExportRenderPlan.ts
-    purpose: Pure coherent figure/viewport/resource plan for content-sized export.
-  - path: frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts
-  - path: frontend/src/features/dashboards/model/managedDashboardExport.ts
-    purpose: Export the existing pure figure compiler or move that focused helper into the new module without changing job execution in this task.
-  - path: frontend/src/features/dashboards/model/managedDashboardPdfPlan.ts
-    purpose: Reuse existing PDF fit/readability checks rather than duplicating them.
-description: >-
-  Current captured screen figures total 8451 logical pixels of height. At PDF
-  width 1600 and scale 2 this is 54086400 decoded pixels, above the unchanged
-  48000000 job cap before PDF typography/label growth. Fixed height hides this
-  constraint. A pure resource-aware plan must precede export allocation.
+- path: frontend/src/features/dashboards/model/managedExportRenderPlan.ts
+- path: frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts
+- path: frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
+- path: frontend/src/test/managedExportRealFixture.ts
+description: 'Repair the delivered content planner: the actual headed eleven-family input refuses from
+  width 1600 after skipping feasible nearby geometry. Preserve the immutable plan and all current limits;
+  this is not a new planner or export wiring task.'
 architectural_decision:
   compatibility: >-
     Define an additive optional sizing policy fixed or content; omission retains
     the existing explicit-viewport contract for programmatic callers. Content
-    mode is opt-in and callable without React. Task 164 opts the dashboard UI in.
+    mode is opt-in and callable without React. Task 164 already wired the dashboard UI to it.
     Do not silently change dimensions for a caller requesting fixed geometry.
   plan: >-
     One immutable plan carries the compiled figures, each logical width/height,
@@ -32,27 +30,30 @@ architectural_decision:
     render requests and PDF placement consume the same plan; it is not a new
     serialized analytical snapshot or provider-specific abstraction.
   width_policy: >-
-    In content mode begin at the caller's default width and the shared figure's
-    required content heights. If the image/job limits do not fit, try at most
-    eight deterministic decreasing common width candidates, never above the
-    caller's default width or existing maximum. Recompile geometry at each
-    candidate because legend wrapping and label placement depend on width.
-    Derive the first reduction from floor(job_pixel_cap / (scale squared times
-    summed logical heights)); subsequent candidates are descending integer
-    reductions. Keep only candidates passing complete-label/layout checks and
-    the existing post-fit 9 pt floor. If none fits, return a typed refusal.
+    At most eight unique actual content-width recompilations, including the starting width once. Use each actual attempt height to derive the next resource estimate. When narrowing crosses a wrapping/label-fit discontinuity, use deterministic midpoint bracket refinement within the original starting-width ceiling. Attempts may backtrack within that ceiling. Preserve all limits, fixed/omitted callers and the compatible decreasing fallback helper. This current decision supersedes the earlier strictly-decreasing actual-attempt policy.
 changes:
-  - Build the pure plan from the existing frozen snapshot/binding, figure compiler, selected typography, requested default viewport and unchanged limits. Reuse approved chart values/order and the existing PDF planner; do not read browser state or add a second calculator.
-  - Validate actual per-image and cumulative dimensions, decoded pixels, estimated working memory and page/print fit before any renderer, loader or allocation. A content-mode success must preserve every required label/legend and the scale-2 contract; a refusal produces no partial artifact.
-  - Keep existing fixed-mode figures/explicit dimensions compatible. Introduce no new npm package, settings service, generic layout engine or serialized snapshot revision. Task 164 wires the plan into actual execution and encoders after this seam is validated.
+- Repair only the pure content-mode candidate loop in managedExportRenderPlan and its focused/integration
+  tests. No renderer/encoder/port rewrite or new framework/settings/dependency.
+- Preserve compile-once initial geometry, deduplicate actual widths, count every real attempt, return
+  a typed finite refusal after at most eight attempts, and render nothing before a complete passing immutable
+  plan.
+- Preserve fixed/omitted mode, every image/job/memory/page/deadline bound, scale 2, font/9pt floor, snapshot/API
+  contract, selected values, full headings and accepted scatter solver.
+- Retain the existing representative fixture and add the preserved counterexample. Do not change fixture
+  values/headings until they pass or describe synthetic geometry as a verbatim captured API response.
 acceptance_criteria:
-  - Headless tests prove that the measured 54086400-pixel naive plan is refused at width 1600 under the 48000000 cap, while a smaller readable content plan can be selected without changing caps, typography floor, values or full labels.
-  - Test width-dependent wrapping/height growth, finite candidate exhaustion, per-image/aggregate/memory failures before any render, fixed-mode backward compatibility, mixed drawable/status positions and all-status documents without division by zero. Test that planned geometry is immutable and carries actual figure dimensions, not duplicated default constants.
-  - Use the captured full-response fixture or a data-private equivalent with identical geometry to demonstrate a feasible bounded plan. If no candidate meets the real fixture and print floor, report measured geometry to Codex; do not increase limits or manufacture a passing plan.
-  - Run focused pure render/PDF plan tests, lint and build. No browser, backend, import or production code path switch is required for this pure planner delivery.
+- 'Actual headed eleven-family public path: 1600 to 1304 must refine to nearby feasible geometry instead
+  of halving to 652. Assert real placed-image floors and unchanged resource limits, not a copied expected
+  point-size constant.'
+- Smaller width can increase height; verify deterministic bracket refinement/backtracking inside the original
+  ceiling, eight unique attempts including initial once, exhaustion, genuine zero-render refusal, fixed
+  compatibility and immutable plans.
+- Run focused plan and public export integration suites, frontend lint/build and relevant regression tests.
+  Codex performs actual artifact acceptance after 160; do not mark the task accepted from unit tests alone.
 verification_owner: Codex
-coordination: You are not alone. Own the pure render plan and narrow compiler extraction. Leave command execution and UI opt-in to 164; preserve other participants' figure and PDF changes.
-
+coordination: You are not alone. Own only the pure planner and its model/integration regressions. Task
+  160 owns figure/inset/legend/pair-frame changes. Preserve existing command/encoder wiring, other agents'
+  work and the pre-existing newline-only PDF test edit.
 implementation_evidence:
   baseline_revision: 8902a563
   completed: 2026-11-22
@@ -519,3 +520,110 @@ repair_20261124:
       The plan's buffer row is now strictly more conservative (correctly so); a plan
       that fitted the defectively low estimate near 384 MiB may now be refused. The
       real captured document is far below both, so no shipped plan flips.
+
+codex_review_2d5592f7:
+  date: '2026-11-23'
+  revision: 2d5592f7
+  report: .ai/plans/codex/62-dashboard-rendering-boundaries.md
+  verdict: verified_pending_dependencies
+  verified_code_scope: Shared heterogeneous estimator and pure-plan repairs pass; one-chart result agrees
+    at105508864 bytes. No further accounting implementation is requested.
+  implementation_executor: DeepSeek V4.1 Flash (code delivered)
+  next_action_owner: Codex
+  remaining_work: Acceptance verification only; execute immediately after named prerequisites pass. Do
+    not redispatch completed implementation.
+  blocked_by:
+  - '160'
+  - '162'
+  - '163'
+
+codex_review_aff7b7af:
+  date: '2026-11-23'
+  revision: aff7b7af
+  verifier: Codex
+  report: .ai/plans/codex/63-dashboard-geometry-and-artifact-review.md
+  verdict: verified_pending_dependencies
+  next_action_owner: Codex
+  blocked_by:
+  - '160'
+  - '163'
+  remaining_work: Consume corrected actual producer geometry through the existing pure plan and real page
+    planner. Shared estimator equality, immutable constraints, small eleven-family plan and dense pre-render
+    refusal are verified; no additional planner implementation.
+
+codex_review_d2fb5359:
+  date: '2026-11-23'
+  revision: d2fb5359
+  verifier: Codex
+  report: .ai/plans/codex/64-dashboard-visible-labels-and-work-budgets.md
+  verdict: verified_pending_dependencies
+  next_action_owner: Codex
+  blocked_by:
+  - '160'
+  - '163'
+  verified_scope: Real dense content command now selects width1368 and plans12 pages with eleven renders;
+    small plans pass. Shared buffer equality, immutable plan and finite admission remain verified.
+  remaining_work: Recheck corrected producer geometry and true work bound after160/163. No additional
+    planner coding task.
+
+codex_review_c7097885:
+  date: '2026-11-24'
+  revision: c7097885
+  verifier: Codex
+  report: .ai/plans/codex/65-dashboard-heading-aware-export-review.md
+  verdict: verified_pending_dependencies
+  next_action_owner: Codex
+  blocked_by:
+  - '160'
+  verified_scope: Shared estimator/immutable plan, small eleven-family content success and zero-render
+    dense refusal pass.163 is accepted.
+  remaining_work: Immediately reevaluate the real headed eleven-family content plan after 160. No additional
+    planner implementation.
+acceptance_dependencies:
+- '160'
+
+codex_review_4d8ce734:
+  date: '2026-11-24'
+  revision: 4d8ce734
+  verifier: Codex
+  report: .ai/plans/codex/66-dashboard-legend-and-adaptive-width-review.md
+  verdict: reopened
+  next_action_owner: DeepSeek V4.1 Flash
+  coding_readiness: Ready independently of 160; accepted 162/163 are coding prerequisites. Codex final
+    acceptance follows 160.
+  failed_criterion: Actual public command at 1600 tries 1600/1304/652/434/326/260/217/186 and refuses
+    with zero renders, while the same frozen input at 1280 succeeds with eleven render calls and twelve
+    pages. The list ignores recompiled heights and skips a feasible nearby width.
+  architectural_decision: At most eight unique actual content-width recompilations, including the starting
+    width once. Use each actual attempt height to derive the next resource estimate. When narrowing crosses
+    a wrapping/label-fit discontinuity, use deterministic midpoint bracket refinement within the original
+    starting-width ceiling. Attempts may backtrack within that ceiling. Preserve all limits, fixed/omitted
+    callers and the compatible decreasing fallback helper. This current decision supersedes the earlier
+    strictly-decreasing actual-attempt policy.
+  revision_instructions:
+  - Repair only the pure content-mode candidate loop in managedExportRenderPlan and its focused/integration
+    tests. No renderer/encoder/port rewrite or new framework/settings/dependency.
+  - Preserve compile-once initial geometry, deduplicate actual widths, count every real attempt, return
+    a typed finite refusal after at most eight attempts, and render nothing before a complete passing
+    immutable plan.
+  - Preserve fixed/omitted mode, every image/job/memory/page/deadline bound, scale 2, font/9pt floor,
+    snapshot/API contract, selected values, full headings and accepted scatter solver.
+  - Retain the existing representative fixture and add the preserved counterexample. Do not change fixture
+    values/headings until they pass or describe synthetic geometry as a verbatim captured API response.
+  required_tests:
+  - 'Actual headed eleven-family public path: 1600 to 1304 must refine to nearby feasible geometry instead
+    of halving to 652. Assert real placed-image floors and unchanged resource limits, not a copied expected
+    point-size constant.'
+  - Smaller width can increase height; verify deterministic bracket refinement/backtracking inside the
+    original ceiling, eight unique attempts including initial once, exhaustion, genuine zero-render refusal,
+    fixed compatibility and immutable plans.
+  owned_files:
+  - frontend/src/features/dashboards/model/managedExportRenderPlan.ts
+  - frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts
+  - frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
+  - frontend/src/test/managedExportRealFixture.ts (only if required; preserve existing coverage)
+  acceptance_owner: Codex
+  acceptance_dependencies:
+  - '160'
+  worktree_rule: 'Shared workspace: preserve other edits; no workspace-wide checkout/reset/restore/clean/stash.
+    Commit only explicitly owned paths.'

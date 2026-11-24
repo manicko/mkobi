@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "approved_by": "Codex",
+  "approved_at": "2026-11-16",
+  "approved": true,
+  "scope": "B07 managed import validation profile",
+  "artifact_id": "theiss-b07-19038507",
+  "wheel_sha256": "ce77d532296e16190e5d4496aff336c8024c35a7f3ee5f51457d37925f3293bb",
+  "worker_image_digest": "sha256:e594b85e0bb947db37599daf9c72a5ab301496f92b43818cb0db7e61e31cfb7a",
+  "candidate_revision": "19038507",
+  "inventory_sha256": "57f903b8dcb6beb5e1897e674da327dd59076fa6fa73a1dd1664eb2bc5a043c1",
+  "ordered_contents_sha256": "d8340def9050137b938578cf8de31f310580e81a12eb1e47465a3b7304984564",
+  "report": ".ai/tmp/codex-129-19038507-135/sizing/run-20261116T154208Z-r2/evidence/theiss-b07-19038507-4a59c9468eb9/sizing-evidence.json",
+  "report_sha256": "4c4aa63de2e60c818600d21eb02f31f4714c37ca46fdaaaf1fee78432aa15051",
+  "report_sha256_file_bytes": "37c4cd233754a1b304f7e0536f3ad17c53ebccb46284b8f60c1a7b60a647975b",
+  "compose_project": "mkobi-b07",
+  "base_compose_path": "docker/docker-compose.yml",
+  "override_path": "docker/docker-compose.b07.override.yml",
+  "managed_batch_overrides": {
+    "max_members": 35,
+    "max_member_compressed_bytes": 16777216,
+    "max_total_compressed_bytes": 402653184,
+    "max_member_expanded_bytes": 268435456,
+    "max_total_expanded_bytes": 5368709120,
+    "max_intermediate_bytes": 2147483648,
+    "max_aggregate_rows": 20000000,
+    "job_timeout_seconds": 1800
+  },
+  "managed_batch_preserved": {
+    "chunk_rows": 2000,
+    "admission_timeout_seconds": 120,
+    "execution_lease_seconds": 120,
+    "heartbeat_seconds": 20,
+    "lifetime_seconds": 86400,
+    "max_attempts": 3,
+    "db_statement_timeout_seconds": 30,
+    "db_lock_timeout_seconds": 5,
+    "lease_safety_margin_seconds": 10,
+    "reconciliation_page_size": 50,
+    "recovery_candidates_per_tick": 100,
+    "cleanup_candidates_per_tick": 100,
+    "cleanup_entries_per_pass": 200,
+    "cleanup_pass_seconds": 5
+  },
+  "infrastructure_overrides": {
+    "api": {
+      "upload_max_file_size_mb": 100,
+      "tmpdir": "/app/data/tmp_uploads"
+    },
+    "worker": {
+      "upload_max_file_size_mb": 100,
+      "memory_bytes": 5368709120,
+      "memory_plus_swap_bytes": 5368709120,
+      "cpu_limit": 4.0
+    },
+    "edge": {
+      "profile": "production",
+      "client_max_body_size": "512m"
+    },
+    "shared_staging": {
+      "volume": "app_data",
+      "mount": "/app/data",
+      "path": "/app/data/tmp_uploads",
+      "minimum_free_bytes_before_live_run": 4294967296
+    }
+  },
+  "measured_basis": {
+    "max_members": {
+      "observed": 35,
+      "unit": "members",
+      "approved": 35,
+      "headroom": 0
+    },
+    "max_member_compressed_bytes": {
+      "observed": 11827524,
+      "unit": "bytes",
+      "approved": 16777216,
+      "headroom": 4949692
+    },
+    "max_total_compressed_bytes": {
+      "observed": 352112434,
+      "unit": "bytes",
+      "approved": 402653184,
+      "headroom": 50540750
+    },
+    "max_member_expanded_bytes": {
+      "observed": 136517912,
+      "unit": "bytes",
+      "approved": 268435456,
+      "headroom": 131917544
+    },
+    "max_total_expanded_bytes": {
+      "observed": 4212736734,
+      "unit": "bytes",
+      "approved": 5368709120,
+      "headroom": 1155972386
+    },
+    "max_intermediate_bytes": {
+      "observed": 1441799151,
+      "unit": "bytes",
+      "approved": 2147483648,
+      "headroom": 705684497
+    },
+    "max_aggregate_rows": {
+      "observed": 14279226,
+      "unit": "member and merge rows",
+      "approved": 20000000,
+      "headroom": 5720774
+    },
+    "job_timeout_seconds": {
+      "observed": 476.717956,
+      "unit": "seconds of preparation only",
+      "approved": 1800,
+      "headroom": 1323.282044
+    }
+  },
+  "infrastructure_basis": {
+    "worker": {
+      "measured_cgroup_memory_peak_bytes": 2443747328,
+      "measured_cpu_seconds": 1066.422008,
+      "measured_swap_peak_bytes": 0
+    },
+    "shared_staging": {
+      "measured_peak_bytes": 1793911585,
+      "capped_parts_plus_originals_and_one_upload_spool_bytes": 2654994432,
+      "qualification": "Free-space floor for a single isolated import on the existing disk-backed app_data volume."
+    },
+    "ingress": {
+      "effective_managed_member_bytes": 16777216,
+      "basis": "The service handles one multipart request per member and applies the lower configured file ceiling. The edge envelope accommodates framing."
+    }
+  },
+  "deferred_to": "G-REAL-DATA"
+}

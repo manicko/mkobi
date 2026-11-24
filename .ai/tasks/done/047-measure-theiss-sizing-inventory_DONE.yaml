@@ -3,7 +3,7 @@ title: Execute the authorized 35-member Theiss sizing run
 roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['044', '045', '046', '064', '073', '080', '129']
 verifies: ['043', '044']

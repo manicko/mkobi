@@ -1,6 +1,6 @@
 record_integrity:
   lost_on: '2026-11-24'
-  status: placeholder_for_codex_to_restore
+  status: restored_from_saved_literal_reviews
   lost_records:
     - codex_review_d2fb5359
     - codex_review_c7097885
@@ -616,3 +616,59 @@ codex_review_aff7b7af:
     produced, raster-reviewed dense PDF (a planner success is not a downloaded artifact),
     the real dense G05 PNG, and the seven passing PNG decoders. The small-PDF parser pass
     is not a raster design acceptance.
+
+codex_review_d2fb5359:
+  date: '2026-11-23'
+  revision: d2fb5359
+  verifier: Codex
+  report: .ai/plans/codex/64-dashboard-visible-labels-and-work-budgets.md
+  verdict: partial_acceptance
+  next_action_owner: Codex
+  blocked_by:
+  - '160'
+  - '163'
+  - '165'
+  completed_checks:
+  - Eight real PNG framing/CRC/chart-ID/exact-snapshot inspections pass.
+  - Actual small and dense production PDFs pass9/9 independent checks each, seven/twelve A3 landscape
+    pages; raster review completed for G01/G05/G10/G11.
+  - Integer formatting, complete legend/Av rail and G11 caption clearance improve.
+  remaining_work: Final visual acceptance after160 visible bar labels and163 work-bound repair, then165.
+    Decoder success does not qualify the dense PDF with all ninety G05 percentages hidden. Final real-response
+    staging remains Codex-owned.
+
+codex_review_c7097885:
+  date: '2026-11-24'
+  revision: c7097885
+  verifier: Codex
+  report: .ai/plans/codex/65-dashboard-heading-aware-export-review.md
+  verdict: partial_acceptance
+  next_action_owner: Codex
+  blocked_by:
+  - '160'
+  - '165'
+  completed_checks:
+  - Eight real PNG inspections pass.
+  - Current small full PDF has6 A3 pages and passes9/9 independent checks; raster reviewed.
+  - Current PDF-profile dense G11 geometry independently renders30 labels without collisions.
+  remaining_work: After160 and165, consume the actual dense full PDF with its real headings and all eleven
+    families, then complete the source-response presentation/export/final gate chain. Current dense refusal
+    is not a produced PDF; earlier dense PDF evidence remains history.
+
+codex_review_4d8ce734:
+  date: '2026-11-24'
+  revision: 4d8ce734
+  verifier: Codex
+  report: .ai/plans/codex/66-dashboard-legend-and-adaptive-width-review.md
+  verdict: partial_acceptance
+  next_action_owner: Codex
+  blocked_by:
+  - '160'
+  - '165'
+  completed_checks:
+  - Eight actual PNG artifacts independently pass framing/CRC/chart-ID/exact-snapshot inspection.
+  - 'Fresh small PDF: 652226 bytes, six A3 landscape pages, all nine independent checks pass; raster reviewed.'
+  - Ordinary 3/30 screen resize and native hover pass.
+  remaining_work: After 160/165 repairs, consume the actual dense full PDF, then restore/consume the source-response
+    presentation/export matrix and walk downstream gates. No default dense artifact was produced; no encoder
+    rewrite is authorized.

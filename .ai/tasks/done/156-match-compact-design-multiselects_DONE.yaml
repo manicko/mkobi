@@ -2,7 +2,7 @@ id: '156'
 title: Match the compact category and entity selection design
 roadmap_milestone: DV2-3C
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -365,3 +365,9 @@ repair_20261124:
     - >-
       Keyboard: Escape in search closes and returns focus; arrows/Enter still select;
       selection survives search and paging with its friendly label.
+
+codex_acceptance_recovery_20261124:
+  verdict: accepted
+  tested_revision: 2d5592f7
+  authority: .ai/plans/codex/62-dashboard-rendering-boundaries.md
+  scope: Historical acceptance restored after the recorded workspace checkout; no new gate verdict.
