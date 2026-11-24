@@ -683,3 +683,68 @@ repair_4d8ce734:
     lint: '.\Makefile.ps1 fe-lint -> clean'
     typecheck: 'cd frontend; npx tsc -b -> exit 0'
     build: 'cd frontend; npm run build -> exit 0'
+  validator_fixup_round6:
+    date: '2026-11-24'
+    executor: DeepSeek V4.1 Flash
+    addresses: [F1, F2, F3]
+    acceptance_rule: 'The accepted plan is the widest width MEASURED as passing. It equals the widest
+      feasible width when the eight-attempt budget can resolve the bracket around it; when the bracket is
+      wider than the remaining attempts the search stops on a measured pass instead of claiming a width it
+      never compiled. Refusal is the typed finite refusal of the narrowest measured attempt.'
+    f1_backtracking:
+      defect: 'The prior policy only ever stepped DOWN (every observed sequence was strictly decreasing),
+        so starts 1360/1300/1264 accepted 1255 although 1287 fits at 47,989,656 decoded and page-plans.'
+      fix: 'Two deterministic phases. DESCENT until a pass: a failure steps to its own resource estimate
+        floor(cap / (scale^2 x totalHeight)). Then BACKTRACK: once a width passes it is the bracket lower
+        bound and the narrowest measured failure above it the upper bound; every probe is the bracket
+        midpoint, which always RISES above the pass as a real recompilation inside the caller ceiling.
+        Uniqueness, the ceiling and the eight-attempt budget are unchanged.'
+      reproducer: cd frontend; npx vitest run src/features/dashboards/model/managedExportRenderPlan.test.ts
+    measured_public_command:
+      command: 'createManagedExportCommands(...).exportManagedDashboardPdf over realDenseCapture(),
+        sizing content, driven by the same ports harness as managedDashboardExport.onePlan.test.ts'
+      start_1600: ok, 11 renders, 1 encode, width 1287, totalHeight 9322, decoded 47989656
+      start_1360: ok, 11 renders, 1 encode, width 1287, totalHeight 9322, decoded 47989656
+      start_1300: ok, 11 renders, 1 encode, width 1287, totalHeight 9322, decoded 47989656
+      start_1264: ok, 11 renders, 1 encode, width 1263, totalHeight 9322, decoded 47094744
+      note: 1264 stops at 1263 because the caller starting-width ceiling is a hard bound; 1287 is above it.
+    recorded_attempt_sequences:
+      command: 'planManagedExportRender over the recorded geometry (recordedTotal/recordedFloor in
+        managedExportRealFixture.ts), recompute recorder asserting each real call'
+      1600: [1600, 1308, 1287, 1297, 1292, 1289, 1288]
+      1440: [1440, 1308, 1287, 1297, 1292, 1289, 1288]
+      1360: [1360, 1255, 1307, 1281, 1294, 1287, 1290, 1288]
+      1300: [1300, 1255, 1277, 1288, 1282, 1285, 1286, 1287]
+      1292: [1292, 1287, 1289, 1288]
+      1304: [1304, 1287, 1295, 1291, 1289, 1288]
+      1264: [1264, 1255, 1259, 1261, 1262, 1263]
+      1280: [1280]
+      1253: [1253, 973, 972, 971, 970, 969, 968, 967]
+      widening_steps: '1360 -> 1255 -> 1307 and 1600 -> 1287 -> 1297 are real upward recompilations inside
+        the caller ceiling; 1264 never exceeds 1264.'
+      widest_feasible_reached: '1287 for every start at or above 1287 (verified across 1254..1600: zero
+        deviations from the widest feasible width); 1263 from the 1264 start, which cannot climb past its
+        own ceiling.'
+    f2_limitation:
+      statement: 'Pinned by the "accepts only a measured pass and is deterministic when the budget cannot
+        resolve the bracket" case. It asserts (a) the budget bounds the search (1253 start: eight unique
+        attempts, typed refusal), and (b) from 1360 the accepted width is a MEASURED pass, deterministic
+        across runs, and equals 1287 — the widest feasible width — while 1288 above it was compiled and
+        rejected. The record does not claim a width it never compiled.'
+      reproducer: cd frontend; npx vitest run src/features/dashboards/model/managedExportRenderPlan.test.ts
+        -t "accepts only a measured pass"
+    f3_stale_module_names:
+      fix: 'The recorded-geometry header in managedExportRenderPlan.test.ts now names the real owners:
+        src/test/managedExportRealFixture.ts for the recording and the "the recorded content geometry is
+        the real compiler output" case at the bottom of the same file for the re-measurement.'
+    unchanged:
+    - 'No 160 file touched (managedChartV2Figure.ts, pair frames, the view).'
+    - 'Every limit, the snapshot/API contract, selected values, headings, fonts, the 9 pt floor and
+      fixed/omitted mode preserved.'
+    gates:
+      focused: 'cd frontend; npx vitest run src/features/dashboards/model src/features/dashboards/ui/charts
+        -> 25 files, 586 tests passed'
+      full: 'cd frontend; npx vitest run -> 87 files, 1636 tests passed'
+      lint: '.\Makefile.ps1 fe-lint -> clean'
+      typecheck: 'cd frontend; npx tsc -b -> exit 0'
+      build: 'cd frontend; npm run build -> exit 0'

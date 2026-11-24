@@ -305,34 +305,37 @@ function attemptAt(input: {
   return { width: input.width, charts, heights, totalLogicalHeight, cumulativeDecodedPixels, workingBytes, constraint }
 }
 /**
- * The content-mode width search (task 165 `repair_4d8ce734`).
+ * The content-mode width search (task 165 `repair_4d8ce734` / `validator_fixup_round6`).
  *
- * The pre-repair search froze eight widths from the FIRST attempt's height and
- * halved them. Measured against the real headed eleven-family document from 1600 it
- * tried 1600 (job cap), 1308 (the first height's estimate), then 654/436/327/261/218/
- * 186/163, and refused with zero renders, while 1287 — the width beside the 1288
- * stroke — fits at 47,989,656 decoded. Narrowing does not monotonically reduce the
- * cost: a legend or label band that wraps at a smaller width makes the document
- * TALLER, so a halving jump can skip the feasible neighbourhood entirely.
+ * The pre-repair search froze eight widths from the FIRST attempt's height and halved
+ * them: from 1600 it tried 1600, 1308, then 654/436/327/261/218/186 and refused with
+ * zero renders, while the width beside the 1288 stroke fits at 47,989,656 decoded.
+ * Narrowing does not monotonically reduce the cost — a legend or label band that wraps
+ * at a smaller width makes the document TALLER — so a halving jump skips the feasible
+ * neighbourhood entirely.
  *
- * The repaired policy, in order:
- *   - the caller's width is compiled ONCE as the first attempt;
- *   - a PASSING attempt probes the next width down, because that neighbour is the
- *     only geometry that decides whether this width is already the widest that fits;
- *   - a FAILED attempt first reads the cost slope across its own bracket: while a
- *     narrower width costs STRICTLY less per pixel the geometry is smooth, so the
- *     search walks from the heights it just compiled towards the widest width that
- *     still fits by them (`resourceWidthEstimate`);
- *   - the moment that slope stops decreasing the attempt sits on a wrapping/label-fit
- *     discontinuity, and the next probe is the MIDPOINT of the bracket between the
- *     estimate and the failure instead of a jump away from it;
- *   - every attempt is unique and inside the caller's starting-width ceiling, at most
- *     {@link CONTENT_HEIGHT_CANDIDATE_LIMIT} in total.
+ * The repaired policy runs in two deterministic phases, at most
+ * {@link CONTENT_HEIGHT_CANDIDATE_LIMIT} unique compiles in total (the caller's width
+ * compiled once, every width deduplicated, every attempt inside the caller's ceiling):
  *
- * The accepted plan is the WIDEST width measured as passing, so a failure that turns
- * out to be only a local discontinuity never costs the geometry found before it.
- * When no width passes within the budget the search returns the typed finite refusal
- * of the narrowest measured attempt; nothing is rendered before a complete plan.
+ *   1. DESCENT. Until some width passes, a failing attempt steps to its OWN resource
+ *      estimate (`resourceWidthEstimate` over the heights just compiled, never the
+ *      first attempt's frozen numbers).
+ *   2. BACKTRACK. Once a width passes, that pass is a LOWER bound on the widest feasible
+ *      width and the narrowest measured failure above it is the UPPER bound of its
+ *      bracket. The search then probes the MIDPOINT of that bracket each time, which
+ *      only ever RISES above the current pass — a real upward recompilation inside the
+ *      caller's starting-width ceiling, not a formula. A rising probe that fails lowers
+ *      the upper bound; one that passes raises the lower bound. When the bracket holds no
+ *      unmeasured integer the widest feasible width it contains has been decided.
+ *
+ * ACCEPTANCE RULE, stated plainly: the accepted plan is the widest width MEASURED as
+ * passing. It is the widest feasible width whenever the eight-attempt budget can resolve
+ * the bracket around it; when a feasible island is wider than the remaining budget can
+ * bisect, the search stops on a measured pass rather than claiming a width it never
+ * compiled (deterministic and bounded — see the truncation case in the suite). With no
+ * measured pass at all the result is the typed finite refusal of the narrowest attempt,
+ * and nothing is rendered before a complete plan exists.
  */
 function contentSearch(
   input: ManagedRenderPlanInput,
@@ -341,21 +344,21 @@ function contentSearch(
   attemptArgs: Omit<Parameters<typeof attemptAt>[0], 'width'>,
   typography: ManagedFigureTypography,
 ): ManagedRenderPlanResult {
+  const ceiling = starting.width
   const attempts = new Map<number, Attempt>([[starting.width, starting]])
   let pending: Attempt = starting
 
   while (attempts.size < CONTENT_HEIGHT_CANDIDATE_LIMIT) {
-    const width = nextContentWidth(pending, starting.width)
-    // A width is compiled once; an out-of-range or measured proposal ends the walk.
-    if (width === null || width < 1 || width >= pending.width || attempts.has(width)) break
+    const width = nextContentWidth(pending, attempts, ceiling)
+    // A width is compiled once; an out-of-range, measured or out-of-ceiling proposal
+    // ends the search instead of compiling geometry it already has.
+    if (width === null) break
+    if (width < 1 || width > ceiling || attempts.has(width)) break
     pending = attemptAt({ ...attemptArgs, width })
     attempts.set(width, pending)
   }
 
-  let best: Attempt | null = null
-  for (const attempt of attempts.values()) {
-    if (attempt.constraint === null && (best === null || attempt.width > best.width)) best = attempt
-  }
+  const best = widestPass(attempts)
   if (best !== null) return planned(best, input, 'content', typography)
   const reported = narrowestAttempt(attempts, starting)
   return refused(reported, attempts.size, reported.constraint ?? 'job_pixels', predicates)
@@ -364,19 +367,41 @@ function contentSearch(
 /**
  * The next width to compile after one measured attempt.
  *
- * A pass steps one width down. A failure walks towards its own resource estimate
- * while the bracket's cost slope stays strictly decreasing, and refines the bracket
- * by its midpoint the moment a narrower width is not cheaper.
+ * Before any pass this is the descent: a failure steps to its own resource estimate.
+ * After a pass it is the backtrack: the midpoint of the bracket bounded below by the
+ * widest measured pass and above by the narrowest measured failure. That midpoint is
+ * always wider than the pass, so the attempt really does rise.
  */
-function nextContentWidth(attempt: Attempt, ceiling: number): number | null {
-  if (attempt.constraint === null) return attempt.width - 1
-  const top = attempt.width - 1
-  const estimate = resourceWidthEstimate(attempt.totalLogicalHeight, ceiling)
-  // The recorded slope across the bracket: positive while a narrower width is
-  // strictly cheaper per pixel. A wrap or a label band that fits breaks it.
-  const slope = attempt.cumulativeDecodedPixels - top * attempt.totalLogicalHeight * MANAGED_EXPORT_LIMITS.imageScale ** 2
-  if (estimate < top && slope > 0) return estimate
-  return estimate < top ? Math.floor((estimate + top) / 2) : top
+function nextContentWidth(
+  pending: Attempt,
+  attempts: ReadonlyMap<number, Attempt>,
+  ceiling: number,
+): number | null {
+  const lower = widestPass(attempts)
+  if (lower === null) {
+    // Descent, before any pass: the widest width this failure's OWN heights fit.
+    const estimate = resourceWidthEstimate(pending.totalLogicalHeight, ceiling)
+    return Math.min(pending.width - 1, estimate)
+  }
+  // From the first pass on, every probe bisects the bracket the pass bounds from below,
+  // whether or not the previous probe was the failing upper bound.
+  let upper = ceiling + 1
+  for (const attempt of attempts.values()) {
+    if (attempt.constraint !== null && attempt.width > lower.width) {
+      upper = Math.min(upper, attempt.width)
+    }
+  }
+  if (upper - lower.width <= 1) return null
+  return Math.floor((lower.width + upper) / 2)
+}
+
+/** The widest measured attempt that passed every unchanged bound, or null. */
+function widestPass(attempts: ReadonlyMap<number, Attempt>): Attempt | null {
+  let best: Attempt | null = null
+  for (const attempt of attempts.values()) {
+    if (attempt.constraint === null && (best === null || attempt.width > best.width)) best = attempt
+  }
+  return best
 }
 
 /** The narrowest measured attempt: the one closest to the feasible region. */
