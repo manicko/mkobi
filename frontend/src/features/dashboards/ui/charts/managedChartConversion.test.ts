@@ -2058,6 +2058,49 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect((weekly.layout as { bargap?: number }).bargap).toBeCloseTo(0.06, 10)
   })
 
+  it('keeps the usual gap on a SPACIOUS multi-row figure whose minimum height already provides the room', () => {
+    // Task 160 c7097885, criterion (iii): the usual 0.2 must survive a figure that is
+    // NOT one row. The defect this pins is choosing 0.05 from the nominal row pitch
+    // (24 px) without reading the space the composed figure really allocates; a
+    // three-row figure sits on the 360 px plot floor, so its rows get far more than
+    // `3 x 24`. Compiles the real figure and derives everything from its own layout.
+    const groups = ['Альфа', 'Бета', 'Гамма'].map((label, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`spacious-${index}`), value: String(index), label,
+    }))
+    const segments = ['Segment A', 'Segment B', 'Segment C']
+    const definition = chart({
+      id: 'share', code: 'G06', kind: 'share_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent',
+    })
+    const rows = groups.flatMap((group) => segments.map((segment) =>
+      row({ group: group.id, segment }, { value: known(1), share: known(1 / 3) })))
+    const figure = convertManagedChart(definition, result({ groups, rows, segment_order: segments }), v2)
+
+    // The figure's own geometry: three category rows on the whole-figure minimum.
+    const margin = figure.layout.margin as MarginContract
+    const drawnRows = ((figure.layout.yaxis as AxisContract).ticktext ?? []).length
+    const height = figure.layout.height as number
+    expect(drawnRows).toBe(3)
+    expect(height).toBe(360)
+    // The ALLOCATED row band — the arithmetic the gap decision reads, recomposed from
+    // the figure's emitted height and margins, not from a nominal pitch.
+    const allocated = (height - (margin.t as number) - (margin.b as number)) / drawnRows
+    expect(margin.t).toBe(76)
+    expect(margin.b).toBe(54)
+    expect(allocated).toBeCloseTo(76.6667, 4)
+    // The nominal pitch alone is not the decision: at the whole-figure minimum the
+    // rows get far more than `3 x 24`, and the 0.2 band they really receive holds the
+    // label. The pre-fix rule could not see that room, so this is the allocation the
+    // criterion (iii) fix must read.
+    const { labelPx } = MANAGED_SCREEN_FIGURE_TYPE
+    const needed = labelBoxPx(labelPx) * ((labelPx - 1) / labelPx)
+    expect(allocated).toBeGreaterThan(24)
+    expect(allocated * (1 - 0.2) - 2 * TEXTPAD).toBeGreaterThanOrEqual(needed)
+    // So the figure emits the usual gap, not the compact one.
+    expect((figure.layout as { bargap?: number }).bargap).toBeCloseTo(0.2, 10)
+    expect((figure.layout as { bargap?: number }).bargap).toBeDefined()
+  })
+
   it('charges the horizontal top band once: the figure height already contains it', () => {
     // The reopened defect: `horizontalPlotHeight(...) + (topBand - 48)` charged the
     // band a second time (a 76 px band paid 104 px). The height is now exactly

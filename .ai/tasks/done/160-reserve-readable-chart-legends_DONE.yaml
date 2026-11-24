@@ -1300,8 +1300,9 @@ repair_c7097885:
     Production-equivalent integration fixture frontend/src/test/managedExportRealFixture.ts:
     the real eight sections with the two verbatim headings ('01 · Рынок и динамика',
     '02 · Структура размещения'), the real eleven families in their real positions with the
-    production captions/segment membership, and two scoped responses that pass the capture's
-    own identity and audience echo. The new case in
+    real chart titles and the real section/family membership (the figure-level `captions` are
+    NOT populated by the fixture, so the chart's own fallback caption copy is used), and two
+    scoped responses that pass the capture's own identity and audience echo. The new case in
     managedDashboardExport.onePlan.test.ts drives createManagedExportCommands(ports)
     .exportManagedDashboardPdf({ sizing: 'content' }) through admission and the real
     planManagedPdfPages - no stripped binding.
@@ -1372,14 +1373,28 @@ repair_c7097885:
       against the figure's own margin.t.
   gap_decisions:
     dense_thirty_row_figure: 'bargap 0.05 at height 850 (52 rows at 620/320 width: 0.05, unchanged)'
-    spacious_three_row_figure: 'bargap 0.2 at height 360 (allocated row band 76.7 px fits the usual gap)'
-    reproduced_by: 'src/test probe that compiled three fixtures and printed h/t/b/bargap'
+    spacious_three_row_figure: >-
+      bargap 0.2 on a three-row share figure at the whole-figure minimum: height 360, margin.t 76,
+      margin.b 54, 3 rows -> allocated row band (360 - 76 - 54) / 3 = 76.6667 px; at 0.2 the inner
+      band is 76.6667 x 0.8 - 2 x 3 = 55.3333 px, above the label requirement
+      ceil(12 x 1.3) x (12 - 1) / 12 = 13.6364 px.
+    reproduced_by: >-
+      committed test, not a probe: managedChartConversion.test.ts "keeps the usual gap on a
+      SPACIOUS multi-row figure whose minimum height already provides the room" (run
+      `cd frontend; npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts
+      -t 'SPACIOUS multi-row'`; it asserts bargap 0.2, the emitted height/margins, the derived
+      allocated band and the inequality).
   gates:
-    focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 568 tests passed'
+    focused: >-
+      npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model (run from
+      frontend/) -> 25 files, 568 tests passed. Reproducible from its parts: ui/charts alone is
+      312 tests in 10 files, model alone is 256 tests in 15 files (312 + 256 = 568). The
+      validator's 136 came from selecting managedChartConversion.test.ts alone, a narrower
+      selection than this gate. After the B1 test was added the same command reports 569.
     full: 'npx vitest run (frontend) -> 87 files, 1618 tests passed'
     lint: '.\Makefile.ps1 fe-lint -> eslint . -> no errors, no warnings'
     build: 'npm run build -> built in 5.03s (only the pre-existing >500 kB chunk notice)'
-    typecheck: 'npx tsc --noEmit -p tsconfig.app.json -> clean'
+    typecheck: 'npx tsc -b (frontend root, builds tsconfig.app.json and tsconfig.node.json) -> exit 0, no output'
   preserved:
   - 'ninety visible integer percentages (the dense case asserts 30 tick rows, gap < 0.06, and the visibility inequality from the figure constants)'
   - 'full wrapped group names, complete legends and Av rail, paired baselines'
@@ -1401,4 +1416,23 @@ repair_c7097885:
   - >-
     Rendered Plotly clip boxes at 1920/1366/390 remain Codex's browser acceptance; this
     record asserts the visibility inequality on the compiled constants only.
+  record_reproducibility:
+    verification: .ai/tmp/validation-round5.md
+    corrections_applied:
+    - >-
+      gap_decisions.spacious_three_row_figure: the "reproduced_by: src/test probe" claim is
+      replaced by the arithmetic plus a committed assertion (W3), since no probe file existed.
+    - >-
+      changes[3]: "production captions" corrected - the fixture carries the real titles and
+      membership, not the figure-level caption copy (W5).
+    - >-
+      gates.typecheck: recorded the gate actually run, `npx tsc -b` (W8).
+    - >-
+      gates.focused: the 568 count is now recorded with the command that produces it and the
+      per-directory split that reproduces it (W8).
+    unchanged_and_confirmed:
+    - >-
+      gates.full 1618, gates.lint, gates.build, the measured post-fix geometry (width 1287,
+      decoded 47,989,656, 11 pages, 11 renders) and the per-image point sizes all match the
+      validator's independent run and are left as recorded.
   commit: pending
