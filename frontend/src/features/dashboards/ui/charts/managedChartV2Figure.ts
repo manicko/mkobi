@@ -838,6 +838,23 @@ function widestRailText(annotations: readonly Annotation[]): string {
 }
 
 /**
+ * Whether a chart really draws the Av rail.
+ *
+ * The rail exists only when the chart declares it AND the result carries duration
+ * annotations to format; a declared chart without them draws nothing. Exported so
+ * a paired section and the view can agree with `profileStack` on this one rule
+ * instead of restating it (task 160 R4).
+ */
+export function drawsDurationRail(
+  chart: Pick<PackageChartDefinition, 'show_duration_average'>,
+  result: Pick<ChartResult, 'annotations'>,
+): boolean {
+  if (chart.show_duration_average !== true) return false
+  return Object.values(result.annotations).some((annotation) =>
+    annotation.kind === DashboardQueryAnnotationKind.DURATION_AVERAGE)
+}
+
+/**
  * The widest Av rail text a paired section draws, from its shared results.
  *
  * A paired member reserves a right band for the legend's paper width, and that
@@ -1161,7 +1178,16 @@ function profileStack(
   // those packings (task 160 4d8ce734). A caller with no frame (the export path)
   // keeps the measured card width, unchanged.
   const measuredWidth = validViewport(input)?.width ?? null
-  const rightBand = chart.show_duration_average ? railBand : 20
+  // On the PAIR path the reserved band follows the rail the member DRAWS, which
+  // `drawsDurationRail` decides from the same flag the pair's `ownPaperWidth` uses,
+  // plus the duration annotations that make a rail drawable. A paired member that
+  // declares the flag but carries no rail keeps the pair's narrow `20` band
+  // instead of reserving the 96 px rail floor for a paper the pair packed at `20`
+  // (task 160 R4). A caller without a pair frame keeps the band its margins have
+  // always drawn, so the export geometry is untouched.
+  const rightBand = inset === undefined
+    ? (chart.show_duration_average ? railBand : 20)
+    : (drawsDurationRail(chart, result) ? railBand : 20)
   const usableWidth = measuredWidth === null
     ? null
     : Math.max(0, measuredWidth - leftMargin - rightBand)

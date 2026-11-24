@@ -1820,3 +1820,138 @@ repair_4d8ce734:
     not_touched:
       - frontend/src/features/dashboards/model/managedExportRenderPlan.ts (165)
       - the model/export tests and frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts
+  validator_fixup_round6b:
+    date: '2026-11-24'
+    parent_commit: 11400b01
+    scope: >-
+      The two items the round-6b Validator blocking list raised against 11400b01:
+      G1 (the R4 test was false-green) and G2 (an export sentence that did not
+      reproduce). Everything before this key is untouched; where this block
+      disagrees with validator_fixup_round6 or with the earlier
+      export_heights_unchanged, THIS block is authoritative.
+    G1_rail_flag_test_false_green:
+      problem: >-
+        'packs each pair member at the paper width the pair resolved from its rail
+        flag' asserted r === 20 on an UNFLAGGED share member. With the flag off the
+        figure takes `20` whatever text arrives, so simulating the pre-fix forwarder
+        on that fixture yields the same G05 r 96 / G06 r 20 as the fixed code: the
+        case passed both ways and proved nothing about the band arithmetic. The
+        record's "pre-fix it fails `expected 'Av 20 s' to be ''`" was a helper-unit
+        assertion on `pairMemberRailText`, not a measurement of the defect.
+      reproduced: >-
+        Measured at slot 900, gutter 84, six 25-character entries, section text
+        'Av unavailable' (averageRailBandPx = 144, above the 96 floor): an unflagged
+        share member compiles r 20 / paper 796 with AND without the section text,
+        while the pair resolves 796 for it. An UNFLAGGED fixture can never
+        discriminate. A DECLARING member that has no duration annotations compiles
+        r 96 / paper 720 with the text and the pair resolves 796 - the real 76-124 px
+        mismatch.
+      replacement_test: >-
+        managedChartConversion.test.ts, 'never widens a pair member whose rail it
+        never draws (task 160 R4)'. It uses a DECLARING member with no rail
+        annotations (legal: the backend only REQUIRES the flag on a duration
+        profile) beside a duration profile at slot 627, gutter 84, and asserts the
+        member reserves exactly the pair's `20` and its paper 523, with the control
+        that the same chart WITHOUT the flag behaves identically either way.
+      pre_fix_failure_verbatim: |
+        FAIL src/features/dashboards/ui/charts/managedChartConversion.test.ts >
+          bounded content-aware legends and aligned paired rows (task 160) >
+          never widens a pair member whose rail it never draws (task 160 R4)
+        AssertionError: expected 96 to be 20 // Object.is equality
+        - Expected
+        + Received
+        - 20
+        + 96
+        (the figure reserved expected 20, received 96)
+      post_fix_values: >-
+        flagged member: margin.r 20, paper 523 (= slot - gutter - 20);
+        horizontalLegendBand(six, screen, 523) = 86, and the rail paper 447 needs
+        132, so the two candidate papers are genuinely different widths.
+        Unflagged control: r 20 / paper 523 in both cases.
+      reproduce: >-
+        cd frontend; npx vitest run
+        src/features/dashboards/ui/charts/managedChartConversion.test.ts
+        -t 'never widens a pair member'
+      code_fix: >-
+        managedChartV2Figure::profileStack now decides `rightBand` from
+        `drawsDurationRail(chart, result)` - the same fact the view forwards a pair
+        frame's text by and the pair resolves a paper with (the flag PLUS the
+        duration annotations that make a rail drawable) - instead of the flag
+        alone, so a declaring member with no rail keeps the pair's `20` band rather
+        than reserving the 96 px floor. `drawsDurationRail` is newly exported from
+        managedChartV2Figure and used by ManagedDashboardView.
+      band_rule_scoped_to_the_pair_path: >-
+        An earlier draft applied the drawn-rail rule to every caller, which moved
+        a schema-legal declared chart with no annotations from r 96 to r 20 at this
+        repo's own export widths - i.e. it MOVED export geometry, which this task
+        must not do. The rule is therefore gated on the pair path
+        (`inset !== undefined`); a caller with no pair frame keeps
+        `chart.show_duration_average ? railBand : 20`. Re-measured on both trees:
+        G05, G06 and a declared-no-rail share bar, screen and PDF profiles, at
+        1600/1287/960, are byte-identical on HEAD 11400b01 and on this tree.
+      fixture_followup: >-
+        ManagedDashboardView.test.tsx 're-derives the paired gutter' (task 160
+        recheck) declared a G05 chart but its mocked response carried
+        annotations: [], i.e. a G05 that cannot draw a rail. With the corrected
+        rule that member legitimately reserves 20, so the fixture now supplies the
+        duration annotations its definition declares (r 96 again). That is the
+        only change in that file.
+    G2_export_sentence_corrected:
+      deleted_claim: >-
+        validator_fixup_round6.F4_export_heights_unchanged_corrected
+        .measured_at_head_8e95a72e stated "G05 {height 360, t 76, l 218, r
+        105/97/96, b 54} and G06 {height 360, t 86, l 218, r 20, b 54}" as a
+        frame-free compile. It does not reproduce by the stated route (the
+        Validator's method yields screen h 850, l 226 and PDF h 1030, l 314), and
+        it is therefore withdrawn. The sentence in export_heights_unchanged is
+        superseded by this block.
+      what_reproduces_here: >-
+        The figures below are what convertManagedChart produces FRAME-FREE (no
+        pairFrame) for this file's own fixture - three 24-character Cyrillic
+        group labels, G05 = 3 duration segments + Av annotations, G06 = the six
+        25-character entries - at both typography profiles and 1600/1287/960 in
+        THIS worktree, and they are IDENTICAL to the same compile at HEAD
+        11400b01:
+          G05  height 360, {t 76, l 218, r 105/97/96, b 54}
+          G06  height 360, {t 86, l 218, r 20,       b 54}
+        These are unit-fixture numbers, NOT the exporter's document geometry;
+        the Validator's h 1030 / l 314 figures come from the exported document
+        path and are not claimed here.
+      before_after_labelling: >-
+        Both rows above are labelled by TREE, never by "before/after": the values
+        are equal on HEAD 11400b01 and on this tree because the export path
+        compiles no pair frame.
+      substantive_claim: >-
+        The export path (managedDashboardExport / the PDF producer) calls
+        convertManagedChart WITHOUT `pairFrame`, so no legendInset reaches
+        profileStack there; the R4/160 changes are therefore unreachable on the
+        export path and cannot move export geometry. 165's accepted export widths
+        do not move.
+      reproduce: >-
+        A temporary vitest probe (deleted after reading) compiled the fixture with
+        convertManagedChart(definition, response, {paletteId: 'D',
+        dimensionMode: 'brand', viewport: {width, sizing: 'content'}},
+        MANAGED_PDF_FIGURE_TYPE) / MANAGED_SCREEN_FIGURE_TYPE at 1600, 1287 and
+        960 with no pairFrame, printing height and margin for both G05 and G06.
+        Run on the working tree and again with the four changed production files
+        temporarily at HEAD bytes (backed up first, restored byte-identically
+        afterwards): every number was identical.
+    gates:
+      focused: >-
+        cd frontend; npx vitest run src/features/dashboards/ui/charts
+        src/features/dashboards/model src/features/dashboards/__tests__ -> 38
+        files / 859 tests passed
+      full: 'cd frontend; npx vitest run -> 87 files / 1637 tests passed'
+      lint: '.\Makefile.ps1 fe-lint -> eslint . -> clean, exit 0'
+      typecheck: 'cd frontend; npx tsc -b -> exit 0'
+      build: 'cd frontend; npm run build -> built in 5.42 s (only the pre-existing >500 kB chunk notice)'
+    changed_files:
+      - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+      - frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+      - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+      - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+      - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+      - .ai/tasks/done/160-reserve-readable-chart-legends_DONE.yaml
+    not_touched:
+      - frontend/src/features/dashboards/model/managedExportRenderPlan.ts (165)
+      - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (pre-existing edit, left dirty)

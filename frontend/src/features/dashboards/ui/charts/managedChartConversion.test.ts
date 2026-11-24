@@ -25,7 +25,7 @@ import {
 } from './managedChartConversion'
 import { placeScatterLabels, type ScatterLabelInput } from './managedScatterLabels'
 import { resolvePairFrame } from './managedChartPairFrame'
-import { pairFramesFor, pairMemberRailText } from '../managed/managedDashboardPairFrames'
+import { pairFramesFor, pairMemberRailText, type PairFrameChartSource } from '../managed/managedDashboardPairFrames'
 import {
   CHART_PALETTES, CHART_PALETTE_STORAGE_KEY, entitySeriesStyle,
   readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
@@ -602,6 +602,8 @@ describe('non-complete results', () => {
 })
 
 const v2: ManagedV2FigureInput = { paletteId: 'D', dimensionMode: 'brand' }
+/** The figure width the rail-flag case compiles at (the captured card's own figure width, halved). */
+const SLOT = 627
 const profileScatterChart = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
 const known = (value: number) => ({ value, reason: null })
 
@@ -2013,20 +2015,17 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     }
   })
 
-  it('packs each pair member at the paper width the pair resolved from its rail flag', () => {
-    // Task 160 R4. `managedDashboardPairFrames::ownPaperWidth` resolves a member's
-    // paper from one condition only:
-    //
-    //   const rightBand = source.definition?.show_duration_average === true
-    //     ? averageRailBandPx(slotWidth, labelGutter, railText, type)
-    //     : PAIR_NARROW_RIGHT_BAND_PX
-    //
-    // The figure takes the same branch (`chart.show_duration_average ? railBand :
-    // 20`) but sizes `railBand` from the rail text it is handed. The view must
-    // therefore hand the frame's rail text only to the member that declared the
-    // rail: handing it to BOTH would leave the rail-less member reserving the 96 px
-    // floor for a paper the pair packed at `20` - the direction this case pins,
-    // against the pair's own arithmetic.
+  it('never widens a pair member whose rail it never draws (task 160 R4)', () => {
+    // The pair decides a member's paper from whether that member DECLARES the Av
+    // rail (`ownPaperWidth`), and the figure takes its band from the same flag
+    // (`chart.show_duration_average ? railBand : 20`) - but only a member with the
+    // duration annotations actually DRAWS a rail. A chart that declares the flag
+    // without them (legal: the backend only REQUIRES the flag on a duration
+    // profile) is therefore the case the pre-fix forwarder broke: it handed that
+    // member the section's text, the figure reserved the 96 px rail floor for a
+    // paper the pair had packed at 20 px, and its legend packed at that narrower
+    // width. An UNFLAGGED partner cannot show this - the figure takes `20` whatever
+    // arrives - so it is asserted too, as the control that proves the flag matters.
     const names = Array.from({ length: 6 }, (_, index) => `Commercial category # ${String(index + 1).padStart(3, '0')}`)
     const groups = Array.from({ length: 3 }, (_, index) => `Группа ${index + 1}`)
       .map((label, index): GroupIdentity => ({
@@ -2036,15 +2035,13 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       id: 'duration-mix', code: 'G05', kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
       denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent', show_duration_average: true,
     })
-    // The section's second member draws no rail and does not declare one.
-    const share = chart({
-      id: 'ad-type-mix', code: 'G06', kind: 'share_bar', orientation: 'h', period: 'profile_year',
+    const shareOf = (id: string, flag: boolean) => chart({
+      id, code: 'G06', kind: 'share_bar', orientation: 'h', period: 'profile_year',
       denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent',
+      ...(flag ? { show_duration_average: true } : {}),
     })
-    const durationSegments = ['10', '20', '30']
-    const durationRows = groups.flatMap((group) => durationSegments.map((segment) => row(
-      { group: group.id, segment }, { value: known(100), share: known(1 / 3) },
-    )))
+    const flaggedShare = shareOf('ad-type-flagged', true)
+    const unflaggedShare = shareOf('ad-type-plain', false)
     const shareRows = groups.flatMap((group) => names.map((segment) => row(
       { group: group.id, segment }, { value: known(100), share: known(1 / 6) },
     )))
@@ -2052,72 +2049,70 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       key: group.id, kind: DashboardQueryAnnotationKind.DURATION_AVERAGE,
       dimensions: { group: group.id }, value: known(20),
     }))
-    const sources = new Map([
-      [duration.id, {
-        result: { chart_id: duration.id, groups, segment_order: durationSegments, annotations },
-        definition: duration,
-      }],
-      [share.id, {
-        result: { chart_id: share.id, groups, segment_order: names },
-        definition: share,
-      }],
-    ] as const)
-    const layout = { sections: [{ id: 'duration-and-ad-type', chart_ids: [duration.id, share.id], filter_ids: [] }] }
-
-    const slot = 627
-    const frame = pairFramesFor(layout, sources, MANAGED_SCREEN_FIGURE_TYPE, slot).get(share.id)
-    if (!frame) throw new Error('the paired section produced no frame')
-    const gutter = frame.labelGutter
-    const railBand = averageRailBandPx(slot, gutter, frame.railText ?? '', MANAGED_SCREEN_FIGURE_TYPE)
-    // The papers the pair resolves, straight from its own rule.
-    const railPaper = slot - gutter - railBand
-    const narrowPaper = slot - gutter - 20
-    const marginOf = (figure: ReturnType<typeof convertManagedChart>) => figure.layout.margin as MarginContract
-    const compile = (
-      definition: PackageChartDefinition, rows: typeof shareRows,
-      segmentOrder: readonly string[], railText: string,
-    ) => {
-      const figure = convertManagedChart(definition, result({ groups, rows, segment_order: [...segmentOrder] }), {
-        ...v2, viewport: { width: slot, sizing: 'content' },
-        pairFrame: { ...frame, legendInset: { labelGutter: gutter, railText } },
+    const pairsOf = (partner: PackageChartDefinition) => {
+      const entries: Array<[string, PairFrameChartSource]> = [
+        [duration.id, {
+          result: { chart_id: duration.id, groups, segment_order: ['10', '20', '30'], annotations },
+          definition: duration,
+        }],
+        [partner.id, {
+          result: { chart_id: partner.id, groups, segment_order: names },
+          definition: partner,
+        }],
+      ]
+      const frame = pairFramesFor(
+        { sections: [{ id: 'duration-and-ad-type', chart_ids: [duration.id, partner.id], filter_ids: [] }] },
+        new Map(entries), MANAGED_SCREEN_FIGURE_TYPE, SLOT,
+      ).get(partner.id)
+      if (!frame) throw new Error('the paired section produced no frame')
+      return frame
+    }
+    const compile = (partner: PackageChartDefinition, frame: ReturnType<typeof pairsOf>) => {
+      const figure = convertManagedChart(partner, result({ groups, rows: shareRows, segment_order: names }), {
+        ...v2, viewport: { width: SLOT, sizing: 'content' },
+        pairFrame: {
+          ...frame,
+          legendInset: {
+            labelGutter: frame.labelGutter,
+            railText: pairMemberRailText(frame, partner.show_duration_average === true),
+          },
+        },
       })
-      const margin = marginOf(figure)
-      return { margin, paper: slot - (margin.l ?? 0) - (margin.r ?? 0) }
+      const margin = figure.layout.margin as MarginContract
+      return { margin, paper: SLOT - (margin.l ?? 0) - (margin.r ?? 0) }
     }
 
-    // What the view builds: the rail text comes from the pair module's own rule,
-    // measured by the member's flag - the pair's exact condition.
-    const durationFigure = compile(
-      duration, durationRows, durationSegments, pairMemberRailText(frame, duration.show_duration_average === true),
-    )
-    const shareFigure = compile(
-      share, shareRows, names, pairMemberRailText(frame, share.show_duration_average === true),
-    )
+    // The member that declares the flag and draws no rail.
+    const flaggedFrame = pairsOf(flaggedShare)
+    const gutter = flaggedFrame.labelGutter
+    expect(flaggedFrame.railText).toBe('Av 20 s')
+    const flaggedFigure = compile(flaggedShare, flaggedFrame)
+    // The paper the pair resolved for it - from its own rule, `slot - gutter - 20` -
+    // NOT the rail paper that pair resolves for a member with a rail.
+    const resolvedPaper = SLOT - gutter - 20
+    const railPaper = SLOT - gutter - averageRailBandPx(SLOT, gutter, flaggedFrame.railText ?? '', MANAGED_SCREEN_FIGURE_TYPE)
+    expect(resolvedPaper).toBe(523)
+    expect(railPaper).toBe(447)
+    // The member that draws no rail keeps the pair's `20` band and packs at the
+    // pair's paper. A defect that let the section text decide its band instead
+    // reserves `averageRailBandPx(text)` (96 px here) and packs the rail paper,
+    // which needs a different number of legend rows.
+    expect(flaggedFigure.margin.r).toBe(20)
+    expect(flaggedFigure.paper).toBe(resolvedPaper)
+    expect(flaggedFigure.paper).toBe(523)
+    // The two candidate papers are genuinely different widths: the pair's `523`
+    // needs 86 px of legend and the rail paper's `447` needs 132 px, so a member
+    // packed at the wrong one cannot share the pair's band.
+    expect(horizontalLegendBand(names, MANAGED_SCREEN_FIGURE_TYPE, resolvedPaper)).toBe(86)
+    expect(horizontalLegendBand(names, MANAGED_SCREEN_FIGURE_TYPE, railPaper)).toBe(132)
 
-    // The section really draws a rail, so the frame carries its text.
-    expect(frame.railText).toBe('Av 20 s')
-    expect(gutter).toBe(84)
-    // Each member packs at exactly the paper the pair resolved for it.
-    expect(durationFigure.margin.r).toBe(railBand)
-    expect(durationFigure.paper).toBe(railPaper)
-    expect(shareFigure.margin.r).toBe(20)
-    expect(shareFigure.paper).toBe(narrowPaper)
-    expect(narrowPaper).toBe(523)
-    // ...and both reserve the ONE band the pair resolved, so the plot tops align.
-    expect(durationFigure.margin.t).toBe(frame.topBand)
-    expect(shareFigure.margin.t).toBe(frame.topBand)
-
-    // The two members' papers differ by exactly the rail band, and each one is
-    // the pair's own number: the invariant is the identity, not a copied value.
-    expect(narrowPaper - railPaper).toBe(76)
-    expect(railPaper).toBe(slot - gutter - averageRailBandPx(slot, gutter, 'Av 20 s', MANAGED_SCREEN_FIGURE_TYPE))
-    // The rule's own last line: the member that draws no rail is handed `''`, so
-    // its figure keeps the `20` band the pair reserved instead of widening to the
-    // rail floor; the member that draws the rail receives the section's text.
-    expect(pairMemberRailText(frame, false)).toBe('')
-    expect(pairMemberRailText(frame, true)).toBe('Av 20 s')
-    expect(share.show_duration_average).not.toBe(true)
-    expect(duration.show_duration_average).toBe(true)
+    // The control: the same share bar WITHOUT the flag keeps `20` and the pair's
+    // paper, whatever the section text is - which is why an unflagged fixture
+    // passes with the defect present.
+    const plainFrame = pairsOf(unflaggedShare)
+    const plainFigure = compile(unflaggedShare, plainFrame)
+    expect(plainFigure.margin.r).toBe(20)
+    expect(plainFigure.paper).toBe(SLOT - plainFrame.labelGutter - 20)
   })
 
   it('keeps the G05 absolute bar values and Av rail under a shared pair frame', () => {

@@ -1658,6 +1658,17 @@ describe('ManagedDashboardView paired structure geometry (task 160 recheck)', ()
           key: { group: group.id, segment: chartResult.chart_id === 'chart-1' ? '10' : 'A' },
           values: { value: { value: 100, reason: null }, share: { value: 1, reason: null } },
         })),
+        // The G05 member declares the Av rail, so its result carries the duration
+        // annotations a real one does; without them the figure would legitimately
+        // reserve the narrow band instead (task 160 R4).
+        ...(chartResult.chart_id === 'chart-1'
+          ? {
+            annotations: groups.map((group) => ({
+              key: group.id, kind: 'duration_average', dimensions: { group: group.id },
+              value: { value: 20, reason: null },
+            })),
+          }
+          : {}),
       }))
       return Promise.resolve({ data })
     })

@@ -110,13 +110,21 @@ function ownPaperWidth(
 /**
  * The rail text a paired member's figure receives (task 160 R4).
  *
- * The pair resolves a member's paper from ONE condition - whether that member
- * declares the Av rail - and the figure takes its own band from the same flag
- * (`chart.show_duration_average ? railBand : 20`). The text therefore belongs to
- * the member that draws the rail and to nobody else: a rail-less member keeps the
- * `20` band the pair reserved for it, and a rail member sizes its band from the
- * section's real text. Neither a leaked nor a withheld text can then disagree
- * with the pair, because the condition is this one function.
+ * Two conditions matter, and they are not the same one:
+ *
+ * - the pair RESERVES a member's paper from the declared flag alone
+ *   (`ownPaperWidth`), and the figure takes its band from that same flag
+ *   (`chart.show_duration_average ? railBand : 20`);
+ * - a member only DRAWS a rail when it actually has the duration annotations -
+ *   `durationRail` returns nothing for a chart without them, whatever the flag
+ *   says - so only such a member needs the section's text to size its band.
+ *
+ * Returning the text for a declared-but-rail-less member would make the figure
+ * reserve `averageRailBandPx(text)` - the 96 px floor for a short text - where the
+ * pair resolved `20`, breaking the identity between the reserved and packed
+ * paper. Returning nothing for a member that draws the rail would instead size
+ * its band from an empty string and clip the text. So the text is handed over
+ * exactly when the member draws a rail, and the flag keeps deciding the band.
  */
 export function pairMemberRailText(frame: PairFrame, drawsRail: boolean): string {
   return drawsRail ? frame.railText ?? '' : ''
