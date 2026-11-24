@@ -39,6 +39,7 @@ import {
   MANAGED_PDF_TYPE,
   managedFigureSmallestTextPx,
   planManagedPdfPages,
+  type ManagedPdfPagePlan,
 } from '../../model/managedDashboardPdfPlan'
 import {
   MANAGED_EXPORT_SNAPSHOT_VERSION,
@@ -1400,6 +1401,38 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       return measured
     }
 
+    /** One chart image the planner actually placed: its page, sharing, and drawn size. */
+    interface PlacedImage {
+      readonly code: string
+      readonly page: number
+      readonly sharedOnPage: boolean
+      readonly sourceHeightPx: number
+      readonly placedHeightPt: number
+      readonly availableHeightPt: number
+      readonly scaledLabelPt: number
+    }
+
+    /** Every chart image in the plan, read from its own placed blocks — never a restated formula. */
+    function placedImages(plan: ManagedPdfPagePlan): PlacedImage[] {
+      const placed: PlacedImage[] = []
+      for (const page of plan.pages) {
+        const charts = page.blocks.filter((block) => block.kind === 'chart')
+        for (const block of charts) {
+          if (block.kind !== 'chart') continue
+          placed.push({
+            code: block.position.code,
+            page: page.number,
+            sharedOnPage: charts.length > 1,
+            sourceHeightPx: block.image.sourceHeight,
+            placedHeightPt: block.image.heightPt,
+            availableHeightPt: block.image.availableHeightPt,
+            scaledLabelPt: block.image.scaledLabelPt,
+          })
+        }
+      }
+      return placed
+    }
+
     /** The dense snapshot: eleven ready chart positions inside the frozen eight rows. */
     function denseInput(heights: Readonly<Record<string, number>>) {
       const definitions = DENSE_FAMILIES.map((family): PackageChartDefinition => chart({
@@ -1496,12 +1529,33 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
 
       const plan = planManagedPdfPages(denseInput(heights))
       // The real verdict for the whole eleven-family document with LIVE-measured heights
-      // (task 160 d2fb5359-e): every row keeps its 9 pt floor, so it still succeeds. The
-      // observed page count is recorded so future drift is visible here, not hidden.
+      // (task 160 d2fb5359-e/f). Every placed image is judged by the planner's own
+      // `scaledLabelPt` (below), not a restated lone-page formula; the page count is
+      // recorded so future drift is visible here.
       expect(plan.ok).toBe(true)
       if (!plan.ok) throw new Error(`the dense document still refuses: ${plan.reason} ${JSON.stringify(plan.chartCodes)}`)
       expect(plan.pageCount).toBe(9)
 
+      // F2: the floor is checked on the images the planner ACTUALLY placed, shared pages
+      // included. `rowUnits` tries a shared pair first and splits to lone halves when a
+      // shared image would breach the floor (`fitUnitBlocks` refuses `chart_label_floor`
+      // at `scaledLabelPt < 9`, `managedDashboardPdfPlan.ts:608-610`; the split fallback
+      // is `:637-654`), so no placed image may read below 9 pt on any page.
+      const placed = placedImages(plan)
+      expect(placed).toHaveLength(DENSE_FAMILIES.length)
+      for (const image of placed) {
+        expect(image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+        // The image's own placed height never exceeds its page's available slot.
+        expect(image.placedHeightPt).toBeLessThanOrEqual(image.availableHeightPt + 1e-6)
+      }
+      // The observed arrangement: G03+G04 share page 3 and G10+G11 share page 9; every
+      // other family sits alone (the 1058 px G05..G09 cannot hold 9 pt while sharing).
+      expect(placed.filter((image) => image.sharedOnPage).map((image) => image.code).sort())
+        .toEqual(['G03', 'G04', 'G10', 'G11'])
+      // Shared-page images still clear the floor at their real placed size.
+      for (const image of placed.filter((entry) => entry.sharedOnPage)) {
+        expect(image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      }
 
       // G01's room at the floor, restated from the planner's own constants: the
       // repaired 874 px figure sits well inside ~1085 px, and the pre-repair 1040 px
@@ -1514,39 +1568,44 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       expect(PRE_REPAIR_G01_PDF_HEIGHT_PX).toBeGreaterThan(SHARE_WIDTH_LIMIT_PX)
     })
 
-    it('pins the 9 pt point size every row keeps, and that the compact G11 clears it', () => {
-      // Every row is judged from the atoms the planner places: caption plus lone image at
-      // the width clamp. The expected point size is restated from the planner's
-      // constants, never assumed.
+    it('pins the 9 pt point size every PLACED image keeps, shared pages included', () => {
+      // Every placed image is judged by the planner's own `scaledLabelPt` — the number a
+      // reader sees — not by a restated lone-page formula (task 160 d2fb5359-f, F2). The
+      // planner fits each unit at the full content width (the width clamp binds first for
+      // these heights), so the drawn size is the same 9.1047 pt on lone and shared pages.
       const WIDTH_CLAMP_RATIO = CONTENT_WIDTH_PT / MANAGED_PDF_PLAN_SOURCE_WIDTH_PX
       const EXPECTED_PT = PDF_FIGURE_LABEL_PT * WIDTH_CLAMP_RATIO
-      const MAX_LONE_PX = (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / (MANAGED_PDF_TYPE.chartLabelFloorPt / PDF_FIGURE_LABEL_PT)
       expect(EXPECTED_PT).toBeCloseTo(9.1047, 4)
 
-      // The heights the document is judged at — EVERY one measured by the converter.
       const heights = liveDenseHeights()
       expect(heights.G01).toBe(LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX)
       expect(heights.G11).toBe(liveG11Height(MANAGED_PDF_PLAN_SOURCE_WIDTH_PX))
-      // The per-row point size each row keeps once its own page is fitted, restated word
-      // for word from the planner's own formula.
-      const lonePt = (heightPx: number) =>
-        PDF_FIGURE_LABEL_PT * Math.min(WIDTH_CLAMP_RATIO, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / heightPx)
-      for (const [code, height] of Object.entries(heights)) {
-        // Every row stays inside the lone-fit room a page keeps at the 9 pt floor.
-        expect(height).toBeLessThan(MAX_LONE_PX)
-        // Every family clears the floor at the size its own page yields.
-        expect(lonePt(height)).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
-        expect(code).toBeTruthy()
+      const plan = planManagedPdfPages(denseInput(heights))
+      expect(plan.ok).toBe(true)
+      if (!plan.ok) throw new Error(`the dense document still refuses: ${plan.reason} ${JSON.stringify(plan.chartCodes)}`)
+      const placed = placedImages(plan)
+
+      // Every one of the eleven chart images carries the floor-clearing point size.
+      expect(placed.map((image) => image.code).sort()).toEqual(DENSE_FAMILIES.map((family) => family.code).sort())
+      for (const image of placed) {
+        expect(image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+        expect(image.scaledLabelPt).toBeCloseTo(EXPECTED_PT, 4)
       }
-      // G04 is measured live at its REAL shape (the previous-ISO-week bar/line), so it is
-      // no longer the frozen 1072 px that forced a split: it now fits a shared pair page
-      // at 11.1 pt. The floor claim is the per-row one above; this pins the current verdict.
-      expect(heights.G04).toBeLessThan(MAX_LONE_PX)
-      expect(PDF_FIGURE_LABEL_PT * pairShareImagePt() / heights.G04).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
-      // G11 clears too: at its converter height the width clamp is the binding term, so it
-      // reads 9.10 pt — above the floor.
-      expect(lonePt(heights.G11)).toBeCloseTo(EXPECTED_PT, 4)
+      // G04 is measured live at its REAL previous-ISO-week shape (420 px), so it now shares
+      // page 3 with G03 and still reads 9.10 pt; G11 shares page 9 with G10 and clears too.
+      const g04 = byCode(placed, 'G04')
+      expect(g04.sharedOnPage).toBe(true)
+      expect(g04.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      expect(byCode(placed, 'G11').scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      expect(byCode(placed, 'G05').scaledLabelPt).toBeCloseTo(EXPECTED_PT, 4)
     })
+
+    /** The placed image of one code, or a clear failure when the plan did not place it. */
+    function byCode(placed: readonly PlacedImage[], code: string): PlacedImage {
+      const image = placed.find((entry) => entry.code === code)
+      if (!image) throw new Error(`the plan did not place ${code}`)
+      return image
+    }
 
     it('refuses on the legend page itself once G01 outgrows the room a page keeps at 9 pt', () => {
       // The cases above pin G01's measured 874 px figure. This one guards a FUTURE

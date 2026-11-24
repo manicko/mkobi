@@ -1140,7 +1140,7 @@ repair_d2fb5359:
     dense_g05_pdf_height_before_fix_width_metric_px: 1418
     dense_g05_pdf_height_at_head_before_any_repair_px: 924
     dense_g05_pdf_band_px: "30.333 (30 rows; plot = H - 94 - 54); gap 0.05"
-    dense_g05_pdf_inner_band_vs_required: "22.817 >= 21.647 (33% height 23 x 16/17), inequality holds"
+    dense_g05_pdf_inner_band_vs_required: "compiled figure H=1058 at BOTH 1600 and 1368; band (H-t-b)/30 = 30.333; inner = 30.333*(1-0.05)-2*3 = 22.817. Test requirement (line advance 23 x 16/17) = 21.647 -> 22.817 >= 21.647 holds; against Codex measured box 21 x 16/17 = 19.765 it holds with more margin (TEXTPAD already inside 22.817)"
     dense_g05_screen_1600_height_px: 860
     dense_g05_screen_1368_height_px: 860
     dense_g05_screen_height_before_fix_width_metric_px: 1040
@@ -1161,23 +1161,56 @@ repair_d2fb5359:
         2400 bound than it already was; no bound was raised.
   dense_plan_verdict:
     scope: "planManagedPdfPages over the eleven-family dense document, EVERY bar height
-      measured live by the converter at MANAGED_PDF_PLAN_SOURCE_WIDTH_PX (1600), never a
-      frozen SHIPPED_BAR_HEIGHTS literal (task 160 d2fb5359-e)"
+      measured live by the converter at MANAGED_PDF_PLAN_SOURCE_WIDTH_PX (1600); every
+      placed image read from plan.pages[].blocks[].image (scaledLabelPt), never a restated
+      lone-page formula (task 160 d2fb5359-f, F2)"
+    reproduce: >-
+      cd frontend; npx vitest run src/features/dashboards/ui/charts -t 'dense PDF floor'.
+      The committed cases print nothing; the per-image table below was printed by a
+      throwaway probe that called planManagedPdfPages(denseInput(liveDenseHeights())) and
+      read each chart block's image.{sourceHeight,heightPt,availableHeightPt,scaledLabelPt}.
     live_heights_px: "G01 874, G02 874, G03 370, G04 420, G05 1058, G06 1058, G07 1058,
       G08 1058, G09 1058, G10 400, G11 611"
     ok: true
     pageCount: 9
-    per_row_scaled_label_pt: "every row 9.1047 pt (width clamp binds; height term above the
-      clamp until ~1073 px), all >= the 9 pt chartLabelFloorPt"
+    per_placed_image:
+      - "G01 page 1 lone         src 874  placed 624.118 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G02 page 2 lone         src 874  placed 624.118 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G03 page 3 SHARED      src 370  placed 264.215 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G04 page 3 SHARED      src 420  placed 299.919 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G05 page 4 lone         src 1058 placed 755.511 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G06 page 5 lone         src 1058 placed 755.511 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G07 page 6 lone         src 1058 placed 755.511 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G08 page 7 lone         src 1058 placed 755.511 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G09 page 8 lone         src 1058 placed 755.511 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G10 page 9 SHARED      src 400  placed 285.637 pt  slot 766.29  scaledLabelPt 9.1047"
+      - "G11 page 9 SHARED      src 611  placed 436.311 pt  slot 766.29  scaledLabelPt 9.1047"
     floor_holds: true
+    floor_claim: >-
+      TRUE for the real plan, on lone AND shared pages: every one of the eleven placed
+      images reads scaledLabelPt 9.1047 >= MANAGED_PDF_TYPE.chartLabelFloorPt (9). The
+      Validator's "pair page 4.3-5.2 pt" was arithmetic that ignores the planner's own
+      refusal: fitUnitBlocks returns {reason: chart_label_floor} when a shared image would
+      read below 9 pt (managedDashboardPdfPlan.ts:608-610), and rowUnits then splits the
+      row into lone units re-fitted at full height (:637-654). So a 1058 px G05 never
+      shares a page; only G03+G04 (page 3) and G10+G11 (page 9) share, and both still fit
+      at 9.1047 pt because the width clamp (1142.55/1600 = 0.71409) binds, not the height
+      share. No planner change was made; page planning is not task 160 scope.
     note: >-
       With the LIVE heights G04 is measured at its real previous-ISO-week shape (420 px),
-      not the frozen 1072 px, so it now fits a shared pair page at 11.1 pt instead of
-      splitting; the previous assertion that G04 split (a 1072 px-only fact) was replaced
-      by the honest per-row floor check. The earlier defect had hidden a genuine floor
-      regression: the width-metric 1418 px would have placed G05 at 12.75 x 766.29/1418 =
-      6.898 pt, BELOW 9 — the frozen 542 literal kept the test green. After the
-      height-based correction G05 is 1058 px and reads 9.1047 pt, so the floor holds.
+      so it shares page 3 with G03 at 9.1047 pt (the old assertion that G04 split was a
+      frozen-1072 px fact). The pre-fix width-metric G05 (1418 px) on a lone page would
+      have read 12.75 x 766.29/1418 = 6.898 pt (below 9) while the frozen 542 literal kept
+      the test green; after the height-based correction G05 is 1058 px and reads 9.1047 pt.
+    ownership_if_repair_needed: >-
+      No repair is needed for the current dense document: the floor holds on every placed
+      image. Page planning (rowUnits / fitUnitBlocks pairing) belongs to tasks 164/165's
+      export-geometry area, not 160, and was not touched.
+    validator_f2_resolution: >-
+      F2 addressed by (a): the floor is now asserted from the plan itself
+      (placedImages -> plan.pages[].blocks[].image.scaledLabelPt), which the planner
+      already computes; every placed image clears 9 pt, so the "floor holds" claim is TRUE
+      as measured, not restated.
   results:
     focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 567 tests passed'
     full_suite: 'npx vitest run (frontend) -> 87 files, 1617 tests passed'
