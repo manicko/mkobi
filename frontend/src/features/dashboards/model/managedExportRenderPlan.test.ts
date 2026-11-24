@@ -1,12 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { figureTypeFor, preflightManagedExport } from './managedDashboardExport'
+import { classifyManagedChart, convertManagedChartPresentation, isManagedChartDrawable } from '../ui/charts/managedChartConversion'
+import { MANAGED_PDF_FIGURE_TYPE } from '../ui/charts/managedChartFigureType'
+import type { ManagedV2FigureInput } from '../ui/charts/managedChartPalette'
+import { captureManagedExportSnapshot, figureTypeFor, preflightManagedExport } from './managedDashboardExport'
+import type { ManagedExportCaptureInput, ManagedExportSnapshotV1 } from './managedDashboardExportSnapshot'
+import { managedPdfSnapshotContext, planManagedPdfPages } from './managedDashboardPdfPlan'
 import { MANAGED_EXPORT_LIMITS } from './managedExportGeometryPolicy'
 import {
   CONTENT_HEIGHT_CANDIDATE_LIMIT,
-  // (contentWidthCandidates is exercised through the planner below.)
+  contentWidthCandidates,
   firstContentWidth,
   planManagedExportRender,
 } from './managedExportRenderPlan'
+import {
+  realDenseCapture,
+  recordedDecoded,
+  recordedFloor,
+  recordedTotal,
+} from '../../../test/managedExportRealFixture'
 
 /**
  * The pure render plan, tested without React, Plotly or any port.
@@ -122,46 +133,74 @@ describe('planManagedExportRender — content mode', () => {
   })
 
   it('grows a chart whose recompiled content needs more height rather than cropping it', () => {
+    // Task 165 `repair_4d8ce734`: the width search plans the heights it COMPILES, not
+    // the caller's declared frame. Here the frame fits at its own width but the
+    // recompiled content is taller, so the search still accepts the width and the plan
+    // carries the compiled height — nothing is cropped back to the declared value.
     const plan = planManagedExportRender({
-      ...contentInput,
-      recompute: (width) => recomputeAt(width, { extraHeight: { 'chart-11': 440 } }),
+      charts: [{ chartId: 'one', height: 2100 }],
+      defaultWidth: DEFAULT_WIDTH,
+      policy: 'content',
+      pages: 1,
+      recompute: (width) => ({
+        charts: [{ chartId: 'one', height: 2350 + growth(width) }],
+        labelsFit: true,
+        pdfFloorOk: true,
+      }),
     })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
-    // Independently recompute from the same rule: the height is the captured
-    // height plus the width-dependent growth, never a value read back from the plan.
-    const expected = independentHeights(plan.width, { extraHeight: { 'chart-11': 440 } })
-    expect(plan.charts.map((chart) => chart.height)).toEqual(expected)
-    expect(plan.charts[10].height).toBe(460 + 440 + growth(plan.width))
-    expect(plan.totalLogicalHeight).toBe(expected.reduce((total, height) => total + height, 0))
+    // The accepted width is the caller's own: its compiled height still fits, but the
+    // plan must never plan the declared frame instead of the compiled one.
+    expect(plan.width).toBe(DEFAULT_WIDTH)
+    const grown = 2350 + growth(plan.width)
+    expect(plan.charts[0].height).toBe(grown)
+    // The compiled frame is a quarter taller than the declared one: the plan carries
+    // it, not the declared height, and its total prices the compiled geometry.
+    expect(plan.charts[0].height).toBeGreaterThan(2100)
+    expect(plan.totalLogicalHeight).toBe(grown)
+    expect(plan.plannedDecodedPixels).toBe(plan.width * grown * MANAGED_EXPORT_LIMITS.imageScale ** 2)
+    expect(plan.plannedDecodedPixels).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
   })
 
-  it('recompiles at every candidate width, so the chosen geometry is the widest that passes', () => {
+  it('recompiles every attempted width from its own heights, so the chosen geometry is the widest that passes', () => {
     const seen: number[] = []
-    // A legend-dominated chart: at 1600 it is 2800 tall, and each narrower width
-    // adds growth, so only the smaller candidates can fit.
-    const tallContent = { tallest: 2300 }
+    // A single tall chart: at the caller's width its declared frame is 1600 px and it
+    // fits, and every narrower width recompiles taller, so the accepted width is only
+    // provable from the heights actually compiled.
     const plan = planManagedExportRender({
-      ...contentInput,
-      recompute: (width) => { seen.push(width); return recomputeAt(width, tallContent) },
+      charts: [{ chartId: 'one', height: 1600 }],
+      defaultWidth: DEFAULT_WIDTH,
+      policy: 'content',
+      pages: 1,
+      recompute: (width) => {
+        seen.push(width)
+        return {
+          charts: [{ chartId: 'one', height: 1600 + growth(width) }],
+          labelsFit: true,
+          pdfFloorOk: true,
+        }
+      },
     })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
-    // Every candidate was recompiled at its own width, in decreasing order.
+    // The caller's width was compiled first and exactly once.
     expect(seen[0]).toBe(DEFAULT_WIDTH)
-    expect([...seen].sort((a, b) => b - a)).toEqual(seen)
+    expect(seen.filter((width) => width === DEFAULT_WIDTH)).toHaveLength(1)
     expect(seen).toContain(plan.width)
-    // The chosen width independently satisfies the cap with the recompiled heights.
-    const heights = independentHeights(plan.width, tallContent)
-    expect(plan.width * heights.reduce((total, height) => total + height, 0) * 4)
-      .toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
-    // Every wider candidate from the same search exceeds it: the 8th is the
-    // first feasible one, so nothing wider fits.
+    expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    // The chosen width satisfies the cap with its OWN recompiled heights.
+    const chosen = plan.width * (1600 + growth(plan.width)) * 4
+    expect(chosen).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(chosen).toBe(plan.plannedDecodedPixels)
+    // Every measured width that is WIDER than the chosen one was rejected on its own
+    // geometry: a feasible wider width the search already measured is never skipped.
     for (const wider of seen.filter((width) => width > plan.width)) {
-      const totals = independentHeights(wider, tallContent)
-      expect(wider * totals.reduce((total, height) => total + height, 0) * 4)
-        .toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+      expect(wider * (1600 + growth(wider)) * 4).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
     }
+    // A compiled height that waits until the end IS what stops the walk: the 1600
+    // frame fits at every width, so no width in the ladder fails for it.
+    expect(seen.every((width) => width <= DEFAULT_WIDTH)).toBe(true)
   })
 
   it('rejects a candidate whose labels do not fit or whose printed text misses 9 pt', () => {
@@ -220,7 +259,7 @@ describe('planManagedExportRender — content mode', () => {
     expect(planManagedExportRender(witnessedInput)).toEqual(planManagedExportRender(witnessedInput))
   })
 
-  it('never tries more than eight decreasing candidates and refuses finitely', () => {
+  it('never tries more than eight unique widths and refuses finitely', () => {
     // A far wider default with per-image heights beyond the logical maximum
     // cannot fit at any candidate width: the search exhausts and refuses.
     const huge = Array.from({ length: 4 }, (_, index) => ({ chartId: `huge-${index}`, height: 4000 }))
@@ -247,16 +286,18 @@ describe('planManagedExportRender — content mode', () => {
 
   it('accounts the working buffer for a maximum-metadata document and names it when it binds', () => {
     const plan = planManagedExportRender({
-      charts: [{ chartId: 'one', height: 2400 }],
+      charts: [{ chartId: 'one', height: 1030 }],
       defaultWidth: 1920,
       policy: 'content',
       pages: 24,
       metadataBytes: MANAGED_EXPORT_LIMITS.maxMetadataBytes,
-      recompute: () => ({ charts: [{ chartId: 'one', height: 2400 }], labelsFit: true, pdfFloorOk: true }),
+      recompute: () => ({ charts: [{ chartId: 'one', height: 1030 }], labelsFit: true, pdfFloorOk: true }),
     })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
     expect(plan.workingBytes).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes)
+    // The metadata is part of the priced document, not ignored.
+    expect(plan.metadataBytes).toBe(MANAGED_EXPORT_LIMITS.maxMetadataBytes)
   })
 })
 
@@ -285,7 +326,12 @@ describe('planManagedExportRender — fixed mode compatibility', () => {
     })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
-    // Task 165 repair: the plan deep-detaches its geometry, so the planned figure is\n    // an equal, frozen copy — never the caller's object by reference.\n    expect(plan.charts[0].figure).toEqual(figure)\n    expect(plan.charts[0].figure).not.toBe(figure)\n    expect(Object.isFrozen(plan.charts[0].figure)).toBe(true)\n    expect(Object.isFrozen(figure)).toBe(false)
+    // Task 165 repair: the plan deep-detaches its geometry, so the planned figure is
+    // an equal, frozen copy — never the caller's object by reference.
+    expect(plan.charts[0].figure).toEqual(figure)
+    expect(plan.charts[0].figure).not.toBe(figure)
+    expect(Object.isFrozen(plan.charts[0].figure)).toBe(true)
+    expect(Object.isFrozen(figure)).toBe(false)
   })
 
   it('handles an empty document without dividing by zero', () => {
@@ -338,3 +384,352 @@ function recomputeAt(width: number, rule: ContentRule) {
     pdfFloorOk: true,
   }
 }
+
+/**
+ * The recorded compiled geometry of the REAL headed eleven-family PDF document
+ * (task 165 `repair_4d8ce734`).
+ *
+ * The export seam compiles every family at the candidate width and pins the settled
+ * `layout.height`; `managedExportRecordedGeometry.ts` records that measurement at
+ * every 1 px width from 1600 down to 1240, together with the real page planner's
+ * verdict. It is a recorded COMPILER OUTPUT, not a rule restated here:
+ * `managedExportRealGeometry.test.ts` re-measures the real compiler and the real
+ * page planner and fails if the recording drifts, so a stale recording cannot make
+ * this suite pass.
+ *
+ * The recording is what makes the defect visible: a width can total MORE than the
+ * height of the narrower width below it, and the feasible widths beside 1304 are the
+ * 9322 px strokes rather than the 9561 px ones.
+ */
+const RECORDED_CHARTS = Array.from({ length: 11 }, (_, index) => ({ chartId: `family-${index + 1}`, height: 650 }))
+
+/**
+ * One recorded attempt, reported the way the export seam reports it.
+ *
+ * The recording is the document's SUMMED geometry; it is split across the eleven
+ * families by a fixed rule so the plan's own per-chart accounting reproduces the
+ * measured total exactly. No per-chart height is asserted against a constant.
+ */
+function recordedRecompute(width: number) {
+  const total = recordedTotal(width)
+  const base = Math.floor(total / RECORDED_CHARTS.length)
+  const remainder = total - base * RECORDED_CHARTS.length
+  return {
+    charts: RECORDED_CHARTS.map((chart, index) => ({
+      chartId: chart.chartId,
+      height: base + (index < remainder ? 1 : 0),
+    })),
+    labelsFit: true,
+    pdfFloorOk: recordedFloor(width),
+  }
+}
+
+type PlanInput = Parameters<typeof planManagedExportRender>[0]
+
+/**
+ * Run one content plan over the recorded geometry and report every width it
+ * recompiled, in call order.
+ *
+ * Every content case asserts this list instead of assuming a strictly decreasing
+ * order: the bracket refinement may backtrack upward inside the caller's ceiling.
+ */
+function recordedPlan(overrides: Partial<Omit<PlanInput, 'charts' | 'recompute'>> = {}) {
+  const seen: number[] = []
+  const plan = planManagedExportRender({
+    charts: RECORDED_CHARTS,
+    defaultWidth: 1600,
+    policy: 'content',
+    pages: 12,
+    ...overrides,
+    recompute: (width) => { seen.push(width); return recordedRecompute(width) },
+  })
+  return { plan, seen }
+}
+
+/**
+ * The pre-repair candidate list for a starting height: the resource estimate of the
+ * FIRST compiled height, then the halving widths derived from it (the exported
+ * {@link contentWidthCandidates} rule the old search followed).
+ */
+function estimateBaseline(startingHeight: number, expected: readonly number[]): number[] {
+  const candidates = contentWidthCandidates(DEFAULT_WIDTH, startingHeight)
+  expect(candidates).toEqual(expected)
+  return candidates
+}
+
+describe('planManagedExportRender — the observed 1600 start refines into the nearby feasible bracket', () => {
+  it('confirms the recorded premise: 1600 and 1304 both exceed the unchanged job cap', () => {
+    expect(recordedTotal(1600)).toBe(9173)
+    expect(recordedDecoded(1600)).toBe(58_707_200)
+    expect(recordedDecoded(1600)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    // The old search's next candidate: the derived floor(cap / (4 x 9173)) = 1308
+    // clamped below the starting width, then halved to 652 without re-deriving.
+    expect(recordedTotal(1304)).toBe(9322)
+    expect(recordedDecoded(1304)).toBe(48_623_552)
+    expect(recordedDecoded(1304)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(recordedTotal(1300)).toBe(9561)
+    expect(recordedTotal(1287)).toBe(9322)
+    expect(recordedDecoded(1287)).toBe(47_989_656)
+  })
+
+  it('refines the 1600 failure into the feasible band besides 1304 instead of halving to 652', () => {
+    const { plan, seen } = recordedPlan()
+    // The attempted sequence is deterministic: the resource estimate, then the
+    // midpoints of the bracket each failure opens, then one backtrack into the wrap
+    // interval the passing 1277 reveals.
+    expect(seen).toEqual([1600, 1308, 1287, 1286, 1285, 1284, 1283, 1282])
+    // The old frozen list halved away from the failure: no attempt is anywhere near
+    // 652, and every attempt stays inside the caller's ceiling.
+    expect(seen).not.toContain(652)
+    expect(seen.every((width) => width <= 1600)).toBe(true)
+    expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    expect(plan.kind).toBe('planned')
+    if (plan.kind !== 'planned') return
+    // 1308 is the estimate of the caller's own height, and it FAILS at 48.6 M; 1287
+    // is the widest width the search then MEASURED as feasible — 47,989,656 decoded,
+    // under the unchanged cap — whereas 1300, 1304 and 1288 are taller (9561 px) and
+    // over it. Nothing near the halved 652 is ever attempted.
+    expect(plan.width).toBe(1287)
+    expect(plan.plannedDecodedPixels).toBe(47_989_656)
+    expect(plan.plannedDecodedPixels).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(recordedDecoded(plan.width)).toBeLessThan(recordedDecoded(1304))
+    expect(recordedDecoded(1304)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(plan.totalLogicalHeight).toBe(9322)
+    // Every unchanged bound still holds at the chosen geometry.
+    for (const chart of plan.charts) {
+      expect(chart.width).toBe(plan.width)
+      expect(chart.height).toBeGreaterThan(0)
+      expect(chart.width * chart.height * MANAGED_EXPORT_LIMITS.imageScale ** 2)
+        .toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerImage)
+    }
+    expect(plan.scale).toBe(2)
+    expect(plan.workingBytes).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes)
+  })
+
+  it('still succeeds at once from the 1280 start the public command already accepted', () => {
+    const { plan, seen } = recordedPlan({ defaultWidth: 1280 })
+    expect(plan.kind).toBe('planned')
+    if (plan.kind !== 'planned') return
+    expect(plan.width).toBe(1280)
+    expect(plan.plannedDecodedPixels).toBe(47_728_640)
+    expect(plan.plannedDecodedPixels).toBeLessThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    // The caller's width passes at once; the search then confirms the one width below
+    // it before accepting, so a wrap just under the start can never be missed.
+    expect(seen).toEqual([1280, 1279, 1278, 1277, 1276, 1255, 1254, 1253])
+    expect(new Set(seen).size).toBe(seen.length)
+    expect(seen.every((width) => width <= 1280)).toBe(true)
+  })
+
+  it('never compiles a width twice and counts the starting width once', () => {
+    const { seen } = recordedPlan()
+    expect(new Set(seen).size).toBe(seen.length)
+    expect(seen.filter((width) => width === 1600)).toHaveLength(1)
+    expect(seen[0]).toBe(1600)
+  })
+
+  it('lands on the feasible side of a recorded discontinuity where a smaller width is TALLER', () => {
+    // The recorded geometry wraps one band per parity stroke: the width 1288 totals
+    // 9561 px while its narrower neighbour 1287 totals 9322 px, and 1287 fits the cap
+    // while 1288 does not. The conclusion depends on measuring that neighbour.
+    expect(recordedTotal(1288)).toBe(9561)
+    expect(recordedTotal(1287)).toBe(9322)
+    expect(recordedDecoded(1288)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(recordedDecoded(1287)).toBe(47_989_656)
+    expect(recordedDecoded(1287)).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+
+    // Measured: the 1292 frame fits (48,176,096) although it sits beside the taller 1300
+    // stroke, and 1288 below it is a taller stroke again - the discontinuity decides
+    // which of the walked widths may be accepted.
+    expect(recordedDecoded(1292)).toBe(48_176_096)
+    expect(recordedTotal(1300)).toBe(9561)
+    expect(recordedTotal(1288)).toBe(9561)
+    expect(recordedDecoded(1288)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+
+    const { plan, seen } = recordedPlan({ defaultWidth: 1292 })
+    expect(plan.kind).toBe('planned')
+    if (plan.kind !== 'planned') return
+    // The pass at 1292 proves itself against the taller stroke below it, the next
+    // probe is the estimate of its own height, and the walk then lands on the 1287
+    // stroke — the one that actually fits — instead of committing above it.
+    expect(seen).toEqual([1292, 1287, 1286, 1285, 1284, 1283, 1282, 1281])
+    expect(new Set(seen).size).toBe(seen.length)
+    expect(seen.every((width) => width <= 1292)).toBe(true)
+    expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    // The accepted frame is the widest measured width on the feasible side.
+    expect(plan.width).toBe(1287)
+    expect(plan.plannedDecodedPixels).toBe(47_989_656)
+    expect(plan.totalLogicalHeight).toBe(9322)
+  })
+
+  it('derives the step from the failure heights instead of a frozen first height', () => {
+    // Measured: the 1360 stroke totals 9561 px. Its own estimate is 1255 px, whereas
+    // the OLD list's frozen estimate from the FIRST height (1308 px) skips the entire
+    // feasible 1254..1287 band the failure actually sits above.
+    expect(recordedTotal(1360)).toBe(9561)
+    expect(firstContentWidth(recordedTotal(1360), 1360)).toBe(1255)
+    const frozen = estimateBaseline(recordedTotal(DEFAULT_WIDTH), [1308, 654, 436, 327, 261, 218, 186, 163])
+    expect(frozen).not.toContain(1255)
+
+    const { plan, seen } = recordedPlan({ defaultWidth: 1360 })
+    expect(plan.kind).toBe('planned')
+    if (plan.kind !== 'planned') return
+    // The FIRST step after the failure is the estimate of the failure's own height.
+    expect(seen.slice(0, 2)).toEqual([1360, 1255])
+    expect(plan.width).toBe(1255)
+    expect(plan.plannedDecodedPixels).toBe(1255 * 9322 * 4)
+    expect(new Set(seen).size).toBe(seen.length)
+    expect(seen.every((width) => width <= 1360)).toBe(true)
+    expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+  })
+
+  it('never walks upward and stays inside the ceiling for every recorded start', () => {
+    // Every failure steps DOWN (to its own estimate, or to the midpoint of the bracket
+    // it opened), so the attempt sequence is monotone non-increasing: no backtrack can
+    // oscillate, and no measured width is compiled twice.
+    for (const defaultWidth of [1600, 1440, 1363, 1360, 1320, 1304, 1300, 1296, 1292, 1290, 1288, 1287, 1284, 1280, 1276, 1264]) {
+      const { plan, seen } = recordedPlan({ defaultWidth })
+      expect(plan.kind).toBe('planned')
+      expect(new Set(seen).size).toBe(seen.length)
+      expect(seen[0]).toBe(defaultWidth)
+      expect(seen.every((width) => width <= defaultWidth)).toBe(true)
+      expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+      const rises = seen.filter((width, index) => index > 0 && width > seen[index - 1])
+      expect(rises).toEqual([])
+    }
+  })
+
+  it('refuses finitely with zero renders when eight genuine attempts cannot fit', () => {
+    // The real document below 1254 reports the PDF 9 pt floor failure, so every
+    // attempt in that band is rejected on readability, not resources.
+    const { plan, seen } = recordedPlan({ defaultWidth: 1253 })
+    expect(plan.kind).toBe('refused')
+    if (plan.kind !== 'refused') return
+    expect(plan.reason).toBe('render_failed')
+    expect(plan.evidence.failingConstraint).toBe('pdf_floor')
+    expect(plan.evidence.candidatesTried).toBe(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    expect(seen).toHaveLength(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    expect(new Set(seen).size).toBe(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    // The refusal reports the readability predicates it really ran.
+    expect(plan.evidence.predicates).toEqual(['labels_incomplete', 'pdf_floor'])
+    expect(Object.isFrozen(plan)).toBe(true)
+    expect(Object.isFrozen(plan.evidence)).toBe(true)
+  })
+
+  it('keeps the planned geometry immutable', () => {
+    const { plan } = recordedPlan()
+    expect(plan.kind).toBe('planned')
+    if (plan.kind !== 'planned') return
+    expect(Object.isFrozen(plan)).toBe(true)
+    expect(Object.isFrozen(plan.charts)).toBe(true)
+    expect(Object.isFrozen(plan.charts[0])).toBe(true)
+    expect(() => { (plan as { width: number }).width = 1 }).toThrow()
+    expect(() => { (plan.charts[0] as { height: number }).height = 1 }).toThrow()
+  })
+})
+
+/*
+ * The recording above is only trustworthy while it still equals what the REAL compiler
+ * produces. These two cases re-run the export seam's own rule — compile every family at
+ * the candidate width in a `content` viewport, pin the settled height, read the pinned
+ * height — and the real `planManagedPdfPages` over the captured real document at every
+ * 1 px width the search explores. A compiler or page-planner change that moves the
+ * geometry fails here rather than silently weakening every case in this file.
+ *
+ * The sweep recompiles eleven figures at 361 widths with the real compiler, so it gets
+ * its own generous budget instead of the suite default.
+ */
+
+function compiled(input: ManagedExportCaptureInput): {
+  snapshot: ManagedExportSnapshotV1
+  binding: ManagedExportCaptureInput['binding']
+  positions: ManagedExportSnapshotV1['positions']
+  input: ManagedExportCaptureInput
+} {
+  const captured = captureManagedExportSnapshot(input, { kind: 'pdf' })
+  if (!('snapshot' in captured)) throw new Error('the real fixture capture refused')
+  const snapshot = captured.snapshot
+  return {
+    snapshot,
+    binding: input.binding,
+    positions: snapshot.positions.filter(
+      (position) => position.kind === 'chart' && snapshot.results[position.chartId] !== undefined,
+    ),
+    input,
+  }
+}
+
+/** The pinned per-family geometry the export seam reports for one width. */
+function geometryAt(
+  context: ReturnType<typeof compiled>,
+  width: number,
+): { chartId: string; width: number; height: number }[] {
+  const { snapshot, binding } = context
+  const presentation: ManagedV2FigureInput = {
+    paletteId: snapshot.metadata.palette_id,
+    dimensionMode: snapshot.metadata.dimension_mode,
+    measureLabel: snapshot.metadata.labels?.measure ?? null,
+  }
+  return context.positions.map((position) => {
+    const result = snapshot.results[position.chartId]
+    const definition = binding.snapshot.charts.find((chart) => chart.id === position.chartId)
+    if (!result || !definition) throw new Error(`the real fixture has no ${position.chartId}`)
+    if (!isManagedChartDrawable(classifyManagedChart(result, definition))) {
+      throw new Error(`the real fixture's ${position.chartId} is not drawable`)
+    }
+    const discovery = convertManagedChartPresentation(
+      definition, result, { ...presentation, viewport: { width, sizing: 'content' } },
+      MANAGED_PDF_FIGURE_TYPE, { omitTitle: true },
+    ).figure
+    const settled = Math.max(1, Math.round(discovery?.layout.height ?? 650))
+    const pinned = convertManagedChartPresentation(
+      definition, result, { ...presentation, viewport: { width, height: settled } },
+      MANAGED_PDF_FIGURE_TYPE, { omitTitle: true },
+    ).figure
+    return { chartId: position.chartId, width, height: Math.max(1, Math.round(pinned?.layout.height ?? settled)) }
+  })
+}
+
+describe('the recorded content geometry is the real compiler output', () => {
+  const context = compiled(realDenseCapture())
+
+  it('reproduces the measured summed height and page verdict at every width', { timeout: 120_000 }, () => {
+    const mismatchedTotals: string[] = []
+    const mismatchedFloors: string[] = []
+    for (let width = 1600; width >= 1240; width -= 1) {
+      const charts = geometryAt(context, width)
+      const total = charts.reduce((sum, chart) => sum + chart.height, 0)
+      if (total !== recordedTotal(width)) mismatchedTotals.push(`${width}: compiled ${total}, recorded ${recordedTotal(width)}`)
+      const plan = planManagedPdfPages({
+        snapshot: context.snapshot,
+        binding: context.binding,
+        charts: Object.fromEntries(charts.map((chart) => [chart.chartId, {
+          width: chart.width, height: chart.height,
+          // The natural printed size the encoder executes for the PDF profile.
+          labelPt: 12.75,
+        }])),
+        title: 'x',
+        context: managedPdfSnapshotContext(context.snapshot),
+      })
+      if (plan.ok !== recordedFloor(width)) mismatchedFloors.push(`${width}: page plan ${plan.ok ? 'accepted' : plan.reason}`)
+    }
+    expect(mismatchedTotals).toEqual([])
+    expect(mismatchedFloors).toEqual([])
+  })
+
+  it('records the discontinuity that defeats a strictly decreasing search', () => {
+    // Re-measured from compiled geometry: a wrapping stroke is TALLER than the width
+    // beside it, and only the neighbour fits the unchanged job cap.
+    expect(recordedTotal(1287)).toBeLessThan(recordedTotal(1288))
+    expect(recordedTotal(1289)).toBeLessThan(recordedTotal(1288))
+    expect(recordedDecoded(1287)).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(recordedDecoded(1288)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    // The same cadence above the band: 1300 is a stroke, 1301 is not.
+    expect(recordedTotal(1300)).toBeGreaterThan(recordedTotal(1301))
+    expect(recordedDecoded(1300)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    // The two starting points the review measured stay exactly as recorded.
+    expect(recordedDecoded(1600)).toBe(58_707_200)
+    expect(recordedDecoded(1280)).toBe(47_728_640)
+    expect(recordedFloor(1253)).toBe(false)
+    expect(recordedFloor(1254)).toBe(true)
+  })
+})

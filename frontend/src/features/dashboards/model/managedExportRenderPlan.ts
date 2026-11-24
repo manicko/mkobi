@@ -27,7 +27,7 @@ import {
   type ManagedExportJobRefusalReason,
 } from './managedExportGeometryPolicy'
 
-/** How many decreasing common widths a content-mode search may try. */
+/** How many unique content widths a content-mode search may compile. */
 export const CONTENT_HEIGHT_CANDIDATE_LIMIT = 8
 
 /** One declared chart the plan may render. */
@@ -174,13 +174,36 @@ export function firstContentWidth(totalHeight: number, width: number = MANAGED_E
   return Math.max(1, Math.min(width, fitted))
 }
 
-/** The deterministic decreasing candidate widths a content search tries. */
+/**
+ * The resource-derived estimate of the next content width.
+ *
+ * `floor(maxDecodedPixelsPerJob / (scale^2 * totalLogicalHeight))`: the widest
+ * width whose OWN compiled heights still fit the unchanged job cap, so every
+ * later attempt is derived from the heights just measured instead of the first
+ * attempt's frozen numbers. A degenerate (zero-height) document keeps the
+ * ceiling.
+ */
+function resourceWidthEstimate(totalLogicalHeight: number, ceiling: number): number {
+  if (!Number.isFinite(totalLogicalHeight) || totalLogicalHeight <= 0) return ceiling
+  const fitted = Math.floor(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob
+    / (MANAGED_EXPORT_LIMITS.imageScale ** 2 * totalLogicalHeight))
+  return Math.max(1, Math.min(ceiling, fitted))
+}
+
+/**
+ * The exported decreasing fallback helper: the deterministic sequence of
+ * strictly smaller widths a content search may try, derived from the first
+ * width and then halving.
+ *
+ * It is kept for callers that want a simple ordered plan of widths. The planner
+ * itself no longer follows it: a narrower plot can be TALLER (a legend or label
+ * band that wraps at a smaller width costs more than the wider one), so the
+ * content search derives each attempt from the geometry it just compiled and
+ * refines the bracket a failure opens (task 165 `repair_4d8ce734`).
+ */
 export function contentWidthCandidates(startingWidth: number, totalHeight: number): number[] {
   const first = firstContentWidth(totalHeight, startingWidth)
   const candidates = [first]
-  // Every later candidate is a strictly smaller integer width derived from the
-  // first one (halving steps), so the search can only get cheaper and never
-  // wanders outside the documented floor(cap / (scale^2 x height)) width.
   for (let step = 2; candidates.length < CONTENT_HEIGHT_CANDIDATE_LIMIT; step += 1) {
     const next = Math.floor(first / step)
     if (next < 1) break
@@ -281,7 +304,88 @@ function attemptAt(input: {
   const constraint = hard ?? (exceedsBuffer(images, input.metadataBytes) ? 'buffer' : null)
   return { width: input.width, charts, heights, totalLogicalHeight, cumulativeDecodedPixels, workingBytes, constraint }
 }
-/** The typed job refusal a plan constraint maps to; keeps one vocabulary. */
+/**
+ * The content-mode width search (task 165 `repair_4d8ce734`).
+ *
+ * The pre-repair search froze eight widths from the FIRST attempt's height and
+ * halved them. Measured against the real headed eleven-family document from 1600 it
+ * tried 1600 (job cap), 1308 (the first height's estimate), then 654/436/327/261/218/
+ * 186/163, and refused with zero renders, while 1287 — the width beside the 1288
+ * stroke — fits at 47,989,656 decoded. Narrowing does not monotonically reduce the
+ * cost: a legend or label band that wraps at a smaller width makes the document
+ * TALLER, so a halving jump can skip the feasible neighbourhood entirely.
+ *
+ * The repaired policy, in order:
+ *   - the caller's width is compiled ONCE as the first attempt;
+ *   - a PASSING attempt probes the next width down, because that neighbour is the
+ *     only geometry that decides whether this width is already the widest that fits;
+ *   - a FAILED attempt first reads the cost slope across its own bracket: while a
+ *     narrower width costs STRICTLY less per pixel the geometry is smooth, so the
+ *     search walks from the heights it just compiled towards the widest width that
+ *     still fits by them (`resourceWidthEstimate`);
+ *   - the moment that slope stops decreasing the attempt sits on a wrapping/label-fit
+ *     discontinuity, and the next probe is the MIDPOINT of the bracket between the
+ *     estimate and the failure instead of a jump away from it;
+ *   - every attempt is unique and inside the caller's starting-width ceiling, at most
+ *     {@link CONTENT_HEIGHT_CANDIDATE_LIMIT} in total.
+ *
+ * The accepted plan is the WIDEST width measured as passing, so a failure that turns
+ * out to be only a local discontinuity never costs the geometry found before it.
+ * When no width passes within the budget the search returns the typed finite refusal
+ * of the narrowest measured attempt; nothing is rendered before a complete plan.
+ */
+function contentSearch(
+  input: ManagedRenderPlanInput,
+  starting: Attempt,
+  predicates: readonly ManagedRenderPlanConstraint[],
+  attemptArgs: Omit<Parameters<typeof attemptAt>[0], 'width'>,
+  typography: ManagedFigureTypography,
+): ManagedRenderPlanResult {
+  const attempts = new Map<number, Attempt>([[starting.width, starting]])
+  let pending: Attempt = starting
+
+  while (attempts.size < CONTENT_HEIGHT_CANDIDATE_LIMIT) {
+    const width = nextContentWidth(pending, starting.width)
+    // A width is compiled once; an out-of-range or measured proposal ends the walk.
+    if (width === null || width < 1 || width >= pending.width || attempts.has(width)) break
+    pending = attemptAt({ ...attemptArgs, width })
+    attempts.set(width, pending)
+  }
+
+  let best: Attempt | null = null
+  for (const attempt of attempts.values()) {
+    if (attempt.constraint === null && (best === null || attempt.width > best.width)) best = attempt
+  }
+  if (best !== null) return planned(best, input, 'content', typography)
+  const reported = narrowestAttempt(attempts, starting)
+  return refused(reported, attempts.size, reported.constraint ?? 'job_pixels', predicates)
+}
+
+/**
+ * The next width to compile after one measured attempt.
+ *
+ * A pass steps one width down. A failure walks towards its own resource estimate
+ * while the bracket's cost slope stays strictly decreasing, and refines the bracket
+ * by its midpoint the moment a narrower width is not cheaper.
+ */
+function nextContentWidth(attempt: Attempt, ceiling: number): number | null {
+  if (attempt.constraint === null) return attempt.width - 1
+  const top = attempt.width - 1
+  const estimate = resourceWidthEstimate(attempt.totalLogicalHeight, ceiling)
+  // The recorded slope across the bracket: positive while a narrower width is
+  // strictly cheaper per pixel. A wrap or a label band that fits breaks it.
+  const slope = attempt.cumulativeDecodedPixels - top * attempt.totalLogicalHeight * MANAGED_EXPORT_LIMITS.imageScale ** 2
+  if (estimate < top && slope > 0) return estimate
+  return estimate < top ? Math.floor((estimate + top) / 2) : top
+}
+
+/** The narrowest measured attempt: the one closest to the feasible region. */
+function narrowestAttempt(attempts: ReadonlyMap<number, Attempt>, starting: Attempt): Attempt {
+  let narrowest = starting
+  for (const attempt of attempts.values()) if (attempt.width < narrowest.width) narrowest = attempt
+  return narrowest
+}
+
 function refusalReason(constraint: ManagedRenderPlanConstraint): ManagedExportJobRefusalReason {
   switch (constraint) {
     case 'dimension':
@@ -448,27 +552,12 @@ export function planManagedExportRender(input: ManagedRenderPlanInput): ManagedR
     return refused(attemptAt({ ...attemptArgs, width: defaultWidth }), 1, 'labels_incomplete', predicates)
   }
 
+  // The content search compiles the caller's width exactly once as its starting
+  // attempt (task 165 repair: the caller's width used to be compiled once as the
+  // "starting" attempt and again as the first candidate, spending the eight-width
+  // budget on nine compiles), then derives every later width from the geometry it
+  // just measured.
   const starting = attemptAt({ ...attemptArgs, width: defaultWidth })
-  // Candidate order is deterministic: the derived widths (the first is the
-  // documented floor(cap / (scale^2 x height)), then decreasing halving steps),
-  // with the caller's own width tried first when it is wider than that floor.
-  // The starting attempt already compiled the caller's width, so it is reused
-  // rather than compiled twice (task 165 repair: the caller's width used to be
-  // compiled once as the "starting" attempt and a second time as the first
-  // candidate, spending the eight-candidate budget on nine compiles).
-  const derived = contentWidthCandidates(defaultWidth, starting.totalLogicalHeight)
-  const candidates = (defaultWidth > derived[0] ? [defaultWidth, ...derived] : derived)
-    .slice(0, CONTENT_HEIGHT_CANDIDATE_LIMIT)
-  let last = starting
-  let tried = 1
-  if (starting.constraint === null) return planned(starting, input, policy, typography)
-  for (const width of candidates) {
-    if (width === defaultWidth) continue
-    // Each candidate recompiles from scratch: heights, figures and readability.
-    const attempt = attemptAt({ ...attemptArgs, width })
-    tried += 1
-    last = attempt
-    if (attempt.constraint === null) return planned(attempt, input, policy, typography)
-  }
-  return refused(last, tried, last.constraint ?? 'job_pixels', predicates)
+  return contentSearch(input, starting, predicates, attemptArgs, typography)
 }
+

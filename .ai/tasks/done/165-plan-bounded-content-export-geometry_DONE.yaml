@@ -627,3 +627,59 @@ codex_review_4d8ce734:
   - '160'
   worktree_rule: 'Shared workspace: preserve other edits; no workspace-wide checkout/reset/restore/clean/stash.
     Commit only explicitly owned paths.'
+repair_4d8ce734:
+  date: '2026-11-24'
+  executor: DeepSeek V4.1 Flash
+  status: implemented
+  note: Only measured values below, each with the command that reproduces it. Nothing was copied from
+    the review.
+  changed_files:
+  - frontend/src/features/dashboards/model/managedExportRenderPlan.ts
+  - frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts
+  - frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
+  - frontend/src/test/managedExportRealFixture.ts
+  unchanged_by_design:
+  - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (untouched, not staged)
+  attempt_limit: 8 unique content widths, the caller's width compiled once
+  policy: 'Failed attempt steps to its OWN resource estimate floor(cap / (scale^2 x totalHeight)); passes
+    probe one width down; a bracket whose cost slope stops decreasing is refined by its midpoint; attempts
+    are unique, strictly non-increasing and inside the caller''s starting-width ceiling. Accepted plan is
+    the widest measured pass.'
+  pre_fix_red:
+    how: 'The pre-fix frozen-list branch was temporarily restored in managedExportRenderPlan.ts with the
+      file editor, then reverted the same way; no git command was used.'
+    command: cd frontend; npx vitest run src/features/dashboards/model/managedExportRenderPlan.test.ts
+      -t "refines the 1600 failure into the feasible band besides 1304"
+    failure: 'AssertionError: expected [ Array(8) ] to deeply equal [ 1600, 1308, 1287, 1286, 1285, ... ]'
+    received_sequence: [1600, 1308, 654, 436, 327, 261, 218, 186]
+    post_fix: same command, 1 passed
+  attempt_sequences_measured_on_the_real_document:
+    command: 'The export seam rule (compile every family at the width in a content viewport, pin the settled
+      height) plus planManagedPdfPages, replayed by the "the recorded content geometry is the real compiler
+      output" case in managedExportRenderPlan.test.ts'
+    pre_fix_1600: [1600, 1308, 654, 436, 327, 261, 218, 186]
+    post_fix_1600: [1600, 1308, 1287, 1286, 1285, 1284, 1283, 1282]
+    post_fix_1600_outcome: planned width=1287 totalHeight=9322 decoded=47989656
+  public_command:
+    command: cd frontend; npx vitest run src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
+    start_1600: planned, 11 renders, width=1287, totalHeight=9322, decoded=47989656
+    start_1280: planned, 11 renders, width=1280, totalHeight=9322, decoded=47728640
+  recorded_geometry:
+    measured_range: 1600..1240 px at 1 px steps
+    discontinuities: '1287 totals 9322 px (47989656 decoded, fits) while 1288 and 1289 total 9561 px
+      (49258272 decoded, over the 48000000 job cap); 1300/1312/1324 are the same strokes. planManagedPdfPages
+      accepts every width from 1254 up and refuses chart_label_floor from 1253 down.'
+  discrepancy_with_the_review:
+    review_sequence: [1600, 1304, 652, 434, 326, 260, 217, 186]
+    observed_sequence: [1600, 1308, 654, 436, 327, 261, 218, 186]
+    why: 'The compiler revision differs, so the compiled starting height differs (9173 px here versus
+      the review''s larger totals) and the derived estimate follows the height. The defect shape is the
+      same - the list is frozen from the first compile and halving skips the feasible geometry beside
+      the failure.'
+  gates:
+    focused: 'cd frontend; npx vitest run src/features/dashboards/model src/features/dashboards/ui/charts
+      -> 25 files, 582 tests passed'
+    full: 'cd frontend; npx vitest run -> 87 files, 1632 tests passed'
+    lint: '.\Makefile.ps1 fe-lint -> clean'
+    typecheck: 'cd frontend; npx tsc -b -> exit 0'
+    build: 'cd frontend; npm run build -> exit 0'

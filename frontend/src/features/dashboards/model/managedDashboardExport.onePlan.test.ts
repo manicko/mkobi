@@ -572,3 +572,106 @@ describe('task 160 repair — the real headed dashboard exports through the publ
       .toBeGreaterThanOrEqual(labelHeight * ((labelPx - 1) / labelPx))
   })
 })
+
+/**
+ * Task 165 `repair_4d8ce734` — the same real document from the reviewed 1600 start.
+ *
+ * Reproduced pre-repair: the public content command compiled the eleven families at
+ * 1600 (58,587,200 decoded at the time), then the widths frozen from that FIRST height
+ * — 1304 (48,743,520), 652 (the PDF floor fails), 434/326/260/217/186 — and refused
+ * `render_failed` with ZERO renders. Starting the identical capture at 1280 succeeds
+ * with eleven renders and a twelve-page plan. These cases drive the PUBLIC command
+ * over the real compiler and the real page planner, so the width the search selects is
+ * the one the renderer and the encoder actually consume.
+ */
+describe('task 165 repair — the real headed dashboard from the 1600 start', () => {
+  const REVIEWED_VIEWPORT = { width: 1600, height: 650 }
+
+  beforeEach(() => {
+    beginAuthenticatedSession()
+  })
+
+  it('refines the 1600 start into the nearby feasible width and renders every family', async () => {
+    const capture = realDenseCapture()
+    const h = harness()
+    const run = createManagedExportCommands(h.ports).exportManagedDashboardPdf({
+      capture, viewport: REVIEWED_VIEWPORT, sizing: 'content', signal: new AbortController().signal,
+    })
+    await settleAll(h)
+    await driveTo(() => h.encodeRequests.length === 1, 'the PDF encoder')
+    h.encodeDeferreds.forEach((pending) => pending.resolve(PDF_BLOB))
+    const result = await run
+    // The pre-repair command refused here with zero renders; the repair must produce a
+    // complete plan instead.
+    const produced = artifact(result)
+
+    // Eleven families, in declared order, all at the ONE planned width.
+    expect(h.renders.map((render) => render.chartId)).toEqual([...REAL_CHART_IDS])
+    const widths = new Set(h.renders.map((render) => render.width))
+    expect(widths.size).toBe(1)
+    const [width] = [...widths]
+    // The accepted width is a feasible NEIGHBOUR of the failure, not the old halved 652.
+    expect(width).toBeGreaterThan(652)
+    expect(width).toBeLessThan(REVIEWED_VIEWPORT.width)
+
+    // Every unchanged limit holds at the planned geometry, measured from the artifacts.
+    expect(h.renders.length).toBeGreaterThanOrEqual(11)
+    for (const render of h.renders) {
+      expect(Number.isInteger(render.width)).toBe(true)
+      expect(Number.isInteger(render.height)).toBe(true)
+      expect(render.width).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxLogicalWidthPx)
+      expect(render.height).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxLogicalHeightPx)
+      expect(render.width * render.height * MANAGED_EXPORT_LIMITS.imageScale ** 2)
+        .toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerImage)
+    }
+    const decoded = h.renders
+      .reduce((total, render) => total + render.width * render.height * MANAGED_EXPORT_LIMITS.imageScale ** 2, 0)
+    expect(decoded).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+
+    // The REAL page planner places the whole document at that geometry.
+    const snapshot = h.encodeRequests[0].snapshot
+    const charts: Record<string, ManagedPdfChartGeometry> = {}
+    for (const render of h.renders) {
+      charts[render.chartId] = {
+        width: render.width, height: render.height, labelPt: drawnLabelPt(render.figure), typography: MANAGED_PDF_FIGURE_TYPE,
+      }
+    }
+    const plan = planManagedPdfPages({
+      snapshot, binding: capture.binding, charts,
+      title: MANAGED_PDF_DOCUMENT_TITLE, context: managedPdfSnapshotContext(snapshot),
+    })
+    if (!plan.ok) throw new Error(`the real page plan refused ${plan.reason}: ${plan.chartCodes.join(',')}`)
+    expect(plan.pages.length).toBeGreaterThan(0)
+    expect(plan.pages.length).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxPdfPages)
+
+    // Every placed image clears the 9 pt floor at its REAL scaled size — the ratio is
+    // recomputed from the placed geometry, never a copied point-size constant.
+    const placed = plan.pages.flatMap((page) => page.blocks.filter((block) => block.kind === 'chart'))
+    expect(placed).toHaveLength(h.renders.length)
+    for (const block of placed) {
+      if (block.kind !== 'chart') continue
+      const image = block.image
+      const ratio = Math.min(image.availableWidthPt / image.sourceWidth, image.availableHeightPt / image.sourceHeight)
+      expect(image.scaledLabelPt).toBeCloseTo(managedFigureSmallestTextPx(MANAGED_PDF_FIGURE_TYPE) * CAPTION_CSS_PX_TO_PT * ratio, 9)
+      expect(image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+    }
+    expect(produced.mimeType).toBe('application/pdf')
+  })
+
+  it('renders nothing at all when the same command cannot produce a complete plan', async () => {
+    // The unchanged budget refuses the document before any renderer allocation: the
+    // retained bytes exceed the working buffer, so the command returns a typed refusal
+    // and the renderer is never called — no partial artifact can escape.
+    const h = harness()
+    const result = await createManagedExportCommands(h.ports).exportManagedDashboardPdf({
+      capture: realDenseCapture(),
+      viewport: REVIEWED_VIEWPORT,
+      sizing: 'content',
+      budget: { encodedBytesRetained: MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes },
+      signal: new AbortController().signal,
+    })
+    expect(refusal(result).reason).toBe('buffer_limit')
+    expect(h.renders).toHaveLength(0)
+    expect(h.encodeRequests).toHaveLength(0)
+  })
+})
