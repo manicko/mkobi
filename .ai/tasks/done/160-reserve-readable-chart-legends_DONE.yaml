@@ -1,3 +1,32 @@
+record_integrity:
+  lost_on: '2026-11-24'
+  status: placeholder_for_codex_to_restore
+  lost_records:
+    - codex_review_c7097885
+  cause: >-
+    The `codex_review_c7097885` block is missing from this done record. It was
+    lost on 2026-11-24 by the same accidental `git checkout -- .` that ran during
+    this task's work: the block existed in the todo task file that was consumed
+    as this repair's contract, but that copy was never committed and the done
+    record now goes straight from the previous repair block to `repair_c7097885`,
+    which only CITED the review under its `review_consumed` key.
+  authoritative_content:
+    - path: .ai/plans/codex/65-dashboard-heading-aware-export-review.md
+      covers: codex_review_c7097885
+      note: the review's own authoritative content
+    - path: .ai/tasks/done/160-reserve-readable-chart-legends_DONE.yaml
+      covers: repair_c7097885
+      note: the work performed against that review, recorded in this file
+  note: >-
+    This key is a placeholder for Codex to re-materialise its own review block
+    in this file. The authoritative review content lives in the plan document
+    above, and the implementation answering it is `repair_c7097885` in this
+    file; nothing recorded here is a substitute for Codex's verdict. No verdict
+    text, failed criteria, completed checks or dates have been reconstructed.
+  status_meaning: >-
+    This task's `status: done` reflects the implementation only, not Codex
+    acceptance. Independent visual and PDF acceptance is Codex's and has not been
+    recorded here.
 id: '160'
 title: Keep full legends readable and align paired structure plots
 roadmap_milestone: DV2-3D
