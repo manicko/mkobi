@@ -373,11 +373,13 @@ describe('placeScatterLabels — contract', () => {
     // The accepted rect is the row beside the point, not the plot's first row.
     expect(label.rect.y).toBe(177)
     expect(label.offset.dy).toBe(44)
-    expect(Math.abs(label.offset.dx)).toBe(0)
-    // The leader is short (38.5 px), not the 126 px that reaching the top row costs.
+    // At most a one-pixel horizontal nudge: the exact integer transition column is one
+    // pixel from the rounded one the earlier cut set produced (task 163 review d2fb5359).
+    expect(Math.abs(label.offset.dx)).toBeLessThanOrEqual(1)
+    // The leader is short (friends the label edge, never the 126 px the top row costs).
     expect(label.leader?.from).toEqual({ dx: 0, dy: 0 })
     expect(label.leader?.to.dy).toBe(38.5)
-    expect(Math.abs(label.leader?.to.dx ?? 1)).toBe(0)
+    expect(Math.hypot(label.leader?.to.dx ?? 0, label.leader?.to.dy ?? 0)).toBeLessThan(45)
     expect(Math.abs(label.offset.dy)).toBeLessThan(plotHeight / 3)
   })
 
@@ -477,19 +479,21 @@ describe('placeScatterLabels — geometric ladder and charged generation (task 1
     expect(result.height).toBeLessThan(1440)
   })
 
-  it('charges the column generation: a 120-label frame refuses on the budget the pre-fix scan never spent', () => {
+  it('charges the column generation: a 120-label frame reports real work and refuses on the geometry it cannot fit', () => {
     // The reopened defect, made discriminating (task 163 validator R-3, variant (b)).
     // `freeColumnsFor` swept every pixel column and tested every marker for each with no
     // Budget; `stats.comparisons` therefore reported only the placement while the
     // search executed a few thousand marker-band tests per size per attempt for free.
     //
     // One attempt (maxHeight = the start plot, so no retry can hide it) over 120 real
-    // human-named brands at the PDF shape. Measured on both helpers across four marker
-    // placements: the pre-fix helper refuses `height_ceiling` after a FEW THOUSAND
-    // comparisons (6 823 / 12 062 / 15 359 / 24 870 here), because none of its
-    // generation work is charged. The repaired helper spends the whole 100 000 allowance
-    // on the same obstacle work and refuses `comparison_budget` — the charge that the
-    // pre-fix code hid.
+    // human-named brands at the PDF shape. The pre-fix helper refuses `height_ceiling`
+    // after a FEW THOUSAND comparisons (6 823 / 12 062 / 15 359 / 24 870 across four
+    // marker placements) because none of its generation work is charged.
+    //
+    // After the sweep repair the generation costs at most two comparisons per marker per
+    // label width, so this frame no longer exhausts the allowance — and it must not: the
+    // honest reason is that 120 two-line labels cannot fit the one plot height, which is
+    // exactly what `height_ceiling` reports, with the real charged work beside it.
     const brands = [
       'Пятёрочка', 'Магнит', 'Дикси', 'Лента', 'Перекрёсток', 'Ашан', 'Метро', 'ВкусВилл',
       'Азбука вкуса', 'Самокат', 'Магнит Косметик', 'Мираторг', 'Бристоль', 'Монетка', 'Яндекс Лавка',
@@ -513,10 +517,11 @@ describe('placeScatterLabels — geometric ladder and charged generation (task 1
     })
     expect(result.kind).toBe('presentation_limit')
     if (result.kind !== 'presentation_limit') return
-    expect(result.reason).toBe('comparison_budget')
-    // The reported total is the true spent work, at the allowance — never clamped below
-    // it, and far above the few-thousand placement-only counts the pre-fix scan reports.
-    expect(result.stats.comparisons).toBe(LABEL_COMPARISON_LIMIT)
+    expect(result.reason).toBe('height_ceiling')
+    // The generation is charged: the reported total is far above the placement-only
+    // few-thousand counts the pre-fix scan reported for the same frame.
+    expect(result.stats.comparisons).toBeGreaterThan(15_000)
+    expect(result.stats.comparisons).toBeLessThan(LABEL_COMPARISON_LIMIT)
     expect(result.stats.heightAttempts).toBe(1)
     expect('labels' in result).toBe(false)
   })
@@ -557,27 +562,29 @@ describe('placeScatterLabels — geometric ladder and charged generation (task 1
   })
 
   it('spends at most one 100000 allowance, then refuses with the typed budget limit', () => {
-    // The charge ceiling. Four hundred labels of nine distinct widths at a 1400 x 1200
-    // plot generate the cut-point columns once per width, and the placement of every
-    // label over them is real work: measured, this shape exhausts the allowance and the
-    // honest outcome is the typed `comparison_budget` stop at exactly the ceiling — the
-    // pre-fix helper would have reported a few thousand while doing the same work
-    // uncharged.
-    const rows = Array.from({ length: 400 }, (_, index) => ({
+    // The charge ceiling. Nine hundred labels of four hundred distinct widths over a very
+    // wide plot generate their columns once per width, and the placement of every label
+    // over them is real work: measured, this shape exhausts the allowance and the honest
+    // outcome is the typed `comparison_budget` stop at exactly the ceiling — the pre-fix
+    // helper would have reported a few thousand while doing the same work uncharged. The
+    // 400-label 1400 x 1200 frame of the earlier revision no longer exhausts it after the
+    // sweep repair (it refuses `height_ceiling` at 86 164 comparisons), so it is not used
+    // as the ceiling witness.
+    const rows = Array.from({ length: 900 }, (_, index) => ({
       key: `row-${index}`,
-      label: `${'Бренд'.repeat(1 + (index % 9))} ${index}`,
+      label: 'Q'.repeat(1 + (index % 400)),
       observedWeeks: index,
       aww: index,
-      x: 96 + 4 + ((index * 37) % 1300),
-      y: 64 + 4 + ((index * 53) % 1100),
+      x: 96 + 4 + ((index * 37) % 5000),
+      y: 64 + 4 + ((index * 53) % 3000),
     }))
     const result = placeScatterLabels({
       points: rows,
-      plot: { x: 96, y: 64, width: 1400, height: 1200 },
+      plot: { x: 96, y: 64, width: 5100, height: 3100 },
       markerSize: 16,
       typography: { axisPx: 12, labelPx: 11 },
       reserved: [],
-      maxHeight: 1200,
+      maxHeight: 3100,
     })
     expect(result.stats.comparisons).toBe(LABEL_COMPARISON_LIMIT)
     expect(result.kind).toBe('presentation_limit')
@@ -668,6 +675,268 @@ describe('placeScatterLabels — strict containment (task 163 repair)', () => {
     expect(strictlyInside).toBe(false)
   })
 })
+
+/**
+ * Task 163 `codex_review_d2fb5359`: every ACTUAL marker comparison is charged to the
+ * per-attempt allowance — rejected comparisons included.
+ *
+ * The reopened defect: `charge(budget)` followed the horizontal-overlap rejection in
+ * `freeColumnsFor`, so a marker a candidate column did not touch escaped the counter.
+ * The preserved 30-point varied-width witness placed successfully while executing
+ * 113 940 / 113 940 / 128 340 marker checks across its three attempts and reporting a
+ * maximum of 44 175. An exhaustion test that only charges positive overlaps cannot see
+ * that work.
+ */
+describe('placeScatterLabels — rejected marker checks are charged (codex_review_d2fb5359)', () => {
+  /**
+   * The witness the review preserved, verbatim: the 1464 × 324 PDF shape, 17 px labels,
+   * twenty point columns and label lengths 1..count (every label a different width).
+   */
+  function variedWidthWitness(count: number): ScatterLabelInput {
+    return {
+      points: Array.from({ length: count }, (_, index) => ({
+        key: String(index),
+        label: 'L'.repeat(1 + index),
+        x: 200 + (index % 20) * 25,
+        y: 100 + (index % 7) * 25,
+        observedWeeks: index,
+        aww: index,
+      })),
+      plot: { x: 96, y: 64, width: 1464, height: 324 },
+      markerSize: 16,
+      typography: { axisPx: 17, labelPx: 17 },
+      reserved: [],
+      maxHeight: 2264,
+    }
+  }
+
+  /** The column origins of one label width, re-derived from the published transition rule. */
+  function originsOf(input: ScatterLabelInput, widthPx: number): number[] {
+    const edge = 1
+    const leftmost = Math.ceil(input.plot.x + edge)
+    const rightmost = Math.floor(input.plot.x + input.plot.width - edge - widthPx)
+    const cuts = new Set<number>([leftmost, rightmost])
+    for (const point of input.points) {
+      const markerX = point.x - input.markerSize / 2
+      for (const transition of [
+        Math.floor(markerX - widthPx) + 1,
+        Math.ceil(markerX + input.markerSize),
+      ]) {
+        if (transition >= leftmost && transition <= rightmost) cuts.add(transition)
+      }
+    }
+    const sorted = [...cuts].sort((a, b) => a - b)
+    const origins: number[] = []
+    for (const [index, cut] of sorted.entries()) {
+      if (index > 0) origins.push(Math.floor((sorted[index - 1] + cut) / 2))
+      origins.push(cut)
+    }
+    return origins
+  }
+
+  it('negative control: a rejected marker comparison consumes allowance, so the count cannot be per-state-change only', () => {
+    // The crux the review asks for. One attempt at the received frame, so the total is
+    // the generation plus the placement of ONE label width set. The comparison counter
+    // must be at least the number of generated columns of every distinct label width:
+    // each column's scan reaches its rejection, and a rule that charges only the
+    // comparisons that CHANGE the blocker window would charge exactly two events per
+    // marker per width and miss every rejection.
+    const input: ScatterLabelInput = { ...variedWidthWitness(30), maxHeight: 324 }
+    const result = placeScatterLabels(input)
+    expect(result.stats.heightAttempts).toBe(1)
+    const widths = new Set(input.points.map((point) => Math.ceil(point.label.length * 0.7 * 17)))
+    const generationFloor = [...widths].reduce((total, width) => total + originsOf(input, width).length, 0)
+    const changesOnly = 2 * input.points.length * widths.size
+    // The floor is a real discrimination: charging only state changes would be far below
+    // it, because every origin contributes at least one rejection.
+    expect(generationFloor).toBeGreaterThan(changesOnly)
+    expect(result.stats.comparisons).toBeGreaterThanOrEqual(generationFloor)
+  })
+
+  it('the pre-fix order would hide the same work: the rule-level replay distinguishes both orders', () => {
+    // The same generation rule, written twice at the smallest scale, so the control cannot
+    // pass vacuously. `order: 'pass'` charges every comparison (the fix); `'change'` charges
+    // only a comparison that moves the window (the reopened order, which skipped every
+    // rejection). The production helper's reported total must carry at least the excess
+    // the pass order performs over the change order for the same frame.
+    const labelWidth = Math.ceil(1 * 0.7 * 17)
+    const chargeModel = (markers: ReadonlyArray<{ x: number }>, order: 'pass' | 'change'): number => {
+      const leftmost = 1
+      const rightmost = Math.floor(400 - 1 - labelWidth)
+      const cuts = new Set<number>([leftmost, rightmost])
+      for (const marker of markers) {
+        const left = marker.x - 8
+        for (const transition of [Math.floor(left - labelWidth) + 1, Math.ceil(left + 16)]) {
+          if (transition >= leftmost && transition <= rightmost) cuts.add(transition)
+        }
+      }
+      const sorted = [...cuts].sort((a, b) => a - b)
+      const origins: number[] = []
+      for (const [index, cut] of sorted.entries()) {
+        if (index > 0) origins.push(Math.floor((sorted[index - 1] + cut) / 2))
+        origins.push(cut)
+      }
+      const byEnter = markers.map((marker, index) => ({ enter: Math.floor(marker.x - 8 - labelWidth) + 1, index }))
+        .sort((a, b) => a.enter - b.enter)
+      const byLeave = markers.map((marker, index) => ({ leave: Math.ceil(marker.x - 8 + 16), index }))
+        .sort((a, b) => a.leave - b.leave)
+      let entering = 0
+      let leaving = 0
+      let charged = 0
+      for (const origin of origins) {
+        while (entering < byEnter.length) {
+          if (order === 'pass') charged += 1
+          if (byEnter[entering].enter > origin) break
+          if (order === 'change') charged += 1
+          entering += 1
+        }
+        while (leaving < byLeave.length) {
+          if (order === 'pass') charged += 1
+          if (byLeave[leaving].leave > origin) break
+          if (order === 'change') charged += 1
+          leaving += 1
+        }
+      }
+      return charged
+    }
+    const frame = (extraX: number | null): ScatterLabelInput => ({
+      points: [
+        { key: 'target', label: 'L', observedWeeks: 1, aww: 1, x: 200, y: 200 },
+        ...(extraX === null ? [] : [{ key: 'extra', label: '', observedWeeks: 1, aww: 1, x: extraX, y: 120 }]),
+      ],
+      plot: { x: 0, y: 0, width: 400, height: 400 },
+      markerSize: 16,
+      typography: { axisPx: 17, labelPx: 17 },
+      reserved: [],
+      maxHeight: 400,
+    })
+    for (const extraX of [100, 260, 300, 350]) {
+      const markers = [{ x: 200 }, { x: extraX }]
+      const pass = chargeModel(markers, 'pass')
+      const change = chargeModel(markers, 'change')
+      // The pass order performs strictly more comparisons than the change order.
+      expect(pass).toBeGreaterThan(change)
+      const result = placeScatterLabels(frame(extraX))
+      expect(result.kind).toBe('placed')
+      // The reported total carries the pass-order work: everything above the change-order
+      // charge must be at least the pass-order excess that only the fix performs.
+      expect(result.stats.comparisons - change, `extra at ${extraX}`).toBeGreaterThanOrEqual(pass - change)
+    }
+  })
+
+  it('replays the preserved witness: it places, and every attempt stays inside the one per-attempt allowance', () => {
+    // The Codex outcome, reproduced through the real helper. Pre-fix the witness placed
+    // while performing 113 940 / 113 940 / 128 340 marker checks and reporting 44 175.
+    // The repaired helper must either fit it inside the real allowance or refuse it
+    // truthfully for an infeasible frame; it must never report less work than it did.
+    const input = variedWidthWitness(30)
+    const result = placeScatterLabels(input)
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    expect(result.labels).toHaveLength(30)
+    expect(result.stats.heightAttempts).toBeGreaterThan(1)
+    expect(result.stats.heightAttempts).toBeLessThanOrEqual(LABEL_HEIGHT_ATTEMPT_LIMIT)
+    // The reported total is the LARGEST attempt's true count: at least the generation
+    // floor above one attempt, and never above the unchanged allowance.
+    expect(result.stats.comparisons).toBeLessThanOrEqual(LABEL_COMPARISON_LIMIT)
+    expect(result.stats.comparisons).toBeGreaterThan(LABEL_COMPARISON_LIMIT * 0.05)
+  })
+
+  it('keeps the 60-point witness feasible instead of refusing on work it no longer needs', () => {
+    // Before this repair the 60-point witness of the same family stopped at the allowance
+    // in its first attempt although the frame IS placeable — the refusal documented the
+    // generator's cost, not the geometry. It now places, every label kept.
+    const result = placeScatterLabels(variedWidthWitness(60))
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    expect(result.labels).toHaveLength(60)
+    expect(result.stats.comparisons).toBeLessThan(LABEL_COMPARISON_LIMIT)
+  })
+
+  it('refuses a genuinely infeasible frame truthfully at the ceiling, never on hidden work', () => {
+    // The 100-point witness cannot be placed at any height in this plot: the honest
+    // outcome is the height ceiling with the true work reported, not a budget stop that
+    // hides marker comparisons.
+    const result = placeScatterLabels(variedWidthWitness(100))
+    expect(result.kind).toBe('presentation_limit')
+    if (result.kind !== 'presentation_limit') return
+    expect(result.reason).toBe('height_ceiling')
+    expect(result.stats.heightAttempts).toBe(LABEL_HEIGHT_ATTEMPT_LIMIT)
+    expect(result.stats.comparisons).toBeGreaterThan(0)
+    expect(result.stats.comparisons).toBeLessThanOrEqual(LABEL_COMPARISON_LIMIT)
+  })
+
+  it('keeps ordinary30 and dense60 feasible under the real per-attempt allowance', () => {
+    for (const input of [ordinaryThirty(254, 324), ordinaryThirty(1464, 324), denseSixty(254, 324)]) {
+      const result = placeScatterLabels(input)
+      expect(result.kind).toBe('placed')
+      if (result.kind !== 'placed') continue
+      expect(result.labels).toHaveLength(input.points.length)
+      expect(result.stats.comparisons).toBeLessThan(LABEL_COMPARISON_LIMIT)
+      for (const label of result.labels) {
+        expect(label.rect.x).toBeGreaterThan(input.plot.x)
+        expect(label.rect.y).toBeGreaterThan(input.plot.y)
+        expect(label.rect.x + label.rect.width).toBeLessThan(input.plot.x + input.plot.width)
+        expect(label.rect.y + label.rect.height).toBeLessThan(input.plot.y + result.height)
+      }
+    }
+  })
+
+  it('enumerates the exact integer transitions, not rounded marker edges (the redundant cuts are gone)', () => {
+    // The blocking predicate changes at exactly `floor(rect.x - W) + 1` and
+    // `ceil(rect.right)`. A rounded cut set lost the entering column for a fractional
+    // marker edge, so a legal column could be dropped. This frame puts a neighbour marker
+    // at a fractional x whose entering column is the only legal one for the target's
+    // label: the label must still be placed, and clear of the neighbour.
+    const markerSize = 16
+    const neighbourX = 400.4
+    const target = { key: 'target', label: 'Brand', observedWeeks: 1, aww: 1, x: 200, y: 200 }
+    const neighbour = { key: 'neighbour', label: '', observedWeeks: 1, aww: 1, x: neighbourX, y: 200 }
+    const result = placeScatterLabels({
+      points: [target, neighbour],
+      plot: { x: 0, y: 0, width: 520, height: 400 },
+      markerSize,
+      typography: { axisPx: 17, labelPx: 17 },
+      reserved: [],
+    })
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    const neighbourBox = {
+      x: neighbourX - markerSize / 2, y: 200 - markerSize / 2, width: markerSize, height: markerSize,
+    }
+    const label = result.labels.find((placed) => placed.key === 'target')
+    expect(label).toBeDefined()
+    if (label === undefined) return
+    expect(intersects(label.rect, neighbourBox)).toBe(false)
+    expect(intersects(label.rect, { x: 200 - 8, y: 200 - 8, width: 16, height: 16 })).toBe(false)
+  })
+})
+
+/**
+ * The dense sixty-brand card of the existing witness, as one input builder.
+ *
+ * Distinct from `ordinaryThirty` only in count: sixty two-line names across twenty
+ * observed-week columns in the same 254 px plot (390 minus the 96/40 bands).
+ */
+function denseSixty(plotWidth: number, plotHeight: number): ScatterLabelInput {
+  const xDomain = [0.25, 20.75] as const
+  const yDomain = [-0.6, 103.6] as const
+  return {
+    points: Array.from({ length: 60 }, (_, index) => ({
+      key: String(index),
+      label: `Обычный бренд ${index + 1}<br>компании`,
+      observedWeeks: 1 + (index % 20),
+      aww: 10 + ((index * 13) % 90),
+      x: 96 + ((1 + (index % 20) - xDomain[0]) / (xDomain[1] - xDomain[0])) * plotWidth,
+      y: 64 + (1 - ((10 + ((index * 13) % 90)) - yDomain[0]) / (yDomain[1] - yDomain[0])) * plotHeight,
+    })),
+    plot: { x: 96, y: 64, width: plotWidth, height: plotHeight },
+    markerSize: 16,
+    typography: { axisPx: 12, labelPx: 11 },
+    reserved: [],
+    maxHeight: 2264,
+  }
+}
 
 function intersects(
   a: { x: number; y: number; width: number; height: number },

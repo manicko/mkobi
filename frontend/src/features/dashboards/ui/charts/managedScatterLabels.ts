@@ -84,7 +84,15 @@ export type ScatterLabelProjection = (
 export interface ScatterLabelStats {
   /** The largest number of candidate offsets any single label tried. */
   readonly candidatesPerLabel: number
-  /** The total rectangle comparisons across every height attempt. */
+  /**
+   * The largest true comparison count of any single height attempt.
+   *
+   * It is a MAXIMUM over the attempts, not a sum: each attempt runs its own bounded
+   * search against its own {@link LABEL_COMPARISON_LIMIT} allowance. Every marker
+   * comparison that attempt performs — rejected ones included — is charged to it (task
+   * 163, `codex_review_d2fb5359`: the earlier doc claimed one budget across the search
+   * while the code always reset it per attempt and reported the maximum).
+   */
   readonly comparisons: number
   /** How many plot heights were attempted. */
   readonly heightAttempts: number
@@ -125,7 +133,11 @@ export interface ScatterLabelInput {
 
 /** At most this many candidate offsets are tried for one label. */
 export const LABEL_CANDIDATE_LIMIT = 64
-/** At most this many rectangle comparisons are made across the search. */
+/**
+ * At most this many comparisons are made PER HEIGHT ATTEMPT, generation and placement
+ * together. Each attempt gets its own allowance; the search reports the largest attempt's
+ * true count, never their sum (task 163, `codex_review_d2fb5359`).
+ */
 export const LABEL_COMPARISON_LIMIT = 100_000
 /** At most this many plot heights are attempted. */
 export const LABEL_HEIGHT_ATTEMPT_LIMIT = 8
@@ -311,29 +323,37 @@ interface FreeColumn {
 
 /**
  * The legal free columns of the plot for one label size, computed ONCE per height
- * attempt — from a FINITE cut-point set, never from every pixel column.
+ * attempt — from a FINITE transition set, never from every pixel column and never from
+ * every (column, marker) pair.
  *
  * The result depends only on the markers, the label size and the plot — never on the
  * point — so the caller builds it once and every label emits its cells from it.
  *
- * **The cut set.** A marker overlaps the column `left` exactly when `left` lies
- * strictly inside the open interval `(marker.right − width, marker.left)` (the same
- * integer test as {@link freeColumnsFor}'s reference rule). Both endpoints are cut
- * values, so on every elementary interval between consecutive cut values the set of
- * blocking markers is CONSTANT, and therefore the free bands are the same function on
- * that whole interval. The cut set is the plot's legal edges plus, for every marker,
- * `left − width`, `right`, `right − width` and `left`; the candidate origins are the
- * first cut value and every midpoint of two consecutive ones. Every legal pixel column
- * therefore has a candidate origin whose bands are EXACTLY equal, so no placement is
- * lost — at `≤ 8 · markers + 3` origins (`≤ 62` for the real fixtures) instead of one
- * per pixel (measured 1225 per size per attempt at the PDF shape).
+ * **The transitions.** A marker blocks the integer column `left` exactly when
+ * `rect.x < left + labelWidthPx && left < rect.right`. That predicate changes at
+ * exactly two integer values per marker — see {@link freeColumnOrigins} — so between
+ * two consecutive transition values every column has the SAME blocker set and therefore
+ * the identical free bands. The origins are those transition values plus one midpoint
+ * per open interval, so no legal column is lost.
  *
- * **The charge.** The marker-band tests this generation performs are charged to the
- * SAME per-attempt {@link Budget} as the placement, because they are the same kind of
- * obstacle work. The pre-fix scan performed them for free: measured 230 040 tests over
- * the PDF shape (4 sizes × 3 attempts, 14 markers each) while `stats.comparisons`
- * reported 6 960. Exhausting the budget stops the attempt with `exhausted`, so the
- * search ends in the typed `comparison_budget` — an honest finite refusal.
+ * **The sweep.** The origins are ascending and each marker's blocked column interval
+ * `[enter, leave − 1]` is contiguous, so the blockers of consecutive origins form a
+ * sliding window: each marker ENTERS the window once and LEAVES it once. Walking the two
+ * sorted event lists therefore resolves every column's blocker set with at most
+ * `2 · markers` marker comparisons per label size instead of one test per
+ * (column, marker) pair. Bands are the same for the same blocker set, so this is the
+ * same layout at a fraction of the comparisons — no candidate, cell or acceptance
+ * decision changes.
+ *
+ * **The charge.** Every marker comparison this generation performs — both the entering
+ * and the leaving event of every marker, REJECTED ones included — is charged to the
+ * same per-attempt {@link Budget} as the placement, because it is the same kind of
+ * obstacle work. The pre-fix generation tested each candidate column against every
+ * marker but charged only the positive overlaps: the preserved 30-point witness
+ * performed 113 940 / 113 940 / 128 340 marker checks across its three attempts while
+ * `stats.comparisons` reported 44 175. Exhausting the budget stops the attempt with
+ * `exhausted`, and the search ends in the typed `comparison_budget` — an honest finite
+ * refusal, reported at the exact allowance it spent.
  *
  * A column is legal when a `width`-wide box fits strictly inside the plot; its bands
  * are the plot's vertical span with every blocking marker's forbidden top range
@@ -358,13 +378,41 @@ function freeColumnsFor(
   const topmost = Math.ceil(plot.y + edge)
   const bottommost = Math.floor(plot.y + plot.height - edge - labelHeightPx)
   if (rightmost < leftmost || bottommost < topmost) return []
+  // Each marker's blocked column interval at this label width. From now on a blocker is
+  // never retested per column: the two sorted event lists below walk the window once.
+  const events = markerRects.map((rect, index) => ({
+    rect,
+    index,
+    enter: Math.floor(rect.x - labelWidthPx) + 1,
+    leave: Math.ceil(rect.x + rect.width),
+  }))
+  // Stable tie-breaks keep the window construction deterministic.
+  const byEnter = [...events].sort((a, b) => a.enter - b.enter || a.index - b.index)
+  const byLeave = [...events].sort((a, b) => a.leave - b.leave || a.index - b.index)
+  const active = new Set<number>()
+  let entering = 0
+  let leaving = 0
   const columns: FreeColumn[] = []
   for (const left of freeColumnOrigins(leftmost, rightmost, labelWidthPx, markerRects)) {
-    let bands: Array<{ low: number; high: number }> = [{ low: topmost, high: bottommost }]
-    for (const rect of markerRects) {
-      // The horizontal test uses the SAME integer column the cells are emitted from.
-      if (!(rect.x < left + labelWidthPx && left < rect.x + rect.width)) continue
+    // Markers whose blocked interval has begun: `enter <= left`.
+    while (entering < byEnter.length) {
       if (charge(budget) === null) return columns
+      if (byEnter[entering].enter > left) break
+      active.add(byEnter[entering].index)
+      entering += 1
+    }
+    // Markers whose blocked interval has ended: `left >= leave`.
+    while (leaving < byLeave.length) {
+      if (charge(budget) === null) return columns
+      if (byLeave[leaving].leave > left) break
+      active.delete(byLeave[leaving].index)
+      leaving += 1
+    }
+    // Marker order is the input order, so the bands are built exactly as before.
+    const blockers = [...active].sort((a, b) => a - b)
+    let bands: Array<{ low: number; high: number }> = [{ low: topmost, high: bottommost }]
+    for (const index of blockers) {
+      const rect = markerRects[index]
       const blockLow = Math.ceil(rect.y) - labelHeightPx
       // The band's first row above the marker is `ceil(markerBottom)`, not `floor`: a
       // marker bottom of 341.27 leaves a label starting at 341 overlapping it by
@@ -384,21 +432,39 @@ function freeColumnsFor(
 }
 
 /**
- * The candidate left edges of a label box: the finite cut set of the marker edges plus
- * a midpoint between each pair of consecutive cut values.
+ * The candidate left edges of a label box: the exact integer transitions of the
+ * blocking predicate, plus a midpoint inside every open interval between them.
  *
- * Complete (every legal pixel column has an origin with identical bands) because the
- * blocking-marker set is constant between consecutive cut values — see
- * {@link freeColumnsFor}.
+ * The predicate a column `left` must satisfy to be blocked by a marker is
+ * `rect.x < left + labelWidthPx && left < rect.right`, i.e. for an INTEGER column
+ * `left ∈ (rect.x − labelWidthPx, rect.right)`. It therefore changes at exactly two
+ * integer values per marker (the reopened review's "two exact integer transitions"):
+ *
+ *  - the first blocked column, `floor(rect.x − labelWidthPx) + 1`; and
+ *  - the first unblocked column after it, `ceil(rect.right)`.
+ *
+ * Between two consecutive transition values every integer column is blocked by the
+ * SAME set of markers, so its free bands are identical, and one origin represents the
+ * whole interval. The transition value itself is a separate origin because it is where
+ * the set changes. That is complete: every legal integer column has an origin whose
+ * bands are exactly equal — at `≤ 4 · markers + 3` origins instead of one per pixel.
+ *
+ * Two earlier defects are removed here (task 163, `codex_review_d2fb5359`):
+ *
+ *  - the cut set also contained `rect.x` and `rect.right − labelWidthPx`, which never
+ *    change this predicate — they only multiplied the marker tests each generated
+ *    column performs, for nothing; and
+ *  - the transitions were rounded with `Math.round`, which is not the integer
+ *    transition: a fractional marker edge could put the entering column and the
+ *    previous one on the same side of a cut, so a legal column could be lost.
  */
 function freeColumnOrigins(
   leftmost: number, rightmost: number, labelWidthPx: number, markerRects: readonly ScatterLabelRect[],
 ): number[] {
   const cuts = new Set<number>([leftmost, rightmost])
   for (const rect of markerRects) {
-    for (const value of [rect.x - labelWidthPx, rect.x + rect.width, rect.x + rect.width - labelWidthPx, rect.x]) {
-      const rounded = Math.round(value)
-      if (rounded >= leftmost && rounded <= rightmost) cuts.add(rounded)
+    for (const transition of [Math.floor(rect.x - labelWidthPx) + 1, Math.ceil(rect.x + rect.width)]) {
+      if (transition >= leftmost && transition <= rightmost) cuts.add(transition)
     }
   }
   const sorted = [...cuts].sort((a, b) => a - b)

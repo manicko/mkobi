@@ -1050,3 +1050,172 @@ repair_20261123:
     - command: npm run build (frontend/)
       status: passed
       detail: tsc -b && vite build -> built in 5.13 s.
+
+codex_review_d2fb5359:
+  date: '2026-11-23'
+  revision: d2fb5359
+  verifier: Codex
+  report: .ai/plans/codex/64-dashboard-visible-labels-and-work-budgets.md
+  verdict: reopened
+  next_action_owner: DeepSeek V4.1 Flash
+  verified_improvements:
+  - Automatic PDF frame 611px is compact; dense production PDF downloads.
+  - All 30 labels survive 390 and return resize; no measured label/marker collisions.
+  - Caption/tick clearance and 64-candidate/8-height/caller-ceiling checks pass.
+  failed_criteria:
+  - charge(budget) still follows the horizontal rejection inside freeColumnsFor, so negative marker comparisons
+    are uncharged. The 30-point varied-width witness succeeds while doing 113940/113940/128340 marker
+    comparisons in its three attempts, reporting max 44175. Each actual attempt exceeds 100000 before
+    other placement work.
+  revision_instructions:
+  - Charge before every actual marker obstacle comparison, including rejected horizontal tests, using
+    the same per-attempt 100000 allowance as placement. Never clamp or rename away the uncharged work.
+  - 'Reduce redundant finite origins: only the two exact integer transitions of rect.x < left+labelWidth
+    and left < rect.right change the blocker set. Remove redundant rect.x / rect.right-labelWidth cuts,
+    retain useful nearby candidates and cache reusable bands. No per-pixel scan, new solver or raised
+    budget.'
+  - Keep normal 30-/60-point feasibility, the repaired compact geometric ladder, all real coordinates/identities/hover,
+    full labels, authoritative whole-figure ceiling, 64 true-total candidates and at most eight attempts.
+    Correct stale comments which claim an across-search budget while code reports the maximum per attempt.
+  required_evidence:
+  - Replay .ai/tmp/codex-review-d2fb5359-20261123/comparison-instrumentation.mjs against the repaired
+    helper and record generation-inclusive comparisons for every attempt. Current thirty-point witness
+    must fit within the actual bound or yield the truthful permitted refusal for a genuinely infeasible
+    frame; normal ordinary30/dense60 must remain placed.
+  - Add a negative-control witness which fails when charge moves below the horizontal rejection. An already-exhausting
+    positive-overlap test or a comparison_budget reason alone does not prove negative work is counted.
+  - Rerun real converter/page planner and screen/PNG/PDF geometry after the counter/column change. Preserve
+    all verified compactness and caption/leader fixes; source-shape diagnostics must not replace artifacts.
+
+repair_d2fb5359:
+  date: '2026-11-24'
+  revision: d2fb5359
+  executor: DeepSeek V4.1 Flash
+  outcome: IMPLEMENTATION_COMPLETE
+  scope: >-
+    Finishes the interrupted `codex_review_d2fb5359` repair that was already on disk at HEAD d2fb5359
+    (uncommitted). Verified each criterion against the contract before touching anything; only the
+    task record and the git state were changed. No production source was rewritten, reverted or
+    reformatted.
+  files:
+  - frontend/src/features/dashboards/ui/charts/managedScatterLabels.ts
+  - frontend/src/features/dashboards/ui/charts/managedScatterLabels.test.ts
+  verified_vs_fixed:
+    verified_only:
+    - 'charge before every marker comparison: `freeColumnsFor` charges both window loops (`byEnter` and `byLeave`) before the header comparison, so a rejected comparison is charged. Nothing is clamped or renamed away: `stats.comparisons` is a MAX of the per-attempt counts and each attempt has its own 100000 allowance. The stale across-search-budget comments were already corrected to per-attempt.'
+    - 'redundant origins removed: `freeColumnOrigins` cuts only at `floor(rect.x - labelWidthPx) + 1` and `ceil(rect.x + rect.width)` plus `leftmost`/`rightmost`, with one midpoint per interval. The old `rect.x` / `rect.right - labelWidthPx` cuts are gone.'
+    - 'deterministic nearby candidates retained: `candidatesFor` merges free cells and grid offsets under one 64-per-label total, ordered by `dx^2 + dy^2`, then `|dy|`, then `|dx|`, then source index.'
+    - 'reusable bands cached: `freeColumnCache` keys on `labelWidthPx:labelHeightPx` per attempt, so the bands are built once per distinct label size.'
+    - 'unchanged: compact geometric ladder (`heightCandidates`: <= LABEL_HEIGHT_ATTEMPT_LIMIT rungs, ceiling last, estimate not a rung), exact reprojection via `project` per height (`attempt` fails an attempt on a non-finite projection), 64 total candidates (`LABEL_CANDIDATE_LIMIT`), <= 8 attempts, caption clearance via the bottom-anchored `reserved` band re-pinned per attempt, `inside` strict containment.'
+    fixed: none (no contract gap found; the on-disk work satisfied every listed criterion)
+  instrumentation_replay:
+    script: .ai/tmp/replay-d2fb5359/comparison-instrumentation.mjs
+    source: .ai/tmp/codex-review-d2fb5359-20261123/comparison-instrumentation.mjs (read-only; not modified)
+    output: .ai/tmp/replay-d2fb5359/comparison-instrumentation.after.json
+    note: >-
+      Same 30/60/100-point witnesses (1464 x 324 plot, 17 px labels, maxHeight 2264). The harness records
+      each attempt's own generation-inclusive `budget.comparisons` after the attempt returns, plus the
+      number of generated origins. The before column is from
+      .ai/tmp/codex-review-d2fb5359-20261123/comparison-instrumentation.json.
+    thirty_point_witness:
+      before:
+        actual_marker_checks_per_attempt: [113940, 113940, 128340]
+        actual_marker_checks_total: 356220
+        reported_comparisons: 44175
+        kind: placed
+      after:
+        per_attempt:
+        - height: 324
+          generated_origins: 1928
+          comparisons: 8979
+        - height: 382
+          generated_origins: 1928
+          comparisons: 9270
+        - height: 475
+          generated_origins: 2176
+          comparisons: 11828
+        reported_comparisons: 11828
+        reported_height_attempts: 3
+        placed_height: 475
+        labels: 30
+        kind: placed
+      outcome: >-
+        fits inside the real 100000 per-attempt bound (max attempt 11828) and places all 30 labels;
+        it does not need the truthful refusal, and the reported maximum equals the real max attempt.
+    sixty_point_witness:
+      before:
+        actual_marker_checks_per_attempt: [249420, 249420, 280126]
+        reported_comparisons: 100000
+        kind: presentation_limit
+      after:
+        per_attempt_comparisons: [14078, 14401, 25390, 19412, 34779, 36890, 45939]
+        per_attempt_heights: [324, 382, 475, 624, 863, 1244, 1854]
+        reported_comparisons: 45939
+        reported_height_attempts: 7
+        placed_height: 1854
+        labels: 60
+        kind: placed
+      outcome: placed (was a budget refusal before); every attempt is inside the allowance.
+    hundred_point_witness:
+      before:
+        actual_marker_checks_per_attempt: [357869]
+        reported_comparisons: 100000
+        kind: presentation_limit
+      after:
+        per_attempt_comparisons: [15174, 15117, 18039, 20650, 36231, 39824, 81659, 84735]
+        per_attempt_heights: [324, 382, 475, 624, 863, 1244, 1854, 2264]
+        reported_comparisons: 84735
+        reported_height_attempts: 8
+        kind: presentation_limit
+        reason: height_ceiling
+      outcome: >-
+        truthful permitted refusal for a genuinely infeasible frame: the geometry ceiling after
+        LABEL_HEIGHT_ATTEMPT_LIMIT = 8 attempts, with the true charged work reported, not a budget stop.
+    feasibility:
+      result_30: placed (30 labels at height 475, 11828 comparisons, 3 attempts)
+      result_60: placed (60 labels at height 1854, 45939 comparisons, 7 attempts)
+      ordinary30_dense60:
+        source: managedScatterLabels.test.ts "keeps ordinary30 and dense60 feasible under the real per-attempt allowance"
+        cases: [ordinaryThirty(254, 324), ordinaryThirty(1464, 324), denseSixty(254, 324)]
+        result: all three placed, every label inside the plot, every attempt below LABEL_COMPARISON_LIMIT
+    converter_geometry_after:
+      source: same replay script, real convertManagedChart over the fixtures.json 30-entity scatter
+      default: { height: 460, labelCount: 30 }
+      capped332: { height: 1096, labelCount: 0, limit: label_layout_limit }
+      uncapped332: { height: 1990, labelCount: 30 }
+      wide1920: { height: 460, labelCount: 30 }
+      note: same compact/limit/return-to-460 behaviour the review verified; no regression from the counter/column change.
+  negative_control:
+    method: >-
+      Copied managedScatterLabels.ts and its test into .ai/tmp/negcontrol-d2fb5359, patched the COPY so
+      charge(budget) runs AFTER the header comparison in both window loops (the reopened order), relocated
+      the copy under frontend/.tmp-negcontrol (gitignored) so vitest's root-relative setup resolved, ran it,
+      then deleted frontend/.tmp-negcontrol. The production source was never edited, and no git
+      checkout/restore/stash was used.
+    patcher: .ai/tmp/negcontrol-d2fb5359/apply-prefix-order.mjs
+    result: '3 failed | 27 passed (30)'
+    direct_failure:
+      test: 'the pre-fix order would hide the same work: the rule-level replay distinguishes both orders'
+      message: 'AssertionError: extra at 100: expected 12 to be greater than or equal to 14'
+      location: managedScatterLabels.prefix.test.ts:823
+    additional_failures:
+    - test: 'charges the column generation: a 120-label frame reports real work and refuses on the geometry it cannot fit'
+      message: 'AssertionError: expected 14828 to be greater than 15000'
+    - test: 'spends at most one 100000 allowance, then refuses with the typed budget limit'
+      message: 'Error: Test timed out in 5000ms.' # the under-charged count never reaches the allowance
+  gates:
+  - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
+    cwd: frontend
+    status: passed
+    detail: '25 files, 562 tests.'
+  - command: .\Makefile.ps1 fe-lint
+    cwd: repo root
+    status: passed
+    detail: 'eslint . -> 0 problems, exit 0.'
+  - command: npm run build
+    cwd: frontend
+    status: passed
+    detail: 'tsc -b && vite build -> built in 5.20s, exit 0; only the pre-existing >500 kB chunk notice.'
+  process_notes:
+  - 'frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (pre-existing newline edit) left untouched and unstaged.'
+  - 'Unrelated working-tree changes from other agents (mass .ai/tasks deletions, plan edits) were not staged or reverted.'
