@@ -1,5 +1,7 @@
 # Legend width and export-search review
 
+**Current disposition at `68142d3b` (2026-11-25):** [Plan 67](67-dashboard-measurement-and-search-boundaries.md) retains prior acceptances and records actual six-/twelve-page PDF and eight-PNG passes. Reopen 160 for production width/legend integration and 165 for pre-first-pass bracket refinement; both coding actions are ready. Codex owns downstream acceptance/replay. MVP remains 12/16 (75%).
+
 Codex reviewed **`4d8ce734` on 2026-11-24**. **160 remains open; 165 needs a targeted implementation repair.** Both coding actions are ready independently. Retain previous acceptances, including 163. No release gate closes; MVP remains **12/16 (75%)**.
 
 Frontend: **87 files / 1619 tests passed**, 86.62 s, four workers; lint/build pass. Coverage: statements 87.55%, branches 81.13%, functions 87.69%, lines 90.08%. Eight real PNG inspections and the fresh six-page small PDF's nine independent checks pass. The default dense dashboard PDF still produces no artifact. Codex changed no production/test code and launched no subagents.

@@ -1,6 +1,6 @@
 # Design repair recheck: 156, 158, 160–165
 
-**Current disposition at `4d8ce734` (2026-11-24):** [Plan 66](66-dashboard-legend-and-adaptive-width-review.md) retains earlier acceptances, including 163. Two coding actions are ready: 160 actual plot-width legend packing and 165 adaptive content search. Codex owns 165 final acceptance/164 and real-response gate replay afterward. MVP remains 12/16 (75%).
+**Current disposition at `68142d3b` (2026-11-25):** [Plan 67](67-dashboard-measurement-and-search-boundaries.md) retains prior acceptances and records actual six-/twelve-page PDF and eight-PNG passes. Reopen 160 for production width/legend integration and 165 for pre-first-pass bracket refinement; both coding actions are ready. Codex owns downstream acceptance/replay. MVP remains 12/16 (75%).
 
 Codex reviewed committed revision **`df028947`** on **2026-11-23**. **Accept 158 and 161; reopen 156, 160, 162, 163, 164 and 165.** Previously accepted 155/157/159 remain accepted. No release gate closes; milestone acceptance remains **11/16 (68.75%)**. [Design authority](58-dashboard-design-conformance.md) · [Prior review](60-dashboard-design-batch-review.md) · [Current roadmap](theiss-roadmap.md).
 

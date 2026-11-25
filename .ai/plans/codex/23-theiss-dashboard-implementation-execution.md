@@ -1,6 +1,6 @@
 # Theiss dashboard implementation execution
 
-**Current disposition at `4d8ce734` (2026-11-24):** [Plan 66](66-dashboard-legend-and-adaptive-width-review.md) retains earlier acceptances, including 163. Two coding actions are ready: 160 actual plot-width legend packing and 165 adaptive content search. Codex owns 165 final acceptance/164 and real-response gate replay afterward. MVP remains 12/16 (75%).
+**Current disposition at `68142d3b` (2026-11-25):** [Plan 67](67-dashboard-measurement-and-search-boundaries.md) retains prior acceptances and records actual six-/twelve-page PDF and eight-PNG passes. Reopen 160 for production width/legend integration and 165 for pre-first-pass bracket refinement; both coding actions are ready. Codex owns downstream acceptance/replay. MVP remains 12/16 (75%).
 
 Date: 2026-10-26. Source: [agreed specification](../../problems/01_theiss_real_data_dashboard_spec.md), committed in `1dc285d`. Workflow: `.agents/skills/implement-plan-multiagent/references/workflow.md`. All business rules are resolved. Parent is orchestrator only, implementation is delegated, and communication is English.
 

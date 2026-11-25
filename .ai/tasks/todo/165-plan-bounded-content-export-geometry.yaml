@@ -1,5 +1,5 @@
 id: '165'
-title: Refine content export widths using actual compiled geometry
+title: Refine a content-width failure bracket before the first passing width
 roadmap_milestone: DV2-4
 executor: DeepSeek V4.1 Flash
 type: implementation
@@ -15,9 +15,8 @@ files:
 - path: frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts
 - path: frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
 - path: frontend/src/test/managedExportRealFixture.ts
-description: 'Repair the delivered content planner: the actual headed eleven-family input refuses from
-  width 1600 after skipping feasible nearby geometry. Preserve the immutable plan and all current limits;
-  this is not a new planner or export wiring task.'
+description: The current dense PDF now works. The remaining bounded search defect is a resource step skipping
+  a readable interval before any pass exists; retain delivered feedback and upward backtracking.
 architectural_decision:
   compatibility: >-
     Define an additive optional sizing policy fixed or content; omission retains
@@ -32,24 +31,25 @@ architectural_decision:
   width_policy: >-
     At most eight unique actual content-width recompilations, including the starting width once. Use each actual attempt height to derive the next resource estimate. When narrowing crosses a wrapping/label-fit discontinuity, use deterministic midpoint bracket refinement within the original starting-width ceiling. Attempts may backtrack within that ceiling. Preserve all limits, fixed/omitted callers and the compatible decreasing fallback helper. This current decision supersedes the earlier strictly-decreasing actual-attempt policy.
 changes:
-- Repair only the pure content-mode candidate loop in managedExportRenderPlan and its focused/integration
-  tests. No renderer/encoder/port rewrite or new framework/settings/dependency.
-- Preserve compile-once initial geometry, deduplicate actual widths, count every real attempt, return
-  a typed finite refusal after at most eight attempts, and render nothing before a complete passing immutable
-  plan.
-- Preserve fixed/omitted mode, every image/job/memory/page/deadline bound, scale 2, font/9pt floor, snapshot/API
-  contract, selected values, full headings and accepted scatter solver.
-- Retain the existing representative fixture and add the preserved counterexample. Do not change fixture
-  values/headings until they pass or describe synthetic geometry as a verbatim captured API response.
+- Retain delivered feedback descent and measured-pass upward backtracking. Before any pass exists, detect
+  a downward resource estimate crossing from a wider resource failure to a narrower readability/height
+  failure and refine that observed interval deterministically before further descent.
+- Reuse the existing attempt map, constraint evidence and midpoint logic. At most eight unique actual
+  recompilations including initial once, original caller ceiling, typed finite refusal, no rendering before
+  a passing immutable plan. No global-optimum/disconnected-island guarantee is added.
+- Preserve the current headed eleven-family/public-command regression, fixed/omitted callers, compatible
+  fallback helper, every resource/deadline/page/font-floor limit, scale 2, accepted solver, snapshot/API
+  schemas and encoder/port wiring.
 acceptance_criteria:
-- 'Actual headed eleven-family public path: 1600 to 1304 must refine to nearby feasible geometry instead
-  of halving to 652. Assert real placed-image floors and unchanged resource limits, not a copied expected
-  point-size constant.'
-- Smaller width can increase height; verify deterministic bracket refinement/backtracking inside the original
-  ceiling, eight unique attempts including initial once, exhaustion, genuine zero-render refusal, fixed
-  compatibility and immutable plans.
-- Run focused plan and public export integration suites, frontend lint/build and relevant regression tests.
-  Codex performs actual artifact acceptance after 160; do not mark the task accepted from unit tests alone.
+- 'Add the pre-first-pass transition from Plan 67: ten charts; per-chart heights 1000 at widths >=1400,
+  1100 at 1200..1399, 1040 at 1100..1199, 1200 below 1100; floor passes only >=1100. Current 1600/1200/1090/1000/999/998/997/996
+  refusal must become a measured passing plan within eight unique attempts. Same unchanged planner at
+  1150 is feasible at 47840000 decoded pixels. Derive the bracket, never fixture widths in production.'
+- Preserve existing upward-backtracking/current-document tests; verify initial passing width, missing
+  bracket, duplicate prevention, exhaustion, deterministic measured-pass selection, no width above caller
+  ceiling, fixed compatibility and refusal before render. No claim that all feasible islands are discovered.
+- Run focused model/public-command tests, frontend lint/build and regression tests. Codex retains the
+  actual twelve-page PDF evidence and performs final acceptance after 160.
 verification_owner: Codex
 coordination: You are not alone. Own only the pure planner and its model/integration regressions. Task
   160 owns figure/inset/legend/pair-frame changes. Preserve existing command/encoder wiring, other agents'
@@ -581,7 +581,6 @@ codex_review_c7097885:
     planner implementation.
 acceptance_dependencies:
 - '160'
-
 codex_review_4d8ce734:
   date: '2026-11-24'
   revision: 4d8ce734
@@ -748,3 +747,39 @@ repair_4d8ce734:
       lint: '.\Makefile.ps1 fe-lint -> clean'
       typecheck: 'cd frontend; npx tsc -b -> exit 0'
       build: 'cd frontend; npm run build -> exit 0'
+
+codex_review_68142d3b:
+  date: '2026-11-25'
+  revision: 68142d3b
+  verifier: Codex
+  report: .ai/plans/codex/67-dashboard-measurement-and-search-boundaries.md
+  verdict: reopened
+  next_action_owner: DeepSeek V4.1 Flash
+  coding_readiness: Ready independently of 160; final Codex acceptance follows 160.
+  verified_scope: Preserved dense public path now produces an actual twelve-page PDF, all nine independent
+    checks passing. Current upward backtracking is retained.
+  failed_criterion: No-pass branch never refines the observed resource/readability failure bracket. Preserved
+    pure production probe refuses after eight widths while the same input at 1150 passes at 47840000 pixels.
+  architectural_decision:
+  - Retain delivered feedback descent and measured-pass upward backtracking. Before any pass exists, detect
+    a downward resource estimate crossing from a wider resource failure to a narrower readability/height
+    failure and refine that observed interval deterministically before further descent.
+  - Reuse the existing attempt map, constraint evidence and midpoint logic. At most eight unique actual
+    recompilations including initial once, original caller ceiling, typed finite refusal, no rendering
+    before a passing immutable plan. No global-optimum/disconnected-island guarantee is added.
+  - Preserve the current headed eleven-family/public-command regression, fixed/omitted callers, compatible
+    fallback helper, every resource/deadline/page/font-floor limit, scale 2, accepted solver, snapshot/API
+    schemas and encoder/port wiring.
+  required_tests:
+  - 'Add the pre-first-pass transition from Plan 67: ten charts; per-chart heights 1000 at widths >=1400,
+    1100 at 1200..1399, 1040 at 1100..1199, 1200 below 1100; floor passes only >=1100. Current 1600/1200/1090/1000/999/998/997/996
+    refusal must become a measured passing plan within eight unique attempts. Same unchanged planner at
+    1150 is feasible at 47840000 decoded pixels. Derive the bracket, never fixture widths in production.'
+  - Preserve existing upward-backtracking/current-document tests; verify initial passing width, missing
+    bracket, duplicate prevention, exhaustion, deterministic measured-pass selection, no width above caller
+    ceiling, fixed compatibility and refusal before render. No claim that all feasible islands are discovered.
+  - Run focused model/public-command tests, frontend lint/build and regression tests. Codex retains the
+    actual twelve-page PDF evidence and performs final acceptance after 160.
+  scope_rule: You are not alone. Own only pure planner/model tests and narrow companion fixture if necessary.
+    Preserve task 160 figure/view changes, all other edits and the newline-only PDF test diff. No workspace-wide
+    Git operations.

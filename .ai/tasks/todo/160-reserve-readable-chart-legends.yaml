@@ -26,7 +26,7 @@ record_integrity:
   status_meaning: >-
     Current root status is pending: the latest Codex review below reopens the failed criterion. Prior implementation and historical acceptance claims remain attributable.
 id: '160'
-title: Keep full legends readable and align paired structure plots
+title: Measure each paired plot host and share one packed legend verdict
 roadmap_milestone: DV2-3D
 executor: DeepSeek V4.1 Flash
 status: pending
@@ -35,34 +35,57 @@ depends_on: []
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
 source_section: Evidence and findings
 files:
+- path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+- path: frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx
+- path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+- path: frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+- path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
 - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
 - path: frontend/src/features/dashboards/ui/charts/managedChartPairFrame.ts
-- path: frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+- path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+- path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+- path: frontend/src/features/dashboards/__tests__/ManagedDashboardLayout.test.tsx
+- path: frontend/src/features/dashboards/__tests__/ManagedChartCard.test.tsx
+- path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
 - path: frontend/src/features/dashboards/ui/charts/managedChartPairFrame.test.ts
 - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
-- path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
-description: At 1366x768 the six 25-character ad-type categories produce actual paired plot tops 86/139
-  and corresponding row drift up to 44.17 px. Both horizontalLegendBand callers pass whole viewport/slot
-  width instead of actual available plot/paper width.
+description: Helper geometry now packs by paper width, but production still forwards the final full-width
+  section measurement to every pair; actual six-category browser geometry remains unchanged. Packed overflow
+  and paired rail predicates also diverge.
 changes:
-- Resolve group gutter/shared wrapping and each actual right/Av rail through the existing inset owner
-  before packing each legend. Supply true available paper width, including anchor position; derive the
-  pair top band from both actual packed legends.
-- Account for the existing above-plot anchor offset and Plotly auto-margin padding. Reuse one packed result
-  for reservation and overflow; do not later apply an obsolete vertical-size estimate to a horizontal
-  legend.
-- Preserve full legend labels/percentages, Av text, defaults, baseline minima, actual single bottom charge,
-  sensible sparse gap, unknown-width fallback, fixed callers and every resource/readability limit.
-- Use only existing figure/inset/legend/pair-frame helpers and focused tests. Do not edit the export width-search
-  implementation/model regression files; 165 owns that independent repair.
+- Use the existing V2 renderer content-host width as the single witness. Add one narrow optional typed
+  width callback through renderer/card; use declared chart/section identities and presentation-only width
+  state. Resolve each pair from its own measured members, shared gutter/wrap fitting the narrowest width
+  and legends packing at each member's actual paper width. Deduplicate unchanged widths.
+- Remove the competing all-section shared-ref measurement. Do not reuse one callback ref across unrelated
+  grids or subtract copied card chrome. Preserve headless/default and authored fixed viewport behavior,
+  width-only resize semantics, no-query palette/geometry changes and cleanup on unmount.
+- Keep raw packed legend need and clamped reservation from one width-aware calculation. Use the same result
+  for ceiling/refusal; preserve exported numeric helper compatibility. A packed 80-category band of 530
+  below ceiling 1200 must not be refused by the old 1538 vertical estimate. A genuinely excessive packed
+  need must still be explicit.
+- Use drawsDurationRail consistently for paired paper reservation, shared text handoff and figure. Declared-but-no-annotation
+  members draw no rail; do not charge their pair as if they did. Preserve established frame-free export
+  geometry.
+- Verify actual renderer-coerced paired tops/tick centres after correct measurement, including above-plot
+  anchor/auto-margin room. Preserve all legend entries, whole-number labels, full Av text, baseline minima,
+  normal gaps, accepted solver, analytical values and every export/readability limit.
 acceptance_criteria:
-- Use six ordinary 25-character category names, not provider-specific dispatch. Retained synthetic fixture
-  and actual 1366 screenshot are in the linked report.
-- Verify renderer-coerced plot tops and tick centres at 1920/1366/390/return for both typography profiles,
-  three/30 populations and full visible legends/Av text. Codex performs the live acceptance.
-- Preserve accepted ordinary cases, all legend entries, actual visible percentages/Av rail, 350/420/400
-  minima and all unchanged resource/readability limits. Run focused chart/pair tests, lint and build.
-  Codex owns actual browser/artifact acceptance.
+- Regression traverses the production layout/view/renderer measurement path with multiple paired and single
+  sections, including a final wide scatter. At 1366, slot boxes 661 and final grid 1334 must not override
+  the actual 627 content-host witness for G05/G06. Test narrowing/return, unchanged-measurement deduplication
+  and cleanup; supplying 627 directly to the helper alone is insufficient.
+- Retained three-entity six 25-character category fixture must align actual paired plot tops/ticks at
+  1920/1366 and after resize return; inspect stacked 390 behavior without overlaps. Preserve ordinary
+  three/30-entity cases and both typography profiles. Codex owns browser acceptance.
+- 'Test 80 normalized short category shares at width 1600: packed reservation 530 below 1200 is drawable.
+  Also test an actual packed over-ceiling refusal. Assert the same raw geometry feeds reservation and
+  refusal, without provider/column/category-name dispatch.'
+- A declaring member with no duration annotations at threshold slot 655 must have the same paired paper/top
+  geometry as the unflagged no-rail control (86 vs current false 132). Actual rail and frame-free export
+  controls must remain compatible.
+- Run focused measurement/view/card/chart tests, lint/build and frontend regressions. No planner/model
+  regression edits; task 165 owns those independently.
 verification_owner: Codex
 coordination: You are not alone. Own bar-family geometry only; preserve 155/159/161 scatter/style changes and coordinate sequential edits to the shared figure file.
 
@@ -1509,7 +1532,6 @@ codex_review_c7097885:
   - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (test only if needed; preserve
     pre-existing newline edit)
 type: implementation
-
 codex_review_4d8ce734:
   date: '2026-11-24'
   revision: 4d8ce734
@@ -1955,3 +1977,56 @@ repair_4d8ce734:
     not_touched:
       - frontend/src/features/dashboards/model/managedExportRenderPlan.ts (165)
       - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (pre-existing edit, left dirty)
+
+codex_review_68142d3b:
+  date: '2026-11-25'
+  revision: 68142d3b
+  verifier: Codex
+  report: .ai/plans/codex/67-dashboard-measurement-and-search-boundaries.md
+  verdict: reopened
+  next_action_owner: DeepSeek V4.1 Flash
+  verified_improvements:
+  - Per-member paper-width helper, sparse/minimum behavior and accepted exports retained.
+  - Eight real PNG inspections and small/dense PDFs (6/12 pages) pass.
+  failed_criteria:
+  - Actual six-category 1366 browser still reports plot tops 86/139, row drift 44.16 px.
+  - 'Shared slot callback refs end on final scatter: 1334 wide grid feeds pairs whose actual plot hosts
+    are 627.'
+  - Packed 80-category need 530 below 1200 is falsely refused as vertical need 1538.
+  - Declared no-annotation rail member gets paired band 132 instead of control 86 at slot 655.
+  architectural_decision:
+  - Use the existing V2 renderer content-host width as the single witness. Add one narrow optional typed
+    width callback through renderer/card; use declared chart/section identities and presentation-only
+    width state. Resolve each pair from its own measured members, shared gutter/wrap fitting the narrowest
+    width and legends packing at each member's actual paper width. Deduplicate unchanged widths.
+  - Remove the competing all-section shared-ref measurement. Do not reuse one callback ref across unrelated
+    grids or subtract copied card chrome. Preserve headless/default and authored fixed viewport behavior,
+    width-only resize semantics, no-query palette/geometry changes and cleanup on unmount.
+  - Keep raw packed legend need and clamped reservation from one width-aware calculation. Use the same
+    result for ceiling/refusal; preserve exported numeric helper compatibility. A packed 80-category band
+    of 530 below ceiling 1200 must not be refused by the old 1538 vertical estimate. A genuinely excessive
+    packed need must still be explicit.
+  - Use drawsDurationRail consistently for paired paper reservation, shared text handoff and figure. Declared-but-no-annotation
+    members draw no rail; do not charge their pair as if they did. Preserve established frame-free export
+    geometry.
+  - Verify actual renderer-coerced paired tops/tick centres after correct measurement, including above-plot
+    anchor/auto-margin room. Preserve all legend entries, whole-number labels, full Av text, baseline
+    minima, normal gaps, accepted solver, analytical values and every export/readability limit.
+  required_evidence:
+  - Regression traverses the production layout/view/renderer measurement path with multiple paired and
+    single sections, including a final wide scatter. At 1366, slot boxes 661 and final grid 1334 must
+    not override the actual 627 content-host witness for G05/G06. Test narrowing/return, unchanged-measurement
+    deduplication and cleanup; supplying 627 directly to the helper alone is insufficient.
+  - Retained three-entity six 25-character category fixture must align actual paired plot tops/ticks at
+    1920/1366 and after resize return; inspect stacked 390 behavior without overlaps. Preserve ordinary
+    three/30-entity cases and both typography profiles. Codex owns browser acceptance.
+  - 'Test 80 normalized short category shares at width 1600: packed reservation 530 below 1200 is drawable.
+    Also test an actual packed over-ceiling refusal. Assert the same raw geometry feeds reservation and
+    refusal, without provider/column/category-name dispatch.'
+  - A declaring member with no duration annotations at threshold slot 655 must have the same paired paper/top
+    geometry as the unflagged no-rail control (86 vs current false 132). Actual rail and frame-free export
+    controls must remain compatible.
+  - Run focused measurement/view/card/chart tests, lint/build and frontend regressions. No planner/model
+    regression edits; task 165 owns those independently.
+  scope_rule: You are not alone. Preserve other edits. No workspace-wide checkout/reset/restore/clean/stash.
+    Commit explicit owned paths only; task 165 owns the model planner.

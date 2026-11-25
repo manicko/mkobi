@@ -1,6 +1,6 @@
 # Dashboard acceptance review at d2fb5359
 
-**Current disposition at `4d8ce734` (2026-11-24):** [Plan 66](66-dashboard-legend-and-adaptive-width-review.md) retains earlier acceptances, including 163. Two coding actions are ready: 160 actual plot-width legend packing and 165 adaptive content search. Codex owns 165 final acceptance/164 and real-response gate replay afterward. MVP remains 12/16 (75%).
+**Current disposition at `68142d3b` (2026-11-25):** [Plan 67](67-dashboard-measurement-and-search-boundaries.md) retains prior acceptances and records actual six-/twelve-page PDF and eight-PNG passes. Reopen 160 for production width/legend integration and 165 for pre-first-pass bracket refinement; both coding actions are ready. Codex owns downstream acceptance/replay. MVP remains 12/16 (75%).
 
 Codex reviewed `d2fb5359` on 2026-11-23. **Accept 167; reopen 160/163 on two reproducible criteria.** Previous 162/166 acceptance is retained. Both small and dense production PDFs now download and pass independent inspection, but raster completeness and the solver's work bound still fail. MVP remains **12/16 (75%)**; no visual/final gate closes.
 

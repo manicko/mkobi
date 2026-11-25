@@ -672,3 +672,24 @@ codex_review_4d8ce734:
   remaining_work: After 160/165 repairs, consume the actual dense full PDF, then restore/consume the source-response
     presentation/export matrix and walk downstream gates. No default dense artifact was produced; no encoder
     rewrite is authorized.
+
+codex_review_68142d3b:
+  date: '2026-11-25'
+  revision: 68142d3b
+  verifier: Codex
+  report: .ai/plans/codex/67-dashboard-measurement-and-search-boundaries.md
+  verdict: partial_acceptance
+  next_action_owner: Codex
+  blocked_by:
+  - '160'
+  - '165'
+  completed_checks:
+  - Eight actual PNG artifacts pass independent CRC/framing/chart-ID/exact-snapshot checks.
+  - 'Small PDF: 652226 bytes, six A3 landscape pages, nine checks pass.'
+  - 'Dense PDF: 2945940 bytes, twelve A3 landscape pages, nine checks pass; rasterized, G05/G11 visually
+    reviewed.'
+  - Ordinary three/30 browser matrix, native hover, selection-label retention and zero-query palette changes
+    pass.
+  remaining_work: After 160/165 repair acceptance, retain these completed artifacts and consume the final
+    dense/source-response presentation/export matrix. Codex owns reconstruction and downstream G-PRESENTATION/G-EXPORT/G-FINAL
+    actions. No renderer/encoder implementation task is authorized.

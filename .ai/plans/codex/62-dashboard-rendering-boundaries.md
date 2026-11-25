@@ -1,6 +1,6 @@
 # Design repair review at 2d5592f7
 
-**Current disposition at `4d8ce734` (2026-11-24):** [Plan 66](66-dashboard-legend-and-adaptive-width-review.md) retains earlier acceptances, including 163. Two coding actions are ready: 160 actual plot-width legend packing and 165 adaptive content search. Codex owns 165 final acceptance/164 and real-response gate replay afterward. MVP remains 12/16 (75%).
+**Current disposition at `68142d3b` (2026-11-25):** [Plan 67](67-dashboard-measurement-and-search-boundaries.md) retains prior acceptances and records actual six-/twelve-page PDF and eight-PNG passes. Reopen 160 for production width/legend integration and 165 for pre-first-pass bracket refinement; both coding actions are ready. Codex owns downstream acceptance/replay. MVP remains 12/16 (75%).
 
 Codex reviewed `2d5592f7` on 2026-11-23. **Accept 156 and DV2-3C. Reopen 160/162/163.** The buffer and typography repairs are independently verified, but **165 and 164 remain Codex-owned acceptance checks** waiting for their actual geometry/artifact prerequisites. A new independent implementation task, **166**, repairs the newly isolated immutable-plan/Plotly boundary. MVP acceptance advances to **12/16 (75%)**. No presentation, export or final release gate closes.
 
