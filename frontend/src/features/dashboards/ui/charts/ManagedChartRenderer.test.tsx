@@ -166,6 +166,56 @@ const observer = vi.hoisted(() => {
   }
 })
 
+describe('the renderer reports its measured content host width (task 160g)', () => {
+  beforeEach(() => {
+    observer.reset()
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly entry: (typeof observer.instances)[number]
+      constructor(callback: (entries: Array<{ contentRect: { width: number; height: number } }>) => void) {
+        this.entry = { callback, observer: this, targets: [] }
+        observer.instances.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      unobserve(target: Element) { this.entry.targets = this.entry.targets.filter((item) => item !== target) }
+      disconnect() { this.entry.targets = [] }
+    })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const definition = () => chart({
+    id: 'duration-mix', code: 'G05', kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
+    segment_field: 'duration_seconds', denominator: 'display_group', segment_labels: 'percent',
+  })
+  const chartResult = () => result({
+    groups: [BRAND_A],
+    rows: [row({ group: BRAND_A.id, segment: '10' }, { value: { value: 100, reason: null }, share: { value: 1, reason: null } })],
+  })
+
+  it('emits the rounded host width once per change, keyed by the declared chart id', () => {
+    const onContentWidth = vi.fn()
+    render(<ManagedChartRenderer chart={definition()} result={chartResult()} v2={v2} onContentWidth={onContentWidth} />)
+    act(() => observer.emit(627.4, 460))
+    expect(onContentWidth).toHaveBeenLastCalledWith('duration-mix', 627)
+    // The same rounded width is a no-op: the accepted measurement is deduplicated.
+    act(() => observer.emit(627.2, 460))
+    expect(onContentWidth).toHaveBeenCalledTimes(1)
+    act(() => observer.emit(894, 460))
+    expect(onContentWidth).toHaveBeenLastCalledWith('duration-mix', 894)
+    expect(onContentWidth).toHaveBeenCalledTimes(2)
+    // A collapsing host reports zero: never a real width, so it is ignored.
+    act(() => observer.emit(0, 460))
+    act(() => observer.emit(Number.NaN, 460))
+    expect(onContentWidth).toHaveBeenCalledTimes(2)
+  }, 30_000)
+
+  it('never fires for a V1/unmanaged plot', () => {
+    const onContentWidth = vi.fn()
+    render(<ManagedChartRenderer chart={definition()} result={chartResult()} onContentWidth={onContentWidth} />)
+    expect(observer.instances).toHaveLength(0)
+    expect(onContentWidth).not.toHaveBeenCalled()
+  })
+})
+
 describe('screen geometry follows the measured width (task 162 recheck)', () => {
   /** The ordinary shape the recheck measured: thirty brands with a two-line name. */
   function ordinary30(): ProfileScatter {

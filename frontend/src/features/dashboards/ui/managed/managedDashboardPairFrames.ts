@@ -19,7 +19,7 @@ import {
 } from '../charts/managedChartPairFrame'
 import { MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from '../charts/managedChartFigureType'
 import {
-  averageRailBandPx, horizontalLegendBand, sectionRailText, segmentLegendName,
+  averageRailBandPx, drawsDurationRail, horizontalLegendBand, sectionRailText, segmentLegendName,
 } from '../charts/managedChartV2Figure'
 
 /** One resolved row the view holds: the chart result plus the response it came from. */
@@ -101,7 +101,12 @@ function ownPaperWidth(
   source: PairFrameChartSource, type: ManagedFigureTypography, slotWidth: number, labelGutter: number, railText: string,
 ): number {
   if (!Number.isFinite(slotWidth) || slotWidth <= 0) return slotWidth
-  const rightBand = source.definition?.show_duration_average === true
+  // The rail band is charged only to a member that really DRAWS the rail - the
+  // same predicate the figure and the text handoff use (task 160g). Charging it
+  // from the declared flag alone shrank a declared-but-rail-less member to the
+  // rail paper and gave its legend 132 px instead of the 86 its unflagged twin
+  // packs at.
+  const rightBand = drawsDurationRail(source.definition ?? {}, source.result)
     ? averageRailBandPx(slotWidth, labelGutter, railText, type)
     : PAIR_NARROW_RIGHT_BAND_PX
   return Math.max(0, slotWidth - labelGutter - rightBand)
@@ -110,21 +115,22 @@ function ownPaperWidth(
 /**
  * The rail text a paired member's figure receives (task 160 R4).
  *
- * Two conditions matter, and they are not the same one:
+ * One condition decides both the reserved paper and the text: does the member
+ * DRAW the rail?
  *
- * - the pair RESERVES a member's paper from the declared flag alone
- *   (`ownPaperWidth`), and the figure takes its band from that same flag
- *   (`chart.show_duration_average ? railBand : 20`);
- * - a member only DRAWS a rail when it actually has the duration annotations -
- *   `durationRail` returns nothing for a chart without them, whatever the flag
- *   says - so only such a member needs the section's text to size its band.
+ * - the pair reserves `averageRailBandPx(text)` only for a member that draws the
+ *   rail and the narrow `20` for every other member (`ownPaperWidth`), using the
+ *   figure's own `drawsDurationRail` predicate - the flag PLUS the duration
+ *   annotations that make a rail drawable (task 160g);
+ * - the figure takes its band from the same predicate on the pair path, so the
+ *   reserved and packed papers are the same number;
+ * - the text is what sizes that band, so it is handed to a rail-drawing member
+ *   only.
  *
- * Returning the text for a declared-but-rail-less member would make the figure
- * reserve `averageRailBandPx(text)` - the 96 px floor for a short text - where the
- * pair resolved `20`, breaking the identity between the reserved and packed
- * paper. Returning nothing for a member that draws the rail would instead size
- * its band from an empty string and clip the text. So the text is handed over
- * exactly when the member draws a rail, and the flag keeps deciding the band.
+ * Handing the text to a declared-but-rail-less member used to make the figure
+ * reserve `averageRailBandPx(text)` where the pair resolved `20`; returning
+ * nothing to a member that draws the rail would instead size its band from an
+ * empty string and clip the text.
  */
 export function pairMemberRailText(frame: PairFrame, drawsRail: boolean): string {
   return drawsRail ? frame.railText ?? '' : ''
@@ -148,8 +154,12 @@ export function pairFramesFor(
   layout: Pick<PackageLayoutDefinition, 'sections'>,
   results: ReadonlyMap<string, PairFrameChartSource>,
   type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
-  slotWidth = DEFAULT_PAIR_SLOT_WIDTH_PX,
+  widthOf: number | ((chartId: string) => number | undefined) = DEFAULT_PAIR_SLOT_WIDTH_PX,
 ): ReadonlyMap<string, PairFrame> {
+  // One width reader for every section: a caller passes its per-chart measured
+  // widths, and a section is then derived from ITS OWN members (task 160g). A bare
+  // number keeps the historical fixed-slot callers byte-for-byte.
+  const widthFor = typeof widthOf === 'number' ? () => widthOf : widthOf
   const frames = new Map<string, PairFrame>()
   for (const section of layout.sections) {
     const horizontal = section.chart_ids
@@ -157,6 +167,13 @@ export function pairFramesFor(
       .filter((source): source is PairFrameChartSource => source !== undefined)
       .filter((source) => source.definition?.orientation === 'h')
     if (horizontal.length < 2) continue
+    // The narrowest measured member is the width the shared wrap and gutter must
+    // fit; unmeasured members contribute nothing, and a section with no
+    // measurement at all keeps the declared default.
+    const measured = horizontal
+      .map((source) => widthFor(source.result.chart_id))
+      .filter((width): width is number => typeof width === 'number' && Number.isFinite(width) && width > 0)
+    const slotWidth = measured.length > 0 ? Math.min(...measured) : DEFAULT_PAIR_SLOT_WIDTH_PX
     const charts: PairFrameChart[] = horizontal.map((source) => ({
       chartId: source.result.chart_id,
       labels: source.result.groups.map((group) => group.label),

@@ -462,13 +462,33 @@ export function topLegendMargin(
 export function horizontalLegendBand(
   names: readonly string[], type: ManagedFigureTypography, usableWidth?: number | null,
 ): number {
+  return Math.min(MAX_LEGEND_HEIGHT_PX, horizontalLegendRequirement(names, type, usableWidth).rawPx)
+}
+
+/**
+ * The packed legend requirement at one usable width, before the ceiling clamp
+ * (task 160g).
+ *
+ * `rawPx` is what the legend really needs when its entries are packed into the
+ * paper width: the sum of the row heights Plotly draws. `reservedPx` is the same
+ * number clamped to the technical ceiling, i.e. exactly what
+ * {@link horizontalLegendBand} reserves. One calculation therefore feeds BOTH the
+ * reservation and the overflow verdict, so a legend that packs into 530 px can no
+ * longer be refused by a vertical estimate of 1538 px for the entries it never
+ * stacks that way.
+ *
+ * Without a usable width the conservative vertical estimate remains the raw
+ * requirement: nothing can be under-reserved for an unmeasured caller.
+ */
+export function horizontalLegendRequirement(
+  names: readonly string[], type: ManagedFigureTypography, usableWidth?: number | null,
+): { readonly rawPx: number; readonly reservedPx: number } {
   const traces = names.map((name) => ({ name: wrapPlotlyLabel(name, DEFAULT_LABEL_WIDTH) }))
   const floor = Math.max(76, 50 + traces.length * 6)
-  if (usableWidth === undefined || usableWidth === null || !Number.isFinite(usableWidth) || usableWidth <= 0) {
-    return topLegendMargin(traces, floor, type, 'vertical')
-  }
-  return Math.min(MAX_LEGEND_HEIGHT_PX,
-    Math.max(floor, packedLegendBand(packedLegendRows(traces, usableWidth, type), type)))
+  const rawPx = usableWidth === undefined || usableWidth === null || !Number.isFinite(usableWidth) || usableWidth <= 0
+    ? topLegendMargin(traces, floor, type, 'vertical')
+    : Math.max(floor, packedLegendBand(packedLegendRows(traces, usableWidth, type), type))
+  return { rawPx, reservedPx: Math.min(MAX_LEGEND_HEIGHT_PX, rawPx) }
 }
 
 /**
@@ -556,12 +576,15 @@ function legendNeed(
 function legendOverflowLimit(
   traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography, policy: LegendPolicy,
   orientation: LegendOrientation = LEGEND_ORIENTATION[policy],
+  packedNeedPx?: number,
 ): LegendOverflow {
   const geometry = legendGeometry(legendLineCounts(traces), type, orientation)
   return {
     kind: 'legend_overflow_limit',
     legend: policy,
-    requiredPx: Math.max(minimum, geometry.needPx),
+    // A horizontal legend reports the RAW packed requirement it was refused for,
+    // never the vertical estimate of the entries it packs into rows (task 160g).
+    requiredPx: packedNeedPx ?? Math.max(minimum, geometry.needPx),
     ceilingPx: MAX_LEGEND_HEIGHT_PX,
     entries: geometry.entries,
     lines: geometry.lines,
@@ -581,12 +604,18 @@ function withLegendLimit(
   type: ManagedFigureTypography,
   policy: LegendPolicy,
   orientation: LegendOrientation = LEGEND_ORIENTATION[policy],
+  packedNeedPx?: number,
 ): ManagedChartFigure {
-  if (!legendReservationExceedsCeiling(traces, minimum, type, policy, orientation)) return compiled
+  // When a packed requirement is supplied, it is the whole verdict: the legend is
+  // refused iff that same number exceeds the ceiling, and it is reported verbatim.
+  const exceeds = packedNeedPx === undefined
+    ? legendReservationExceedsCeiling(traces, minimum, type, policy, orientation)
+    : packedNeedPx > MAX_LEGEND_HEIGHT_PX
+  if (!exceeds) return compiled
   return {
     ...compiled,
     presentationLimit: 'legend_overflow_limit',
-    legendLimit: legendOverflowLimit(traces, minimum, type, policy, orientation),
+    legendLimit: legendOverflowLimit(traces, minimum, type, policy, orientation, packedNeedPx),
   }
 }
 
@@ -847,10 +876,10 @@ function widestRailText(annotations: readonly Annotation[]): string {
  */
 export function drawsDurationRail(
   chart: Pick<PackageChartDefinition, 'show_duration_average'>,
-  result: Pick<ChartResult, 'annotations'>,
+  result: { readonly annotations?: ChartResult['annotations'] },
 ): boolean {
   if (chart.show_duration_average !== true) return false
-  return Object.values(result.annotations).some((annotation) =>
+  return Object.values(result.annotations ?? {}).some((annotation) =>
     annotation.kind === DashboardQueryAnnotationKind.DURATION_AVERAGE)
 }
 
@@ -1191,12 +1220,15 @@ function profileStack(
   const usableWidth = measuredWidth === null
     ? null
     : Math.max(0, measuredWidth - leftMargin - rightBand)
-  const legendBand = horizontal
-    ? horizontalLegendBand(
+  // One packed requirement for the whole verdict: its clamped value IS the
+  // reservation and its raw value is what the ceiling decides on (task 160g).
+  const legendNeed = horizontal
+    ? horizontalLegendRequirement(
       segments.filter((segment) => bySegment.has(segment)).map((segment) => segmentLegendName(field, segment)),
       type, usableWidth,
     )
     : null
+  const legendBand = legendNeed === null ? null : legendNeed.reservedPx
   const topMargin = legendBand ?? 48
   const topBand = pairTopBand(input, topMargin)
   // The row band holds BOTH inputs: the wrapped tick label AND the drawn in-bar
@@ -1237,8 +1269,13 @@ function profileStack(
   // reservation used (the packed horizontal result), so a legend that really packs
   // into its paper width is never refused by the obsolete vertical estimate — that
   // estimate survives only as `horizontalLegendBand`'s unknown-width fallback.
+  // A packed requirement decides the ceiling only where the legend really packed
+  // into a measured paper width. Without one, `horizontalLegendBand` kept the
+  // conservative vertical estimate (the unknown-width fallback) and the verdict
+  // must keep scoring it exactly as before.
   return horizontal
-    ? withLegendLimit(compiled, traces, pairTopBand(input, topMargin), type, 'top', 'horizontal')
+    ? withLegendLimit(compiled, traces, pairTopBand(input, topMargin), type, 'top', 'horizontal',
+      usableWidth === null ? undefined : legendNeed?.rawPx)
     : withLegendLimit(compiled, traces, 400, type, 'right')
 }
 

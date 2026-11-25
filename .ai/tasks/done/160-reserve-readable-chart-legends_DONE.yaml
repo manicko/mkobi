@@ -2030,3 +2030,153 @@ codex_review_68142d3b:
     regression edits; task 165 owns those independently.
   scope_rule: You are not alone. Preserve other edits. No workspace-wide checkout/reset/restore/clean/stash.
     Commit explicit owned paths only; task 165 owns the model planner.
+
+repair_68142d3b:
+  date: '2026-11-25'
+  intervention_base: 152a5a68
+  review_consumed:
+    - .ai/tmp/research-160g.md (full)
+    - .ai/plans/codex/67-dashboard-measurement-and-search-boundaries.md (section '## 160')
+    - codex_review_68142d3b (this file)
+  status: implementation_complete_pending_codex_browser_acceptance
+  worktree_rule_honoured: >-
+    No git checkout/restore/reset/stash/clean ran. HEAD-byte comparisons were made by
+    reading `git show HEAD:<path>` blobs into a backup directory and writing them back
+    byte-for-byte afterwards (verified by an identical probe output on both trees);
+    scratch tests and probes were deleted with the file editor. Only owned paths are staged.
+  items: (1) the width witness, (2) the false ceiling refusal, (3) the rail policy drift
+  packing_arithmetic_kept: >-
+    No packing arithmetic changed. `resolvePairFrame`, `ownTopBand`, `averageRailBandPx`,
+    the six-category alignment, the sparse 0.2 gap, the 9 pt floor and every ceiling
+    constant stay exactly as accepted; only the width INPUT and two predicate/verdict
+    CALL SITES changed.
+  item_1_width_witness:
+    defect: >-
+      ManagedDashboardLayout attached ONE `slotMeasurement.grid/card` callback-ref pair to
+      every section grid and card. React leaves the LAST rendered section's nodes in state,
+      and that was the single-column scatter (grid 1334), so every pair was resolved at the
+      whole-grid width: gutter 218 and band 86 for a 627-wide pair.
+    fix: >-
+      The renderer's own measured content-host width is now the only witness.
+      `ManagedChartRendererProps.onContentWidth?: (chartId, width)` is emitted from the SAME
+      `useLogicalViewport` measurement the figure is compiled at (rounded, deduplicated by
+      the accepted ref, zero/non-finite rejected), keyed by the DECLARED chart id; relayed
+      verbatim through `ManagedChartCardProps.onContentWidth`; collected by
+      `ManagedDashboardView` into per-chart state. `pairFramesFor` now takes
+      `widthOf: number | ((chartId) => number | undefined)` and resolves each section at
+      `Math.min` of ITS OWN measured members (620 when none). Deleted: the `slotMeasurement`
+      prop and both refs, `usePairedSlotWidth`, `gridColumnCount`, the view's `slot`/
+      `DEFAULT_PAIR_SLOT_WIDTH_PX` use and its pass-through, and the old
+      `ManagedDashboardView.test.tsx:1587-1697` block. V1 fires nothing (no host is measured);
+      headless, export and fixed/default callers are unchanged (they pass a bare number).
+    tests:
+      - 'managedChartConversion.test.ts > paired geometry follows each section''s own member widths (task 160g): three cases - per-section widths, narrowest member, declared default'
+      - 'ManagedChartRenderer.test.tsx > the renderer reports its measured content host width (task 160g): rounded/once/deduped/zero-rejected, and never for a V1 plot'
+      - 'ManagedDashboardView.test.tsx > ManagedDashboardView paired geometry from the renderer content width (task 160g): a paired section plus a FINAL wide scatter'
+    pre_fix_failures_verbatim:
+      - |
+        AssertionError: expected 420 to be 126 // Object.is equality
+        (helper: pairFramesFor ignored the width reader and resolved every section at the
+        default 620 -> one 420 px gutter for both sections instead of 126 at 627)
+      - |
+        AssertionError: expected last "vi.fn()" call to have been called with [ 'duration-mix', 627 ]
+        (renderer: no onContentWidth existed, so nothing was observed at all)
+      - |
+        AssertionError: expected 302 to be less than 302
+        (view: pairFramesFor given one shared 1334 witness - the whole-grid number - so the
+        narrowed pair kept its whole-grid gutter instead of following its own 320 px members)
+    measured_bands:
+      reproduce: >-
+        A throwaway vitest probe compiled the six 25-character category pair through
+        pairFramesFor(widthOf) + convertManagedChart with the screen typography at the three
+        figure widths (1920 card figure 894, 1366 card figure 627, 390 figure 332); deleted after
+        reading. The committed case asserts the same relationships.
+      '1920 (894)': 'gutter 218, frame topBand 86: G05 {t 86, l 218, r 96, paper 580, h 360}, G06 {t 86, l 218, r 20, paper 656, h 360}'
+      '1366 (627)': 'gutter 142, frame topBand 132: G05 {t 132, l 142, r 96, paper 389, h 360}, G06 {t 132, l 142, r 20, paper 465, h 360}'
+      '390 (332)': 'gutter 75, frame topBand 132: G05 {t 132, l 75, r 96, paper 161, h 438}, G06 {t 132, l 75, r 20, paper 237, h 438}'
+      alignment: >-
+        Both members share the ONE frame band as `margin.t` at every width (86/86, 132/132,
+        132/132), and equal `margin.b` and `height`, so plot tops and tick centres coincide.
+        Their papers differ only by the Av rail (96 vs 20).
+  item_2_ceiling:
+    defect: >-
+      The reservation packed the legend into the paper width, but `withLegendLimit` still
+      scored the verdict through `legendGeometry`, which stacks every entry vertically: 80
+      entries x 19 px + 18 = 1538 accused a legend that packs into 530.
+    fix: >-
+      `horizontalLegendRequirement(names, type, usableWidth)` now returns BOTH numbers from
+      one calculation: `rawPx` (the packed need, unclamped) and `reservedPx` (the same,
+      clamped - exactly what `horizontalLegendBand` returns, which is preserved and now
+      delegates to it). `profileStack` reserves `reservedPx` and hands `rawPx` to
+      `withLegendLimit`, which refuses iff `rawPx > 1200` and reports `rawPx` as
+      `requiredPx`. With no usable width the packed need does not exist, so the verdict keeps
+      the conservative vertical estimate exactly as before (the pinned 58-name PDF case).
+    measured:
+      screen_profile_pinned: MANAGED_SCREEN_FIGURE_TYPE (12 px entries) - 1538/530 reproduce only there.
+      '80 short categories @1600': 'packed 530, reserved 530, ceiling 1200 -> ready, legendLimit undefined, all 80 traces drawn'
+      'genuine refusal': '200 short names @500 -> packed 1200 (clamped), raw > 1200 -> legend_overflow_limit, margin.t 1200, all 200 traces kept; the pinned 58-name PDF case still refuses with requiredPx 4038'
+    pre_fix_failure_verbatim: |
+      FAIL src/features/dashboards/ui/charts/managedChartConversion.test.ts >
+        the packed legend requirement decides the ceiling (task 160g) >
+        draws 80 short categories whose packed band fits, instead of refusing them
+      AssertionError: expected 'legend_overflow_limit' to be undefined
+    tests: 'managedChartConversion.test.ts > the packed legend requirement decides the ceiling (task 160g)'
+  item_3_rail_policy:
+    defect: >-
+      `ownPaperWidth` charged `averageRailBandPx` whenever the member DECLARED
+      `show_duration_average`, even with no rail annotations, so a declared-but-rail-less
+      member reserved the rail paper and its legend packed at 132 where the unflagged twin
+      packs at 86 (threshold slot 655).
+    fix: >-
+      The paired reservation now uses `drawsDurationRail(definition, result)` - the flag
+      PLUS the duration annotations - the same predicate the text handoff
+      (`pairMemberRailText`) and the figure already use. The predicate's result parameter was
+      widened to accept absent annotations so a frame source fits it. Frame-free export is
+      untouched: the export path compiles no pair frame, so `ownPaperWidth` is not reachable
+      from it.
+    measured:
+      '655 flagged-no-rail': 'frame topBand 76, gutter 25 - identical to the unflagged control (76 / 25)'
+      'real rail member': 'keeps its band: margin.r = averageRailBandPx(...) and the rail paper (narrower) packs 132 for the six entries'
+      'frame-free export': 'G05 h 360 {t 76, r 96, b 54, l 25}; G06 h 360 {t 86, r 20, b 54, l 25}; G06 declared-no-rail h 360 {t 86, r 96, b 54, l 25} - byte-identical on HEAD 152a5a68 and this tree at 1600/1287/960'
+    pre_fix_failure_verbatim: |
+      FAIL src/features/dashboards/ui/charts/managedChartConversion.test.ts >
+        bounded content-aware legends and aligned paired rows (task 160) >
+        charges the rail band only to a member that actually draws the rail (task 160g)
+      AssertionError: expected 132 to be 86 // Object.is equality
+    tests: 'managedChartConversion.test.ts > charges the rail band only to a member that actually draws the rail (task 160g)'
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+    - frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    - frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    - .ai/tasks/done/160-reserve-readable-chart-legends_DONE.yaml
+  not_touched:
+    - frontend/src/features/dashboards/model/managedExportRenderPlan.ts and its model tests (165)
+    - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (pre-existing other-agent edit, left dirty and unstaged)
+  preserved:
+    - six-category aligned pair, three-/30-entity fixtures, visible integer percentages
+    - complete legend labels and the Av text, the 350/420/400 minima, the unknown-width fallback
+    - fixed callers, the single bottom charge, the sparse 0.2 gap, the 9 pt floor, all resource limits
+    - the accepted scatter solver
+  gates:
+    focused: >-
+      cd frontend; npx vitest run src/features/dashboards/ui/charts
+      src/features/dashboards/model src/features/dashboards/__tests__
+      src/features/dashboards/ui/managed -> 43 files / 966 tests passed
+    full: 'cd frontend; npx vitest run -> 87 files / 1651 tests passed'
+    lint: '.\Makefile.ps1 fe-lint -> eslint . -> clean, exit 0'
+    typecheck: 'cd frontend; npx tsc -b -> exit 0'
+    build: 'cd frontend; npm run build -> built in 5.01 s (only the pre-existing >500 kB chunk notice)'
+  codex_owned_visual_acceptance:
+    - >-
+      NOT produced and NOT claimed: renderer-coerced `_size.t` and tick centres, real row
+      deltas at 1920/1366/390 and after resize return, the drawn 124 px legend, the full Av
+      text. The unit and view tests here traverse the production layout/view/renderer
+      measurement path with a final wide scatter, but only Codex's browser run can confirm
+      the coerced geometry.
+  blockers: []

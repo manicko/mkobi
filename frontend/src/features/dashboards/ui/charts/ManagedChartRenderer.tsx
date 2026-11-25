@@ -9,7 +9,7 @@
  * conversion.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box } from '@mui/material'
 import type { Config, ModeBarDefaultButtons } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
@@ -56,6 +56,16 @@ export interface ManagedChartRendererProps {
   replacePngModeBarButton?: boolean
   /** Optional observer receiving the explicit visible state of this chart. */
   onState?: (state: ManagedChartPresentationState) => void
+  /**
+   * Optional observer receiving the measured content-host width of a marked V2
+   * plot, keyed by the DECLARED chart id (task 160g).
+   *
+   * This is the single width witness: it is the very `contentRect` width the
+   * figure itself is compiled at, so a caller that derives width-dependent
+   * geometry can derive it from the same number instead of measuring a card box of
+   * its own. A V1/unmanaged plot never measures a host, so it never fires.
+   */
+  onContentWidth?: (chartId: string, width: number) => void
 }
 
 /**
@@ -89,9 +99,18 @@ function plotlyConfig(
  * repair). The builder therefore discovers the height the width needs, bounded
  * by its own whole-figure limit; only a frame a caller authored itself bounds it.
  */
-function useLogicalViewport(host: HTMLDivElement | null, enabled: boolean): ManagedFigureViewport | null {
+function useLogicalViewport(
+  host: HTMLDivElement | null, enabled: boolean, onWidth?: (width: number) => void,
+): ManagedFigureViewport | null {
   const [measured, setMeasured] = useState<{ readonly width: number } | null>(null)
   const accepted = useRef<number | null>(null)
+  // The observer effect must reach the latest observer without re-subscribing to
+  // the host on every render, so the callback travels through a ref written in an
+  // effect (never during render): a stable observer, a current report.
+  const report = useRef(onWidth)
+  useLayoutEffect(() => {
+    report.current = onWidth
+  }, [onWidth])
   useEffect(() => {
     // V1/unmanaged plots and hosts without an observer keep the pre-task figure.
     if (!enabled || !host || typeof ResizeObserver === 'undefined') return undefined
@@ -102,6 +121,9 @@ function useLogicalViewport(host: HTMLDivElement | null, enabled: boolean): Mana
       const next = Math.round(width)
       if (next === accepted.current) return
       accepted.current = next
+      // One rounded width: the same number drives the figure and the observer, and
+      // the accepted ref already deduplicates unchanged measurements.
+      report.current?.(next)
       setMeasured({ width: next })
     }
     const observer = new ResizeObserver((entries) => {
@@ -164,7 +186,7 @@ function measuredRequest(measured: ManagedFigureViewport): ManagedFigureViewport
  * plots keep Plotly's own modebar untouched.
  */
 export function ManagedChartRenderer({
-  chart, result, onState, showTitle = true, v2, replacePngModeBarButton = false,
+  chart, result, onState, showTitle = true, v2, replacePngModeBarButton = false, onContentWidth,
 }: ManagedChartRendererProps) {
   // A V2 plot discovers its intrinsic geometry at the measured host width. Only
   // the width is taken from the measurement; a height is used solely when the
@@ -172,7 +194,11 @@ export function ManagedChartRenderer({
   // bound), never the computed height of the current rendering (task 162 repair).
   const enabledViewport = v2 !== undefined
   const [host, setHost] = useState<HTMLDivElement | null>(null)
-  const measured = useLogicalViewport(host, enabledViewport)
+  // The host width is reported keyed by the DECLARED chart id, the identity the
+  // layout and the pair frames use, never a local or DOM identity.
+  const chartId = chart.id
+  const measured = useLogicalViewport(host, enabledViewport,
+    (width) => onContentWidth?.(chartId, width))
   const input = useMemo<ManagedV2FigureInput | undefined>(
     () => v2 === undefined || measured === null ? v2 : { ...v2, viewport: authoredViewport(measured, v2.viewport) },
     [v2, measured],

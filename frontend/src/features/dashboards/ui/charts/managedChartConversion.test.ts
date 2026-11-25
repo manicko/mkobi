@@ -25,7 +25,9 @@ import {
 } from './managedChartConversion'
 import { placeScatterLabels, type ScatterLabelInput } from './managedScatterLabels'
 import { resolvePairFrame } from './managedChartPairFrame'
-import { pairFramesFor, pairMemberRailText, type PairFrameChartSource } from '../managed/managedDashboardPairFrames'
+import {
+  DEFAULT_PAIR_SLOT_WIDTH_PX, pairFramesFor, pairMemberRailText, type PairFrameChartSource,
+} from '../managed/managedDashboardPairFrames'
 import {
   CHART_PALETTES, CHART_PALETTE_STORAGE_KEY, entitySeriesStyle,
   readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
@@ -602,8 +604,6 @@ describe('non-complete results', () => {
 })
 
 const v2: ManagedV2FigureInput = { paletteId: 'D', dimensionMode: 'brand' }
-/** The figure width the rail-flag case compiles at (the captured card's own figure width, halved). */
-const SLOT = 627
 const profileScatterChart = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
 const known = (value: number) => ({ value, reason: null })
 
@@ -2015,17 +2015,14 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     }
   })
 
-  it('never widens a pair member whose rail it never draws (task 160 R4)', () => {
-    // The pair decides a member's paper from whether that member DECLARES the Av
-    // rail (`ownPaperWidth`), and the figure takes its band from the same flag
-    // (`chart.show_duration_average ? railBand : 20`) - but only a member with the
-    // duration annotations actually DRAWS a rail. A chart that declares the flag
-    // without them (legal: the backend only REQUIRES the flag on a duration
-    // profile) is therefore the case the pre-fix forwarder broke: it handed that
-    // member the section's text, the figure reserved the 96 px rail floor for a
-    // paper the pair had packed at 20 px, and its legend packed at that narrower
-    // width. An UNFLAGGED partner cannot show this - the figure takes `20` whatever
-    // arrives - so it is asserted too, as the control that proves the flag matters.
+  it('charges the rail band only to a member that actually draws the rail (task 160g)', () => {
+    // The pair's paper width and the figure's right band must both follow ONE
+    // fact: does the member DRAWS the Av rail (`drawsDurationRail`)? The
+    // reservation used to charge `averageRailBandPx` from the declared flag alone,
+    // so a member declaring `show_duration_average` with no duration annotations
+    // shrank to the rail paper and its legend packed at 132 instead of the 86 its
+    // unflagged twin gets - a shared pair band that no longer described the pair.
+    // A member that really draws the rail must still reserve the rail band.
     const names = Array.from({ length: 6 }, (_, index) => `Commercial category # ${String(index + 1).padStart(3, '0')}`)
     const groups = Array.from({ length: 3 }, (_, index) => `Группа ${index + 1}`)
       .map((label, index): GroupIdentity => ({
@@ -2049,7 +2046,8 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       key: group.id, kind: DashboardQueryAnnotationKind.DURATION_AVERAGE,
       dimensions: { group: group.id }, value: known(20),
     }))
-    const pairsOf = (partner: PackageChartDefinition) => {
+    /** The frame a section of the duration profile and one partner resolves. */
+    const frameOf = (partner: PackageChartDefinition, slotWidth: number) => {
       const entries: Array<[string, PairFrameChartSource]> = [
         [duration.id, {
           result: { chart_id: duration.id, groups, segment_order: ['10', '20', '30'], annotations },
@@ -2062,57 +2060,65 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       ]
       const frame = pairFramesFor(
         { sections: [{ id: 'duration-and-ad-type', chart_ids: [duration.id, partner.id], filter_ids: [] }] },
-        new Map(entries), MANAGED_SCREEN_FIGURE_TYPE, SLOT,
+        new Map(entries), MANAGED_SCREEN_FIGURE_TYPE, slotWidth,
       ).get(partner.id)
       if (!frame) throw new Error('the paired section produced no frame')
       return frame
     }
-    const compile = (partner: PackageChartDefinition, frame: ReturnType<typeof pairsOf>) => {
+    /** The top band a member's own legend needs at the paper the frame implies. */
+    const ownBandOf = (frame: ReturnType<typeof frameOf>, partner: PackageChartDefinition, slotWidth: number) => {
       const figure = convertManagedChart(partner, result({ groups, rows: shareRows, segment_order: names }), {
-        ...v2, viewport: { width: SLOT, sizing: 'content' },
+        ...v2, viewport: { width: slotWidth, sizing: 'content' },
         pairFrame: {
           ...frame,
-          legendInset: {
-            labelGutter: frame.labelGutter,
-            railText: pairMemberRailText(frame, partner.show_duration_average === true),
-          },
+          legendInset: { labelGutter: frame.labelGutter, railText: pairMemberRailText(frame, false) },
         },
       })
       const margin = figure.layout.margin as MarginContract
-      return { margin, paper: SLOT - (margin.l ?? 0) - (margin.r ?? 0) }
+      return { margin, paper: slotWidth - (margin.l ?? 0) - (margin.r ?? 0) }
     }
 
-    // The member that declares the flag and draws no rail.
-    const flaggedFrame = pairsOf(flaggedShare)
-    const gutter = flaggedFrame.labelGutter
-    expect(flaggedFrame.railText).toBe('Av 20 s')
-    const flaggedFigure = compile(flaggedShare, flaggedFrame)
-    // The paper the pair resolved for it - from its own rule, `slot - gutter - 20` -
-    // NOT the rail paper that pair resolves for a member with a rail.
-    const resolvedPaper = SLOT - gutter - 20
-    const railPaper = SLOT - gutter - averageRailBandPx(SLOT, gutter, flaggedFrame.railText ?? '', MANAGED_SCREEN_FIGURE_TYPE)
-    expect(resolvedPaper).toBe(523)
-    expect(railPaper).toBe(447)
-    // The member that draws no rail keeps the pair's `20` band and packs at the
-    // pair's paper. A defect that let the section text decide its band instead
-    // reserves `averageRailBandPx(text)` (96 px here) and packs the rail paper,
-    // which needs a different number of legend rows.
-    expect(flaggedFigure.margin.r).toBe(20)
-    expect(flaggedFigure.paper).toBe(resolvedPaper)
-    expect(flaggedFigure.paper).toBe(523)
-    // The two candidate papers are genuinely different widths: the pair's `523`
-    // needs 86 px of legend and the rail paper's `447` needs 132 px, so a member
-    // packed at the wrong one cannot share the pair's band.
-    expect(horizontalLegendBand(names, MANAGED_SCREEN_FIGURE_TYPE, resolvedPaper)).toBe(86)
-    expect(horizontalLegendBand(names, MANAGED_SCREEN_FIGURE_TYPE, railPaper)).toBe(132)
+    // At the threshold slot the review names (655) and at 627 the declared but
+    // rail-less member must get the SAME frame band as its unflagged twin.
+    for (const slotWidth of [655, 627]) {
+      const flagged = frameOf(flaggedShare, slotWidth)
+      const plain = frameOf(unflaggedShare, slotWidth)
+      expect(flagged.topBand).toBe(plain.topBand)
+      expect(flagged.topBand).toBe(86)
+      expect(flagged.wrapLength).toBe(plain.wrapLength)
+      expect(flagged.labelGutter).toBe(plain.labelGutter)
+      // The papers agree too: both reserve the pair's narrow band.
+      expect(ownBandOf(flagged, flaggedShare, slotWidth)).toEqual(ownBandOf(plain, unflaggedShare, slotWidth))
+      expect(ownBandOf(flagged, flaggedShare, slotWidth).margin.r).toBe(20)
+    }
 
-    // The control: the same share bar WITHOUT the flag keeps `20` and the pair's
-    // paper, whatever the section text is - which is why an unflagged fixture
-    // passes with the defect present.
-    const plainFrame = pairsOf(unflaggedShare)
-    const plainFigure = compile(unflaggedShare, plainFrame)
-    expect(plainFigure.margin.r).toBe(20)
-    expect(plainFigure.paper).toBe(SLOT - plainFrame.labelGutter - 20)
+    // The control that must NOT be disabled: a member with the flag AND the rail
+    // annotations still reserves the rail paper and its own, larger band.
+    const railFrame = frameOf(flaggedShare, 655)
+    const railFigure = convertManagedChart(duration, result({
+      groups,
+      rows: groups.flatMap((group) => ['10', '20', '30'].map((segment) => row(
+        { group: group.id, segment }, { value: known(100), share: known(1 / 3) },
+      ))),
+      annotations,
+      segment_order: ['10', '20', '30'],
+    }), {
+      ...v2, viewport: { width: 655, sizing: 'content' },
+      pairFrame: { ...railFrame, legendInset: { labelGutter: railFrame.labelGutter, railText: pairMemberRailText(railFrame, true) } },
+    })
+    const railMargin = railFigure.layout.margin as MarginContract
+    expect(railMargin.r).toBe(averageRailBandPx(655, railFrame.labelGutter, railFrame.railText ?? '', MANAGED_SCREEN_FIGURE_TYPE))
+    // The rail paper is the narrower one, so a legend packed there could need 132.
+    expect(horizontalLegendBand(names, MANAGED_SCREEN_FIGURE_TYPE, 655 - railFrame.labelGutter - 96))
+      .toBeGreaterThan(horizontalLegendBand(names, MANAGED_SCREEN_FIGURE_TYPE, 655 - railFrame.labelGutter - 20))
+
+    // Frame-free export compatibility: the same flagged, rail-less chart compiled
+    // WITHOUT a pair frame keeps the band its margins always drew (96), because
+    // `ownPaperWidth` has no export caller (task 160g scope boundary).
+    const exported = convertManagedChart(flaggedShare, result({ groups, rows: shareRows, segment_order: names }),
+      { ...v2, viewport: { width: 655, sizing: 'content' } })
+    expect((exported.layout.margin as MarginContract).r)
+      .toBe(averageRailBandPx(655, (exported.layout.margin as MarginContract).l ?? 0, '', MANAGED_SCREEN_FIGURE_TYPE))
   })
 
   it('keeps the G05 absolute bar values and Av rail under a shared pair frame', () => {
@@ -3658,6 +3664,166 @@ function placeScatterLabelsStatistics(points: ReadonlyArray<{ group: { id: strin
  * — far past the 1200 px ceiling, while the legacy trace-count-only rule silently
  * short-reserves the same legend.
  */
+describe('paired geometry follows each section\'s own member widths (task 160g)', () => {
+  // Production used to hand EVERY pair one width taken from a callback ref that
+  // React leaves on the LAST rendered section (the single-column scatter, 1334),
+  // so a 627-wide pair was resolved at 1334. The frame resolver now derives each
+  // section from its own members' measured content widths.
+  const long = [
+    'Синтетический длинный бренд один с наименованием',
+    'Синтетический длинный бренд два с наименованием',
+  ]
+  const groups = long.map((label, index): GroupIdentity => ({
+    kind: 'brand', id: brandGroupId(`g${index}`), value: String(index), label,
+  }))
+
+  function pairedSources(): Map<string, PairFrameChartSource> {
+    const definition = (id: string) => ({ id, kind: 'share_bar', orientation: 'h', segment_field: 'ad_type' })
+    return new Map<string, PairFrameChartSource>([
+      ['chart-1', { result: { chart_id: 'chart-1', groups }, definition: definition('chart-1') }],
+      ['chart-2', { result: { chart_id: 'chart-2', groups }, definition: definition('chart-2') }],
+      ['chart-3', { result: { chart_id: 'chart-3', groups }, definition: definition('chart-3') }],
+      ['chart-4', { result: { chart_id: 'chart-4', groups }, definition: definition('chart-4') }],
+      ['scatter', { result: { chart_id: 'scatter', groups }, definition: { id: 'scatter', orientation: 'v', kind: 'scatter' } }],
+    ])
+  }
+
+  // Two paired sections at different widths, and a final single scatter that is
+  // far wider - exactly the layout that produced the 1334 defect.
+  const layout = {
+    sections: [
+      { id: 'structure', chart_ids: ['chart-1', 'chart-2'], filter_ids: [] },
+      { id: 'other', chart_ids: ['chart-3', 'chart-4'], filter_ids: [] },
+      { id: 'weekly-weight', chart_ids: ['scatter'], filter_ids: [] },
+    ],
+  }
+
+  it('resolves each paired section from its own members, never from one shared width', () => {
+    const widths: Record<string, number> = {
+      'chart-1': 627, 'chart-2': 627, 'chart-3': 894, 'chart-4': 894, scatter: 1334,
+    }
+    const frames = pairFramesFor(layout, pairedSources(), MANAGED_SCREEN_FIGURE_TYPE, (id) => widths[id])
+    const structure = frames.get('chart-1')
+    const other = frames.get('chart-3')
+    if (!structure || !other) throw new Error('both paired sections must resolve a frame')
+    const expected = (slotWidth: number) => resolvePairFrame({
+      charts: [1, 2].map((index) => ({ chartId: `chart-${index}`, labels: long })),
+      axisPx: MANAGED_SCREEN_FIGURE_TYPE.axisPx, typography: MANAGED_SCREEN_FIGURE_TYPE,
+      topBands: {}, slotWidth,
+    }).labelGutter
+    // Section A is resolved at 627 and section B at 894 - never both at the
+    // 1334 scatter width (which would give every pair the same 218 gutter).
+    expect(structure.labelGutter).toBe(expected(627))
+    expect(other.labelGutter).toBe(expected(894))
+    expect(expected(627)).not.toBe(expected(1334))
+    expect(structure.labelGutter).not.toBe(other.labelGutter)
+    // The wide final scatter is single-member: it is not a pair and gets no frame.
+    expect(frames.has('scatter')).toBe(false)
+  })
+
+  it('takes the narrowest measured member of a section', () => {
+    const widths: Record<string, number> = { 'chart-1': 627, 'chart-2': 560 }
+    const frames = pairFramesFor({ sections: [layout.sections[0]] }, pairedSources(), MANAGED_SCREEN_FIGURE_TYPE,
+      (id) => widths[id])
+    const frame = frames.get('chart-1')
+    if (!frame) throw new Error('the paired section must resolve a frame')
+    const at560 = resolvePairFrame({
+      charts: [1, 2].map((index) => ({ chartId: `chart-${index}`, labels: long })),
+      axisPx: MANAGED_SCREEN_FIGURE_TYPE.axisPx, typography: MANAGED_SCREEN_FIGURE_TYPE,
+      topBands: {}, slotWidth: 560,
+    }).labelGutter
+    expect(frame.labelGutter).toBe(at560)
+  })
+
+  it('keeps the declared default when no member has been measured yet', () => {
+    const sources = pairedSources()
+    const only = { sections: [layout.sections[0]] }
+    const unmeasured = pairFramesFor(only, sources, MANAGED_SCREEN_FIGURE_TYPE, () => undefined)
+    const fallback = pairFramesFor(only, sources, MANAGED_SCREEN_FIGURE_TYPE, () => DEFAULT_PAIR_SLOT_WIDTH_PX)
+    const pair = pairFramesFor(only, sources, MANAGED_SCREEN_FIGURE_TYPE)
+    expect(unmeasured.get('chart-1')).toEqual(fallback.get('chart-1'))
+    expect(pair.get('chart-1')).toEqual(fallback.get('chart-1'))
+  })
+})
+
+describe('the packed legend requirement decides the ceiling (task 160g)', () => {
+  // The reservation already packed the legend into the real paper width; the
+  // refusal still summed every entry vertically (80 x 19 = 1538) while the same
+  // legend packs into 530. One raw packed number must decide both.
+  //
+  // SCREEN PROFILE PINNED: 12 px entries - 80 x 19 + 18 = 1538 - is what the
+  // review measured, and it reproduces only at `MANAGED_SCREEN_FIGURE_TYPE`.
+  const SHORT = 80
+  const WIDTH = 1600
+
+  /** 80 short categories with typed whole-percent shares (100/80 = 1.25 -> 1%). */
+  function shortFixture(): { readonly names: readonly string[]; readonly result: ChartResult } {
+    const names = Array.from({ length: SHORT }, (_, index) => `Commercial ${String(index + 1).padStart(3, '0')}`)
+    const groups = [BRAND_A]
+    return {
+      names,
+      result: result({
+        groups,
+        rows: groups.flatMap((group) => names.map((segment) =>
+          row({ group: group.id, segment }, { value: known(100), share: known(1 / SHORT) }))),
+      }),
+    }
+  }
+
+  const definition = () => chart({
+    kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group',
+    segment_field: 'ad_type', segment_labels: 'percent',
+  })
+
+  it('draws 80 short categories whose packed band fits, instead of refusing them', () => {
+    const { names, result: fixture } = shortFixture()
+    expect(names.every((name) => name.length <= 16)).toBe(true)
+    const presentation = convertManagedChartPresentation(
+      definition(), fixture, { ...v2, viewport: { width: WIDTH, sizing: 'content' } },
+      MANAGED_SCREEN_FIGURE_TYPE,
+    )
+    const margin = presentation.figure.layout.margin as MarginContract
+    // The paper the legend really packs across at this width.
+    const paper = WIDTH - (margin.l ?? 0) - (margin.r ?? 0)
+    // The one raw packed number, from the same owner the reservation uses.
+    const packed = horizontalLegendBand(names, MANAGED_SCREEN_FIGURE_TYPE, paper)
+    expect(packed).toBe(530)
+    expect(packed).toBeLessThan(1200)
+    // The reservation IS that packed number and nothing is refused.
+    expect(margin.t).toBe(packed)
+    expect(presentation.figure.presentationLimit).toBeUndefined()
+    expect(presentation.figure.legendLimit).toBeUndefined()
+    expect(presentation.state).toEqual({ kind: 'ready' })
+    // Every entry is still drawn.
+    expect(presentation.figure.data.length).toBe(SHORT)
+  })
+
+  it('reports the real packed requirement on a legend that genuinely cannot fit', () => {
+    // A deliberately over-ceiling packed set: 200 short names in a narrow paper
+    // cannot pack under the 1200 px ceiling however they are wrapped.
+    const names = Array.from({ length: 200 }, (_, index) => `Commercial ${String(index + 1).padStart(3, '0')}`)
+    const groups = [BRAND_A]
+    const presentation = convertManagedChartPresentation(
+      definition(),
+      result({
+        groups,
+        rows: groups.flatMap((group) => names.map((segment) =>
+          row({ group: group.id, segment }, { value: known(100), share: known(1 / names.length) }))),
+      }),
+      { ...v2, viewport: { width: 500, sizing: 'content' } },
+      MANAGED_SCREEN_FIGURE_TYPE,
+    )
+    const margin = presentation.figure.layout.margin as MarginContract
+    const paper = 500 - (margin.l ?? 0) - (margin.r ?? 0)
+    const packed = horizontalLegendBand(names, MANAGED_SCREEN_FIGURE_TYPE, paper)
+    expect(packed).toBe(1200)
+    expect(margin.t).toBe(1200)
+    expect(presentation.figure.legendLimit?.requiredPx).toBeGreaterThan(1200)
+    expect(presentation.state).toEqual({ kind: 'legend_overflow_limit' })
+    expect(presentation.figure.data.length).toBe(200)
+  })
+})
+
 describe('legend ceiling is an explicit typed limit (task 160 repair)', () => {
   const CEILING_PX = 1200
   const PDF_AXIS_PX = 17

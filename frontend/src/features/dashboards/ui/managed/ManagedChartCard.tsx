@@ -91,6 +91,14 @@ export interface ManagedChartCardProps {
    * authority yet), so the card offers no export action at all.
    */
   exportCapture?: ManagedExportCaptureInput | null
+  /**
+   * Optional observer receiving the measured content-host width of this card's
+   * marked V2 plot, keyed by the declared chart id (task 160g).
+   *
+   * Relayed verbatim from the renderer, which measures it; the card never
+   * measures anything itself, so no card chrome can leak into the width.
+   */
+  onContentWidth?: (chartId: string, width: number) => void
 }
 
 /** The accessible name of the routine scope/coverage disclosure toggle. */
@@ -175,6 +183,7 @@ export function ManagedChartCard({
   coverage,
   v2,
   exportCapture,
+  onContentWidth,
 }: ManagedChartCardProps) {
   const entityScopeV2 = v2 !== undefined
   const state = classifyManagedChart(result, v2 ? chart : undefined)
@@ -346,7 +355,7 @@ export function ManagedChartCard({
       )}
 
       <ManagedChartRenderer chart={chart} result={result} showTitle={false} v2={v2}
-        replacePngModeBarButton={replacePngModeBarButton} />
+        replacePngModeBarButton={replacePngModeBarButton} onContentWidth={onContentWidth} />
     </Paper>
   )
 }

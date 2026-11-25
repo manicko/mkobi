@@ -1584,7 +1584,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
   })
 })
 
-describe('ManagedDashboardView paired structure geometry (task 160 recheck)', () => {
+describe('ManagedDashboardView paired geometry from the renderer content width (task 160g)', () => {
   beforeEach(() => {
     observers.length = 0
     vi.stubGlobal('ResizeObserver', class {
@@ -1599,35 +1599,39 @@ describe('ManagedDashboardView paired structure geometry (task 160 recheck)', ()
     })
   })
 
-  afterEach(() => { vi.unstubAllGlobals(); document.querySelectorAll('[data-slot-width]').forEach((node) => node.removeAttribute('data-slot-width')) })
+  afterEach(() => { vi.unstubAllGlobals() })
 
   /**
-   * Give the section grid and its first card a real measured box, then resolve
-   * every live observer. jsdom reports a zero rectangle, so the measured sizes the
-   * browser would report are supplied here explicitly; the template and gap come
-   * from the real MUI `sx` the layout applies.
+   * Report one content-host width, as the renderer's own ResizeObserver would.
+   *
+   * The width is delivered ONLY to the hosts of the named charts' plot boxes, so a
+   * measurement reaches the chart it belongs to and nothing else - which is exactly
+   * what a shared callback ref could never guarantee. Each observer owns the target
+   * it was given, so the mapping is the same one the renderer registers.
    */
-  function measureGrid(width: number, columns: 1 | 2) {
-    const gap = 16
-    const gridWidth = columns === 2 ? width * 2 + gap : width
-    const card = screen.getByTestId('managed-chart-slot-chart-1')
-    const grid = card.parentElement as HTMLElement
-    const rect = (boxWidth: number) => () => ({ width: boxWidth, height: 460, top: 0, left: 0, right: boxWidth, bottom: 460, x: 0, y: 0, toJSON: () => ({}) })
-    card.getBoundingClientRect = rect(width)
-    grid.getBoundingClientRect = rect(gridWidth)
-    grid.style.gridTemplateColumns = columns === 2 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)'
-    grid.style.columnGap = `${gap}px`
+  function report(chartIds: readonly string[], width: number) {
     act(() => {
       for (const entry of observers) {
-        entry.callback(entry.targets.map((target) => ({ target, contentRect: { width, height: 460 } }) as unknown as ResizeObserverEntry),
-          {} as ResizeObserver)
+        const widths = entry.targets.map((target) => {
+          const host = target.closest(`[data-testid^="managed-chart-plot-"]`)
+          const id = host?.getAttribute('data-testid')?.replace('managed-chart-plot-', '') ?? ''
+          return { target, contentRect: { width: chartIds.includes(id) ? width : 0, height: 460 } }
+        })
+        entry.callback(widths as unknown as ResizeObserverEntry[], {} as ResizeObserver)
       }
     })
   }
 
   const layoutOf = (cardId: string) => JSON.parse(
     within(screen.getByTestId(`managed-chart-card-${cardId}`)).getByTestId('plotly-values').dataset.layout ?? 'null',
-  ) as { margin?: { l?: number; r?: number }; yaxis?: { ticktext?: string[] } }
+  ) as { margin?: { t?: number; l?: number; r?: number }; yaxis?: { ticktext?: string[] } }
+
+  const bands = () => ({
+    duration: layoutOf('chart-1').margin ?? {},
+    share: layoutOf('chart-2').margin ?? {},
+  })
+
+  let unmountView: (() => void) | null = null
 
   async function renderStructurePair() {
     const dashboard = makeV2Dashboard()
@@ -1637,30 +1641,35 @@ describe('ManagedDashboardView paired structure geometry (task 160 recheck)', ()
       { kind: 'stacked_bar', period: 'profile_year', orientation: 'h', segment_field: 'duration_seconds', denominator: 'display_group', show_duration_average: true },
       { kind: 'share_bar', period: 'profile_year', orientation: 'h', segment_field: 'ad_type', denominator: 'display_group' },
     ]
-    binding.snapshot.charts = kinds.map((kind, index) => ({ ...chart, ...kind, id: `chart-${index + 1}`, code: `G0${5 + index}`, title: `Structure ${index + 1}` }))
+    // A paired section, then a FINAL single-column scatter: the shape whose
+    // last-rendered grid used to become every pair's width.
+    binding.snapshot.charts = [
+      ...kinds.map((kind, index) => ({ ...chart, ...kind, id: `chart-${index + 1}`, code: `G0${5 + index}`, title: `Structure ${index + 1}` })),
+      { ...chart, id: 'weekly-weight', code: 'G11', kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks', title: 'Weekly weight' },
+    ]
     binding.snapshot.layout = {
       top_filter_ids: ['audience'],
       stack_on_narrow_screens: true,
-      sections: [{ id: 'structure', chart_ids: ['chart-1', 'chart-2'], filter_ids: [] }],
+      sections: [
+        { id: 'structure', chart_ids: ['chart-1', 'chart-2'], filter_ids: [] },
+        { id: 'weekly-weight', chart_ids: ['weekly-weight'], filter_ids: [] },
+      ],
     }
     post.mockImplementation((_url, request) => {
       const data = makeV2Response(request, dashboard)
-      // Long real group names: the width is what decides their wrap, so the pair
-      // geometry can only pass if the measured slot reaches the frame.
       const groups = [
         { kind: 'brand' as const, id: 'brand:long-a', value: 'long-a', label: 'Синтетический длинный бренд один с наименованием' },
         { kind: 'brand' as const, id: 'brand:long-b', value: 'long-b', label: 'Синтетический длинный бренд два с наименованием' },
       ]
       data.charts = data.charts.map((chartResult) => ({
         ...chartResult,
-        groups,
-        rows: groups.map((group) => ({
-          key: { group: group.id, segment: chartResult.chart_id === 'chart-1' ? '10' : 'A' },
-          values: { value: { value: 100, reason: null }, share: { value: 1, reason: null } },
-        })),
-        // The G05 member declares the Av rail, so its result carries the duration
-        // annotations a real one does; without them the figure would legitimately
-        // reserve the narrow band instead (task 160 R4).
+        ...(chartResult.chart_id === 'weekly-weight' ? {} : { groups }),
+        rows: chartResult.chart_id === 'weekly-weight'
+          ? chartResult.rows
+          : groups.map((group) => ({
+            key: { group: group.id, segment: chartResult.chart_id === 'chart-1' ? '10' : 'A' },
+            values: { value: { value: 100, reason: null }, share: { value: 1, reason: null } },
+          })),
         ...(chartResult.chart_id === 'chart-1'
           ? {
             annotations: groups.map((group) => ({
@@ -1669,33 +1678,91 @@ describe('ManagedDashboardView paired structure geometry (task 160 recheck)', ()
             })),
           }
           : {}),
+        // The wide single-column scatter must really draw: it is the section whose
+        // grid used to become every pair's width.
+        ...(chartResult.chart_id === 'weekly-weight'
+          ? {
+            profile_scatter: {
+              year: 2026, x_center: { value: 7.5, reason: null }, y_center: { value: 100, reason: null },
+              points: groups.map((group, index) => ({
+                group, observed_weeks: 1 + index, total_rating: 100 + index * 30, aww: 20 + index,
+              })),
+            },
+          }
+          : {}),
       }))
       return Promise.resolve({ data })
     })
-    renderView(dashboard)
+    const view = renderView(dashboard)
+    unmountView = () => view.unmount()
     await waitFor(() => expect(within(screen.getByTestId('managed-chart-card-chart-2')).getByTestId('plotly-values')).toBeInTheDocument())
+    await waitFor(() => expect(within(screen.getByTestId('managed-chart-card-weekly-weight')).getByTestId('plotly-values')).toBeInTheDocument())
     return binding
   }
 
-  it('re-derives the paired gutter and wrap from the measured card slot width', async () => {
+  it('resolves the pair from its own members, not from the final wide scatter', async () => {
     await renderStructurePair()
-    measureGrid(900, 2)
-    const wide = layoutOf('chart-2')
-    measureGrid(300, 1)
-    const narrow = layoutOf('chart-2')
-    // A narrower measured slot wraps the group names shorter and reserves a
-    // smaller shared gutter, so the plot keeps a real bar area.
-    expect((narrow.margin?.l ?? 0)).toBeLessThan(wide.margin?.l ?? 0)
-    expect((narrow.margin?.l ?? 0)).toBeGreaterThanOrEqual(20)
-    expect((wide.margin?.l ?? 0)).toBeGreaterThan(20)
-    // The G05 member still carries its reserved Av rail at the narrow width.
-    expect(layoutOf('chart-1').margin?.r).toBe(96)
-    // Every group name survives the wrap, and both members share one gutter.
-    expect(narrow.yaxis?.ticktext?.map((line) => line.replaceAll('<br>', '')).length).toBe(2)
-    expect(layoutOf('chart-1').margin?.l).toBe(narrow.margin?.l)
-  })
-})
+    // SSR/first paint: nothing measured yet, the declared default applies.
+    expect(observers.length).toBeGreaterThanOrEqual(3)
+    // The paired members share the real 1366 content width; the final scatter is
+    // much wider. Handing that wide width to the pair is the defect this pins.
+    report(['chart-1', 'chart-2'], 627)
+    report(['weekly-weight'], 1334)
+    const at1366 = bands()
+    // Both members reserve ONE shared top band, whatever their own widths are.
+    expect(at1366.duration.t).toBe(at1366.share.t)
+    expect(at1366.duration.l).toBe(at1366.share.l)
+    // The G05 member keeps its Av rail band; the share member keeps the narrow one.
+    expect(at1366.duration.r).toBe(96)
+    expect(at1366.share.r).toBe(20)
+    // Every group name survives the wrap.
+    expect(layoutOf('chart-2').yaxis?.ticktext).toHaveLength(2)
 
+    // Narrow both members: the shared gutter shrinks because the section measures
+    // 320 now, and the frames follow their own members only.
+    report(['chart-1', 'chart-2'], 320)
+    const narrowed = bands()
+    expect((narrowed.share.l ?? 0)).toBeLessThan(at1366.share.l ?? 0)
+    expect(narrowed.duration.l).toBe(narrowed.share.l)
+    expect(narrowed.duration.t).toBe(narrowed.share.t)
+
+    // Returning to 1366 restores the earlier geometry exactly: no stale width and
+    // no accumulated state (resize return).
+    report(['chart-1', 'chart-2'], 1366)
+    report(['chart-1', 'chart-2'], 627)
+    expect(bands()).toEqual(at1366)
+    // The final wide scatter is single-member, so it is never a pair and receives
+    // no shared frame: its own geometry is the unpaired one, whatever it measured.
+    const scatterLayout = JSON.parse(within(screen.getByTestId('managed-chart-card-weekly-weight'))
+      .getByTestId('plotly-values').dataset.layout ?? 'null') as { margin?: { t?: number } }
+    expect(scatterLayout.margin?.t).not.toBe(at1366.duration.t)
+  }, 30_000)
+
+  it('stops reporting once the measured width no longer changes', async () => {
+    const binding = await renderStructurePair()
+    expect(binding.snapshot.layout.sections).toHaveLength(2)
+    report(['chart-1', 'chart-2'], 627)
+    const settled = bands()
+    // An unchanged measurement is deduplicated by the renderer itself: the same
+    // rounded width never re-enters the view, so the layout does not churn.
+    const before = observers.map((entry) => entry.targets.length)
+    report(['chart-1', 'chart-2'], 627)
+    report(['chart-1', 'chart-2'], 626.6)
+    expect(bands()).toEqual(settled)
+    expect(observers.map((entry) => entry.targets.length)).toEqual(before)
+  }, 30_000)
+
+  it('drops every observer on unmount and never reports a zero width', async () => {
+    await renderStructurePair()
+    report(['chart-1', 'chart-2'], 627)
+    const settled = bands()
+    // A collapsing host reports zero: it must never become a width.
+    report(['chart-1', 'chart-2'], 0)
+    expect(bands()).toEqual(settled)
+    unmountView?.()
+    expect(observers.every((entry) => entry.targets.length === 0)).toBe(true)
+  }, 30_000)
+})
 
 /**
  * Task 156 recheck: the compact category/entity control must show the friendly
