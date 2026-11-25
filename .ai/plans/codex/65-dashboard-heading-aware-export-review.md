@@ -1,6 +1,6 @@
 # Heading-aware export review at c7097885
 
-**Current disposition at `68142d3b` (2026-11-25):** [Plan 67](67-dashboard-measurement-and-search-boundaries.md) retains prior acceptances and records actual six-/twelve-page PDF and eight-PNG passes. Reopen 160 for production width/legend integration and 165 for pre-first-pass bracket refinement; both coding actions are ready. Codex owns downstream acceptance/replay. MVP remains 12/16 (75%).
+**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165 and DV2-3D. MVP is 13/16 (81.25%). Codex is executing the full-source target publication and remaining presentation/export matrix in this session; no implementation task is currently ready or required.
 
 Codex reviewed `c7097885` on **2026-11-24**. **Accept 163; reopen 160 on the real dense export path.** Retain 162/166/167. MVP remains **12/16 (75%)**; no release gate closes. No new implementation task is needed.
 

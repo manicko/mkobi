@@ -158,6 +158,7 @@ resolver. It issues no request and never mutates its input.
 | Snapshot (one projection) | `model/managedDashboardExportSnapshot.ts` | Serialized UTF-8 JSON key `mkobi.export.snapshot.v2` (version `2`); excludes actor, session revision and cache keys |
 | Coverage classifier | `model/managedMetricCoverage.ts` | The single derivation of a chart's coverage state, shared by the card affordance and the snapshot, so artifact and screen cannot disagree |
 | Commands + scheduling | `model/managedDashboardExport.ts` | `createManagedExportCommands(...)` → `exportManagedChartPng`, `exportManagedDashboardPdf`; one in-flight reservation (`busy` / `deferred`), no partial bytes |
+| Content render plan | `model/managedExportRenderPlan.ts` | One immutable geometry plan feeds admission, rendering and PDF placement. Content mode compiles at most eight unique widths inside the caller's starting-width ceiling, using measured heights and bounded refinement across resource/readability transitions. Fixed or omitted sizing retains explicit caller geometry. |
 | Offscreen render | `ui/charts/managedChartExportRenderer.ts` | Plotly `toImage` on the library's own `-5000px` host; 2× scale; shared by both formats |
 | Figure typography | `ui/charts/managedChartFigureType.ts` | Two profiles from one source: screen/PNG `12` px axis and `11` px label, PDF `17`/`17` px (the smallest size that clears the 9 pt floor at the A3 placement ratio) |
 | PNG metadata | `model/managedPngMetadata.ts` | Single uncompressed `iTXt` chunk keyed `mkobi.export.snapshot.v2`, inserted before `IEND` |
@@ -176,8 +177,25 @@ same constants. A **v1 artifact still parses as legacy**: a v1 metadata object i
 simply a v2 object whose `charts` is absent, which
 `parseManagedExportSnapshotMetadata` reports as `legacy: true` with no entries —
 the reader shows the artifact exactly as before and never invents a state. `note`
-is the short coverage text the card displayed (`Complete coverage`,
-`Partial coverage`, `No observations`) or `null`.
+is the shared coverage sentence the card displayed or `null`. Source facts and
+rated weeks retain distinct units. Legacy v2 artifacts containing the earlier
+short coverage words remain readable; the wording change does not change the
+snapshot version.
+
+**Figure geometry is shared and independently callable.** The screen, PNG and
+PDF consume the same capability-driven figure builders. Numeric display labels
+are rounded to whole numbers; analytical values and API ranking remain unchanged.
+The PDF page caption owns its chart title, while a single-chart PNG keeps its
+raster title.
+
+Each V2 renderer reports its measured content-host width through the optional
+`onContentWidth(chartId, width)` callback. The view resolves paired sections from
+their own members' widths, sharing wrapping, gutters and row spacing. Card chrome
+and unrelated section grids never supply that measurement. One packed legend
+requirement supplies both its reservation and its explicit overflow verdict;
+complete labels are not silently hidden to satisfy a size limit. These are
+presentation inputs and pure helpers, so resizing and palette changes do not
+alter analytical queries.
 
 
 **The PDF is encoded in the browser, not on the server.** There is no export

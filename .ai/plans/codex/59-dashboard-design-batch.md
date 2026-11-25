@@ -1,6 +1,6 @@
 # Dashboard design batch 155-165 — living execution roadmap
 
-**Current disposition at `68142d3b` (2026-11-25):** [Plan 67](67-dashboard-measurement-and-search-boundaries.md) retains prior acceptances and records actual six-/twelve-page PDF and eight-PNG passes. Reopen 160 for production width/legend integration and 165 for pre-first-pass bracket refinement; both coding actions are ready. Codex owns downstream acceptance/replay. MVP remains 12/16 (75%).
+**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165 and DV2-3D. MVP is 13/16 (81.25%). Codex is executing the full-source target publication and remaining presentation/export matrix in this session; no implementation task is currently ready or required.
 
 **Role:** Plan-level roadmap and semantic implementation plan. **Authority:** `.ai/plans/codex/58-dashboard-design-conformance.md` (read fully). **Audits consumed:** `.ai/tmp/audit-155-161.md`, `.ai/tmp/audit-162-165.md`. **Tasks preserved:** the eleven files `.ai/tasks/todo/155-...` through `165-...` (read fully; not modified).
 
@@ -21,25 +21,21 @@ Acceptance is **Codex-owned visually** (see 58 §"Codex acceptance sequence"). I
 
 ## 2. Current execution order
 
-DeepSeek can start **160 and 165a independently**. The current dense export works; retain its actual twelve-page artifact checks. 160 must correct the production content-host width witness and packed legend verdict. 165a must refine a failure bracket before the first pass. Codex consumes 165v/164 and the real-response matrix after their prerequisites pass. Current YAML review `codex_review_68142d3b` and Plan 67 supersede historical details below; 162/163/166/167 remain accepted.
+160/165 are accepted at `7dd97ca0`. Codex is restoring the full-source target and consuming 164/G-PRESENTATION/G-EXPORT in this session, then G-FINAL. No coding task is currently required. Review 68 and the canonical roadmap own current status; implementation details below are history.
 
 ## 3. Active dependencies
 
 ```mermaid
 flowchart TD
-    L["160 · Correct host measurement and legend verdict<br/>DeepSeek · Ready"]
-    P["165a · Refine pre-pass width bracket<br/>DeepSeek · Ready"]
-    V["165v · Content-plan acceptance<br/>Codex · Waits on 160 + 165a"]
-    E["164 · Final artifact/source-response matrix<br/>Codex · Waits on 165v"]
-    GP["G-PRESENTATION<br/>Codex · After 160 + real-response replay"]
+    R["35-file target publication<br/>Codex · In progress"]
+    E["164 · Real-response artifact matrix<br/>Codex · In progress"]
+    GP["G-PRESENTATION<br/>Codex · In progress"]
     GE["G-EXPORT<br/>Codex · After 164"]
     F["G-FINAL<br/>Codex · After visual gates"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    L --> V
-    P --> V
-    V --> E
-    L -.-> GP
+    R --> E
+    R -.-> GP
     E -.-> GE
     GP -.-> F
     GE -.-> F

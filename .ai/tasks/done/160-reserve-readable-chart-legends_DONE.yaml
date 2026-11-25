@@ -29,7 +29,7 @@ id: '160'
 title: Measure each paired plot host and share one packed legend verdict
 roadmap_milestone: DV2-3D
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -2197,3 +2197,21 @@ repair_68142d3b:
       measurement path with a final wide scatter, but only Codex's browser run can confirm
       the coerced geometry.
   blockers: []
+
+validate_gate: passed
+
+codex_review_7dd97ca0:
+  date: '2026-11-25'
+  revision: 7dd97ca0
+  verifier: Codex
+  report: .ai/plans/codex/68-dashboard-host-width-acceptance.md
+  verdict: accepted
+  evidence:
+  - 'Actual six-category 1366 browser: measured content width 627, gutter 142, plot tops 132/132, zero
+    paired row drift. At 1920 and return: 86/86, zero drift.'
+  - 390 stacks without adjacent label overlaps; full legend/Av text retained. Absolute row equality across
+    stacked cards is not a criterion.
+  - Packed 80-category band 530 under ceiling 1200 passes; genuine over-ceiling regression retained. Rail
+    threshold scan has no flagged/unflagged no-annotation band differences.
+  - Ordinary 3/30 matrix, current eight PNGs and 6/12-page PDFs pass; frontend 1651 tests, lint/build
+    pass.

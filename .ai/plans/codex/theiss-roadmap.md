@@ -2,7 +2,7 @@
 
 Codex owns this roadmap and the supporting plans in this folder. Agent batch plans and research live in the parent planning directory.
 
-**75% accepted · 12 of 16 milestones · Reviewed 2026-11-25**
+**81.25% accepted · 13 of 16 milestones · Reviewed 2026-11-25**
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -16,10 +16,10 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 | `B06-A0` · Shared session safety | Accepted | `83ba630e` and [browser evidence](../_code-context/theiss-b06-a0-browser-verification-2026-11-06.md) | — |
 | `DV2-3B` · Scoped host and controls | Accepted | `a7fafc50` | — |
 | `DV2-3C` · Trusted layout and context | Accepted | `8ca501ea`, design repairs 156/158 accepted in [Reviews 61–62](62-dashboard-rendering-boundaries.md) | — |
-| `DV2-3D` · Figures and palettes | In progress | Prior acceptances retained. Six-category production replay still drifts 44 px: pair receives the final single-column grid width. Packed overflow/rail predicate also need 160. [Review 67](67-dashboard-measurement-and-search-boundaries.md) | 160 · DeepSeek ready |
-| `DV2-3-VERIFY` · Live V2 browser acceptance | Blocked | Codex ran ordinary and six-category actual browser checks. G-PRESENTATION waits on 160; real-response reconstruction/replay remains Codex-owned afterward. | Codex · after 160 |
+| `DV2-3D` · Figures and palettes | Accepted | 160/165 acceptance at `7dd97ca0`: actual content-host witness, aligned desktop rows, packed legend verdict and retained full-label solver. [Review 68](68-dashboard-host-width-acceptance.md) | — |
+| `DV2-3-VERIFY` · Live V2 browser acceptance | In progress | Codex is restoring the 35-file source target in this session; all files transferred and worker preparation is running. Consume real responses next. | Codex · executing |
 | `B05` · V1 and shared browser regression | Accepted | Codex verified V1 and unmanaged routing, audience discovery, filters, keyboard selection, paging, Select all, Clear, and recovery from a failed option read on `8120387a` (`G-B05`). [Evidence](48-theiss-browser-handoff-acceptance.md#v1-browser-acceptance-on-2026-11-14) | — |
-| `DV2-4` · PNG and full-dashboard PDF | In progress | Eight PNGs and actual small/dense PDFs (6/12 A3 pages, nine checks each) pass. Pre-first-pass width bracket still skips feasible geometry. [Review 67](67-dashboard-measurement-and-search-boundaries.md) | 165a · DeepSeek ready; 165v/164 · Codex |
+| `DV2-4` · PNG and full-dashboard PDF | In progress | 165 accepted; eight current PNGs and actual six-/twelve-page PDFs pass. Codex continues 164 with the real source-data matrix. | 164 · Codex executing |
 | `B06` · Batch upload and reset | Accepted | 117 and 118 passed. Historical batch/reset acceptance retained; live reset suppressed a delayed chart response (`G-BATCH-ACCEPT`). Current presentation redesign is separately open. [Evidence](48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579) | — |
 | `DV2-5` · Integrated candidate and rollback | Accepted | Codex reconciled the accepted browser and batch evidence with the export retest and a rollback replay on the pinned `d28dc1a3` production image. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
 | `B07` · Installed candidate, sizing and real-data release | Accepted | Historical installed/sizing/full-data/publication acceptance retained in dated reviews. [Approved bounds](29-theiss-b07-approved-bounds.json), 047 r2, 098, 028 (`6268c023`); later deadline/query capacity amendments retained. Recovery is bookkeeping, not a new run. | — |
@@ -29,23 +29,19 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 
 Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
 
-Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. **165a/165v are two actions in task 165, not new task IDs.**
+Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. Tasks 160/165 are accepted; their dependency history remains in their archived records.
 
 ```mermaid
 flowchart TD
-    L["160 · Correct host measurement and legend verdict<br/>DeepSeek · Ready"]
-    P["165a · Refine pre-pass width bracket<br/>DeepSeek · Ready"]
-    V["165v · Content-plan acceptance<br/>Codex · Waits on 160 + 165a"]
-    E["164 · Final artifact/source-response matrix<br/>Codex · Waits on 165v"]
-    GP["G-PRESENTATION<br/>Codex · After 160 + real-response replay"]
+    R["35-file target publication<br/>Codex · In progress"]
+    E["164 · Real-response artifact matrix<br/>Codex · In progress"]
+    GP["G-PRESENTATION<br/>Codex · In progress"]
     GE["G-EXPORT<br/>Codex · After 164"]
     F["G-FINAL<br/>Codex · After visual gates"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    L --> V
-    P --> V
-    V --> E
-    L -.-> GP
+    R --> E
+    R -.-> GP
     E -.-> GE
     GP -.-> F
     GE -.-> F
@@ -54,10 +50,10 @@ flowchart TD
 
 ## Current work
 
-- **Reviewed `68142d3b`** · 1637 frontend tests, lint/build pass. Eight real PNGs and both actual small/dense PDFs pass independent inspection (six/twelve A3 pages, nine checks each). Retain these improvements; no release gate closes. [Review 67](67-dashboard-measurement-and-search-boundaries.md)
-- **Two ready corrections** · DeepSeek owns 160's actual content-host measurement and one packed legend verdict; 165a adds pre-first-pass failure-bracket refinement. Both existing tasks are reopened, independent for coding, with current contracts in `codex_review_68142d3b`.
-- **Codex next** · Final 165v acceptance follows 160; then complete 164 and restore/consume real API responses for G-PRESENTATION/G-EXPORT → G-FINAL. Ordinary/category-variation browser checks, pure boundary checks and all available actual artifact branches ran this review. A failed criterion remains implementation work, not an external staging blocker.
-- **Preserved scope / forecast** · Prior accepted tasks, B07 and unaffected milestones remain accepted; no backend/import/deployment rerun. No subagent was launched. TQ-03 independently needs CI-maintainer runner/PR inputs. No measured implementation ETA is available.
+- **Accepted at `7dd97ca0`** · 160 and 165; DV2-3D advances MVP to **13/16 (81.25%)**. Frontend 1651 tests, lint/build, eight real PNGs and six-/twelve-page PDFs pass. [Review 68](68-dashboard-host-width-acceptance.md)
+- **Codex execution** · Owned V2-only project `mkobi-082-design-7dd97ca0` restores all 35 source members through public APIs and the real worker. Preparation/publication is running; consume the browser and exact artifact matrix immediately afterward. No external user trigger is needed.
+- **Next gates** · Complete 164/G-EXPORT and real-response G-PRESENTATION, then run G-FINAL and synchronize release documentation. All remaining MVP actions are Codex-owned; no new implementation task is currently justified.
+- **Independent blocker / forecast** · TQ-03 still needs CI-maintainer runner/PR inputs. No measured implementation ETA is available; the running import has its existing bounded observation window.
 
 ## Repository test workflow
 

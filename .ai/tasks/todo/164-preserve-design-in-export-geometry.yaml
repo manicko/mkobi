@@ -26,7 +26,7 @@ title: Preserve design geometry and single titles in PNG and PDF
 roadmap_milestone: DV2-4
 executor: Codex
 type: verification
-status: pending
+status: in_progress
 priority: high
 depends_on: ['165', '167']
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -693,3 +693,20 @@ codex_review_68142d3b:
   remaining_work: After 160/165 repair acceptance, retain these completed artifacts and consume the final
     dense/source-response presentation/export matrix. Codex owns reconstruction and downstream G-PRESENTATION/G-EXPORT/G-FINAL
     actions. No renderer/encoder implementation task is authorized.
+
+codex_review_7dd97ca0:
+  date: '2026-11-25'
+  revision: 7dd97ca0
+  verifier: Codex
+  report: .ai/plans/codex/68-dashboard-host-width-acceptance.md
+  verdict: in_progress
+  next_action_owner: Codex
+  dependencies_verified:
+  - '160'
+  - '165'
+  - '167'
+  completed_checks:
+  - Eight current PNGs pass independent inspections.
+  - Both current actual PDFs, six/twelve A3 pages, pass all nine independent checks.
+  executing_action: Restore the complete 35-member source-data target through the owned API/worker, then
+    consume the real browser/artifact matrix in this session. The import is running, not externally blocked.

@@ -1,5 +1,7 @@
 # Dashboard measurement and width-search review
 
+**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165 and DV2-3D. MVP is 13/16 (81.25%). Codex is executing the full-source target publication and remaining presentation/export matrix in this session; no implementation task is currently ready or required.
+
 Codex reviewed **`68142d3b` on 2026-11-25**. **Reopen 160 and 165 for narrow corrections; retain all prior acceptances, including 163.** Both coding actions are ready independently. No release gate closes; MVP remains **12/16 (75%)**. No production/test code changed and no subagent was launched.
 
 ## Verified delivery

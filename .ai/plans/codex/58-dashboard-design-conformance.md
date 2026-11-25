@@ -2,7 +2,7 @@
 
 Reviewed 2026-11-22 by Codex against `3fe66a66`. This review **reopens visual/final acceptance**. The earlier 16/16 claim qualified functional/runtime evidence but overstated conformity to the supplied design. Data calculations, installed identity, sizing and publication evidence remain accepted in their recorded scope.
 
-**Current disposition at `68142d3b` (2026-11-25):** [Plan 67](67-dashboard-measurement-and-search-boundaries.md) retains prior acceptances and records actual six-/twelve-page PDF and eight-PNG passes. Reopen 160 for production width/legend integration and 165 for pre-first-pass bracket refinement; both coding actions are ready. Codex owns downstream acceptance/replay. MVP remains 12/16 (75%).
+**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165 and DV2-3D. MVP is 13/16 (81.25%). Codex is executing the full-source target publication and remaining presentation/export matrix in this session; no implementation task is currently ready or required.
 
 ## Authority and scope
 
@@ -62,12 +62,12 @@ All code belongs to DeepSeek V4.1 Flash. Codex owns actual visual consumption an
 | [157](60-dashboard-design-batch-review.md#task-verdicts-and-repair-contracts) | DV2-3C | Accepted at `b74397e0` | Correct period field and civil-date display. |
 | [158](61-dashboard-design-repair-recheck.md#verdicts) | DV2-3C | Accepted at `df028947` | Shell, section year and card chrome. |
 | [159](60-dashboard-design-batch-review.md#task-verdicts-and-repair-contracts) | DV2-3D | Accepted at `b74397e0` | Solid fills using the exact approved palettes. |
-| [160](../../tasks/todo/160-reserve-readable-chart-legends.yaml) | DV2-3D | Reopened · DeepSeek ready | Production host-width relay; same packed reservation/refusal; consistent paired rail predicate. |
+| [160](../../tasks/done/160-reserve-readable-chart-legends_DONE.yaml) | DV2-3D | Accepted at `7dd97ca0` | Actual host-width relay, packed verdict and rail policy pass. |
 | [161](61-dashboard-design-repair-recheck.md#verdicts) | DV2-3D | Accepted at `df028947` | Caption position, language and selected units. |
 | [162](../../tasks/done/162-supply-logical-figure-viewports_DONE.yaml) | DV2-3D | Accepted at `aff7b7af` | Actual width drives intrinsic screen sizing; explicit caller bounds remain authoritative. |
 | [163](../../tasks/done/163-place-scatter-labels-without-collisions_DONE.yaml) | DV2-3D | Accepted at `c7097885` | True work bound, normal30/dense60 placement and actual screen/PDF-profile geometry pass. |
-| [165](../../tasks/todo/165-plan-bounded-content-export-geometry.yaml) | DV2-4 | Reopened · DeepSeek coding ready; Codex acceptance after 160 | Refine resource/readability failure bracket before first pass; retain delivered search and actual dense PDF. |
-| [164](../../tasks/todo/164-preserve-design-in-export-geometry.yaml) | DV2-4 | Codex final acceptance ·165 | Both actual PDFs/eight PNGs pass; final repaired/source-response matrix follows 160/165. |
+| [165](../../tasks/done/165-plan-bounded-content-export-geometry_DONE.yaml) | DV2-4 | Accepted at `7dd97ca0` | Pre-pass bracket, bounded actual search and current dense PDF pass. |
+| [164](../../tasks/todo/164-preserve-design-in-export-geometry.yaml) | DV2-4 | Codex in progress | Current artifacts pass; real-source publication and browser matrix running. |
 | [166](../../tasks/done/166-detach-immutable-figures-for-plotly_DONE.yaml) | DV2-4 | Accepted at `aff7b7af` | Mutable renderer input detached from immutable plans; real PDF produced. |
 | [167](../../tasks/done/167-round-chart-display-labels_DONE.yaml) | DV2-3D | Accepted at `d2fb5359` | Whole-number labels; unchanged source values and API rank. |
 
@@ -78,4 +78,4 @@ All code belongs to DeepSeek V4.1 Flash. Codex owns actual visual consumption an
 3. Inspect actual per-chart PNGs and full PDF, including G01, the G05/G06 pair, G10 and page containing G11. Compare rendered geometry/colours to the reference and exact metadata to captured inputs. A passing metadata/CRC/font parser is necessary but does not establish visual fidelity.
 4. Record pass/fail against this table and exact revision. Reaccept DV2-3C, DV2-3D, G-PRESENTATION and G-EXPORT only after their criteria pass, then immediately reevaluate G-FINAL. The initial audit left 11/16 accepted; review 62 accepts DV2-3C, bringing current acceptance to **12/16 (75%)**. Remaining visual/final criteria still prevent 100%. B07's data/capacity checks and other unaffected milestones remain accepted; no full-inventory reimport is justified by this frontend-only repair.
 
-No duration estimate is supported by measured implementation work. The ready coding actions are 160 and 165 in Plan 67; the independent TQ-03 runner-input blocker is unrelated.
+No duration estimate is supported by measured implementation work. No coding action is currently required; Codex executes 164 and the real-source matrix in Plan 68; the independent TQ-03 runner-input blocker is unrelated.

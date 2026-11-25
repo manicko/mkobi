@@ -3,7 +3,7 @@ title: Refine a content-width failure bracket before the first passing width
 roadmap_milestone: DV2-4
 executor: DeepSeek V4.1 Flash
 type: implementation
-status: pending
+status: done
 priority: high
 depends_on:
 - '162'
@@ -1007,3 +1007,23 @@ repair_68142d3b:
     move, all by explicit path; the pre-existing managedDashboardPdfPlan.test.ts diff was left unstaged. The
     record_correction_20261125 block above is a later record-only commit.'
   acceptance_owner: Codex (final acceptance after 160)
+
+validate_gate: passed
+
+codex_review_7dd97ca0:
+  date: '2026-11-25'
+  revision: 7dd97ca0
+  verifier: Codex
+  report: .ai/plans/codex/68-dashboard-host-width-acceptance.md
+  verdict: accepted
+  dependencies_verified:
+  - '160'
+  - '162'
+  - '163'
+  evidence:
+  - Pre-pass transition tries 1600/1200/1090/1145/1172/1158/1151/1154 and accepts measured 1151/10400/47881600
+    within unchanged bounds.
+  - Current headed public export, true fixed/omitted compatibility, finite refusal, upward backtracking
+    and eight unique attempt bound pass.
+  - Actual 12-page dense PDF and six-page small PDF pass all nine independent checks; no stub is counted
+    as an artifact.
