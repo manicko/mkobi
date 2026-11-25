@@ -11,8 +11,10 @@
  *   - `fixed` (and an omitted policy) reproduces today's explicit-viewport
  *     contract exactly: the caller's width is used untouched and a budget breach
  *     is refused, never silently resized.
- *   - `content` searches a small, deterministic set of decreasing common widths
- *     for the widest one that fits every unchanged limit.
+ *   - `content` runs a bounded, deterministic width search for the widest compiled
+ *     plan that fits every unchanged limit: a measured descent, the refinement of an
+ *     observed resource/readability transition, then upward backtracking inside the
+ *     caller's starting width (see {@link contentSearch}).
  *
  * The module is independent of React, Plotly and the ports, so the UI and any
  * programmatic caller plan the same geometry.
@@ -266,6 +268,18 @@ interface Attempt {
   readonly cumulativeDecodedPixels: number
   readonly workingBytes: number
   readonly constraint: ManagedRenderPlanConstraint | null
+  /**
+   * Whether the caller's readability verdict — the complete-label check and the 9 pt
+   * print-floor check actually ran and PASSED — at this width. `null` when the caller
+   * supplied no verdicts (fixed/omitted mode), so a resource-only attempt never claims
+   * a readability outcome it did not measure.
+   */
+  readonly readable: boolean | null
+}
+
+/** Whether a constraint is a readability/height failure rather than a resource one. */
+function isReadabilityConstraint(constraint: ManagedRenderPlanConstraint): boolean {
+  return constraint === 'labels_incomplete' || constraint === 'pdf_floor'
 }
 
 function attemptAt(input: {
@@ -302,10 +316,15 @@ function attemptAt(input: {
     : !recompiled.labelsFit ? 'labels_incomplete' : !recompiled.pdfFloorOk ? 'pdf_floor' : null
   const hard = readability ?? constraintOf(input.width, heights, input.metadataBytes, input.pages)
   const constraint = hard ?? (exceedsBuffer(images, input.metadataBytes) ? 'buffer' : null)
-  return { width: input.width, charts, heights, totalLogicalHeight, cumulativeDecodedPixels, workingBytes, constraint }
+  const readable = recompiled === undefined ? null : readability === null
+  return {
+    width: input.width, charts, heights, totalLogicalHeight, cumulativeDecodedPixels, workingBytes,
+    constraint, readable,
+  }
 }
 /**
- * The content-mode width search (task 165 `repair_4d8ce734` / `validator_fixup_round6`).
+ * The content-mode width search (task 165 `repair_4d8ce734` / `validator_fixup_round6` /
+ * `repair_68142d3b`).
  *
  * The pre-repair search froze eight widths from the FIRST attempt's height and halved
  * them: from 1600 it tried 1600, 1308, then 654/436/327/261/218/186 and refused with
@@ -314,28 +333,39 @@ function attemptAt(input: {
  * at a smaller width makes the document TALLER — so a halving jump skips the feasible
  * neighbourhood entirely.
  *
- * The repaired policy runs in two deterministic phases, at most
+ * The repaired policy runs in three deterministic steps, at most
  * {@link CONTENT_HEIGHT_CANDIDATE_LIMIT} unique compiles in total (the caller's width
  * compiled once, every width deduplicated, every attempt inside the caller's ceiling):
  *
  *   1. DESCENT. Until some width passes, a failing attempt steps to its OWN resource
  *      estimate (`resourceWidthEstimate` over the heights just compiled, never the
  *      first attempt's frozen numbers).
- *   2. BACKTRACK. Once a width passes, that pass is a LOWER bound on the widest feasible
+ *   2. TRANSITION REFINEMENT. The descent records both ends of an observed interval:
+ *      the narrowest measured resource failure above and the readability failure it
+ *      descended into — the narrower width is cheap enough, yet its complete labels or
+ *      9 pt text do not fit. A readable width, if the descent is to find one without
+ *      walking single pixels, lies in that observed interval, so its midpoint is
+ *      compiled before descending further. `repair_68142d3b`: from 1600 the estimate
+ *      steps land on 1200 (still over the job cap) and then 1090 (readable band
+ *      missed); the observed midpoint of (1090, 1200) is 1145, which passes where the
+ *      old descent walked 1000/999/998/997/996 to a refusal. The bracket is built from
+ *      what was MEASURED, never from a constant, and only when it still holds an
+ *      unmeasured integer.
+ *   3. BACKTRACK. Once a width passes, that pass is a LOWER bound on the widest feasible
  *      width and the narrowest measured failure above it is the UPPER bound of its
  *      bracket. The search then probes the MIDPOINT of that bracket each time, which
  *      only ever RISES above the current pass — a real upward recompilation inside the
- *      caller's starting-width ceiling, not a formula. A rising probe that fails lowers
- *      the upper bound; one that passes raises the lower bound. When the bracket holds no
- *      unmeasured integer the widest feasible width it contains has been decided.
+ *      caller's starting-width ceiling, not a formula.
  *
  * ACCEPTANCE RULE, stated plainly: the accepted plan is the widest width MEASURED as
- * passing. It is the widest feasible width whenever the eight-attempt budget can resolve
- * the bracket around it; when a feasible island is wider than the remaining budget can
- * bisect, the search stops on a measured pass rather than claiming a width it never
- * compiled (deterministic and bounded — see the truncation case in the suite). With no
- * measured pass at all the result is the typed finite refusal of the narrowest attempt,
- * and nothing is rendered before a complete plan exists.
+ * passing. This is a BOUNDED SEARCH HEURISTIC, not a promise to discover every
+ * disconnected feasible island or the global optimum: it resolves the transitions it
+ * actually compiles and is bounded by the eight-attempt budget. When a feasible island
+ * is wider than the remaining budget can bisect, the search stops on a measured pass
+ * rather than claiming a width it never compiled (deterministic and bounded — see the
+ * truncation case in the suite). With no measured pass at all the result is the typed
+ * finite refusal of the narrowest attempt, and nothing is rendered before a complete
+ * plan exists.
  */
 function contentSearch(
   input: ManagedRenderPlanInput,
@@ -367,10 +397,18 @@ function contentSearch(
 /**
  * The next width to compile after one measured attempt.
  *
- * Before any pass this is the descent: a failure steps to its own resource estimate.
- * After a pass it is the backtrack: the midpoint of the bracket bounded below by the
- * widest measured pass and above by the narrowest measured failure. That midpoint is
- * always wider than the pass, so the attempt really does rise.
+ * Before any pass this is the descent, refined at an observed transition: a failure
+ * steps to its own resource estimate, unless the descent has measured a readability
+ * failure below an unreadable resource failure, in which case the midpoint of that
+ * observed interval is probed before descending further. After a pass it is the
+ * backtrack: the midpoint of the bracket bounded below by the widest measured pass and
+ * above by the narrowest measured failure. That midpoint is always wider than the pass,
+ * so the attempt really does rise.
+ *
+ * @param pending the attempt just measured
+ * @param attempts every measured attempt so far
+ * @param ceiling the caller's starting width
+ * @returns the next width, or null when no further inside-ceiling width is proposed
  */
 function nextContentWidth(
   pending: Attempt,
@@ -379,9 +417,14 @@ function nextContentWidth(
 ): number | null {
   const lower = widestPass(attempts)
   if (lower === null) {
-    // Descent, before any pass: the widest width this failure's OWN heights fit.
     const estimate = resourceWidthEstimate(pending.totalLogicalHeight, ceiling)
-    return Math.min(pending.width - 1, estimate)
+    // With no pass, a readability failure is the only lower bound on a wider width that
+    // could still read, so the interval it bounds is the one worth compiling next.
+    if (pending.readable === false) {
+      const bracket = transitionBracket(pending, attempts)
+      if (bracket !== null) return bracket
+    }
+    return normalStep(pending, estimate)
   }
   // From the first pass on, every probe bisects the bracket the pass bounds from below,
   // whether or not the previous probe was the failing upper bound.
@@ -393,6 +436,35 @@ function nextContentWidth(
   }
   if (upper - lower.width <= 1) return null
   return Math.floor((lower.width + upper) / 2)
+}
+
+/**
+ * The midpoint of the interval an observed resource/readability transition bounded.
+ *
+ * The descent reached `failure` (a readability failure). Above it, the narrowest
+ * measured resource failure is the upper end — the step that crossed out of the
+ * resource band — so a readable width, if the descent is to find one at all without
+ * walking single pixels, lies between the two. The bracket is built only from
+ * measurements already taken, never from a constant, and only when it holds an
+ * unmeasured integer narrower than the failure is it worth compiling.
+ *
+ * @returns the unmeasured midpoint width, or null when there is no such interval
+ */
+function transitionBracket(failure: Attempt, attempts: ReadonlyMap<number, Attempt>): number | null {
+  let upper: Attempt | null = null
+  for (const attempt of attempts.values()) {
+    if (attempt.width <= failure.width || attempt.constraint === null) continue
+    if (isReadabilityConstraint(attempt.constraint)) continue
+    if (upper === null || attempt.width < upper.width) upper = attempt
+  }
+  if (upper === null) return null
+  const midpoint = Math.floor((failure.width + upper.width) / 2)
+  return midpoint > failure.width ? midpoint : null
+}
+
+/** A plain descent step: the narrower of one pixel down and the resource estimate. */
+function normalStep(pending: Attempt, estimate: number): number {
+  return Math.min(pending.width - 1, estimate)
 }
 
 /** The widest measured attempt that passed every unchanged bound, or null. */

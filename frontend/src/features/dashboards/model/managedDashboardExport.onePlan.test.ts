@@ -674,4 +674,64 @@ describe('task 165 repair — the real headed dashboard from the 1600 start', ()
     expect(h.renders).toHaveLength(0)
     expect(h.encodeRequests).toHaveLength(0)
   })
+
+  /**
+   * The upward backtracking starts a search that PASSED once already accepted. The
+   * pre-first-pass transition is a different case: the first step of the descent crosses
+   * from a resource failure into a readability failure, and the readable width lies in the
+   * interval those two measured attempts bounded (task 165 `repair_68142d3b`).
+   *
+   * The same real eleven-family document is driven through the real command over a bounded
+   * band of starting widths. For each, the pages the command then places must cover the
+   * document, every placed image must clear the 9 pt floor at its own real scale, and no
+   * attempt may leave the band — and no start may render nothing.
+   */
+  it('produces a complete plan from every start in the readable band, not only from a passing start', async () => {
+    const capture = realDenseCapture()
+    for (const start of [1600, 1400, 1320]) {
+      const h = harness()
+      const run = createManagedExportCommands(h.ports).exportManagedDashboardPdf({
+        capture, viewport: { width: start, height: 650 }, sizing: 'content', signal: new AbortController().signal,
+      })
+      await settleAll(h)
+      await driveTo(() => h.encodeRequests.length === 1, `the PDF encoder from ${start}`)
+      h.encodeDeferreds.forEach((pending) => pending.resolve(PDF_BLOB))
+      artifact(await run)
+
+      expect(h.renders.map((render) => render.chartId)).toEqual([...REAL_CHART_IDS])
+      const widths = new Set(h.renders.map((render) => render.width))
+      expect(widths.size).toBe(1)
+      const [width] = [...widths]
+      // The accepted width is a real compile inside the caller's own ceiling, never the
+      // starting width skipped, never an out-of-band proposal.
+      expect(Number.isInteger(width)).toBe(true)
+      expect(width).toBeGreaterThan(0)
+      expect(width).toBeLessThanOrEqual(start)
+
+      const snapshot = h.encodeRequests[0].snapshot
+      const charts: Record<string, ManagedPdfChartGeometry> = {}
+      for (const render of h.renders) {
+        charts[render.chartId] = {
+          width: render.width, height: render.height, labelPt: drawnLabelPt(render.figure), typography: MANAGED_PDF_FIGURE_TYPE,
+        }
+      }
+      const plan = planManagedPdfPages({
+        snapshot, binding: capture.binding, charts,
+        title: MANAGED_PDF_DOCUMENT_TITLE, context: managedPdfSnapshotContext(snapshot),
+      })
+      if (!plan.ok) throw new Error(`the real page plan refused ${plan.reason} from ${start}: ${plan.chartCodes.join(',')}`)
+      const placed = plan.pages.flatMap((page) => page.blocks.filter((block) => block.kind === 'chart'))
+      expect(placed).toHaveLength(h.renders.length)
+      for (const block of placed) {
+        if (block.kind !== 'chart') continue
+        const ratio = Math.min(block.image.availableWidthPt / block.image.sourceWidth, block.image.availableHeightPt / block.image.sourceHeight)
+        expect(block.image.scaledLabelPt)
+          .toBeCloseTo(managedFigureSmallestTextPx(MANAGED_PDF_FIGURE_TYPE) * CAPTION_CSS_PX_TO_PT * ratio, 9)
+        expect(block.image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      }
+      const decoded = h.renders
+        .reduce((total, render) => total + render.width * render.height * MANAGED_EXPORT_LIMITS.imageScale ** 2, 0)
+      expect(decoded).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    }
+  })
 })

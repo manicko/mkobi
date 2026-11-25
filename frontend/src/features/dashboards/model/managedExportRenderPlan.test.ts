@@ -724,6 +724,157 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
   })
 })
 
+/**
+ * The pre-first-pass transition (task 165 `repair_68142d3b`, Codex review 68142d3b).
+ *
+ * The delivered descent steps every failure to its OWN resource estimate and the
+ * delivered backtrack climbs up from a PASS. Neither refines the interval a descent
+ * OPENS when it crosses out of a resource failure into a readability failure: from 1600
+ * the estimate lands on 1200 (still over the 48,000,000 job cap), whose own estimate is
+ * 1090 — a width that is CHEAP enough but whose printed text misses the 9 pt floor. The
+ * pre-repair planner then kept stepping down to 1000 and walked single pixels (999, 998,
+ * 997, 996) without ever compiling the readable 1100..1199 band, and refused.
+ *
+ * The rule under test is the OBSERVED bracket, never a fixture width: after a resource
+ * failure at W the descent probes an estimate E < W; when E fails readability the
+ * readable candidate lies in the interval (E, W) the two measurements just bounded, and
+ * its midpoint is compiled next. Here that midpoint is (1090 + 1200) / 2 = 1145, and the
+ * same planner started at 1150 admits at 47,840,000 decoded pixels.
+ *
+ * This is a BOUNDED heuristic: it resolves the transitions it compiles, not every
+ * disconnected feasible island and never the global optimum.
+ */
+const BRACKET_HEIGHT_RULE = {
+  /** At or above this width one chart is this tall... */
+  wide: { minWidth: 1400, height: 1000 },
+  /** ...between this band and `wide`... */
+  middle: { minWidth: 1200, height: 1100 },
+  /** ...between this band and `middle` (the readable floor)... */
+  inner: { minWidth: 1100, height: 1040 },
+  /** ...and below the floor band, taller AND unreadable. */
+  below: { height: 1200 },
+} as const
+const BRACKET_READABLE_FLOOR = BRACKET_HEIGHT_RULE.inner.minWidth
+const BRACKET_CHARTS = Array.from({ length: 10 }, (_, index) => ({ chartId: `bracket-${index}`, height: BRACKET_HEIGHT_RULE.wide.height }))
+
+function bracketHeight(width: number): number {
+  if (width >= BRACKET_HEIGHT_RULE.wide.minWidth) return BRACKET_HEIGHT_RULE.wide.height
+  if (width >= BRACKET_HEIGHT_RULE.middle.minWidth) return BRACKET_HEIGHT_RULE.middle.height
+  if (width >= BRACKET_HEIGHT_RULE.inner.minWidth) return BRACKET_HEIGHT_RULE.inner.height
+  return BRACKET_HEIGHT_RULE.below.height
+}
+
+/** What the OBSERVED document costs at a width, independently of the plan. */
+function bracketDecoded(width: number): number {
+  return width * bracketHeight(width) * BRACKET_CHARTS.length * MANAGED_EXPORT_LIMITS.imageScale ** 2
+}
+
+/** The widest readable width this synthetic document admits, derived from the rule. */
+function bracketWidestFeasible(): number {
+  let widest = 0
+  for (let width = BRACKET_READABLE_FLOOR; width <= DEFAULT_WIDTH; width += 1) {
+    if (bracketDecoded(width) <= MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob) widest = width
+  }
+  return widest
+}
+
+function bracketRecompute(width: number) {
+  const height = bracketHeight(width)
+  return {
+    charts: BRACKET_CHARTS.map((chart) => ({ chartId: chart.chartId, height })),
+    labelsFit: true,
+    pdfFloorOk: width >= BRACKET_READABLE_FLOOR,
+  }
+}
+
+function bracketPlan(overrides: Partial<Omit<PlanInput, 'charts' | 'recompute'>> = {}) {
+  const seen: number[] = []
+  const plan = planManagedExportRender({
+    charts: BRACKET_CHARTS,
+    defaultWidth: DEFAULT_WIDTH,
+    policy: 'content',
+    pages: 1,
+    ...overrides,
+    recompute: (width) => { seen.push(width); return bracketRecompute(width) },
+  })
+  return { plan, seen }
+}
+
+describe('planManagedExportRender — the pre-pass failure bracket is refined (task 165 repair_68142d3b)', () => {
+  it('refines the observed resource-to-readability transition before descending further', () => {
+    const widestFeasible = bracketWidestFeasible()
+    expect(widestFeasible).toBeGreaterThanOrEqual(BRACKET_READABLE_FLOOR)
+    expect(bracketDecoded(widestFeasible)).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(bracketDecoded(widestFeasible + 1)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+
+    const { plan, seen } = bracketPlan()
+    expect(plan.kind).toBe('planned')
+    if (plan.kind !== 'planned') return
+    expect(plan.width).toBeLessThanOrEqual(widestFeasible)
+    expect(plan.width).toBeGreaterThanOrEqual(BRACKET_READABLE_FLOOR)
+    expect(bracketDecoded(plan.width)).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    // The plan reports the geometry it measured, not a formula.
+    expect(plan.totalLogicalHeight).toBe(bracketHeight(plan.width) * BRACKET_CHARTS.length)
+    expect(plan.plannedDecodedPixels).toBe(bracketDecoded(plan.width))
+
+    // The observed transition: a RESOURCE failure directly above a READABILITY failure.
+    const stepTo = seen[1]
+    const transition = seen[2]
+    expect(bracketDecoded(stepTo)).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(stepTo).toBeGreaterThan(BRACKET_READABLE_FLOOR)
+    expect(transition).toBeLessThan(BRACKET_READABLE_FLOOR)
+    expect(transition).toBeGreaterThanOrEqual(1)
+    expect(transition).toBeLessThan(stepTo)
+    // The transition's midpoint is compiled NEXT: the readable midpoint of the interval the
+    // two measurements bounded, neither of the two ends, never a fixture literal.
+    const midpoint = Math.floor((transition + stepTo) / 2)
+    expect(midpoint).toBeGreaterThanOrEqual(BRACKET_READABLE_FLOOR)
+    expect(midpoint).toBeLessThan(stepTo)
+    expect(seen[3]).toBe(midpoint)
+    // The pre-repair sequence walked the unreadable widths down one pixel at a time.
+    expect(seen).toContain(plan.width)
+    expect(new Set(seen).size).toBe(seen.length)
+    expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    expect(seen.every((width) => width <= DEFAULT_WIDTH)).toBe(true)
+  })
+
+  it('admits the same document at once when the caller starts inside the bracket', () => {
+    const widestFeasible = bracketWidestFeasible()
+    const initial = Math.max(BRACKET_READABLE_FLOOR, widestFeasible - (widestFeasible - BRACKET_READABLE_FLOOR) / 2 | 0)
+    const { plan, seen } = bracketPlan({ defaultWidth: initial })
+    expect(plan.kind).toBe('planned')
+    if (plan.kind !== 'planned') return
+    // A feasible start whose OWN estimate also passes is accepted on the first compile.
+    expect(plan.width).toBe(initial)
+    expect(plan.plannedDecodedPixels).toBe(bracketDecoded(initial))
+    expect(plan.plannedDecodedPixels).toBeLessThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(seen).toEqual([initial])
+  })
+
+  it('never compiles the transition width twice and keeps the eight-attempt budget', () => {
+    const { plan, seen } = bracketPlan()
+    expect(plan.kind).toBe('planned')
+    expect(seen[0]).toBe(DEFAULT_WIDTH)
+    expect(seen.filter((width) => width === DEFAULT_WIDTH)).toHaveLength(1)
+    expect(new Set(seen).size).toBe(seen.length)
+    expect(seen.length).toBeLessThanOrEqual(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+  })
+
+  it('still refuses finitely when the whole ladder is unreadable', () => {
+    // Every width below the readable floor: the transition is refined, finds no readable
+    // midpoint, and the descent continues to the unchanged eight-attempt refusal.
+    const { plan, seen } = bracketPlan({ defaultWidth: BRACKET_READABLE_FLOOR - 1 })
+    expect(plan.kind).toBe('refused')
+    if (plan.kind !== 'refused') return
+    expect(plan.reason).toBe('render_failed')
+    expect(plan.evidence.failingConstraint).toBe('pdf_floor')
+    expect(plan.evidence.candidatesTried).toBe(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    expect(seen).toHaveLength(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    expect(new Set(seen).size).toBe(CONTENT_HEIGHT_CANDIDATE_LIMIT)
+    expect(seen.every((width) => width < BRACKET_READABLE_FLOOR)).toBe(true)
+  })
+})
+
 /*
  * The recording above is only trustworthy while it still equals what the REAL compiler
  * produces. These two cases re-run the export seam's own rule — compile every family at

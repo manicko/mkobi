@@ -783,3 +783,163 @@ codex_review_68142d3b:
   scope_rule: You are not alone. Own only pure planner/model tests and narrow companion fixture if necessary.
     Preserve task 160 figure/view changes, all other edits and the newline-only PDF test diff. No workspace-wide
     Git operations.
+repair_68142d3b:
+  date: '2026-11-25'
+  executor: DeepSeek V4.1 Flash
+  authority: .ai/plans/codex/67-dashboard-measurement-and-search-boundaries.md (section "165 - refine the failure bracket
+    before the first pass") + the codex_review_68142d3b block above + its pure boundary probe.
+  baseline_revision: 95ba7150
+  status: implemented
+  failure_reproduced: >-
+    From the pre-fix code at 95ba7150 the production pure planner, over ten charts whose
+    per-chart height/readability witness changes with width, refused after eight widths:
+    1600, 1200, 1090, 1000, 999, 998, 997, 996 with failingConstraint pdf_floor at 996.
+    The delivered descent stepped 1200 (resource failure at 48,000,000 decoded, the
+    unreadable resource band) to its own estimate 1090 (readability failure), then kept
+    descending to 1000 and walked single pixels while the readable 1100..1199 band was
+    never compiled. The same planner started at 1150 passed immediately at 47,840,000
+    decoded. Both ends of the transition were MEASURED (1090 readable=false, 1200 readable
+    resource failure); nothing about the fixture is used by production.
+  rule_implemented:
+    summary: >-
+      In the no-pass descent, when a measured readability failure has a measured resource
+      failure above it, the interval those two observations bound is refined: its integer
+      midpoint is compiled before descending further.
+    details:
+    - 'Attempt now carries `readable: boolean | null` — the caller''s complete-label and
+      9 pt verdicts actually ran and passed at that width. Fixed/omitted callers keep null
+      because `recompute` also implies both verdicts (attemptAt: readability === null).'
+    - 'nextContentWidth keeps its two documented branches and adds, between them, a
+      `transitionBracket(failure, attempts)` call guarded by `pending.readable === false`:
+      the narrowest measured attempt NARROWER than the failure is the lower end, the
+      narrowest measured NON-readability failure (resource: dimension/per_image/job/
+      metadata/pages/buffer) wider than it is the upper end, and the probe is
+      floor((lower + upper) / 2) when that is still wider than the failure.'
+    - 'The bracket is built only from measurements already in the attempt map; no 1145,
+      1100, 1200 or any other fixture width exists in production. With no integer left it
+      returns null and the plain descent continues.'
+    - 'The 1200 -> 1090 step alone also crosses resource into readability; the same rule
+      is subsumed (it is the one-step case of the recorded interval). The last-step-only
+      variant was implemented first and did NOT reproduce the review''s 1145 because the
+      estimate normally descends resource -> resource -> readability; it was replaced by
+      the chain-aware bracket.'
+    - 'After the first passing width the existing upward backtrack is unchanged: a pass is
+      the lower bound, the narrowest measured failure above it the upper bound, every probe
+      the midpoint (rising). Acceptance is the widest MEASURED pass. Eight unique compiles
+      including the initial one, the caller ceiling, dedupe, the typed finite refusal and
+      "no render before a complete plan" are unchanged.'
+    bounded_nature: >-
+      Documented in the contentSearch docstring and here: this is a bounded search
+      heuristic. It resolves the transitions it actually compiles inside the eight-attempt
+      budget; it does not promise to discover every disconnected feasible island and never
+      the global optimum.
+  measured_attempt_sequences:
+    harness: >-
+      Production pure planner over ten chart ids (chart-0..chart-9) with the codex probe's
+      witness: per-chart height 1000 for width >= 1400, 1100 for 1200..1399, 1040 for
+      1100..1199, 1200 below; labelsFit true everywhere; pdfFloorOk only for width >= 1100.
+      The sequence is exactly what the `recompute` callback received.
+    start_1600:
+      pre_fix: [1600, 1200, 1090, 1000, 999, 998, 997, 996]
+      pre_fix_outcome: refused render_failed / pdf_floor, candidatesTried 8
+      post_fix: [1600, 1200, 1090, 1145, 1172, 1158, 1151, 1154]
+      post_fix_outcome: planned width 1154, totalLogicalHeight 10400, decoded 48006400
+      note: >-
+        1145 is the observed midpoint of (1090, 1200) and the first passing compile; the
+        plan is the widest MEASURED pass, 1154, because the 1100..1199 band costs the same
+        10400 px total, so 1172/1158/1151/1154 are all feasible and 1172 was rejected only
+        by the unchanged eight-attempt budget exhausting the upward backtrack.
+    start_1150:
+      pre_fix: [1150]
+      pre_fix_outcome: planned, decoded 47840000 (matches the review)
+      post_fix: [1150]
+      post_fix_outcome: planned, decoded 47840000 (unchanged)
+      recorded_document:
+        what: >-
+          The recorded eleven-family geometry (src/test/managedExportRealFixture.ts) through
+          the same planner, so the delivered upward backtracking and the 1600 -> 1308 -> 1287
+          case are unchanged by the new rule.
+        start_1600: '[1600, 1308, 1287, 1297, 1292, 1289, 1288] -> planned 1287 / 47989656'
+        start_1360: '[1360, 1255, 1307, 1281, 1294, 1287, 1290, 1288] -> planned 1287 / 47989656'
+        start_1253: 'eight unique attempts -> typed refusal (render_failed / pdf_floor)'
+  public_command_measured:
+    command: 'cd frontend; npx vitest run src/features/dashboards/model/managedDashboardExport.onePlan.test.ts'
+    case: '"produces a complete plan from every start in the readable band, not only from a passing start"'
+    result: >-
+      realDenseCapture() through createManagedExportCommands(...).exportManagedDashboardPdf
+      with sizing content: start 1600 -> 1287, 1400 -> 1287, 1320 -> 1287; eleven renders at
+      one width each, real planManagedPdfPages placement, every placed scaledLabelPt equal
+      to smallestTextPx * pt * placedRatio and >= the 9 pt floor, decoded <= 48000000.
+    no_oracle: the case predates and is independent of the synthetic witness; it asserts only
+      the real command's real geometry and the unchanged limits.
+  failing_then_passing:
+    pre_fix:
+      how: >-
+        The new cases were written first and run against the unchanged planner; the
+        received sequence was printed verbatim with a temporary
+        `expect({kind, seen}).toEqual({kind: 'planned', seen: []})` probe, then the probe was
+        restored with the file editor. No git command was used.
+      command: cd frontend; npx vitest run src/features/dashboards/model/managedExportRenderPlan.test.ts -t "refines the observed resource-to-readability"
+      result: >-
+        1 failed: AssertionError expected { kind: 'refused', ... } to deeply equal
+        { kind: 'planned', seen: [] }; received seen [1600, 1200, 1090, 1000, 999, 998, 997,
+        996].
+    post_fix:
+      command: cd frontend; npx vitest run src/features/dashboards/model/managedExportRenderPlan.test.ts
+      result: 35 passed.
+  tests_added:
+    managedExportRenderPlan.test.ts:
+    - 'the pre-pass failure bracket is refined (task 165 repair_68142d3b)':
+      - >-
+        refines the observed resource-to-readability transition before descending further:
+        asserts plan.kind planned; the accepted width is <= the widest feasible width of the
+        rule and inside the readable band; the plan reports its measured geometry
+        (h*count, width*decoded); the step's ends are a decoded>cap width above the readable
+        floor and a readability failure below it; the annotated seen[3] equals the derived
+        midpoint floor((seen[2]+seen[1])/2); no duplicate; <= 8; every width <= 1600.
+      - >-
+        admits the same document at once when the caller starts inside the bracket: the start
+        (derived, not a literal) is compiled once and planned.
+      - never compiles the transition width twice and keeps the eight-attempt budget.
+      - >-
+        still refuses finitely when the whole ladder is unreadable: start = floor-1, eight
+        unique attempts, typed render_failed/pdf_floor.
+    managedDashboardExport.onePlan.test.ts:
+    - >-
+      the readable-band public-command case above (three starting widths, zero-render refusal
+      case preserved).
+    preserved_without_edits:
+    - '1600 -> 1308 -> 1287 upward backtracking (both files'' cases).'
+    - 'the 347-start/recorded-start determinism expectation (existing recorded case).'
+    - exhaustion within eight, zero-render refusal, fixed/omitted compatibility, immutable
+      plans, real placed-image floors, no duplicate compiles.
+  files:
+  - frontend/src/features/dashboards/model/managedExportRenderPlan.ts
+  - frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts
+  - frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
+  untouched:
+  - frontend/src/test/managedExportRealFixture.ts (the recorded geometry already modelled the
+    discontinuity; no change was required)
+  - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (not staged)
+  - >-
+    every 160 file (managedChartV2Figure.ts, pair frames, the view, the layout), the
+    renderer/encoder/port seams, limits, scale 2, the 9 pt floor, the snapshot/API schemas,
+    the selected scatter solver, and the exported contentWidthCandidates fallback helper.
+  gates:
+  - command: cd frontend; npx vitest run src/features/dashboards/model src/features/dashboards/ui/charts
+    status: passed
+    detail: 25 files, 592 tests.
+  - command: cd frontend; npx vitest run
+    status: passed
+    detail: 87 files, 1642 tests.
+  - command: .\Makefile.ps1 fe-lint
+    status: passed
+    detail: eslint . -> clean.
+  - command: cd frontend; npx tsc -b
+    status: passed
+    detail: exit 0.
+  - command: cd frontend; npm run build
+    status: passed
+    detail: exit 0 (5.28 s; only the pre-existing >500 kB chunk notice).
+  commit: see the console REPORT to the orchestrator (one conventional commit, owned paths only).
+  acceptance_owner: Codex (final acceptance after 160)
