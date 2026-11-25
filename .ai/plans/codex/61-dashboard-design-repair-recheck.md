@@ -1,6 +1,6 @@
 # Design repair recheck: 156, 158, 160–165
 
-**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165 and DV2-3D. MVP is 13/16 (81.25%). Codex is executing the full-source target publication and remaining presentation/export matrix in this session; no implementation task is currently ready or required.
+**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165. The completed real-response matrix exposes selected-label and dense-weekly readability defects: reopen 156 and prepare 168. DV2-3C/DV2-3D and presentation/export/final acceptance await these repairs; MVP is 11/16 (68.75%). Codex completed the ready live checks and retired its target. No full-inventory reimport is required.
 
 Codex reviewed committed revision **`df028947`** on **2026-11-23**. **Accept 158 and 161; reopen 156, 160, 162, 163, 164 and 165.** Previously accepted 155/157/159 remain accepted. No release gate closes; milestone acceptance remains **11/16 (68.75%)**. [Design authority](58-dashboard-design-conformance.md) · [Prior review](60-dashboard-design-batch-review.md) · [Current roadmap](theiss-roadmap.md).
 

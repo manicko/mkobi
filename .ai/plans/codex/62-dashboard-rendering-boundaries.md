@@ -1,6 +1,6 @@
 # Design repair review at 2d5592f7
 
-**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165 and DV2-3D. MVP is 13/16 (81.25%). Codex is executing the full-source target publication and remaining presentation/export matrix in this session; no implementation task is currently ready or required.
+**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165. The completed real-response matrix exposes selected-label and dense-weekly readability defects: reopen 156 and prepare 168. DV2-3C/DV2-3D and presentation/export/final acceptance await these repairs; MVP is 11/16 (68.75%). Codex completed the ready live checks and retired its target. No full-inventory reimport is required.
 
 Codex reviewed `2d5592f7` on 2026-11-23. **Accept 156 and DV2-3C. Reopen 160/162/163.** The buffer and typography repairs are independently verified, but **165 and 164 remain Codex-owned acceptance checks** waiting for their actual geometry/artifact prerequisites. A new independent implementation task, **166**, repairs the newly isolated immutable-plan/Plotly boundary. MVP acceptance advances to **12/16 (75%)**. No presentation, export or final release gate closes.
 

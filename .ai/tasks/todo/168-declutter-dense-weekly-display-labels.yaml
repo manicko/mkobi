@@ -1,0 +1,76 @@
+id: '168'
+title: Keep dense weekly ticks and totals readable in the shared figure
+roadmap_milestone: DV2-3D
+executor: DeepSeek V4.1 Flash
+type: implementation
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/68-dashboard-host-width-acceptance.md
+source_section: Remaining implementation fixes
+description: >-
+  The captured real 130-week G04 has 129 intersecting tick-label pairs and 31
+  intersecting total-label pairs at 1920. PDF page 3 also visibly overlaps.
+  Exact metadata, minimum font size and a successful download do not establish readability.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets: [stackedByPeriod, categoricalAxis, stackTotals]
+  - path: frontend/src/features/dashboards/ui/charts/managedWeeklyDisplayLabels.ts
+    optional: true
+    purpose: Extract the small pure label-budget policy only if it keeps the builder focused.
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - path: frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts
+  - path: docs/07-frontend/architecture.md
+architectural_decision:
+  boundary: >-
+    Presentation-only policy for the ISO-week chart kind, shared by screen, PNG
+    and PDF through the existing builder. Keep every category, bar, series, prior
+    value, missing-prior reason, hover value and numeric snapshot fact unchanged.
+    Do not narrow the date selection, aggregate weeks or hide entities.
+  policy: >-
+    Show a deterministic, evenly distributed subset of full ISO-week ticks and
+    corresponding total annotations when all labels cannot fit. Compute its
+    capacity from the actual logical plot width after the right legend/margins,
+    selected typography, longest formatted tick/total and a small explicit gap.
+    Include both endpoints when they fit. Use horizontal full ISO-week labels;
+    keep every label on small fixtures where they fit. The same selected indices
+    govern ticks and visible totals so their horizontal separation is sufficient.
+    Preserve all weekly totals through native hover, including weeks whose
+    annotation is omitted. Add the total to the existing hover customdata if
+    needed; retain existing entity, value and prior hover information.
+  simplicity: >-
+    Reuse current logical viewport and legend measurements. One linear pure
+    spacing policy is sufficient; no scatter solver, DOM-dependent calculator,
+    framework, new setting, dependency, API field or snapshot version. Omit
+    annotations only for presentation density, never analytical rows. Do not
+    reduce fonts or raise geometry/resource/deadline limits.
+acceptance_criteria:
+  - >-
+    Before fixing, demonstrate the 130-week failure with representative full ISO
+    labels. After fixing, tests at narrow/desktop/export widths and both existing
+    typography profiles show strictly increasing in-domain selected indices,
+    enough horizontal room for every selected label, retained endpoints when
+    feasible and all labels on a fitting small fixture. Derive assertions from
+    label sizes and positions rather than copying the configured stride.
+  - >-
+    Assert all 130 plotted categories, bar values, prior samples and missing-prior
+    states remain byte/value equivalent, and every total remains available in
+    hover. Annual G01/G02 and other chart families retain their current policy.
+  - >-
+    The public content export still consumes one immutable plan with unchanged
+    bounds and exact snapshots. Run focused renderer/conversion/export-plan
+    tests, lint, typecheck/build and the frontend suite once after the final edit.
+  - >-
+    Codex owns actual screen/PNG/PDF replay of the preserved real responses at
+    1920/1366/390 and PDF page 3 raster inspection. Implementation test success
+    supplies code evidence; it does not close G-PRESENTATION or G-EXPORT.
+evidence:
+  actual_browser: .ai/tmp/codex-review-7dd97ca0-20261125/real-browser-baked3/results.json
+  measured_response_replay: .ai/tmp/codex-review-7dd97ca0-20261125/real-replay-layout/results.json
+  pdf_raster: .ai/tmp/codex-review-7dd97ca0-20261125/real-browser-baked3/page-3.png
+  preserved_inputs: data/tmp_uploads/theiss/validation-replays/real-browser-7dd97ca0.zip
+verification_owner: Codex
+coordination: >-
+  You are not alone. Own only weekly label presentation and its focused tests/docs.
+  Task 156 owns filter controls and can run independently. Preserve accepted
+  160/165 geometry, scatter placement, palettes, integer formatting and other edits.

@@ -26,9 +26,10 @@ title: Preserve design geometry and single titles in PNG and PDF
 roadmap_milestone: DV2-4
 executor: Codex
 type: verification
-status: in_progress
+status: blocked
 priority: high
-depends_on: ['165', '167']
+depends_on: ['165', '167', '168']
+blocked_by: ['168']
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
 source_section: Settled technical decisions
 files:
@@ -708,5 +709,27 @@ codex_review_7dd97ca0:
   completed_checks:
   - Eight current PNGs pass independent inspections.
   - Both current actual PDFs, six/twelve A3 pages, pass all nine independent checks.
-  executing_action: Restore the complete 35-member source-data target through the owned API/worker, then
-    consume the real browser/artifact matrix in this session. The import is running, not externally blocked.
+  execution_history: The 35-member target restoration and real browser/artifact matrix completed in this session.
+    The real-result addendum below supersedes this interim in-progress disposition.
+
+
+codex_review_7dd97ca0_real:
+  date: '2026-11-25'
+  revision: 7dd97ca0
+  verifier: Codex
+  verdict: partial_acceptance
+  report: .ai/plans/codex/68-dashboard-host-width-acceptance.md
+  completed_checks:
+    - Actual 35-member public publication restored and consumed; 7112420 rows at revision 1.
+    - All four actual G01/G05/G10/G11 PNGs pass independent exact-snapshot and CRC checks.
+    - Actual 936773-byte seven-page A3 PDF passes all nine independent checks; raster inspected.
+    - G05/G06 and G09/G10 legends, solid fills, full labels and Av rail fit; G11 is readable.
+    - Current synthetic production and Vite-development artifacts retain their independent passes.
+  failed_criterion: G04 page 3 tick/total labels overlap on the dense real weekly response.
+  blocked_by: ['168']
+  next_action_owner: Codex after DeepSeek delivers 168
+  remaining_work: >-
+    Replay the preserved real responses with the reviewed production bundle,
+    inspect weekly screen/PNG/PDF geometry and exact metadata, then immediately
+    reevaluate G-EXPORT and G-FINAL. No new full-inventory import or encoder rewrite.
+  preserved_inputs: data/tmp_uploads/theiss/validation-replays/real-browser-7dd97ca0.zip

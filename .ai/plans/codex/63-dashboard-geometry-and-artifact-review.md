@@ -1,6 +1,6 @@
 # Dashboard review at aff7b7af
 
-**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165 and DV2-3D. MVP is 13/16 (81.25%). Codex is executing the full-source target publication and remaining presentation/export matrix in this session; no implementation task is currently ready or required.
+**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165. The completed real-response matrix exposes selected-label and dense-weekly readability defects: reopen 156 and prepare 168. DV2-3C/DV2-3D and presentation/export/final acceptance await these repairs; MVP is 11/16 (68.75%). Codex completed the ready live checks and retired its target. No full-inventory reimport is required.
 
 Codex reviewed `aff7b7af` on 2026-11-23. **Accept 162 and 166; reopen 160 and 163.** Task 164's independent small-production-PDF check passes. Full visual/export acceptance remains open. MVP remains **12/16 (75%)**; no release gate closes.
 

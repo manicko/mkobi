@@ -2,7 +2,7 @@ id: '156'
 title: Match the compact category and entity selection design
 roadmap_milestone: DV2-3C
 executor: DeepSeek V4.1 Flash
-status: done
+status: pending
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -371,3 +371,50 @@ codex_acceptance_recovery_20261124:
   tested_revision: 2d5592f7
   authority: .ai/plans/codex/62-dashboard-rendering-boundaries.md
   scope: Historical acceptance restored after the recorded workspace checkout; no new gate verdict.
+
+validate_gate: pending
+
+codex_review_7dd97ca0_real:
+  date: '2026-11-25'
+  revision: 7dd97ca0
+  verifier: Codex
+  verdict: reopened
+  report: .ai/plans/codex/68-dashboard-host-width-acceptance.md
+  evidence: .ai/tmp/codex-review-7dd97ca0-20261125/real-browser-baked3/header-1920.png
+  failed_criteria:
+    - A valid selected category becomes Unresolved selection after accepted option replacement.
+    - The valid selected audience becomes blank while the heading and request retain its real value.
+  traced_causes:
+    - ManagedV2MultiSelect drops an accepted label equal to its value, then ignores that current proof when building off-page resolvedOptions.
+    - SelectControl receives only current page options, without the already accepted selectedLabels fallback, so MUI cannot render a valid off-page audience.
+  next_action_owner: DeepSeek V4.1 Flash
+revision_instructions:
+  scope: >-
+    Repair the existing selected-label seam, including the small SELECT companion
+    in ManagedDashboardFilters. Preserve current request/controller semantics,
+    six-slot design, sizing, keyboard, paging, search, retry and clear behavior.
+  design: >-
+    Resolve current option labels first, then current accepted selectedLabels,
+    then the previously accepted label for a still-selected value. A label equal
+    to its row value is still a proven label and must survive page replacement.
+    Never invent a label for an opaque parameter id. Feed the same proof to the
+    V2 single-select display when its selected option is off-page; do not make
+    unreturned options selectable or perform local source filtering. Keep invalid
+    selection warnings independent of label retention. Prune retained values on
+    clear and fence retained presentation state on actor/dashboard/data-generation
+    authority changes using existing scope boundaries, without a global label cache.
+  tests: >-
+    Add failing-before-fix control/view tests for a real row label equal to its
+    value, valid-but-absent options with validity.valid proof, a distinct friendly
+    label and an opaque never-labelled id. Cover category/entity and audience
+    displays, search/page replacement, clear, invalidity and authority changes.
+    Preserve export labels, selection ids and query counts. Run focused filter/
+    view tests, lint and build; coordinate one final frontend suite with 168.
+  codex_acceptance: >-
+    Codex replays the preserved real API responses at 1920/1366/390, selecting
+    category and audience and then replacing their option pages. Both closed
+    fields must keep meaningful accessible labels; no source-data reimport.
+  companion_files:
+    - frontend/src/features/dashboards/ui/managed/managedDashboardLayoutState.ts
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+  preserved_inputs: data/tmp_uploads/theiss/validation-replays/real-browser-7dd97ca0.zip

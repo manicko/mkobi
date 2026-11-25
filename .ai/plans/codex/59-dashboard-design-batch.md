@@ -1,6 +1,6 @@
 # Dashboard design batch 155-165 — living execution roadmap
 
-**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165 and DV2-3D. MVP is 13/16 (81.25%). Codex is executing the full-source target publication and remaining presentation/export matrix in this session; no implementation task is currently ready or required.
+**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165. The completed real-response matrix exposes selected-label and dense-weekly readability defects: reopen 156 and prepare 168. DV2-3C/DV2-3D and presentation/export/final acceptance await these repairs; MVP is 11/16 (68.75%). Codex completed the ready live checks and retired its target. No full-inventory reimport is required.
 
 **Role:** Plan-level roadmap and semantic implementation plan. **Authority:** `.ai/plans/codex/58-dashboard-design-conformance.md` (read fully). **Audits consumed:** `.ai/tmp/audit-155-161.md`, `.ai/tmp/audit-162-165.md`. **Tasks preserved:** the eleven files `.ai/tasks/todo/155-...` through `165-...` (read fully; not modified).
 
@@ -17,25 +17,27 @@ Repair dashboard presentation so it conforms to the supplied design without dist
 - **DV2-3C + DV2-3D (screen):** 155, 156, 157, 158, 159, 160, 161, 162, 163.
 - **DV2-4 (export):** 165 then 164.
 
-Acceptance is **Codex-owned visually** (see 58 §"Codex acceptance sequence"). Implementors prove only figure/trace/helper contracts locally. After this batch, DV2-3C, DV2-3D, G-PRESENTATION and G-EXPORT may be reaccepted, then G-FINAL. Current roadmap acceptance is **12/16 (75%)**; the rest of G-FINAL is out of scope here.
+Acceptance is **Codex-owned visually** (see 58 §"Codex acceptance sequence"). Implementors prove only figure/trace/helper contracts locally. After this batch, DV2-3C, DV2-3D, G-PRESENTATION and G-EXPORT may be reaccepted, then G-FINAL. The initial batch baseline was **12/16 (75%)**; current status is in section 4; the rest of G-FINAL is out of scope here.
 
 ## 2. Current execution order
 
-160/165 are accepted at `7dd97ca0`. Codex is restoring the full-source target and consuming 164/G-PRESENTATION/G-EXPORT in this session, then G-FINAL. No coding task is currently required. Review 68 and the canonical roadmap own current status; implementation details below are history.
+160/165 are accepted at `7dd97ca0`. The completed source-response matrix reopens 156 and introduces independent 168. DeepSeek owns both ready repairs; Codex then replays 164/G-PRESENTATION/G-EXPORT and walks G-FINAL. Review 68 and the canonical roadmap govern current status; older implementation details below are history.
 
 ## 3. Active dependencies
 
 ```mermaid
 flowchart TD
-    R["35-file target publication<br/>Codex · In progress"]
-    E["164 · Real-response artifact matrix<br/>Codex · In progress"]
-    GP["G-PRESENTATION<br/>Codex · In progress"]
+    C["156 · Selected filter labels<br/>DeepSeek · Ready"]
+    W["168 · Readable weekly labels<br/>DeepSeek · Ready"]
+    E["164 · Real-response artifact retest<br/>Codex · Waits on 168"]
+    GP["G-PRESENTATION<br/>Codex · Waits on 156/168"]
     GE["G-EXPORT<br/>Codex · After 164"]
     F["G-FINAL<br/>Codex · After visual gates"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    R --> E
-    R -.-> GP
+    C -.-> GP
+    W -.-> GP
+    W --> E
     E -.-> GE
     GP -.-> F
     GE -.-> F
@@ -46,12 +48,12 @@ flowchart TD
 
 | Task | Status / owner |
 | --- | --- |
-| 155–159,161,162,163,166,167 | Accepted; dated evidence in owned review plans/current records |
-| 160 | DeepSeek ready: real headed export, width-aware horizontal bands and actual row gap |
-| 165 | Codex after 160; public full-resource geometry must pass unchanged admission/floor |
-| 164 | Available small PDF/PNG checks pass; Codex full headed/source-response artifact matrix after 165 |
+| 155,157–163,165–167 | Accepted; 160/165 independently accepted at `7dd97ca0`. |
+| 156 | Reopened; DeepSeek ready. Valid equal-value category labels and off-page audience labels disappear. |
+| 168 | New, independent DeepSeek task; width-budget G04 ticks/totals without changing weekly data. |
+| 164 | Codex verified real artifacts; blocked only on 168's weekly raster readability. |
 
-Three open YAMLs identify their next executor. 1617 tests/lint/build, eight PNG inspections, the actual small six-page PDF and isolated dense G11 PDF-profile geometry pass. The real dense document refuses on G05, while the test erases all section headings. [Plan 65](65-dashboard-heading-aware-export-review.md) governs dispatch; older implementation detail is history.
+Actual public publication, eleven-chart browser resize and four PNG/seven-page PDF inspections completed. Two real display defects remain; exact artifact checks pass. [Plan 68](68-dashboard-host-width-acceptance.md) owns evidence and the remaining repair contracts. MVP is 11/16 (68.75%); no repeat full inventory import.
 
 ## 5. Shared-file sequencing (single-writer discipline)
 
