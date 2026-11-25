@@ -941,5 +941,6 @@ repair_68142d3b:
   - command: cd frontend; npm run build
     status: passed
     detail: exit 0 (5.28 s; only the pre-existing >500 kB chunk notice).
-  commit: see the console REPORT to the orchestrator (one conventional commit, owned paths only).
+  commit: '6531b36c "fix(export): refine the pre-pass width bracket" — three source/test files plus this task file''s
+    move, all by explicit path; the pre-existing managedDashboardPdfPlan.test.ts diff was left unstaged.'
   acceptance_owner: Codex (final acceptance after 160)
