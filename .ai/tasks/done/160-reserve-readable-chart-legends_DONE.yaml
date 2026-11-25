@@ -2135,9 +2135,26 @@ repair_68142d3b:
       untouched: the export path compiles no pair frame, so `ownPaperWidth` is not reachable
       from it.
     measured:
-      '655 flagged-no-rail': 'frame topBand 76, gutter 25 - identical to the unflagged control (76 / 25)'
-      'real rail member': 'keeps its band: margin.r = averageRailBandPx(...) and the rail paper (narrower) packs 132 for the six entries'
-      'frame-free export': 'G05 h 360 {t 76, r 96, b 54, l 25}; G06 h 360 {t 86, r 20, b 54, l 25}; G06 declared-no-rail h 360 {t 86, r 96, b 54, l 25} - byte-identical on HEAD 152a5a68 and this tree at 1600/1287/960'
+      note: >-
+        Two different paths, kept apart on purpose. The PAIR path compiles with a
+        pair frame at the measured slot; the EXPORT path compiles no pair frame at
+        all. The previous revision conflated them: it quoted 76 / 25 (the frame-free
+        export values) for the 655 pair row.
+      reproduce: >-
+        A throwaway vitest probe ran the committed case's own fixture through
+        pairFramesFor + convertManagedChart at slot 655 with the screen profile
+        (gutter 84 for this fixture's 3 short group labels; a longer-label fixture
+        resolves a wider gutter, but the band comparison is unchanged); deleted after
+        reading. The committed test charges the rail band only to a member that
+        actually draws the rail already asserts topBand 86 at 655 and 627.
+      pair_path:
+        '655 flagged-no-rail': 'frame topBand 86, gutter 84; margin {t 86, l 84, r 20}, paper 551 - identical to the unflagged control (topBand 86, gutter 84, margin {t 86, l 84, r 20}, paper 551)'
+        '627 flagged-no-rail': 'frame topBand 86, gutter 84 (the committed case asserts 86 at both slots)'
+        'real rail member (G05, flag + annotations)': 'keeps the rail band: margin.r = 96 = averageRailBandPx(...), paper 475 (the narrower rail paper); that paper packs 132 for the six entries where the non-rail paper packs 86'
+        'pre-fix': 'the declared-but-rail-less member was charged averageRailBandPx from the flag alone, so at 655 its band was 132 instead of 86 - the expected 132 to be 86 failure'
+      export_path_frame_free:
+        '655 flagged-no-rail': 'margin {t 132, r 96, b 54, l 84} - the export path compiles no pair frame, so ownPaperWidth is not reachable from it'
+        'G05 / G06 / G06 declared-no-rail @1600,1287,960': 'h 360 each: G05 {t 76, r 96, b 54, l 25}, G06 {t 86, r 20, b 54, l 25}, G06 declared-no-rail {t 86, r 96, b 54, l 25} - byte-identical on HEAD 152a5a68 and this tree'
     pre_fix_failure_verbatim: |
       FAIL src/features/dashboards/ui/charts/managedChartConversion.test.ts >
         bounded content-aware legends and aligned paired rows (task 160) >
