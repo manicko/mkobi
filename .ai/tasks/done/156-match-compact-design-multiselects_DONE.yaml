@@ -424,11 +424,17 @@ repair_7dd97ca0_real:
     Option A. Parity is achievable: the export already displays a row option
     value as its own label, so mirroring that on screen is parity, not divergence.
   real_controls_evidence: >-
-    .ai/tmp/codex-review-7dd97ca0-20261125/fixtures.json: audience carries
-    binding=row, kind=select and no options_from_data; category carries
-    binding=row, kind=multiselect and no options_from_data; dimension_mode carries
-    binding=parameter (the genuine opaque case). An absent options_from_data on a
-    row control therefore reads as a row option control.
+    Corrected per Validator round 8 (R-156-4). The authoritative browser capture
+    .ai/tmp/codex-review-7dd97ca0-20261125/real-browser-baked3/detail.json records
+    audience as binding=row, kind=select with options_from_data === true and
+    category as binding=row, kind=multiselect with options_from_data === true.
+    Both remain row option controls because the predicate only excludes false, so
+    the earlier "no options_from_data" wording was inaccurate evidence for a
+    conclusion that still holds. dimension_mode is binding=parameter with
+    options_from_data === false. entity_ids is binding=parameter with
+    options_from_data === true, which makes the binding === 'row' half of the
+    predicate load-bearing: it is the one real control that is options-backed yet
+    parameter-bound and therefore never promotes.
   rule:
     row_option_control: "binding === 'row' && options_from_data !== false"
     rejected_value_promotion: "binding === 'parameter' never promotes, even when validity.valid contains the value"
@@ -464,6 +470,15 @@ repair_7dd97ca0_real:
       received: "category-a"
   guard_test:
     name: "parameter-binding control whose value is in validity.valid stays unresolved"
+    scope: >-
+      Synthetic fixture, not a real page. The guard renders a binding: 'parameter'
+      control whose value appears only in validity.valid and not in the returned
+      page, and asserts it stays unresolved. It proves non-promotion for an
+      unlabelled parameter value; it does not exercise the real dimension_mode
+      page, which returns distinct labels (brand -> Бренд, advertiser ->
+      Рекламодатель) and therefore resolves through the page-label tier, not the
+      opaque case. The real opaque-binding evidence is entity_ids
+      (binding=parameter with options_from_data === true).
     result: "passes; a binding: 'parameter' control is never promoted by eligibility"
   isRowOptionControl_reuse: >-
     The one-word export on isRowOptionControl in
