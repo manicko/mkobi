@@ -148,27 +148,33 @@ implementation_20261126:
       - 'form-data 4.0.5 -> 4.0.6 (axios range ^4.0.5 -> ^4.0.6; hasown ^2.0.2 -> ^2.0.4, mime-types ^2.1.12 -> ^2.1.35)'
       - 'react-router 7.15.0 -> 7.18.7 (peerDependencies gain optional @types/react; react-router-dom pins 7.18.7)'
       - 'react-router-dom 7.15.0 -> 7.18.7'
-      - 'zod 4.4.3 -> 4.6.7 (eslint-plugin-react-hooks zod-validation-error entry dedupes onto it)'
+      - 'zod 4.4.3 -> 4.6.7 (single shared resolution for frontend and eslint-plugin-react-hooks; no dedupe performed)'
       - 'new https-proxy-agent 5.0.1 and agent-base 6.0.2 subtrees (axios dependency)'
     required_transitive_bumps:
-      - 'hasown 2.0.3 -> 2.0.4 (form-data range^)'
-      - 'es-object-atoms 1.1.1 -> 1.1.2 (via transitive range resolution)'
-      - 'set-cookie-parser 2.7.2 -> 2.7.3 (react-router ^2.6.0 range)'
-      - 'legacy lockfile v3 dependency map mirrors each of the above'
+      - 'hasown 2.0.3 -> 2.0.4 (range-forced by form-data ^2.0.4)'
+      - 'follow-redirects 1.16.0 -> 1.16.3 (range-forced by axios ^1.16.2)'
+      - 'form-data 4.0.5 -> 4.0.6 (range-forced by axios ^4.0.6)'
+    range_permitted_fresh_picks:
+      - 'es-object-atoms 1.1.1 -> 1.1.2 (permitted by get-intrinsic ^1.1.1; not forced)'
+      - 'set-cookie-parser 2.7.2 -> 2.7.3 (permitted by react-router ^2.6.0; not forced)'
+    legacy_lockfile_map:
+      - 'the legacy lockfile v3 dependency map mirrors every version change above'
     incidental_and_unrelated:
       - >-
         license fields (mostly "license": "MIT") were added to ~25 pre-existing
         entries npm touched while rewriting the tree. These are metadata-only
         (no version, resolved URL, integrity or dependency change) and came from
         npm install, not from an override or audit fix.
+    dedupe: 'No dedupe of unrelated duplicates occurred.'
     unrelated_version_changes: none
     justification: >-
       No unrelated package version changed. The two unrelated-looking entries
-      (agent-base, https-proxy-agent) are new axios dependencies, and the three
-      transitive bumps are the ranges axios/form-data/react-router require. No
-      npm dedupe of unrelated duplicates occurred, so there was nothing to
-      strip further: every version change is in the three families or their
-      required transitives.
+      (agent-base, https-proxy-agent) are new axios dependencies. Three bumps are
+      forced by their parents' ranges (follow-redirects, form-data, hasown); two
+      are range-permitted fresh picks (es-object-atoms, set-cookie-parser). Every
+      version change is in the three families or their required transitives, and
+      no dedupe of unrelated duplicates occurred, so there was nothing to strip
+      further.
   compatibility:
     defect_found: false
     evidence: >-
