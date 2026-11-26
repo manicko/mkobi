@@ -91,13 +91,21 @@ implementation_20261126:
   hover: "weekly bar customdata appends 'Total <formatted>' from the same totalLabel()/stackTotals strings; entity/value/share and the prior trace are unchanged"
   rotation: "weekly axis states tickangle: 0; the source never set an angle, so the captured 15x64 rotated boxes were Plotly auto-rotation on 130 crowded category labels; the budget + tickangle keep them horizontal"
   measured:
-    pre_fix_failure_verbatim:
-      catalog_shape_130_at_1571: "width 1571 screen | N 130 ticks 130 totals 130 | pitch 12.08 | tickOverlaps 635 | totalOverlaps 257"
-      catalog_shape_130_at_1043: "width 1043 screen | N 130 ticks 130 totals 130 | pitch 8.02 | tickOverlaps 1004 | totalOverlaps 510"
-      catalog_shape_130_pdf_1466: "width 1466 pdf | N 130 ticks 130 totals 130 | pitch 11.28 | tickOverlaps 1004 | totalOverlaps 510"
-      catalog_shape_130_pdf_688: "width 688 pdf | N 130 ticks 130 totals 130 | pitch 5.29 | tickOverlaps 2169 | totalOverlaps 1125"
-      catalog_shape_130_phone_94: "width 94 screen | N 130 ticks 130 totals 130 | pitch 0.72 | tickOverlaps 7755 | totalOverlaps 4982"
-      note: "captured by re-importing the HEAD (3631b92a) builder blob from .ai/tmp/probe-168 into a throwaway src copy, deleted after capture; it matches the ops record shape (129/31 at 1920, where 130 ticks are 10.9 px apart)"
+    pre_fix_browser_replay:
+      source: ".ai/tmp/codex-review-7dd97ca0-20261125/real-replay-layout/results.json (weekly box of managed-chart-card-weekly-brand-comparison, revision 7dd97ca0; the card draws 1838 px wide at the 1920 viewport)"
+      predicate: "collector's own (real-replay-layout.cjs:119): boxes as getBoundingClientRect {x,y,w,h}; two boxes intersect when min(x+w)-max(x) > 0.5 AND min(y+h)-max(y) > 0.5; count every unordered pair once"
+      derivation_script: ".ai/tmp/probe-168/rederive-129-31.cjs (node .ai/tmp/probe-168/rederive-129-31.cjs)"
+      derived: "130 tick boxes -> 129 intersecting pairs; 130 total boxes -> 31 intersecting pairs"
+      recorded_in_artifact: "tickOverlaps 129, totalOverlaps 31 (equal: true)"
+      reduction_path: "PDF page 3 repeats the same builder output for the same chart, so the same 129/31 intersection pattern is repeated on that page"
+      shape: "130 distinct full ISO ticks, pitch 10.90-10.91 px, every tick box 15x64 (rotated); 130 totals on one row, w 7.16/14.3/21.44, h 13"
+    synthetic_probe_all_pairs:
+      metric: "all pairwise logical-box overlaps at the 130-tick pitch — a DIFFERENT, coarser metric than the browser predicate: it counts every overlapping logical pair at the synthetic category pitch, not the rendered rect intersection above"
+      probe: "re-imported the HEAD 3631b92a builder blob from .ai/tmp/probe-168 into a throwaway src copy, deleted after capture; each row below is one real run at the stated width"
+      rows_derived_from_real_runs:
+        catalog_shape_130_at_1571: "N 130 ticks 130 totals 130 | pitch 12.08 | tickOverlaps 635 | totalOverlaps 257"
+        catalog_shape_130_at_1043: "N 130 ticks 130 totals 130 | pitch 8.02 | tickOverlaps 1004 | totalOverlaps 510"
+      relation_to_browser_replay: "same 130 ticks, different counting rule: the browser replay intersects rendered rects (15x64 rotated boxes) at the image's 10.9 px pitch and finds 129/31; the synthetic metric compares logical text widths at 1571/1043 px category pitch and finds 635/257 at 1571 and 1004/510 at 1043. They are not the same measurement and neither equals the other"
     selected_indices_130_weeks:
       "1366 screen": "count 13, totals 13, idx [0,11,22,32,43,54,65,75,86,97,108,118,129]"
       "1838 screen": "count 19, totals 19, idx [0,7,14,22,29,36,43,50,57,65,72,79,86,93,100,108,115,122,129]"
