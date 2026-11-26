@@ -50,6 +50,7 @@ import {
   type ManagedObservedRange,
 } from '../../model/managedDashboardState'
 import { ManagedV2MultiSelect } from './ManagedV2MultiSelect'
+import { isRowOptionControl } from '../../model/managedDashboardExportSnapshot'
 
 /** Shown for a declared control this renderer cannot evaluate. */
 export const UNSUPPORTED_MANAGED_CONTROL_MESSAGE =
@@ -93,10 +94,12 @@ interface ManagedDashboardFiltersProps extends ManagedOptionActions {
   observedRange: ManagedObservedRange
   headerExtra?: ReactNode
   /**
-   * Friendly labels resolved for selected values, keyed by control id then value.
-   * They cover options that left the current page under the current authority.
+   * Accepted proof resolved for selected values, keyed by control id then value.
+   * It covers options that left the current page under the current authority.
    */
   selectedLabels?: Record<string, Record<string, string>>
+  /** The accepted relation's eligible values per control (`validity.valid`). */
+  acceptedValidValues?: Record<string, readonly string[]>
 }
 
 /** The declared filters named by the layout's top_filter_ids, in declared order. */
@@ -145,6 +148,7 @@ export function ManagedDashboardFilters({
   optionSearch,
   onSearchOptions,
   selectedLabels,
+  acceptedValidValues,
   headerExtra,
 }: ManagedDashboardFiltersProps) {
   const controls = topControls(filters, topFilterIds)
@@ -201,6 +205,7 @@ export function ManagedDashboardFilters({
               onLoadMore={onLoadMore}
               onRetryOptions={onRetryOptions}
               selectedLabels={selectedLabels?.[filter.id]}
+              acceptedValidValues={acceptedValidValues?.[filter.id] ?? optionPages[filter.id]?.validity?.valid}
               hasMore={hasMoreOptions?.[filter.id]}
               busy={busyControlId === filter.id}
               actionError={optionErrors?.[filter.id]}
@@ -237,6 +242,12 @@ export interface ManagedFilterControlProps {
   onSearchOptions?: (controlId: string, search: string) => void
   /** Friendly labels for this control's selected values that left the page. */
   selectedLabels?: Readonly<Record<string, string>>
+  /**
+   * The accepted relation's eligible values (`validity.valid`) for this control.
+   * A row option control reads an eligible selected value as its own label, which
+   * is the export's rule; an opaque parameter id is never promoted.
+   */
+  acceptedValidValues?: readonly string[]
 }
 
 /**
@@ -265,6 +276,7 @@ export function ManagedFilterControl({
   searchValue,
   onSearchOptions,
   selectedLabels,
+  acceptedValidValues,
 }: ManagedFilterControlProps) {
   const slot = resolveRequestSlot(filter, entityScopeV2)
   const label = filter.label
@@ -290,6 +302,9 @@ export function ManagedFilterControl({
             : options}
           invalidValues={invalidValues}
           allowEmpty={slot !== ManagedRequestSlot.DIMENSION_MODE}
+          selectedLabels={selectedLabels}
+          rowOptionControl={isRowOptionControl(filter)}
+          acceptedValidValues={acceptedValidValues}
         />
       )
 
@@ -315,6 +330,8 @@ export function ManagedFilterControl({
             onRetry={onRetryOptions}
             onClear={() => onChange([])}
             selectedLabels={selectedLabels}
+            rowOptionControl={isRowOptionControl(filter)}
+            acceptedValidValues={acceptedValidValues}
           />
         )
       }
@@ -419,18 +436,83 @@ interface SelectControlProps {
   options: OptionValue[]
   invalidValues: string[]
   allowEmpty?: boolean
+  /**
+   * Accepted proof for this control's selected values under the current
+   * authority. It renders a value whose option is off the current page without
+   * making that option selectable.
+   */
+  selectedLabels?: Readonly<Record<string, string>>
+  /**
+   * Whether this control is a row option control whose values the API names by
+   * themselves, so an eligible off-page selected value is its own label. The
+   * caller passes the export's own predicate, so screen and export cannot diverge.
+   */
+  rowOptionControl?: boolean
+  /**
+   * The accepted relation's eligible values (`validity.valid`). Row option
+   * promotion needs this evidence; without it, or for a parameter control, a
+   * value is never promoted to its own text.
+   */
+  acceptedValidValues?: readonly string[]
 }
 
-function SelectControl({ label, value, onChange, options, invalidValues, allowEmpty = true }: SelectControlProps) {
+/**
+ * Whether a row option control's own text is a proven label for `value`: the
+ * value belongs to a row option control and the accepted relation evidences it as
+ * eligible, exactly the export's rule (see `acceptedValueLabel`). Eligibility
+ * alone never promotes an opaque parameter identifier.
+ */
+function isProvenRowValue(
+  rowOptionControl: boolean,
+  acceptedValidValues: readonly string[],
+  value: string,
+): boolean {
+  return rowOptionControl && acceptedValidValues.includes(value)
+}
+
+/**
+ * The read-only display row a single-select adds for an accepted off-page value.
+ *
+ * MUI renders the raw value when it is in no `MenuItem`, and the accepted pages
+ * can drop a valid selection after a server search or page turn. The label is
+ * resolved from the current page's option first, then the accepted proof (a real
+ * label always outranks the value's own text), then — for a row option control
+ * whose eligible value is its own label, exactly as the export resolves it — the
+ * value itself. A value no accepted answer named returns `undefined` and is never
+ * promoted to its own text. The row exists only to name the value, so it keeps
+ * its theme colour and stays out of pointer interaction.
+ */
+function offPageOptionLabel(
+  value: string,
+  options: readonly OptionValue[],
+  rowOptionControl: boolean,
+  acceptedValidValues: readonly string[],
+  selectedLabels: Readonly<Record<string, string>>,
+): string | undefined {
+  return options.find((option) => option.value === value)?.label ??
+    selectedLabels[value] ??
+    (isProvenRowValue(rowOptionControl, acceptedValidValues, value) ? value : undefined)
+}
+
+function SelectControl({
+  label, value, onChange, options, invalidValues, allowEmpty = true,
+  selectedLabels = {}, rowOptionControl = false, acceptedValidValues = [],
+}: SelectControlProps) {
   const labelId = useId()
   const invalid = invalidValues.length > 0
+  const selectable = value !== null && (allowEmpty || options.some((option) => option.value === value))
+  // An accepted off-page value keeps its label as a read-only display row; it is
+  // never a selectable option and the request value is unchanged.
+  const offPageLabel = selectable && !options.some((option) => option.value === value)
+    ? offPageOptionLabel(value, options, rowOptionControl, acceptedValidValues, selectedLabels)
+    : undefined
   return (
     <FormControl fullWidth size="small" error={invalid}>
       <InputLabel id={labelId} shrink>{label}</InputLabel>
       <Select
         labelId={labelId}
         label={label}
-        value={value && (allowEmpty || options.some((option) => option.value === value)) ? value : ''}
+        value={selectable ? value : ''}
         displayEmpty
         onChange={(event: SelectChangeEvent<string>) => {
           const next = event.target.value
@@ -443,6 +525,16 @@ function SelectControl({ label, value, onChange, options, invalidValues, allowEm
             {option.label}
           </MenuItem>
         ))}
+        {selectable && offPageLabel !== undefined && (
+          <MenuItem
+            value={value}
+            disabled
+            aria-readonly="true"
+            sx={{ pointerEvents: 'none', opacity: 1 }}
+          >
+            {offPageLabel}
+          </MenuItem>
+        )}
       </Select>
       {invalid && (
         <FormHelperText>{MANAGED_INVALID_SELECTION_MESSAGE}</FormHelperText>

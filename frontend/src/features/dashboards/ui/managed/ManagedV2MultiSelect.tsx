@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent } from 'react'
 import {
   Box,
@@ -30,21 +30,25 @@ const MANAGED_MULTISELECT_SUMMARY_MAX_LENGTH = 90
  *
  * The closed summary must not fall back to a raw id, and a server search or page
  * turn can drop a selected option from the current page. This keeps the last
- * real label an accepted answer supplied for each still-selected value. A label
- * that merely repeats its value (a row value's own text, or an opaque id) is not
- * kept: the control already shows such a value honestly, and retaining it would
- * let a weaker fallback overwrite a friendlier label. Entries for values no
- * longer selected are pruned, and the object is replaced only when it changes.
+ * accepted label an accepted answer supplied for each still-selected value.
+ *
+ * A label that repeats its value (a row value's own text) is still a proven label
+ * and is kept, so it survives a page replacement instead of degrading to an
+ * unresolved placeholder; only a value that no accepted answer ever named is
+ * absent. The accepted label or row proof for the current authority always wins
+ * over the retained one, so a later authority cannot be shadowed by an earlier
+ * label. Entries for values no longer selected are pruned, and the object is
+ * replaced only when it changes.
  */
 function retainedSelectionLabels(
   previous: Readonly<Record<string, string>>,
   selectedLabels: Readonly<Record<string, string>>,
+  proof: (value: string) => string | undefined,
   values: readonly string[],
 ): Record<string, string> {
   const next: Record<string, string> = {}
   for (const value of values) {
-    const supplied = selectedLabels[value]
-    const known = supplied !== undefined && supplied !== value ? supplied : previous[value]
+    const known = selectedLabels[value] ?? proof(value) ?? previous[value]
     if (known !== undefined) {
       next[value] = known
     }
@@ -52,6 +56,34 @@ function retainedSelectionLabels(
   const unchanged = Object.keys(next).length === Object.keys(previous).length &&
     Object.entries(next).every(([value, label]) => previous[value] === label)
   return unchanged ? previous : next
+}
+
+/**
+ * The display label of one selected value, in resolution order:
+ *
+ * 1. the current page's option label,
+ * 2. the accepted label retained for a still-selected value — a page-supplied
+ *    label, or a row value's own text proven by `validity.valid`, kept across a
+ *    page replacement under the current authority (see
+ *    {@link retainedSelectionLabels}),
+ * 3. the value itself, when a row option control's accepted values are eligible
+ *    by source contract and no accepted page ever labeled it (its own text is then
+ *    a real label, exactly as the export resolves it),
+ * 4. the honest placeholder — an opaque parameter id is never shown.
+ *
+ * A real label always outranks the value's own text, so a distinct friendly label
+ * is never replaced by the raw value.
+ */
+function resolvedSelectionLabel(
+  value: string,
+  labelByValue: ReadonlyMap<string, string>,
+  rowOptionValue: boolean,
+  retained: Readonly<Record<string, string>>,
+): string {
+  return labelByValue.get(value) ??
+    retained[value] ??
+    (rowOptionValue ? value : undefined) ??
+    UNRESOLVED_SELECTION_LABEL
 }
 
 /** The empty-selection hint when the resource declares no localized label. */
@@ -74,8 +106,19 @@ export interface ManagedV2MultiSelectProps {
   options: OptionValue[]
   invalidValues: string[]
   onChange: (value: string[]) => void
-  /** Friendly labels for selected values that are no longer on the current page. */
+  /** Accepted proof for this control's selected values under the current authority. */
   selectedLabels?: Readonly<Record<string, string>>
+  /**
+   * Whether this control is a row option control whose values the API names by
+   * themselves, so an eligible selected value is its own label. The caller passes
+   * the export's own predicate, so screen and export cannot diverge.
+   */
+  rowOptionControl?: boolean
+  /**
+   * The accepted relation's eligible values (`validity.valid`). Row option
+   * promotion needs this evidence; a parameter control never promotes.
+   */
+  acceptedValidValues?: readonly string[]
   /** Server-backed option search; rendered inside the open surface only. */
   search?: { value: string; onChange: (text: string) => void }
   hasMore?: boolean
@@ -91,16 +134,18 @@ export interface ManagedV2MultiSelectProps {
  * The compact closed label: friendly labels for the selected values, bounded at
  * `limit`.
  *
- * A label is resolved from the current page first, then from the caller's
- * accepted selection labels (which cover options that left the page under the
- * current authority). A value with neither is shown as an honest placeholder —
- * never the raw typed id, which stays internal.
+ * Each label is resolved by {@link resolvedSelectionLabel}, so a value that left
+ * the current page keeps its accepted label and only a value no accepted answer
+ * ever named shows the honest placeholder — never the raw typed id, which stays
+ * internal. A row option control whose selected values the accepted relation
+ * evidences reads each as its own text, exactly as the export does.
  */
 function managedMultiselectSummary(
   options: readonly OptionValue[],
   values: readonly string[],
   emptyHint: string,
-  selectedLabels: Readonly<Record<string, string>> = {},
+  retained: Readonly<Record<string, string>> = {},
+  rowOptionValues: (value: string) => boolean = () => false,
   limit: number = MANAGED_MULTISELECT_SUMMARY_MAX_LENGTH,
 ): string {
   if (values.length === 0) {
@@ -108,7 +153,7 @@ function managedMultiselectSummary(
   }
   const labelByValue = new Map(options.map((option) => [option.value, option.label] as const))
   const labels = values.map((value) =>
-    labelByValue.get(value) ?? selectedLabels[value] ?? UNRESOLVED_SELECTION_LABEL)
+    resolvedSelectionLabel(value, labelByValue, rowOptionValues(value), retained))
   const joined = labels.join(', ')
   if (joined.length <= limit) {
     return joined
@@ -144,6 +189,8 @@ export function ManagedV2MultiSelect({
   invalidValues,
   onChange,
   selectedLabels = {},
+  rowOptionControl = false,
+  acceptedValidValues = [],
   search,
   hasMore,
   busy,
@@ -161,24 +208,28 @@ export function ManagedV2MultiSelect({
   const listboxId = `managed-multiselect-listbox-${controlId}`
   const emptyLabel = emptyHint ?? DEFAULT_EMPTY_HINT
   const invalid = invalidValues.length > 0
-  const [retained, setRetained] = useState<Record<string, string>>({})
+  // The value's own text is a real label only for a row option control the
+  // accepted relation evidences; an opaque parameter id is never promoted.
+  const provenRowValue = (value: string) => rowOptionControl && acceptedValidValues.includes(value)
+  // The page proof a selected value carries under the current authority: a real
+  // label, or a row value's own proven text. Seeding from it keeps no state from
+  // a previous render and makes retention independent of render timing.
+  const acceptedProof = (value: string) => selectedLabels[value] ?? (provenRowValue(value) ? value : undefined)
+  const [retained, setRetained] = useState<Record<string, string>>(
+    () => retainedSelectionLabels({}, selectedLabels, acceptedProof, values),
+  )
   /* eslint-disable react-hooks/set-state-in-effect -- retain accepted selection labels across searches and pages */
   useEffect(() => {
-    setRetained((previous) => retainedSelectionLabels(previous, selectedLabels, values))
-  }, [selectedLabels, values])
+    setRetained((previous) => retainedSelectionLabels(previous, selectedLabels, acceptedProof, values))
+  }, [selectedLabels, values]) // eslint-disable-line react-hooks/exhaustive-deps -- accepted proof derives from these
   /* eslint-enable react-hooks/set-state-in-effect */
-  // A selected value the current page does not carry resolves to its retained
-  // friendly label; a value still unknown stays an honest placeholder.
-  const resolvedOptions = useMemo(() => {
-    const known = new Set(options.map((option) => option.value))
-    const extra = values
-      .filter((value) => !known.has(value) && retained[value] !== undefined)
-      .map((value) => ({ value, label: retained[value] }))
-    return extra.length === 0 ? options : [...options, ...extra]
-  }, [options, values, retained])
-  const summary = managedMultiselectSummary(resolvedOptions, values, emptyLabel)
+  const summary = managedMultiselectSummary(
+    options, values, emptyLabel, retained, provenRowValue,
+  )
   // The full selected labels stay reachable even when the closed summary ellipsizes.
-  const fullText = managedMultiselectSummary(resolvedOptions, values, emptyLabel, {}, Number.MAX_SAFE_INTEGER)
+  const fullText = managedMultiselectSummary(
+    options, values, emptyLabel, retained, provenRowValue, Number.MAX_SAFE_INTEGER,
+  )
   const triggerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const focusedOptionRef = useRef<Element | null>(null)

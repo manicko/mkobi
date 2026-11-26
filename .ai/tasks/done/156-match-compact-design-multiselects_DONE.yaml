@@ -418,3 +418,68 @@ revision_instructions:
     - frontend/src/features/dashboards/ui/managed/managedDashboardLayoutState.ts
     - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
   preserved_inputs: data/tmp_uploads/theiss/validation-replays/real-browser-7dd97ca0.zip
+repair_7dd97ca0_real:
+  date: 2026-11-26
+  adjudication: >-
+    Option A. Parity is achievable: the export already displays a row option
+    value as its own label, so mirroring that on screen is parity, not divergence.
+  real_controls_evidence: >-
+    .ai/tmp/codex-review-7dd97ca0-20261125/fixtures.json: audience carries
+    binding=row, kind=select and no options_from_data; category carries
+    binding=row, kind=multiselect and no options_from_data; dimension_mode carries
+    binding=parameter (the genuine opaque case). An absent options_from_data on a
+    row control therefore reads as a row option control.
+  rule:
+    row_option_control: "binding === 'row' && options_from_data !== false"
+    rejected_value_promotion: "binding === 'parameter' never promotes, even when validity.valid contains the value"
+    resolution_order_identical_to_export:
+      - current page option label
+      - current accepted selectedLabels
+      - "row option control AND validity.valid contains value -> the value itself is its proven label"
+      - "otherwise unresolved/blank; never invent"
+  applied_to:
+    - "ManagedV2MultiSelect (row multiselect closed summary and full text)"
+    - "SelectControl (single-select companion; read-only display row, never selectable)"
+  invariants_kept:
+    - invalid warnings stay driven by validity alone, independent of the label
+    - retained labels pruned on clear and when a value stops being selected
+    - fence on actor/dashboard/data-generation changes via the existing scope boundaries
+    - no global cache; presentation-only retention
+    - a value absent from the returned page is never made selectable
+    - no local source filtering
+  multiline_retention_fix: >-
+    The row multiselect previously consulted its cross-page retained label only
+    after the value's own text, so a stable row value (W 30-50, a pasted
+    category name) degraded to an id after a search replaced its page. Retention
+    now ranks immediately after the current page label, ahead of promotion, and
+    the value's own text enters retention only when validity.valid proves it.
+  pre_fix_failures:
+    - test: "ManagedDashboardFilters V2 accepted selected labels (task 156 7dd97ca0) > keeps a row multiselect value that equals its label across a page replacement"
+      assertion: "expect(trigger()).toHaveTextContent('ЗУБНАЯ ПАСТА')"
+      expected: "ЗУБНАЯ ПАСТА"
+      received: "Unresolved selection"
+    - test: "ManagedDashboardFilters V2 accepted selected labels (task 156 7dd97ca0) > keeps a distinct row multiselect label over the value itself across a page replacement"
+      assertion: "expect(closed).toHaveTextContent('Friendly category A')"
+      expected: "Friendly category A"
+      received: "category-a"
+  guard_test:
+    name: "parameter-binding control whose value is in validity.valid stays unresolved"
+    result: "passes; a binding: 'parameter' control is never promoted by eligibility"
+  isRowOptionControl_reuse: >-
+    The one-word export on isRowOptionControl in
+    model/managedDashboardExportSnapshot.ts is kept. It is a single-owner reuse:
+    ManagedDashboardFilters imports the same predicate the export applies, so the
+    screen and the export cannot diverge on which controls promote a value.
+    No other export logic changed.
+  gates:
+    dashboards_vitest: "18 files / 383 tests passed"
+    fe_lint: "eslint . clean"
+    tsc_build: "tsc -b exit 0"
+    npm_build: "built ok (only the pre-existing >500 kB chunk notice)"
+  untouched:
+    - "model/managedDashboardPdfPlan.test.ts (left dirty and unstaged)"
+  export_and_query_counts: >-
+    Export snapshot behaviour is unchanged (acceptedValueLabel untouched; only
+    isRowOptionControl gained an export keyword and acceptedOptionLabel exposes the
+    page-label half). Label resolution issues no additional analytical read; the
+    query-count test asserts the analytical read count is unchanged across a search.

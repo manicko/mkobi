@@ -7,8 +7,10 @@ import { PackageControlKind } from '../../../shared/types/enums'
 import type { OptionPage } from '../../../shared/types/managedDashboard.types'
 import {
   buildInitialSelections, civilDaySpan, formatCivilDate, isCivilDateInterval, parseCivilDate, revalidateSelections,
+  type ManagedControlSelections,
 } from '../model/managedDashboardState'
 import {
+  MANAGED_ALL_SELECTION_LABEL,
   MANAGED_INVALID_SELECTION_MESSAGE,
   ManagedDashboardFilters,
   topControls,
@@ -527,7 +529,13 @@ const v2Mode = makeFilter({
   parameter: 'dimension_mode',
   default: 'brand',
 })
-const v2Audience = makeFilter({ id: 'audience', label: 'Audience', default: 'Adults 18+' })
+const v2Audience = makeFilter({
+  id: 'audience',
+  label: 'Audience',
+  kind: PackageControlKind.SELECT,
+  field: 'audience',
+  default: 'Adults 18+',
+})
 
 /** The two localized (label != raw ID) option pages shared by the V2 cases. */
 const v2OptionPages: Record<string, OptionPage> = {
@@ -868,5 +876,331 @@ describe('ManagedDashboardFilters V2 compact category and entity fields', () => 
     const category = screen.getByRole('combobox', { name: 'Category' })
     expect(category).toHaveTextContent('Unresolved selection')
     expect(category.textContent).not.toContain('retail')
+  })
+})
+
+/**
+ * Task 156 repair (revision 7dd97ca0): a selected value the current page no
+ * longer carries must keep a meaningful label, whether the accepted label equals
+ * the value (a row control's own text), differs from it, or was proven by
+ * `validity.valid` alone. A genuinely unknown id stays unresolved and no
+ * unreturned option becomes selectable.
+ */
+const v2CategoryRetail: OptionPage = {
+  control_id: 'category', total_count: 1, offset: 0, limit: 100,
+  values: [{ value: 'Retail', label: 'Retail' }],
+  validity: { control_id: 'category', valid: ['Retail'], invalid: [] },
+}
+
+/** An audience page replaced by a search/next page that omits the selection. */
+const v2AudienceReplaced: OptionPage = {
+  control_id: 'audience', total_count: 1, offset: 0, limit: 100,
+  values: [{ value: 'Adults 25+', label: 'Adults 25+' }],
+  validity: { control_id: 'audience', valid: ['Adults 18+'], invalid: [] },
+}
+
+/** A row multiselect page whose value is its own text, as the row option API returns it. */
+const v2CategoryRowEqual: OptionPage = {
+  control_id: 'category', total_count: 1, offset: 0, limit: 100,
+  values: [{ value: 'ЗУБНАЯ ПАСТА', label: 'ЗУБНАЯ ПАСТА' }],
+  validity: { control_id: 'category', valid: ['ЗУБНАЯ ПАСТА'], invalid: [] },
+}
+
+function v2Controls({
+  selections, pages, labels, invalidByControl,
+}: {
+  selections: ManagedControlSelections
+  pages: Record<string, OptionPage>
+  labels?: Record<string, Record<string, string>>
+  invalidByControl?: Record<string, string[]>
+}) {
+  return (
+    <ManagedDashboardFilters
+      filters={[v2Category, v2Entities, v2Audience]}
+      topFilterIds={V2_TOP_FILTER_IDS.filter((id) => id !== 'mode')}
+      selections={selections}
+      onChange={vi.fn()}
+      optionPages={pages}
+      invalidByControl={invalidByControl ?? {}}
+      measureCatalog={[]}
+      observedRange={observedRange}
+      entityScopeV2
+      selectedLabels={labels}
+    />
+  )
+}
+
+describe('ManagedDashboardFilters V2 accepted selected labels (task 156 7dd97ca0)', () => {
+  it('reads real row option controls with no declared options_from_data as row option controls', () => {
+    // The shipped definitions (audience, category) carry `binding: 'row'` and
+    // omit `options_from_data` entirely, while the parameter controls declare it
+    // false. Step 3 must therefore treat an absent key as a row option control.
+    expect(v2Category.options_from_data).toBeUndefined()
+    expect(v2Category.binding).toBe('row')
+    expect(v2Audience.options_from_data).toBeUndefined()
+    expect(v2Audience.binding).toBe('row')
+    expect(v2Entities.binding).toBe('parameter')
+  })
+
+  it('keeps a proven row label equal to its value across a page replacement', () => {
+    const { rerender } = render(v2Controls({
+      selections: { category: ['Retail'] },
+      pages: { category: v2CategoryRetail },
+    }))
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Retail')
+
+    // A search/next page replaces the category page without Retail. The label
+    // equals its value and is still a proven label, so it must survive.
+    rerender(v2Controls({
+      selections: { category: ['Retail'] },
+      pages: { category: { ...v2CategoryRetail, values: [{ value: 'Wholesale', label: 'Wholesale' }] } },
+    }))
+    const closed = screen.getByRole('combobox', { name: 'Category' })
+    expect(closed).toHaveTextContent('Retail')
+    expect(closed).not.toHaveTextContent('Unresolved selection')
+  })
+
+  it('keeps a distinct friendly label across a page replacement', () => {
+    // The first accepted page supplies a real label that differs from the value.
+    // After the page is replaced that label must still win over the value's own
+    // text, so the field never degrades to a raw id.
+    const accepted: OptionPage = {
+      control_id: 'category', total_count: 2, offset: 0, limit: 100,
+      values: V2_LOCALIZED_CATEGORIES,
+      validity: { control_id: 'category', valid: ['bank'], invalid: [] },
+    }
+    const { rerender } = render(v2Controls({ selections: { category: ['bank'] }, pages: { category: accepted } }))
+    expect(screen.getByRole('combobox', { name: 'Category' }))
+      .toHaveTextContent('Bank networks and affiliated institutions')
+    rerender(v2Controls({
+      selections: { category: ['bank'] },
+      pages: { category: { ...accepted, values: [{ value: 'telecom', label: 'Telecommunication networks and regional operators' }] } },
+      labels: { category: { bank: 'Bank networks and affiliated institutions' } },
+    }))
+    const closed = screen.getByRole('combobox', { name: 'Category' })
+    expect(closed).toHaveTextContent('Bank networks and affiliated institutions')
+    expect(closed.textContent).not.toMatch(/\bbank\b/)
+  })
+
+  it('keeps a validity.valid row value that no returned page names', () => {
+    // The replaced page returns neither the selection nor any label for it, but
+    // the accepted relation still proves Retail eligible. Step 3 in
+    // `acceptedValueLabel` makes a row value its own proven label, so the field
+    // reads Retail instead of the honest placeholder.
+    const validityOnly: OptionPage = {
+      control_id: 'category', total_count: 1, offset: 0, limit: 100,
+      values: [{ value: 'Wholesale', label: 'Wholesale' }],
+      validity: { control_id: 'category', valid: ['Retail'], invalid: [] },
+    }
+    render(v2Controls({ selections: { category: ['Retail'] }, pages: { category: validityOnly } }))
+    const closed = screen.getByRole('combobox', { name: 'Category' })
+    expect(closed).toHaveTextContent('Retail')
+    expect(closed).not.toHaveTextContent('Unresolved selection')
+  })
+
+  it('never invents a label for an opaque parameter id and keeps it unselectable', async () => {
+    const user = userEvent.setup()
+    render(v2Controls({
+      selections: { entities: ['opaque-entity'] },
+      pages: { entities: v2OptionPages.entities },
+    }))
+    const entities = screen.getByRole('combobox', { name: 'Entity type' })
+    expect(entities.textContent).not.toContain('opaque-entity')
+    expect(entities).toHaveTextContent('Unresolved selection')
+    // A source row search never lists it, so it cannot be picked back from a page.
+    await user.click(entities)
+    const listbox = await screen.findByRole('listbox', { name: 'Entity type' })
+    expect(within(listbox).queryByRole('option', { name: 'opaque-entity' })).not.toBeInTheDocument()
+  })
+
+  it('shows a valid off-page audience by its accepted label instead of blank', () => {
+    // Audience is a row option control and the accepted relation still proves the
+    // selection, so step 3 resolves the value without any injected label.
+    render(v2Controls({ selections: { audience: 'Adults 18+' }, pages: { audience: v2AudienceReplaced } }))
+    const audience = screen.getByRole('combobox', { name: 'Audience' })
+    expect(audience).toHaveTextContent('Adults 18+')
+    // The replaced page's own option is untouched; the menu is not filtered and
+    // the empty All item is not what the field presents.
+    expect(audience).not.toHaveTextContent(MANAGED_ALL_SELECTION_LABEL)
+  })
+
+  it('shows the selected value itself when its accepted label equals it', () => {
+    // A row value's own text is the label the accepted page supplied; with the
+    // page replaced it must still read the value, never the empty All item.
+    render(v2Controls({ selections: { audience: 'Adults 18+' }, pages: { audience: v2AudienceReplaced } }))
+    const audience = screen.getByRole('combobox', { name: 'Audience' })
+    expect(audience).toHaveTextContent('Adults 18+')
+    expect(audience).not.toHaveTextContent(MANAGED_ALL_SELECTION_LABEL)
+  })
+
+  it('keeps a parameter-bound single select unresolved even when validity.valid names it', () => {
+    // The genuine opaque case: a `dimension_mode`-shaped control. Its id is not a
+    // row value, so eligibility alone must never become a display label and the
+    // field shows the empty option state instead.
+    const parameterPage: OptionPage = {
+      control_id: 'mode', total_count: 1, offset: 0, limit: 100,
+      values: [{ value: 'category', label: 'Category' }],
+      validity: { control_id: 'mode', valid: ['opaque-mode'], invalid: [] },
+    }
+    render(
+      <ManagedDashboardFilters
+        filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+        topFilterIds={V2_TOP_FILTER_IDS}
+        selections={{ mode: 'opaque-mode' }}
+        onChange={vi.fn()}
+        optionPages={{ mode: parameterPage }}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+      />,
+    )
+    const mode = screen.getByRole('combobox', { name: 'Mode' })
+    // Never promoted: the opaque id does not become its own display label, and no
+    // read-only proof row is added for it. The dimension-mode slot has no empty
+    // option, so the field simply shows its blank state.
+    expect(mode.textContent).not.toContain('opaque-mode')
+    expect(mode).not.toHaveTextContent(MANAGED_ALL_SELECTION_LABEL)
+  })
+
+  it('still resolves a parameter-bound single select from its own page label', () => {
+    // The counterpart to the guard above: the same parameter control renders a
+    // genuine page label, proving the blank state was "no proof", not a broken
+    // control.
+    const parameterPage: OptionPage = {
+      control_id: 'mode', total_count: 2, offset: 0, limit: 100,
+      values: [{ value: 'brand', label: 'Brand' }, { value: 'category', label: 'Category' }],
+      validity: { control_id: 'mode', valid: ['brand'], invalid: [] },
+    }
+    render(
+      <ManagedDashboardFilters
+        filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+        topFilterIds={V2_TOP_FILTER_IDS}
+        selections={{ mode: 'brand' }}
+        onChange={vi.fn()}
+        optionPages={{ mode: parameterPage }}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+      />,
+    )
+    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveTextContent('Brand')
+  })
+
+  it('clears the retained label on clear and on the next authority proof', () => {
+    const { rerender } = render(v2Controls({
+      selections: { category: ['Retail'] },
+      pages: { category: v2CategoryRetail },
+    }))
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Retail')
+    // Clear prunes the retained value: the field returns to its unselected hint.
+    rerender(v2Controls({ selections: { category: [] }, pages: { category: v2CategoryRetail } }))
+    const cleared = screen.getByRole('combobox', { name: 'Category' })
+    expect(cleared).toHaveTextContent('All categories')
+    expect(cleared).not.toHaveTextContent('Retail')
+    // A later authority names the value differently on its own page: the current
+    // page label wins over anything retained for the earlier proof.
+    rerender(v2Controls({
+      selections: { category: ['Retail'] },
+      pages: {
+        category: {
+          ...v2CategoryRetail,
+          values: [{ value: 'Retail', label: 'Retail and commerce networks' }],
+        },
+      },
+    }))
+    expect(screen.getByRole('combobox', { name: 'Category' }))
+      .toHaveTextContent('Retail and commerce networks')
+  })
+
+  it('keeps the invalid-selection warning independent of the displayed label', () => {
+    // An invalid value the pages still label keeps that label; the warning is
+    // driven by validity alone, so it appears regardless of label retention.
+    render(v2Controls({
+      selections: { category: ['Retail'] },
+      pages: { category: { ...v2CategoryRetail, validity: { control_id: 'category', valid: [], invalid: ['Retail'] } } },
+      invalidByControl: { category: ['Retail'] },
+    }))
+    const closed = screen.getByRole('combobox', { name: 'Category' })
+    expect(closed).toHaveTextContent('Retail')
+    expect(screen.getByText(MANAGED_INVALID_SELECTION_MESSAGE)).toBeInTheDocument()
+  })
+
+  it('never promotes a parameter-bound id even when validity.valid names it', () => {
+    // Entity type is `binding: 'parameter'`: its ids are opaque, not row values
+    // the API labels by themselves. Eligibility alone must never become a label,
+    // which is the guard proving step 3 did not over-promote.
+    const eligibleOpaque: OptionPage = {
+      control_id: 'entities', total_count: 1, offset: 0, limit: 100,
+      values: [{ value: 'brand-1', label: 'Brand One' }],
+      validity: { control_id: 'entities', valid: ['opaque-entity'], invalid: [] },
+    }
+    render(v2Controls({ selections: { entities: ['opaque-entity'] }, pages: { entities: eligibleOpaque } }))
+    const entities = screen.getByRole('combobox', { name: 'Entity type' })
+    expect(entities.textContent).not.toContain('opaque-entity')
+    expect(entities).toHaveTextContent('Unresolved selection')
+  })
+
+  it('keeps a row multiselect value that equals its label across a page replacement', async () => {
+    // Category is a `binding: 'row'` multiselect: its API names values by
+    // themselves. A stable row value such as a passport paste (`ЗУБНАЯ ПАСТА`)
+    // must survive a search that drops it from the page entirely, not degrade to
+    // its id or an unresolved placeholder.
+    const user = userEvent.setup()
+    const { rerender } = render(v2Controls({
+      selections: { category: ['ЗУБНАЯ ПАСТА'] },
+      pages: { category: v2CategoryRowEqual },
+    }))
+    const trigger = () => screen.getByRole('combobox', { name: 'Category' }).querySelector('[title]')!
+    expect(trigger()).toHaveTextContent('ЗУБНАЯ ПАСТА')
+    // The page is replaced by a search that returns neither the value nor a label
+    // for it, so the only proof left is the one the earlier accepted page gave.
+    rerender(v2Controls({
+      selections: { category: ['ЗУБНАЯ ПАСТА'] },
+      pages: {
+        category: {
+          ...v2CategoryRowEqual,
+          values: [{ value: 'Wholesale', label: 'Wholesale' }],
+          validity: { control_id: 'category', valid: [], invalid: [] },
+        },
+      },
+    }))
+    // The visible trigger keeps the row's proven text across the replacement.
+    expect(trigger()).toHaveTextContent('ЗУБНАЯ ПАСТА')
+    expect(trigger()).not.toHaveTextContent('Unresolved selection')
+    // The dropped value is a label, not an option: it never becomes selectable.
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    expect(within(listbox).queryByRole('option', { name: 'ЗУБНАЯ ПАСТА' })).not.toBeInTheDocument()
+    expect(within(listbox).getByRole('option', { name: 'Wholesale' })).toBeInTheDocument()
+  })
+
+  it('keeps a distinct row multiselect label over the value itself across a page replacement', () => {
+    // A row value's API label can differ from the value. After the page is
+    // replaced the accepted label must win over the value's own text, so a
+    // friendly label is never replaced by an id — even when the id is itself
+    // eligible, because promotion must not shadow a real label.
+    const accepted: OptionPage = {
+      control_id: 'category', total_count: 2, offset: 0, limit: 100,
+      values: [
+        { value: 'category-a', label: 'Friendly category A' },
+        { value: 'category-b', label: 'Friendly category B' },
+      ],
+      validity: { control_id: 'category', valid: ['category-a'], invalid: [] },
+    }
+    const { rerender } = render(v2Controls({ selections: { category: ['category-a'] }, pages: { category: accepted } }))
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Friendly category A')
+    // The replaced page drops `category-a`; the accepted relation still evidences
+    // it, so its own id would be a legitimate step-3 label. The label the accepted
+    // page supplied, retained by the view, must outrank it.
+    rerender(v2Controls({
+      selections: { category: ['category-a'] },
+      pages: { category: { ...accepted, values: [{ value: 'category-b', label: 'Friendly category B' }] } },
+      labels: { category: { 'category-a': 'Friendly category A' } },
+    }))
+    const closed = screen.getByRole('combobox', { name: 'Category' })
+    expect(closed).toHaveTextContent('Friendly category A')
+    expect(closed.textContent).not.toContain('category-a')
   })
 })

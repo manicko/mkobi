@@ -703,6 +703,84 @@ function v2Terminal(error: unknown, failure: ManagedQueryFailure): boolean {
     failure.kind === 'forbidden' || failure.kind === 'not_found' || failure.kind === 'data_incompatible'
 }
 
+/**
+ * The accepted page labels the view retains for a control's selected values.
+ *
+ * A search replaces a control's page, so a selected value's real label can leave
+ * the accepted set while the selection stays valid. This keeps the last label the
+ * accepted pages supplied for a still-selected value, so the controls can show it
+ * instead of a raw id. It is scoped to one rendered authority: `scope` names the
+ * actor, dashboard and data generation, and a scope change discards the retained
+ * labels rather than carrying them across an authority change. It holds no global
+ * state and only presentation labels, never ids, validity or requests.
+ */
+interface ManagedRetainedSelectionLabels {
+  scope: string
+  labels: Record<string, Record<string, string>>
+}
+
+/** The authority scope retained selection labels belong to. */
+function selectionLabelScope(authority: DashboardDetailAuthority, dashboardId: string, generationId: string): string {
+  return [authority.actorId, authority.sessionRevision, dashboardId, generationId].join('\u0000')
+}
+
+/** Merge newly accepted page labels with the labels retained for the same scope. */
+function retainSelectionLabels(
+  previous: ManagedRetainedSelectionLabels,
+  scope: string,
+  current: Record<string, Record<string, string>>,
+): ManagedRetainedSelectionLabels {
+  const base = previous.scope === scope ? previous.labels : {}
+  const merged: Record<string, Record<string, string>> = { ...base }
+  for (const [controlId, labels] of Object.entries(current)) {
+    const known = merged[controlId] ?? {}
+    const next = { ...known, ...labels }
+    const unchanged = Object.keys(next).length === Object.keys(known).length &&
+      Object.entries(next).every(([value, label]) => known[value] === label)
+    merged[controlId] = unchanged ? known : next
+  }
+  return { scope, labels: merged }
+}
+
+/** Whether two retained-label maps name exactly the same values with the same labels. */
+function sameSelectionLabels(
+  left: Record<string, Record<string, string>>,
+  right: Record<string, Record<string, string>>,
+): boolean {
+  const leftControls = Object.keys(left)
+  if (leftControls.length !== Object.keys(right).length) return false
+  return leftControls.every((controlId) => {
+    const leftLabels = left[controlId]
+    const rightLabels = right[controlId]
+    if (rightLabels === undefined) return false
+    const values = Object.keys(leftLabels)
+    return values.length === Object.keys(rightLabels).length &&
+      values.every((value) => leftLabels[value] === rightLabels[value])
+  })
+}
+
+/** Keep only the retained labels of values that are still selected, reusing an unchanged map. */
+function pruneSelectionLabels(
+  retained: Record<string, Record<string, string>>,
+  selections: ManagedControlSelections,
+): Record<string, Record<string, string>> {
+  const pruned: Record<string, Record<string, string>> = {}
+  let changed = false
+  for (const [controlId, labels] of Object.entries(retained)) {
+    const selected = selections[controlId]
+    const values = Array.isArray(selected) ? selected
+      : typeof selected === 'string' || typeof selected === 'number' ? [String(selected)] : []
+    const kept = Object.fromEntries(values.flatMap((value) => (labels[value] === undefined ? [] : [[value, labels[value]]])))
+    if (Object.keys(kept).length === 0) {
+      changed = true
+      continue
+    }
+    if (Object.keys(kept).length !== Object.keys(labels).length) changed = true
+    pruned[controlId] = kept
+  }
+  return changed ? pruned : retained
+}
+
 function ManagedV2DashboardView({
   dashboardId, dashboard: detail, authority, metadataError, headerActions,
 }: ManagedDashboardViewProps & { authority: DashboardDetailAuthority }) {
@@ -1020,27 +1098,44 @@ function ManagedV2DashboardView({
     hasMoreOptions[page.control_id] = page.offset + page.limit < page.total_count
   }
   const acceptedPages = Object.values({ ...basePages, ...pages })
-  /**
-   * Friendly labels for selected values the current page no longer carries, as
-   * the accepted option pages of this render name them.
-   *
-   * A server search or page turn replaces a control's page, so a selection can
-   * leave it. Its row option value is a human label by source contract, and a
-   * parameter identifier is never promoted to one, so only a page-supplied label
-   * or a row value named here becomes a display label. The compact control keeps
-   * the last such label across searches and pages (see
-   * {@link ManagedV2MultiSelect}); a value the pages never named keeps the
-   * control's honest placeholder. Presentation-only: ids, validity and requests
-   * are unchanged.
-   */
-  const selectedLabels: Record<string, Record<string, string>> = Object.fromEntries(
-    Object.entries(selections).flatMap(([controlId, value]) => {
-      const values = Array.isArray(value) ? value
-        : typeof value === 'string' || typeof value === 'number' ? [String(value)] : []
-      const labels = acceptedSelectionLabels(filters, controlId, acceptedPages, values)
-      return Object.keys(labels).length > 0 ? [[controlId, labels] as const] : []
-    }),
+  const acceptedValidValues: Record<string, string[]> = Object.fromEntries(
+    acceptedPages
+      .filter((page) => (page.validity?.valid.length ?? 0) > 0)
+      .map((page) => [page.control_id, [...(page.validity?.valid ?? [])]] as const),
   )
+  /**
+   * The accepted page labels currently on offer, computed only for selected
+   * values that left their page. `acceptedSelectionLabels` reports real,
+   * page-supplied labels; the controls add a row value's own text themselves.
+   */
+  const currentSelectionLabels = useMemo<Record<string, Record<string, string>>>(
+    () => Object.fromEntries(
+      Object.entries(selections).flatMap(([controlId, value]) => {
+        const values = Array.isArray(value) ? value
+          : typeof value === 'string' || typeof value === 'number' ? [String(value)] : []
+        const labels = acceptedSelectionLabels(filters, controlId, acceptedPages, values)
+        return Object.keys(labels).length > 0 ? [[controlId, labels] as const] : []
+      }),
+    ),
+    [filters, acceptedPages, selections],
+  )
+  const labelScope = selectionLabelScope(authority, dashboardId, generationId)
+  const [retainedLabels, setRetainedLabels] = useState<ManagedRetainedSelectionLabels>(
+    () => ({ scope: labelScope, labels: {} }),
+  )
+  // The functional update returns the previous object when nothing changed, so
+  // this settles after one pass instead of re-rendering on every commit.
+  useEffect(() => {
+    setRetainedLabels((previous) => {
+      const merged = retainSelectionLabels(previous, labelScope, currentSelectionLabels)
+      const labels = pruneSelectionLabels(merged.labels, selections)
+      if (merged.scope === previous.scope && sameSelectionLabels(labels, previous.labels)) return previous
+      return { scope: merged.scope, labels }
+    })
+  }, [labelScope, currentSelectionLabels, selections])
+  // Retained labels are read only under the scope that produced them, so an actor,
+  // dashboard or data-generation change never carries a presentation label.
+  const selectedLabels = retainedLabels.scope === labelScope ? retainedLabels.labels : {}
   const optionActions: ManagedOptionActions = {
     entityScopeV2: true,
     optionSearch: Object.fromEntries(Object.entries(overlays).map(([id, result]) => [id, result.search])),
@@ -1152,7 +1247,7 @@ function ManagedV2DashboardView({
   const filterProps = {
     filters: presentation.filters, selections: displaySelections, onChange: handleChange, optionPages: presentation.optionPages,
     invalidByControl: {}, measureCatalog,
-    observedRange: observedRangeFrom(market), selectedLabels, ...optionActions,
+    observedRange: observedRangeFrom(market), selectedLabels, acceptedValidValues, ...optionActions,
   }
   const paletteLabel = binding.package_key === 'theiss' ? theissV2Presentation.chartPalette : 'Chart palette'
   const paletteControl = (

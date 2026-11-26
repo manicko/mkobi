@@ -22,7 +22,7 @@ import type {
 import type { MeasureOption, OptionPage } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedV2QueryRequest } from '../../api/managedDashboardApi'
 import { ManagedRequestSlot, resolveRequestSlot } from '../../model/managedDashboardState'
-import { acceptedValueLabel } from '../../model/managedDashboardExportSnapshot'
+import { acceptedOptionLabel } from '../../model/managedDashboardExportSnapshot'
 import theissV2Presentation from './theissV2Presentation.json'
 import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
 
@@ -233,16 +233,19 @@ export function sectionGridColumns(
 }
 
 /**
- * Friendly labels for a control's selected values that the current page no
- * longer carries.
+ * Accepted page labels for a control's selected values, keyed by value.
  *
- * A server search or page turn replaces a control's page, so a selected value
- * can leave it. The accepted pages still name those values, and the label rule
- * is the export snapshot's ({@link acceptedValueLabel}): a current option label
- * wins, a row option value keeps its own text when the accepted relation
- * evidences it, and an opaque parameter id is never promoted. Values with no
- * accepted label are omitted, so the control shows an honest placeholder for
- * them. Presentation-only: ids, validity and requests are unchanged.
+ * A server search or page turn replaces a control's page, so a selected value can
+ * leave it. This reports the labels the accepted pages actually supply for those
+ * values — a real, human label such as `Bank networks` — so the control can keep
+ * showing it instead of degrading to a placeholder or a raw id.
+ *
+ * It deliberately reports only page-supplied labels. The export's
+ * {@link acceptedValueLabel} additionally lets a row option control's eligible
+ * value stand for its own text; the controls apply that same promotion
+ * themselves, *after* consulting this map, so a real label always wins over a
+ * value's own text. Promotion never applies to an opaque parameter identifier.
+ * Presentation-only: ids, validity and requests are unchanged.
  */
 export function acceptedSelectionLabels(
   filters: readonly PackageFilterDefinition[],
@@ -256,7 +259,7 @@ export function acceptedSelectionLabels(
   const filter = filters.find((candidate) => candidate.id === controlId)
   const labels: Record<string, string> = {}
   for (const value of values) {
-    const label = acceptedValueLabel(pages, filter, value)
+    const label = acceptedOptionLabel(pages, filter, value)
     if (label !== null) {
       labels[value] = label
     }

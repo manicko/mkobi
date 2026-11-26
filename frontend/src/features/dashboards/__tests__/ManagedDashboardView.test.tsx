@@ -1937,4 +1937,65 @@ describe('ManagedDashboardView compact selection labels (task 156 recheck)', () 
     expect(unresolved).toHaveTextContent('Friendly category A')
   })
 
+  it('shows the row value itself when it is eligible but no page labels it, and never promotes a parameter id', async () => {
+    // Task 156 (revision 7dd97ca0): a row option control's eligible value is its
+    // own label, exactly as the export resolves it; a parameter control's id is
+    // never promoted, even when `validity.valid` names it.
+    const dashboard = categoryDashboard(['category-a'])
+    const binding = dashboard.config.package_binding!
+    binding.snapshot.filters = binding.snapshot.filters.map((filter) => (
+      filter.id === 'entities' ? { ...filter, binding: 'parameter', field: null, parameter: 'entity_ids' } : filter
+    ))
+    post.mockImplementation((_url, request) => {
+      const response = retainedCategoryResponse(dashboard, request)
+      for (const page of response.options) {
+        // The category page carries only B, but the accepted relation still
+        // proves A eligible; the entity page proves an opaque parameter id.
+        if (page.control_id === 'category') page.values = [{ value: 'category-b', label: 'Friendly category B' }]
+        if (page.control_id === 'entities') {
+          page.values = []
+          page.validity = { control_id: 'entities', valid: ['opaque-entity'], invalid: [] }
+        }
+      }
+      return Promise.resolve({ data: response })
+    })
+    currentDashboard = dashboard
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    const category = screen.getByRole('combobox', { name: 'Category' })
+    expect(category).not.toHaveTextContent('Unresolved selection')
+    expect(category).toHaveTextContent('category-a')
+    // The opaque parameter id never becomes a label, whichever slot it renders in.
+    const entities = screen.getByRole('combobox', { name: 'Entity type' })
+    expect(entities.textContent).not.toContain('opaque-entity')
+    expect(entities).not.toHaveTextContent('Unresolved selection')
+  })
+
+  it('keeps the analytical query count unchanged while labels resolve across a search', async () => {
+    const user = userEvent.setup()
+    currentDashboard = categoryDashboard()
+    await renderCategory(currentDashboard)
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(listbox).getByRole('option', { name: 'Friendly category A' }))
+    await waitFor(() => expect(post.mock.calls.at(-1)![1].entity_scope?.category_ids).toEqual(['category-a']))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    // One chart request pair per committed selection change, no extra reads for
+    // the label resolution itself.
+    // Analytical (chart/scope) reads are the ones carrying a `scope`; option
+    // searches do not. Count them before and after a search that drops the
+    // selected option from the page.
+    const analyticalReads = () => post.mock.calls.filter(([, request]) => 'scope' in request).length
+    const beforeSearch = analyticalReads()
+
+    await searchCategory('B')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Friendly category A')
+    // Resolving the label across the search issues no additional analytical read.
+    expect(analyticalReads()).toBe(beforeSearch)
+    // The committed selection itself is untouched by presentation.
+    expect(post.mock.calls.at(-1)![1].entity_scope?.category_ids).toEqual(['category-a'])
+  })
 })

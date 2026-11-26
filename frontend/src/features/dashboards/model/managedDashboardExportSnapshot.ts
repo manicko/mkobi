@@ -497,7 +497,7 @@ function scopedOptionPages(
  * contract. A parameter, measure or static control has no such contract: one of
  * its opaque identifiers is never promoted to a display label.
  */
-function isRowOptionControl(control: PackageFilterDefinition | undefined): boolean {
+export function isRowOptionControl(control: PackageFilterDefinition | undefined): boolean {
   return control !== undefined && control.binding === 'row' && control.options_from_data !== false
 }
 
@@ -561,6 +561,21 @@ export function acceptedValueLabel(
   if (label !== null) return label
   if (isRowOptionControl(control) && isEligibleSelection(pages, control?.id, value)) return value
   return null
+}
+
+/**
+ * The label an accepted page itself supplied for `value`, or `null`.
+ *
+ * This is the page-evidence half of {@link acceptedValueLabel} without the row
+ * option promotion, for a caller that applies the promotion itself and needs a
+ * real label to outrank it.
+ */
+export function acceptedOptionLabel(
+  pages: readonly OptionPage[],
+  control: PackageFilterDefinition | undefined,
+  value: string,
+): string | null {
+  return optionLabel(pages, control?.id, value)
 }
 
 /** The declared label of one control, or a neutral fallback. */

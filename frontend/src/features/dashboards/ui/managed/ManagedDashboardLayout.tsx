@@ -58,7 +58,10 @@ export interface ManagedDashboardLayoutProps extends ManagedOptionActions {
   invalidByControl: Record<string, string[]>
   measureCatalog: MeasureOption[]
   observedRange: ManagedObservedRange
-  /** Friendly labels for selected values that left their current page, by control id. */
+  /**
+   * Accepted proof for selected values that left their current page, by control
+   * id (see `acceptedSelectionLabels`).
+   */
   selectedLabels?: Record<string, Record<string, string>>
   renderChart: (chart: PackageChartDefinition) => ReactNode
 }
