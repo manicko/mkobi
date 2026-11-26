@@ -1,0 +1,201 @@
+id: '169'
+title: Refresh compatible HTTP, routing and validation dependencies
+roadmap_milestone: M01
+executor: DeepSeek V4.1 Flash
+type: implementation
+status: pending
+priority: medium
+depends_on: []
+source_reference: .ai/plans/codex/70-theiss-final-acceptance.md
+source_section: Dependency review and independent maintenance
+files:
+  - path: frontend/package.json
+  - path: frontend/package-lock.json
+description: >-
+  The final review's production npm audit flags installed Axios, React Router
+  and Zod versions. Compatible patched releases exist. This is independent
+  maintenance after the accepted dashboard MVP, not a reopening of its visual gates.
+architectural_decision:
+  versions:
+    axios: '^1.20.0'
+    react-router-dom: '^7.18.2'
+    zod: '^4.6.6'
+  scope: >-
+    Refresh these three direct requirements and the transitive entries they
+    require, using the existing package-lock/npm workflow. Verify the resolved
+    react-router and Axios transport dependencies against the audit. Preserve
+    unrelated dependency resolutions wherever possible. No forced audit fix,
+    new override, major-version change or application refactor.
+  preserved: >-
+    Keep pdfmake exactly 0.3.13 and existing Plotly/react-plotly versions. Their
+    separate map/SVG dependency findings were reviewed for the current trusted
+    Cartesian/PNG path; do not force incompatible MapLibre or Plotly upgrades
+    merely to remove an audit counter. Record remaining findings accurately.
+changes:
+  - Update the three requirements and reproducible lockfile within the approved major versions.
+  - Reinstall with npm ci and verify actual resolved versions and lockfile stability.
+  - Record before/after production npm audit findings, distinguishing remaining Plotly-chain entries from the upgraded direct dependencies.
+acceptance_criteria:
+  - >-
+    Axios resolves at least 1.20.0 and below 2; Zod at least 4.6.6 and below 5;
+    react-router-dom and react-router at least 7.18.2 and below 8. The production
+    audit no longer attributes these direct dependency families to the recorded
+    affected ranges. Do not claim the complete dependency tree is audit-clean
+    while the separately recorded Plotly-chain findings remain.
+  - >-
+    npm ci reproduces the lock. No unrelated package, runtime default, controller,
+    API contract, analytical value, font, export limit or application behavior changes.
+    Preserve single-refresh auth behavior and the prohibition on mutation replay.
+  - >-
+    Run frontend lint, typecheck/build and the full frontend suite once after
+    final edits. Retain existing auth/interceptor/form/router assertions. Add a
+    test only for a concrete compatibility defect discovered during the update;
+    do not add tests that assert package version strings.
+  - >-
+    Codex validates the dependency diff and reruns the existing production/development
+    export smoke with preserved responses. This contributes to M01, not a new
+    installed backend, capacity measurement or full source-data import.
+evidence:
+  audit: .ai/tmp/codex-review-3a70097c-20261126/dependency-audit.json
+  dependency_paths: .ai/tmp/codex-review-3a70097c-20261126/dependency-paths.json
+  preserved_replay: data/tmp_uploads/theiss/validation-replays/real-browser-7dd97ca0.zip
+verification_owner: Codex
+coordination: >-
+  You are not alone. Own the three dependency updates and lockfile only. Preserve
+  unrelated dirty files and the accepted task records/roadmap. If a compatibility
+  defect requires production code, report the concrete failure for Codex to scope;
+  do not weaken existing tests or expand into a framework upgrade.
+implementation_20261126:
+  status: IMPLEMENTATION_COMPLETE
+  head_start: ae94b41b
+  executor: DeepSeek V4.1 Flash
+  changed_paths:
+    - frontend/package.json
+    - frontend/package-lock.json
+  requirements_diff:
+    axios: '^1.16.0 -> ^1.20.0'
+    react-router-dom: '^7.15.0 -> ^7.18.2'
+    zod: '^4.4.3 -> ^4.6.6'
+  untouched_requirements: >-
+    pdfmake stays exactly 0.3.13; plotly.js-dist-min, react-plotly.js and every
+    other requirement unchanged. No overrides added, no npm audit fix run, no
+    major-version change.
+  resolved_versions:
+    before:
+      axios: 1.16.0
+      react-router-dom: 7.15.0
+      react-router: 7.15.0
+      zod: 4.4.3
+      follow-redirects: 1.16.0
+      form-data: 4.0.5
+    after:
+      axios: 1.21.1
+      react-router-dom: 7.18.7
+      react-router: 7.18.7
+      zod: 4.6.7
+      follow-redirects: 1.16.3
+      form-data: 4.0.6
+      https-proxy-agent: 5.0.1
+      agent-base: 6.0.2
+    preserved_after:
+      pdfmake: 0.3.13
+      plotly.js: 3.5.1
+      maplibre-gl: 4.7.1
+      probe-image-size: 7.3.0
+    acceptance_bounds:
+      axios: '1.21.1 within >=1.20.0 <2 - PASS'
+      zod: '4.6.7 within >=4.6.6 <5 - PASS'
+      react_router_dom: '7.18.7 within >=7.18.2 <8 - PASS'
+      react_router: '7.18.7 within >=7.18.2 <8 - PASS'
+  npm_ci:
+    command: npm ci
+    result: passed
+    packages: 'added 628 packages'
+    lockfile_stability: >-
+      The lockfile is byte-identical before and after npm ci (line-by-line
+      comparison of the post-install copy with the tree produced by npm ci
+      reported zero differing lines). The lock reproduces.
+  production_audit:
+    command: npm audit --omit=dev --json
+    before_counts: { info: 0, low: 1, moderate: 0, high: 6, critical: 2, total: 9 }
+    after_counts: { info: 0, low: 0, moderate: 0, high: 1, critical: 2, total: 3 }
+    before_findings:
+      - 'axios 1.0.0 - 1.19.0 (high, direct)'
+      - 'follow-redirects 1.16.0 - 1.16.1 (high, transitive via axios)'
+      - 'form-data 4.0.0 - 4.0.5 (high, transitive via axios)'
+      - 'react-router 6.0.0 - 7.18.1 (high, transitive via react-router-dom)'
+      - 'react-router-dom 7.12.0-pre.0 - 7.15.0 (low, direct)'
+      - 'zod <4.6.6 (high, direct)'
+      - 'maplibre-gl <=6.4.0 (critical, Plotly chain)'
+      - 'plotly.js 2.35.0 - 4.1.0 (critical, Plotly chain)'
+      - 'probe-image-size <=7.3.0 (high, Plotly chain)'
+    after_findings:
+      upgraded_direct_families: none
+      remaining_plotly_chain:
+        - 'maplibre-gl <=6.4.0 (critical, via plotly.js peer of react-plotly.js)'
+        - 'plotly.js 2.35.0 - 4.1.0 (critical, inherits maplibre-gl)'
+        - 'probe-image-size <=7.3.0 (high, via plotly.js peer of react-plotly.js)'
+    interpretation: >-
+      The axios, follow-redirects, form-data, react-router, react-router-dom and
+      zod entries are gone; no recorded affected range is attributed to these
+      families any more. The three Plotly-chain findings are recorded honestly and
+      remain; the dependency tree is NOT claimed audit-clean.
+  lockfile_churn:
+    stat: 'frontend/package-lock.json | 209 ++++++++++++++++--------- (141 insertions, 68 deletions)'
+    necessary_subtrees:
+      - 'axios 1.16.0 -> 1.21.1 (also gains https-proxy-agent ^5.0.1 dependency)'
+      - 'follow-redirects 1.16.0 -> 1.16.3 (axios range ^1.16.0 -> ^1.16.2)'
+      - 'form-data 4.0.5 -> 4.0.6 (axios range ^4.0.5 -> ^4.0.6; hasown ^2.0.2 -> ^2.0.4, mime-types ^2.1.12 -> ^2.1.35)'
+      - 'react-router 7.15.0 -> 7.18.7 (peerDependencies gain optional @types/react; react-router-dom pins 7.18.7)'
+      - 'react-router-dom 7.15.0 -> 7.18.7'
+      - 'zod 4.4.3 -> 4.6.7 (eslint-plugin-react-hooks zod-validation-error entry dedupes onto it)'
+      - 'new https-proxy-agent 5.0.1 and agent-base 6.0.2 subtrees (axios dependency)'
+    required_transitive_bumps:
+      - 'hasown 2.0.3 -> 2.0.4 (form-data range^)'
+      - 'es-object-atoms 1.1.1 -> 1.1.2 (via transitive range resolution)'
+      - 'set-cookie-parser 2.7.2 -> 2.7.3 (react-router ^2.6.0 range)'
+      - 'legacy lockfile v3 dependency map mirrors each of the above'
+    incidental_and_unrelated:
+      - >-
+        license fields (mostly "license": "MIT") were added to ~25 pre-existing
+        entries npm touched while rewriting the tree. These are metadata-only
+        (no version, resolved URL, integrity or dependency change) and came from
+        npm install, not from an override or audit fix.
+    unrelated_version_changes: none
+    justification: >-
+      No unrelated package version changed. The two unrelated-looking entries
+      (agent-base, https-proxy-agent) are new axios dependencies, and the three
+      transitive bumps are the ranges axios/form-data/react-router require. No
+      npm dedupe of unrelated duplicates occurred, so there was nothing to
+      strip further: every version change is in the three families or their
+      required transitives.
+  compatibility:
+    defect_found: false
+    evidence: >-
+      tsc -b, vite build, fe-lint and the full vitest suite pass with the
+      existing auth/interceptor/form/router assertions unmodified. No source
+      file was edited; no test was added (no concrete defect discovered, and no
+      test asserts a version string). Single-refresh auth behaviour and the
+      prohibition on mutation replay are untouched because production code is
+      unchanged.
+  gates:
+    tsc_b: 'exit 0'
+    npm_run_build: 'exit 0 (only the pre-existing >500 kB chunk notice)'
+    fe_lint: 'exit 0'
+    vitest_run: '88 files / 1683 tests passed, exit 0'
+  commands:
+    - 'cd frontend; npm ls axios react-router-dom react-router zod follow-redirects form-data --all'
+    - 'cd frontend; npm audit --omit=dev --json  # before'
+    - 'edit frontend/package.json (three requirements only)'
+    - 'cd frontend; npm install'
+    - 'git diff --stat -- frontend/package-lock.json && git diff -- frontend/package-lock.json'
+    - 'cd frontend; npm ci'
+    - 'cd frontend; npm audit --omit=dev --json  # after'
+    - 'cd frontend; npx tsc -b'
+    - 'cd frontend; npm run build'
+    - '.\\Makefile.ps1 fe-lint'
+    - 'cd frontend; npx vitest run'
+  left_untouched: >-
+    frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts
+    (pre-existing newline edit, left dirty and unstaged) and untracked .ai/plans
+    files owned elsewhere.
