@@ -234,7 +234,18 @@ repair_798d7dc9:
     wide_numeric_pdf: "10 intersecting pairs, ticks 11"
     mixed_missing_screen: "12 intersecting pairs (verbose sentence drawn), ticks 16"
     mixed_missing_pdf: "8 intersecting pairs, ticks 11"
-    note: "15 screen / 10 PDF reproduce Codex's renders exactly; the mixed 11/7 renders count rect widths of the rendered sentence, the 12/8 here count the longer logical extent"
+    note: >-
+      15 screen / 10 PDF reproduce Codex's renders exactly. The mixed case differs because
+      of a rendered PLACEMENT, not a width metric: pre-fix the verbose
+      'Total unavailable: …' sentence is drawn at y=36 screen / y=28 PDF, inside the title
+      band (margin.t=76), so only 7 screen / 5 PDF (stack_total, stack_total) pairs are
+      drawn on the missing weeks' ticks; the 12 / 8 here additionally count two
+      sentence-to-numeric pairs at that different y. Reproducible evidence (committed):
+      .ai/tmp/validator-round9/attribution.json, `variant: prefix` rows —
+      `probe-missing-first60` / `test-mixed60`: drawnOnMissingWeekTags 7 screen / 5 pdf,
+      tickMissingCount 7 / 5. Its producer, 'node .ai/tmp/validator-round9/attribution.mjs',
+      reads a prebuilt snapshot under .ai/tmp/validator-round9/build/ that is not part of
+      this repo, so the committed JSON is the citable artifact.
   measured_post_fix:
     baseline: "screen ticks 16 totals 16 overlaps 0; pdf ticks 11 totals 11 overlaps 0"
     wide_numeric: "screen ticks 10 totals 10 overlaps 0; pdf ticks 6 totals 6 overlaps 0"
@@ -261,3 +272,23 @@ repair_798d7dc9:
     - "cd frontend; npx tsc -b"
     - "cd frontend; npm run build"
   blockers: "none; Codex owns the rendered replay acceptance"
+  validator_fixup_round9:
+    status: complete
+    source: .ai/tmp/validation-round9.md
+    record_correction: >-
+      measured_pre_fix.note rewritten: the 12/8-vs-11/7 mixed difference is a rendered
+      PLACEMENT (the verbose sentence drawn at y=36 screen / y=28 pdf, inside the title
+      band), not a width metric. Numbers kept only where reproducible; evidence cited as
+      the committed .ai/tmp/validator-round9/attribution.json (`variant: prefix`:
+      drawnOnMissingWeekTags 7 screen / 5 pdf).
+    new_tests:
+      - "draws no inline annotation for a missing total while a finite total beside it draws — pins the numericOnly gate directly; red when the gate is neutered (Texts became ['Total unavailable: no data observed','7']), green after restore"
+      - "never falls back to drawing every total: the weekly budget bounds both ticks and totals — pins the unreachable budget===undefined branch (annotations == tickvals < 130)"
+    item_3_pinned: true
+    gate_numbers:
+      vitest_charts_model: "26 files / 615 tests pass"
+      weekly_test_file: "managedWeeklyDisplayLabels.test.ts 16 tests pass"
+      fe_lint: "0 problems"
+      tsc_b: "exit 0"
+      npm_build: "ok"
+    source_unchanged: "managedChartV2Figure.ts has no diff from 2950637b; only the test file and this record changed"

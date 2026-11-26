@@ -369,6 +369,27 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
     }
   })
 
+  it('draws no inline annotation for a missing total while a finite total beside it draws', () => {
+    // The core numeric-only policy, pinned directly: with one missing and one observed
+    // week — both comfortably inside the width budget, so neither is dropped for fit —
+    // only the finite total is drawn. Removing the `numericOnly` gate re-adds the
+    // `Total unavailable: …` sentence on the missing week and this fails.
+    const annotations: ChartResult['annotations'] = [
+      { key: 'stack:2024:1', kind: 'stack_total', dimensions: { iso_year: 2024, iso_week: 1 }, value: { value: null, reason: 'no_data' } },
+      { key: 'stack:2024:2', kind: 'stack_total', dimensions: { iso_year: 2024, iso_week: 2 }, value: { value: 7, reason: null } },
+    ]
+    const rows = denseWeeks().rows.slice(0, 2)
+    const figure = compiled(chart(), weekly({ rows, annotations }), 1600)
+    const texts = (figure.layout.annotations ?? []).map((annotation) => String(annotation.text))
+    // The observed week's number is drawn; the missing week contributes nothing inline.
+    expect(texts).toEqual(['7'])
+    // The missing week's complete typed reason is still available in native hover.
+    const bars = figure.data[0] as { x: string[]; customdata: string[] }
+    expect(bars.customdata).toHaveLength(2)
+    expect(bars.customdata[0].split('<br>').at(-1)).toBe('Total Total unavailable: no data observed')
+    expect(bars.customdata[1].split('<br>').at(-1)).toBe('Total 7')
+  })
+
   it('sizes the capacity from the widest drawn total, so a wide total draws strictly fewer labels', () => {
     for (const profile of PROFILES) {
       const narrow = compiled(chart(), weekly(), 1600, profile.type)
@@ -410,6 +431,15 @@ describe('weekly totals are budgeted by their own text width (168 repair)', () =
     expect((figure.layout.annotations ?? []).map((annotation) => annotation.text)).toEqual(['42', '42', '42'])
     // With everything drawn there is still nothing intersecting.
     expect(intersectingPairs(annotationExtents(figure, 1600))).toBe(0)
+  })
+
+  it('never falls back to drawing every total: the weekly budget bounds both ticks and totals', () => {
+    // `marketStack` computes `weekly` from the same discriminator the budget is keyed on,
+    // so the `budget === undefined` branch is unreachable on the weekly path. This pins
+    // that a 130-week chart can never re-draw all 130 totals through that fallback.
+    const figure = compiled(chart(), weekly(), 1838)
+    expect((figure.layout.annotations ?? []).length).toBeLessThan(130)
+    expect((figure.layout.annotations ?? []).length).toBe(axisOf(figure).tickvals.length)
   })
 
   it('keeps the non-weekly families’ missing-total annotation policy unchanged', () => {
