@@ -197,3 +197,67 @@ revision_instructions:
     Preserve data/tmp_uploads/theiss/validation-replays/real-browser-7dd97ca0.zip.
     The boundary-probe scripts and compiled figures are under
     .ai/tmp/codex-review-798d7dc9-20261126/. Do not repeat the 35-member import.
+repair_798d7dc9:
+  status: complete
+  head: 2f7f0edd
+  owner: DeepSeek V4.1 Flash
+  commit_message: "fix(dashboards): budget weekly totals by their own text width"
+  criterion_fixed: >-
+    The delivered budget read only week ids, so a formatted total wider than a week
+    label could not narrow the axis and adjacent totals intersected. Capacity is now
+    sized by the greater of the tick text at axisPx and the drawn finite numeric total
+    text at labelPx.
+  combined_width_rule:
+    tick_width: "max estimatedTextWidth(tick, type.axisPx) over the plotted ISO-week ids"
+    total_width: "max estimatedTextWidth(formatted finite numeric total, type.labelPx) over the drawn totals"
+    label_width: "labelWidth = max(tick_width, total_width) — never the tick font for totals, totals never assumed shorter"
+    capacity: "max(1, floor((plotWidth + GUTTER_ROOM_PX) / (labelWidth + GUTTER_ROOM_PX))), GUTTER_ROOM_PX = 16"
+    annotation_capacity: "floor((plotWidth + GUTTER_ROOM_PX) / (labelWidth + GUTTER_ROOM_PX)) with NO one-label floor"
+    distribution: "n = min(capacity, N); idx(k) = round(k*(N-1)/(n-1)); endpoints exact when n >= 2; identity when capacity >= N"
+    N_source: "categories.length"
+  numeric_only_annotations: >-
+    G04 inline totals draw a finite numeric value only; a missing total gets no inline
+    annotation. Its COMPLETE typed reason stays in native bar hover as
+    `Total unavailable: <reason>` (weekTotals, the same totalLabel/valueText pair) and in
+    the existing coverage/unavailable notices. A missing total is never drawn as zero and
+    its week, bar and prior/missing-prior state remain. Other chart families keep their
+    current unavailable-total annotation, gated on chart.period === 'iso_week_previous_year'.
+  zero_fitting: >-
+    When annotationCapacity is 0 (not even one complete numeric total fits a category
+    band) the frame omits optional total annotations; the independently budgeted ISO-week
+    tick subset still prints. No zero capacity is clamped to one. Every total remains in
+    hover and in the exact snapshot facts. When annotationCapacity >= 1, visible numeric
+    totals use the combined selected week indices (same id set as the ticks).
+  measured_pre_fix:
+    source: "logical reproduction of render-weekly-boundaries.cjs at a 1600 px figure; annotation-vs-annotation intersections with the widest total at its own font"
+    wide_numeric_screen: "15 intersecting pairs, ticks 16"
+    wide_numeric_pdf: "10 intersecting pairs, ticks 11"
+    mixed_missing_screen: "12 intersecting pairs (verbose sentence drawn), ticks 16"
+    mixed_missing_pdf: "8 intersecting pairs, ticks 11"
+    note: "15 screen / 10 PDF reproduce Codex's renders exactly; the mixed 11/7 renders count rect widths of the rendered sentence, the 12/8 here count the longer logical extent"
+  measured_post_fix:
+    baseline: "screen ticks 16 totals 16 overlaps 0; pdf ticks 11 totals 11 overlaps 0"
+    wide_numeric: "screen ticks 10 totals 10 overlaps 0; pdf ticks 6 totals 6 overlaps 0"
+    mixed_missing: "screen ticks 16 numeric totals 9 overlaps 0; pdf ticks 11 numeric totals 6 overlaps 0 (verbose sentence never drawn)"
+  preserving:
+    data: "all 130 categories, bars, prior samples and missing-prior states value-identical"
+    hover: "every week's total in bar customdata; missing weeks carry 'Total unavailable: <reason>'"
+    other_families: "annual G01 still draws its typed unavailable annotation inline"
+    export_geometry: "managedExportRenderPlan.test.ts untouched; heights/margins/legend unchanged"
+  gate_numbers:
+    vitest_charts_model: "26 files / 613 tests pass"
+    weekly_test_file: "managedWeeklyDisplayLabels.test.ts 14 tests pass (7 new repair cases)"
+    fe_lint: "0 problems"
+    tsc_b: "exit 0"
+    npm_build: "ok (5.65 s)"
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedWeeklyDisplayLabels.test.ts
+    - .ai/tasks/done/168-declutter-dense-weekly-display-labels_DONE.yaml
+  reproducing_commands:
+    - "cd frontend; npx vitest run src/features/dashboards/ui/charts/managedWeeklyDisplayLabels.test.ts"
+    - "cd frontend; npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model"
+    - "cd C:\\py_dev\\mkobi; .\\Makefile.ps1 fe-lint"
+    - "cd frontend; npx tsc -b"
+    - "cd frontend; npm run build"
+  blockers: "none; Codex owns the rendered replay acceptance"

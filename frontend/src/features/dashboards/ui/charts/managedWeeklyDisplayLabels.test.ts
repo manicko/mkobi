@@ -262,3 +262,183 @@ describe('weekly display budget (168)', () => {
     expect(figure.layout.margin).toMatchObject({ r: 16 })
   })
 })
+
+/*
+ * Task 168 repair (Codex review 798d7dc9): the delivered budget measured only the
+ * week IDS, so a total's own formatted text could exceed its category band and
+ * collide with its neighbour. Codex rendered the boundary figures through the
+ * production converter and counted ANNOTATION-vs-ANNOTATION rectangle intersections
+ * (render-weekly-boundaries.cjs): 15 screen / 10 PDF-profile at a 1600 px figure for
+ * wider finite numeric totals, 11 / 7 for sixty unavailable weeks.
+ *
+ * The cases below reproduce those two metrics in logical geometry — extents from
+ * each annotation's OWN font (`font.size`) at the real category pitch and its y —
+ * so they fail on the pre-repair builder and pass only when the budget reads the
+ * total text. No browser is opened; Codex owns the rendered replay.
+ */
+
+/** A weekly 130-week result whose every total is one wide finite number. */
+function wideTotals(value: number): ChartResult {
+  const annotations = denseWeeks().annotations.map((annotation) => ({ ...annotation, value: { value, reason: null } }))
+  return weekly({ annotations })
+}
+
+/** A weekly result whose first `missing` totals carry the standard no-data reason. */
+function mixedTotals(missing: number): ChartResult {
+  const annotations: ChartResult['annotations'] = denseWeeks().annotations.map((annotation, index) => ({
+    ...annotation,
+    value: index < missing ? { value: null, reason: 'no_data' } : { value: 500, reason: null },
+  }))
+  return weekly({ annotations })
+}
+
+interface Extent { readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly text: string }
+
+/** The drawn annotations as logical boxes: x centre at the category pitch, y, and own-font text width. */
+function annotationExtents(figure: ManagedChartFigure, width: number): Extent[] {
+  const axis = axisOf(figure)
+  const categories = axis.categoryarray.length
+  return (figure.layout.annotations ?? []).map((annotation) => {
+    const size = annotation.font?.size ?? MANAGED_SCREEN_FIGURE_TYPE.labelPx
+    const text = String(annotation.text)
+    return {
+      x: (Number(annotation.x) + 0.5) * (width / categories),
+      y: Number(annotation.yref === 'paper' ? 1 : annotation.y),
+      w: Math.ceil(Array.from(text).length * 0.7 * size),
+      h: size,
+      text,
+    }
+  })
+}
+
+/** How many annotation pairs intersect in BOTH axes, the collector's own rule. */
+function intersectingPairs(extents: readonly Extent[]): number {
+  let pairs = 0
+  for (let a = 0; a < extents.length; a += 1) {
+    for (let b = a + 1; b < extents.length; b += 1) {
+      const across = Math.min(extents[a].x + extents[a].w / 2, extents[b].x + extents[b].w / 2)
+        - Math.max(extents[a].x - extents[a].w / 2, extents[b].x - extents[b].w / 2)
+      const down = Math.min(extents[a].y + extents[a].h, extents[b].y + extents[b].h)
+        - Math.max(extents[a].y, extents[b].y)
+      if (across > 0.5 && down > 0.5) pairs += 1
+    }
+  }
+  return pairs
+}
+
+/** The top of the drawn plot area, the band the figure title occupies above the plot. */
+function plotTop(figure: ManagedChartFigure): number {
+  return Number(figure.layout.margin && (figure.layout.margin as { t?: number }).t ? (figure.layout.margin as { t: number }).t : 48)
+}
+
+const PROFILES: readonly { readonly name: string; readonly type: ManagedFigureTypography }[] = [
+  { name: 'screen', type: MANAGED_SCREEN_FIGURE_TYPE },
+  { name: 'pdf', type: MANAGED_PDF_FIGURE_TYPE },
+]
+
+describe('weekly totals are budgeted by their own text width (168 repair)', () => {
+  it('keeps every wide finite numeric total clear of its neighbour at a 1600 px figure', () => {
+    for (const profile of PROFILES) {
+      const figure = compiled(chart(), wideTotals(123456789012345), 1600, profile.type)
+      const extents = annotationExtents(figure, 1600)
+      // The failing case is real: the text is far wider than an ISO-week label.
+      const tickWidth = estimatedLineWidth('2024-W01', profile.type)
+      expect(Math.max(...extents.map((extent) => extent.w))).toBeGreaterThan(tickWidth)
+      // And no two drawn totals intersect once the budget reads that text.
+      expect(intersectingPairs(extents)).toBe(0)
+      // Every numeric total that IS drawn keeps its real number.
+      for (const extent of extents) expect(extent.text).toBe('123456789012345')
+    }
+  })
+
+  it('keeps drawn totals clear when most weeks are unavailable, and never draws the verbose sentence', () => {
+    for (const profile of PROFILES) {
+      const figure = compiled(chart(), mixedTotals(60), 1600, profile.type)
+      const extents = annotationExtents(figure, 1600)
+      // Inline text is numeric only: no missing week leaks the verbose sentence.
+      for (const extent of extents) {
+        expect(extent.text).toMatch(/^\d+$/)
+        expect(extent.text).not.toContain('unavailable')
+      }
+      expect(intersectingPairs(extents)).toBe(0)
+      // The omitted missing totals are still in native hover, with their typed reason.
+      const bars = figure.data[0] as { x: string[]; customdata: string[] }
+      for (let index = 0; index < 60; index += 1) {
+        expect(bars.customdata[index].split('<br>').at(-1)).toBe('Total Total unavailable: no data observed')
+      }
+    }
+  })
+
+  it('sizes the capacity from the widest drawn total, so a wide total draws strictly fewer labels', () => {
+    for (const profile of PROFILES) {
+      const narrow = compiled(chart(), weekly(), 1600, profile.type)
+      const wide = compiled(chart(), wideTotals(123456789012345), 1600, profile.type)
+      // The tick count follows the WIDTH read, never a fixed stride: a total much
+      // wider than a tick cannot share the same capacity.
+      expect(axisOf(wide).tickvals.length).toBeLessThan(axisOf(narrow).tickvals.length)
+      // Every drawn numeric annotation sits on a drawn tick (same selected id set).
+      const drawn = new Set(axisOf(wide).tickvals)
+      for (const annotation of wide.layout.annotations ?? []) {
+        const ordinal = Number(annotation.x)
+        expect(drawn.has(axisOf(wide).categoryarray[ordinal])).toBe(true)
+      }
+    }
+  })
+
+  it('omits optional numeric annotations that cannot fit even once, keeping the fitting tick subset', () => {
+    // A figure so narrow that one wide total cannot occupy a category band: the
+    // annotations are omitted rather than clamped to a fake single fit.
+    const figure = compiled(chart(), wideTotals(123456789012345), 120)
+    const annotations = figure.layout.annotations ?? []
+    const ticks = axisOf(figure).tickvals
+    expect(annotations).toHaveLength(0)
+    // The independently fitting ISO-week ticks still print.
+    expect(ticks.length).toBeGreaterThanOrEqual(1)
+    // Every total remains in hover, so nothing is lost from the data.
+    const bars = figure.data[0] as { customdata: string[] }
+    expect(bars.customdata.every((entry) => entry.split('<br>').at(-1) === 'Total 123456789012345')).toBe(true)
+  })
+
+  it('leaves a fitting small fixture an identity: every label and every numeric total', () => {
+    const small = wideTotals(42)
+    const rows = denseWeeks().rows.slice(0, 3)
+    const annotations = small.annotations.slice(0, 3)
+    const figure = compiled(chart(), { ...small, rows, annotations }, 1600, MANAGED_SCREEN_FIGURE_TYPE)
+    const axis = axisOf(figure)
+    expect(axis.tickvals).toEqual(axis.categoryarray)
+    expect(figure.layout.annotations).toHaveLength(3)
+    expect((figure.layout.annotations ?? []).map((annotation) => annotation.text)).toEqual(['42', '42', '42'])
+    // With everything drawn there is still nothing intersecting.
+    expect(intersectingPairs(annotationExtents(figure, 1600))).toBe(0)
+  })
+
+  it('keeps the non-weekly families’ missing-total annotation policy unchanged', () => {
+    // The numeric-only rule is gated on the ISO-week discriminator: an annual stack
+    // still draws its typed unavailable annotation inline.
+    const years = [2024, 2025, 2026]
+    const annual: ChartResult = weekly({
+      scope: { ...weekly().scope, weekly_periods: [] },
+      rows: years.map((year) => ({ key: { year, group: BRAND_A.id }, values: { value: { value: year - 2000, reason: null } } })),
+      annotations: years.map((year) => ({
+        key: `stack:${year}`, kind: 'stack_total', dimensions: { year },
+        value: year === 2025 ? { value: null, reason: 'no_data' } : { value: year - 2000, reason: null },
+      })),
+      comparisons: [],
+    })
+    const figure = compiled(chart({ code: 'G01', kind: 'stacked_bar', period: 'calendar_year', show_totals: true }), annual, 1600)
+    const texts = (figure.layout.annotations ?? []).map((annotation) => String(annotation.text))
+    expect(texts).toEqual(['24', 'Total unavailable: no data observed', '26'])
+  })
+
+  it('never lets a drawn annotation rise into the figure title band', () => {
+    // Missing inline text was the only source of a tall, wrapping annotation that
+    // intruded into the title; numeric-only inline text never wraps that tall.
+    for (const profile of PROFILES) {
+      const figure = compiled(chart(), mixedTotals(60), 1600, profile.type)
+      for (const extent of annotationExtents(figure, 1600)) {
+        expect(extent.y).toBeGreaterThanOrEqual(plotTop(figure))
+      }
+    }
+  })
+})
+

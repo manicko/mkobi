@@ -249,12 +249,22 @@ const AVERAGE_CHARACTER_EM = 0.7
 export const GUTTER_ROOM_PX = 16
 
 /**
+ * The logical width of one wrapped text line, estimated from its characters and a
+ * font size in logical pixels — never a fabricated measurement. The one estimator
+ * {@link estimatedLineWidth} and the text budget both read, so a total can be
+ * measured at its own annotation size without inventing a second font model.
+ */
+function estimatedTextWidth(line: string, fontPx: number): number {
+  const longest = line.split('<br>').reduce((widest, part) => (Array.from(part).length > Array.from(widest).length ? part : widest), '')
+  return Math.ceil(Array.from(longest).length * AVERAGE_CHARACTER_EM * fontPx)
+}
+
+/**
  * The logical width of one wrapped tick line, estimated from its text and the
  * axis font size only — never a fabricated measurement.
  */
 export function estimatedLineWidth(line: string, type: ManagedFigureTypography): number {
-  const longest = line.split('<br>').reduce((widest, part) => (Array.from(part).length > Array.from(widest).length ? part : widest), '')
-  return Math.ceil(Array.from(longest).length * AVERAGE_CHARACTER_EM * themeOf(type).plotFont.size)
+  return estimatedTextWidth(line, themeOf(type).plotFont.size)
 }
 
 /** Wrap long labels without dropping any source characters. */
@@ -733,10 +743,15 @@ function totalLabel(value: TypedValue | undefined): string {
 }
 
 /**
- * Every week's total as its drawn text, from the same annotations and formatter
- * {@link stackTotals} draws, so a hover line and a visible label can never disagree.
+ * Every week's total as its hover text.
+ *
+ * The hover keeps the COMPLETE typed reason for a missing total
+ * (`Total unavailable: <reason>`), while the drawn inline annotation stays numeric
+ * only (see {@link stackTotals}); a finite total is its whole number. Both read the
+ * one `numericValue`/`valueText` pair, so a hover line and a drawn label can never
+ * disagree. Exported so a test can assert the hover set against the drawn set.
  */
-function weekTotals(
+export function weekTotals(
   result: ChartResult, categoryFor: (key: RowKey) => string | null,
 ): Map<string, string> {
   const totals = new Map<string, string>()
@@ -755,10 +770,16 @@ function weekTotals(
  *
  * `visible` omitted draws every annotated week (annual stacks); a weekly caller passes
  * its budgeted tick set so the drawn totals are exactly the labelled weeks (task 168).
+ *
+ * `numericOnly` is the weekly inline policy: a total with no finite value gets NO
+ * inline annotation — its complete reason lives in native hover
+ * ({@link weekTotals}) and in the coverage/unavailable notices, never as a verbose
+ * sentence over the plot that could also reach the title. Every other chart family
+ * keeps its current unavailable annotation. A missing total is never drawn as zero.
  */
 function stackTotals(
   result: ChartResult, categories: readonly string[], categoryFor: (key: RowKey) => string | null,
-  type: ManagedFigureTypography, visible?: ReadonlySet<string>,
+  type: ManagedFigureTypography, visible?: ReadonlySet<string>, numericOnly = false,
 ): Annotation[] {
   const ordinals = new Map(categories.map((id, index) => [id, index]))
   return result.annotations.flatMap((annotation) => {
@@ -767,6 +788,7 @@ function stackTotals(
     const x = category === null ? undefined : ordinals.get(category)
     const value = numericValue(annotation.value)
     if (x === undefined || (category !== null && visible !== undefined && !visible.has(category))) return []
+    if (numericOnly && value === null) return []
     return [{
       x, xref: 'x', y: value ?? 1, yref: value === null ? 'paper' : 'y',
       text: totalLabel(annotation.value),
@@ -846,10 +868,22 @@ function marketStack(
     })
   }
 
-  // Only the weekly chart budgets its ticks; the annual stacks label every year.
+  // Only the weekly chart budgets its ticks and totals; the annual stacks label every
+  // year. The weekly budget reads the WIDER of its tick text (at the axis font) and its
+  // actual drawn numeric totals (at the annotation font), so a total wider than a week
+  // label narrows the axis exactly as it must (Codex review 798d7dc9).
+  const numericTotals = weekly
+    ? result.annotations.flatMap((annotation) => annotation.kind === DashboardQueryAnnotationKind.STACK_TOTAL
+      ? (() => { const value = numericValue(annotation.value); return value === null ? [] : [formatAbsoluteLabel(value)] })()
+      : [])
+    : []
   const budget = weekly
-    ? weeklyLabelBudget(categories, type, stackPlotWidth(input, traces.map((trace) => trace.name ?? ''), type))
+    ? weeklyLabelBudget(categories, type, stackPlotWidth(input, traces.map((trace) => trace.name ?? ''), type), numericTotals)
     : undefined
+  // Not even one complete numeric total fits a category band: omit the optional
+  // annotations for this frame (every total stays in native hover) instead of clamping
+  // a zero fit to one. The axis keeps its own independently budgeted ticks.
+  const drawTotals = chart.show_totals && (budget === undefined || budget.annotationCapacity >= 1)
   const legendMinimum = weekly ? 420 : 350
   return withLegendLimit(figure(chart, traces, {
     // The right legend occupies the whole figure: its envelope, then its bands
@@ -864,8 +898,8 @@ function marketStack(
       ...(weekly ? { tickangle: 0 } : {}),
     },
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
-    annotations: chart.show_totals
-      ? stackTotals(result, categories, categoryFor, type, budget === undefined ? undefined : new Set(budget.ticks.ids))
+    annotations: drawTotals
+      ? stackTotals(result, categories, categoryFor, type, budget === undefined ? undefined : new Set(budget.ticks.ids), weekly)
       : [],
     margin: { t: VERTICAL_LEGEND_TOP_BAND_PX, r: 16, b: VERTICAL_LEGEND_BOTTOM_BAND_PX, l: STACK_LEFT_BAND_PX },
   }, type, input, options), traces, legendMinimum, type, 'right')
@@ -936,14 +970,28 @@ const AVERAGE_RAIL_DEFAULT_WIDTH_PX = 960
 /** The left gutter the whole-figure stack charts reserve, in logical pixels. */
 const STACK_LEFT_BAND_PX = 20
 
-/** The budget the weekly axis needs: the axis label and the legend it must sit beside. */
+/** The budget the weekly axis needs: the axis label, its totals and the legend beside it. */
 interface WeeklyLabelBudget {
   /** The category ids the axis labels, and the text drawn for each. */
   readonly ticks: GroupTickLabels
-  /** How many full labels one line of the real plot width holds. */
+  /**
+   * How many evenly spaced positions one line of the real plot width holds, from the
+   * greater of the full tick width at `axisPx` and the actual formatted finite numeric
+   * total width at `labelPx`. It bounds both the drawn ticks and the drawn totals.
+   */
   readonly capacity: number
-  /** The widest formatted label the capacity was measured on, in logical pixels. */
+  /** The width the capacity was measured on: the wider of the tick and the total text. */
   readonly labelWidth: number
+  /**
+   * How many complete numeric total annotations one line holds. `0` means not even one
+   * fits — the frame omits optional totals instead of clamping a zero capacity to one.
+   */
+  readonly annotationCapacity: number
+}
+
+/** The widest estimated text width among `lines` at one font size, in logical pixels. */
+function widestLinePx(lines: readonly string[], fontPx: number): number {
+  return lines.reduce((widest, line) => Math.max(widest, estimatedTextWidth(line, fontPx)), 0)
 }
 
 /**
@@ -959,33 +1007,41 @@ function stackPlotWidth(input: ManagedV2FigureInput, names: readonly string[], t
 
 /**
  * The weekly axis' display budget: a deterministic, evenly spaced subset of full
- * ISO-week labels that fits the REAL plot width (research 168).
+ * ISO-week labels that fits the REAL plot width, sized by the WIDER of the tick and
+ * the total text (research 168; Codex review 798d7dc9).
  *
  * One linear policy, no solver. With `n` labels the ink spans `n x labelWidth` and
  * the gaps `(n - 1) x gap`, so `n x labelWidth + (n - 1) x gap <= plotWidth` gives
- * `capacity = floor((plotWidth + gap) / (labelWidth + gap))`, always at least one.
- * `n = min(capacity, N)`; the chosen ordinals are `round(k x (N-1) / (n-1))`, so both
- * endpoints are exact for `n >= 2` and the sequence is strictly increasing by
- * construction. `N` is always the caller's category count. A capacity that holds
- * every id returns them unchanged — the identity small fixtures and other chart
- * families rely on.
+ * `capacity = floor((plotWidth + gap) / (labelWidth + gap))`, always at least one for
+ * the axis itself. `labelWidth` is the greater of the longest formatted tick measured
+ * at the axis font (`axisPx`) and the longest formatted finite numeric total measured
+ * at the annotation font (`labelPx`) — the two are never conflated, and a total is
+ * never assumed shorter than a week label. `n = min(capacity, N)`; the chosen ordinals
+ * are `round(k x (N-1) / (n-1))`, so both endpoints are exact for `n >= 2` and the
+ * sequence is strictly increasing. `N` is the caller's category count, never a
+ * literal. A capacity that holds every id returns them unchanged — the identity a
+ * fitting small fixture relies on.
  *
- * The label width is measured on the actual formatted ticks by `estimatedLineWidth`,
- * the file's own text estimator, and `gap` is the existing `GUTTER_ROOM_PX`, so no
- * font model is invented and the spacing inequality the test checks is the one used.
+ * `annotationCapacity` is {@link capacity} measured against `plotWidth` WITHOUT the
+ * axis' one-label floor: when even one complete total cannot fit a category band it is
+ * `0`, and the caller draws no optional totals (every total stays in hover) rather
+ * than clamping a zero to one.
  */
 export function weeklyLabelBudget(
-  ids: readonly string[], type: ManagedFigureTypography, plotWidth: number,
+  ids: readonly string[], type: ManagedFigureTypography, plotWidth: number, totalTexts: readonly string[] = [],
 ): WeeklyLabelBudget {
   const count = ids.length
-  const labelWidth = ids.reduce((widest, id) => Math.max(widest, estimatedLineWidth(id, type)), 0)
+  const tickWidth = widestLinePx(ids, type.axisPx)
+  const totalWidth = widestLinePx(totalTexts, type.labelPx)
+  const labelWidth = Math.max(tickWidth, totalWidth)
   const capacity = Math.max(1, Math.floor((plotWidth + GUTTER_ROOM_PX) / (labelWidth + GUTTER_ROOM_PX)))
-  if (capacity >= count) return { ticks: { ids, labels: ids }, capacity, labelWidth }
+  const annotationCapacity = Math.max(0, Math.floor((plotWidth + GUTTER_ROOM_PX) / (labelWidth + GUTTER_ROOM_PX)))
+  if (capacity >= count) return { ticks: { ids, labels: ids }, capacity, labelWidth, annotationCapacity }
   const ordinals = capacity < 2
     ? [0]
     : Array.from({ length: capacity }, (_, index) => Math.round((index * (count - 1)) / (capacity - 1)))
   const ticks = ordinals.map((ordinal) => ids[ordinal])
-  return { ticks: { ids: ticks, labels: ticks }, capacity, labelWidth }
+  return { ticks: { ids: ticks, labels: ticks }, capacity, labelWidth, annotationCapacity }
 }
 
 /**
