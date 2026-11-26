@@ -206,15 +206,31 @@ function rowsBySeries(rows: readonly TypedRow[], idFor: (key: RowKey) => string 
   return series
 }
 
+/** The category ids one categorical axis labels, and the text drawn for each. */
+interface GroupTickLabels {
+  readonly ids: readonly string[]
+  readonly labels: readonly string[]
+}
+
+/**
+ * The categorical axis over a complete category list, drawing the ticks it is given.
+ *
+ * `categoryarray` is always EVERY id, so no bar, prior point or stacked segment ever
+ * loses its position; `ticks` only decides which of them the axis labels. Omitted,
+ * every category is ticked — the behaviour of every caller that has no density
+ * budget (task 168).
+ */
 function categoricalAxis(
   ids: readonly string[],
   labels = ids,
   type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
   width = DEFAULT_LABEL_WIDTH,
+  ticks: GroupTickLabels = { ids, labels },
 ): Partial<Axis> {
   return {
     type: 'category', categoryorder: 'array', categoryarray: [...ids],
-    tickmode: 'array', tickvals: [...ids], ticktext: labels.map((label) => wrapPlotlyLabel(label, width)),
+    tickmode: 'array', tickvals: [...ticks.ids],
+    ticktext: ticks.labels.map((label) => wrapPlotlyLabel(label, width)),
     automargin: true, showgrid: false, zeroline: false, tickfont: { ...themeOf(type).plotFont },
   }
 }
@@ -230,13 +246,13 @@ const G05_LINE_LENGTH = 18
 const AVERAGE_CHARACTER_EM = 0.7
 
 /** The breathing room a reserved gutter keeps beyond the estimated text width, in logical pixels. */
-const GUTTER_ROOM_PX = 16
+export const GUTTER_ROOM_PX = 16
 
 /**
  * The logical width of one wrapped tick line, estimated from its text and the
  * axis font size only — never a fabricated measurement.
  */
-function estimatedLineWidth(line: string, type: ManagedFigureTypography): number {
+export function estimatedLineWidth(line: string, type: ManagedFigureTypography): number {
   const longest = line.split('<br>').reduce((widest, part) => (Array.from(part).length > Array.from(widest).length ? part : widest), '')
   return Math.ceil(Array.from(longest).length * AVERAGE_CHARACTER_EM * themeOf(type).plotFont.size)
 }
@@ -541,6 +557,24 @@ function legendEntryAdvancePx(name: string, type: ManagedFigureTypography): numb
 }
 
 /**
+ * The logical width a vertical right legend really draws, in logical pixels.
+ *
+ * The width counterpart of {@link horizontalLegendBand}: a vertical column advances
+ * every entry by the same {@link legendEntryAdvancePx} (symbol plus estimated text),
+ * so its width is the widest entry, never below Plotly's own minimum entry box, plus
+ * the container padding once — the same constants the height owner uses. It reads
+ * the tick font (`themeOf(type).plotFont`), which is the legend font the figure sets.
+ *
+ * Measured against the real replay's right band at 1920 (247 px) and 1366 (237 px).
+ * Exported so a plot-width budget and its test share this one owner instead of
+ * copying an arithmetic (task 168).
+ */
+export function verticalLegendWidthPx(names: readonly string[], type: ManagedFigureTypography): number {
+  const widest = names.reduce((most, name) => Math.max(most, legendEntryAdvancePx(name, type)), 0)
+  return Math.ceil(Math.max(widest, LEGEND_ENTRY_MIN_PX) + LEGEND_CONTAINER_PADDING_PX)
+}
+
+/**
  * Whether a legend's unreserved need exceeds the technical ceiling.
  *
  * The ceiling is a documented technical bound, never a product population cap.
@@ -646,6 +680,12 @@ interface BarSeries {
   verticalText?: boolean
   legendRank?: number
   offsetGroup?: string
+  /**
+   * The chart's week totals by category id, appended to native hover as
+   * `Total <formatted>`. Weekly charts only: every week keeps its total in hover
+   * even when its annotation is withheld for density (task 168).
+   */
+  totals?: ReadonlyMap<string, string>
 }
 
 function barTrace(series: BarSeries, type: ManagedFigureTypography): PlotTrace {
@@ -660,6 +700,7 @@ function barTrace(series: BarSeries, type: ManagedFigureTypography): PlotTrace {
     const share = row.values.share
     const width = numericValue(series.shareWidth ? share : absolute)
     const visible = numericValue(series.shareLabel ? share : absolute)
+    const total = series.totals?.get(category)
     categories.push(category)
     values.push(width !== null && series.shareWidth ? toPercent(width) : width)
     text.push(visible === null ? '' : series.shareLabel ? formatPercent(visible) : formatAbsoluteLabel(visible))
@@ -667,6 +708,7 @@ function barTrace(series: BarSeries, type: ManagedFigureTypography): PlotTrace {
       escapeHtml(series.label(category)),
       `Value ${valueText(absolute)}`,
       ...(share ? [`Share ${valueText(share)}`] : []),
+      ...(total === undefined ? [] : [`Total ${total}`]),
     ].join('<br>'))
   }
 
@@ -684,9 +726,39 @@ function barTrace(series: BarSeries, type: ManagedFigureTypography): PlotTrace {
   }
 }
 
+/** One stack total's drawn text: its whole number, or the typed unavailable reason. */
+function totalLabel(value: TypedValue | undefined): string {
+  const total = numericValue(value)
+  return total === null ? `Total unavailable: ${valueText(value)}` : formatAbsoluteLabel(total)
+}
+
+/**
+ * Every week's total as its drawn text, from the same annotations and formatter
+ * {@link stackTotals} draws, so a hover line and a visible label can never disagree.
+ */
+function weekTotals(
+  result: ChartResult, categoryFor: (key: RowKey) => string | null,
+): Map<string, string> {
+  const totals = new Map<string, string>()
+  for (const annotation of result.annotations) {
+    if (annotation.kind !== DashboardQueryAnnotationKind.STACK_TOTAL) continue
+    const category = categoryFor(annotation.dimensions)
+    if (category === null || totals.has(category)) continue
+    totals.set(category, totalLabel(annotation.value))
+  }
+  return totals
+}
+
+/**
+ * The total annotations for the weeks in `visible`, positioned by their ordinal in the
+ * complete category list.
+ *
+ * `visible` omitted draws every annotated week (annual stacks); a weekly caller passes
+ * its budgeted tick set so the drawn totals are exactly the labelled weeks (task 168).
+ */
 function stackTotals(
   result: ChartResult, categories: readonly string[], categoryFor: (key: RowKey) => string | null,
-  type: ManagedFigureTypography,
+  type: ManagedFigureTypography, visible?: ReadonlySet<string>,
 ): Annotation[] {
   const ordinals = new Map(categories.map((id, index) => [id, index]))
   return result.annotations.flatMap((annotation) => {
@@ -694,10 +766,10 @@ function stackTotals(
     const category = categoryFor(annotation.dimensions)
     const x = category === null ? undefined : ordinals.get(category)
     const value = numericValue(annotation.value)
-    if (x === undefined) return []
+    if (x === undefined || (category !== null && visible !== undefined && !visible.has(category))) return []
     return [{
       x, xref: 'x', y: value ?? 1, yref: value === null ? 'paper' : 'y',
-      text: value === null ? `Total unavailable: ${valueText(annotation.value)}` : formatAbsoluteLabel(value),
+      text: totalLabel(annotation.value),
       hovertext: valueText(annotation.value), showarrow: false, yanchor: 'bottom', yshift: 5, font: { size: type.labelPx },
     }]
   })
@@ -727,6 +799,15 @@ function verticalLegendFigureHeight(minimumPx: number, envelopePx: number): numb
   return Math.max(minimumPx, envelopePx + VERTICAL_LEGEND_TOP_BAND_PX + VERTICAL_LEGEND_BOTTOM_BAND_PX)
 }
 
+/**
+ * The whole-figure right-legend stack shared by the annual G01/G02 and weekly G04 charts.
+ *
+ * Every category, bar, prior point and snapshot value is drawn exactly as returned.
+ * Only the weekly chart carries a display budget: when its full ISO-week ticks cannot
+ * fit one line the axis labels — and the totals drawn beside them — become one evenly
+ * spread, deterministic subset, and every week's total moves into native hover so no
+ * number is lost. The annual stacks keep every label (task 168).
+ */
 function marketStack(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
   options: { omitTitle?: boolean } = {},
@@ -738,13 +819,14 @@ function marketStack(
   const observed = new Set(result.rows.flatMap(({ key }) => categoryFor(key) ?? []))
   const periods = weekly ? result.scope.weekly_periods.flatMap((period) => weekId(period.iso_year, period.iso_week) ?? []) : []
   const categories = [...new Set([...periods, ...observed])].sort((a, b) => weekly ? a.localeCompare(b) : Number(a) - Number(b))
+  const totals = weekly ? weekTotals(result, categoryFor) : undefined
   const rows = rowsBySeries(result.rows, (key) => rowDimension(key, 'group'))
   const bars = result.groups.flatMap((group, index) => {
     const seriesRows = rows.get(group.id)
     return seriesRows ? [barTrace({
       name: wrapPlotlyLabel(entityLabel(group), DEFAULT_LABEL_WIDTH), style: entitySeriesStyle(input, group), rows: seriesRows,
       category: categoryFor, label: (category) => `${category} · ${entityHoverLabel(group, group.id)}`, shareWidth: share, shareLabel: share,
-      verticalText: weekly, legendRank: result.groups.length - index,
+      verticalText: weekly, legendRank: result.groups.length - index, totals,
     }, type)] : []
   })
 
@@ -764,18 +846,30 @@ function marketStack(
     })
   }
 
+  // Only the weekly chart budgets its ticks; the annual stacks label every year.
+  const budget = weekly
+    ? weeklyLabelBudget(categories, type, stackPlotWidth(input, traces.map((trace) => trace.name ?? ''), type))
+    : undefined
   const legendMinimum = weekly ? 420 : 350
   return withLegendLimit(figure(chart, traces, {
     // The right legend occupies the whole figure: its envelope, then its bands
     // once, and never below the whole-figure minimum the chart declares.
     height: verticalLegendFigureHeight(legendMinimum, rightLegendHeight(traces, 0, type)), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
-    showlegend: true, legend: { ...theme.rightLegend, font: { ...theme.plotFont } }, xaxis: categoricalAxis(categories, undefined, type),
+    showlegend: true, legend: { ...theme.rightLegend, font: { ...theme.plotFont } },
+    // A weekly axis draws only its budgeted weeks, and its full ISO labels stay
+    // horizontal: the budget keeps them from crowding, and the explicit zero angle
+    // stops Plotly auto-rotating them once a category band gets narrow (task 168).
+    xaxis: {
+      ...categoricalAxis(categories, undefined, type, DEFAULT_LABEL_WIDTH, budget?.ticks),
+      ...(weekly ? { tickangle: 0 } : {}),
+    },
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
-    annotations: chart.show_totals ? stackTotals(result, categories, categoryFor, type) : [],
-    margin: { t: VERTICAL_LEGEND_TOP_BAND_PX, r: 16, b: VERTICAL_LEGEND_BOTTOM_BAND_PX, l: 20 },
+    annotations: chart.show_totals
+      ? stackTotals(result, categories, categoryFor, type, budget === undefined ? undefined : new Set(budget.ticks.ids))
+      : [],
+    margin: { t: VERTICAL_LEGEND_TOP_BAND_PX, r: 16, b: VERTICAL_LEGEND_BOTTOM_BAND_PX, l: STACK_LEFT_BAND_PX },
   }, type, input, options), traces, legendMinimum, type, 'right')
 }
-
 function comparableBars(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
   options: { omitTitle?: boolean } = {},
@@ -838,6 +932,61 @@ const AVERAGE_RAIL_MIN_BAND_PX = 96
 
 /** The logical width a G05 figure assumes when the caller supplied no measured viewport. */
 const AVERAGE_RAIL_DEFAULT_WIDTH_PX = 960
+
+/** The left gutter the whole-figure stack charts reserve, in logical pixels. */
+const STACK_LEFT_BAND_PX = 20
+
+/** The budget the weekly axis needs: the axis label and the legend it must sit beside. */
+interface WeeklyLabelBudget {
+  /** The category ids the axis labels, and the text drawn for each. */
+  readonly ticks: GroupTickLabels
+  /** How many full labels one line of the real plot width holds. */
+  readonly capacity: number
+  /** The widest formatted label the capacity was measured on, in logical pixels. */
+  readonly labelWidth: number
+}
+
+/**
+ * The width the whole-figure stack charts draw in, in logical pixels: the caller's
+ * measured width minus the left gutter and the right legend band
+ * ({@link verticalLegendWidthPx}). An unmeasured caller takes the same default width
+ * `profileStack` assumes. It reads no pair-frame inset — a stack is not a pair.
+ */
+function stackPlotWidth(input: ManagedV2FigureInput, names: readonly string[], type: ManagedFigureTypography): number {
+  const width = validViewport(input)?.width ?? AVERAGE_RAIL_DEFAULT_WIDTH_PX
+  return Math.max(0, width - STACK_LEFT_BAND_PX - verticalLegendWidthPx(names, type))
+}
+
+/**
+ * The weekly axis' display budget: a deterministic, evenly spaced subset of full
+ * ISO-week labels that fits the REAL plot width (research 168).
+ *
+ * One linear policy, no solver. With `n` labels the ink spans `n x labelWidth` and
+ * the gaps `(n - 1) x gap`, so `n x labelWidth + (n - 1) x gap <= plotWidth` gives
+ * `capacity = floor((plotWidth + gap) / (labelWidth + gap))`, always at least one.
+ * `n = min(capacity, N)`; the chosen ordinals are `round(k x (N-1) / (n-1))`, so both
+ * endpoints are exact for `n >= 2` and the sequence is strictly increasing by
+ * construction. `N` is always the caller's category count. A capacity that holds
+ * every id returns them unchanged — the identity small fixtures and other chart
+ * families rely on.
+ *
+ * The label width is measured on the actual formatted ticks by `estimatedLineWidth`,
+ * the file's own text estimator, and `gap` is the existing `GUTTER_ROOM_PX`, so no
+ * font model is invented and the spacing inequality the test checks is the one used.
+ */
+export function weeklyLabelBudget(
+  ids: readonly string[], type: ManagedFigureTypography, plotWidth: number,
+): WeeklyLabelBudget {
+  const count = ids.length
+  const labelWidth = ids.reduce((widest, id) => Math.max(widest, estimatedLineWidth(id, type)), 0)
+  const capacity = Math.max(1, Math.floor((plotWidth + GUTTER_ROOM_PX) / (labelWidth + GUTTER_ROOM_PX)))
+  if (capacity >= count) return { ticks: { ids, labels: ids }, capacity, labelWidth }
+  const ordinals = capacity < 2
+    ? [0]
+    : Array.from({ length: capacity }, (_, index) => Math.round((index * (count - 1)) / (capacity - 1)))
+  const ticks = ordinals.map((ordinal) => ids[ordinal])
+  return { ticks: { ids: ticks, labels: ticks }, capacity, labelWidth }
+}
 
 /**
  * The right band the Av rail's complete text needs, in logical pixels.

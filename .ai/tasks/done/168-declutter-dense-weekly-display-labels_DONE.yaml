@@ -74,3 +74,56 @@ coordination: >-
   You are not alone. Own only weekly label presentation and its focused tests/docs.
   Task 156 owns filter controls and can run independently. Preserve accepted
   160/165 geometry, scatter placement, palettes, integer formatting and other edits.
+
+implementation_20261126:
+  status: complete
+  head: 3631b92a
+  commit: e95a72ce
+  owner: DeepSeek V4.1 Flash
+  commit_message: "feat(dashboards): budget dense weekly ticks and totals"
+  scope: "ISO-week G04 only (chart.period === 'iso_week_previous_year'); G01/G02 and other families keep every label"
+  capacity_rule:
+    plot_width: "(validViewport(input)?.width ?? AVERAGE_RAIL_DEFAULT_WIDTH_PX) - 20 (STACK_LEFT_BAND_PX) - verticalLegendWidthPx(trace names, type)"
+    label_width: "max over the plotted ids of estimatedLineWidth(id, type) (the file's own 0.7em estimator)"
+    capacity: "max(1, floor((plotWidth + GUTTER_ROOM_PX) / (labelWidth + GUTTER_ROOM_PX))) with GUTTER_ROOM_PX = 16"
+    distribution: "n = min(capacity, N); idx(k) = round(k*(N-1)/(n-1)); endpoints exact when n >= 2; strictly increasing; capacity >= N is the identity"
+    N_source: "categories.length (periods u observed, sorted) — never a fixture literal"
+  hover: "weekly bar customdata appends 'Total <formatted>' from the same totalLabel()/stackTotals strings; entity/value/share and the prior trace are unchanged"
+  rotation: "weekly axis states tickangle: 0; the source never set an angle, so the captured 15x64 rotated boxes were Plotly auto-rotation on 130 crowded category labels; the budget + tickangle keep them horizontal"
+  measured:
+    pre_fix_failure_verbatim:
+      catalog_shape_130_at_1571: "width 1571 screen | N 130 ticks 130 totals 130 | pitch 12.08 | tickOverlaps 635 | totalOverlaps 257"
+      catalog_shape_130_at_1043: "width 1043 screen | N 130 ticks 130 totals 130 | pitch 8.02 | tickOverlaps 1004 | totalOverlaps 510"
+      catalog_shape_130_pdf_1466: "width 1466 pdf | N 130 ticks 130 totals 130 | pitch 11.28 | tickOverlaps 1004 | totalOverlaps 510"
+      catalog_shape_130_pdf_688: "width 688 pdf | N 130 ticks 130 totals 130 | pitch 5.29 | tickOverlaps 2169 | totalOverlaps 1125"
+      catalog_shape_130_phone_94: "width 94 screen | N 130 ticks 130 totals 130 | pitch 0.72 | tickOverlaps 7755 | totalOverlaps 4982"
+      note: "captured by re-importing the HEAD (3631b92a) builder blob from .ai/tmp/probe-168 into a throwaway src copy, deleted after capture; it matches the ops record shape (129/31 at 1920, where 130 ticks are 10.9 px apart)"
+    selected_indices_130_weeks:
+      "1366 screen": "count 13, totals 13, idx [0,11,22,32,43,54,65,75,86,97,108,118,129]"
+      "1838 screen": "count 19, totals 19, idx [0,7,14,22,29,36,43,50,57,65,72,79,86,93,100,108,115,122,129]"
+      "1600 pdf": "count 11, totals 11, idx [0,13,26,39,52,65,77,90,103,116,129]"
+      "1151 pdf": "count 7, totals 7, idx [0,22,43,65,86,108,129]"
+      "94 screen": "count 2, idx [0,129]"
+  preserving:
+    categories: "all 130 categoryarray ids, bar x, bar y and prior samples/missing-prior reasons value-identical (first test)"
+    hover: "all 130 bar customdata entries end with 'Total <formatted>'; hidden weeks included"
+    other_families: "G01 12-year stack still draws every tick and every total; tickangle stays undefined"
+    export_geometry: "managedExportRenderPlan.test.ts untouched and its geometry cases pass (heights, per-page verdict unchanged); height/margin/legend/bargap not moved"
+  gate_numbers:
+    vitest_charts_model: "26 files / 606 tests pass"
+    new_test_file: "managedWeeklyDisplayLabels.test.ts 7 tests pass"
+    fe_lint: "0 problems"
+    tsc_b: "exit 0"
+    npm_build: "ok (5.66 s; only the pre-existing >500 kB chunk notice)"
+  reproducing_commands:
+    - "cd frontend; npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model"
+    - "cd frontend; npx vitest run src/features/dashboards/ui/charts/managedWeeklyDisplayLabels.test.ts"
+    - "cd C:\\py_dev\\mkobi; .\\Makefile.ps1 fe-lint"
+    - "cd frontend; npx tsc -b"
+    - "cd frontend; npm run build"
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedWeeklyDisplayLabels.test.ts
+    - docs/07-frontend/architecture.md
+    - .ai/tasks/done/168-declutter-dense-weekly-display-labels_DONE.yaml
+  blockers: "none; browser raster/PDF readability remains Codex verification_owner evidence"
