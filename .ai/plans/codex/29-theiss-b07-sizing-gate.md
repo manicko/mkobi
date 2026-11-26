@@ -1,6 +1,6 @@
 # Theiss B07 sizing gate
 
-**Current disposition at `3a70097c` (2026-11-26):** [Final review 70](70-theiss-final-acceptance.md) accepts 168/164 and closes G-PRESENTATION, G-EXPORT, G-DOCS and G-FINAL. All sixteen MVP milestones are accepted (100%). Independent task 169 covers compatible dependency maintenance; TQ-03 still requires CI-maintainer runner/PR confirmation. No further MVP implementation or full import is required.
+**Current disposition at `87cb3dcd` (2026-11-26):** [Task 169 acceptance](70-theiss-final-acceptance.md#task-169-acceptance) closes M01 after clean installation, independent tests/audit and production/development export replay. MVP remains 16/16 accepted (100%). No coding task is open; TQ-03 alone awaits CI-maintainer runner/PR confirmation. The three previously reviewed Plotly-chain production audit entries remain.
 
 Use the [Theiss roadmap](theiss-roadmap.md) for current B07 status and blockers. The 2026-11-08 inventory recorded 35 gzip files totaling 352,112,434 compressed bytes. A byte-only check expanded one member to 116,349,395 bytes, above the then-current 100 MiB development limit. The worker-equivalent run below supplies the evidence for approved limits. [Original sizing record](23-theiss-dashboard-implementation-execution.md).
 

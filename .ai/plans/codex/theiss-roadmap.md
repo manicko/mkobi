@@ -29,24 +29,21 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 
 Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
 
-Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. All accepted MVP tasks/gates are omitted. The graph below contains independent maintenance only; completed dependency history remains in the milestone table, dated reviews and archived YAML records.
+Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. All accepted MVP and M01 tasks/gates are omitted. Only the external CI-input branch remains active; completion and dependency history stays in the tables, dated reviews and archived YAML.
 
 ```mermaid
 flowchart TD
-    M["169 · Compatible dependency refresh<br/>DeepSeek · Ready · M01"]
-    V["M01 · Dependency verification<br/>Codex · After 169"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    M -.-> V
     I -.-> Q
 ```
 
 ## Current work
 
-- **MVP complete** · **16/16 (100%)** accepted at `3a70097c`. 168/164 and the presentation/export/documentation/final gates passed. [Final review 70](70-theiss-final-acceptance.md)
-- **Verified** · 1683 frontend tests, lint/build; current production/development response replay; twelve ordinary/boundary PNGs and four primary full PDFs pass independent checks and raster review. Prior public import, calculations, installed/sizing and rollback acceptances remain separately scoped.
-- **Next implementation** · DeepSeek may start independent **169 / M01**, the bounded compatible Axios/router/Zod dependency refresh identified by the final dependency review. No further MVP coding or repeated source import.
-- **Actual blocker / forecast** · TQ-03 awaits CI-maintainer confirmation of a hosted runner and mapped PR. No Codex-owned MVP action remains. No measured calendar ETA is available for independent maintenance/CI inputs.
+- **MVP complete** · **16/16 (100%)** remains accepted; the dated gate trace is in [Final review 70](70-theiss-final-acceptance.md).
+- **M01 complete** · 169 independently accepted at `87cb3dcd`: clean install/lock verification, 1683 tests, lint/build, production audit and ten PNG/two PDF replay checks pass. [Acceptance](70-theiss-final-acceptance.md#task-169-acceptance)
+- **No ready coding work** · `todo/` is empty. The three scoped Plotly-chain production audit entries remain recorded; no forced incompatible upgrade or further MVP task is planned.
+- **Only active blocker / owner** · TQ-03 awaits CI-maintainer confirmation of a hosted runner and mapped PR. Codex runs the existing CI verification after those inputs arrive. No calendar ETA is supported by evidence.
 
 ## Independent maintenance
 
@@ -54,7 +51,7 @@ These outcomes are outside the sixteen MVP milestones; they do not change its ac
 
 | Milestone | Status | Next action / evidence | Open tasks |
 | --- | --- | --- | --- |
-| `M01` · Compatible client dependency maintenance | Pending · ready | DeepSeek updates the approved compatible HTTP/router/validation packages and lock; Codex verifies regression/audit results. Current-path risk review and separately retained Plotly-chain findings are in [Review 70](70-theiss-final-acceptance.md). | 169 · DeepSeek |
+| `M01` · Compatible client dependency maintenance | Accepted | 169 verified at `87cb3dcd`: reproducible lock, scoped audit reduction, 1683 tests and current production/development exports pass. [Acceptance](70-theiss-final-acceptance.md#task-169-acceptance) | — |
 
 ## Repository test workflow
 

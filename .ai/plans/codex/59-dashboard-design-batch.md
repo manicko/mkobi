@@ -1,6 +1,6 @@
 # Dashboard design batch 155-165 — living execution roadmap
 
-**Current disposition at `3a70097c` (2026-11-26):** [Final review 70](70-theiss-final-acceptance.md) accepts 168/164 and closes G-PRESENTATION, G-EXPORT, G-DOCS and G-FINAL. All sixteen MVP milestones are accepted (100%). Independent task 169 covers compatible dependency maintenance; TQ-03 still requires CI-maintainer runner/PR confirmation. No further MVP implementation or full import is required.
+**Current disposition at `87cb3dcd` (2026-11-26):** [Task 169 acceptance](70-theiss-final-acceptance.md#task-169-acceptance) closes M01 after clean installation, independent tests/audit and production/development export replay. MVP remains 16/16 accepted (100%). No coding task is open; TQ-03 alone awaits CI-maintainer runner/PR confirmation. The three previously reviewed Plotly-chain production audit entries remain.
 
 **Role:** Plan-level roadmap and semantic implementation plan. **Authority:** `.ai/plans/codex/58-dashboard-design-conformance.md` (read fully). **Audits consumed:** `.ai/tmp/audit-155-161.md`, `.ai/tmp/audit-162-165.md`. **Tasks preserved:** the eleven files `.ai/tasks/todo/155-...` through `165-...` (read fully; not modified).
 
@@ -21,17 +21,14 @@ Acceptance is **Codex-owned visually** (see 58 §"Codex acceptance sequence"). I
 
 ## 2. Current execution order
 
-All design coding tasks 155–168 and verification 164 are accepted. Codex completed the ordinary/boundary artifact matrix and all downstream MVP gates at `3a70097c`. Review 70 and the canonical roadmap govern current status; implementation detail below is history. Only independent maintenance 169 and external CI inputs remain.
+All design coding tasks 155–168 and verification 164 are accepted. Codex completed the ordinary/boundary artifact matrix and all downstream MVP gates at `3a70097c`. Review 70 and the canonical roadmap govern current status; implementation detail below is history. Independent maintenance 169 is now accepted at `87cb3dcd`; only external CI inputs remain.
 
 ## 3. Active dependencies
 
 ```mermaid
 flowchart TD
-    M["169 · Compatible dependency refresh<br/>DeepSeek · Ready · M01"]
-    V["M01 · Dependency verification<br/>Codex · After 169"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    M -.-> V
     I -.-> Q
 ```
 
@@ -40,7 +37,7 @@ flowchart TD
 | Task | Status / owner |
 | --- | --- |
 | 155–168, including 164 | Accepted; current 168/164 acceptance and full gate trace are in Review 70. |
-| 169 | Independent M01 maintenance; DeepSeek ready. Outside this completed design batch and MVP count. |
+| 169 | Accepted at `87cb3dcd`; independent M01 maintenance is complete. |
 
 MVP is **16/16 (100%)**. Current 1683 tests, lint/build, real-response replay and ordinary/boundary PNG/PDF inspection pass. [Final review 70](70-theiss-final-acceptance.md) records G-PRESENTATION/G-EXPORT/G-DOCS/G-FINAL acceptance. No repeat full import.
 

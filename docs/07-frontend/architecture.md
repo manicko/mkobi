@@ -61,7 +61,7 @@ PostgreSQL
 | File Upload | react-dropzone |
 | HTTP Client | Axios (with JWT interceptors) |
 | Notifications | react-hot-toast |
-| Routing | React Router v6 |
+| Routing | React Router v7 |
 
 **Note:** Redux/Zustand is intentionally not used. TanStack Query is sufficient for all server state management.
 
@@ -83,7 +83,7 @@ QueryClientProvider (TanStack Query)
 
 ## Routing
 
-All routes are defined in `frontend/src/app/routes.tsx` using React Router v6. The root path (`/`) redirects to `/dashboards`. Unmatched routes render a `NotFound` component.
+All routes are defined in `frontend/src/app/routes.tsx` using React Router v7. The root path (`/`) redirects to `/dashboards`. Unmatched routes render a `NotFound` component.
 
 | Path | Component | Access |
 | --- | --- | --- |

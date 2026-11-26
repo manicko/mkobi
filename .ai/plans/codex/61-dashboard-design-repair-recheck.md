@@ -1,6 +1,6 @@
 # Design repair recheck: 156, 158, 160–165
 
-**Current disposition at `3a70097c` (2026-11-26):** [Final review 70](70-theiss-final-acceptance.md) accepts 168/164 and closes G-PRESENTATION, G-EXPORT, G-DOCS and G-FINAL. All sixteen MVP milestones are accepted (100%). Independent task 169 covers compatible dependency maintenance; TQ-03 still requires CI-maintainer runner/PR confirmation. No further MVP implementation or full import is required.
+**Current disposition at `87cb3dcd` (2026-11-26):** [Task 169 acceptance](70-theiss-final-acceptance.md#task-169-acceptance) closes M01 after clean installation, independent tests/audit and production/development export replay. MVP remains 16/16 accepted (100%). No coding task is open; TQ-03 alone awaits CI-maintainer runner/PR confirmation. The three previously reviewed Plotly-chain production audit entries remain.
 
 Codex reviewed committed revision **`df028947`** on **2026-11-23**. **Accept 158 and 161; reopen 156, 160, 162, 163, 164 and 165.** Previously accepted 155/157/159 remain accepted. No release gate closes; milestone acceptance remains **11/16 (68.75%)**. [Design authority](58-dashboard-design-conformance.md) · [Prior review](60-dashboard-design-batch-review.md) · [Current roadmap](theiss-roadmap.md).
 

@@ -3,7 +3,7 @@ title: Refresh compatible HTTP, routing and validation dependencies
 roadmap_milestone: M01
 executor: DeepSeek V4.1 Flash
 type: implementation
-status: pending
+status: done
 priority: medium
 depends_on: []
 source_reference: .ai/plans/codex/70-theiss-final-acceptance.md
@@ -205,3 +205,21 @@ implementation_20261126:
     frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts
     (pre-existing newline edit, left dirty and unstaged) and untracked .ai/plans
     files owned elsewhere.
+validate_gate: passed
+
+
+codex_review_87cb3dcd:
+  date: '2026-11-26'
+  revision: 87cb3dcd
+  verifier: Codex
+  verdict: accepted
+  roadmap_decision: M01 accepted; MVP remains 16/16 accepted.
+  report: .ai/plans/codex/70-theiss-final-acceptance.md#task-169-acceptance
+  independently_verified:
+    - Eleven package resolutions added/changed; only the three approved direct families and attributable transitives moved. Sixteen same-version package entries changed license metadata only; root requirements match the manifest.
+    - Fresh npm ci exits 0 and preserves exact lock bytes. Installed Axios 1.21.1, react-router-dom/react-router 7.18.7, Zod 4.6.7; pdfmake 0.3.13 and Plotly unchanged.
+    - Production audit flags only maplibre-gl, plotly.js and probe-image-size; upgraded families have no entries. No audit-clean claim.
+    - Frontend 88 files / 1683 tests, lint and typecheck/build pass independently after the clean install.
+    - Current production/development response replay produces ten PNGs and two full seven-page PDFs; all independent exact metadata/CRC/font checks pass. All 44 Plotly frames match the prior accepted build.
+  documentation: Codex corrected the two pre-existing React Router v6 mentions to v7 in docs/07-frontend/architecture.md.
+  remaining_work: No further M01 implementation or validation. TQ-03 remains independently dependent on CI-maintainer runner/PR confirmation.

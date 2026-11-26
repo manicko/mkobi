@@ -2,7 +2,7 @@
 
 Reviewed 2026-11-22 by Codex against `3fe66a66`. This review **reopens visual/final acceptance**. The earlier 16/16 claim qualified functional/runtime evidence but overstated conformity to the supplied design. Data calculations, installed identity, sizing and publication evidence remain accepted in their recorded scope.
 
-**Current disposition at `3a70097c` (2026-11-26):** [Final review 70](70-theiss-final-acceptance.md) accepts 168/164 and closes G-PRESENTATION, G-EXPORT, G-DOCS and G-FINAL. All sixteen MVP milestones are accepted (100%). Independent task 169 covers compatible dependency maintenance; TQ-03 still requires CI-maintainer runner/PR confirmation. No further MVP implementation or full import is required.
+**Current disposition at `87cb3dcd` (2026-11-26):** [Task 169 acceptance](70-theiss-final-acceptance.md#task-169-acceptance) closes M01 after clean installation, independent tests/audit and production/development export replay. MVP remains 16/16 accepted (100%). No coding task is open; TQ-03 alone awaits CI-maintainer runner/PR confirmation. The three previously reviewed Plotly-chain production audit entries remain.
 
 ## Authority and scope
 
@@ -79,4 +79,4 @@ All code belongs to DeepSeek V4.1 Flash. Codex owns actual visual consumption an
 3. Inspect actual per-chart PNGs and full PDF, including G01, the G05/G06 pair, G10 and page containing G11. Compare rendered geometry/colours to the reference and exact metadata to captured inputs. A passing metadata/CRC/font parser is necessary but does not establish visual fidelity.
 4. Record pass/fail against this table and exact revision. Reaccept DV2-3C, DV2-3D, G-PRESENTATION and G-EXPORT only after their criteria pass, then immediately reevaluate G-FINAL. The initial audit left 11/16 accepted; review 62 accepts DV2-3C, bringing that review to **12/16 (75%)**; Review 68 reopened 156 and weekly readability at **11/16 (68.75%)**; Review 69 reaccepts 156, bringing that review to **12/16 (75%)**; Review 70 accepts the remaining design/presentation/export/final milestones at **16/16 (100%)**. Those historical visual failures are resolved by Review 70. B07's data/capacity checks and other unaffected milestones remain accepted; no full-inventory reimport is justified by this frontend-only repair.
 
-No duration estimate is supported by measured implementation work. All design repairs and 164 verification are accepted at `3a70097c`; Review 70 completes the boundary and final gate chain. Independent dependency maintenance 169 remains ready; the independent TQ-03 runner-input blocker is unrelated.
+No duration estimate is supported by measured implementation work. All design repairs and 164 verification are accepted at `3a70097c`; Review 70 completes the boundary and final gate chain. Independent dependency maintenance 169 is accepted at `87cb3dcd`; the independent TQ-03 runner-input blocker is unrelated.
