@@ -78,9 +78,18 @@ coordination: >-
 implementation_20261126:
   status: complete
   head: 3631b92a
-  commit: e95a72ce
+  commit: 0485eaa6
+  record_commits:
+    - "23c9c48b docs(tasks): correct the 168 pre-fix overlap evidence"
   owner: DeepSeek V4.1 Flash
   commit_message: "feat(dashboards): budget dense weekly ticks and totals"
+  final_targets: >-
+    The requirement's `targets` (line 17, preserved verbatim) predate the final
+    shape. As landed in managedChartV2Figure.ts: `stackedByPeriod` became
+    `marketStack` (the shared G01/G02/G04 whole-figure stack), `categoricalAxis`
+    gained the budgeted `ticks` argument, `stackTotals` gained the `visible` set;
+    the new pure policy is `weeklyLabelBudget`, with `stackPlotWidth`,
+    `verticalLegendWidthPx`, `weekTotals` and `totalLabel` as its collaborators.
   scope: "ISO-week G04 only (chart.period === 'iso_week_previous_year'); G01/G02 and other families keep every label"
   capacity_rule:
     plot_width: "(validViewport(input)?.width ?? AVERAGE_RAIL_DEFAULT_WIDTH_PX) - 20 (STACK_LEFT_BAND_PX) - verticalLegendWidthPx(trace names, type)"
