@@ -235,17 +235,22 @@ repair_798d7dc9:
     mixed_missing_screen: "12 intersecting pairs (verbose sentence drawn), ticks 16"
     mixed_missing_pdf: "8 intersecting pairs, ticks 11"
     note: >-
-      15 screen / 10 PDF reproduce Codex's renders exactly. The mixed case differs because
+      The wide-numeric 15 screen / 10 PDF figures matched Codex's rendered counts when
+      computed locally (same probe inputs, .ai/tmp only). The mixed case differs because
       of a rendered PLACEMENT, not a width metric: pre-fix the verbose
-      'Total unavailable: …' sentence is drawn at y=36 screen / y=28 PDF, inside the title
-      band (margin.t=76), so only 7 screen / 5 PDF (stack_total, stack_total) pairs are
-      drawn on the missing weeks' ticks; the 12 / 8 here additionally count two
-      sentence-to-numeric pairs at that different y. Reproducible evidence (committed):
-      .ai/tmp/validator-round9/attribution.json, `variant: prefix` rows —
-      `probe-missing-first60` / `test-mixed60`: drawnOnMissingWeekTags 7 screen / 5 pdf,
-      tickMissingCount 7 / 5. Its producer, 'node .ai/tmp/validator-round9/attribution.mjs',
-      reads a prebuilt snapshot under .ai/tmp/validator-round9/build/ that is not part of
-      this repo, so the committed JSON is the citable artifact.
+      'Total unavailable: …' sentence was drawn above the plot, at y=36 screen / y=28 PDF,
+      inside the title band (margin.t=76). Those y values and the derived 7 screen / 5 PDF
+      (stack_total, stack_total) pair count were observed LOCALLY with a probe script whose
+      inputs live only in .ai/tmp (git-ignored, not in the repo) — they are transient local
+      evidence, not reproducible from a fresh clone. The 12 / 8 logical count for the same
+      case reconciles as those 7 / 5 pairs plus two locally observed sentence-to-numeric
+      pairs at the differing y. The committed review report
+      .ai/plans/codex/69-dashboard-weekly-budget-validation.md ("Why 168 remains open",
+      line 25) states the same placement in prose: "The unavailable total's full sentence
+      also intrudes into the figure-title area" — it does not print the y values. The
+      placement explanation is what the Validator confirmed; the durable, cloneable
+      evidence for the fix is the committed test that pins the behaviour (see
+      validator_fixup_round9.new_tests).
   measured_post_fix:
     baseline: "screen ticks 16 totals 16 overlaps 0; pdf ticks 11 totals 11 overlaps 0"
     wide_numeric: "screen ticks 10 totals 10 overlaps 0; pdf ticks 6 totals 6 overlaps 0"
@@ -274,13 +279,15 @@ repair_798d7dc9:
   blockers: "none; Codex owns the rendered replay acceptance"
   validator_fixup_round9:
     status: complete
-    source: .ai/tmp/validation-round9.md
+    source: .ai/tmp/validation-round9.md (transient local evidence, git-ignored — not in the repo)
     record_correction: >-
       measured_pre_fix.note rewritten: the 12/8-vs-11/7 mixed difference is a rendered
-      PLACEMENT (the verbose sentence drawn at y=36 screen / y=28 pdf, inside the title
-      band), not a width metric. Numbers kept only where reproducible; evidence cited as
-      the committed .ai/tmp/validator-round9/attribution.json (`variant: prefix`:
-      drawnOnMissingWeekTags 7 screen / 5 pdf).
+      PLACEMENT (the verbose sentence drawn above the plot, inside the title band), not a
+      width metric. The y=36/28 values and the 7/5 pair count are marked as LOCALLY
+      observed only; .ai/tmp is git-ignored, so they are not reproducible from a fresh
+      clone. The durable, committed citations are the two tests listed under new_tests and
+      the committed report .ai/plans/codex/69-dashboard-weekly-budget-validation.md
+      ("Why 168 remains open"), which states the title intrusion in prose without y values.
     new_tests:
       - "draws no inline annotation for a missing total while a finite total beside it draws — pins the numericOnly gate directly; red when the gate is neutered (Texts became ['Total unavailable: no data observed','7']), green after restore"
       - "never falls back to drawing every total: the weekly budget bounds both ticks and totals — pins the unreachable budget===undefined branch (annotations == tickvals < 130)"
