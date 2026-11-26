@@ -1,6 +1,6 @@
 # Dashboard design batch 155-165 — living execution roadmap
 
-**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165. The completed real-response matrix exposes selected-label and dense-weekly readability defects: reopen 156 and prepare 168. DV2-3C/DV2-3D and presentation/export/final acceptance await these repairs; MVP is 11/16 (68.75%). Codex completed the ready live checks and retired its target. No full-inventory reimport is required.
+**Current disposition at `798d7dc9` (2026-11-26):** [Review 69](69-dashboard-weekly-budget-validation.md) accepts 156/DV2-3C. 168 fixes the ordinary weekly capture but still ignores wider numeric/missing total labels; its existing criterion is reopened. MVP is 12/16 (75%). Codex completed production/development replay and artifact inspections; remaining visual/export/final gates wait on this single DeepSeek correction. No source-data reimport.
 
 **Role:** Plan-level roadmap and semantic implementation plan. **Authority:** `.ai/plans/codex/58-dashboard-design-conformance.md` (read fully). **Audits consumed:** `.ai/tmp/audit-155-161.md`, `.ai/tmp/audit-162-165.md`. **Tasks preserved:** the eleven files `.ai/tasks/todo/155-...` through `165-...` (read fully; not modified).
 
@@ -21,21 +21,19 @@ Acceptance is **Codex-owned visually** (see 58 §"Codex acceptance sequence"). I
 
 ## 2. Current execution order
 
-160/165 are accepted at `7dd97ca0`. The completed source-response matrix reopens 156 and introduces independent 168. DeepSeek owns both ready repairs; Codex then replays 164/G-PRESENTATION/G-EXPORT and walks G-FINAL. Review 68 and the canonical roadmap govern current status; older implementation details below are history.
+156 is accepted at `798d7dc9`; 160/165 remain accepted. The normal weekly capture and current artifacts pass. DeepSeek completes 168's total-width correction; Codex then replays 164/G-PRESENTATION/G-EXPORT and walks G-FINAL. Review 69 and the canonical roadmap govern current status; older implementation details below are history.
 
 ## 3. Active dependencies
 
 ```mermaid
 flowchart TD
-    C["156 · Selected filter labels<br/>DeepSeek · Ready"]
-    W["168 · Readable weekly labels<br/>DeepSeek · Ready"]
-    E["164 · Real-response artifact retest<br/>Codex · Waits on 168"]
-    GP["G-PRESENTATION<br/>Codex · Waits on 156/168"]
+    W["168 · Budget weekly total labels<br/>DeepSeek · Ready"]
+    E["164 · Boundary artifact retest<br/>Codex · Waits on 168"]
+    GP["G-PRESENTATION<br/>Codex · Waits on 168"]
     GE["G-EXPORT<br/>Codex · After 164"]
     F["G-FINAL<br/>Codex · After visual gates"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    C -.-> GP
     W -.-> GP
     W --> E
     E -.-> GE
@@ -48,12 +46,11 @@ flowchart TD
 
 | Task | Status / owner |
 | --- | --- |
-| 155,157–163,165–167 | Accepted; 160/165 independently accepted at `7dd97ca0`. |
-| 156 | Reopened; DeepSeek ready. Valid equal-value category labels and off-page audience labels disappear. |
-| 168 | New, independent DeepSeek task; width-budget G04 ticks/totals without changing weekly data. |
-| 164 | Codex verified real artifacts; blocked only on 168's weekly raster readability. |
+| 155–163,165–167 | Accepted; 156 independently reaccepted at `798d7dc9`. |
+| 168 | Reopened, DeepSeek ready: numeric total widths are ignored; missing sentences collide with the title. |
+| 164 | Codex completes boundary raster acceptance immediately after 168. Normal current production/development artifacts pass. |
 
-Actual public publication, eleven-chart browser resize and four PNG/seven-page PDF inspections completed. Two real display defects remain; exact artifact checks pass. [Plan 68](68-dashboard-host-width-acceptance.md) owns evidence and the remaining repair contracts. MVP is 11/16 (68.75%); no repeat full inventory import.
+Frontend 1674 tests/lint/build pass. Ten genuine PNGs and two seven-page PDFs pass independent metadata checks; normal weekly page raster is readable. Wider numeric/missing totals still collide in actual Plotly. [Review 69](69-dashboard-weekly-budget-validation.md) owns the minimal repair and evidence. MVP is 12/16 (75%); no repeat source import.
 
 ## 5. Shared-file sequencing (single-writer discipline)
 

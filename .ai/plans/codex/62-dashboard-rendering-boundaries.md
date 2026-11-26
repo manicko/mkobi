@@ -1,6 +1,6 @@
 # Design repair review at 2d5592f7
 
-**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165. The completed real-response matrix exposes selected-label and dense-weekly readability defects: reopen 156 and prepare 168. DV2-3C/DV2-3D and presentation/export/final acceptance await these repairs; MVP is 11/16 (68.75%). Codex completed the ready live checks and retired its target. No full-inventory reimport is required.
+**Current disposition at `798d7dc9` (2026-11-26):** [Review 69](69-dashboard-weekly-budget-validation.md) accepts 156/DV2-3C. 168 fixes the ordinary weekly capture but still ignores wider numeric/missing total labels; its existing criterion is reopened. MVP is 12/16 (75%). Codex completed production/development replay and artifact inspections; remaining visual/export/final gates wait on this single DeepSeek correction. No source-data reimport.
 
 Codex reviewed `2d5592f7` on 2026-11-23. **Accept 156 and DV2-3C. Reopen 160/162/163.** The buffer and typography repairs are independently verified, but **165 and 164 remain Codex-owned acceptance checks** waiting for their actual geometry/artifact prerequisites. A new independent implementation task, **166**, repairs the newly isolated immutable-plan/Plotly boundary. MVP acceptance advances to **12/16 (75%)**. No presentation, export or final release gate closes.
 

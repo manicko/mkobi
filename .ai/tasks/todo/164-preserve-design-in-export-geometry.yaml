@@ -733,3 +733,20 @@ codex_review_7dd97ca0_real:
     inspect weekly screen/PNG/PDF geometry and exact metadata, then immediately
     reevaluate G-EXPORT and G-FINAL. No new full-inventory import or encoder rewrite.
   preserved_inputs: data/tmp_uploads/theiss/validation-replays/real-browser-7dd97ca0.zip
+
+
+codex_review_798d7dc9:
+  date: '2026-11-26'
+  revision: 798d7dc9
+  verifier: Codex
+  verdict: partial_acceptance
+  report: .ai/plans/codex/69-dashboard-weekly-budget-validation.md
+  completed_checks:
+    - Production and development each produce five genuine G01/G04/G05/G10/G11 PNGs with independent exact metadata/CRC passes.
+    - Each real seven-page full PDF is 893505 bytes and passes 9/9 independent checks; normal weekly page now fits after raster review.
+  blocked_by: ['168']
+  failed_criterion: Wider numeric and mixed unavailable total annotations still collide in the shared weekly figure under both typography profiles.
+  remaining_work: >-
+    Codex retests 168's completed total-width policy on ordinary and boundary
+    PNG/PDF figures, then closes G-EXPORT if it passes. Preserve all completed
+    artifact checks and the no-reimport handoff; no encoder implementation is needed.

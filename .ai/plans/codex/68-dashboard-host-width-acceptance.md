@@ -1,5 +1,7 @@
 # Host-width and content-search acceptance
 
+**Current disposition at `798d7dc9` (2026-11-26):** [Review 69](69-dashboard-weekly-budget-validation.md) accepts 156/DV2-3C. 168 fixes the ordinary weekly capture but still ignores wider numeric/missing total labels; its existing criterion is reopened. MVP is 12/16 (75%). Codex completed production/development replay and artifact inspections; remaining visual/export/final gates wait on this single DeepSeek correction. No source-data reimport.
+
 Codex reviewed **`7dd97ca0` on 2026-11-25**. **Accept 160 and 165.** Their coding defects are resolved; the completed real-response review below finds two separate presentation defects. Reopen 156 and DV2-3C; add 168 and reopen DV2-3D. MVP is **11/16 milestones (68.75%)**. No export/final gate is closed by a decoder pass alone.
 
 ## Independently verified

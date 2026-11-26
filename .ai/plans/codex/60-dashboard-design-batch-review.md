@@ -1,6 +1,6 @@
 # Design batch review: 155–165
 
-**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165. The completed real-response matrix exposes selected-label and dense-weekly readability defects: reopen 156 and prepare 168. DV2-3C/DV2-3D and presentation/export/final acceptance await these repairs; MVP is 11/16 (68.75%). Codex completed the ready live checks and retired its target. No full-inventory reimport is required.
+**Current disposition at `798d7dc9` (2026-11-26):** [Review 69](69-dashboard-weekly-budget-validation.md) accepts 156/DV2-3C. 168 fixes the ordinary weekly capture but still ignores wider numeric/missing total labels; its existing criterion is reopened. MVP is 12/16 (75%). Codex completed production/development replay and artifact inspections; remaining visual/export/final gates wait on this single DeepSeek correction. No source-data reimport.
 
 **Historical recheck (`df028947`):** [Plan 61](61-dashboard-design-repair-recheck.md) accepts 158/161, retains 155/157/159 and reopens six tasks at `df028947`. Current acceptance remains 11/16; use the roadmap and latest YAML review annotations for dispatch.
 

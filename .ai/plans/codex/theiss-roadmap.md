@@ -2,7 +2,7 @@
 
 Codex owns this roadmap and the supporting plans in this folder. Agent batch plans and research live in the parent planning directory.
 
-**68.75% accepted · 11 of 16 milestones · Reviewed 2026-11-25**
+**75% accepted · 12 of 16 milestones · Reviewed 2026-11-26**
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -15,11 +15,11 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 | `DV2-3A` · Callable frontend commands | Accepted | `5f0d3b65` | — |
 | `B06-A0` · Shared session safety | Accepted | `83ba630e` and [browser evidence](../_code-context/theiss-b06-a0-browser-verification-2026-11-06.md) | — |
 | `DV2-3B` · Scoped host and controls | Accepted | `a7fafc50` | — |
-| `DV2-3C` · Trusted layout and context | Reopened | Valid off-page category/audience labels disappear in the completed real-response check. [Review 68](68-dashboard-host-width-acceptance.md) | 156 · DeepSeek ready |
-| `DV2-3D` · Figures and palettes | Reopened | 160/165 accepted. Real 130-week G04 ticks/totals overlap; a shared width-aware display policy is needed. [Review 68](68-dashboard-host-width-acceptance.md) | 168 · DeepSeek ready |
-| `DV2-3-VERIFY` · Live V2 browser acceptance | Blocked | Codex completed the 35-file publication and live matrix; label failures require 156/168. Retest preserved responses after repair. | Codex after 156 + 168 |
+| `DV2-3C` · Trusted layout and context | Accepted | 156 independently accepted at `798d7dc9`; selected category/audience labels survive real option-page replacement in production/development replay. [Review 69](69-dashboard-weekly-budget-validation.md) | — |
+| `DV2-3D` · Figures and palettes | Reopened | 168 normal capture passes; wider numeric/missing total labels still overlap because capacity reads ticks only. [Review 69](69-dashboard-weekly-budget-validation.md) | 168 · DeepSeek ready |
+| `DV2-3-VERIFY` · Live V2 browser acceptance | Blocked | Current production/development replay completes; 168 total-label boundary fails. Prior live public-flow evidence retained. | Codex after 168 |
 | `B05` · V1 and shared browser regression | Accepted | Codex verified V1 and unmanaged routing, audience discovery, filters, keyboard selection, paging, Select all, Clear, and recovery from a failed option read on `8120387a` (`G-B05`). [Evidence](48-theiss-browser-handoff-acceptance.md#v1-browser-acceptance-on-2026-11-14) | — |
-| `DV2-4` · PNG and full-dashboard PDF | Blocked | Four real PNGs and seven-page PDF pass exact independent checks; weekly PDF labels overlap. No encoder defect. | 164 · Codex after 168 |
+| `DV2-4` · PNG and full-dashboard PDF | Blocked | Ten actual PNGs and two seven-page PDFs pass independent checks; normal weekly page fits. Wider/missing total labels still fail rendered inspection. | 164 · Codex after 168 |
 | `B06` · Batch upload and reset | Accepted | 117 and 118 passed. Historical batch/reset acceptance retained; live reset suppressed a delayed chart response (`G-BATCH-ACCEPT`). Current presentation redesign is separately open. [Evidence](48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579) | — |
 | `DV2-5` · Integrated candidate and rollback | Accepted | Codex reconciled the accepted browser and batch evidence with the export retest and a rollback replay on the pinned `d28dc1a3` production image. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
 | `B07` · Installed candidate, sizing and real-data release | Accepted | Historical installed/sizing/full-data/publication acceptance retained in dated reviews. [Approved bounds](29-theiss-b07-approved-bounds.json), 047 r2, 098, 028 (`6268c023`); later deadline/query capacity amendments retained. Recovery is bookkeeping, not a new run. | — |
@@ -29,19 +29,17 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 
 Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
 
-Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. Tasks 160/165 and the completed source-target restoration are omitted. Reopened task history remains in its current YAML record.
+Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. Accepted 156/160/165 and completed source-target restoration/replay checks are omitted. Reopened 168 retains its implementation and review history in the current YAML.
 
 ```mermaid
 flowchart TD
-    C["156 · Selected filter labels<br/>DeepSeek · Ready"]
-    W["168 · Readable weekly labels<br/>DeepSeek · Ready"]
-    E["164 · Real-response artifact retest<br/>Codex · Waits on 168"]
-    GP["G-PRESENTATION<br/>Codex · Waits on 156/168"]
+    W["168 · Budget weekly total labels<br/>DeepSeek · Ready"]
+    E["164 · Boundary artifact retest<br/>Codex · Waits on 168"]
+    GP["G-PRESENTATION<br/>Codex · Waits on 168"]
     GE["G-EXPORT<br/>Codex · After 164"]
     F["G-FINAL<br/>Codex · After visual gates"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    C -.-> GP
     W -.-> GP
     W --> E
     E -.-> GE
@@ -52,11 +50,11 @@ flowchart TD
 
 ## Current work
 
-- **Accepted** · 160/165 at `7dd97ca0`; 1651 frontend tests, lint/build and current synthetic production/development artifacts pass.
-- **Completed Codex checks** · All 35 source members published 7112420 rows through the public API/worker. Actual eleven-chart resize/palette/hover and four PNG/seven-page PDF inspections completed. Owned target retired with absence proof; private response replay retained. [Review 68](68-dashboard-host-width-acceptance.md)
-- **Ready implementation** · DeepSeek repairs reopened 156 (selected category/audience labels) and independent 168 (dense weekly ticks/totals). These concrete failures reopen DV2-3C/DV2-3D; **11/16 (68.75%)** remain accepted. No 160/165 rework or full source reimport.
-- **Codex after delivery** · Replay corrected controls/weekly figures, finish 164/G-EXPORT and G-PRESENTATION, then execute G-FINAL. All currently executable Codex branches have recorded results; failed code criteria hold the remaining gates.
-- **Independent blocker / forecast** · TQ-03 needs CI-maintainer runner/PR inputs. No evidence supports an implementation ETA; both scoped coding tasks are ready now.
+- **Accepted** · 156/DV2-3C at `798d7dc9`; 160/165 remain accepted. Frontend 88 files/1674 tests, lint/build pass independently. MVP is **12/16 (75%)**. [Review 69](69-dashboard-weekly-budget-validation.md)
+- **Completed Codex checks** · Current production/development response replay at 1920/1366/390/return preserves both selected labels and 130 weeks, with zero normal tick/total overlaps. Ten genuine PNGs and two full seven-page PDFs pass independent checks; normal weekly page raster fits. Prior 35-member public publication remains separately accepted. No repeat import.
+- **Single ready correction** · DeepSeek completes 168's existing requirement to budget formatted total widths, not just ticks. Wider numeric totals and mixed missing weeks produce actual rendered overlaps. Preserve ordinary captured improvements; no new task or encoder/backend rewrite.
+- **Codex after delivery** · Render ordinary and boundary cases, finish 164/G-EXPORT and G-PRESENTATION, then execute G-FINAL. Current executable checks are complete; failed implementation criteria hold the remaining gates.
+- **Independent blocker / forecast** · TQ-03 needs CI-maintainer runner/PR inputs. No evidence supports a coding ETA; 168 is ready now.
 
 ## Repository test workflow
 

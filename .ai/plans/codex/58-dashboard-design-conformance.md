@@ -2,7 +2,7 @@
 
 Reviewed 2026-11-22 by Codex against `3fe66a66`. This review **reopens visual/final acceptance**. The earlier 16/16 claim qualified functional/runtime evidence but overstated conformity to the supplied design. Data calculations, installed identity, sizing and publication evidence remain accepted in their recorded scope.
 
-**Current disposition at `7dd97ca0` (2026-11-25):** [Plan 68](68-dashboard-host-width-acceptance.md) accepts 160/165. The completed real-response matrix exposes selected-label and dense-weekly readability defects: reopen 156 and prepare 168. DV2-3C/DV2-3D and presentation/export/final acceptance await these repairs; MVP is 11/16 (68.75%). Codex completed the ready live checks and retired its target. No full-inventory reimport is required.
+**Current disposition at `798d7dc9` (2026-11-26):** [Review 69](69-dashboard-weekly-budget-validation.md) accepts 156/DV2-3C. 168 fixes the ordinary weekly capture but still ignores wider numeric/missing total labels; its existing criterion is reopened. MVP is 12/16 (75%). Codex completed production/development replay and artifact inspections; remaining visual/export/final gates wait on this single DeepSeek correction. No source-data reimport.
 
 ## Authority and scope
 
@@ -58,7 +58,7 @@ All code belongs to DeepSeek V4.1 Flash. Codex owns actual visual consumption an
 | Task | Milestone | Status / dependencies | Deliverable |
 | --- | --- | --- | --- |
 | [155](60-dashboard-design-batch-review.md#task-verdicts-and-repair-contracts) | DV2-3D | Accepted at `b74397e0` | Uniform larger circular dots; latest explicit user override. |
-| [156](../../tasks/todo/156-match-compact-design-multiselects.yaml) | DV2-3C | Reopened at `7dd97ca0` | Off-page category/audience display; see Review 68. |
+| [156](../../tasks/done/156-match-compact-design-multiselects_DONE.yaml) | DV2-3C | Accepted at `798d7dc9` | Real off-page category/audience displays pass; Review 69. |
 | [157](60-dashboard-design-batch-review.md#task-verdicts-and-repair-contracts) | DV2-3C | Accepted at `b74397e0` | Correct period field and civil-date display. |
 | [158](61-dashboard-design-repair-recheck.md#verdicts) | DV2-3C | Accepted at `df028947` | Shell, section year and card chrome. |
 | [159](60-dashboard-design-batch-review.md#task-verdicts-and-repair-contracts) | DV2-3D | Accepted at `b74397e0` | Solid fills using the exact approved palettes. |
@@ -67,7 +67,7 @@ All code belongs to DeepSeek V4.1 Flash. Codex owns actual visual consumption an
 | [162](../../tasks/done/162-supply-logical-figure-viewports_DONE.yaml) | DV2-3D | Accepted at `aff7b7af` | Actual width drives intrinsic screen sizing; explicit caller bounds remain authoritative. |
 | [163](../../tasks/done/163-place-scatter-labels-without-collisions_DONE.yaml) | DV2-3D | Accepted at `c7097885` | True work bound, normal30/dense60 placement and actual screen/PDF-profile geometry pass. |
 | [165](../../tasks/done/165-plan-bounded-content-export-geometry_DONE.yaml) | DV2-4 | Accepted at `7dd97ca0` | Pre-pass bracket, bounded actual search and current dense PDF pass. |
-| [168](../../tasks/todo/168-declutter-dense-weekly-display-labels.yaml) | DV2-3D | DeepSeek ready | Width-aware dense weekly tick/total display; all data and hover totals retained. |
+| [168](../../tasks/todo/168-declutter-dense-weekly-display-labels.yaml) | DV2-3D | Reopened at `798d7dc9` | Ticks fit; total-width and missing-label boundaries still fail; Review 69. |
 | [164](../../tasks/todo/164-preserve-design-in-export-geometry.yaml) | DV2-4 | Codex after 168 | Real PNG/PDF exact checks pass; dense weekly raster readability still fails. |
 | [166](../../tasks/done/166-detach-immutable-figures-for-plotly_DONE.yaml) | DV2-4 | Accepted at `aff7b7af` | Mutable renderer input detached from immutable plans; real PDF produced. |
 | [167](../../tasks/done/167-round-chart-display-labels_DONE.yaml) | DV2-3D | Accepted at `d2fb5359` | Whole-number labels; unchanged source values and API rank. |
@@ -77,6 +77,6 @@ All code belongs to DeepSeek V4.1 Flash. Codex owns actual visual consumption an
 1. As each task arrives, run its relevant checks and consume any independently ready visual branch. Do not wait for all unrelated tasks to start verification.
 2. After the visual branches join, compare actual prototype and production renders at 1920×1080 and 1366×768, plus a 390 px regression. Use a small representative fixture and the captured full responses. Check every filter label, visible value, dropdown action, mode/category/audience/rating/entity scope, responsive row, title, legend, axis, selected year and palette A–E. Palette-only changes send zero queries; year changes target only G05–G11. Preserve the previously qualified API/session fences.
 3. Inspect actual per-chart PNGs and full PDF, including G01, the G05/G06 pair, G10 and page containing G11. Compare rendered geometry/colours to the reference and exact metadata to captured inputs. A passing metadata/CRC/font parser is necessary but does not establish visual fidelity.
-4. Record pass/fail against this table and exact revision. Reaccept DV2-3C, DV2-3D, G-PRESENTATION and G-EXPORT only after their criteria pass, then immediately reevaluate G-FINAL. The initial audit left 11/16 accepted; review 62 accepts DV2-3C, bringing that review to **12/16 (75%)**; the current Review 68 reopens 156 and weekly readability, leaving **11/16 (68.75%)**. Remaining visual/final criteria still prevent 100%. B07's data/capacity checks and other unaffected milestones remain accepted; no full-inventory reimport is justified by this frontend-only repair.
+4. Record pass/fail against this table and exact revision. Reaccept DV2-3C, DV2-3D, G-PRESENTATION and G-EXPORT only after their criteria pass, then immediately reevaluate G-FINAL. The initial audit left 11/16 accepted; review 62 accepts DV2-3C, bringing that review to **12/16 (75%)**; Review 68 reopened 156 and weekly readability at **11/16 (68.75%)**; Review 69 reaccepts 156, bringing current acceptance to **12/16 (75%)**. Remaining visual/final criteria still prevent 100%. B07's data/capacity checks and other unaffected milestones remain accepted; no full-inventory reimport is justified by this frontend-only repair.
 
-No duration estimate is supported by measured implementation work. 156 and 168 are ready for DeepSeek; Codex completed the real-source matrix and retests after repair in Plan 68; the independent TQ-03 runner-input blocker is unrelated.
+No duration estimate is supported by measured implementation work. 156 is accepted; 168 is the single ready DeepSeek correction. Codex completed the real-response matrix and current artifacts, then retests the boundary after repair in Review 69; the independent TQ-03 runner-input blocker is unrelated.

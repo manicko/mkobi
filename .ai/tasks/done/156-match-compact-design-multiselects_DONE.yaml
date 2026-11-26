@@ -2,7 +2,7 @@ id: '156'
 title: Match the compact category and entity selection design
 roadmap_milestone: DV2-3C
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -372,7 +372,7 @@ codex_acceptance_recovery_20261124:
   authority: .ai/plans/codex/62-dashboard-rendering-boundaries.md
   scope: Historical acceptance restored after the recorded workspace checkout; no new gate verdict.
 
-validate_gate: pending
+validate_gate: passed
 
 codex_review_7dd97ca0_real:
   date: '2026-11-25'
@@ -498,3 +498,16 @@ repair_7dd97ca0_real:
     isRowOptionControl gained an export keyword and acceptedOptionLabel exposes the
     page-label half). Label resolution issues no additional analytical read; the
     query-count test asserts the analytical read count is unchanged across a search.
+
+codex_review_798d7dc9:
+  date: '2026-11-26'
+  revision: 798d7dc9
+  verifier: Codex
+  verdict: accepted
+  report: .ai/plans/codex/69-dashboard-weekly-budget-validation.md
+  evidence:
+    - Preserved real category/audience labels remain meaningful after accepted option-page replacement at 1920/1366/390 and resize return.
+    - All eleven cards, no horizontal overflow, native hover and zero-query A-E palette changes remain verified in production and Vite development replay.
+    - Frontend 88 files / 1674 tests, lint and build pass independently.
+    - Opaque parameter values are not promoted; row-option identity uses the shared exported predicate.
+  scope: Response-replayed UI validation; prior public backend/import acceptance remains separately scoped.

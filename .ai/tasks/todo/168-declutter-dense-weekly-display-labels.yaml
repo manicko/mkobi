@@ -144,3 +144,56 @@ implementation_20261126:
     - docs/07-frontend/architecture.md
     - .ai/tasks/done/168-declutter-dense-weekly-display-labels_DONE.yaml
   blockers: "none; browser raster/PDF readability remains Codex verification_owner evidence"
+
+validate_gate: pending
+codex_review_798d7dc9:
+  date: '2026-11-26'
+  revision: 798d7dc9
+  verifier: Codex
+  verdict: reopened
+  report: .ai/plans/codex/69-dashboard-weekly-budget-validation.md
+  completed_checks:
+    - Real-response production/development replay retains 130 categories, all hover totals and zero normal tick/annotation overlaps at 1920/1366/390.
+    - Current G04 PNG and seven-page full PDFs pass exact independent inspections; normal weekly PDF page raster is readable.
+  failed_criterion: >-
+    The planned capacity must consider both formatted ticks and totals.
+    weeklyLabelBudget reads only ids; numeric and unavailable total strings are ignored.
+  independent_render_evidence: .ai/tmp/codex-review-798d7dc9-20261126/weekly-width-boundary-render.json
+  reproductions:
+    - Wider finite numeric totals give 15 screen / 10 PDF-profile annotation overlaps at logical width 1600.
+    - Mixed missing/observed totals give 11 screen / 7 PDF-profile annotation overlaps; missing text also intrudes on the title.
+  next_action_owner: DeepSeek V4.1 Flash
+revision_instructions:
+  scope: >-
+    Finish the existing total-width criterion only. Keep delivered tick thinning,
+    ordinals, logical viewport/legend ownership, all analytical rows, formatting,
+    snapshot facts, font floors and resource bounds. No backend or general layout engine.
+  policy: >-
+    Budget from the greater of full ISO-week tick width at axisPx and actual
+    formatted finite numeric total width at labelPx, with the existing gap.
+    Keep inline G04 annotations numeric only: omit verbose missing-total sentences,
+    while retaining their full typed reasons in hover and existing coverage/no-data
+    notices. Missing totals never become zero and their weeks/prior states remain.
+    Other chart families keep their current missing-total annotation policy.
+  too_narrow: >-
+    When even one complete numeric annotation cannot fit, omit optional total
+    annotations for that frame and keep the independently fitting ISO-week tick
+    subset. Preserve every total's current hover text and exact numeric snapshot
+    facts. Otherwise visible numeric annotations use the combined selected week
+    indices. Do not clamp a zero annotation capacity to one and claim it fits.
+  tests: >-
+    Add failing-before-fix cases for total strings wider than ticks, both typography
+    profiles, mixed unavailable/observed weeks, very narrow widths and a fitting
+    small fixture. Assert formatted annotation extents at their real font sizes,
+    not only tick widths or copied capacity constants. Preserve all 130 categories,
+    bars, prior/missing-prior states and every total's hover availability. Assert
+    missing inline text cannot collide with the title. Run focused conversion/
+    weekly/export tests, lint/build and one final frontend suite.
+  acceptance_owner: >-
+    Codex renders the ordinary archived response plus the numeric/missing boundary
+    variants through production Plotly, checks screen/PNG/PDF geometry and exact
+    snapshots, then immediately reevaluates 164/G-EXPORT/G-PRESENTATION/G-FINAL.
+  verification_inputs: >-
+    Preserve data/tmp_uploads/theiss/validation-replays/real-browser-7dd97ca0.zip.
+    The boundary-probe scripts and compiled figures are under
+    .ai/tmp/codex-review-798d7dc9-20261126/. Do not repeat the 35-member import.
