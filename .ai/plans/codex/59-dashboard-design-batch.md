@@ -1,6 +1,6 @@
 # Dashboard design batch 155-165 — living execution roadmap
 
-**Current disposition at `798d7dc9` (2026-11-26):** [Review 69](69-dashboard-weekly-budget-validation.md) accepts 156/DV2-3C. 168 fixes the ordinary weekly capture but still ignores wider numeric/missing total labels; its existing criterion is reopened. MVP is 12/16 (75%). Codex completed production/development replay and artifact inspections; remaining visual/export/final gates wait on this single DeepSeek correction. No source-data reimport.
+**Current disposition at `3a70097c` (2026-11-26):** [Final review 70](70-theiss-final-acceptance.md) accepts 168/164 and closes G-PRESENTATION, G-EXPORT, G-DOCS and G-FINAL. All sixteen MVP milestones are accepted (100%). Independent task 169 covers compatible dependency maintenance; TQ-03 still requires CI-maintainer runner/PR confirmation. No further MVP implementation or full import is required.
 
 **Role:** Plan-level roadmap and semantic implementation plan. **Authority:** `.ai/plans/codex/58-dashboard-design-conformance.md` (read fully). **Audits consumed:** `.ai/tmp/audit-155-161.md`, `.ai/tmp/audit-162-165.md`. **Tasks preserved:** the eleven files `.ai/tasks/todo/155-...` through `165-...` (read fully; not modified).
 
@@ -21,24 +21,17 @@ Acceptance is **Codex-owned visually** (see 58 §"Codex acceptance sequence"). I
 
 ## 2. Current execution order
 
-156 is accepted at `798d7dc9`; 160/165 remain accepted. The normal weekly capture and current artifacts pass. DeepSeek completes 168's total-width correction; Codex then replays 164/G-PRESENTATION/G-EXPORT and walks G-FINAL. Review 69 and the canonical roadmap govern current status; older implementation details below are history.
+All design coding tasks 155–168 and verification 164 are accepted. Codex completed the ordinary/boundary artifact matrix and all downstream MVP gates at `3a70097c`. Review 70 and the canonical roadmap govern current status; implementation detail below is history. Only independent maintenance 169 and external CI inputs remain.
 
 ## 3. Active dependencies
 
 ```mermaid
 flowchart TD
-    W["168 · Budget weekly total labels<br/>DeepSeek · Ready"]
-    E["164 · Boundary artifact retest<br/>Codex · Waits on 168"]
-    GP["G-PRESENTATION<br/>Codex · Waits on 168"]
-    GE["G-EXPORT<br/>Codex · After 164"]
-    F["G-FINAL<br/>Codex · After visual gates"]
+    M["169 · Compatible dependency refresh<br/>DeepSeek · Ready · M01"]
+    V["M01 · Dependency verification<br/>Codex · After 169"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    W -.-> GP
-    W --> E
-    E -.-> GE
-    GP -.-> F
-    GE -.-> F
+    M -.-> V
     I -.-> Q
 ```
 
@@ -46,11 +39,10 @@ flowchart TD
 
 | Task | Status / owner |
 | --- | --- |
-| 155–163,165–167 | Accepted; 156 independently reaccepted at `798d7dc9`. |
-| 168 | Reopened, DeepSeek ready: numeric total widths are ignored; missing sentences collide with the title. |
-| 164 | Codex completes boundary raster acceptance immediately after 168. Normal current production/development artifacts pass. |
+| 155–168, including 164 | Accepted; current 168/164 acceptance and full gate trace are in Review 70. |
+| 169 | Independent M01 maintenance; DeepSeek ready. Outside this completed design batch and MVP count. |
 
-Frontend 1674 tests/lint/build pass. Ten genuine PNGs and two seven-page PDFs pass independent metadata checks; normal weekly page raster is readable. Wider numeric/missing totals still collide in actual Plotly. [Review 69](69-dashboard-weekly-budget-validation.md) owns the minimal repair and evidence. MVP is 12/16 (75%); no repeat source import.
+MVP is **16/16 (100%)**. Current 1683 tests, lint/build, real-response replay and ordinary/boundary PNG/PDF inspection pass. [Final review 70](70-theiss-final-acceptance.md) records G-PRESENTATION/G-EXPORT/G-DOCS/G-FINAL acceptance. No repeat full import.
 
 ## 5. Shared-file sequencing (single-writer discipline)
 

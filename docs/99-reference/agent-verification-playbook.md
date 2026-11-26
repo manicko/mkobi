@@ -594,6 +594,14 @@ npm --prefix frontend run test -- src/features/dashboards/model/managedDashboard
   There is no server-side export call to make: a recipe that "exports via the
   API" does not exist and would be wrong.
 
+For geometry checks, call the export commands with `sizing: 'content'` to use the
+same bounded immutable render plan as the dashboard actions. Omitted or
+`sizing: 'fixed'` preserves the explicit viewport contract. Use both existing
+typography profiles when checking dense weekly labels: full numeric totals are
+budgeted at their annotation font, and missing-total reasons stay in hover rather
+than becoming inline sentences or zero. A decoder pass alone does not establish
+visual fit; rasterize the actual PDF pages and inspect their labels and captions.
+
 **Export artifact inspection (084 PNG, 085 PDF).** The artifacts are checked by
 two independent host-native inspectors with their own parsers; they import no
 production export module, so a symmetric defect in the writer cannot be imported

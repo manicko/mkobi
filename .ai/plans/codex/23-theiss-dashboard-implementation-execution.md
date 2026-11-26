@@ -1,6 +1,6 @@
 # Theiss dashboard implementation execution
 
-**Current disposition at `798d7dc9` (2026-11-26):** [Review 69](69-dashboard-weekly-budget-validation.md) accepts 156/DV2-3C. 168 fixes the ordinary weekly capture but still ignores wider numeric/missing total labels; its existing criterion is reopened. MVP is 12/16 (75%). Codex completed production/development replay and artifact inspections; remaining visual/export/final gates wait on this single DeepSeek correction. No source-data reimport.
+**Current disposition at `3a70097c` (2026-11-26):** [Final review 70](70-theiss-final-acceptance.md) accepts 168/164 and closes G-PRESENTATION, G-EXPORT, G-DOCS and G-FINAL. All sixteen MVP milestones are accepted (100%). Independent task 169 covers compatible dependency maintenance; TQ-03 still requires CI-maintainer runner/PR confirmation. No further MVP implementation or full import is required.
 
 Date: 2026-10-26. Source: [agreed specification](../../problems/01_theiss_real_data_dashboard_spec.md), committed in `1dc285d`. Workflow: `.agents/skills/implement-plan-multiagent/references/workflow.md`. All business rules are resolved. Parent is orchestrator only, implementation is delegated, and communication is English.
 

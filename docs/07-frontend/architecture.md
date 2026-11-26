@@ -193,11 +193,15 @@ Each V2 renderer reports its measured content-host width through the optional
 their own members' widths, sharing wrapping, gutters and row spacing. Card chrome
 and unrelated section grids never supply that measurement. One packed legend
 requirement supplies both its reservation and its explicit overflow verdict;
-complete labels are not silently hidden to satisfy a size limit. For the ISO-week
+complete legend entries are not silently hidden to satisfy a size limit. For the ISO-week
 chart kind only, the axis draws a deterministic, evenly spaced subset of full
-ISO-week ticks and their total annotations when they cannot all fit the real plot
-width, while every plotted category, bar, prior value and missing-prior state is
-kept and every week's total stays in native hover. These are
+ISO-week ticks and finite numeric total annotations when they cannot all fit the
+real plot width. Capacity measures ticks and numeric totals at their respective
+axis and annotation fonts. If no full numeric total fits, optional annotations
+are omitted while a fitting tick subset remains. Missing totals have no verbose
+inline sentence; their complete typed reasons remain in hover and the existing
+coverage notices. Every plotted category, bar, prior value and missing-prior state
+is kept, and every week's total stays in native hover. These are
 presentation inputs and pure helpers, so resizing and palette changes do not
 alter analytical queries.
 

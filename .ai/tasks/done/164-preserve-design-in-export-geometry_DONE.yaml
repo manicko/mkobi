@@ -26,10 +26,9 @@ title: Preserve design geometry and single titles in PNG and PDF
 roadmap_milestone: DV2-4
 executor: Codex
 type: verification
-status: blocked
+status: done
 priority: high
 depends_on: ['165', '167', '168']
-blocked_by: ['168']
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
 source_section: Settled technical decisions
 files:
@@ -750,3 +749,22 @@ codex_review_798d7dc9:
     Codex retests 168's completed total-width policy on ordinary and boundary
     PNG/PDF figures, then closes G-EXPORT if it passes. Preserve all completed
     artifact checks and the no-reimport handoff; no encoder implementation is needed.
+
+validate_gate: passed
+
+
+codex_review_3a70097c:
+  date: '2026-11-26'
+  revision: 3a70097c
+  verifier: Codex
+  verdict: accepted
+  report: .ai/plans/codex/70-theiss-final-acceptance.md
+  dependencies_verified: ['165', '167', '168']
+  blocked_by: []
+  verified:
+    - Ordinary production/development output includes ten genuine G01/G04/G05/G10/G11 PNGs and two seven-page A3 PDFs with all independent checks passing.
+    - Controlled wide/missing weekly variants add two genuine G04 PNGs and two full PDFs; exact metadata and raster checks pass with no annotation/title overlap.
+    - Timed full PDF jobs complete in 6785 ms production / 6990 ms development; separate output inspections pass. JavaScript heap measurements are recorded without claiming a total-browser memory cap.
+    - Fonts, exact snapshots, full legends/Av/G11 labels, integer display and single-title ownership retain the accepted immutable plan and bounds.
+  gate_decisions: G-EXPORT accepted; G-DOCS and G-FINAL completed immediately afterward in Review 70.
+  remaining_mvp_work: none

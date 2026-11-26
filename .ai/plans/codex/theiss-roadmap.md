@@ -2,7 +2,7 @@
 
 Codex owns this roadmap and the supporting plans in this folder. Agent batch plans and research live in the parent planning directory.
 
-**75% accepted · 12 of 16 milestones · Reviewed 2026-11-26**
+**100% accepted · 16 of 16 MVP milestones · Reviewed 2026-11-26**
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -16,45 +16,45 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 | `B06-A0` · Shared session safety | Accepted | `83ba630e` and [browser evidence](../_code-context/theiss-b06-a0-browser-verification-2026-11-06.md) | — |
 | `DV2-3B` · Scoped host and controls | Accepted | `a7fafc50` | — |
 | `DV2-3C` · Trusted layout and context | Accepted | 156 independently accepted at `798d7dc9`; selected category/audience labels survive real option-page replacement in production/development replay. [Review 69](69-dashboard-weekly-budget-validation.md) | — |
-| `DV2-3D` · Figures and palettes | Reopened | 168 normal capture passes; wider numeric/missing total labels still overlap because capacity reads ticks only. [Review 69](69-dashboard-weekly-budget-validation.md) | 168 · DeepSeek ready |
-| `DV2-3-VERIFY` · Live V2 browser acceptance | Blocked | Current production/development replay completes; 168 total-label boundary fails. Prior live public-flow evidence retained. | Codex after 168 |
+| `DV2-3D` · Figures and palettes | Accepted | 168 repaired at `2950637b`, independently accepted at `3a70097c`: ordinary, wide and missing-total geometry passes without data changes. [Final review 70](70-theiss-final-acceptance.md) | — |
+| `DV2-3-VERIFY` · Live V2 browser acceptance | Accepted | Current production/development response replay at 1920/1366/390/return passes; prior live 35-file public-flow proof retained. `G-PRESENTATION`. [Review 70](70-theiss-final-acceptance.md) | — |
 | `B05` · V1 and shared browser regression | Accepted | Codex verified V1 and unmanaged routing, audience discovery, filters, keyboard selection, paging, Select all, Clear, and recovery from a failed option read on `8120387a` (`G-B05`). [Evidence](48-theiss-browser-handoff-acceptance.md#v1-browser-acceptance-on-2026-11-14) | — |
-| `DV2-4` · PNG and full-dashboard PDF | Blocked | Ten actual PNGs and two seven-page PDFs pass independent checks; normal weekly page fits. Wider/missing total labels still fail rendered inspection. | 164 · Codex after 168 |
+| `DV2-4` · PNG and full-dashboard PDF | Accepted | 164: ordinary and wide/missing boundary PNGs/full PDFs pass independent exact checks and raster review in both typography profiles. `G-EXPORT`. [Review 70](70-theiss-final-acceptance.md) | — |
 | `B06` · Batch upload and reset | Accepted | 117 and 118 passed. Historical batch/reset acceptance retained; live reset suppressed a delayed chart response (`G-BATCH-ACCEPT`). Current presentation redesign is separately open. [Evidence](48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579) | — |
 | `DV2-5` · Integrated candidate and rollback | Accepted | Codex reconciled the accepted browser and batch evidence with the export retest and a rollback replay on the pinned `d28dc1a3` production image. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
 | `B07` · Installed candidate, sizing and real-data release | Accepted | Historical installed/sizing/full-data/publication acceptance retained in dated reviews. [Approved bounds](29-theiss-b07-approved-bounds.json), 047 r2, 098, 028 (`6268c023`); later deadline/query capacity amendments retained. Recovery is bookkeeping, not a new run. | — |
-| `D01/V01` · Release documentation and final acceptance | Blocked | Current docs synchronized. Codex runs G-FINAL after the verified presentation/export failures are repaired and retested. | Codex after G-PRESENTATION + G-EXPORT |
+| `D01/V01` · Release documentation and final acceptance | Accepted | V2 API/scatter docs, geometry and verification recipe synchronized; specification trace and dependency review complete. `G-DOCS` / `G-FINAL`. [Review 70](70-theiss-final-acceptance.md) | — |
 
 ## Release dependencies
 
 Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
 
-Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. Accepted 156/160/165 and completed source-target restoration/replay checks are omitted. Reopened 168 retains its implementation and review history in the current YAML.
+Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. All accepted MVP tasks/gates are omitted. The graph below contains independent maintenance only; completed dependency history remains in the milestone table, dated reviews and archived YAML records.
 
 ```mermaid
 flowchart TD
-    W["168 · Budget weekly total labels<br/>DeepSeek · Ready"]
-    E["164 · Boundary artifact retest<br/>Codex · Waits on 168"]
-    GP["G-PRESENTATION<br/>Codex · Waits on 168"]
-    GE["G-EXPORT<br/>Codex · After 164"]
-    F["G-FINAL<br/>Codex · After visual gates"]
+    M["169 · Compatible dependency refresh<br/>DeepSeek · Ready · M01"]
+    V["M01 · Dependency verification<br/>Codex · After 169"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    W -.-> GP
-    W --> E
-    E -.-> GE
-    GP -.-> F
-    GE -.-> F
+    M -.-> V
     I -.-> Q
 ```
 
 ## Current work
 
-- **Accepted** · 156/DV2-3C at `798d7dc9`; 160/165 remain accepted. Frontend 88 files/1674 tests, lint/build pass independently. MVP is **12/16 (75%)**. [Review 69](69-dashboard-weekly-budget-validation.md)
-- **Completed Codex checks** · Current production/development response replay at 1920/1366/390/return preserves both selected labels and 130 weeks, with zero normal tick/total overlaps. Ten genuine PNGs and two full seven-page PDFs pass independent checks; normal weekly page raster fits. Prior 35-member public publication remains separately accepted. No repeat import.
-- **Single ready correction** · DeepSeek completes 168's existing requirement to budget formatted total widths, not just ticks. Wider numeric totals and mixed missing weeks produce actual rendered overlaps. Preserve ordinary captured improvements; no new task or encoder/backend rewrite.
-- **Codex after delivery** · Render ordinary and boundary cases, finish 164/G-EXPORT and G-PRESENTATION, then execute G-FINAL. Current executable checks are complete; failed implementation criteria hold the remaining gates.
-- **Independent blocker / forecast** · TQ-03 needs CI-maintainer runner/PR inputs. No evidence supports a coding ETA; 168 is ready now.
+- **MVP complete** · **16/16 (100%)** accepted at `3a70097c`. 168/164 and the presentation/export/documentation/final gates passed. [Final review 70](70-theiss-final-acceptance.md)
+- **Verified** · 1683 frontend tests, lint/build; current production/development response replay; twelve ordinary/boundary PNGs and four primary full PDFs pass independent checks and raster review. Prior public import, calculations, installed/sizing and rollback acceptances remain separately scoped.
+- **Next implementation** · DeepSeek may start independent **169 / M01**, the bounded compatible Axios/router/Zod dependency refresh identified by the final dependency review. No further MVP coding or repeated source import.
+- **Actual blocker / forecast** · TQ-03 awaits CI-maintainer confirmation of a hosted runner and mapped PR. No Codex-owned MVP action remains. No measured calendar ETA is available for independent maintenance/CI inputs.
+
+## Independent maintenance
+
+These outcomes are outside the sixteen MVP milestones; they do not change its acceptance percentage.
+
+| Milestone | Status | Next action / evidence | Open tasks |
+| --- | --- | --- | --- |
+| `M01` · Compatible client dependency maintenance | Pending · ready | DeepSeek updates the approved compatible HTTP/router/validation packages and lock; Codex verifies regression/audit results. Current-path risk review and separately retained Plotly-chain findings are in [Review 70](70-theiss-final-acceptance.md). | 169 · DeepSeek |
 
 ## Repository test workflow
 

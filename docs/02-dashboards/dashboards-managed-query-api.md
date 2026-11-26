@@ -61,6 +61,13 @@ snapshot, including for options-only requests.
 
 **Request body** (`DashboardPackageQueryRequest`, closed and frozen):
 
+The activated package selects V1 or V2 semantics. A package declaring the
+`entity_scope_v2` capability requires a non-null `entity_scope` on every request,
+including options-only discovery. Omit the legacy `category`, `advertisers`,
+`display_brands` and `active_week_threshold` fields entirely for V2: explicitly
+sending even their empty/default values is refused with 422. A V1 package refuses
+the presence of `entity_scope`, including explicit `null`.
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `chart_ids` | `list[str] \| null` | `null` | `null` = all charts; `[]` = options only; duplicate IDs refused (422). Max 64. |
@@ -68,18 +75,57 @@ snapshot, including for options-only requests.
 | `audience` | `str \| null` | `null` | Required when any chart is requested. |
 | `category` | `str \| null` | `null` | Row category filter. |
 | `advertisers` | `list[str]` | `[]` | Advertiser membership filter. Max 10,000. |
-| `date_interval` | `QueryDateInterval \| null` | `null` | Inclusive `{start, end}`; reversed dates refused (422). Does not constrain G11. |
+| `date_interval` | `QueryDateInterval \| null` | `null` | Inclusive `{start, end}`; reversed dates refused (422). Constrains V2 G11; V1 G11 retains its business-clock ISO window. |
 | `display_brands` | `list[str]` | `[]` | Selected brands retain distinct identities; other brands pool into `OTHERS`. Max 10,000. |
-| `profile_year` | `int \| null` | `null` | Calendar year for profile charts; omitted year resolves to the latest eligible year. Does not constrain G11. |
+| `profile_year` | `int \| null` | `null` | V2 structure year for G05–G11, intersected with the global interval; omitted year resolves to the latest eligible year. V1 G11 ignores it. |
 | `active_week_threshold` | `float \| null` | `null` | Non-negative scatter qualifying-week threshold; affects the active-week denominator, not eligible observations. |
 | `options` | `list[QueryOptionControl]` | `[]` | Contextual option discovery requests. Max 8. |
 | `expected_generation` | `ExpectedGeneration \| null` | `null` | Optional stale-client guard. |
+| `entity_scope` | `QueryEntityScope \| null` | omitted | Required by V2 packages; selects brand/advertiser mode, category population and named display entities. Forbidden in V1 requests. |
 
 Each option control has `control_id` (1–256 characters), `offset` (≥ 0), and
-`limit` (1–200). The compact normalized model JSON, including default fields,
+`limit` (1–200). V2 category/entity controls additionally accept `search`, a
+case-insensitive literal substring applied by the server before stable paging.
+Other controls refuse the presence of `search`, including explicit `null`.
+The compact normalized model JSON, including default fields,
 must encode to at most **1,048,576 UTF-8 bytes**; model validation rejects larger
 requests with 422. This is a parsed-model bound, independent of raw HTTP-body
 formatting and the individual field/count limits.
+
+**V2 entity scope and calculations:**
+
+```json
+{"chart_ids":["annual-brand-volume"],"measure":"<resource measure id>","audience":"<accepted audience>","entity_scope":{"dimension_mode":"brand","category_ids":[],"entity_ids":[]},"options":[]}
+```
+
+`dimension_mode` is `brand` or `advertiser`. Category values are exact canonical
+values from contextual options; entity values are the returned typed ids
+(`brand:<value>` or `advertiser:<value>`). Each selection list accepts up to
+10,000 values and deduplicates them without changing their spelling. These are
+request/work safeguards, not a fixed business limit on displayed competitors.
+
+- Empty categories include all eligible categories. Empty entity selection shows
+  every eligible real entity. Explicit entity selection keeps those names;
+  unselected entities remain in market totals and pool into synthetic `others`
+  on charts that render a pool. A source entity literally named `OTHERS` keeps its
+  real typed identity. Upload never discards the real entities to create this pool.
+- G01/G02/G04 rank named entities by selected-measure volume across the global
+  interval. G03 ranks by the latest comparable YTD volume and reports its cutoff
+  and observed-year windows in `comparable_ytd`. G05–G11 share the selected
+  structure-year rank. Ties use stable entity ids; the synthetic pool remains
+  separately identified.
+- V2 G11 returns `profile_scatter`, not the V1 two-window endpoints. Its point has
+  `group`, `total_rating`, `observed_weeks` and `aww`. X counts eligible airing
+  weeks, including a known zero rating; AWW divides total rating by weeks that
+  actually observed the selected rating. An entity with no rated week has no
+  point. The centres use all eligible real entities in the effective structure
+  interval: mean airing weeks for X and market total rating divided by market
+  rated entity-weeks for Y. Selection changes visible named points, not these
+  centres. No synthetic Others point is created.
+- Missing selected-measure observations remain missing, rather than becoming
+  zero. Existing per-chart coverage reports source facts separately from rated
+  weeks. The date/profile-year exceptions and G11 endpoint-count descriptions
+  below describe the retained V1 path only.
 
 **Generation semantics:**
 
@@ -133,11 +179,12 @@ in [Configuration](../06-backend/configuration.md#environment-variables).
 | --- | --- | --- |
 | `generation` | `DashboardQueryGeneration` | One complete generation for every result. |
 | `context` | `QueryContext` | Measure vocabulary, controls, business timezone, and reference date. |
-| `charts` | `list[ChartResult]` | Typed rows, comparisons, annotations, scatter points/summaries, effective scope, and optional `metric_coverage`. |
+| `charts` | `list[ChartResult]` | Typed rows, comparisons, annotations, V1 scatter endpoints/summaries, V2 `profile_scatter`/`comparable_ytd`, effective scope, and optional `metric_coverage`. |
 | `options` | `list[OptionPage]` | Contextual candidates and full selected-value validity. |
 | `coverage` | `CoverageMetadata` | Observed-only date range and gap evidence. |
-| `total_returned_rows` | `int` | Returned rows/endpoints across complete charts. |
+| `total_returned_rows` | `int` | Returned rows/points/endpoints across complete charts. |
 | `output_limit_reached` | `bool` | Whether any chart was refused by the output budget. |
+| `entity_scope` | `QueryEntityScope`, V2 only | The accepted V2 scope; absent from retained V1 responses. |
 
 A `TypedValue` is either a finite numeric `value` with `reason:null`, or
 `value:null` with an explicit reason. Known zero remains numeric zero. Chart
@@ -207,11 +254,15 @@ An `output_limit` result has its exact positive `true_row_count`,
 `returned_row_count:0`, and `unavailable_reason:"output_limit"`; `groups`, `rows`,
 `comparisons`, `annotations`, `scatter_points`, and `scatter_summaries` are empty.
 Prior-week/duration auxiliary reads and typed payload assembly are skipped on
-refusal. Empty relations have zero counts and no fabricated annotations. For G11,
+refusal. Empty relations have zero counts and no fabricated annotations. For V1 G11,
 the exact count is twice the actual distinct display-group union across both YTD
 windows; selected brands absent from both add no endpoints. Successful weekly
 transfer is bounded by 53 times that union size per year, with all transferred
 weeks pooled before AWW and full-population means are calculated.
+
+V2 G11 instead counts drawable selected real-entity points; wholly unrated
+entities do not inflate `true_row_count`. Its full-market centres and
+selection-scoped metric coverage remain independent of row transfer/refusal.
 
 Options use exact SQL candidate counts and stable SQL `ORDER BY/OFFSET/LIMIT`.
 Selected values are excluded from alternative candidates; their validity is checked
@@ -266,7 +317,7 @@ baseline always covers the full matching prior ISO week. For example:
 {"iso_year":2026,"iso_week":2,"week_start":"2026-01-05","week_end":"2026-01-11","effective_start":"2026-01-05","effective_end":"2026-01-06","current_partial_week":true,"prior_start":"2025-01-06","prior_end":"2025-01-12","prior_reason":null}
 ```
 
-G11 ignores general dates and profile year. It uses the server's single business
+V1 G11 ignores general dates and profile year. It uses the server's single business
 reference date in `Europe/Podgorica`: current ISO week 1 Monday through that date,
 with the prior ISO year through the matching week's Sunday. Scope `date_start`
 and `date_end` report those effective current dates; `iso_year`, `iso_week_start`,
