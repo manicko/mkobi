@@ -1,0 +1,99 @@
+id: '173'
+title: Build an accessible bounded searchable dashboard package picker
+roadmap_milestone: A01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['172']
+source_reference: .ai/plans/codex/71-admin-package-creation.md
+source_section: Architectural decision 5
+description: >-
+  Implement the package selection control independently of form submission. A
+  huge catalog must be searched on the server and displayed one bounded page
+  at a time while an accepted selection survives search/page replacement.
+files:
+  - path: frontend/src/features/admin/ui/DashboardPackagePicker.tsx
+  - path: frontend/src/features/admin/model/useDashboardPackageCatalog.ts
+    purpose: Small focused query hook if needed to separate search and rendering.
+  - path: frontend/src/features/admin/__tests__/DashboardPackagePicker.test.tsx
+architectural_decision:
+  interaction: >-
+    Reuse MUI Autocomplete, existing useDebounce (300 ms), TanStack Query and the
+    task 172 client. Disable local filtering and freeSolo. Use 20-result page
+    replacement with accessible Previous/Next buttons outside option rows; reset
+    offset on search change. Show package title with key/version; compare by key.
+    Keep selected metadata outside fetched pages. Mount the control only when
+    needed and do not fetch when disabled/closed or under stale authority.
+  boundedness: >-
+    Query keys include session revision, normalized search, offset and limit;
+    consume AbortSignal and prevent stale responses or previous-query placeholder
+    rows from becoming current. Retain at most the visible page plus the selected
+    descriptor in rendered options. No fetch-all, unbounded page concatenation,
+    interactive sentinel options or new virtualization/search dependency.
+  states: >-
+    Accessible label, loading, empty, read failure/retry, result count and page
+    controls. Read failure never clears a previously accepted selection and
+    never invents a fallback package. Selection changes are explicit; selecting
+    an item is not a create command. Follow existing MUI styling and mobile form
+    width rather than introducing a new visual language.
+acceptance_criteria:
+  - >-
+    Rendered tests prove debounced search, server-side matching without local
+    refiltering, page replacement, first/last page controls and selection
+    survival after pages/search no longer contain its key. Duplicate titles are
+    distinguished by key/version and remain independently selectable.
+  - >-
+    A synthetic 10000-result server relation keeps rendered options bounded to
+    20 plus the selected descriptor; no eager page prefetch or full-list read.
+    Assert request counts and option counts, not just a mocked total label.
+  - >-
+    Deliberately reversed response order, aborted requests, session replacement,
+    disabling/unmount and read failure cannot replace current options/selection
+    with stale data or produce a create call. Loading/empty/error paths and
+    keyboard focus, Enter selection, Escape and page navigation are covered.
+  - >-
+    Component has no Theiss-specific conditional, does not drop the selected
+    label on page replacement and does not own business creation logic. Evidence
+    contributes to G-ADMIN-CREATE; Codex later checks real desktop/mobile behavior.
+tests_to_run:
+  - Focused picker/query/client tests with controlled deferred reads and real component rendering.
+  - Frontend lint and TypeScript checks.
+coordination: >-
+  You are not alone. Own the picker and focused query hook/tests only. Do not
+  edit DashboardManagement or redefine task 172 contracts; coordinate a concrete
+  contract issue instead. Preserve existing dashboard controls and chart code.
+implementation_20261127: >-
+  Implemented the bounded, searchable dashboard package picker. New files:
+  frontend/src/features/admin/model/useDashboardPackageCatalog.ts (bounded page
+  read), frontend/src/features/admin/ui/DashboardPackagePicker.tsx (MUI
+  Autocomplete), frontend/src/features/admin/__tests__/DashboardPackagePicker.test.tsx
+  (15 tests). Query key: ['admin', 'package-catalog', sessionRevision,
+  normalizedSearch, offset, 20]. Staleness is fenced four ways: the key carries
+  the session revision, search and offset; no placeholderData; the queryFn
+  re-checks the session before dispatch and before publishing; the popup is
+  mounted only while open, enabled and session-current, so unmount aborts.
+  Options are exactly the visible page plus the accepted descriptor, so a
+  10000-package relation costs one 20-row read per page: the test asserts 1
+  request and 20 options initially, a second request with offset 20 and exactly
+  21 options (page + selection) after Next, and 20 options again on Previous.
+  Selection survives page replacement and a no-match search (asserted via
+  aria-selected), and the caller's value changes only through selection.
+  MUI 9 props used, verified against the installed package: filterOptions
+  identity (no local refiltering), freeSolo off, controlled inputValue +
+  onInputChange, controlled value with isOptionEqualToValue by package key,
+  renderValue chip so the field holds search text only, and the popup Paper slot
+  host for the Previous/Next/Retry/count footer, which is outside the listbox.
+  Root cause of the nine failing tests found in review: (1) product defect -
+  onChange delivered {...descriptor, optionKey} instead of the descriptor, so
+  the option is now the descriptor itself; (2) product defect - the popup never
+  reported a clear to the caller, so the picker's onClear was unreachable from
+  a selection made in the popup; handled by renderValue chip semantics where an
+  emptied field is the clear and deleting search text is not; (3) harness -
+  the search box is controlled, so assertions must observe the committed tree
+  (open the popup first, click option roots that are still attached, wait for
+  the read to settle); production behaviour is unchanged for this gate. Gates: fe-test-fast 15 passed
+  (15); fe-lint clean; npm run build succeeded (pre-existing chunk-size
+  notice only).
