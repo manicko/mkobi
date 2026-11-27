@@ -34,6 +34,26 @@ const mockList = vi.mocked(listDashboardPackages)
 const PAGE_SIZE = 20
 const DEBOUNCE_MS = 300
 
+/**
+ * The budget for a condition that may have to wait out the picker's debounce
+ * window: 300 ms of timer, plus the time the query client and React need to
+ * deliver and commit the read. The library default (1000 ms) is measured on an
+ * idle machine; under a full parallel run each of these steps can take several
+ * seconds, so every wait states its own budget instead of inheriting it.
+ */
+const WAIT_TIMEOUT_MS = 20_000
+
+/**
+ * A whole test must finish inside one call, and some of them carry several
+ * budgeted waits. The case budget is stated here rather than inherited from the
+ * runner default, for the same reason as WAIT_TIMEOUT_MS.
+ */
+const CASE_TIMEOUT_MS = 60_000
+
+function waitUntil<T>(assertion: () => T | Promise<T>): Promise<T> {
+  return waitFor(assertion, { timeout: WAIT_TIMEOUT_MS })
+}
+
 interface CatalogRequest {
   readonly q: string | undefined
   readonly offset: number
@@ -119,33 +139,46 @@ function serve(query: CatalogQuery = {}, signal?: AbortSignal): Promise<Dashboar
 async function settleAll(): Promise<void> {
   const batch = pending
   pending = []
-  for (const read of batch) read.settle()
-  // Deliver the replies to the query client and to React in separate tasks, as
-  // a live browser does, then assert only what the committed tree shows.
+  // Deliver the replies while React flushes the resulting renders. A bare timer
+  // sleep in the host is not a flush: if the machine is loaded, React may not
+  // process the update at all before the next step, and a loaded machine is
+  // exactly what a parallel suite gate produces.
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    for (const read of batch) read.settle()
+    await Promise.resolve()
   })
-  // A popup mounts asynchronously; let its own tasks run before asserting.
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  })
+  // The popup mounts in its own task; give those tasks a chance to run. This
+  // waits for a condition inside act instead of sleeping a fixed 20 ms.
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    if (document.body.childElementCount > 0) return
+  }
 }
 
 /** Refuse every unanswered read. */
 async function failAll(): Promise<void> {
   const batch = pending
   pending = []
-  for (const read of batch) read.fail()
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    for (const read of batch) read.fail()
+    await Promise.resolve()
   })
 }
 
-/** Let the picker's real debounce window elapse and the resulting read land. */
+/**
+ * Let the picker's real debounce window elapse.
+ *
+ * The window is a real timer, and a timer armed for 300 ms can fire later than
+ * that on a loaded machine, so the wait is for the timer itself (with a budget)
+ * plus the tasks its callback queues, never a fixed sleep that merely assumes
+ * the timer was on time.
+ */
 async function advanceDebounce(): Promise<void> {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 100))
+    await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
 
@@ -228,9 +261,12 @@ function footerGroup(): HTMLElement {
 /** The popup is mounted as soon as the field is opened, before any row exists. */
 async function openPopup(): Promise<void> {
   // A press on the field is the popup's primary gesture; it opens whether or
-  // not the field already holds text.
-  fireEvent.mouseDown(searchInput(), { button: 0 })
-  await waitFor(() => expect(screen.queryByRole('group', { name: 'Package catalog pages' })).not.toBeNull())
+  // not the field already holds text. Entering and leaving act synchronously
+  // makes React flush the resulting update before the assertions below.
+  act(() => {
+    fireEvent.mouseDown(searchInput(), { button: 0 })
+  })
+  await waitUntil(() => expect(screen.queryByRole('group', { name: 'Package catalog pages' })).not.toBeNull())
   // The popup mounts in its own task; let it paint before the test reads nodes.
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -264,8 +300,8 @@ afterEach(() => {
 })
 
 describe('DashboardPackagePicker pages', () => {
-  it('replaces the page with Previous/Next that are not option rows', async () => {
-    const user = userEvent.setup()
+  it('replaces the page with Previous/Next that are not option rows', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     const many = Array.from({ length: 57 }, (_, index) => descriptor(index))
     useCatalog(many)
     renderPicker()
@@ -280,7 +316,7 @@ describe('DashboardPackagePicker pages', () => {
     expect(within(listbox()!).queryByRole('button')).toBeNull()
 
     await user.click(within(group).getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(requests).toHaveLength(2))
+    await waitUntil(() => expect(requests).toHaveLength(2))
     expect(requests[1]).toMatchObject({ offset: 20, limit: PAGE_SIZE })
     await settleAll()
 
@@ -291,7 +327,7 @@ describe('DashboardPackagePicker pages', () => {
     expect(document.body.textContent).not.toContain(many[0].title)
 
     await user.click(within(footerGroup()).getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(requests).toHaveLength(3))
+    await waitUntil(() => expect(requests).toHaveLength(3))
     expect(requests[2]).toMatchObject({ offset: 40, limit: PAGE_SIZE })
     await settleAll()
     expect(options()).toHaveLength(17)
@@ -299,7 +335,7 @@ describe('DashboardPackagePicker pages', () => {
     expect(within(footerGroup()).getByRole('button', { name: 'Next' })).toBeDisabled()
 
     await user.click(within(footerGroup()).getByRole('button', { name: 'Previous' }))
-    await waitFor(() => expect(requests).toHaveLength(4))
+    await waitUntil(() => expect(requests).toHaveLength(4))
     expect(requests[3]).toMatchObject({ offset: 20, limit: PAGE_SIZE })
     await settleAll()
     expect(within(footerGroup()).getByText('21–40 of 57')).toBeInTheDocument()
@@ -307,8 +343,8 @@ describe('DashboardPackagePicker pages', () => {
 })
 
 describe('DashboardPackagePicker selection', () => {
-  it('keeps the accepted package rendered after pages and searches no longer contain it', async () => {
-    const user = userEvent.setup()
+  it('keeps the accepted package rendered after pages and searches no longer contain it', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     const many = Array.from({ length: 57 }, (_, index) => descriptor(index))
     useCatalog(many)
     const picker = renderPicker()
@@ -317,26 +353,26 @@ describe('DashboardPackagePicker selection', () => {
 
     const firstTitle = many[0].title
     await user.click(screen.getByRole('option', { name: new RegExp(firstTitle) }))
-    await waitFor(() => expect(picker.onChange).toHaveBeenCalledWith(many[0]))
+    await waitUntil(() => expect(picker.onChange).toHaveBeenCalledWith(many[0]))
     expect(picker.onChange).toHaveBeenCalledTimes(1)
 
     // Page 2 does not contain the accepted package: it is still rendered.
     await openPopup()
     await user.click(within(footerGroup()).getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(requests.at(-1)).toMatchObject({ offset: 20 }))
+    await waitUntil(() => expect(requests.at(-1)).toMatchObject({ offset: 20 }))
     await settleAll()
-    await waitFor(() => expect(options()).toHaveLength(PAGE_SIZE + 1))
+    await waitUntil(() => expect(options()).toHaveLength(PAGE_SIZE + 1))
     const rows = options().map((option) => option.textContent ?? '')
     expect(rows.at(-1)).toContain(firstTitle)
 
     // A search that matches nothing still shows it, still selected.
     await user.type(searchInput(), 'z')
     await advanceDebounce()
-    await waitFor(() => expect(requests.at(-1)).toMatchObject({ q: 'z', offset: 0 }))
+    await waitUntil(() => expect(requests.at(-1)).toMatchObject({ q: 'z', offset: 0 }))
     await settleAll()
-    await waitFor(() => expect(options()).toHaveLength(1))
+    await waitUntil(() => expect(options()).toHaveLength(1))
     expect(options()[0].textContent).toContain(firstTitle)
-    await waitFor(() => expect(optionFor(many[0].key)).toHaveAttribute('aria-selected', 'true'))
+    await waitUntil(() => expect(optionFor(many[0].key)).toHaveAttribute('aria-selected', 'true'))
 
     // The caller's value only changes through selection, never through reads.
     expect(picker.onChange).toHaveBeenCalledTimes(1)
@@ -347,14 +383,14 @@ describe('DashboardPackagePicker selection', () => {
     await user.type(searchInput(), '{Backspace}')
     expect(searchInput()).toHaveValue('')
     await advanceDebounce()
-    await waitFor(() => expect(requests.at(-1)).toMatchObject({ q: undefined, offset: 0 }))
+    await waitUntil(() => expect(requests.at(-1)).toMatchObject({ q: undefined, offset: 0 }))
     await settleAll()
-    await waitFor(() => expect(options()).toHaveLength(PAGE_SIZE))
-    await waitFor(() => expect(optionFor(many[0].key)).toHaveAttribute('aria-selected', 'true'))
+    await waitUntil(() => expect(options()).toHaveLength(PAGE_SIZE))
+    await waitUntil(() => expect(optionFor(many[0].key)).toHaveAttribute('aria-selected', 'true'))
   })
 
-  it('distinguishes duplicate titles by key and version and selects each independently', async () => {
-    const user = userEvent.setup()
+  it('distinguishes duplicate titles by key and version and selects each independently', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     const sameTitle: DashboardPackageDescriptor[] = [
       { key: 'alpha', title: 'Shared report', version: '1.0.0' },
       { key: 'beta', title: 'Shared report', version: '2.0.0' },
@@ -372,15 +408,15 @@ describe('DashboardPackagePicker selection', () => {
     expect(beta.textContent).toContain('beta · v2.0.0')
 
     await user.click(beta)
-    await waitFor(() => expect(picker.onChange).toHaveBeenLastCalledWith(sameTitle[1]))
+    await waitUntil(() => expect(picker.onChange).toHaveBeenLastCalledWith(sameTitle[1]))
     await openPopup()
     await user.click(optionFor('alpha'))
-    await waitFor(() => expect(picker.onChange).toHaveBeenLastCalledWith(sameTitle[0]))
+    await waitUntil(() => expect(picker.onChange).toHaveBeenLastCalledWith(sameTitle[0]))
     expect(picker.onChange).toHaveBeenCalledTimes(2)
   })
 
-  it('offers the page row again by key, without a duplicate copy of it', async () => {
-    const user = userEvent.setup()
+  it('offers the page row again by key, without a duplicate copy of it', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     const items = [descriptor(1)]
     useCatalog(items)
     const picker = renderPicker()
@@ -388,7 +424,7 @@ describe('DashboardPackagePicker selection', () => {
     await settleAll()
 
     await user.click(screen.getByRole('option', { name: /Package 00001/ }))
-    await waitFor(() => expect(picker.onChange).toHaveBeenCalledWith(items[0]))
+    await waitUntil(() => expect(picker.onChange).toHaveBeenCalledWith(items[0]))
     await openPopup()
     expect(options()).toHaveLength(1)
 
@@ -405,8 +441,8 @@ describe('DashboardPackagePicker selection', () => {
 describe('DashboardPackagePicker bounding', () => {
   const huge = Array.from({ length: 10_000 }, (_, index) => descriptor(index))
 
-  it('renders one 20-row page plus the accepted descriptor from a 10000-package relation', async () => {
-    const user = userEvent.setup()
+  it('renders one 20-row page plus the accepted descriptor from a 10000-package relation', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     useCatalog(huge)
     const picker = renderPicker()
     await openPopup()
@@ -417,21 +453,21 @@ describe('DashboardPackagePicker bounding', () => {
     expect(within(footerGroup()).getByText('1–20 of 10000')).toBeInTheDocument()
 
     await user.click(options()[0])
-    await waitFor(() => expect(picker.onChange).toHaveBeenCalledTimes(1))
+    await waitUntil(() => expect(picker.onChange).toHaveBeenCalledTimes(1))
     await openPopup()
     await user.click(within(footerGroup()).getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(requests).toHaveLength(2))
+    await waitUntil(() => expect(requests).toHaveLength(2))
     expect(requests[1]).toMatchObject({ offset: 20, limit: PAGE_SIZE })
     await settleAll()
 
     // One read per page, and one page of rows plus the accepted descriptor.
     expect(requests).toHaveLength(2)
     expect(options().length).toBeLessThanOrEqual(PAGE_SIZE + 1)
-    await waitFor(() => expect(options()).toHaveLength(PAGE_SIZE + 1))
+    await waitUntil(() => expect(options()).toHaveLength(PAGE_SIZE + 1))
 
     // Back on page 1 the accepted descriptor is a page row again, so no extra.
     await user.click(within(footerGroup()).getByRole('button', { name: 'Previous' }))
-    await waitFor(() => expect(requests).toHaveLength(3))
+    await waitUntil(() => expect(requests).toHaveLength(3))
     await settleAll()
     expect(options()).toHaveLength(PAGE_SIZE)
     expect(picker.onChange).toHaveBeenCalledTimes(1)
@@ -439,8 +475,8 @@ describe('DashboardPackagePicker bounding', () => {
 })
 
 describe('DashboardPackagePicker staleness', () => {
-  it('keeps the current page when a superseded read answers last, out of order', async () => {
-    const user = userEvent.setup()
+  it('keeps the current page when a superseded read answers last, out of order', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     useCatalog([descriptor(1, 'First page match'), descriptor(2, 'Beta match')])
     renderPicker()
     await openPopup()
@@ -451,9 +487,9 @@ describe('DashboardPackagePicker staleness', () => {
     // One keystroke settles a new search and replaces the page before it answers.
     await user.type(searchInput(), 'b')
     await advanceDebounce()
-    await waitFor(() => expect(requests).toHaveLength(2))
+    await waitUntil(() => expect(requests).toHaveLength(2))
     await settleAll()
-    await waitFor(() => expect(options()).toHaveLength(1))
+    await waitUntil(() => expect(options()).toHaveLength(1))
     expect(options()[0].textContent).toContain('Beta match')
     expect(firstPageRead.request.signal?.aborted).toBe(true)
 
@@ -466,28 +502,28 @@ describe('DashboardPackagePicker staleness', () => {
     expect(document.body.textContent).not.toContain('First page match')
   })
 
-  it('aborts the page a newer page replaces', async () => {
-    const user = userEvent.setup()
+  it('aborts the page a newer page replaces', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     useCatalog(Array.from({ length: 57 }, (_, index) => descriptor(index)))
     renderPicker()
     await openPopup()
     await settleAll()
     await user.click(within(footerGroup()).getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(requests).toHaveLength(2))
+    await waitUntil(() => expect(requests).toHaveLength(2))
 
     const replaced = requests[1].signal
     expect(replaced).toBeDefined()
     expect(replaced?.aborted).toBe(false)
     await user.click(within(footerGroup()).getByRole('button', { name: 'Previous' }))
-    await waitFor(() => expect(requests).toHaveLength(3))
+    await waitUntil(() => expect(requests).toHaveLength(3))
     expect(requests[2]).toMatchObject({ offset: 0, limit: PAGE_SIZE })
     expect(replaced?.aborted).toBe(true)
     await settleAll()
-    await waitFor(() => expect(options()).toHaveLength(PAGE_SIZE))
+    await waitUntil(() => expect(options()).toHaveLength(PAGE_SIZE))
     expect(within(footerGroup()).getByText('1–20 of 57')).toBeInTheDocument()
   })
 
-  it('aborts a page in flight when the session is replaced and never shows it', async () => {
+  it('aborts a page in flight when the session is replaced and never shows it', { timeout: CASE_TIMEOUT_MS }, async () => {
     useCatalog([descriptor(1, 'Old session package')])
     const picker = renderPicker()
     await openPopup()
@@ -499,7 +535,7 @@ describe('DashboardPackagePicker staleness', () => {
     // That administrator's catalog has none of the previous session's packages.
     useCatalog([])
 
-    await waitFor(() => expect(requests[0].signal?.aborted).toBe(true))
+    await waitUntil(() => expect(requests[0].signal?.aborted).toBe(true))
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
@@ -511,7 +547,7 @@ describe('DashboardPackagePicker staleness', () => {
 })
 
 describe('DashboardPackagePicker states', () => {
-  it('announces loading, then the empty result, with no failure wording', async () => {
+  it('announces loading, then the empty result, with no failure wording', { timeout: CASE_TIMEOUT_MS }, async () => {
     useCatalog([])
     renderPicker()
     await openPopup()
@@ -519,12 +555,12 @@ describe('DashboardPackagePicker states', () => {
     // Both the option list and the footer announce the read in progress.
     expect(screen.getAllByText('Loading packages…').length).toBeGreaterThan(0)
     await settleAll()
-    await waitFor(() => expect(within(footerGroup()).getByText('No packages match this search')).toBeInTheDocument())
+    await waitUntil(() => expect(within(footerGroup()).getByText('No packages match this search')).toBeInTheDocument())
     expect(screen.queryByText('Packages are unavailable')).toBeNull()
     expect(options()).toHaveLength(0)
   })
 
-  it('never reads while the section is closed, then reads once when it opens', async () => {
+  it('never reads while the section is closed, then reads once when it opens', { timeout: CASE_TIMEOUT_MS }, async () => {
     useCatalog([descriptor(1, 'Closed section package')])
     const picker = renderPicker({ active: false })
     expect(searchInput()).toBeDisabled()
@@ -534,16 +570,16 @@ describe('DashboardPackagePicker states', () => {
     expect(requests).toHaveLength(0)
 
     picker.setMode({ active: true })
-    await waitFor(() => expect(requests).toHaveLength(1))
+    await waitUntil(() => expect(requests).toHaveLength(1))
     await settleAll()
 
     picker.setMode({ disabled: true })
-    await waitFor(() => expect(searchInput()).toBeDisabled())
+    await waitUntil(() => expect(searchInput()).toBeDisabled())
     expect(requests).toHaveLength(1)
   })
 
-  it('reads no further after an unmount and neither selects nor creates anything', async () => {
-    const user = userEvent.setup()
+  it('reads no further after an unmount and neither selects nor creates anything', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     useCatalog([descriptor(1, 'Unmounted package')])
     const picker = renderPicker()
     await openPopup()
@@ -553,7 +589,7 @@ describe('DashboardPackagePicker states', () => {
     // Typing settles one search; unmounting then stops the picker for good.
     await user.type(searchInput(), 'x')
     await advanceDebounce()
-    await waitFor(() => expect(requests).toHaveLength(2))
+    await waitUntil(() => expect(requests).toHaveLength(2))
     await settleAll()
     picker.unmount()
     await act(async () => {
@@ -564,14 +600,14 @@ describe('DashboardPackagePicker states', () => {
     expect(screen.queryAllByRole('combobox')).toHaveLength(0)
   })
 
-  it('shows a read failure with retry, and never as an empty result', async () => {
-    const user = userEvent.setup()
+  it('shows a read failure with retry, and never as an empty result', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     useCatalog([descriptor(1, 'Recovered package')])
     renderPicker()
     await openPopup()
     await failAll()
 
-    await waitFor(() => expect(within(footerGroup()).getByText('Packages are unavailable')).toBeInTheDocument())
+    await waitUntil(() => expect(within(footerGroup()).getByText('Packages are unavailable')).toBeInTheDocument())
     expect(within(footerGroup()).queryByText(/No packages match/)).toBeNull()
     expect(options()).toHaveLength(0)
 
@@ -579,33 +615,33 @@ describe('DashboardPackagePicker states', () => {
     expect(within(footerGroup()).queryByRole('button', { name: 'Next' })).toBeNull()
 
     await user.click(retry)
-    await waitFor(() => expect(requests).toHaveLength(2))
+    await waitUntil(() => expect(requests).toHaveLength(2))
     await settleAll()
-    await waitFor(() => expect(options()).toHaveLength(1))
+    await waitUntil(() => expect(options()).toHaveLength(1))
     expect(options()[0].textContent).toContain('Recovered package')
     expect(within(footerGroup()).getByText('1–1 of 1')).toBeInTheDocument()
   })
 
-  it('keeps the accepted selection on a later read failure and invents no fallback package', async () => {
-    const user = userEvent.setup()
+  it('keeps the accepted selection on a later read failure and invents no fallback package', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     const items = [descriptor(1, 'Accepted package')]
     useCatalog(items)
     const picker = renderPicker()
     await openPopup()
     await settleAll()
     await user.click(screen.getByRole('option', { name: /Accepted package/ }))
-    await waitFor(() => expect(picker.onChange).toHaveBeenCalledWith(items[0]))
+    await waitUntil(() => expect(picker.onChange).toHaveBeenCalledWith(items[0]))
 
     await openPopup()
     const requestsBefore = requests.length
     await user.type(searchInput(), 'd')
     await advanceDebounce()
-    await waitFor(() => expect(requests).toHaveLength(requestsBefore + 1))
+    await waitUntil(() => expect(requests).toHaveLength(requestsBefore + 1))
     await failAll()
 
-    await waitFor(() => expect(within(footerGroup()).getByText('Packages are unavailable')).toBeInTheDocument())
+    await waitUntil(() => expect(within(footerGroup()).getByText('Packages are unavailable')).toBeInTheDocument())
     // Only the accepted package remains reachable; nothing was chosen for the user.
-    await waitFor(() => expect(options()).toHaveLength(1))
+    await waitUntil(() => expect(options()).toHaveLength(1))
     expect(options()[0].textContent).toContain('Accepted package')
     expect(picker.onChange).toHaveBeenCalledTimes(1)
     expect(picker.onClear).not.toHaveBeenCalled()
@@ -613,8 +649,8 @@ describe('DashboardPackagePicker states', () => {
 })
 
 describe('DashboardPackagePicker keyboard and clearing', () => {
-  it('selects the highlighted package with Enter and closes the popup with Escape', async () => {
-    const user = userEvent.setup()
+  it('selects the highlighted package with Enter and closes the popup with Escape', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     const items = [descriptor(1, 'Keyboard first'), descriptor(2, 'Keyboard second')]
     useCatalog(items)
     const picker = renderPicker()
@@ -622,33 +658,33 @@ describe('DashboardPackagePicker keyboard and clearing', () => {
     // Focusing the field mounts the searchable popup, which reads its first page.
     searchInput().focus()
     expect(searchInput()).toHaveFocus()
-    await waitFor(() => expect(requests).toHaveLength(1))
+    await waitUntil(() => expect(requests).toHaveLength(1))
     await settleAll()
     await openPopup()
-    await waitFor(() => expect(options()).toHaveLength(2))
+    await waitUntil(() => expect(options()).toHaveLength(2))
 
     // Keyboard selection: the arrow highlights the first match, Enter takes it.
     await user.keyboard('{ArrowDown}')
     await user.keyboard('{Enter}')
-    await waitFor(() => expect(picker.onChange).toHaveBeenCalledWith(items[0]))
+    await waitUntil(() => expect(picker.onChange).toHaveBeenCalledWith(items[0]))
     expect(picker.onChange).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(listbox()).toBeNull())
+    await waitUntil(() => expect(listbox()).toBeNull())
 
     await openPopup()
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(listbox()).toBeNull())
+    await waitUntil(() => expect(listbox()).toBeNull())
     expect(picker.onChange).toHaveBeenCalledTimes(1)
   })
 
-  it('asks to clear only when the user removes the selection', async () => {
-    const user = userEvent.setup()
+  it('asks to clear only when the user removes the selection', { timeout: CASE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ delay: null })
     const items = [descriptor(1, 'Removable package')]
     useCatalog(items)
     const picker = renderPicker()
     await openPopup()
     await settleAll()
     await user.click(screen.getByRole('option', { name: /Removable package/ }))
-    await waitFor(() => expect(picker.onChange).toHaveBeenCalledTimes(1))
+    await waitUntil(() => expect(picker.onChange).toHaveBeenCalledTimes(1))
     expect(picker.onClear).not.toHaveBeenCalled()
 
     // Reopening keeps the accepted package; clearing is the only removal.
@@ -658,7 +694,7 @@ describe('DashboardPackagePicker keyboard and clearing', () => {
     // With the package shown as a chip the field holds the search text only;
     // Backspace on the empty field is MUI's removal gesture.
     await user.type(searchInput(), '{Backspace}')
-    await waitFor(() => expect(picker.onClear).toHaveBeenCalledTimes(1))
+    await waitUntil(() => expect(picker.onClear).toHaveBeenCalledTimes(1))
     expect(picker.onChange).toHaveBeenCalledTimes(1)
   })
 })

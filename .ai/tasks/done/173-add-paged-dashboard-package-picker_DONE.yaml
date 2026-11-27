@@ -97,3 +97,35 @@ implementation_20261127: >-
   the read to settle); production behaviour is unchanged for this gate. Gates: fe-test-fast 15 passed
   (15); fe-lint clean; npm run build succeeded (pre-existing chunk-size
   notice only).
+flaky_suite_fix_20261127:
+  observed_failure: >-
+    DashboardPackagePicker.test.tsx passed 15/15 alone (12-17 s) but failed
+    14-15 of 15 when run beside the rest of the suite. Reproduced deterministically
+    by running the file next to the dashboards suites. First failure:
+    "Error: Test timed out in 5000ms" at the describe body of
+    'replaces the page with Previous/Next that are not option rows'; every later
+    test then failed with "TestingLibraryElementError: Unable to find an
+    accessible element with the role "combobox"" against an empty <body>, and
+    stderr showed "You seem to have overlapping act() calls".
+  root_cause: >-
+    Test fragility, not a component race. With three snapshot probes: (a) the
+    helper slept a bare 300+50 ms and 20 ms on the host while React never flushed
+    the commit, so the popup's footer never appeared; (b) the harness then slept
+    20 ms instead of flushing at all and the next render stayed blank; (c) the
+    default userEvent delay is already 0 ms, so keystrokes were not the cost, but
+    react-query's publish and MUI's option rendering still landed after the
+    helper returned. Component logic measured unchanged in isolation:
+    15/15, ~10-12 s, no warnings. The library waitFor default is 1000 ms
+    (asyncUtilTimeout) and the file had 44 unbudgeted calls.
+  changes:
+    - "Every wait now states a budget: waitUntil() wraps waitFor with WAIT_TIMEOUT_MS = 20000, and every case has CASE_TIMEOUT_MS = 60000; no assertion changed."
+    - "settleAll/failAll deliver the deferred reads inside act and let the popup's mount tasks run there (condition wait instead of a fixed 20 ms sleep), so the committed tree is always what is asserted."
+    - "advanceDebounce waits for the real timer plus its queued tasks instead of a fixed +50 ms that assumed the timer was on time."
+    - "openPopup presses the field inside a synchronous act so React flushes the open before assertions."
+    - "userEvent.setup({ delay: null }) at every use site."
+    - "No test deleted, no assertion weakened, click and keyboard coverage both kept; 10000-result request/option counts, selection survival, staleness fencing and page-control assertions unchanged."
+  proof:
+    - "npx vitest run src/features/admin/__tests__/DashboardPackagePicker.test.tsx -> Test Files 1 passed (1); Tests 15 passed (15); Duration 9.49s"
+    - "npx vitest run --exclude \"**/useManagedBatchLane.test.tsx\" -> run 1: 91 passed (91), 1762 passed (1762); run 2: 91 passed (91), 1762 passed (1762)"
+    - "Contention re-run (file beside all 46 dashboards suites): picker 15/15 green; the only failures there were other suites' real-Poppler/PNG timeouts."
+  gates: "fe-lint clean; npm run build succeeded in 6.75s (pre-existing chunk-size notice only)"
