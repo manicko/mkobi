@@ -3,7 +3,8 @@
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.aggregated_data import AggregatedData
@@ -11,6 +12,7 @@ from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.layout import Layout
+from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.models.user import User
 from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
 from mkobi.models.dashboard import DashboardConfig
@@ -58,6 +60,15 @@ async def activate(env):
         result = await service.apply("theiss", DashboardPackageApplyRequest(), db)
         await db.commit()
         return result
+
+
+async def _owned_counts(maker):
+    """Count every table a package apply owns, in one observer session."""
+    async with maker() as observer:
+        return {
+            model.__name__: await observer.scalar(select(func.count()).select_from(model))
+            for model in (Dashboard, Layout, Graph, Filter, DashboardAccess, ProcessingConfig)
+        }
 
 
 async def test_preview_and_commit_free_activation(package_env):
@@ -180,3 +191,54 @@ async def test_noop_and_presentation_sync_preserve_publication_data_acl_attribut
         rows = list(await db.scalars(select(AggregatedData).where(AggregatedData.dashboard_id == dashboard.id)))
         assert len(rows) == 1 and rows[0].graph_id == graph_id and rows[0].metrics == {"value": 9}
         assert await options.get_filter_values(dashboard.id, "year", db) == ["2026"]
+
+
+async def test_apply_persists_description_in_the_same_transaction(package_env):
+    maker, _, service = package_env
+    async with maker() as db:
+        result = await service.apply(
+            "theiss", DashboardPackageApplyRequest(name="Described instance", description="Übersicht · январь"), db)
+        # Not visible before the caller's commit: the description rides the same unit of work.
+        async with maker() as observer:
+            assert await observer.get(Dashboard, result.dashboard_id) is None
+        await db.commit()
+    async with maker() as observer:
+        dashboard = await observer.get(Dashboard, result.dashboard_id)
+        assert dashboard.name == "Described instance"
+        assert dashboard.description == "Übersicht · январь"
+
+
+async def test_apply_duplicate_name_through_service_flushes_and_rolls_back(package_env):
+    maker, actor, service = package_env
+    await activate(package_env)
+    before = await _owned_counts(maker)
+    async with maker() as db:
+        with pytest.raises(IntegrityError):
+            await service.apply(
+                "theiss", DashboardPackageApplyRequest(name="Theiss", description="loses the race"), db)
+        await db.rollback()
+        # Rollback-first restoration: the session is not poisoned after the violation.
+        assert await db.scalar(select(func.count()).select_from(Dashboard)) == before["Dashboard"]
+    assert await _owned_counts(maker) == before
+
+
+async def test_apply_late_failure_rolls_back_new_owned_artifacts(package_env, monkeypatch):
+    maker, _, service = package_env
+    original = service.dashboard_repo.update
+
+    async def fail_after_create(*args, **kwargs):
+        await original(*args, **kwargs)
+        raise RuntimeError("late route failure")
+
+    monkeypatch.setattr(service.dashboard_repo, "update", fail_after_create)
+    async with maker() as db:
+        with pytest.raises(RuntimeError, match="late route failure"):
+            await service.apply("theiss", DashboardPackageApplyRequest(name="Late metadata", description="x"), db)
+        await db.rollback()
+    async with maker() as observer:
+        assert not list(await observer.scalars(select(Dashboard)))
+        assert not list(await observer.scalars(select(Graph)))
+        assert not list(await observer.scalars(select(Filter)))
+        assert not list(await observer.scalars(select(Layout)))
+        assert not list(await observer.scalars(select(DashboardAccess)))
+        assert not list(await observer.scalars(select(ProcessingConfig)))

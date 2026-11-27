@@ -1,0 +1,113 @@
+id: '171'
+title: Preserve package instance descriptions and report atomic name conflicts
+roadmap_milestone: A01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/71-admin-package-creation.md
+source_section: Architectural decision 3
+description: >-
+  The existing form has an editable description but atomic package apply accepts
+  only name. Complete this creation boundary and report duplicate instance names
+  as a stable conflict instead of an internal error.
+files:
+  - path: src/mkobi/models/dashboard_package.py
+    targets: [DashboardPackageApplyRequest]
+  - path: src/mkobi/services/dashboard_package_service.py
+    targets: [DashboardPackageService.apply creation branch]
+  - path: src/mkobi/api/routes/dashboard_packages.py
+    targets: [apply_dashboard_package_endpoint]
+  - path: tests/dashboard_packages/test_package_provisioning_api.py
+  - path: tests/dashboard_packages/test_package_lifecycle.py
+architectural_decision:
+  description: >-
+    Add optional description with maximum length 200. Persist it on new instance
+    creation in the existing apply transaction. A request with dashboard_id and
+    an explicitly supplied description (including null) is refused with a named
+    validation error; do not silently discard metadata or add sync editing.
+  compatibility: >-
+    Preserve empty-body creation, optional name/default title, Unicode-compatible
+    package-name length validation, access grants, package configuration, runtime
+    identities and existing synchronization semantics. No metadata PUT after
+    apply, generic-create-then-adopt flow, new migration or definition change.
+  conflicts: >-
+    At the existing route rollback boundary, identify the actual PostgreSQL
+    idx_dashboards_name unique violation and return existing DUPLICATE_RESOURCE
+    / HTTP 409 / application/problem+json. Inspect structured driver exception
+    information, not a broad string match or precheck-only race. Never classify
+    an unrelated integrity/runtime error as a duplicate name. Caller still owns
+    the only commit; rollback must complete before the response.
+acceptance_criteria:
+  - >-
+    Public apply creates a named instance with its description, all package-owned
+    entities and ADMIN access in one committed transaction. A Unicode instance
+    name supported by existing apply remains accepted; overlong description is
+    RFC 9457 validation. Omitted description and body {} remain compatible.
+  - >-
+    Existing-target requests with explicitly supplied description are refused
+    without changes; normal synchronization remains idempotent and preserves
+    current name/description, identifiers, publication and retained data.
+  - >-
+    A genuine database duplicate-name attempt returns the stable 409 code and
+    leaves no extra dashboard, layout, graph, filter, processing or access rows.
+    A deliberately late apply failure rolls all new owned artifacts back. An
+    unrelated integrity failure is not mislabeled as a name conflict. Exercise
+    real flush/rollback behavior rather than mocking the whole service.
+  - Existing package provisioning/ownership and retained-data behavior passes; evidence contributes to G-ADMIN-CREATE.
+tests_to_run:
+  - Focused request/route/lifecycle tests in the PostgreSQL-backed backend environment.
+  - Existing backend lint and declared typecheck checks.
+coordination: >-
+  You are not alone. Own the apply boundary only; task 170 owns catalog models,
+  registry and catalog routes. Preserve others' edits and list any necessary
+  companion test file. Do not deploy, upload data or change generic creation.
+implementation_20261127:
+  base_commit: ce89af3b
+  status: implemented
+  changed_files:
+    - src/mkobi/models/dashboard_package.py
+    - src/mkobi/services/dashboard_package_service.py
+    - src/mkobi/api/routes/dashboard_packages.py
+    - tests/dashboard_packages/test_package_provisioning_api.py
+    - tests/dashboard_packages/test_package_lifecycle.py
+  model: 'description: str | None = Field(default=None, max_length=200) on DashboardPackageApplyRequest only; empty body {} and omitted description remain valid; extra="forbid" unchanged'
+  refusal: 'existing target (dashboard_id set) with "description" in request.model_fields_set (includes explicit null) -> AppException(VALIDATION_ERROR) raised at the top of DashboardPackageService.apply before _target and any write'
+  persistence: 'dashboard_repo.create(..., description=request.description) inside the existing apply transaction; not visible before the caller commit; Unicode Text column'
+  duplicate_name_discriminator:
+    primary: 'exc.orig.sqlstate == "23505" and exc.statement is the dashboards INSERT'
+    secondary: 'applied_name is a member of exc.params (membership, not position: description is now bound before name)'
+    fallback: 'getattr(orig, "constraint_name") == "idx_dashboards_name" when a driver exposes it'
+    failsafe: 'any missing or unmatched signal re-raises unchanged (500); no broad IntegrityConstraintViolation catch'
+    why_it_fires_here: 'asyncpg 0.31.0 under SQLAlchemy 2.0.50: orig.constraint_name is absent (probe: <missing>), sqlstate is 23505, statement and params survive'
+  rollback_placement: 'await db.rollback() first in the route except block, then classify, then raise DUPLICATE_RESOURCE / 409 / application/problem+json via AppException'
+  tests_added:
+    api:
+      - test_http_apply_duplicate_name_returns_409_and_no_extra_rows
+      - test_http_apply_default_title_duplicate_returns_409
+      - test_http_apply_description_persisted_and_compatible
+      - test_http_apply_explicit_description_on_existing_target_is_refused[edited metadata|None]
+      - test_http_apply_existing_target_without_description_stays_idempotent
+      - test_http_apply_unrelated_integrity_failure_is_not_mislabeled
+    lifecycle:
+      - test_apply_persists_description_in_the_same_transaction
+      - test_apply_duplicate_name_through_service_flushes_and_rolls_back
+      - test_apply_late_failure_rolls_back_new_owned_artifacts
+    real_flush_proof: 'spy on dashboard_repo.create captures the real IntegrityError: sqlstate 23505, "insert into dashboards " statement, applied name in params, constraint_name absent'
+  regression_proof:
+    - 'with description removed from the insert, 2 description tests fail'
+    - 'with the old positional params compare, both duplicate tests fail (500 instead of 409)'
+  no_extra_rows_evidence: 'Dashboard, Layout, Graph, Filter, DashboardAccess and ProcessingConfig counts equal before and after the 409; a later apply adds exactly one Dashboard'
+  unrelated_integrity_result: 'a 23503 IntegrityError yields 500 INTERNAL_ERROR with rows unchanged, never 409'
+  gates:
+    - cmd: '.\Makefile.ps1 test-select -k "package_provisioning or package_lifecycle" -v'
+      out: '31 passed, 3568 deselected'
+    - cmd: '.\Makefile.ps1 test-select tests/dashboard_packages/test_resource_contracts.py tests/dashboard_packages/test_package_catalog.py -q'
+      out: '60 passed'
+    - cmd: '.\Makefile.ps1 lint'
+      out: 'All checks passed!'
+    - cmd: '.\Makefile.ps1 typecheck'
+      out: 'Success: no issues found in 148 source files'

@@ -64,9 +64,15 @@ class DashboardPackagePreviewRequest(LifecycleModel):
 
 
 class DashboardPackageApplyRequest(DashboardPackagePreviewRequest):
-    """Explicit consent to invalidate data when retained semantics change."""
+    """Explicit consent to invalidate data when retained semantics change.
+
+    ``description`` is creation metadata only: a request that targets an
+    existing instance may omit it (synchronization preserves the current
+    metadata), but supplying it explicitly is refused by the service.
+    """
 
     name: str | None = Field(default=None, min_length=3, max_length=100)
+    description: str | None = Field(default=None, max_length=200)
     acknowledge_data_invalidation: bool = False
 
 

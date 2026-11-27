@@ -251,6 +251,10 @@ class DashboardPackageService(IDashboardPackageService):
     ) -> DashboardPackageApplyResult:
         """Flush one atomic activation; no service or repository here commits."""
         definition = self._load_definition(package_key)
+        if request.dashboard_id is not None and "description" in request.model_fields_set:
+            # Explicitly supplied means "present in the payload", including null.
+            raise AppException(code=ErrorCode.VALIDATION_ERROR,
+                               detail="description can only be supplied when creating a new instance")
         dashboard = await self._target(package_key, request.dashboard_id, db)
         dashboard_id = request.dashboard_id or uuid4()
         if dashboard is None:
@@ -270,8 +274,8 @@ class DashboardPackageService(IDashboardPackageService):
                                             "status": PackageDataStatus.REUPLOAD_REQUIRED})
         if dashboard is None:
             created = await self.dashboard_repo.create(db, id=dashboard_id,
-                name=request.name or definition.manifest.title, config={"graph_types": [GraphType.BAR]},
-                created_by=self.guard.actor_user_id)
+                name=request.name or definition.manifest.title, description=request.description,
+                config={"graph_types": [GraphType.BAR]}, created_by=self.guard.actor_user_id)
             if created is None:
                 raise AppException(code=ErrorCode.INTERNAL_ERROR, detail="Dashboard creation failed")
             dashboard = created

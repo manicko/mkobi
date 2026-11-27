@@ -4,6 +4,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from mkobi.api.routes.dashboard_packages import apply_dashboard_package_endpoint
 from mkobi.api import deps
@@ -312,3 +313,192 @@ async def test_http_marked_presentation_apply_emits_headings_and_invalidates_ret
     async with maker() as db:
         saved = await db.get(Dashboard, original.dashboard_id)
         assert saved.config["package_binding"] == binding
+
+
+def _apply_app(maker, service, actor):
+    """Assemble the real dashboards router against the package environment's sessions."""
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(dashboard_router)
+
+    async def session():
+        async with maker() as db:
+            yield db
+
+    app.dependency_overrides[deps.get_db_dependency] = session
+    app.dependency_overrides[deps.get_managed_dashboard_guard] = lambda: service.guard
+    return app
+
+
+async def _count_owned(maker) -> dict[str, int]:
+    """Count every table a package apply owns, in one observer session."""
+    async with maker() as observer:
+        return {
+            model.__name__: await observer.scalar(select(func.count()).select_from(model))
+            for model in (Dashboard, Layout, Graph, Filter, DashboardAccess, ProcessingConfig)
+        }
+
+
+async def _prepare_actor(maker, actor):
+    async with maker() as db:
+        return UserRead.model_validate(await db.get(User, actor))
+
+
+async def test_http_apply_duplicate_name_returns_409_and_no_extra_rows(package_env, monkeypatch):
+    maker, actor, service = package_env
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    # The discriminator must prove the identity from the preserved statement and
+    # params in this stack (the asyncpg wrapper drops the constraint name).
+    real_create = service.dashboard_repo.create
+    seen: list[tuple[str | None, tuple | None, Exception | None]] = []
+
+    async def spy_create(*args, **kwargs):
+        try:
+            return await real_create(*args, **kwargs)
+        except IntegrityError as exc:
+            seen.append((exc.statement, exc.params, exc.orig))
+            raise
+
+    monkeypatch.setattr(service.dashboard_repo, "create", spy_create)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        created = await client.post(
+            "/dashboards/packages/theiss/apply", json={"name": "Конфликтный экземпляр"})
+        assert created.status_code == 200, created.text
+        before = await _count_owned(maker)
+        duplicate = await client.post(
+            "/dashboards/packages/theiss/apply",
+            json={"name": "Конфликтный экземпляр", "description": "discarded"},
+        )
+        assert duplicate.status_code == 409, duplicate.text
+        assert duplicate.headers["content-type"].startswith("application/problem+json")
+        problem = duplicate.json()
+        assert problem["code"] == ErrorCode.DUPLICATE_RESOURCE
+        assert problem["status"] == 409
+        assert {"type", "title", "detail"}.issubset(problem)
+        after_conflict = await _count_owned(maker)
+        assert after_conflict == before
+        assert duplicate.json()["details"] == {"name": "Конфликтный экземпляр"}
+        # Real flush: the repository raised the driver error exactly once, with a
+        # preserved statement/params identity and no constraint name (asyncpg wrapper).
+        assert len(seen) == 1
+        statement, params, orig = seen[0]
+        assert statement is not None and statement.lstrip().lower().startswith("insert into dashboards ")
+        assert params is not None and "Конфликтный экземпляр" in params
+        assert getattr(orig, "sqlstate", None) == "23505"
+        assert getattr(orig, "constraint_name", None) is None
+        # Session is not poisoned: a different name succeeds on the same stack.
+        recovered = await client.post("/dashboards/packages/theiss/apply", json={"name": "Recovered instance"})
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json()["changed"] is True
+    after = await _count_owned(maker)
+    assert after["Dashboard"] == before["Dashboard"] + 1
+
+
+async def test_http_apply_default_title_duplicate_returns_409(package_env):
+    maker, actor, service = package_env
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        first = await client.post("/dashboards/packages/theiss/apply", json={})
+        assert first.status_code == 200, first.text
+        before = await _count_owned(maker)
+        duplicate = await client.post("/dashboards/packages/theiss/apply", json={})
+        assert duplicate.status_code == 409, duplicate.text
+        assert duplicate.json()["code"] == ErrorCode.DUPLICATE_RESOURCE
+        # The default title is the applied name; the hoisted resolution proves it.
+        assert duplicate.json()["details"] == {"name": "Theiss"}
+        assert await _count_owned(maker) == before
+
+
+async def test_http_apply_description_persisted_and_compatible(package_env):
+    maker, actor, service = package_env
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        described = await client.post(
+            "/dashboards/packages/theiss/apply",
+            json={"name": "Described instance", "description": "Café · рынок"},
+        )
+        assert described.status_code == 200, described.text
+        empty = await client.post("/dashboards/packages/theiss/apply", json={"name": "Empty body instance"})
+        assert empty.status_code == 200, empty.text
+        omitted = await client.post("/dashboards/packages/theiss/apply", json={})
+        assert omitted.status_code == 200, omitted.text
+        too_long = await client.post(
+            "/dashboards/packages/theiss/apply",
+            json={"name": "Overlong instance", "description": "x" * 201},
+        )
+        assert too_long.status_code == 422, too_long.text
+        assert too_long.headers["content-type"].startswith("application/problem+json")
+        assert too_long.json()["code"] == "VALIDATION_ERROR"
+    async with maker() as observer:
+        described_row = await observer.get(Dashboard, described.json()["dashboard_id"])
+        assert described_row.description == "Café · рынок"
+        empty_row = await observer.get(Dashboard, empty.json()["dashboard_id"])
+        assert empty_row.description is None
+        omitted_row = await observer.get(Dashboard, omitted.json()["dashboard_id"])
+        assert omitted_row.description is None
+
+
+@pytest.mark.parametrize("description", ["edited metadata", None])
+async def test_http_apply_explicit_description_on_existing_target_is_refused(package_env, description):
+    maker, actor, service = package_env
+    original = await activate(package_env)
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    before = await _count_owned(maker)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        refused = await client.post(
+            "/dashboards/packages/theiss/apply",
+            json={"dashboard_id": str(original.dashboard_id), "description": description},
+        )
+        assert refused.status_code == 422, refused.text
+        assert refused.headers["content-type"].startswith("application/problem+json")
+        assert refused.json()["code"] == "VALIDATION_ERROR"
+    assert await _count_owned(maker) == before
+    async with maker() as observer:
+        unchanged = await observer.get(Dashboard, original.dashboard_id)
+        assert unchanged.description is None
+        assert unchanged.config["package_binding"] == original.binding.model_dump(mode="json")
+
+
+async def test_http_apply_existing_target_without_description_stays_idempotent(package_env):
+    maker, actor, service = package_env
+    original = await activate(package_env)
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        noop = await client.post(
+            "/dashboards/packages/theiss/apply", json={"dashboard_id": str(original.dashboard_id)})
+    assert noop.status_code == 200, noop.text
+    assert noop.json()["changed"] is False
+    assert noop.json()["binding"] == original.binding.model_dump(mode="json")
+
+
+async def test_http_apply_unrelated_integrity_failure_is_not_mislabeled(package_env, monkeypatch):
+    maker, actor, service = package_env
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+
+    async def raise_foreign_key_violation(*args, **kwargs):
+        original = Exception("insert or update violates foreign key constraint")
+        original.sqlstate = "23503"  # type: ignore[attr-defined]
+        raise IntegrityError(
+            "INSERT INTO dashboards (id, name, description) VALUES ($1, $2, $3)", {}, original)
+
+    monkeypatch.setattr(service.dashboard_repo, "create", raise_foreign_key_violation)
+    before = await _count_owned(maker)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/dashboards/packages/theiss/apply", json={"name": "Not a duplicate"})
+    assert response.status_code == 500, response.text
+    assert response.json()["code"] == ErrorCode.INTERNAL_ERROR
+    assert await _count_owned(maker) == before
+
