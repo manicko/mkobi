@@ -1,0 +1,198 @@
+id: '176'
+title: Locate and measure managed import bottlenecks behind the 99 percent plateau
+roadmap_milestone: P01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+description: >-
+  File transfer is fast but the full managed import remains at 99 percent for
+  a long time. Determine exactly where time and resources go, distinguish slow
+  work from waits or a stalled worker, and deliver measured optimization
+  proposals ready for small implementation tasks. Do not assume rendering is
+  responsible or stop at increasing resource limits and deadlines.
+files:
+  - path: .ai/research/176-managed-import-performance.md
+    purpose: Durable, reproducible findings and implementation-ready recommendations.
+  - path: .ai/tmp/176-managed-import-performance/
+    purpose: Sanitized raw observations, isolated diagnostic scripts and prototypes.
+production_read_scope:
+  - src/mkobi/services/ingestion_batch_service.py
+  - src/mkobi/workers/ingestion_batch_worker.py
+  - src/mkobi/data/storage/manager.py
+  - src/mkobi/db/repositories/aggregated_data_repo.py
+  - src/mkobi/dashboard_packages/
+  - src/mkobi/db/models/aggregated_data.py
+  - frontend/src/features/upload/
+  - frontend/src/features/dashboards/
+  - docker/docker-compose.b07.override.yml
+  - .ai/tasks/done/
+known_facts:
+  - >-
+    Server progress is 100 only when COMPLETED; otherwise it is capped at 99
+    using uploaded/prepared member counts. Publication cost is absent from
+    this denominator. Read the exact formula; do not equate 99 with 1 percent
+    of remaining time or a chart-rendering stage.
+  - >-
+    Publication entry, aggregate writes, option rebuilding, revision and
+    completion commit atomically. External readers may still see PREPARING
+    after preparation is finished. A status label alone cannot locate the
+    currently executing publication substep.
+  - >-
+    Codex read-only sample at 2026-11-27 09:56:26 UTC: live batch
+    99bf95db-0d49-4e37-9f8d-d5464500a8dd had 35/35 prepared members, zero
+    declared members and committed status preparing. Worker CPU was about
+    85 percent and PostgreSQL about 94 percent in a one-shot container sample;
+    these are observations, not averaged phase profiles or deadlock proof.
+  - >-
+    Historical full inventory has 35 gzip members and 7112420 aggregate rows.
+    Derive current expected counts from the exact selected inputs; do not
+    silently substitute fixtures or reinterpret a per-chunk count as a total.
+investigation:
+  - >-
+    Trace one public flow: create/upload/finalize, queue wait, decompression,
+    parsing/type/null diagnostics, per-member aggregation and part writes,
+    merge, prepared-part reads, row validation/canonicalization/serialization,
+    PostgreSQL publication, filter-option rebuild, commit, status detection,
+    subsequent option/chart queries and browser figure construction. Produce
+    a timestamped phase table explaining precisely what 99 represents.
+  - >-
+    Inspect tasks 138, 139, 141, 142 and 154 and existing profiling evidence
+    before adding scripts. Record git revision and dirty-file bounds, source
+    mount type, image identities, database schema/indexes/statistics, input
+    hashes, effective role limits, concurrency and hardware. Reuse existing
+    disposable drivers where adequate; do not create a parallel framework.
+  - >-
+    Obtain nonintrusive status/resource/wait samples from an active run only
+    if one still exists. Observe bounded pg_stat_activity/pg_locks and
+    pg_blocking_pids where useful; map role/PID ownership instead of assuming
+    the common application_name identifies the worker. Do not COUNT or scan
+    millions of production aggregates to measure progress, take blocking locks,
+    or treat uncommitted row absence as absence of publication work.
+  - >-
+    In an owned disposable sandbox, measure monotonic wall and CPU time,
+    memory peak, I/O and WAL deltas, transaction age/waits and rows per second
+    by phase. Distinguish Python work, SQL execution, IPC/network wait,
+    filesystem latency, index maintenance and commit. Attribute SQL statement
+    counts, actual storage call sizes and rows, repeated graph/config/resource
+    loads, per-row validation/canonicalization and serialization, part reading
+    and filter DISTINCT queries. Explain profiling overhead and unattributed
+    time; do not add overlapping elapsed times as if they were sequential.
+  - >-
+    Test the Windows source-bind hypothesis against image-baked source with
+    identical code/input/limits, and distinguish cold first-run statistics/cache
+    effects from steady-state query cost. Inspect whether invariant metadata
+    or schemas are reloaded per aggregate and whether storage/index work grows
+    with total retained data. These are hypotheses requiring measurement.
+  - >-
+    Rank at most five verified bottlenecks by absolute time/resource share.
+    Prototype the most promising small remedies in scratch code on identical
+    representative data. Repeat before/after at least three times, retain all
+    samples and report medians, correctness, memory and environmental variance.
+    Give a concrete next coding scope, files, dependencies, compatibility risks,
+    tests and measurable target for each recommended change. Report when a
+    hypothesis or prototype is disproven rather than suppressing its result.
+  - >-
+    Recommend truthful progress presentation separately from throughput:
+    transfer/preparation/publication/query/render stages and known work counts
+    where observable, otherwise an explicit indeterminate phase. Explain the
+    atomic-transaction visibility constraint and the smallest safe observation
+    boundary. No invented ETA, remaining-time percentage or committed row count.
+environment_and_safety:
+  - >-
+    Other agents are implementing admin package creation and the user may be
+    importing real data. Do not revert their edits or restart/cancel/reconfigure
+    their services, queues, databases or batch. No intrusive live profiler or
+    broad logging changes. Read-only bounded observation is allowed.
+  - >-
+    Use uniquely named owned containers/database/staging for benchmarks and
+    prove scoped cleanup. Avoid a competing full-size import while the user
+    run is active. Begin with code analysis, existing evidence and bounded
+    representative measurements; lack of a full-run slot does not block those.
+  - >-
+    Keep approved resource/deadline/lease limits and disable no durability or
+    correctness safeguards. No production code/schema/API/progress changes in
+    this research task. Any diagnostic patch remains a documented scratch
+    variant, not a deployed candidate or a passing release identity.
+  - >-
+    Preserve aggregate grain, exact stored values, numeric-null/observed-count
+    semantics, coverage, atomic publication, overlap behavior and cancellation/
+    generation fences. No provider-, value- or column-name-specific shortcut.
+acceptance_criteria:
+  - >-
+    A reproducible durable report identifies where the observed delay occurs,
+    distinguishes facts from hypotheses, explains the 99 percent plateau and
+    separates backend publication from chart query/render timing. If no live
+    run remains, label retrospective evidence and reproduce in the sandbox.
+  - >-
+    Quantified phase and resource attribution supports the ranked bottlenecks.
+    Before/after prototype comparisons use the same workload/environment and
+    repeated measurements, reconcile row/value/null/coverage invariants, and
+    state cold-cache effects, overhead and limitations. Small-sample speedup
+    is not extrapolated into an unmeasured full-import completion promise.
+  - >-
+    Findings specify the smallest useful implementation scopes and verification
+    commands; Codex can select and write actionable optimization tasks without
+    asking DeepSeek to repeat the initial diagnosis. No wholesale redesign or
+    resource increase is recommended without measured necessity and trade-offs.
+  - >-
+    No live user resources/data are modified; disposable resources are removed
+    by ownership. Report includes environment, input/revision identity and
+    compact evidence that survives a clone, not just ignored temporary links.
+handoff: >-
+  DeepSeek delivers research only. Codex verifies the evidence, selects designs
+  and immediately creates the next independent implementation tasks under P01.
+  DeepSeek implements those tasks; Codex owns G-IMPORT-PERF acceptance. Do not
+  close the performance milestone when only the report is complete.
+
+
+research_20261127:
+  deliverable:
+    path: .ai/research/176-managed-import-performance.md
+    size_bytes: 29897
+    signed: researcher
+    evidence_dir: .ai/tmp/176-managed-import-performance/
+    evidence_git_status: ignored
+  research_only: true
+  validate_gate: pending
+  verification_owner: Codex
+  verification_note: >-
+    Research only. Codex owns verification and the follow-up implementation
+    tasks under P01.
+  acceptance_claim: none
+  goal_note: G-IMPORT-PERF is NOT closed by this deliverable.
+  refuted_hypotheses:
+    - >-
+      A row-VALUES payload is faster: refuted; unnest median 1698 ms vs VALUES
+      2557 ms.
+    - >-
+      Unique-index arbitration / conflict resolution is dominant: refuted;
+      8000 tuples inserted with 0 conflicting tuples.
+    - >-
+      Raise the deadline and the batch finishes: refuted by WAL volume (4.5-10.6
+      KB/row) and the durable row count, not the deadline.
+    - >-
+      Windows source-bind makes publication slow: refuted for publication;
+      application code is image-baked and data is an ext4 named volume.
+    - >-
+      Rendering is responsible for the 99 percent plateau: refuted; 99 is a
+      member-state count with no publication input.
+  open_items:
+    - Per-member reload duration is never timed.
+    - Index decomposition is unusable (aborted on duplicate synthetic keys).
+    - The ~70 s/write anomaly is an unexplained measurement hazard.
+    - No live pg_stat_activity / pg_locks sample was taken.
+    - No frontend query or render timing was measured.
+  cleanup_proof:
+    owned_containers_label_mkobi_task_176: 0
+    owned_containers_name_prefix_mkobi-176-: 0
+    owned_volumes_name_prefix_mkobi-176-: 0
+    dropped_databases:
+      - bench
+      - bench_explain
+      - idx176_all_indexes_insert
+    shared_image_left_in_place: postgres:18-bookworm
