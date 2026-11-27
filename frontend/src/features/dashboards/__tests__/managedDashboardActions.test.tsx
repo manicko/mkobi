@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ComponentProps } from 'react'
-import { IngestionBatchStatus, IngestionCleanupStatus, PackageDataStatus } from '../../../shared/types/enums'
-import type { DashboardPackageDataState } from '../../../shared/types/ingestionBatch.types'
+import React, { type ComponentProps } from 'react'
+import { FileExtensionEnum, IngestionBatchStatus, IngestionCleanupStatus, IngestionMemberStatus, PackageDataStatus } from '../../../shared/types/enums'
+import type { BatchStatus, DashboardPackageDataState } from '../../../shared/types/ingestionBatch.types'
 import type { BatchViewSuccess } from '../../upload/model/managedBatchState'
 import type {
   ManagedBatchCommandResult,
@@ -17,6 +17,8 @@ import {
 } from '../ui/managed/ClearDashboardDataDialog'
 import { ManagedDashboardActions } from '../ui/managed/ManagedDashboardActions'
 import type { ManagedDataWriteFence } from '../ui/managed/managedDashboardViewState'
+import { ManagedBatchUploadModal } from '../../upload/ui/ManagedBatchUploadModal'
+import { createManagedBatchController } from '../../upload/model/useManagedBatchController'
 
 /**
  * Every case here renders the real dashboard action surfaces,
@@ -128,6 +130,8 @@ function createControllerDouble() {
   const setVisible = vi.fn<(visible: boolean) => void>()
   const start = vi.fn<(sessionRevision: number) => Promise<ManagedBatchCommandResult>>(
     () => Promise.resolve({ ok: false as const, reason: 'disposed' as const }))
+  const cancel = vi.fn<() => Promise<ManagedBatchCommandResult>>(() => Promise.resolve(NOT_FOUND))
+  const loadObservedWarning = vi.fn<() => Promise<ManagedBatchCommandResult>>(() => Promise.resolve(NOT_FOUND))
   const controller: ManagedBatchController = {
     observeKnownBatch: vi.fn(() => Promise.resolve(NOT_FOUND)),
     setVisible,
@@ -136,8 +140,8 @@ function createControllerDouble() {
     beginUncertainWrite: vi.fn(() => false),
     afterUncertainWrite: vi.fn(() => false),
     uncertainReadsRemaining: vi.fn(() => 0),
-    loadObservedWarning: vi.fn(() => Promise.resolve(NOT_FOUND)),
-    cancel: vi.fn(() => Promise.resolve(NOT_FOUND)),
+    loadObservedWarning,
+    cancel,
     clearData,
     statusKey: vi.fn(() => null),
     getSnapshot: () => snapshot,
@@ -157,6 +161,8 @@ function createControllerDouble() {
     clearData,
     setVisible,
     start,
+    cancel,
+    loadObservedWarning,
     /** Test-only: publish a new snapshot the way the real lane does. */
     publish(next: Partial<ManagedBatchSnapshot>): void {
       snapshot = { ...snapshot, ...next, epoch: snapshot.epoch + 1 }
@@ -464,10 +470,13 @@ describe('ManagedDashboardActions reset', { timeout: SUITE_TIMEOUT_MS }, () => {
 
     act(() => { lane.publish({ phase: 'uploading' }) })
     await waitFor(() => { expect(headerAction(/reset data/i)).toBeDisabled() })
-    expect(headerAction(/upload data/i)).toBeDisabled()
+    // Opening the dialog is navigation, not an admission: an active import stays
+    // inspectable while the mutation controls below stay withheld.
+    expect(headerAction(/upload data/i)).toBeEnabled()
 
     act(() => { lane.publish({ phase: 'idle', uncertain: true }) })
     await waitFor(() => { expect(headerAction(/reset data/i)).toBeDisabled() })
+    expect(textIn(surface(), /previous import has no confirmed outcome/i)).toBe(true)
 
     act(() => { lane.publish({ phase: 'idle', uncertain: false }) })
     await waitFor(() => { expect(headerAction(/reset data/i)).toBeEnabled() })
@@ -482,6 +491,7 @@ describe('ManagedDashboardActions reset', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(lane.clearData).toHaveBeenCalledTimes(1)
   })
 })
+
 
 describe('ManagedDashboardActions clear outcomes', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('keeps a refused outcome visible after the dialog closes without re-sending', async () => {
@@ -604,5 +614,406 @@ describe('ManagedDashboardActions surface', { timeout: SUITE_TIMEOUT_MS }, () =>
     expect(header).not.toBeNull()
     expect(buttonIn(header!, /export png/i)).not.toBeNull()
     expect(surface().contains(headerAction(/upload data/i))).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Task 177. Opening an import dialog to inspect progress is a read/navigation
+// action, separate from permission to start a batch or reset published data.
+// These cases pin which predicate disables each control and the reasons shown.
+// ---------------------------------------------------------------------------
+
+function pendingView(): BatchViewSuccess {
+  return {
+    ...completedView(),
+    status: IngestionBatchStatus.QUEUED,
+    phase: 'preparing',
+    code: 'ok',
+    terminal: false,
+    completed: false,
+    stopEnabled: true,
+    retryable: false,
+    transfer: { mode: 'unestablished', complete: false },
+    server: { percent: 0, uploaded: 1, prepared: 0, total: 1 },
+    progressLabel: 'Server: queued',
+    result: null,
+    notices: [],
+  }
+}
+
+/** The producer's own terminal report: finished, retryable, nothing left to do. */
+function settledView(): BatchViewSuccess {
+  return { ...completedView(), retryable: true }
+}
+
+function openUploadDialog(): void {
+  headerAction(/upload data/i).click()
+}
+
+describe('ManagedDashboardActions opened separately from writes', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('offers Upload data but not Start, a draft change or Reset while a batch is observing', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    const { lane } = renderActions()
+    act(() => {
+      lane.publish({ phase: 'observing', batchId: 'batch-1', view: pendingView() })
+    })
+    await waitFor(() => { expect(headerAction(/reset data/i)).toBeDisabled() })
+
+    // Open is a read: an active import keeps its one route back to its progress.
+    expect(headerAction(/upload data/i)).toBeEnabled()
+    expect(textIn(surface(), /an import is in progress/i)).toBe(false)
+
+    openUploadDialog()
+    const dialog = await screen.findByRole('dialog', { name: 'Upload data' })
+    // The same batch and progress are shown, and the dialog can mutate nothing.
+    const region = within(dialog).getByRole('region', { name: /batch progress/i })
+    expect(within(region).getAllByText(/server: queued/i).length).toBeGreaterThan(0)
+    expect(within(dialog).getByRole('button', { name: /start the batch/i })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: /choose files/i })).toHaveAttribute('aria-disabled', 'true')
+    expect(dialog.querySelector('input[type="file"]')).toBeDisabled()
+    expect(within(dialog).queryAllByRole('button', { name: /^remove file/i })).toHaveLength(0)
+
+    // Opening replays nothing: no admission, no cancel, no load, no clear.
+    expect(lane.start).not.toHaveBeenCalled()
+    expect(lane.cancel).not.toHaveBeenCalled()
+    expect(lane.loadObservedWarning).not.toHaveBeenCalled()
+    expect(lane.clearData).not.toHaveBeenCalled()
+    expect(lane.setVisible.mock.calls.at(-1)).toEqual([true])
+    await user.keyboard('{Escape}')
+  })
+
+  it('keeps load and cancel available in the reopened dialog while only Start is withheld', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    const { lane } = renderActions()
+    act(() => {
+      lane.publish({ phase: 'observing', batchId: 'batch-1', view: pendingView() })
+    })
+    openUploadDialog()
+    const dialog = await screen.findByRole('dialog', { name: 'Upload data' })
+    // Load and Cancel stay under the progress region's own controller guards.
+    expect(within(dialog).queryByRole('button', { name: /^load$/i })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: /^cancel$/i })).toBeEnabled()
+    await user.keyboard('{Escape}')
+  })
+
+  it('reopens a known-id uncertain operation read-only', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    const { lane } = renderActions()
+    act(() => {
+      lane.publish({
+        phase: 'observing', batchId: 'batch-1', uncertain: true, view: { ...pendingView(), stopEnabled: false },
+        readReconciliationAvailable: true,
+      })
+    })
+    await waitFor(() => { expect(headerAction(/reset data/i)).toBeDisabled() })
+    expect(headerAction(/upload data/i)).toBeEnabled()
+    expect(textIn(surface(), /previous import has no confirmed outcome/i)).toBe(true)
+
+    openUploadDialog()
+    const dialog = await screen.findByRole('dialog', { name: 'Upload data' })
+    expect(within(dialog).getByText(/sent without a confirmed answer/i)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: /start the batch/i })).toBeDisabled()
+    expect(within(dialog).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: /^load$/i })).toBeNull()
+    // A read-only Refresh is the offered recovery; it replays no write.
+    expect(within(dialog).getByRole('button', { name: /refresh status/i })).toBeEnabled()
+
+    expect(lane.start).not.toHaveBeenCalled()
+    expect(lane.clearData).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+  })
+
+  it('never opens or writes for a disposed lane', async () => {
+    const { lane } = renderActions()
+    act(() => { lane.publish({ disposed: true, phase: 'disposed' }) })
+    await waitFor(() => { expect(headerAction(/upload data/i)).toBeDisabled() })
+    expect(headerAction(/reset data/i)).toBeDisabled()
+    expect(textIn(surface(), /import lane is no longer available/i)).toBe(true)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(lane.start).not.toHaveBeenCalled()
+    expect(lane.clearData).not.toHaveBeenCalled()
+  })
+
+  it('never opens or writes for a revoked authority', async () => {
+    const { lane } = renderActions()
+    act(() => { lane.publish({ revoked: true, phase: 'revoked' }) })
+    await waitFor(() => { expect(headerAction(/upload data/i)).toBeDisabled() })
+    expect(headerAction(/reset data/i)).toBeDisabled()
+    expect(textIn(surface(), /session has expired/i)).toBe(true)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('states the missing data state and keeps a known reupload state actionable', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    // A stored transcript from another case would still show beside the buttons.
+    sessionStorage.clear()
+    renderActions({ dataStatus: null })
+    expect(headerAction(/upload data/i)).toBeEnabled()
+    expect(headerAction(/reset data/i)).toBeDisabled()
+    expect(textIn(surface(), /data state is unavailable/i)).toBe(true)
+    // The dialog itself states why Start is withheld when the data state is unknown.
+    await user.click(headerAction(/upload data/i))
+    const dialog = await screen.findByRole('dialog', { name: 'Upload data' })
+    expect(within(dialog).getByTestId('managed-batch-start-note').textContent)
+      .toMatch(/data state is unavailable/i)
+    await user.click(within(dialog).getByRole('button', { name: /^hide$/i }))
+    cleanup()
+
+    renderActions({ dataStatus: PackageDataStatus.REUPLOAD_REQUIRED })
+    expect(headerAction(/upload data/i)).toBeEnabled()
+    expect(headerAction(/reset data/i)).toBeEnabled()
+  })
+
+  it('re-enables only the allowed actions after an authoritative terminal status', async () => {
+    const { lane } = renderActions()
+    act(() => {
+      lane.publish({ phase: 'observing', batchId: 'batch-1', view: pendingView() })
+    })
+    await waitFor(() => { expect(headerAction(/reset data/i)).toBeDisabled() })
+    expect(headerAction(/upload data/i)).toBeEnabled()
+
+    act(() => {
+      lane.publish({ phase: 'idle', batchId: 'batch-1', view: settledView() })
+    })
+    // Terminal history settles the lane: both normal actions are offered again.
+    await waitFor(() => { expect(headerAction(/reset data/i)).toBeEnabled() })
+    expect(headerAction(/upload data/i)).toBeEnabled()
+    expect(textIn(surface(), /import is in progress/i)).toBe(false)
+  })
+})
+
+
+// ---------------------------------------------------------------------------
+// Task 177, real wiring. A REAL controller created with the production API port
+// and a scheduler the case owns, plus the REAL action surface and the REAL
+// dialog. Only the transport responses are synthesised, so the whole
+// start -> observe -> hide -> reopen -> terminal flow is the production one.
+// ---------------------------------------------------------------------------
+
+function createScheduler() {
+  interface Timer { id: number; due: number; run: () => void }
+  const timers = new Map<number, Timer>()
+  let nextId = 1
+  let current = 10_000
+  return {
+    now: (): number => current,
+    setTimeout: (run: () => void, delayMs: number): number => {
+      const id = nextId
+      nextId += 1
+      timers.set(id, { id, due: current + delayMs, run })
+      return id
+    },
+    clearTimeout: (id: number): void => { timers.delete(id) },
+    advance: async (ms: number): Promise<void> => {
+      current += ms
+      for (let pass = 0; pass < 6; pass += 1) {
+        const nextTimer = [...timers.values()]
+          .filter((timer) => timer.due <= current)
+          .sort((left, right) => left.due - right.due)[0]
+        if (nextTimer === undefined) break
+        timers.delete(nextTimer.id)
+        await act(async () => {
+          nextTimer.run()
+          await new Promise((resolve) => { setTimeout(resolve, 0) })
+        })
+      }
+    },
+  }
+}
+
+describe('ManagedDashboardActions open versus write, real controller', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('Hide then reopen shows the same batch and progress with zero additional mutations', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    sessionStorage.clear()
+
+    const writes: string[] = []
+    const reads: string[] = []
+    let reachedGate = false
+    function batch(overrides: Partial<BatchStatus> = {}): BatchStatus {
+      return {
+        id: 'batch-r',
+        dashboard_id: 'dashboard-1',
+        generation: 1,
+        status: IngestionBatchStatus.QUEUED,
+        members: [{
+          id: 'm-0', ordinal: 0, filename: 'part.csv', extension: FileExtensionEnum.CSV,
+          status: IngestionMemberStatus.UPLOADED, counts: null, error: null,
+        }],
+        uploaded_members: 1,
+        prepared_members: 0,
+        progress: 50,
+        warning_revision: null,
+        incoming_dates: [],
+        cleanup_status: 'pending',
+        cleanup_error: null,
+        error: null,
+        result: null,
+        delivery_uncertain: null,
+        ...overrides,
+      }
+    }
+    const workerCompleted: BatchStatus = {
+      ...batch(),
+      status: IngestionBatchStatus.COMPLETED,
+      progress: 100,
+      prepared_members: 1,
+      members: [{
+        id: 'm-0', ordinal: 0, filename: 'part.csv', extension: FileExtensionEnum.CSV,
+        status: IngestionMemberStatus.COMPLETED, counts: null, error: null,
+      }],
+      result: {
+        counts: { source_rows: 2, eligible_rows: 2, excluded_rows: 0, aggregate_rows: 1 },
+        published_revision: 9,
+        incoming_dates: [],
+      },
+      cleanup_status: 'completed',
+    }
+    // The first terminal-looking report still carries the uploader's ack only;
+    // it is kept as the fixture's first word, which no later read returns.
+
+    const scheduler = createScheduler()
+    const created = createManagedBatchController({
+      api: {
+        create: (_dashboardId, members) => {
+          writes.push('create')
+          return Promise.resolve({
+            ...batch(),
+            members: members.map((entry, ordinal) => ({
+              id: `m-${String(ordinal)}`, ordinal, filename: entry.filename, extension: entry.extension,
+              status: IngestionMemberStatus.DECLARED, counts: null, error: null,
+            })),
+            uploaded_members: 0,
+          })
+        },
+        uploadMember: () => { writes.push('uploadMember'); return Promise.resolve(batch()) },
+        finalize: () => { writes.push('finalize'); return Promise.resolve(batch()) },
+        // A queued/preparing report first, then the server's confirmation gate
+        // until that gate is genuinely reported, then the worker publication.
+        getStatus: () => {
+          reads.push('getStatus')
+          if (reads.length === 1) return Promise.resolve(batch({ status: IngestionBatchStatus.PREPARING, progress: 60 }))
+          if (reads.length === 2 || reachedGate) {
+            reachedGate = true
+            return Promise.resolve(batch({
+              status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+              progress: 80,
+              warning_revision: 1,
+              incoming_dates: ['2026-01-01'],
+            }))
+          }
+          return Promise.resolve(workerCompleted)
+        },
+        load: () => { writes.push('load'); return Promise.resolve(batch()) },
+        cancel: () => { writes.push('cancel'); return Promise.resolve(batch()) },
+        clearData: () => { writes.push('clearData'); return Promise.reject(new Error('unexpected reset')) },
+      },
+      storage: sessionStorage,
+      identity: () => ({ actorId: 'actor-1', dashboardId: 'dashboard-1', sessionRevision }),
+      clock: scheduler.now,
+      setTimeout: scheduler.setTimeout,
+      clearTimeout: scheduler.clearTimeout,
+    })
+    if (created.ok !== true) throw new Error('expected an owned lane')
+    // Narrowed once, so the nested component sees the owned lane type.
+    const laneController: ManagedBatchController = created
+
+
+    const fence: ManagedDataWriteFence = {
+      refreshAfterBatch: () => Promise.resolve(FENCE_OK),
+      acceptClearResult: () => Promise.resolve({ ...FENCE_OK, accepted: true }),
+      reconcileCurrentData: () => Promise.resolve(FENCE_OK),
+    }
+    function Host() {
+      const [uploadOpen, setUploadOpen] = React.useState(false)
+      return (
+        <header data-testid="host-header">
+          <div data-testid="managed-dashboard-actions">
+            <ManagedDashboardActions
+              permission="edit"
+              dashboardId="dashboard-1"
+              dashboardName="Managed Dashboard"
+              actorId="actor-1"
+              sessionRevision={sessionRevision}
+              controller={laneController}
+              fence={fence}
+              dataStatus={PackageDataStatus.EMPTY}
+              storage={sessionStorage}
+            />
+          </div>
+          {/* The shell owns dialog visibility, exactly as the dialog contract says. */}
+          <ManagedBatchUploadModal
+            open={uploadOpen}
+            controller={laneController}
+            onClose={() => { setUploadOpen(false) }}
+          />
+          <button type="button" data-testid="shell-open" onClick={() => { setUploadOpen(true) }}>shell open</button>
+        </header>
+      )
+    }
+
+    try {
+      expect(laneController.setFiles([new File(['a,b\n1,2\n'], 'part.csv', { type: 'text/csv' })]).ok).toBe(true)
+      render(<Host />)
+
+      // A real controlled admission from the real dialog.
+      document.querySelector<HTMLButtonElement>('[data-testid="shell-open"]')?.click()
+      const dialog = await screen.findByRole('dialog', { name: 'Upload data' })
+      await user.click(within(dialog).getByRole('button', { name: /start the batch/i }))
+      await waitFor(() => { expect(writes).toEqual(['create', 'uploadMember', 'finalize']) })
+      await waitFor(() => { expect(reads).toEqual(['getStatus']) })
+      expect(laneController.getSnapshot()).toMatchObject({ phase: 'observing', batchId: 'batch-r', uncertain: false })
+
+      // While the import runs, Upload data is the route back and Reset is not.
+      expect(headerAction(/upload data/i)).toBeEnabled()
+      expect(headerAction(/reset data/i)).toBeDisabled()
+
+      // Hide through the dialog's own control.
+      await user.click(within(dialog).getByRole('button', { name: /^hide$/i }))
+      await waitFor(() => { expect(dialogClosed()).toBe(true) })
+      expect(laneController.getSnapshot().visible).toBe(false)
+
+      // Reopen through the DASHBOARD ACTION, not the shell.
+      expect(headerAction(/upload data/i)).toBeEnabled()
+      await user.click(headerAction(/upload data/i))
+      const reopened = await screen.findByRole('dialog', { name: 'Upload data' })
+      const region = within(reopened).getByRole('region', { name: /batch progress/i })
+      // The truthful progress the controller published for the same batch.
+      expect(region.textContent).toMatch(/of 1 files transferred/i)
+      expect(within(region).getByRole('button', { name: /^cancel$/i })).toBeEnabled()
+      expect(laneController.getSnapshot().batchId).toBe('batch-r')
+      expect(within(reopened).getByRole('button', { name: /start the batch/i })).toBeDisabled()
+      expect(within(reopened).getByRole('button', { name: /choose files/i })).toHaveAttribute('aria-disabled', 'true')
+
+      // Zero additional mutations: reopening sent no create/PUT/finalize/Load/
+      // Cancel/clear. Only the eligible status read may resume.
+      expect(writes).toEqual(['create', 'uploadMember', 'finalize'])
+
+      // A later status read brings the producer's confirmation gate. The dialog
+      // is read-only there: no Start, no draft change, no Cancel -- on state,
+      // not only on draft readiness.
+      await scheduler.advance(2_000)
+      await waitFor(() => {
+        const view = laneController.getSnapshot().view
+        expect(view !== null && view.ok && view.status === IngestionBatchStatus.AWAITING_CONFIRMATION).toBe(true)
+      })
+      expect(writes).toEqual(['create', 'uploadMember', 'finalize'])
+      const gated = await screen.findByRole('dialog', { name: 'Upload data' })
+      expect(within(gated).getByRole('button', { name: /start the batch/i })).toBeDisabled()
+      expect(within(gated).getByRole('button', { name: /choose files/i })).toHaveAttribute('aria-disabled', 'true')
+
+      // The next armed read observes the authoritative terminal status by itself.
+      reachedGate = false
+      await scheduler.advance(2_000)
+      await waitFor(() => {
+        const view = laneController.getSnapshot().view
+        expect(view !== null && view.ok && view.terminal).toBe(true)
+      })
+      // Terminal recovery unlocks the normal actions and adds no write.
+      expect(headerAction(/upload data/i)).toBeEnabled()
+      await waitFor(() => { expect(headerAction(/reset data/i)).toBeEnabled() })
+      expect(writes).toEqual(['create', 'uploadMember', 'finalize'])
+    } finally {
+      laneController.dispose()
+    }
   })
 })

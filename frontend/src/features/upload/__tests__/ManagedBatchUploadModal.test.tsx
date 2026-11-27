@@ -411,6 +411,45 @@ describe('pending and frozen draft', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(screen.getByRole('button', { name: /^cancel$/i })).toBeEnabled()
     expect(screen.getByRole('button', { name: /start the batch/i })).toBeDisabled()
   })
+
+  // Task 177: a reopened observing/uncertain batch must not become editable
+  // through the dropzone or the reorder/remove controls.
+  it.each([
+    ['observing', false],
+    ['observing', true],
+    ['starting', false],
+    ['uploading', false],
+    ['finalizing', false],
+  ] as const)('freezes the draft while phase=%s uncertain=%s', (phase, uncertain) => {
+    const draft = [draftMember(0, 'a.csv'), draftMember(1, 'b.csv')]
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase,
+      batchId: 'batch-1',
+      uncertain,
+      draft,
+      view: batchView(IngestionBatchStatus.PREPARING) as BatchViewResult,
+    }))
+    renderModal(controller)
+
+    expect(screen.getByRole('button', { name: /choose files/i })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByLabelText(/file selection/i)).toBeDisabled()
+    for (const button of screen.getAllByRole('button', { name: /^remove file/i })) {
+      expect(button).toBeDisabled()
+    }
+    for (const button of screen.getAllByRole('button', { name: /^move file/i })) {
+      expect(button).toBeDisabled()
+    }
+    expect(screen.getByRole('button', { name: /start the batch/i })).toBeDisabled()
+
+    const dropzone = screen.getByRole('button', { name: /choose files/i })
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined)
+    dropzone.click()
+    expect(click).not.toHaveBeenCalled()
+    expect(spies.setFiles).not.toHaveBeenCalled()
+    expect(spies.removeDraftMember).not.toHaveBeenCalled()
+    expect(spies.reorderDraftMembers).not.toHaveBeenCalled()
+    expect(spies.start).not.toHaveBeenCalled()
+  })
 })
 
 describe('warning only from observed AWAITING_CONFIRMATION', { timeout: SUITE_TIMEOUT_MS }, () => {
@@ -604,6 +643,32 @@ describe('keyboard order', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(spies.removeDraftMember).toHaveBeenCalledTimes(1)
     expect(spies.removeDraftMember).toHaveBeenCalledWith(draft[0].id)
     expect(spies.removeDraftMember).not.toHaveBeenCalledWith(draft[1].id)
+  })
+})
+
+describe('host start availability', { timeout: SUITE_TIMEOUT_MS }, () => {
+  // Task 177: the host's own rules can withhold Start where the controller
+  // would admit it; the dialog says why instead of leaving it silently disabled.
+  it('states the host reason beside Start and still sends nothing', async () => {
+    const user = userEvent.setup()
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'a.csv')],
+    }))
+    render(
+      <ManagedBatchUploadModal
+        open
+        controller={controller}
+        onClose={vi.fn()}
+        startAvailability={() => 'data_state_unknown'}
+        dataKnown={false}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: /start the batch/i })).toBeDisabled()
+    expect(screen.getByTestId('managed-batch-start-note').textContent).toMatch(/data state is unavailable/i)
+    await user.keyboard('{Enter}')
+    expect(spies.start).not.toHaveBeenCalled()
   })
 })
 

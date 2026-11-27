@@ -48,6 +48,7 @@ import type {
   ManagedBatchPhase,
   ManagedBatchSnapshot,
 } from '../model/useManagedBatchController'
+import type { DataActionReason } from '../../dashboards/ui/managed/managedDataActionsState'
 import { BatchFileDropzone } from './BatchFileDropzone'
 import { BatchProgress } from './BatchProgress'
 
@@ -70,7 +71,38 @@ export interface ManagedBatchUploadModalProps {
    * batch exists. Omitted by hosts that do not own the storage read.
    */
   readWriteIntent?: () => BatchWriteIntentResolution
+  /**
+   * Why the host's own rules withhold a new admission right now, or `null` when
+   * they do not. The controller stays authoritative: this only lets the dialog
+   * say why Start is unavailable instead of leaving it silently disabled.
+   */
+  startAvailability?: () => ManagedBatchStartReason | null
+  /**
+   * Whether the host knows the accepted data state. An unknown state never
+   * blocks inspection of an existing batch, but it is stated beside Start.
+   */
+  dataKnown?: boolean
 }
+
+/** One plain reason the dialog states beside an unavailable Start. */
+export type ManagedBatchStartReason = DataActionReason
+
+/** The sentences the dialog shows; none names an internal phase. */
+const START_REASONS: Readonly<Record<ManagedBatchStartReason, string>> = Object.freeze({
+  authority_expired: 'Your session has expired. Sign in again to start a new import.',
+  owner_unavailable: 'This dashboard\u2019s import lane is no longer available. Reload the page to continue.',
+  data_state_unknown: 'The current data state is unavailable, so a new import cannot start yet.',
+  import_in_progress: 'An import is in progress. Its progress is shown above; wait for it to finish before starting another.',
+  previous_import_unresolved: 'A previous import has no confirmed outcome. Check its status above before starting another.',
+  preparing_for_confirmation: 'This import is waiting for your confirmation. Confirm or cancel it above before starting another.',
+})
+
+/** READ-ONLY reasons: the dialog already shows the batch, so it says nothing. */
+const IMPORT_IN_PROGRESS: ReadonlySet<ManagedBatchStartReason> = new Set<ManagedBatchStartReason>([
+  'import_in_progress',
+  'previous_import_unresolved',
+  'preparing_for_confirmation',
+])
 
 /**
  * The phases in which the draft is frozen for the user.
@@ -83,6 +115,9 @@ function isDraftFrozen(snapshot: ManagedBatchSnapshot): boolean {
   return phase === 'starting' ||
     phase === 'uploading' ||
     phase === 'finalizing' ||
+    // A batch being observed is admitted: a reopened dialog must not make its
+    // inventory editable under the retained draft.
+    phase === 'observing' ||
     snapshot.uncertain
 }
 
@@ -132,7 +167,14 @@ function TransferRowActions({
   )
 }
 
-export function ManagedBatchUploadModal({ open, controller, onClose, readWriteIntent }: ManagedBatchUploadModalProps) {
+export function ManagedBatchUploadModal({
+  open,
+  controller,
+  onClose,
+  readWriteIntent,
+  startAvailability,
+  dataKnown = true,
+}: ManagedBatchUploadModalProps) {
   const titleId = useId()
   const instructionsId = useId()
 
@@ -163,6 +205,22 @@ export function ManagedBatchUploadModal({ open, controller, onClose, readWriteIn
     isDraftReadyToStart(snapshot.draft) &&
     snapshot.disposed === false &&
     snapshot.revoked === false
+  // The host's own rule may withhold Start even where the controller would
+  // admit it (unknown data state, expired authority); the controller still
+  // re-admits and stays authoritative for every command.
+  const startReason = startAvailability === undefined ? null : startAvailability()
+  const startEnabled = canStart && startReason === null && dataKnown
+  const startBlocked = !startEnabled
+  // Surface-level reasons are stated whatever the draft holds; the lane's own
+  // in-progress state is already shown by the progress region above.
+  const laneReason = startReason !== null && IMPORT_IN_PROGRESS.has(startReason)
+  const startNote = laneReason
+    ? null
+    : startReason !== null
+      ? START_REASONS[startReason]
+      : dataKnown
+        ? null
+        : START_REASONS.data_state_unknown
   // The batch's own commands (Load/Cancel/Refresh) belong to the progress
   // region (021), which offers each exactly while the controller permits it.
   const showProgress = snapshot.view !== null
@@ -193,10 +251,11 @@ export function ManagedBatchUploadModal({ open, controller, onClose, readWriteIn
       fullWidth
       aria-labelledby={titleId}
       // Enter activates the primary action from anywhere in the dialog, which is
-      // what a keyboard user expects of the default submit.
+      // what a keyboard user expects of the default submit. A withheld Start is
+      // withheld for Enter too.
       onKeyDown={(event) => {
         if (event.key !== 'Enter' || event.defaultPrevented) return
-        if (canStart) {
+        if (startEnabled) {
           event.preventDefault()
           startBatch()
         }
@@ -264,12 +323,23 @@ export function ManagedBatchUploadModal({ open, controller, onClose, readWriteIn
           color="primary"
           size="large"
           aria-label="Start the batch"
-          disabled={!canStart}
+          disabled={startBlocked}
           onClick={startBatch}
         >
           Start
         </Button>
       </DialogActions>
+      {startNote !== null && (
+        <Typography
+          variant="body2"
+          color="textSecondary"
+          component="p"
+          sx={{ px: 3, pb: 2 }}
+          data-testid="managed-batch-start-note"
+        >
+          {startNote}
+        </Typography>
+      )}
       {/* Polite status so a keyboard or screen-reader user hears the pending
           state instead of seeing the button repurposed. */}
       <Typography

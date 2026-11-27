@@ -304,6 +304,45 @@ Behaviour that is deliberate and must not be "improved":
   is gated to dashboard permissions EDIT or ADMIN (`canMutateDashboardData` in
   `ui/managed/managedDataActionsState.ts`); a VIEW-only user never sees either
   mutation control.
+
+### Opening the dialog is not starting an import
+
+"Upload data" opens the dialog for inspection and recovery; it does not admit a
+batch. The two capabilities are decided separately, so an active or unresolved
+import never loses its only visible route back to its progress:
+
+| Situation | Upload data (open) | Start / draft / Reset |
+| --- | --- | --- |
+| Settled lane, known data state | enabled | enabled |
+| Import in progress (`starting`/`uploading`/`finalizing`/`observing`) | **enabled** | Start and draft withheld; Reset withheld |
+| Unknown outcome (a dispatched write never confirmed) | **enabled** | Start, draft, Load, Cancel and Reset withheld; the progress region offers a read-only *Refresh status* |
+| Data state not read (`dataStatus` null) | enabled | Start withheld, Reset withheld |
+| Authority expired (lane `revoked`) | withheld | withheld |
+| Lane disposed | withheld | withheld |
+
+The rules are pure functions in `ui/managed/managedDataActionsState.ts`
+(`openBlockedReason`, `startBlockedReason`, `resetBlockedReason`,
+`isKnownDataStatus`). Disabling is advisory: the controller still re-admits every
+command and stays authoritative.
+
+- **Opening replays nothing.** Reopening the dialog re-announces visibility
+  (`setVisible(true)`) and reads the snapshot it already holds; it sends no
+  create, PUT, finalize, Load, Cancel or clear. Only the controller's own
+  eligible status reads resume.
+- **The draft stays frozen while a batch is admitted.** `isDraftFrozen` in
+  `ManagedBatchUploadModal.tsx` freezes the dropzone and the reorder/remove
+  controls for `starting`, `uploading`, `finalizing`, `observing` and any
+  uncertain lane, so a reopened dialog can never reshape an admitted inventory.
+- **Reasons are stated, never internal identifiers.** A withheld action shows a
+  short sentence: session expired, lane unavailable, data state unavailable,
+  import in progress, unresolved previous import, or awaiting confirmation. An
+  active import points at the dialog as the progress and recovery route; an
+  expired authority points at signing in again, never at a bypass.
+- **Terminal status re-enables what is allowed.** After an authoritative
+  `completed`/`failed`/`cancelled`/`expired`, Reset is offered again (subject to
+  its own confirmation and single send) and Start follows the producer's
+  `retryable`. Nothing is cleared, cancelled or reset merely to unlock the UI.
+
 - **After a data write** the host calls `refreshAfterBatch` /
   `acceptClearResult` / `reconcileCurrentData`
   (`features/dashboards/api/managedDashboardApi.ts`) so the charts and the cached

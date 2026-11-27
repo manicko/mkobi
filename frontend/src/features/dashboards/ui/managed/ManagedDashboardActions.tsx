@@ -24,8 +24,8 @@
  * suppressed: it touches neither the fence nor the transcript.
  */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Alert, Button } from '@mui/material'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Alert, Button, Typography } from '@mui/material'
 import { DashboardPermission, PackageDataStatus } from '../../../../shared/types/enums'
 import type { DashboardPackageDataState } from '../../../../shared/types/ingestionBatch.types'
 import { isAuthenticatedSessionCurrent } from '../../../../shared/auth/tokenStore'
@@ -39,11 +39,16 @@ import { clearManagedV2Selections, type ManagedSavedControlStorage } from '../..
 import type { ManagedHeaderSeamContext } from './managedDashboardViewState'
 import { ClearDashboardDataDialog } from './ClearDashboardDataDialog'
 import {
+  DATA_ACTION_REASONS,
   RECONCILE_FAILED_MESSAGE,
   canMutateDashboardData,
   dataActionView,
+  isKnownDataStatus,
   newConfirmationToken,
+  openBlockedReason,
   readDataActionRecord,
+  resetBlockedReason,
+  startBlockedReason,
   writeDataActionRecord,
   type DataActionOutcome,
   type DataActionRecord,
@@ -122,6 +127,9 @@ export function ManagedDashboardActions({
     readDataActionRecord(storage, actorId, dashboardId))
   const [reconciling, setReconciling] = useState(false)
   const [reconcileError, setReconcileError] = useState<string | null>(null)
+  // The id of the one line that explains a refused control. Declared before the
+  // permission gate so the hook order never depends on the permission.
+  const reasonId = useId()
 
   /**
    * The identity every late result is checked against.
@@ -186,15 +194,24 @@ export function ManagedDashboardActions({
   const canMutate = canMutateDashboardData(permission)
   const status = dataStatus
 
-  // Upload stays reachable while a reupload is owed or the data failed to load
-  // safely; it is withheld while the lane cannot accept another admission.
-  const uploadBlocked = snapshot.disposed || snapshot.revoked || snapshot.uncertain ||
-    snapshot.phase === 'starting' || snapshot.phase === 'uploading' || snapshot.phase === 'finalizing' ||
-    snapshot.phase === 'observing'
+  // Opening the dialog is navigation over the lane's own snapshot; starting a
+  // batch and resetting published data are writes. They are decided separately,
+  // so an active or unresolved import can still be inspected and recovered.
   const clearInFlight = clearSent
   const ambiguous = record?.outcome.kind === 'reset_unknown' && reconcileError === null
-  const resetBlocked = clearInFlight || reconciling || uploadBlocked || ambiguous || status === null
-  const uploadDisabled = uploadBlocked || status === null
+  const uploadReason = openBlockedReason(snapshot)
+  const uploadDisabled = uploadReason !== null
+  const resetReason = resetBlockedReason(snapshot, status, {
+    clearInFlight, reconciling, ambiguous,
+  })
+  const resetBlocked = resetReason !== null
+  // One line per surface-level refusal. Reasons that belong to the lane's own
+  // state (an import in progress) are stated inside the dialog beside Start.
+  const uploadReasonMessage = uploadReason === null ? null : DATA_ACTION_REASONS[uploadReason]
+  const settledReason = resetReason ?? startBlockedReason(snapshot, status)
+  const settledReasonMessage = uploadReason !== null || settledReason === null
+    ? null
+    : DATA_ACTION_REASONS[settledReason]
 
   if (!canMutate) {
     return null
@@ -316,18 +333,41 @@ export function ManagedDashboardActions({
 
   return (
     <>
-      <Button variant="outlined" onClick={openUpload} disabled={uploadDisabled}>
+      <Button
+        variant="outlined"
+        onClick={openUpload}
+        disabled={uploadDisabled}
+        aria-describedby={uploadReasonMessage === null ? undefined : reasonId}
+      >
         Upload data
       </Button>
-      <Button variant="outlined" color="error" onClick={openClear} disabled={resetBlocked}>
+      <Button
+        variant="outlined"
+        color="error"
+        onClick={openClear}
+        disabled={resetBlocked}
+        aria-describedby={settledReasonMessage === null ? undefined : reasonId}
+      >
         Reset data
       </Button>
+      {uploadReasonMessage !== null && (
+        <Typography id={reasonId} variant="caption" color="textSecondary" component="span">
+          {uploadReasonMessage}
+        </Typography>
+      )}
+      {settledReasonMessage !== null && (
+        <Typography id={reasonId} variant="caption" color="textSecondary" component="span">
+          {settledReasonMessage}
+        </Typography>
+      )}
 
       <ManagedBatchUploadModal
         open={uploadOpen}
         controller={controller}
         onClose={closeUpload}
         readWriteIntent={readWriteIntent}
+        startAvailability={() => startBlockedReason(controller.getSnapshot(), status)}
+        dataKnown={isKnownDataStatus(status)}
       />
       <ClearDashboardDataDialog
         open={clearOpen}

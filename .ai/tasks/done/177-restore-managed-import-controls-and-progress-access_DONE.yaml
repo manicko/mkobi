@@ -1,0 +1,248 @@
+id: '177'
+title: Restore access to managed import progress and explain unavailable data actions
+roadmap_milestone: B06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: bugfix
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/theiss-roadmap.md
+source_section: B06 and task 177 follow-up
+description: >-
+  The user again sees both Upload data and Reset data disabled. Task 175's
+  Strict Mode lifecycle repair is still present byte-for-byte. Diagnose the
+  actual disable reason and restore the appropriate actions. Opening an import
+  dialog to inspect progress is a navigation/read operation, distinct from
+  admitting a new batch or resetting published data.
+verified_evidence:
+  observed_on: '2026-11-27'
+  hook_sha256: d3b4e9b28af9f9edc6a317d6b1f01ea55155a20e77352a9bbe9f4ad84c3e6d11
+  previous_fix: .ai/tasks/done/175-preserve-upload-lane-through-strict-mode_DONE.yaml
+  read_only_database_sample: >-
+    At 10:01:31 UTC, batch 99bf95db-0d49-4e37-9f8d-d5464500a8dd remained
+    preparing. This is not proof of the browser controller's current phase.
+  code_path: >-
+    ManagedDashboardActions.uploadBlocked includes observing, starting,
+    uploading, finalizing and uncertain; uploadDisabled uses this write gate
+    to disable opening the dialog. Hide pauses observation through setVisible
+    but does not change the phase to idle. Therefore a hidden running import
+    can lose its only visible path back to its progress and recovery actions.
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+  - path: frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+  - path: frontend/src/features/upload/ui/ManagedBatchUploadModal.tsx
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardActions.test.tsx
+  - path: frontend/src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx
+    optional: true
+  - path: frontend/src/features/dashboards/__tests__/useManagedBatchLane.test.tsx
+    optional: true
+  - path: docs/07-frontend/upload-ui.md
+architectural_decision:
+  separate_capabilities: >-
+    Decouple opening the existing dialog from permission to start another
+    import. An authorized current owner must be able to reopen the dialog
+    during an active or uncertain batch to inspect truthful progress and use
+    existing supported recovery. Preserve existing Upload data naming and
+    dialog; add no parallel progress controller, new endpoint or new write.
+  mutations: >-
+    During an active or unresolved batch, keep Start, file changes and reset
+    unavailable unless their existing controller rules explicitly admit them.
+    Allowing the dialog to open must never replay create/upload/finalize/load/
+    cancel/clear. Existing explicit Load and Cancel remain available only under
+    their current server/controller guards. Reset is available when the lane
+    is settled, authority is current and data state is known; retain explicit
+    destructive confirmation and single-send behavior.
+  explanation: >-
+    Present concise user-facing reasons next to genuinely unavailable actions:
+    import in progress, unresolved operation, unavailable data state or expired
+    authority as applicable. Do not expose internal phase/registry identifiers.
+    An active import offers the existing dialog as the progress/recovery route.
+    Expired authority uses the normal sign-in recovery, never a bypass.
+  regression_safety: >-
+    Preserve task 175's effect-owned lifecycle and root Strict Mode safety.
+    If another cause is found, document the exact snapshot/provenance and amend
+    this task's implementation notes rather than blindly restoring old code.
+    Do not remove disposed/revoked/unknown-state safeguards merely to enable
+    buttons. Put reusable eligibility/reason rules in the existing pure action
+    state module where useful; API/controller admission remains authoritative.
+implementation_steps:
+  - >-
+    Identify current revision and served Vite source; inspect the controller
+    snapshot and dashboard data state using bounded, read-only diagnostics.
+    Explain which predicate disables each button. Distinguish screenshot
+    facts, current runtime evidence and the independently reproducible Hide
+    while observing defect. Do not assume another developer reverted a fix.
+  - >-
+    Reproduce with real root-Strict hook/controller and action/dialog wiring:
+    start a controlled batch, settle finalize as queued, observe a non-terminal
+    status, Hide, then reopen through the dashboard action without changing
+    audience or creating a new dashboard. Transport controls may supply the
+    responses; do not mock the entire controller for the core regression.
+  - >-
+    Implement the separate open-versus-write capability and safe dialog
+    projection. Retain controller-owned visibility and bounded read-only
+    observation, authority and persistence. Ensure observing/uncertain drafts
+    cannot be edited through a newly reachable dropzone or reorder/remove
+    control. Update the obsolete busy-state test that equates opening with
+    starting; retain its mutation-safety assertions.
+  - >-
+    After an authoritative terminal status, allow the eligible normal actions
+    again; explain any remaining refusal. Never clear stored intents, reset
+    controller state or cancel the server job just to unlock the interface.
+acceptance_criteria:
+  - >-
+    Root Strict Mode empty-dashboard controls remain available without an
+    audience. The existing lifecycle regression stays green; no unrelated
+    package-creation changes are reverted.
+  - >-
+    A real controlled admission sends one create, each member once and one
+    finalize. After queued/processing observation, Hide -> dashboard action ->
+    reopened dialog shows the same batch and progress, resumes only eligible
+    status reads, and sends zero additional mutation requests. Reopening also
+    works while a known-id uncertain operation offers read-only recovery.
+  - >-
+    Start/draft mutation/reset stay blocked during active or unresolved work;
+    reasons are visible and useful. Unknown create/clear, authority change,
+    missing data state and disposed ownership never acquire unsafe writes.
+    No response loss results in automatic replay or silent intent deletion.
+  - >-
+    Terminal completion/failure/cancellation and observation-window exhaustion
+    have a reachable, truthful surface. A terminal response re-enables only
+    allowed actions. Reset still requires confirmation and sends at most once.
+  - >-
+    Record tests failing against the pre-fix behavior and passing after the
+    repair, focused action/dialog/controller checks, lint, typecheck and the
+    documented flow. Do not swap the live bind-mounted source to old code for
+    negative controls; use isolated copies or the original failing test run.
+verification:
+  implementor: Focused meaningful regressions, frontend lint and typecheck.
+  codex: >-
+    Independently verify the Hide/reopen flow and safe terminal recovery;
+    recheck actual dev controls when browser tooling permits, recording any
+    limitation instead of claiming a live check from mocked snapshots.
+safety:
+  - >-
+    Do not restart, cancel, clear, modify or re-upload the user's active import.
+    Use isolated controlled responses or an owned disposable test dashboard.
+    Preserve other agents' admin-creation edits and all unrelated dirty files.
+  - No server ingestion semantics, capacity, authentication or deadline changes.
+handoff: >-
+  Deliver as status done with validate_gate pending; Codex accepts the scoped
+  B06 repair. Task 176 performance research is independent and must not block
+  this user-facing control fix. No task 175 rollback is currently justified.
+
+implementation_20261127:
+  executor: DeepSeek V4.1 Flash
+  status: implemented
+  validate_gate: pending
+  base_revision: f558854f
+  diagnosis:
+    task_175_present: >-
+      The hook is the repaired effect-owned lifecycle, byte-for-byte: sha256
+      d3b4e9b28af9f9edc6a317d6b1f01ea55155a20e77352a9bbe9f4ad84c3e6d11 matches
+      the verified evidence. Nothing was reverted; the old uploadBlocked gate was
+      simply still in ManagedDashboardActions.
+    per_button_before:
+      upload_data: >-
+        uploadDisabled = uploadBlocked || status === null, where uploadBlocked
+        included disposed, revoked, uncertain, starting, uploading, finalizing
+        AND observing. So a hidden running import disabled its only route back.
+      reset_data: >-
+        resetBlocked also included the same uploadBlocked term, so observing,
+        uncertain and not-started all disabled Reset, plus status === null.
+    screenshot_vs_runtime: >-
+      The screenshot showed both buttons disabled but cannot say which phase the
+      lane held. Runtime evidence now: the lane's own phase after a start is
+      'observing' once its first status read answers non-terminal, and a hidden
+      lane keeps that phase (hide only sets visible=false), so the observing
+      term alone disables Upload data. The defect reproduces with a real
+      controller: before the fix the real Hide->reopen flow failed at
+      "expect(headerAction(/upload data/i)).toBeEnabled()".
+  change:
+    open_vs_write: >-
+      Opening the dialog is now decided by openBlockedReason (only disposed and
+      revoked withhold it); starting a batch by startBlockedReason, resetting by
+      resetBlockedReason. All three are pure functions in managedDataActionsState.ts.
+      The controller still re-admits every command and stays authoritative.
+    reasons: >-
+      DATA_ACTION_REASONS / START_REASONS state, in plain words: session
+      expired; lane unavailable (reload); data state unavailable; import in
+      progress; previous import has no confirmed outcome; awaiting your
+      confirmation. No internal phase or registry identifier is shown. Expired
+      authority points at signing in again, never at a bypass.
+    mutations: >-
+      Start, draft changes, Load, Cancel and Reset keep their existing
+      controller/progress-region gates. Reset is re-enabled only on a settled,
+      known data state with its existing confirmation and single send. Opening
+      sends no create/PUT/finalize/Load/Cancel/clear: it only re-announces
+      visibility and reads the snapshot the dialog already holds.
+    dialog_freeze: >-
+      isDraftFrozen in ManagedBatchUploadModal.tsx now also freezes 'observing',
+      so an observing or uncertain draft cannot be edited through a newly
+      reachable dropzone or reorder/remove control.
+    modal_api: >-
+      ManagedBatchUploadModal gained two optional host hints (startAvailability,
+      dataKnown); the real host wires startBlockedReason and isKnownDataStatus.
+      Enter is gated by the same startEnabled, so a withheld Start is withheld
+      for the keyboard too.
+  measured:
+    pre_fix_failures:
+      - >-
+        Real controller flow, before the fix: "Hide then reopen shows the same
+        batch and progress with zero additional mutations" failed at
+        expect(headerAction(/upload data/i)).toBeEnabled() (Upload data
+        disabled while observing).
+      - >-
+        Isolated in-memory control that restores the old write gate on the open
+        route: 5 failed / 23 passed in managedDashboardActions.test.tsx
+        (excludes busy states, observing reopen, load/cancel reopen, uncertain
+        reopen, terminal recovery).
+      - >-
+        Original first run against the pre-fix component: 3 failed / 25 passed
+        (observing reopen, uncertain read-only reopen, unknown data state note).
+    zero_extra_mutations: >-
+      The real-controller case records every create/uploadMember/finalize/load/
+      cancel/clear the controller sends. After Hide and reopen the trace is still
+      exactly ['create', 'uploadMember', 'finalize']; terminal completion adds
+      none. Reads are the controller's own eligible status reads only.
+    terminal_recovery: >-
+      After the authoritative completed status the lane settles to idle, Reset
+      data is enabled again and Upload data stays enabled with no extra write.
+    gates:
+      focused: >-
+        .\Makefile.ps1 fe-test-fast
+        src/features/dashboards/__tests__/managedDashboardActions.test.tsx
+        -> 1 file, 29 tests passed.
+      dialog_and_lane: >-
+        ManagedBatchUploadModal.test.tsx + useManagedBatchLane.test.tsx ->
+        2 files, 39 tests passed (root Strict Mode empty-dashboard case green).
+      lint: '.\Makefile.ps1 fe-lint -> exit 0, no output.'
+      build: 'npm --prefix frontend run build -> built in 8.12s (pre-existing >500 kB chunk notice only).'
+      typecheck: 'tsc --noEmit -p tsconfig.app.json -> no errors.'
+      full_suite: >-
+        npx vitest run --exclude "**/useManagedBatchLane.test.tsx" ->
+        1 failed file / 90 passed (91), 15 failed / 1747 passed (1762). The only
+        failure is src/features/admin/__tests__/DashboardPackagePicker.test.tsx
+        (admin package creation, outside this task's scope, not touched).
+  files:
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+    - frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+    - frontend/src/features/upload/ui/ManagedBatchUploadModal.tsx
+    - frontend/src/features/dashboards/__tests__/managedDashboardActions.test.tsx
+    - frontend/src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx
+    - docs/07-frontend/upload-ui.md
+  untouched:
+    - >-
+      frontend/src/features/dashboards/ui/managed/useManagedBatchLane.ts and its
+      test were not edited (a peer owns them); 175's lifecycle is preserved.
+  notes:
+    - >-
+      Observed, not changed: isDraftFrozen does not include a server 'preparing'
+      state, so a retained draft is editable then; Start, however, stays disabled
+      and no write is admitted, and this is outside task 177's listed phases.
+    - >-
+      Observed, not changed: an uncertain operation's Cancel button is enabled in
+      the dialog while reconciliation reads remain, but the controller refuses it
+      authoritatively (the precondition is textually wrong there, not the write).

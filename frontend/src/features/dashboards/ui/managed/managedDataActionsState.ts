@@ -11,8 +11,12 @@
  * sees afterwards.
  */
 
-import { DashboardPermission } from '../../../../shared/types/enums'
+import { DashboardPermission, PackageDataStatus } from '../../../../shared/types/enums'
 import type { ManagedSavedControlStorage } from '../../model/managedDashboardState'
+import type {
+  ManagedBatchPhase,
+  ManagedBatchSnapshot,
+} from '../../../upload/model/useManagedBatchController'
 
 // ---------------------------------------------------------------------------
 // Permission gate
@@ -27,6 +31,128 @@ const MUTATING_PERMISSIONS: ReadonlySet<DashboardPermission> = new Set<Dashboard
 /** Whether this permission may upload or reset a dashboard's data. */
 export function canMutateDashboardData(permission: DashboardPermission): boolean {
   return MUTATING_PERMISSIONS.has(permission)
+}
+
+// ---------------------------------------------------------------------------
+// Data-action capabilities
+// ---------------------------------------------------------------------------
+
+/**
+ * The lane phases in which this lane holds admitted work of its own.
+ *
+ * `observing` is a held batch still being read; `starting`/`uploading`/
+ * `finalizing` are the admission itself. `draft`, `idle` and the safety phases
+ * (`disposed`, `revoked`) are reported separately.
+ */
+const ACTIVE_LANE_PHASES: ReadonlySet<ManagedBatchPhase> = new Set<ManagedBatchPhase>([
+  'starting',
+  'uploading',
+  'finalizing',
+  'observing',
+])
+
+/** The inventory evidence this lane read back from the producer's report. */
+function reportedRetryAllowed(snapshot: ManagedBatchSnapshot): boolean | null {
+  const view = snapshot.view
+  if (view === null || view.ok !== true) return null
+  return view.retryable
+}
+
+/**
+ * Whether this lane's data target is known.
+ *
+ * A null status means the accepted data state has not been read: neither a reset
+ * nor a new import may claim what it would replace. A reupload-required state is
+ * known and wanted, so it stays actionable.
+ */
+export function isKnownDataStatus(status: PackageDataStatus | null): status is PackageDataStatus {
+  return status === PackageDataStatus.EMPTY ||
+    status === PackageDataStatus.COMPATIBLE ||
+    status === PackageDataStatus.REUPLOAD_REQUIRED
+}
+
+/**
+ * Whether a settled lane whose authority moved may be reopened read-only.
+ *
+ * The lane does not know its authority revision moved until the authority says
+ * so (`revoked`); this flags the settled lane that still holds a known batch, so
+ * the dialog can be offered as the place where the sign-in recovery is stated.
+ */
+export function isAwaitingAuthority(snapshot: ManagedBatchSnapshot): boolean {
+  return snapshot.batchId !== null && !snapshot.disposed && !snapshot.revoked &&
+    snapshot.view !== null && snapshot.view.ok === true &&
+    snapshot.view.terminal &&
+    snapshot.observation.stop === 'revoked'
+}
+
+/** The data-action refusals a user can be told about, in precedence order. */
+export type DataActionReason =
+  | 'authority_expired'
+  | 'owner_unavailable'
+  | 'data_state_unknown'
+  | 'import_in_progress'
+  | 'previous_import_unresolved'
+  | 'preparing_for_confirmation'
+
+/** The plain sentences the surface shows beside an unavailable action. */
+export const DATA_ACTION_REASONS: Readonly<Record<DataActionReason, string>> = Object.freeze({
+  authority_expired: 'Your session has expired. Sign in again to change this dashboard\u2019s data.',
+  owner_unavailable: 'This dashboard\u2019s import lane is no longer available. Reload the page to continue.',
+  data_state_unknown: 'The current data state is unavailable, so this action cannot be offered yet.',
+  import_in_progress: 'An import is in progress. Use Upload data to follow its progress.',
+  previous_import_unresolved: 'A previous import has no confirmed outcome. Use Upload data to check its status.',
+  preparing_for_confirmation: 'This import is waiting for your confirmation. Use Upload data to continue it.',
+})
+
+/** The lane phase, reduced to the reason it refuses an action for, if any. */
+function laneReason(snapshot: ManagedBatchSnapshot): DataActionReason | null {
+  if (snapshot.uncertain) return 'previous_import_unresolved'
+  if (ACTIVE_LANE_PHASES.has(snapshot.phase)) {
+    return reportedRetryAllowed(snapshot) === false ? 'preparing_for_confirmation' : 'import_in_progress'
+  }
+  const retryable = reportedRetryAllowed(snapshot)
+  if (retryable === false) return 'preparing_for_confirmation'
+  return null
+}
+
+/** The reason a new import cannot start, or `null` when it can. */
+export function startBlockedReason(
+  snapshot: ManagedBatchSnapshot, status: PackageDataStatus | null,
+): DataActionReason | null {
+  if (snapshot.revoked || isAwaitingAuthority(snapshot)) return 'authority_expired'
+  if (snapshot.disposed) return 'owner_unavailable'
+  const lane = laneReason(snapshot)
+  if (lane !== null) return lane
+  if (!isKnownDataStatus(status)) return 'data_state_unknown'
+  return null
+}
+
+/** Why the dialog may not open at all; only losing the lane closes this route. */
+export function openBlockedReason(snapshot: ManagedBatchSnapshot): DataActionReason | null {
+  if (snapshot.revoked || isAwaitingAuthority(snapshot)) return 'authority_expired'
+  if (snapshot.disposed) return 'owner_unavailable'
+  return null
+}
+
+/**
+ * The reason a reset cannot be offered, or `null` when it can.
+ *
+ * Reset also needs a settled, known data state and a running confirmation may
+ * not already hold the dialog.
+ */
+export function resetBlockedReason(
+  snapshot: ManagedBatchSnapshot,
+  status: PackageDataStatus | null,
+  options: { clearInFlight: boolean; reconciling: boolean; ambiguous: boolean },
+): DataActionReason | null {
+  if (snapshot.revoked || isAwaitingAuthority(snapshot)) return 'authority_expired'
+  if (snapshot.disposed) return 'owner_unavailable'
+  if (options.clearInFlight || options.ambiguous) return 'previous_import_unresolved'
+  if (options.reconciling) return 'previous_import_unresolved'
+  const lane = laneReason(snapshot)
+  if (lane !== null) return lane
+  if (!isKnownDataStatus(status)) return 'data_state_unknown'
+  return null
 }
 
 // ---------------------------------------------------------------------------
