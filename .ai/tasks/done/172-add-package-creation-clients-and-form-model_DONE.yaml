@@ -1,0 +1,124 @@
+id: '172'
+title: Add callable package catalog and creation clients with pure form rules
+roadmap_milestone: A01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['170', '171']
+source_reference: .ai/plans/codex/71-admin-package-creation.md
+source_section: Architectural decisions 4-6
+description: >-
+  Define the shared typed client and pure request/validation boundary before
+  building the picker and wiring the form. Programmatic callers and React must
+  use the same package creation operation and branch-specific rules.
+files:
+  - path: frontend/src/features/admin/api/dashboardPackageApi.ts
+    purpose: New typed catalog read and new-instance apply functions.
+  - path: frontend/src/features/admin/model/dashboardCreation.ts
+    purpose: Mode enum, branch schemas, request projection and name-suggestion policy.
+  - path: frontend/src/features/admin/model/dashboardPackage.types.ts
+    purpose: Narrow OpenAPI-aligned operation types without duplicating full package bindings.
+  - path: frontend/src/features/admin/__tests__/dashboardPackageApi.test.ts
+  - path: frontend/src/features/admin/__tests__/dashboardCreation.test.ts
+architectural_decision:
+  clients: >-
+    Catalog GET accepts q/offset/limit and AbortSignal. New-package creation calls
+    /dashboards/packages/{encoded key}/apply exactly once with name and optional
+    description. Expose the returned dashboard_id for navigation, tolerating
+    additive response fields. No dashboard_id/layout/config/acknowledgment in the
+    creation request. Use existing Axios, error extraction and session authority;
+    capture session revision, disable auth-refresh mutation replay and automatic
+    retry. GET may use the existing safe refresh mechanism. Do not duplicate HTTP
+    policy or introduce codegen that the repository does not have.
+  form_model: >-
+    Explicit Blank dashboard and From package modes, with Blank as default. Keep
+    generic validation/projection unchanged by reusing its existing schema/client
+    input. Package mode requires an actual selected key, name length 3..100 using
+    existing Unicode-compatible apply rules, and optional description <=200.
+    Use a discriminated model, not optional fields that permit contradictory
+    states. Project only active-mode fields; hidden generic layout never reaches
+    apply. Suggested title never overwrites a dirty name or silently truncates an
+    invalid title. Keep policies callable and testable without React/browser.
+acceptance_criteria:
+  - >-
+    Client tests verify exact paths/queries/payload, abort propagation, structured
+    errors, and additive result handling. Real shared-interceptor coverage proves
+    package apply on 401 sends no refresh/replay, and stale authority before
+    dispatch or response cannot yield a usable success. Do not replace the
+    interceptor with a mock that hides these behaviors.
+  - >-
+    Pure tests cover both modes, missing package, Unicode instance names,
+    description bounds, preserved generic validation, hidden-field omission,
+    mode changes and dirty-name preservation. Invalid title suggestions remain
+    editable; arbitrary input text cannot become an accepted package selection.
+  - >-
+    TypeScript contracts match tasks 170/171 and actual OpenAPI responses. Do not
+    pretend a complete binding DTO is returned if the callable intentionally
+    projects only dashboard_id. No any, hard-coded Theiss choice or React-only
+    business rule. Evidence contributes to G-ADMIN-CREATE.
+tests_to_run:
+  - Focused callable-client/model and existing auth/interceptor/form-schema tests.
+  - Frontend lint and TypeScript checks.
+coordination: >-
+  You are not alone. Own these new client/model files; task 173 owns the picker
+  and task 174 owns DashboardManagement integration. Preserve shared existing
+  generic form schemas unless a small exported reuse is necessary and recorded.
+  Do not start UI integration or change existing mutation refresh defaults.
+
+implementation_20261127:
+  status: IMPLEMENTATION_COMPLETE
+  head_before: 20b053d5
+  server_contracts_confirmed:
+    catalog_route: "GET /dashboards/packages (AdminUser) -> DashboardPackageCatalogPage"
+    catalog_page: "{items: DashboardPackageDescriptor[], total_count, offset, limit}"
+    catalog_descriptor: "{key, title, version}"
+    catalog_query: "q<=200 (default None), offset>=0 (default 0), limit 1..100 (default 20)"
+    apply_route: "POST /dashboards/packages/{package_key}/apply -> DashboardPackageApplyResult; 200 on success; 409 DUPLICATE_RESOURCE on idx_dashboards_name conflict (RFC 9457)"
+    apply_request: "DashboardPackageApplyRequest: name (None|3..100), description (None|<=200), dashboard_id (refused with description), acknowledge_data_invalidation; extra='forbid'"
+    apply_result_used: "dashboard_id (uuid string) consumed only; changed/binding/data_state/preview tolerated as additive"
+  changed_files:
+    - frontend/src/features/admin/api/dashboardPackageApi.ts
+    - frontend/src/features/admin/model/dashboardCreation.ts
+    - frontend/src/features/admin/model/dashboardPackage.types.ts
+    - frontend/src/features/admin/__tests__/dashboardPackageApi.test.ts
+    - frontend/src/features/admin/__tests__/dashboardCreation.test.ts
+  untouched_by_design:
+    - frontend/src/shared/types/formSchemas.ts (generic schema and generic client input unchanged; no export reuse needed)
+    - frontend/src/shared/api/* (interceptor, skipAuthRefresh, extractApiError, session revision reused as-is)
+  client_signatures:
+    - "listDashboardPackages(query?: DashboardPackageCatalogQuery, signal?: AbortSignal): Promise<DashboardPackageCatalogPage>"
+    - "createDashboardFromPackage(packageKey: string, request: DashboardPackageCreateRequest, authority: CapturedSessionAuthority): Promise<DashboardPackageCreateResult>"
+    - "captureSessionAuthority(): CapturedSessionAuthority"
+    - "isSessionAuthorityCurrent(authority: CapturedSessionAuthority): boolean"
+    - "class DashboardPackageCreationError extends Error { apiError: ErrorExtractionResult }"
+  auth_semantics: >-
+    Apply POST passes skipAuthRefresh:true and authSessionRevision:authority.revision on the existing axios
+    instance, so a 401 is returned without acquiring or replaying a credential (no refresh, no second
+    dispatch). The caller captures the revision via captureSessionAuthority(); createDashboardFromPackage
+    resolves to {dashboardId} only if isAuthenticatedSessionCurrent(revision) still holds (post-response
+    fence), throws AuthSessionSupersededError if the session moved at dispatch/response/refusal, and throws
+    DashboardPackageCreationError carrying extractApiError(...) for a definite 409/422. The catalog GET keeps
+    the existing single safe refresh. The shared interceptor was not mocked or replaced.
+  form_model_shape: >-
+    DashboardCreationDraftState = BlankDashboardDraft (mode:'blank', name, description, layout) |
+    FromPackageDashboardDraft (mode:'from-package', package: DashboardPackageDescriptor|null, name, description).
+    Blank is the default (createBlankDraft). Package mode uses packageDashboardDraftSchema (length 3..100 only,
+    Unicode allowed, description <=200) and never the ASCII generic schema. validateDashboardCreation projects
+    only the active branch: blank -> {name, description, layout}; package -> {name, description?} with no layout,
+    dashboard_id, config or acknowledgment. suggestPackageName never overwrites a dirty name and never truncates
+    a title; selectPackage resolves only a descriptor present in the supplied catalog.
+  tests:
+    client: "13 tests: exact GET path/params, omitted bounds, AbortSignal propagation, safe GET refresh, exact POST path /dashboards/packages/theiss%2Fv2/apply called once with {name, description}, payload without layout/dashboard_id, additive response projection, 409/422 structured refusals, and real-interceptor cases: 401 -> refresh not called and adapter called once; stale authority before dispatch -> adapter never called + AuthSessionSupersededError; stale during response and stale refusal -> AuthSessionSupersededError, no usable success."
+    model: "21 tests: both modes, mode-change preservation, missing package selection, Unicode names accepted in package mode and rejected by blank/generic mode, description bounds, hidden layout never projected, generic schema parity check, arbitrary text/stale rows not accepted, dirty-name preservation, over-long title stays editable and is reported."
+  commands:
+    - cmd: '.\Makefile.ps1 fe-test-fast src/features/admin src/shared/api/__tests__/axiosInstance.test.ts src/shared/auth/__tests__/tokenStore.test.ts src/shared/types/__tests__/formSchemas.test.ts'
+      result: 'Test Files 10 passed (10); Tests 112 passed (112)'
+    - cmd: '.\Makefile.ps1 fe-test-fast src/features/admin/__tests__/dashboardPackageApi.test.ts src/features/admin/__tests__/dashboardCreation.test.ts'
+      result: 'Test Files 2 passed (2); Tests 34 passed (34)'
+    - cmd: '.\Makefile.ps1 fe-lint'
+      result: 'eslint . -> no errors'
+    - cmd: 'npm --prefix frontend run build'
+      result: 'tsc -b && vite build -> exit 0; built in 11.14s (only pre-existing chunk-size/plugin-timing warnings)'
