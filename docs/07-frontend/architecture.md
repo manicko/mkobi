@@ -134,6 +134,42 @@ User Action → React Component → API Call (Axios) → FastAPI Endpoint
 4. FastAPI processes the request and returns JSON.
 5. TanStack Query caches the response; component re-renders.
 
+## Admin dashboard creation (Blank or From package)
+
+`Admin → Dashboard Management → Create Dashboard` opens one dialog with two explicit modes, both
+owned by `features/admin/ui/CreateDashboardDialog.tsx` and wired by
+`features/admin/ui/DashboardManagement.tsx`.
+
+| Concern | Where it lives |
+| --- | --- |
+| Branch validation, title suggestion, request projection | `features/admin/model/dashboardCreation.ts` (pure; no React, no transport) |
+| Package catalog read | `features/admin/api/dashboardPackageApi.ts` (`listDashboardPackages`) with `features/admin/model/useDashboardPackageCatalog.ts` |
+| Package creation call | `dashboardPackageApi.createDashboardFromPackage` — one `POST`, `skipAuthRefresh`, session-fenced |
+| Package selection control | `features/admin/ui/DashboardPackagePicker.tsx` (bounded page + accepted selection) |
+| Blank creation | The existing `adminApi.createDashboard` client, unchanged |
+
+**Form.** Blank is the default and keeps the generic fields (name, description, Layout). From
+package replaces the Layout selector with the catalog picker and explains that the package owns
+the charts, filters and layout; name and description stay editable. Switching modes carries the
+typed name and description across; only the branch-specific part changes.
+
+**Submission.** Blank uses the existing mutation. Package mode dispatches the apply client once —
+no preliminary blank dashboard, no preview, no post-create metadata update. A synchronous
+in-flight ref plus disabled controls freeze the form, so a duplicate click, `Enter` and a
+re-render cannot send twice. The dialog never retries and never replays after a `401`.
+
+**Failure handling.** The caller classifies the outcome, the dialog renders it:
+
+- *Definite refusal* (validation, duplicate name `409`, permission) keeps the input editable.
+- *Unknown outcome* (transport failure, lost response, server error) states the dashboard may
+  have been created, disables inline resubmission, and offers a check of the dashboard list.
+- *Superseded session* neither navigates nor writes the next session's cache.
+
+**Completion.** A confirmed success invalidates exactly `['admin', 'dashboards']` and
+`['dashboards', 'my']` and navigates to `/dashboard/{dashboard_id}` through the existing router.
+The dialog is keyed per open, so every open is a fresh form with no leaked mode, selection or
+error.
+
 ## Managed V2 surface
 
 The managed (packaged) dashboard has three capabilities that are **client-side

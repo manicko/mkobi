@@ -241,28 +241,50 @@ for `/dashboards/my`.
 **Purpose.** Provision or refresh the trusted Theiss packaged dashboard
 definition, and confirm managed-field mutation is blocked.
 
-**Preconditions.** An authenticated JWT. **MG-1:** package provisioning is an
-API-only admin surface by design (no UI provisioning screen).
+**Preconditions.** An authenticated JWT for the routes below.
+
+> **MG-1 corrected.** Package *provisioning* now has a first-class UI: the
+> **Admin → Dashboard Management → Create Dashboard → From package** mode
+> selects a catalog package and creates one new instance (one apply `POST`). The
+> API surface below remains the programmatic path with the same business logic
+> (Agent-First parity) and is what an agent should drive for headless checks.
+> The global graphs/filters CRUD routes (Recipe 6) stay API-only.
 
 **Calls.**
 
 | # | Method and raw path | Body | Success | Response model |
 |---|---|---|---|---|
+| 0 | `GET /api/v1/dashboards/packages` | `?q&offset&limit` (admin) | 200 | `DashboardPackageCatalogPage` |
 | 1 | `POST /api/v1/dashboards/packages/theiss/preview` | `{}` or `{"dashboard_id": "<uuid>"}` | 200 | `DashboardPackagePreview` |
 | 2 | `POST /api/v1/dashboards/packages/theiss/apply` | `{}` (first time) | 200 | `DashboardPackageApplyResult` |
 | 3 | `POST /api/v1/dashboards/packages/theiss/apply` | `{"dashboard_id": "<bound uuid>"}` | 200 | `DashboardPackageApplyResult` |
+| 4 | `POST /api/v1/dashboards/packages/theiss/apply` | `{"name","description?"}` | 200 | `DashboardPackageApplyResult` |
 
 Notes:
 
+- **Catalog first.** `GET /dashboards/packages` is the admin-gated, bounded
+  server-side search (`q` ≤200 on title/key, `limit` 1..100 default 20) that the
+  UI picker uses; it is registered before the `/{dashboard_id}` route and lists
+  manifest-only rows (`key`, `title`, `version`).
 - **First-time provisioning omits `dashboard_id`.** Apply then creates a *new*
   managed dashboard and returns its `dashboard_id`. Supplying a `dashboard_id`
   for a dashboard not already bound to the same package is refused with 422
   `VALIDATION_ERROR` (`"Only an existing instance of the same package can be
   synchronized"`). Subsequent applies pass the bound `dashboard_id` to sync; the
   result's `changed` is `false` when nothing moved.
+- **Creation accepts `name` and `description`.** `name` (3..100, Unicode) defaults
+  to the manifest title; `description` (≤200) is creation metadata. Supplying
+  `description` together with a `dashboard_id` is refused, because
+  synchronization preserves stored metadata. A name that already exists is a
+  `409 DUPLICATE_RESOURCE` (`application/problem+json`) with the whole apply
+  rolled back.
 - `preview` issues no `apply` commit; it returns the diff for the target dashboard.
   `apply` owns the single commit.
-- **Programmatic provisioning is a service call or the two routes above — never a
+- **Synchronization safeguards (unchanged).** `apply` is not replay-safe: send it
+  once, never retry a transport failure blindly (check `/dashboards/my` or
+  `/dashboards/` for the instance instead), and keep the
+  `acknowledge_data_invalidation` consent for retained-semantics changes.
+- **Programmatic provisioning is a service call or the routes above — never a
   CLI.** `python -m mkobi.dashboard_packages` accepts only the `validate`
   subcommand (`src/mkobi/dashboard_packages/__main__.py`); it validates a packaged
   definition without opening a database and does not provision anything. In Python
@@ -277,9 +299,14 @@ Notes:
 - **Managed-write guards:** direct `PUT /dashboards/{id}` of a package-owned
   field on a managed dashboard is blocked by `ManagedDashboardGuard`.
 
+**UI twin.** `frontend/src/features/admin/__tests__/DashboardManagement.test.tsx`
+drives the real form, model and picker with the transport controlled. It is a
+rendered integration test, **not** the live `G-ADMIN-CREATE` acceptance.
+
 **Twin tests.** `tests/dashboard_packages/test_package_provisioning_api.py`,
 `tests/dashboard_packages/test_package_lifecycle.py`,
-`tests/dashboard_packages/test_package_managed_guards.py`.
+`tests/dashboard_packages/test_package_managed_guards.py`,
+`tests/dashboard_packages/test_package_catalog_api.py`.
 
 ---
 

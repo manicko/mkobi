@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useNavigate } from 'react-router-dom'
 import { DataGrid, GridActionsCellItem, type GridRenderCellParams } from '@mui/x-data-grid'
 import type { GridColDef } from '@mui/x-data-grid'
 import {
@@ -11,11 +12,6 @@ import {
   DialogContent,
   DialogActions,
   TextField,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  Alert,
 } from '@mui/material'
 // Deep imports, not the `@mui/icons-material` barrel: the barrel resolves every
 // icon module and costs ~100 s of test-module graph in this environment.
@@ -34,27 +30,68 @@ import type { DashboardAdmin } from '../../../shared/types/api.types'
 import { extractApiError } from '../../../shared/api/errorHandler'
 import { ErrorCode } from '../../../shared/types/enums'
 import { getErrorMessage } from '../../../shared/api/errorMessages'
+import { AuthSessionSupersededError } from '../../../shared/auth/tokenStore'
 import { adminErrorMessages } from '../model/errorMessages'
-import { createDashboardSchema, updateDashboardSchema, type CreateDashboardFormData, type UpdateDashboardFormData } from '../../../shared/types/formSchemas'
+import { updateDashboardSchema, type UpdateDashboardFormData } from '../../../shared/types/formSchemas'
+import type {
+  CapturedSessionAuthority,
+  DashboardPackageCreateRequest,
+} from '../model/dashboardPackage.types'
+import {
+  createDashboardFromPackage,
+  DashboardPackageCreationError,
+  isSessionAuthorityCurrent,
+} from '../api/dashboardPackageApi'
+import { CreateDashboardDialog, type CreateDashboardFailure } from './CreateDashboardDialog'
+
+/** The admin dashboard list; a creation must be visible here immediately. */
+const ADMIN_DASHBOARDS_QUERY_KEY = ['admin', 'dashboards'] as const
+/** The regular "my dashboards" list (`dashboardApi.useMyDashboards`). */
+const MY_DASHBOARDS_QUERY_KEY = ['dashboards', 'my'] as const
+
+/** The wording for a creation whose dispatching session is gone. */
+const SESSION_ENDED_MESSAGE = 'Your session ended before the dashboard could be created.'
+
+/** The generic create reports its own reason; this keeps the dialog open. */
+const GENERIC_CREATE_FAILED_MESSAGE = 'The dashboard was not created. Correct the fields and select Create again.'
+
+/**
+ * Classify a rejected apply. Only a server reply that names its refusal is
+ * definite; anything else — a transport failure, a lost response, a 5xx — has
+ * an unknown outcome, because the creation may have committed.
+ */
+function packageFailure(error: unknown): CreateDashboardFailure {
+  if (error instanceof AuthSessionSupersededError) {
+    return { kind: 'superseded', message: SESSION_ENDED_MESSAGE }
+  }
+  if (error instanceof DashboardPackageCreationError) {
+    const { code, message } = error.apiError
+    const text = getErrorMessage(code, adminErrorMessages, message)
+    if (DEFINITE_REFUSALS.has(code)) return { kind: 'refused', message: text }
+    return { kind: 'uncertain', message: text }
+  }
+  return { kind: 'uncertain', message: 'The creation request did not complete.' }
+}
+
+/** Refusals that mean the server certainly did not create the dashboard. */
+const DEFINITE_REFUSALS: ReadonlySet<ErrorCode> = new Set([
+  ErrorCode.VALIDATION_ERROR,
+  ErrorCode.DUPLICATE_RESOURCE,
+  ErrorCode.PERMISSION_DENIED,
+  ErrorCode.INSUFFICIENT_PERMISSIONS,
+  ErrorCode.ACCESS_DENIED,
+])
 
 export function DashboardManagement() {
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  // Each open is a fresh form: a new key remounts the dialog with no prior state.
+  const [createFormKey, setCreateFormKey] = useState(0)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [selectedDashboard, setSelectedDashboard] = useState<DashboardAdmin | null>(null)
-  const [error, setError] = useState<string | null>(null)
 
   const queryClient = useQueryClient()
   const confirmDialog = useConfirmDialog()
-
-  const {
-    register: createRegister,
-    handleSubmit: handleCreateSubmit,
-    reset: resetCreateForm,
-    formState: { errors: createErrors },
-  } = useForm<CreateDashboardFormData>({
-    resolver: zodResolver(createDashboardSchema),
-    defaultValues: { name: '', description: '', layout: undefined },
-  })
+  const navigate = useNavigate()
 
   const {
     register: editRegister,
@@ -66,18 +103,18 @@ export function DashboardManagement() {
     defaultValues: { name: '', description: '' },
   })
 
-  const { data: dashboards = [], isLoading } = useQuery({
-    queryKey: ['admin', 'dashboards'],
+  const { data: dashboards = [], isLoading, refetch: refetchDashboards } = useQuery({
+    queryKey: ADMIN_DASHBOARDS_QUERY_KEY,
     queryFn: getDashboardsAdmin,
   })
 
   const createMutation = useMutation({
     mutationFn: createDashboard,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'dashboards'] })
+      void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
+      // A created dashboard is immediately mine: the regular list must show it.
+      void queryClient.invalidateQueries({ queryKey: MY_DASHBOARDS_QUERY_KEY })
       setCreateDialogOpen(false)
-      resetCreateForm()
-      setError(null)
     },
     onError: (error: unknown) => {
       const extracted = extractApiError(error)
@@ -86,7 +123,7 @@ export function DashboardManagement() {
         adminErrorMessages,
         extracted.message,
       )
-      setError(userMessage)
+      toast.error(userMessage)
     },
   })
 
@@ -94,7 +131,7 @@ export function DashboardManagement() {
     mutationFn: ({ id, data }: { id: string; data: { name?: string; description?: string } }) =>
       updateDashboard(id, data),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'dashboards'] })
+      void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
       setEditDialogOpen(false)
       resetEditForm()
       toast.success('Dashboard updated successfully')
@@ -113,7 +150,8 @@ export function DashboardManagement() {
   const deleteMutation = useMutation({
     mutationFn: deleteDashboard,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'dashboards'] })
+      void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: MY_DASHBOARDS_QUERY_KEY })
       toast.success('Dashboard deleted successfully')
     },
     onError: (error: unknown) => {
@@ -123,13 +161,86 @@ export function DashboardManagement() {
     },
   })
 
-  const handleCreate = (data: CreateDashboardFormData) => {
-    createMutation.mutate({
-      name: data.name,
-      description: data.description,
-      layout: data.layout,
-    })
-  }
+  /**
+   * Confirm a package creation happened under the session that dispatched it.
+   *
+   * A reply that lands after the authority moved is a stale-session side effect:
+   * it must not touch the next session's cache and must not navigate.
+   */
+  const staleSessionFailure = useCallback(
+    (authority: CapturedSessionAuthority): CreateDashboardFailure | null =>
+      isSessionAuthorityCurrent(authority) ? null : { kind: 'superseded', message: SESSION_ENDED_MESSAGE },
+    [],
+  )
+
+  /**
+   * The callable the dialog submits in package mode: exactly one apply POST,
+   * fenced to the authority captured before dispatch.
+   *
+   * A failure is returned, not thrown: the dialog already renders the typed
+   * failure surface, so a raw error value never crosses this boundary.
+   */
+  const createFromPackage = useCallback(
+    async (
+      packageKey: string,
+      request: DashboardPackageCreateRequest,
+      authority: CapturedSessionAuthority,
+    ): Promise<{ dashboardId: string } | CreateDashboardFailure> => {
+      try {
+        const created = await createDashboardFromPackage(packageKey, request, authority)
+        const stale = staleSessionFailure(authority)
+        return stale ?? created
+      } catch (error) {
+        return packageFailure(error)
+      }
+    },
+    [staleSessionFailure],
+  )
+  const createBlank = useCallback(
+    async (request: { name: string; description?: string; layout?: string }): Promise<{ dashboardId: string } | CreateDashboardFailure> => {
+      try {
+        // The mutation path is the caller's existing client; its `onSuccess`
+        // invalidates both lists, `onError` reports through the shared toast.
+        const created = await createMutation.mutateAsync({
+          name: request.name,
+          description: request.description,
+          layout: request.layout,
+        })
+        return { dashboardId: created.id }
+      } catch {
+        // The mutation already reported the reason; keep the form and its input.
+        return { kind: 'superseded', message: GENERIC_CREATE_FAILED_MESSAGE }
+      }
+    },
+    [createMutation],
+  )
+
+  const handleCreated = useCallback(
+    (dashboardId: string) => {
+      // A confirmed create: invalidate the admin list and the regular list
+      // before leaving, so both show the new dashboard on the next render.
+      void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: MY_DASHBOARDS_QUERY_KEY })
+      setCreateDialogOpen(false)
+      void Promise.resolve(navigate(`/dashboard/${dashboardId}`))
+    },
+    [navigate, queryClient],
+  )
+
+  const openCreateDialog = useCallback(() => {
+    setCreateFormKey((key) => key + 1)
+    setCreateDialogOpen(true)
+  }, [])
+
+  const closeCreateDialog = useCallback(() => {
+    setCreateDialogOpen(false)
+  }, [])
+
+  const refreshDashboards = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
+    void queryClient.invalidateQueries({ queryKey: MY_DASHBOARDS_QUERY_KEY })
+    void refetchDashboards()
+  }, [queryClient, refetchDashboards])
 
   const handleEdit = (data: UpdateDashboardFormData) => {
     if (selectedDashboard) {
@@ -220,11 +331,7 @@ export function DashboardManagement() {
         <Button
           variant="contained"
           startIcon={<AddIcon />}
-          onClick={() => {
-            resetCreateForm()
-            setError(null)
-            setCreateDialogOpen(true)
-          }}
+          onClick={openCreateDialog}
         >
           Create Dashboard
         </Button>
@@ -241,48 +348,17 @@ export function DashboardManagement() {
         }}
       />
 
-      {/* Create Dialog */}
-      <Dialog open={createDialogOpen} onClose={() => setCreateDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Create Dashboard</DialogTitle>
-        <DialogContent>
-          <TextField
-            fullWidth
-            label="Name"
-            {...createRegister('name')}
-            error={!!createErrors.name}
-            helperText={createErrors.name?.message}
-            sx={{ mt: 2, mb: 2 }}
-          />
-          <TextField
-            fullWidth
-            label="Description"
-            multiline
-            rows={3}
-            {...createRegister('description')}
-            error={!!createErrors.description}
-            helperText={createErrors.description?.message}
-          />
-          <FormControl fullWidth sx={{ mt: 2 }}>
-            <InputLabel>Layout</InputLabel>
-            <Select
-              label="Layout"
-              {...createRegister('layout')}
-              error={!!createErrors.layout}
-            >
-              <MenuItem value="single-column">Single column</MenuItem>
-              <MenuItem value="two-columns">Two columns</MenuItem>
-              <MenuItem value="grid">Grid</MenuItem>
-            </Select>
-          </FormControl>
-          {error && (<Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>)}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setCreateDialogOpen(false)}>Cancel</Button>
-          <Button onClick={(e) => void handleCreateSubmit(handleCreate)(e)} disabled={createMutation.isPending}>
-            Create
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {/* Create Dialog: Blank (generic, unchanged client) or From package (one apply POST). */}
+      <CreateDashboardDialog
+        key={createFormKey}
+        open={createDialogOpen}
+        createBlank={createBlank}
+        createFromPackage={createFromPackage}
+        onCreated={handleCreated}
+        onClose={closeCreateDialog}
+        isCreatingBlank={createMutation.isPending}
+        onRefreshDashboards={refreshDashboards}
+      />
 
       {/* Edit Dialog */}
       <Dialog open={editDialogOpen} onClose={() => setEditDialogOpen(false)} maxWidth="sm" fullWidth>

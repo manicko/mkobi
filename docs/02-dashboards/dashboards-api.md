@@ -519,6 +519,92 @@ the reset-and-re-import returns `409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`.
 
 ---
 
+## Dashboard Package Catalog and Creation
+
+The admin **Create Dashboard → From package** mode is backed by two endpoints. Both live under
+`/api/v1/dashboards/packages` and are registered **before** the dynamic `/dashboards/{dashboard_id}`
+route, so `packages` is never parsed as a UUID.
+
+### Catalog search
+
+| Attribute      | Value                                        |
+| -------------- | -------------------------------------------- |
+| **Method**     | `GET`                                        |
+| **Path**       | `/api/v1/dashboards/packages`                |
+| **Auth level** | Admin (`AdminUser`; anonymous → 401, non-admin → 403) |
+
+**Query parameters:**
+
+| Parameter | Type | Default | Bounds | Description |
+| --------- | ---- | ------- | ------ | ----------- |
+| `q`       | str  | —       | `<= 200` | Case-insensitive substring match on the package **title** or **key**. |
+| `offset`  | int  | `0`     | `>= 0`   | Rows to skip. |
+| `limit`   | int  | `20`    | `1..100` | Page size. |
+
+**Response** (`200 OK`, `DashboardPackageCatalogPage`):
+
+```json
+{
+  "items": [{ "key": "theiss", "title": "Theiss", "version": "2.0.0" }],
+  "total_count": 1,
+  "offset": 0,
+  "limit": 20
+}
+```
+
+`total_count` is the number of *matching* packages before slicing, so a client can page with
+`offset`/`limit`. Each item is a manifest-only projection (`key`, `title`, `version`); browsing
+never loads the package's charts, metrics, filters, layout or processing documents. The picker
+renders one page plus the current selection, so a large catalog costs a bounded number of rows.
+The query key includes the session revision, the normalized search and the page offset, so a page
+read under a previous session can never be shown in the next one.
+
+### Create a dashboard instance from a package
+
+| Attribute      | Value                                             |
+| -------------- | ------------------------------------------------- |
+| **Method**     | `POST`                                            |
+| **Path**       | `/api/v1/dashboards/packages/{package_key}/apply` |
+| **Auth level** | Dashboard package guard (admin role or a grant)   |
+
+**Request body** (`DashboardPackageApplyRequest`; unknown keys are refused with `422` because the
+boundary is `extra="forbid"`):
+
+```json
+{ "name": "Рынок Москвы", "description": "Optional, max 200 characters" }
+```
+
+| Field         | Type   | Required | Bounds    | Description |
+| ------------- | ------ | -------- | --------- | ----------- |
+| `name`        | string | No       | 3..100    | Instance name (Unicode allowed). Defaults to the package title. |
+| `description` | string | No       | `<= 200`  | Instance description. |
+
+**Creation-only semantics.** Omitting `dashboard_id` creates a **new** dashboard. Passing a
+`dashboard_id` synchronizes an existing instance, and supplying `description` (even as `null`)
+alongside it is refused with `422` (`"description can only be supplied when creating a new
+instance"`); a description is creation metadata, and synchronization preserves the stored one. An
+unknown key, layout, config or acknowledgment cannot be attached: the body carries only `name`
+and `description`.
+
+**Response** (`200 OK`, `DashboardPackageApplyResult`): the result already includes the full
+binding, data state and preview. The creation UI projects only `dashboard_id` and navigates there;
+it issues no follow-up detail request and no metadata update.
+
+**Error responses:**
+
+| Status | Condition | Detail |
+| ------ | --------- | ------ |
+| `409`  | A dashboard with the same name exists (`application/problem+json`, `DUPLICATE_RESOURCE`) | The unique `idx_dashboards_name` violation is translated; the whole apply is rolled back, leaving no orphan graphs or filters. |
+| `422`  | Invalid body, `description` with `dashboard_id`, or an instance not bound to this package | Named `VALIDATION_ERROR`. |
+| `403`  | Caller is not an admin and holds no grant | `PERMISSION_DENIED`. |
+
+For callers that must not replay a mutation, send the apply once and treat a transport failure as
+an **unknown** outcome (the dashboard may have been created) rather than retrying. The admin form
+sets the client's `skipAuthRefresh` opt-out so a `401` cannot trigger the interceptor's
+refresh-and-replay.
+
+---
+
 ## Data Access Pattern
 
 This section describes unmanaged dashboards; managed packages use the

@@ -41,7 +41,13 @@ Before creating a dashboard, plan the following:
 
 ## Create the Dashboard
 
-Navigate to the Admin page and use the dashboard creation form. The endpoint is `POST /api/v1/dashboards/`.
+There are two ways to create a dashboard in **Admin → Dashboard Management → Create Dashboard**.
+The choice appears above the fields; **Blank dashboard** is the default.
+
+### Blank dashboard
+
+Use this when you want to build the dashboard up yourself (layout, graphs and filters chosen
+later). It sends `POST /api/v1/dashboards/` with the generic create request.
 
 **Request body:**
 
@@ -82,6 +88,40 @@ The `config` field is a `DashboardConfig` object with the following structure:
 3. The response includes the full dashboard object with `permission: "admin"`
 
 See [Dashboards API](../02-dashboards/dashboards-api.md) for field-level details.
+
+### From package
+
+Use this to create a **configured, managed** dashboard from a trusted package (for example
+Theiss). The package owns the charts, filters and layout, so this mode has **no Layout
+selector**: you choose a package and give the new instance a name and an optional description.
+Nothing else is sendable — there is no preview step, no generic dashboard is created first and no
+metadata update follows.
+
+**How to use it:**
+
+1. Choose **From package**. The catalog field appears; the blank form fields are kept.
+2. Search by package title or key, and page through the catalog with **Previous**/**Next** if
+   there are many packages. The list shows one page at a time (20 rows) plus your current
+   selection; it does not download the packages themselves.
+3. Select a package. Its title fills the name while the name is still untouched; a name you
+   typed is never overwritten, including when you pick another package.
+4. Adjust the name (any scripts are accepted, 3–100 characters) and description (max 200
+   characters), then select **Create**.
+
+Each creation is one new **named instance** of that package. Creating the same package again
+produces another dashboard with its own name and data. Dashboard names are unique, so a duplicate
+name is refused with a `409` conflict; correct the name and try again.
+
+**What happens on creation:** a single `POST /api/v1/dashboards/packages/{package_key}/apply`
+with `{"name", "description"}` creates the new dashboard, applies the packaged graphs, filters and
+layout in one transaction, and grants you admin access. The form then opens the new dashboard.
+If the outcome is not known (for example the response never arrives), the form says the dashboard
+may have been created, asks you to check the dashboard list, and does not resend the same
+creation; you can dismiss it and start a new, explicit attempt.
+
+The package catalog and apply request are described in
+[Dashboards API → Dashboard Package Catalog and Creation](../02-dashboards/dashboards-api.md#dashboard-package-catalog-and-creation).
+Next, continue with **Upload data** below to populate the managed dashboard.
 
 ## Configure the Layout
 
@@ -264,7 +304,11 @@ Set up the processing config via `PUT /api/v1/processing-configs/{dashboard_id}`
 
 ## Upload Data
 
-After setting up graphs, filters, and processing config, upload your CSV data to populate the dashboard.
+After setting up graphs, filters, and processing config — or right after creating a dashboard
+**From package** — upload your CSV data to populate the dashboard. A packaged dashboard is
+already fully configured (package-owned charts, filters and layout); the only setup left is
+uploading the data it reads. Use the managed **Upload data** action opened from the dashboard, or
+the equivalent endpoint below.
 
 **Endpoint:** `POST /api/v1/upload/{dashboard_id}`
 

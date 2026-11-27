@@ -1,0 +1,141 @@
+id: '174'
+title: Integrate package creation into the existing admin form and setup guide
+roadmap_milestone: A01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['171', '172', '173']
+source_reference: .ai/plans/codex/71-admin-package-creation.md
+source_section: Architectural decisions 4, 6-7 and Implementation and acceptance
+description: >-
+  Finish the user-facing setup flow in Admin > Dashboard Management > Create
+  Dashboard using the shared picker and callable creation rules. Preserve generic
+  creation and make configured dashboards immediately reachable after success.
+files:
+  - path: frontend/src/features/admin/ui/DashboardManagement.tsx
+    targets: [create dialog, create submission and completion]
+  - path: frontend/src/features/admin/ui/CreateDashboardDialog.tsx
+    optional: true
+    purpose: Extract creation-only presentation if needed to keep management focused.
+  - path: frontend/src/features/admin/__tests__/DashboardManagement.test.tsx
+  - path: frontend/src/features/admin/__tests__/CreateDashboardDialog.test.tsx
+    optional: true
+  - path: docs/11-guides/create-dashboard.md
+  - path: docs/07-frontend/architecture.md
+  - path: docs/02-dashboards/dashboards-api.md
+  - path: docs/99-reference/agent-verification-playbook.md
+architectural_decision:
+  form: >-
+    Add Blank dashboard / From package choice above existing fields, Blank by
+    default. Package mode shows task 173 picker, editable name/description, no
+    generic Layout selector, and explains that the package provides configured
+    charts/filters/layout. Retain common field values across mode changes; use
+    task 172 validation, title suggestions and request projection. Do not create
+    a separate screen or duplicate schemas/business logic inside event handlers.
+  submission: >-
+    Generic mode keeps its existing client and completion behavior. Package mode
+    calls the new-instance apply client once; no preliminary generic dashboard,
+    automatic preview or post-create metadata update. Mutation retry is false;
+    use an immediate in-flight guard as well as disabled controls. Freeze edits,
+    mode changes and dialog dismissal during dispatch. Do not auto-repeat a
+    mutation after a 401 or uncertain outcome.
+  recovery: >-
+    A definite validation/permission/conflict refusal keeps input and allows
+    correction after settlement. If a dispatched create has no trustworthy
+    outcome (transport failure, lost response or server error), state that it may
+    have committed, prevent inline resubmission, and offer a safe refresh/check
+    of the dashboard list. Let the user dismiss and begin another explicit
+    attempt after checking; do not introduce a durable command subsystem.
+  completion: >-
+    On confirmed package success, invalidate the actual admin and regular
+    dashboard-list query keys and navigate to the exact returned dashboard ID
+    through the existing router. No second detail request is needed as a
+    condition of navigation. Discard stale-session side effects. Reset form
+    state on settled close/success so prior mode/selection/error does not leak
+    into an unrelated create. Preserve editing/deleting/access controls.
+  docs: >-
+    Document the normal UI flow, package-owned layout and subsequent managed
+    Upload data action. Explain search/paging and named instances. Document the
+    catalog query/DTO and apply creation-only description/conflict semantics.
+    Correct the verification playbook's obsolete API-only provisioning claim;
+    retain callable/API recipes and synchronization safeguards. Do not claim
+    this feature raises import limits or installs external packages.
+acceptance_criteria:
+  - >-
+    Rendered integration tests use the actual task 172 model/client and task 173
+    picker with transport boundaries controlled, not a mocked success-only
+    selector. Generic creation payload/validation and current management actions
+    remain compatible. Package selection plus name/description sends one apply
+    POST with no generic create/update and no hidden layout or acknowledgment.
+  - >-
+    Prove successful navigation to returned ID and both real list-cache
+    invalidations; duplicate clicks/Enter/re-renders cannot send twice.
+    Validation/duplicate-name/auth failures retain correct state. A lost response
+    shows uncertainty without retry; stale authority cannot navigate or mutate
+    the next session's UI/cache. Selecting another page/package never silently
+    overwrites an edited name.
+  - >-
+    Loading/error/empty catalog does not disable independent blank creation;
+    packaged creation requires an accepted selection. The form remains keyboard
+    accessible and fits narrow layouts. No Swagger step is needed in the
+    documented UI path. Add no hard-coded package list or provider condition.
+  - >-
+    After final integration run full frontend tests, lint and build/typecheck
+    once, plus backend package regression checks for 170/171. Record actual
+    revision and results. Codex must still perform G-ADMIN-CREATE live creation
+    and managed-host checks from plan 71 before accepting A01; do not label a
+    mocked form test as that live acceptance or close the roadmap gate.
+tests_to_run:
+  - Focused admin creation/picker/client/model tests during implementation.
+  - Full frontend test suite, lint, TypeScript and Vite build after final edits.
+  - Existing backend package resource/provisioning/lifecycle regression selection using the supported runner.
+coordination: >-
+  You are not alone. Own form integration, related tests and listed user/API
+  documentation. Preserve unrelated dirty files, charts and upload controller
+  behavior. Codex owns plan 71, the roadmap and acceptance. Do not upload the
+  real inventory or modify the user's running stack to manufacture browser proof.
+implementation_20261127:
+  status: implemented
+  validate_gate: pending   # Codex still owns G-ADMIN-CREATE live acceptance
+  revision: ed0aa413       # implementation base; changes delivered in the follow-up commit
+  executor: DeepSeek V4.1 Flash
+  changed_files:
+    - frontend/src/features/admin/ui/CreateDashboardDialog.tsx   # new: extracted create form (both modes)
+    - frontend/src/features/admin/ui/DashboardManagement.tsx     # dialog wiring, classification, invalidation, navigation
+    - frontend/src/features/admin/__tests__/DashboardManagement.test.tsx
+    - docs/11-guides/create-dashboard.md
+    - docs/07-frontend/architecture.md
+    - docs/02-dashboards/dashboards-api.md
+    - docs/99-reference/agent-verification-playbook.md
+  form:
+    - "Blank dashboard / From package ToggleButtonGroup above the fields, Blank default (aria-pressed)."
+    - "Package mode renders the real task-173 DashboardPackagePicker plus editable name/description, no Layout select, and a note that the package supplies charts/filters/layout."
+    - "Name and description are carried across mode changes via switchCreationMode; validation, title suggestion (suggestPackageName) and projection come from task-172 model/dashboardCreation."
+    - "Edited names are never overwritten by selecting another package (lastSuggestion tracks only an untouched suggested name)."
+  single_post_guard: >-
+    A useRef synchronous in-flight flag (inFlightRef) plus isDispatching/isCreatingBlank
+    disabled controls; submit() returns immediately when the flag is set, so two clicks in
+    one task, Enter, and re-renders cannot dispatch twice. The apply client already sets
+    skipAuthRefresh, so a 401 cannot trigger the interceptor's refresh-and-replay.
+  recovery:
+    - "Definite refusals (VALIDATION_ERROR, DUPLICATE_RESOURCE, PERMISSION_DENIED, INSUFFICIENT_PERMISSIONS, ACCESS_DENIED) keep input; editing clears the message and re-enables Create."
+    - "Unknown outcomes (transport failure, lost response, 5xx, 401) show 'The dashboard may have been created', disable resubmission for that identical attempt, and offer 'Refresh the dashboard list'."
+    - "Late success/refusal under a superseded session is reported as ended-session; no navigation, no cache invalidation."
+    - "Dialog for an unknown outcome can be closed; a new open remounts a fresh form (createFormKey) with no leaked mode/selection/error."
+  completion:
+    - "On confirmed package success invalidate exactly ['admin','dashboards'] and ['dashboards','my'], then navigate(`/dashboard/${dashboard_id}`) via useNavigate."
+    - "No second detail request is a condition of navigation."
+    - "Generic (Blank) creation keeps adminApi.createDashboard; its mutation also invalidates both list keys and the view navigates to the created id."
+  gates:
+    focused_fe_test_fast: "Test Files 1 passed (1); Tests 21 passed (21) — .\\Makefile.ps1 fe-test-fast src/features/admin/__tests__/DashboardManagement.test.tsx"
+    full_frontend_suite: "Test Files 92 passed (92); Tests 1757 passed (1757) — npx vitest run (frontend/)"
+    fe_lint: "eslint .: no output (clean) — .\\Makefile.ps1 fe-lint"
+    frontend_build: "vite build OK — built in 8.64s (tsc -b clean) — npm --prefix frontend run build"
+    backend_regressions: "74 passed, 3525 deselected in 47.92s — .\\Makefile.ps1 test-select -k \"package_catalog or package_provisioning or package_lifecycle\" -v"
+  notes:
+    - "No task 172/173 contract or chart files were edited."
+    - "Tests use the real task-172 model/client and task-173 picker; only createDashboard (generic client) and the Axios adapter (catalog/apply) are controlled."
+    - "This is not live G-ADMIN-CREATE acceptance; Codex must still run the plan-71 live creation and managed-host checks."
