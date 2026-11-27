@@ -1,0 +1,169 @@
+id: '170'
+title: Expose a bounded searchable catalog of trusted dashboard packages
+roadmap_milestone: A01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/71-admin-package-creation.md
+source_section: Architectural decisions 1-2
+description: >-
+  The admin form needs package discovery without hardcoding Theiss or downloading
+  every full definition. Introduce one explicit trusted package registration map
+  and a callable manifest catalog with an admin-authorized read endpoint.
+files:
+  - path: src/mkobi/dashboard_packages/registry.py
+    targets: [load_dashboard_package, trusted package resource registrations]
+  - path: src/mkobi/dashboard_packages/catalog.py
+    purpose: New small callable catalog projection, filtering and paging module.
+  - path: src/mkobi/models/dashboard_package_catalog.py
+    purpose: Pydantic v2 query, summary and page contracts.
+  - path: src/mkobi/api/routes/dashboard_package_catalog.py
+    purpose: New admin-authorized catalog route using the callable catalog.
+  - path: src/mkobi/api/routes/dashboards.py
+    targets: [static catalog router inclusion before dynamic dashboard routes]
+  - path: tests/dashboard_packages/test_package_catalog.py
+  - path: tests/dashboard_packages/test_package_catalog_api.py
+  - path: tests/dashboard_packages/test_resource_contracts.py
+    purpose: Preserve existing unknown-key and resource identity guards if their seam changes.
+architectural_decision:
+  registry: >-
+    Reviewed package keys map to fixed installed resource anchors; listing and
+    full loading share this map. Retain processor/version registration unchanged.
+    No dynamic imports from URL keys, filesystem traversal, glob discovery or
+    remote registries. Do not change Theiss resource bytes or fingerprints.
+  catalog: >-
+    GET /api/v1/dashboards/packages accepts optional q (max 200 characters),
+    offset >= 0 (default 0), limit 1..100 (default 20). Response is items of
+    key/title/version plus total_count/offset/limit. Casefold a trimmed query;
+    match title or key substring; sort by (title.casefold(), key), then slice.
+    total_count is before slicing; beyond-end offsets return no items. Cache an
+    immutable manifest-only descriptor snapshot once per process. Never load
+    charts, metrics, filters, layout or processing documents while browsing.
+  boundary: >-
+    Keep search/sort/page logic callable outside HTTP. Reuse AdminUser / existing
+    admin authorization dependencies at the route, RFC 9457 errors and typed
+    OpenAPI models. Do not add a database table or a generic plugin framework.
+acceptance_criteria:
+  - >-
+    Real installed Theiss is discoverable with its declared key/title/version.
+    A second test-only registration resolves and appears without changing API
+    conditionals. Unknown/path-like keys fail before any resource access; full
+    load still validates the registered manifest key and processor version.
+  - >-
+    Headless tests cover empty, mixed-case/whitespace/key/title search, duplicate
+    titles with stable key tie-break, multiple pages, beyond-end offsets and
+    invalid query bounds. A synthetic 10000-entry catalog returns at most the
+    requested rows, with correct complete-relation totals and no lost matches.
+  - >-
+    Instrument resource reads: initial catalog construction reads manifests only;
+    repeated searches/pages reuse metadata and do not load a full definition.
+    Invalid trusted manifest data produces a visible failure, not silent omission.
+    Avoid timing thresholds and tests tied to a private dictionary layout.
+  - >-
+    API tests prove admin success, anonymous rejection and non-admin refusal,
+    RFC 9457 invalid inputs, accurate OpenAPI contracts and that /packages is
+    not routed as a dashboard UUID. Existing package fingerprints and unknown-key
+    guards remain valid. Evidence contributes to G-ADMIN-CREATE.
+tests_to_run:
+  - Focused catalog unit/API tests and existing resource-contract/package provisioning regressions in the supported backend test environment.
+  - Existing backend lint and declared typecheck commands over affected modules.
+coordination: >-
+  You are not alone. Own these catalog files and the narrow router inclusion;
+  preserve unrelated changes. Task 171 owns the existing package apply route,
+  lifecycle request and service. Do not edit its targets, deploy or import data.
+  Record actual tests and changed companion files; do not claim Codex acceptance.
+
+implementation_20261127:
+  status: done
+  validate_gate: pending
+  base_commit: aa0d4e5a
+  changed_files:
+    - src/mkobi/dashboard_packages/registry.py
+    - src/mkobi/dashboard_packages/catalog.py
+    - src/mkobi/models/dashboard_package_catalog.py
+    - src/mkobi/api/routes/dashboard_package_catalog.py
+    - src/mkobi/api/routes/dashboards.py
+    - tests/dashboard_packages/test_package_catalog.py
+    - tests/dashboard_packages/test_package_catalog_api.py
+  untouched_companions:
+    - tests/dashboard_packages/test_resource_contracts.py
+  companion_note: >-
+    test_resource_contracts.py was verified green unchanged; its unknown-key and
+    fingerprint guards still apply because load_dashboard_package keeps its
+    signature and error semantics.
+  design:
+    registry_map: >-
+      TRUSTED_PACKAGES maps the reviewed key to a frozen TrustedPackageAnchor
+      (key, anchor import path, manifest_file). The anchor is a review-time
+      literal and is never derived from a request value. resolve_package_anchor
+      is an exact dict lookup, so unknown or path-like keys fail before any
+      filesystem access. load_package_manifest reads only manifest.json and
+      still validates that the manifest key equals the registered key.
+      load_dashboard_package now resolves the same map, keeps its signature and
+      error semantics, and still validates the registered manifest key and
+      processor version before loading any resource document.
+    catalog: >-
+      dashboard_packages/catalog.py exposes DashboardPackageCatalog with pure
+      matching() and page(). The process-lifetime snapshot is built once under
+      a threading lock from trusted manifests only; repeated searches and pages
+      reuse it. Search trims and case-folds q, matches a substring of title or
+      key, sorts by (title.casefold(), key) before slicing, reports total_count
+      of the complete matching relation and returns an empty page for an offset
+      past the end. Invalid trusted manifests raise and are never omitted.
+    route: >-
+      GET /api/v1/dashboards/packages (AdminUser) accepts q (max 200),
+      offset (>= 0, default 0) and limit (1..100, default 20), reuses RFC 9457
+      responses and returns DashboardPackageCatalogPage
+      {items:[{key,title,version}], total_count, offset, limit}. It is included
+      before crud_router in api/routes/dashboards.py so /packages is matched as
+      a literal path rather than a dashboard UUID. No database table and no
+      plugin framework were added.
+  gate_commands_and_results:
+    - command: .\Makefile.ps1 test-select -k "package_catalog"
+      result: "43 passed, 3546 deselected"
+    - command: .\Makefile.ps1 test-select -k "resource_contracts or package_provisioning or package_lifecycle or package_managed_guards or package_v2_resource"
+      result: "76 passed, 3513 deselected"
+    - command: .\Makefile.ps1 test-select tests/test_api_layering.py tests/test_route_error_detail_vocabulary.py tests/test_collection_route_bounds.py tests/test_router_declarations.py tests/test_route_response_shapes.py tests/test_openapi.py
+      result: "49 passed"
+    - command: .\Makefile.ps1 lint
+      result: "All checks passed!"
+    - command: .\Makefile.ps1 typecheck
+      result: "Success: no issues found in 148 source files"
+  acceptance_evidence:
+    real_theiss: >-
+      TestRealRegistration and TestAdminSuccess prove the installed Theiss is
+      discoverable as key=theiss, title=Theiss, version=2.0.0.
+    second_registration: >-
+      test_second_registration_appears_without_api_conditionals registers a
+      test-only manifest through the trusted map and the catalog lists it with
+      no API conditional changes.
+    unknown_keys: >-
+      TestUnknownKeysFailBeforeResourceAccess monkeypatches registry.files to
+      fail and proves unknown, path-like and wrong-case keys never reach
+      resource access; the full load still validates manifest key and processor
+      version.
+    search_and_paging: >-
+      TestSearch and TestPaging cover empty, mixed-case/whitespace, title/key
+      search, duplicate-title key tie-break, multiple pages and beyond-end
+      offsets; TestInvalidBounds covers q>200, offset<0, limit 0 and limit 101.
+    large_catalog: >-
+      TestLargeSyntheticCatalog builds 10000 descriptors: offset 9980/limit 20
+      returns exactly 20 rows with total_count 10000, and a 10-row query reports
+      the complete matching total.
+    manifest_only: >-
+      TestManifestOnlyReads records every manifest read and replaces
+      load_dashboard_package with a failure sentinel: construction reads each
+      manifest once and repeated searches/pages never load a full definition.
+    visible_failures: >-
+      TestFailuresAreVisible proves invalid trusted manifest data raises
+      instead of being silently omitted.
+    api: >-
+      test_package_catalog_api.py proves admin 200, anonymous 401, editor/viewer
+      403, RFC 9457 422 for invalid bounds, OpenAPI page component plus q/offset/
+      limit parameters and declared 401/403/422, and that /dashboards/packages is
+      not parsed as a UUID.
+  blockers: none
