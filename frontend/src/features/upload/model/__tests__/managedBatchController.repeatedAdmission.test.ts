@@ -497,6 +497,49 @@ describe('case 1: a terminal attempt is retired by the new draft', () => {
     expect(lane.getSnapshot().batchId).toBe(BATCH_B)
     expect(lane.getSnapshot().view).toMatchObject({ ok: true, batchId: BATCH_B })
   })
+
+  // The headless path the seam exists for: a caller outside React starts again
+  // on the SAME draft, with no `setFiles` in between. Only `start` can retire
+  // the settled attempt there, so this case fails if that call site is removed
+  // even while every draft-driven case stays green.
+  it('retires the attempt on start alone, with the unchanged draft', async () => {
+    const { lane, api } = createLane()
+    await completeA(lane, api)
+    expect(lane.getSnapshot().batchId).toBe(BATCH_A)
+    expect(lane.getSnapshot().view).toMatchObject({
+      ok: true,
+      batchId: BATCH_A,
+      terminal: true,
+    })
+    const callsAfterA = api.calls.length
+
+    // No file selection: the draft still holds A's members.
+    const second = lane.start(REVISION())
+    await flush()
+
+    // The start call itself retired the settled attempt...
+    expect(lane.getSnapshot().view).toBeNull()
+    expect(lane.getSnapshot().batchId).toBeNull()
+    // ...and exactly one create left the client.
+    expect(
+      api.calls.slice(callsAfterA).map((call) => call.op),
+    ).toEqual(['create'])
+
+    // Answering it with a new batch continues on B's own ids.
+    await answerAdmission(api, BATCH_B, IngestionBatchStatus.COMPLETED)
+    await expect(second).resolves.toMatchObject({ ok: true, batchId: BATCH_B })
+    expect(api.callsFor(BATCH_B).map((call) => call.op)).toEqual([
+      'upload',
+      'finalize',
+    ])
+    expect(api.callsFor(BATCH_B)[0]).toMatchObject({
+      batchId: BATCH_B,
+      memberId: memberIdFor(BATCH_B, 0),
+      filename: 'a.csv',
+    })
+    expect(JSON.stringify(api.calls.slice(callsAfterA))).not.toContain(BATCH_A)
+    expect(lane.getSnapshot().batchId).toBe(BATCH_B)
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -803,13 +846,19 @@ describe('case 6: lane-lifetime state survives the transition', () => {
     lane.setVisible(false)
     const second = lane.start(REVISION())
     await flush()
-    const readsBefore = api.statusReads.length
+    // Every dispatched status read is recorded in `calls` whatever the mode, so
+    // this count is the real proof that nothing was read; `statusReads` alone
+    // would be empty by construction outside manual mode.
+    const statusReadsBefore = api.calls.filter((call) => call.op === 'status').length
     await answerAdmission(api, BATCH_B, IngestionBatchStatus.QUEUED)
     await expect(second).resolves.toMatchObject({ ok: true, batchId: BATCH_B })
     await flush()
     expect(lane.getSnapshot().visible).toBe(false)
     expect(lane.getSnapshot().observation.active).toBe(false)
-    expect(api.statusReads.length).toBe(readsBefore)
+    expect(
+      api.calls.filter((call) => call.op === 'status').length,
+    ).toBe(statusReadsBefore)
+    expect(api.calls.filter((call) => call.op === 'status')).toEqual([])
     expect(lane.getSnapshot().epoch).toBeGreaterThan(advanced)
   })
 
