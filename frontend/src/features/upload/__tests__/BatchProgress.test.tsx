@@ -375,7 +375,12 @@ describe('finalization after every member is prepared', { timeout: SUITE_TIMEOUT
     const region = screen.getByRole('region', { name: /batch progress/i })
     // The notice states the observed evidence only: everything is prepared and
     // publication is still finishing, so this step has no measured percentage.
-    expect(within(region).getByText(/all files are prepared/i)).toBeInTheDocument()
+    const notice = within(region).getByText(/all files are prepared/i)
+    // Its wording deliberately says "this step's progress is not measured", so
+    // the compliant word "step" is not itself forbidden; the claims below are.
+    expect(notice.textContent ?? '').not.toMatch(/\d+\s*%/)
+    expect(notice.textContent ?? '').not.toMatch(/committed|already published|has been published/i)
+    expect(notice.textContent ?? '').not.toMatch(/sql|aggregat|merge|index/i)
     expect(within(region).getByText(/still finishing publication/i)).toBeInTheDocument()
     expect(within(region).getByText(/not measured/i)).toBeInTheDocument()
     // The misleading numeric claim is gone from the text and from the bar.
