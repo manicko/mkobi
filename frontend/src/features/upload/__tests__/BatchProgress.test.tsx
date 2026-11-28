@@ -152,9 +152,9 @@ function snapshot(overrides: Partial<ManagedBatchSnapshot> = {}): ManagedBatchSn
 }
 
 // The default server counts of a fixture lane whose members were only
-// transferred: nothing is prepared yet, so no case accidentally lands in the
-// all-prepared finalization state.
-const COUNTS = { total: 2, uploaded: 2, prepared: 0, completed: 2, failed: 0 }
+// transferred: nothing is prepared and nothing is completed yet, so no case
+// accidentally lands in the all-prepared finalization state.
+const COUNTS = { total: 2, uploaded: 2, prepared: 0, completed: 0, failed: 0 }
 
 interface ViewOverrides extends Partial<Omit<BatchViewSuccess, 'status'>> {
   status: IngestionBatchStatus
@@ -1383,11 +1383,15 @@ describe('blank numeric cell notice', { timeout: SUITE_TIMEOUT_MS }, () => {
 
         const rendered = render(<BatchProgress controller={created} />)
         const region = screen.getByRole('region', { name: /batch progress/i })
-        // The region renders the model's presentation verbatim: the diagnosed
-        // lane is all-prepared, so that is the transfer-only finalization line.
-        expect(
-          within(region).getByText(resolveFinalizationPresentation(published).progressLine),
-        ).toBeInTheDocument()
+        const line = resolveFinalizationPresentation(published).progressLine
+        // The diagnosed lane is all-prepared (both here at the recorded 50%
+        // transfer), so its line must be transfer-only; the legacy lane keeps both
+        // measured channels. These expected shapes are stated independently of the
+        // projection's own output, so a regression that re-adds a server percentage
+        // for an all-prepared batch (or drops it from a partly prepared one) fails.
+        expect(line).toMatch(lane.diagnosed ? /^Transfer 50%$/ : /^Transfer 50% · server 50%$/)
+        if (lane.diagnosed) expect(line).not.toMatch(/server/)
+        expect(within(region).getByText(line)).toBeInTheDocument()
         expect(within(region).getByText(/1 of 1 files transferred to the server/i)).toBeInTheDocument()
         rendered.unmount()
       } finally {

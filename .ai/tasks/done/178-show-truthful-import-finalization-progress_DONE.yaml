@@ -179,3 +179,30 @@ implementation_20261128:
       .opencode/opencode.jsonc) were preserved; no repo-wide format command ran and
       no client/api import was added to the two production files.
 
+correction_20261128:
+  reviewed_commit: 73c46999
+  reason: >-
+    The diagnosed-lane assertion compared the region's text with the projection's
+    own output, so it would keep passing if the projection regressed to a server
+    percentage. It now states the expected shape from the lane fixture.
+  assertion: >-
+    line = resolveFinalizationPresentation(published).progressLine; toMatch
+    /^Transfer 50%$/ for the all-prepared diagnosed lane and /^Transfer 50% ·
+    server 50%$/ for the legacy lane; not.toMatch(/server/) for the diagnosed lane;
+    getByText(line) proves the region renders it. The fixture percent is the real
+    projected 50 (recorded progress 50, authoritative transfer), verified from the
+    status fixtures, not guessed. If the projection emitted "Transfer 50% · server
+    50%" (or any server percentage) for the all-prepared lane, the anchored regex
+    and the /server/ guard both fail; if it dropped the server channel for the
+    partly prepared lane, the legacy anchored regex fails.
+  fixture: >-
+    COUNTS default completed is now 0 (was 2), so the default lane is internally
+    coherent: members that were only transferred are neither prepared nor
+    completed. BatchProgress renders only counts.uploaded/counts.total; no
+    assertion or production branch reads counts.completed.
+  checks:
+    focused: 'BatchProgress.test.tsx + managedBatchState.test.ts -> 2 files, 99 tests passed.'
+    upload: 'src/features/upload -> 14 files, 375 tests passed.'
+    lint: '.\Makefile.ps1 fe-lint -> exit 0, no output.'
+  production_unchanged: >-
+    managedBatchState.ts and BatchProgress.tsx are identical to 73c46999.
