@@ -87,6 +87,9 @@ The `config` field is a `DashboardConfig` object with the following structure:
 2. The creating user is automatically granted `admin` permission on the dashboard via the `dashboard_access` table
 3. The response includes the full dashboard object with `permission: "admin"`
 
+On success the dialog closes and the form resets for the next open, and both the admin table and
+your own dashboards list refresh — a blank creation stays in Admin and never navigates away.
+
 See [Dashboards API](../02-dashboards/dashboards-api.md) for field-level details.
 
 ### From package
