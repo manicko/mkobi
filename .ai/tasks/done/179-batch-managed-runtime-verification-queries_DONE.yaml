@@ -184,3 +184,23 @@ implementation_20261128:
     .kilo/.codex deletions, .opencode/opencode.jsonc, untracked plan 62) were
     preserved; no repo-wide format command ran.
 
+correction_20261128:
+  reviewed_commit: f91b042f
+  scope: test-only (src/ unchanged)
+  reason: >-
+    test_fence_statements_stay_outside_the_verification_count asserted only
+    len(verification) <= 5 and the fence presence. If a future regression dropped
+    the final _verify_runtime call from managed_target, the verification list
+    would be empty and the test would still pass — the evidence would be vacuous.
+  fix: >-
+    The test now requires a non-empty verification window (assert verification and
+    1 <= len(verification) <= 5), keeps the three fence assertions, and pins
+    classifier disjointness with assert not any(_is_verification_select(statement)
+    for statement in fences). The contract stays <= 5 so a legitimate future
+    one-query reduction still passes.
+  checks:
+    focused: '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_runtime_verification.py -q -> 16 passed'
+    lint: '.\Makefile.ps1 lint -> All checks passed!'
+  commit: 'test(ingestion): prove the verification runs inside the fence count'
+
+

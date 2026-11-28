@@ -446,7 +446,7 @@ async def test_repeated_verification_counts_and_timings_on_owned_data(package_en
 
 
 async def test_fence_statements_stay_outside_the_verification_count(package_env):
-    """Timeouts, the locked read and authorization never inflate the count."""
+    """The verification actually runs in the window and stays separate from fences."""
     maker, actor, _ = package_env
     activated = await lifecycle.activate(package_env)
     service = _ingestion_service(actor)
@@ -474,11 +474,21 @@ async def test_fence_statements_stay_outside_the_verification_count(package_env)
             await db.rollback()
     finally:
         event.remove(engine, "after_cursor_execute", record)
-    assert len(verification) <= VERIFICATION_SELECT_LIMIT, _captured_report(
+    # An empty list would mean the final verification never ran; requiring a
+    # non-empty window keeps this evidence from passing vacuously if a future
+    # regression drops or skips the call inside ``managed_target``.
+    assert verification, (
+        "managed_target must execute the verification inside the counted window"
+    )
+    assert 1 <= len(verification) <= VERIFICATION_SELECT_LIMIT, _captured_report(
         "Theiss managed_target", verification
     )
     assert any("set_config" in statement for statement in fences)
     assert any("from dashboards" in statement for statement in fences)
     assert any("from users" in statement for statement in fences)
+    # The classifier, not luck, is what keeps the categories disjoint: pin it so
+    # a reclassification fails loudly instead of silently mixing the counts.
+    assert not any(_is_verification_select(statement) for statement in fences)
+
 
 
