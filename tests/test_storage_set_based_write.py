@@ -607,6 +607,7 @@ async def test_chunk_seams_for_managed_and_general_shapes(
     graph_pair: tuple[object, object],
     async_db_session: AsyncSession,
     statement_counter: list[str],
+    executed_aggregate_writes: list[tuple[str, object]],
 ) -> None:
     """General storage past the ceiling and the 8 000 + 1 999 managed shape.
 
@@ -619,6 +620,7 @@ async def test_chunk_seams_for_managed_and_general_shapes(
     general_rows = StorageManager.ROWS_PER_STATEMENT + 1
 
     statement_counter.clear()
+    executed_aggregate_writes.clear()
     saved = await manager.save_aggregates(
         dashboard_id=dashboard.id,
         aggregates=_aggregates(graph.id, general_rows),
@@ -626,6 +628,23 @@ async def test_chunk_seams_for_managed_and_general_shapes(
     )
     assert saved == general_rows
     assert _aggregate_write_count(statement_counter) == 2
+
+    # The statement count alone cannot tell a ``[16383, 1]`` split from a
+    # ``[1, 16383]`` split, so prove the per-document bound from the parameters
+    # actually bound: every chunk is full except the last, and none exceeds the
+    # ceiling.
+    documents = [
+        json.loads(parameters[1])
+        for _statement, parameters in executed_aggregate_writes
+    ]
+    assert len(documents) == 2
+    assert all(
+        len(document) <= StorageManager.ROWS_PER_STATEMENT for document in documents
+    )
+    assert [len(document) for document in documents[:-1]] == [
+        StorageManager.ROWS_PER_STATEMENT
+    ]
+    assert sum(len(document) for document in documents) == general_rows
 
     persisted = (
         await async_db_session.execute(
