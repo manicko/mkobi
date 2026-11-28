@@ -29,8 +29,8 @@ import warnings
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import and_, bindparam, delete, func, select, text
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID as PG_UUID
+from sqlalchemy import and_, bindparam, column, delete, func, select, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.dialects.postgresql import insert
 
 from mkobi.db.models.aggregated_data import AggregatedData
@@ -180,12 +180,13 @@ class StorageManager:
     COLUMNS_PER_ROW: int = 4
 
     # Largest number of rows a statement may carry before it would exceed the
-    # bind-parameter ceiling in the equivalent row-per-parameter form. With the
-    # four columns above this is 65535 // 4 = 16383. The ``unnest`` form uses a
-    # fixed four array parameters per statement regardless of row count, so
-    # this bound is conservative: it keeps any single array from growing
-    # without limit while still making the statement count a small fraction of
-    # the old per-1000-row chunking.
+    # bind-parameter ceiling in the equally bounded row-per-parameter form. With
+    # the four columns above this is 65535 // 4 = 16383. A statement actually
+    # binds two parameters -- one dashboard UUID and one JSON document expanded
+    # by ``jsonb_to_recordset`` -- whatever its row count, so this bound is the
+    # conservative chunk size that keeps one document from growing without
+    # limit while still making the statement count a small fraction of the old
+    # per-1000-row chunking.
     ROWS_PER_STATEMENT: int = MAX_BIND_PARAMS // COLUMNS_PER_ROW
 
     def __init__(self, db: AsyncSession) -> None:
@@ -500,11 +501,13 @@ class StorageManager:
     ) -> int:
         """Perform the OVERWRITE write as one set-based statement per chunk.
 
-        Each statement is ``INSERT ... SELECT ... FROM unnest(...)`` so a chunk
-        of N rows costs a fixed four bind parameters regardless of N, not one
-        per row. The chunk size is still bounded, by the derived
-        :attr:`ROWS_PER_STATEMENT`, so no single statement carries an unbounded
-        array. Statement count is ``ceil(N / ROWS_PER_STATEMENT)``.
+        Each statement is an ``INSERT ... SELECT`` over
+        ``jsonb_to_recordset(<document bind>)``, so a chunk of N rows costs a
+        fixed two bind parameters -- one dashboard UUID and one JSON document --
+        regardless of N, not one per row. The chunk size is still bounded, by
+        the derived :attr:`ROWS_PER_STATEMENT`, so no single statement carries
+        an unbounded document. Statement count is
+        ``ceil(N / ROWS_PER_STATEMENT)``.
         """
         return await self._write_set_based(
             dashboard_id=dashboard_id,
@@ -521,7 +524,7 @@ class StorageManager:
     ) -> int:
         """Perform the APPEND write as one set-based upsert statement per chunk.
 
-        Same ``unnest`` shape as :meth:`_bulk_insert`, plus the
+        Same ``jsonb_to_recordset`` shape as :meth:`_bulk_insert`, plus the
         ``ON CONFLICT ... DO UPDATE`` clause. The conflict target is the
         expression unique index ``uq_aggregated_data_dashboard_graph_dims`` on
         ``((dims)::text)``, named identically to every other write site.
@@ -543,6 +546,11 @@ class StorageManager:
     ) -> int:
         """Write rows in set-based chunks, optionally as an UPSERT.
 
+        Each chunk becomes one typed JSON document bound as a single
+        ``JSONB`` parameter and expanded by ``jsonb_to_recordset`` into the
+        insert-from-select, so a statement carries exactly two parameters
+        whatever its row count: the dashboard UUID and the document.
+
         Canonicalisation is applied here, at the write surface, so the bytes
         PostgreSQL serialises into the ``((dims)::text)`` index key are exactly
         the bytes stored -- the property the conflict target depends on.
@@ -563,19 +571,40 @@ class StorageManager:
         for start in range(0, len(aggregates), self.ROWS_PER_STATEMENT):
             chunk = aggregates[start : start + self.ROWS_PER_STATEMENT]
 
-            dashboard_ids = [dashboard_id] * len(chunk)
-            graph_ids = [agg["graph_id"] for agg in chunk]
-            dims = [_canonicalize_dims(agg["dims"]) for agg in chunk]
-            metrics = [agg["metrics"] for agg in chunk]
+            # One bounded document per chunk. Graph ids are UUID strings and
+            # dims are canonicalised here, so the value PostgreSQL indexes is
+            # the value stored; metrics pass through unchanged (nested JSON,
+            # measure/coverage values, real nulls). Duplicate keys inside the
+            # document are preserved -- the store, not this loop, refuses them.
+            document = [
+                {
+                    "graph_id": str(agg["graph_id"]),
+                    "dims": _canonicalize_dims(agg["dims"]),
+                    "metrics": agg["metrics"],
+                }
+                for agg in chunk
+            ]
 
-            dashboard_ids_param = bindparam(
-                "dashboard_ids", type_=ARRAY(PG_UUID(as_uuid=True))
+            # The bind types are load-bearing: they render ``$1::UUID`` and
+            # ``$2::JSONB``. The document is passed as the Python list --
+            # ``json.dumps`` here would double-encode it into a JSON string.
+            dashboard_id_param = bindparam(
+                "dashboard_id", type_=PG_UUID(as_uuid=True)
             )
-            graph_ids_param = bindparam(
-                "graph_ids", type_=ARRAY(PG_UUID(as_uuid=True))
+            document_param = bindparam("document", type_=JSONB)
+
+            # Declared record projection: PostgreSQL requires the column
+            # definition list that ``with_types=True`` renders, which is why the
+            # columns must be typed.
+            recordset = (
+                func.jsonb_to_recordset(document_param)
+                .table_valued(
+                    column("graph_id", PG_UUID(as_uuid=True)),
+                    column("dims", JSONB),
+                    column("metrics", JSONB),
+                )
+                .render_derived(with_types=True)
             )
-            dims_param = bindparam("dims", type_=ARRAY(JSONB))
-            metrics_param = bindparam("metrics", type_=ARRAY(JSONB))
 
             stmt = insert(table_model.__table__).from_select(
                 [
@@ -585,11 +614,11 @@ class StorageManager:
                     table_model.metrics,
                 ],
                 select(
-                    func.unnest(dashboard_ids_param).label("dashboard_id"),
-                    func.unnest(graph_ids_param).label("graph_id"),
-                    func.unnest(dims_param).label("dims"),
-                    func.unnest(metrics_param).label("metrics"),
-                ),
+                    dashboard_id_param.label("dashboard_id"),
+                    recordset.c.graph_id,
+                    recordset.c.dims,
+                    recordset.c.metrics,
+                ).select_from(recordset),
             )
 
             if on_conflict:
@@ -606,12 +635,7 @@ class StorageManager:
 
             await self.db.execute(
                 stmt,
-                {
-                    "dashboard_ids": dashboard_ids,
-                    "graph_ids": graph_ids,
-                    "dims": dims,
-                    "metrics": metrics,
-                },
+                {"dashboard_id": dashboard_id, "document": document},
             )
 
             total += len(chunk)

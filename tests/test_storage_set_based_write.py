@@ -9,15 +9,27 @@ serves requests. The write is now set-based: each statement carries a chunk of
 These tests pin the outcome, not the mechanism: the statement bound, the UPSERT
 identity, the empty-selection and append/overwrite semantics, the hand-built
 aggregate conflict target, and the cross-batch boundary.
+
+The bind form is pinned by outcome and by the parameters actually sent:
+``test_aggregate_statement_binds_one_uuid_and_one_json_document`` reads the
+executed parameters from ``before_cursor_execute`` -- one positional UUID plus
+one positional JSON document whose parsed length is the row count -- so it fails
+on any form that binds a different number of parameters, without asserting on
+SQL text.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
-from uuid import uuid4
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import event, func, select
+from asyncpg.exceptions import CardinalityViolationError
+from sqlalchemy import event, func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from mkobi.data.storage.manager import StorageManager
@@ -85,6 +97,11 @@ def _aggregates(graph_id: object, count: int) -> list[dict]:
     ]
 
 
+def _aggregate_write_count(statements: list[str]) -> int:
+    """Count the aggregate writes in a captured statement list."""
+    return sum(1 for statement in statements if "INSERT INTO aggregated_data" in statement)
+
+
 @pytest.fixture
 def statement_counter(async_test_engine: AsyncEngine) -> Iterator[list[str]]:
     """Count statements executed through this engine's connections.
@@ -107,6 +124,38 @@ def statement_counter(async_test_engine: AsyncEngine) -> Iterator[list[str]]:
     event.listen(async_test_engine.sync_engine, "before_cursor_execute", _record)
     try:
         yield statements
+    finally:
+        event.remove(
+            async_test_engine.sync_engine, "before_cursor_execute", _record
+        )
+
+
+@pytest.fixture
+def executed_aggregate_writes(
+    async_test_engine: AsyncEngine,
+) -> Iterator[list[tuple[str, object]]]:
+    """Capture ``(statement, parameters)`` for every aggregate write executed.
+
+    The asyncpg dialect is positional, so ``parameters`` arrives as a tuple of
+    post-bind-processor values with no key names. Capturing both halves is what
+    lets a test prove *what was bound* without asserting on SQL text.
+    """
+    writes: list[tuple[str, object]] = []
+
+    def _record(
+        conn: object,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        context: object,
+        executemany: bool,
+    ) -> None:
+        if "INSERT INTO aggregated_data" in statement:
+            writes.append((statement, parameters))
+
+    event.listen(async_test_engine.sync_engine, "before_cursor_execute", _record)
+    try:
+        yield writes
     finally:
         event.remove(
             async_test_engine.sync_engine, "before_cursor_execute", _record
@@ -366,3 +415,325 @@ async def test_batch_larger_than_one_statement_capacity(
         )
     ).scalar_one()
     assert count == n
+
+
+# --- 7. Published values are stored exactly --------------------------------
+#
+# Equivalence guard: passes on both bind forms by design. It pins the bytes and
+# the JSON types that reach ``aggregated_data``, so a double-encoded document
+# (a JSON string bound as JSONB) or a lost canonicalisation fails here.
+
+
+@pytest.mark.asyncio
+async def test_published_dims_and_metrics_read_back_unchanged(
+    manager: StorageManager,
+    graph_pair: tuple[object, object],
+    async_db_session: AsyncSession,
+) -> None:
+    """Every sent dims scalar and every metric value survives the write exactly.
+
+    Covers native-typed dims scalars (int, float, bool, missing, ISO datetime,
+    Unicode, embedded quotes), a nested dims mapping with a list, and metrics
+    with numeric, boolean, text, Unicode, quoted/escaped text, nested
+    mapping/list and real JSON null values.
+    """
+    dashboard, graph = graph_pair
+    sent_dims: dict[str, Any] = {
+        "region": 7,
+        "channel": True,
+        "drop_rate": 2.5,
+        "missing": None,
+        "observed_at": datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC),
+        "city": "Москва",
+        "quoted": 'he said "hi" \\ back\\slash',
+        "nested": {"beta": [1, "2", None], "alpha": True},
+    }
+    sent_metrics: dict[str, Any] = {
+        "revenue_sum": 1234.5,
+        "impressions": 42,
+        "is_partial": False,
+        "label": "канал-1",
+        "quoted": 'a "quoted" \\ value\nnew line',
+        "blank_measure": None,
+        "nested": {"outer": {"inner": [1, 2.5, None, "x"]}, "flag": True},
+        "tags": ["a", 1, None],
+        "__mkobi_coverage": {
+            "eligible_facts": 3,
+            "measures": {"revenue_sum": {"observed": 1}},
+            "pairs": {},
+        },
+    }
+    expected_dims: dict[str, Any] = {
+        "region": "7",
+        "channel": "True",
+        "drop_rate": "2.5",
+        "missing": None,
+        "observed_at": "2024-01-02T03:04:05+00:00",
+        "city": "Москва",
+        "quoted": 'he said "hi" \\ back\\slash',
+        "nested": {"alpha": "True", "beta": ["1", "2", None]},
+    }
+
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {"graph_id": graph.id, "dims": sent_dims, "metrics": sent_metrics}
+        ],
+        clear_old=False,
+    )
+
+    stored = (
+        await async_db_session.execute(
+            text(
+                "SELECT dims, dims::text AS dims_text, metrics,"
+                " jsonb_typeof(metrics -> 'revenue_sum') AS revenue_type,"
+                " jsonb_typeof(metrics -> 'is_partial') AS bool_type,"
+                " jsonb_typeof(metrics -> 'label') AS label_type,"
+                " jsonb_typeof(metrics -> 'blank_measure') AS null_type,"
+                " jsonb_typeof(metrics -> 'nested') AS object_type,"
+                " jsonb_typeof(metrics -> 'tags') AS array_type,"
+                " jsonb_typeof(metrics -> '__mkobi_coverage') AS coverage_type"
+                " FROM aggregated_data WHERE dashboard_id = :dashboard_id"
+            ),
+            {"dashboard_id": dashboard.id},
+        )
+    ).mappings().all()
+    assert len(stored) == 1
+    row = stored[0]
+
+    # The canonical text of the EXPECTED document, rendered by PostgreSQL
+    # itself: comparing jsonb text-to-text proves the stored bytes (and so the
+    # ``((dims)::text)`` index key) equal the expected canonical document
+    # without re-implementing PostgreSQL's key ordering in the test.
+    expected_dims_text = (
+        await async_db_session.execute(
+            text("SELECT CAST(:document AS jsonb)::text"),
+            {"document": json.dumps(expected_dims)},
+        )
+    ).scalar_one()
+
+    assert row["dims"] == expected_dims
+    assert row["dims_text"] == expected_dims_text
+    assert row["metrics"] == sent_metrics
+    assert row["revenue_type"] == "number"
+    assert row["bool_type"] == "boolean"
+    assert row["label_type"] == "string"
+    assert row["null_type"] == "null"
+    assert row["object_type"] == "object"
+    assert row["array_type"] == "array"
+    assert row["coverage_type"] == "object"
+
+    # APPEND of the same key replaces metrics only; dims are never updated.
+    replaced = {"revenue_sum": 1.0, "blank_measure": 0}
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {"graph_id": graph.id, "dims": sent_dims, "metrics": replaced}
+        ],
+        clear_old=False,
+    )
+    after = (
+        await async_db_session.execute(
+            text(
+                "SELECT dims::text AS dims_text, metrics FROM aggregated_data"
+                " WHERE dashboard_id = :dashboard_id"
+            ),
+            {"dashboard_id": dashboard.id},
+        )
+    ).mappings().all()
+    assert len(after) == 1
+    assert after[0]["dims_text"] == row["dims_text"]
+    assert after[0]["metrics"] == replaced
+
+
+# --- 8. Bind shape: one UUID plus one JSON document ------------------------
+#
+# The only case that fails on the previous four-array form: that form executed
+# with four positional array parameters instead of one UUID and one JSON
+# document. Everything else in this file passes on both forms by design.
+
+
+@pytest.mark.asyncio
+async def test_aggregate_statement_binds_one_uuid_and_one_json_document(
+    manager: StorageManager,
+    graph_pair: tuple[object, object],
+    executed_aggregate_writes: list[tuple[str, object]],
+) -> None:
+    """One aggregate statement binds exactly a dashboard UUID and a document.
+
+    The event hook receives post-bind-processor values positionally, so the
+    document element is already a JSON ``str``; the row count is therefore taken
+    from the parsed document, not from its character length.
+    """
+    dashboard, graph = graph_pair
+    rows = 3
+
+    executed_aggregate_writes.clear()
+    saved = await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=_aggregates(graph.id, rows),
+        clear_old=False,
+    )
+
+    assert saved == rows
+    assert len(executed_aggregate_writes) == 1
+    _statement, parameters = executed_aggregate_writes[0]
+
+    assert isinstance(parameters, tuple)
+    assert len(parameters) == 2, "the aggregate statement must bind two parameters"
+    assert isinstance(parameters[0], UUID)
+    assert parameters[0] == dashboard.id
+    assert isinstance(parameters[1], str), "the second bind is the serialized document"
+    document = json.loads(parameters[1])
+    assert isinstance(document, list)
+    assert len(document) == rows
+    assert len(document) <= StorageManager.ROWS_PER_STATEMENT
+    assert {entry["graph_id"] for entry in document} == {str(graph.id)}
+    assert {tuple(sorted(entry["dims"].items())) for entry in document} == {
+        (("region", str(index)),) for index in range(rows)
+    }
+
+
+# --- 9. Chunk seams for the managed and general shapes ---------------------
+#
+# Equivalence guard: passes on both bind forms by design. It proves the
+# statement count is still ``ceil(N / ROWS_PER_STATEMENT)`` for general storage
+# and one statement per managed publication buffer.
+
+
+@pytest.mark.asyncio
+async def test_chunk_seams_for_managed_and_general_shapes(
+    manager: StorageManager,
+    graph_pair: tuple[object, object],
+    async_db_session: AsyncSession,
+    statement_counter: list[str],
+) -> None:
+    """General storage past the ceiling and the 8 000 + 1 999 managed shape.
+
+    General storage: ``ROWS_PER_STATEMENT + 1`` rows must emit
+    ``ceil(N / ROWS_PER_STATEMENT) == 2`` statements and persist N rows.
+    Managed: an 8 000-row buffer plus an uneven 1 999-row tail must emit one
+    statement each -- 2 in total -- and persist 9 999 rows.
+    """
+    dashboard, graph = graph_pair
+    general_rows = StorageManager.ROWS_PER_STATEMENT + 1
+
+    statement_counter.clear()
+    saved = await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=_aggregates(graph.id, general_rows),
+        clear_old=False,
+    )
+    assert saved == general_rows
+    assert _aggregate_write_count(statement_counter) == 2
+
+    persisted = (
+        await async_db_session.execute(
+            select(func.count())
+            .select_from(AggregatedData)
+            .where(AggregatedData.dashboard_id == dashboard.id)
+        )
+    ).scalar_one()
+    assert persisted == general_rows
+
+    # Managed publication: one write per 8 000-row buffer, uneven tail last.
+    tail_dashboard, tail_graph = await _new_graph_pair(async_db_session)
+    tail_dashboard_id = tail_dashboard.id
+    statement_counter.clear()
+    await manager.save_aggregates(
+        dashboard_id=tail_dashboard_id,
+        aggregates=_aggregates(tail_graph.id, 8000),
+        clear_old=False,
+    )
+    assert _aggregate_write_count(statement_counter) == 1
+    # The tail must carry its own keys: the managed buffers of one publication
+    # are disjoint partitions of the extracted rows, so an uneven tail adds rows
+    # rather than upserting onto the previous buffer.
+    tail_rows = [
+        {
+            "graph_id": tail_graph.id,
+            "dims": {"region": f"tail-{index}"},
+            "metrics": {"revenue_sum": index},
+        }
+        for index in range(1999)
+    ]
+    statement_counter.clear()
+    await manager.save_aggregates(
+        dashboard_id=tail_dashboard_id,
+        aggregates=tail_rows,
+        clear_old=False,
+    )
+    assert _aggregate_write_count(statement_counter) == 1
+    tail_persisted = (
+        await async_db_session.execute(
+            select(func.count())
+            .select_from(AggregatedData)
+            .where(AggregatedData.dashboard_id == tail_dashboard_id)
+        )
+    ).scalar_one()
+    assert tail_persisted == 9999
+
+
+# --- 10. Duplicate identity inside one document ----------------------------
+#
+# Equivalence guard: passes on both bind forms by design -- the cardinality
+# refusal is PostgreSQL statement-level behaviour, not a property of the form.
+
+
+@pytest.mark.asyncio
+async def test_duplicate_identity_in_one_write_raises_and_stores_nothing(
+    manager: StorageManager,
+    graph_pair: tuple[object, object],
+    async_db_session: AsyncSession,
+) -> None:
+    """Two rows with the same canonical key in one write refuse atomically.
+
+    ``ON CONFLICT DO UPDATE`` cannot touch the same row twice in one statement;
+    the duplicate must raise ``CardinalityViolationError`` and leave no row
+    behind, rather than being deduplicated, summed or last-wins filtered.
+    """
+    dashboard, graph = graph_pair
+    dashboard_id = dashboard.id
+
+    duplicated = [
+        {"graph_id": graph.id, "dims": {"region": "dup"}, "metrics": {"v": 1}},
+        {"graph_id": graph.id, "dims": {"region": "dup"}, "metrics": {"v": 2}},
+    ]
+
+    with pytest.raises(DBAPIError) as excinfo:
+        await manager.save_aggregates(
+            dashboard_id=dashboard_id, aggregates=duplicated, clear_old=False
+        )
+    assert isinstance(excinfo.value.orig.__cause__, CardinalityViolationError)
+    assert "cannot affect row a second time" in str(excinfo.value)
+
+    await async_db_session.rollback()
+    count = (
+        await async_db_session.execute(
+            select(func.count())
+            .select_from(AggregatedData)
+            .where(AggregatedData.dashboard_id == dashboard_id)
+        )
+    ).scalar_one()
+    assert count == 0
+
+
+async def _new_graph_pair(session: AsyncSession) -> tuple[object, object]:
+    """Create a second dashboard plus its graph, isolated from the fixture's."""
+    suffix = uuid4().hex[:12]
+    dashboard = await DashboardRepository().create(
+        db=session,
+        name=f"set_based_tail_dashboard_{suffix}",
+        description="PRF-10 managed tail seam",
+    )
+    graph = await GraphRepository().create(
+        db=session,
+        dashboard_id=dashboard.id,
+        name=f"set_based_tail_graph_{suffix}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=["revenue"],
+    )
+    await session.commit()
+    return dashboard, graph
