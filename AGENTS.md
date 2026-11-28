@@ -57,4 +57,8 @@ alwaysApply: true
 18. **Agent-First / API Parity Rule**
     Every user-facing action must be accessible programmatically via an API, CLI, or callable function, sharing the same business logic as the UI. All filters, sorting, pagination, and search must be testable without browser automation. 
 
+## Code navigation
+
+- Prefer Serena for semantic code navigation, symbol lookup,
+  reference analysis, and refactoring.
 
