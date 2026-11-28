@@ -1059,6 +1059,191 @@ describe('ManagedDashboardActions open versus write, real controller', { timeout
       laneController.dispose()
     }
   })
+
+  // Task 181, criterion 4. The rendered normal user path: Start, wait for the
+  // terminal report, choose another file in the SAME mounted dialog, Start again.
+  // Before the attempt-lifetime transition the second Start created a batch and
+  // then rendered the first batch's completed result over the new draft.
+  it('Start -> terminal -> new files -> Start publishes a second batch on its own ids', { timeout: SUITE_TIMEOUT_MS }, async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    sessionStorage.clear()
+
+    const writes: string[] = []
+    const creates: Array<{ id: string; filenames: string[] }> = []
+    const uploads: Array<{ batchId: string; filename: string }> = []
+    let createdCount = 0
+
+    function batch(
+      batchId: string,
+      filenames: readonly string[],
+      overrides: Partial<BatchStatus> & { memberStatus?: IngestionMemberStatus } = {},
+    ): BatchStatus {
+      const { memberStatus = IngestionMemberStatus.DECLARED, ...rest } = overrides
+      return {
+        id: batchId,
+        dashboard_id: 'dashboard-1',
+        generation: 1,
+        status: IngestionBatchStatus.ADMITTING,
+        members: filenames.map((filename, ordinal) => ({
+          id: `${batchId}:m-${String(ordinal)}`,
+          ordinal,
+          filename,
+          extension: FileExtensionEnum.CSV,
+          status: memberStatus,
+          counts: null,
+          error: null,
+        })),
+        uploaded_members: 0,
+        prepared_members: 0,
+        progress: 0,
+        warning_revision: null,
+        incoming_dates: [],
+        cleanup_status: IngestionCleanupStatus.PENDING,
+        cleanup_error: null,
+        error: null,
+        result: null,
+        delivery_uncertain: null,
+        ...rest,
+      }
+    }
+
+    function terminal(batchId: string, filenames: readonly string[], revision: number): BatchStatus {
+      return batch(batchId, filenames, {
+        memberStatus: IngestionMemberStatus.COMPLETED,
+        status: IngestionBatchStatus.COMPLETED,
+        uploaded_members: filenames.length,
+        prepared_members: filenames.length,
+        progress: 100,
+        cleanup_status: IngestionCleanupStatus.COMPLETED,
+        result: {
+          counts: { source_rows: 2, eligible_rows: 2, excluded_rows: 0, aggregate_rows: 1 },
+          published_revision: revision,
+          incoming_dates: [],
+        },
+      })
+    }
+
+    const scheduler = createScheduler()
+    const created = createManagedBatchController({
+      api: {
+        create: (_dashboardId, inputs) => {
+          writes.push('create')
+          createdCount += 1
+          const id = `batch-${String(createdCount)}`
+          creates.push({ id, filenames: inputs.map((entry) => entry.filename) })
+          return Promise.resolve(batch(id, inputs.map((entry) => entry.filename)))
+        },
+        uploadMember: (_dashboardId, batchId, _memberId, file) => {
+          writes.push('uploadMember')
+          uploads.push({ batchId, filename: file.name })
+          const filenames = creates.at(-1)?.filenames ?? [file.name]
+          return Promise.resolve(batch(batchId, filenames, {
+            memberStatus: IngestionMemberStatus.UPLOADED,
+            uploaded_members: filenames.length,
+          }))
+        },
+        finalize: (_dashboardId, batchId) => {
+          writes.push('finalize')
+          const filenames = creates.at(-1)?.filenames ?? []
+          return Promise.resolve(terminal(batchId, filenames, createdCount === 1 ? 9 : 10))
+        },
+        getStatus: (_dashboardId, batchId) => Promise.resolve(terminal(batchId, [], 9)),
+        load: () => Promise.reject(new Error('unexpected Load')),
+        cancel: () => Promise.reject(new Error('unexpected Cancel')),
+        clearData: () => Promise.reject(new Error('unexpected reset')),
+      },
+      storage: sessionStorage,
+      identity: () => ({ actorId: 'actor-1', dashboardId: 'dashboard-1', sessionRevision }),
+      clock: scheduler.now,
+      setTimeout: scheduler.setTimeout,
+      clearTimeout: scheduler.clearTimeout,
+    })
+    if (created.ok !== true) throw new Error('expected an owned lane')
+    const laneController: ManagedBatchController = created
+
+    const fence: ManagedDataWriteFence = {
+      refreshAfterBatch: () => Promise.resolve(FENCE_OK),
+      acceptClearResult: () => Promise.resolve({ ...FENCE_OK, accepted: true }),
+      reconcileCurrentData: () => Promise.resolve(FENCE_OK),
+    }
+    function Host() {
+      const [uploadOpen, setUploadOpen] = React.useState(false)
+      return (
+        <header data-testid="host-header">
+          <div data-testid="managed-dashboard-actions">
+            <ManagedDashboardActions
+              permission="edit"
+              dashboardId="dashboard-1"
+              dashboardName="Managed Dashboard"
+              actorId="actor-1"
+              sessionRevision={sessionRevision}
+              controller={laneController}
+              fence={fence}
+              dataStatus={PackageDataStatus.EMPTY}
+              storage={sessionStorage}
+            />
+          </div>
+          <ManagedBatchUploadModal
+            open={uploadOpen}
+            controller={laneController}
+            onClose={() => { setUploadOpen(false) }}
+          />
+          <button type="button" data-testid="shell-open" onClick={() => { setUploadOpen(true) }}>shell open</button>
+        </header>
+      )
+    }
+
+    const file = (name: string, contents: string): File =>
+      new File([contents], name, { type: 'text/csv' })
+
+    try {
+      render(<Host />)
+      document.querySelector<HTMLButtonElement>('[data-testid="shell-open"]')?.click()
+      const dialog = await screen.findByRole('dialog', { name: 'Upload data' })
+
+      // Start A from the real file input.
+      await user.upload(within(dialog).getByLabelText(/file selection/i), file('a.csv', 'a,b\n1,2\n'))
+      await waitFor(() => {
+        expect(within(dialog).getByRole('button', { name: /start the batch/i })).toBeEnabled()
+      })
+      await user.click(within(dialog).getByRole('button', { name: /start the batch/i }))
+      await waitFor(() => { expect(writes).toEqual(['create', 'uploadMember', 'finalize']) })
+      await waitFor(() => { expect(dialog.textContent).toContain('Publication revision 9') })
+
+      // Choose B in the same, still-mounted dialog. A's outcome stops being the
+      // presented result the moment the new draft replaces the old one.
+      await user.upload(within(dialog).getByLabelText(/file selection/i), file('b.csv', 'c,d\n3,4\n'))
+      await waitFor(() => { expect(dialog.textContent).not.toContain('Publication revision 9') })
+      const startB = await waitFor(() => {
+        const button = within(dialog).getByRole('button', { name: /start the batch/i })
+        expect(button).toBeEnabled()
+        return button
+      })
+
+      // Start B: a second admission on B's own ids.
+      await user.click(startB)
+      await waitFor(() => {
+        expect(writes).toEqual([
+          'create', 'uploadMember', 'finalize',
+          'create', 'uploadMember', 'finalize',
+        ])
+      })
+      await waitFor(() => { expect(dialog.textContent).toContain('Publication revision 10') })
+
+      expect(creates).toEqual([
+        { id: 'batch-1', filenames: ['a.csv'] },
+        { id: 'batch-2', filenames: ['b.csv'] },
+      ])
+      // No A batch id, member id or file evidence reached B's admission.
+      expect(uploads).toEqual([
+        { batchId: 'batch-1', filename: 'a.csv' },
+        { batchId: 'batch-2', filename: 'b.csv' },
+      ])
+      expect(laneController.getSnapshot().batchId).toBe('batch-2')
+    } finally {
+      laneController.dispose()
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------

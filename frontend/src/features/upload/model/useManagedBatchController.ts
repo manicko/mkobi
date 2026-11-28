@@ -1158,6 +1158,74 @@ export function createManagedBatchController(
     }
   }
 
+  /**
+   * The attempt-lifetime boundary: retire a settled attempt for a new one.
+   *
+   * A lane outlives its attempts — the mounted dashboard reuses the same
+   * controller across dialog open/close — so the finished batch id, its
+   * projected view, its overlap/date evidence and every per-attempt budget must
+   * be released before a genuinely new admission begins. Without this, the new
+   * create's id is refused as "another batch" and the old outcome keeps
+   * rendering over the new draft.
+   *
+   * Only a definitively terminal, settled attempt under current authority can be
+   * retired, with nothing in flight and no dispatched write unresolved. When any
+   * term fails this returns `false` without touching state, so the existing
+   * refusal path stays exactly as it is — no new refusal kind or message.
+   *
+   * `admission.intentsFrozen` is permanent (set once, never cleared), so a lane
+   * whose intent persistence broke can never retire an attempt. That is a
+   * truthful refusal, not a silent no-op: the same lane cannot persist the new
+   * attempt's intent either, and `start` refuses for the same reason.
+   *
+   * Monotonic fences are never reset: `epoch`, `operationId` and
+   * `observation.sequence` keep advancing, and `observation.visible`, the clear
+   * tokens and the admission window belong to the lane, not to the attempt.
+   *
+   * Publishes nothing by itself; the caller publishes its own change.
+   *
+   * @returns whether an attempt was retired.
+   */
+  function retireSettledAttempt(): boolean {
+    const view = state.view
+    if (state.disposed || state.revoked) return false
+    if (!isAuthorityCurrent()) return false
+    if (state.inFlight !== null) return false
+    if (observation.readOperationId !== null) return false
+    if (admission.ambiguous !== null) return false
+    if (admission.intentsFrozen) return false
+    if (view === null || view.ok !== true) return false
+    if (!isBatchTerminal(view.status)) return false
+    if (state.phase !== 'idle' && state.phase !== 'draft') return false
+
+    // Zero the live token and drop the retired attempt's timer/read FIRST, so no
+    // response or callback that settles afterwards can match a live run.
+    endObservation()
+    state.batchId = null
+    state.view = null
+    state.fault = null
+    state.overlap = null
+    state.indexedDates = Object.freeze([])
+    state.progress = Object.freeze({})
+    state.transfer = Object.freeze([])
+    // The decision key is "<generation>:<warningRevision>", and a new batch
+    // restarts at generation 1: a retained decision would let the new attempt
+    // skip the mandatory Load confirmation.
+    admission.loadDecisions = new Map<string, ManagedBatchLoadDecision>()
+    observation.pollArmed = false
+    observation.reads = 0
+    observation.startedAt = null
+    observation.windowMs = null
+    observation.retries = 0
+    observation.stop = null
+    observation.signal = null
+    // `uncertain` is cleared only because the attempt is retired: after
+    // `batchId → null` every read refuses `zero_owner` and no ambiguity can feed
+    // the next overlap computation. It is never cleared as a way to unlock.
+    observation.uncertain = null
+    return true
+  }
+
   function dispose(): void {
     if (state.disposed) return
     state.disposed = true
@@ -1421,6 +1489,10 @@ export function createManagedBatchController(
   }
 
   function applyDraft(members: readonly BatchDraftMember[]): ManagedBatchDraftSuccess {
+    // A new draft is never the previous attempt's success: a settled attempt is
+    // retired before its members replace the draft, so its batch id, view and
+    // read budget cannot outlive the draft that produced them.
+    if (members.length > 0) retireSettledAttempt()
     state.draft = Object.freeze(members.map((member, ordinal) => Object.freeze({ ...member, ordinal })))
     state.phase = state.draft.length === 0 ? 'idle' : 'draft'
     publish()
@@ -1489,6 +1561,11 @@ export function createManagedBatchController(
     // The budget is checked BEFORE the first dispatch: nothing is sent, and
     // nothing is persisted, when the admission window is already spent.
     if (isBudgetSpent()) return Promise.resolve(refusal('budget'))
+
+    // An explicit new admission retires a settled prior attempt even when the
+    // draft is unchanged, so a caller outside React starts a genuinely new
+    // attempt instead of being refused against the finished one.
+    retireSettledAttempt()
 
     const { operationId } = beginOperation('starting')
     // The window opens at the create dispatch, with one clock read.
