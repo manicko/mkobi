@@ -2,11 +2,14 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import type {
   PackageChartDefinition,
+  PackageFilterDefinition,
   PackageLayoutDefinition,
 } from '../../../shared/types/api.types'
+import type { OptionPage } from '../../../shared/types/managedDashboard.types'
 import { ManagedDashboardLayout } from '../ui/managed/ManagedDashboardLayout'
 import {
   UNKNOWN_CHART_REFERENCE_MESSAGE,
+  captureSelectedLabels,
   resolveLayoutSections,
   resolveSectionCharts,
   sectionGridColumns,
@@ -200,5 +203,67 @@ describe('ManagedDashboardLayout', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(
       screen.getByText(new RegExp(UNKNOWN_CHART_REFERENCE_MESSAGE)),
     ).toBeInTheDocument()
+  })
+})
+
+/**
+ * Task 183: the pure selection-transition capture. It reports only the labels
+ * the currently accepted pages supply for the values being selected, so the
+ * view can retain them across the query-key change without caching a page,
+ * promoting a row value or inventing selection validity.
+ */
+const capturedControl: PackageFilterDefinition = {
+  id: 'audience',
+  label: 'Audience',
+  kind: 'select',
+  binding: 'row',
+  field: 'audience',
+  scope: 'global',
+  chart_ids: [],
+  required: true,
+}
+
+const capturedPage: OptionPage = {
+  control_id: 'audience',
+  total_count: 2,
+  offset: 0,
+  limit: 100,
+  values: [
+    { value: 'Adults 18+', label: 'Adults 18+' },
+    { value: 'adults-25', label: 'Adults 25+' },
+    { value: '2026', label: 'Year 2026' },
+  ],
+  validity: null,
+}
+
+describe('captureSelectedLabels', () => {
+  it('reports the accepted page label for a scalar, array and numeric selection', () => {
+    expect(captureSelectedLabels([capturedPage], [capturedControl], { audience: 'Adults 18+' }))
+      .toEqual({ audience: { 'Adults 18+': 'Adults 18+' } })
+    expect(captureSelectedLabels([capturedPage], [capturedControl], { audience: ['adults-25'] }))
+      .toEqual({ audience: { 'adults-25': 'Adults 25+' } })
+    expect(captureSelectedLabels([capturedPage], [capturedControl], { audience: 2026 }))
+      .toEqual({ audience: { '2026': 'Year 2026' } })
+  })
+
+  it('skips a null and a structured interval selection and omits an unlabelled control', () => {
+    expect(captureSelectedLabels([capturedPage], [capturedControl], {
+      audience: null,
+      period: { start: '2026-01-01', end: '2026-01-31' },
+    })).toEqual({})
+  })
+
+  it('omits a value no accepted page names and a control the pages never label', () => {
+    expect(captureSelectedLabels([capturedPage], [capturedControl], { audience: 'missing' })).toEqual({})
+    expect(captureSelectedLabels([capturedPage], [], {})).toEqual({})
+  })
+
+  it('resolves a value from the first page that names it and never promotes a row value', () => {
+    const duplicate: OptionPage = { ...capturedPage, values: [{ value: 'adults-25', label: 'Duplicate' }] }
+    expect(captureSelectedLabels([capturedPage, duplicate], [capturedControl], { audience: ['adults-25'] }))
+      .toEqual({ audience: { 'adults-25': 'Adults 25+' } })
+    // `validity.valid` is not a label: the capture carries presentation evidence only.
+    const eligible: OptionPage = { ...capturedPage, values: [], validity: { control_id: 'audience', valid: ['promoted'], invalid: [] } }
+    expect(captureSelectedLabels([eligible], [capturedControl], { audience: 'promoted' })).toEqual({})
   })
 })

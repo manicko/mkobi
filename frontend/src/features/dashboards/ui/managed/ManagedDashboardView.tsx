@@ -68,7 +68,7 @@ import {
 import { ManagedChartCard } from './ManagedChartCard'
 import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
-import { resolveFigureCaptions, resolveV2DashboardPresentation, acceptedSelectionLabels } from './managedDashboardLayoutState'
+import { resolveFigureCaptions, resolveV2DashboardPresentation, acceptedSelectionLabels, captureSelectedLabels } from './managedDashboardLayoutState'
 import { pairFramesFor, pairMemberRailText } from './managedDashboardPairFrames'
 import { drawsDurationRail } from '../charts/managedChartV2Figure'
 import type { PairFrame } from '../charts/managedChartPairFrame'
@@ -1090,6 +1090,17 @@ function ManagedV2DashboardView({
   }
 
   const handleChange = (id: string, value: ManagedControlValue) => {
+    // Capture the newly selected value's accepted label before the selection
+    // replaces the query key. In the same commit the new key has no accepted
+    // data, so `basePages` is empty and the retention effect below could never
+    // offer this value a label — exactly the blank control when the replacement
+    // read fails or is still in flight. The capture reads the same accepted
+    // pages and selection shape the effect uses and writes presentation labels
+    // only, into the same scope-keyed container the effect prunes.
+    const captured = captureSelectedLabels(acceptedPages, filters, { ...selections, [id]: value })
+    if (Object.keys(captured).length > 0) {
+      setRetainedLabels((previous) => retainSelectionLabels(previous, labelScope, captured))
+    }
     if (operation.current && (id !== yearControl?.id || operation.current.scope === 'structure')) stopOption()
     setSelection(id, value)
   }

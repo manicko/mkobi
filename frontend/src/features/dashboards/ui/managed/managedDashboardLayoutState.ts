@@ -22,6 +22,7 @@ import type {
 import type { MeasureOption, OptionPage } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedV2QueryRequest } from '../../api/managedDashboardApi'
 import { ManagedRequestSlot, resolveRequestSlot } from '../../model/managedDashboardState'
+import type { ManagedControlSelections } from '../../model/managedDashboardState'
 import { acceptedOptionLabel } from '../../model/managedDashboardExportSnapshot'
 import theissV2Presentation from './theissV2Presentation.json'
 import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
@@ -265,4 +266,34 @@ export function acceptedSelectionLabels(
     }
   }
   return labels
+}
+
+/**
+ * The accepted page labels a selection transition carries forward.
+ *
+ * A selection change replaces the query key in the same commit, so the pages
+ * that named the newly selected value disappear before the replacement read can
+ * supply a new label. Capturing the page-supplied labels here — from the pages
+ * accepted by the current render — lets the view retain them across that gap.
+ *
+ * Value normalization mirrors the view's own selection reading: an array, a
+ * string or a number contributes values; `null` and a structured interval are
+ * skipped. A control the pages never label is omitted. A label is presentation
+ * evidence only: it never proves selection validity, carries no ids and changes
+ * no request.
+ */
+export function captureSelectedLabels(
+  pages: readonly OptionPage[],
+  filters: readonly PackageFilterDefinition[],
+  selections: ManagedControlSelections,
+): Record<string, Record<string, string>> {
+  const captured: Record<string, Record<string, string>> = {}
+  for (const [controlId, value] of Object.entries(selections)) {
+    const values = Array.isArray(value) ? value
+      : typeof value === 'string' || typeof value === 'number' ? [String(value)] : []
+    if (values.length === 0) continue
+    const labels = acceptedSelectionLabels(filters, controlId, pages, values)
+    if (Object.keys(labels).length > 0) captured[controlId] = labels
+  }
+  return captured
 }

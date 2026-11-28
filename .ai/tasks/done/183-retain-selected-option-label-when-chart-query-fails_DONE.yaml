@@ -1,0 +1,60 @@
+id: '183'
+title: Retain a selected option label when the replacement chart request fails
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: bugfix
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: Full-data query follow-up
+problem: >-
+  On dfd9e67a the accepted audience options include all 18+. Selecting it replaces
+  the market query key. When that request fails with 503, the heading/request
+  still say all 18+ but the audience Select is blank.
+  Existing selected-label retention does not capture the newly selected option
+  before its source page disappears. This is an uncovered error transition,
+  separate from task 156's successful-response page replacement.
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    optional: true
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+    optional: true
+architecture:
+  - >-
+    Capture the selected value's known display label from the already accepted
+    option page at the selection transition, before changing the query key.
+    Reuse the existing scoped retained-label model and accepted label helpers.
+    Keep presentation evidence separate from selection validity and query data.
+  - >-
+    Preserve actor/session/dashboard/data-generation fencing and prune labels
+    when selection or authority changes. No global cache, raw-id fallback,
+    invented validity, dummy options, stale chart data or forced remount.
+  - >-
+    Do not change query coordination, server timeouts, filter values, API
+    requests or export snapshot admission. The visible request error remains.
+acceptance_criteria:
+  - >-
+    A rendered integration test uses the real view/controller: accept an option
+    page, select a previously unselected audience, reject the replacement chart
+    requests with a typed 503, and assert that the Select and heading retain
+    the known label and requests retain the exact selected value. No manually
+    injected selectedLabels prop. The test fails before the fix.
+  - >-
+    Exercise the loading transition and successful retry. Unknown values with
+    no accepted label remain unresolved; opaque parameter values do not gain a
+    raw-id fallback. Authority/dashboard/generation changes cannot leak labels.
+  - >-
+    Existing 156 paging/search, invalid selection, export and authority tests
+    stay green. Run focused view/filter tests, frontend lint and tsc -b.
+  - >-
+    Keep the pure label-retention transition callable/testable without a
+    browser. Codex owns the final live 503/retry check after delivery.
+ownership: >-
+  You are not alone in the workspace. Do not revert other agents' edits or
+  modify the running user services. Task 182 investigates the independent
+  backend/query-contention branch; do not implement its remedy here.

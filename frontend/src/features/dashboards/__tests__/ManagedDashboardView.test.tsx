@@ -47,7 +47,11 @@ vi.mock('../ui/charts/PlotlyChart', () => ({
 }))
 
 import { ManagedDashboardView } from '../ui/managed/ManagedDashboardView'
-import { managedSelectionsStorageKey, managedV2SelectionsStorageKey } from '../model/managedDashboardState'
+import {
+  MANAGED_V2_SAVED_CONTROL_VERSION,
+  managedSelectionsStorageKey,
+  managedV2SelectionsStorageKey,
+} from '../model/managedDashboardState'
 import {
   buildExpectedGeneration,
   buildManagedGeneration,
@@ -1997,5 +2001,216 @@ describe('ManagedDashboardView compact selection labels (task 156 recheck)', () 
     expect(analyticalReads()).toBe(beforeSearch)
     // The committed selection itself is untouched by presentation.
     expect(post.mock.calls.at(-1)![1].entity_scope?.category_ids).toEqual(['category-a'])
+  })
+})
+
+/**
+ * Task 183: a selection change replaces the query key in the same commit, so
+ * until the replacement read is accepted the accepted pages are gone. The view
+ * must capture the newly selected value's page-supplied label *before* that key
+ * change instead of relying on a later accepted response. These cases drive the
+ * real host, controller and query client; no `selectedLabels` prop is injected.
+ */
+describe('ManagedDashboardView retained selection labels across a chart read failure (task 183)', () => {
+  /** Answer every request from `dashboard`'s accepted generation. */
+  function acceptAll(dashboard: DashboardDetail) {
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+  }
+
+  /** Every recorded chart request body for one audience value. */
+  function scopedBodies(audience: string): DashboardPackageQueryRequest[] {
+    return post.mock.calls.map(([, request]) => request)
+      .filter((request) => request.audience === audience && (request.chart_ids?.length ?? 0) > 0)
+  }
+
+  /** Wait for the accepted market chart. A V2 card hides the V1 "Ready" chip. */
+  async function expectV2Chart() {
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
+    expect(screen.getAllByTestId('plotly-values').length).toBeGreaterThan(0)
+  }
+
+  it('keeps the selected audience label and the exact request value when the replacement read fails', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => request.audience === 'Adults 25+'
+      ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await expectV2Chart()
+
+    await choose('Audience', 'Adults 25+')
+    expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
+
+    // The Select text is the discriminating proof: the accepted page that named
+    // "Adults 25+" disappeared with the failed replacement read, so without the
+    // pre-change capture MUI finds no matching MenuItem and renders it blank.
+    // The summary heading is NOT discriminating — `labelFor` falls back to the
+    // raw request value, which is already a human string for this fixture — but
+    // it pins that the fix does not break the heading.
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
+    expect(screen.getByText(/All categories · Rating · Adults 25\+/)).toBeInTheDocument()
+
+    // Both scoped reads carry the exact selected value, and no chart of the
+    // previous selection stays on screen.
+    const bodies = scopedBodies('Adults 25+')
+    expect(bodies.some((request) => request.chart_ids?.includes('annual'))).toBe(true)
+    expect(bodies.some((request) => request.chart_ids?.includes('channels'))).toBe(true)
+    expect(screen.queryByTestId('plotly-values')).not.toBeInTheDocument()
+  })
+
+  it('keeps the captured label while the replacement read is in flight and shows no chart for it', async () => {
+    const dashboard = makeV2Dashboard()
+    const heldMarket = hold<{ data: DashboardPackageQueryResponse }>()
+    const heldStructure = hold<{ data: DashboardPackageQueryResponse }>()
+    let marketRequest: DashboardPackageQueryRequest | undefined
+    let structureRequest: DashboardPackageQueryRequest | undefined
+    post.mockImplementation((_url, request) => {
+      if (request.audience === 'Adults 25+') {
+        if (request.chart_ids?.includes('annual')) {
+          marketRequest = request
+          return heldMarket.promise
+        }
+        structureRequest = request
+        return heldStructure.promise
+      }
+      return Promise.resolve({ data: makeV2Response(request, dashboard) })
+    })
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await expectV2Chart()
+
+    await choose('Audience', 'Adults 25+')
+    expect(await screen.findByText(MANAGED_LOADING_MESSAGE)).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
+    expect(screen.queryByTestId('plotly-values')).not.toBeInTheDocument()
+
+    await act(async () => {
+      heldMarket.resolve({ data: makeV2Response(marketRequest!, dashboard) })
+      heldStructure.resolve({ data: makeV2Response(structureRequest!, dashboard) })
+      await Promise.all([heldMarket.promise, heldStructure.promise])
+    })
+    await expectV2Chart()
+  })
+
+  it('re-issues and restores the charts and the selected label on a later selection change', async () => {
+    const dashboard = makeV2Dashboard()
+    let failing = true
+    post.mockImplementation((_url, request) => failing && request.audience === 'Adults 25+'
+      ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await expectV2Chart()
+    await choose('Audience', 'Adults 25+')
+    expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
+
+    // There is no retry affordance: the failed read is never refetched and
+    // re-selecting the same value does not change the query key. AC-2's
+    // "successful retry" is read as a subsequent selection change that
+    // re-issues the read and restores the accepted charts and the label.
+    failing = false
+    await choose('Audience', 'All')
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    await choose('Audience', 'Adults 25+')
+    await expectV2Chart()
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
+    expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
+    expect(scopedBodies('Adults 25+').length).toBeGreaterThan(0)
+  })
+
+  it('leaves an unknown value unresolved and never promotes an opaque parameter id', async () => {
+    const dashboard = makeV2Dashboard()
+    const authority = getAuthenticatedSessionAuthority()
+    sessionStorage.setItem(managedV2SelectionsStorageKey('actor-1', dashboard.id), JSON.stringify({
+      version: MANAGED_V2_SAVED_CONTROL_VERSION,
+      actorId: 'actor-1',
+      sessionRevision: authority.revision,
+      dashboardId: dashboard.id,
+      fingerprint: 'fp-abc',
+      resetEpoch: 2,
+      selections: { audience: 'Adults 18+', category: ['missing-category'], entities: ['opaque-entity'] },
+    }))
+    post.mockImplementation((_url, request) => {
+      const response = makeV2Response(request, dashboard)
+      for (const page of response.options) {
+        // The accepted pages name neither value and report nothing about them,
+        // so no accepted label (and no row-option proof) exists for either.
+        if (page.control_id === 'category' || page.control_id === 'entities') {
+          page.values = []
+          page.validity = { control_id: page.control_id, valid: [], invalid: [] }
+        }
+      }
+      return Promise.resolve({ data: response })
+    })
+    renderView(dashboard)
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
+
+    const category = screen.getByRole('combobox', { name: 'Category' })
+    expect(category).toHaveTextContent('Unresolved selection')
+    expect(category.textContent).not.toContain('missing-category')
+    const entities = screen.getByRole('combobox', { name: 'Entities' })
+    expect(entities).toHaveTextContent('Unresolved selection')
+    expect(entities.textContent).not.toContain('opaque-entity')
+  })
+
+  it('keeps the captured label across a re-render with no authority, dashboard or generation change', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => request.audience === 'Adults 25+'
+      ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const view = renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await expectV2Chart()
+    await choose('Audience', 'Adults 25+')
+    expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
+
+    // Unconditional: no authority, dashboard or generation transition happens
+    // here, so the labelScope string is unchanged. The label survives the
+    // retention effect's own prune pass without any scope transition.
+    view.rerenderDashboard(makeV2Dashboard())
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
+    expect(screen.getByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
+  })
+
+  it('cannot leak a retained label into another dashboard scope', async () => {
+    const first = makeV2Dashboard()
+    acceptAll(first)
+    const view = renderView(first)
+    await choose('Audience', 'Adults 18+')
+    await expectV2Chart()
+    await choose('Audience', 'Adults 25+')
+    await waitFor(() => expect(scopedBodies('Adults 25+').map((request) => request.chart_ids))
+      .toEqual(expect.arrayContaining([['annual'], ['channels']])))
+
+    // The second dashboard restores the same audience value but its accepted
+    // pages name neither the value nor any eligible row value, so only a leaked
+    // label could render it.
+    const second = { ...makeV2Dashboard(), id: 'managed-2' }
+    sessionStorage.setItem(managedV2SelectionsStorageKey('actor-1', second.id), JSON.stringify({
+      version: MANAGED_V2_SAVED_CONTROL_VERSION,
+      actorId: 'actor-1',
+      sessionRevision: view.authority.sessionRevision,
+      dashboardId: second.id,
+      fingerprint: 'fp-abc',
+      resetEpoch: 2,
+      selections: { audience: 'Adults 25+' },
+    }))
+    post.mockImplementation((_url, request) => {
+      const response = makeV2Response(request, second)
+      for (const page of response.options) {
+        if (page.control_id === 'audience') {
+          page.values = []
+          page.validity = null
+        }
+      }
+      return Promise.resolve({ data: response })
+    })
+    view.rerenderDashboard(second)
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: 'Adults 25+' }))
+
+    // The previous dashboard's retained map is scoped, so the value stays
+    // unresolved here instead of borrowing the old scope's label.
+    expect(screen.getByRole('combobox', { name: 'Audience' })).not.toHaveTextContent('Adults 25+')
   })
 })
