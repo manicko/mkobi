@@ -6,11 +6,12 @@
 > The publication-timeout diagnosis is retained. Several 2026-11-27 conclusions
 > are **withdrawn** because their benchmarks compared different work; one
 > recommendation (a bind-form change) is new and measured. Nothing here is an
-> accepted optimization: `G-IMPORT-PERF` stays open, and `validate_gate` stays
-> `pending` for Codex.
+> deployed optimization: `G-IMPORT-PERF` stays open. Codex accepted this corrected
+> research at `4cfcd3cc`; [task 180](../tasks/todo/180-use-single-json-bind-for-aggregate-publication.yaml)
+> requires verification through the actual production writer and full-size flow.
 
 Status: research only. No production code, schema, API, progress, configuration
-or service was changed. `validate_gate: pending`; verification owner Codex.
+or service was changed by the research task. Research validation passed; verification owner Codex.
 
 Signed: researcher
 

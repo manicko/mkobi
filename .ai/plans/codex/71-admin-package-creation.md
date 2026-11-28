@@ -40,16 +40,16 @@ Library references verified by the researcher: [MUI asynchronous Autocomplete](h
 | [171](../../tasks/done/171-complete-package-creation-metadata_DONE.yaml) | Description and atomic name-conflict handling | None | DeepSeek | Accepted |
 | [172](../../tasks/done/172-add-package-creation-clients-and-form-model_DONE.yaml) | Callable clients and pure creation rules | 170, 171 | DeepSeek | Accepted |
 | [173](../../tasks/done/173-add-paged-dashboard-package-picker_DONE.yaml) | Searchable bounded package picker | 172 | DeepSeek | Accepted |
-| [174](../../tasks/todo/174-integrate-package-dashboard-creation.yaml) | Existing form integration and user/API docs | 171, 172, 173 accepted | DeepSeek | Reopened, focused correction ready |
-| `G-ADMIN-CREATE` | Independent API and live form acceptance | 174 correction | Codex | In progress; package creation live check passed |
+| [174](../../tasks/done/174-integrate-package-dashboard-creation_DONE.yaml) | Existing form integration and user/API docs | 171, 172, 173 accepted | DeepSeek | Accepted at 4cfcd3cc |
+| `G-ADMIN-CREATE` | Independent API and live form acceptance | 170–174 accepted | Codex | Accepted at 4cfcd3cc |
 
-No user decision or external input blocks this feature. Tasks 170–173 are accepted; 174 needs mode-aware completion preserving blank-mode behavior. Keep the correction within the existing form/management ownership; do not rebuild the accepted catalog, clients or picker.
+All tasks 170–174 and the composite gate are accepted. The earlier 174 regression and its correction remain in the dated review history below; no active admin-creation implementation remains.
 
 Codex must execute `G-ADMIN-CREATE` immediately after delivery: inspect the production diff; verify a second fixture package and a large synthetic catalog through callable/API tests; verify atomic creation, conflict and rollback; then consume a disposable live admin target. In the browser, verify keyboard selection, stale-search handling, page replacement, selection retention, 390 px and desktop layouts, both creation modes, one apply request, navigation to the returned managed dashboard and Upload data availability. Confirm the package's charts/filter/layout binding and zero publication without uploading the 35-file inventory. This gate requires no capacity rerun, full-data import or production deployment. Preserve unrelated user containers and data; clean only the owned disposable target.
 
 Run focused backend/client/picker/form checks per task, existing package resource/lifecycle regressions for backend changes, and frontend lint/typecheck/build/full suite once after final integration. Record exact commands/revisions and limitations. Keep DONE YAML status and validation state truthful: `status: done` means delivered; `validate_gate: pending` remains until Codex accepts it. Do not leave a delivered task labeled pending merely because it moved folders.
 
-No calendar ETA is supported. A01 remains 0/1 accepted until its composite gate passes. Historical functional MVP acceptance and the reopened B06 repair are tracked in the roadmap.
+A01 is 1/1 accepted (100%). The independent import performance and repeated-admission work remains in the roadmap.
 
 ## Codex review completed 2026-11-28
 
@@ -60,3 +60,11 @@ The general 082 seeder refused its obsolete one-CSV V1/V2 retained-contract assu
 **174 reopened:** blank creation also navigated to `/dashboard/e2fd7ab3-110d-4707-b77b-953f5e58b3c7`. The agreed contract preserves Admin completion for blank mode. The shared `onCreated(id)` routes both modes into an unconditional navigate. Correct that boundary and add a mode-specific regression; no requirement decision is missing. Narrow-width, multi-page/stale-search and composite recovery acceptance remain to finish after the correction; green component cases are not presented as those live results.
 
 The stopped owned project was retired with its exact compose file/project using `down -v --remove-orphans`. Subsequent project-label container, volume and network listings are empty. No user dev/test/Qdrant resources or real uploads were changed. Reviewed outcomes and dependency history remain here; accepted 170–173 are removed from the active roadmap graph.
+
+## Batch 62 acceptance at 4cfcd3cc
+
+174's mode-aware correction is independently accepted on 2026-11-28. Full current frontend checks passed **92 files / 1789 tests**, lint and TypeScript/Vite build. In a fresh owned target, real Blank creation closed/refreshed the form and stayed at `/admin`; real Package creation used keyboard selection, retained an edited name/selected descriptor through a no-match catalog search, froze fields in flight, issued exactly one apply and navigated to its returned UUID. The 390x844 form measured x=0..390 with no horizontal overflow; desktop continuation was checked at 1920x1080. Upload data opened without an audience or preloaded data.
+
+Catalog bounds, multiple fixture definitions, paging/large-result behavior, stale-search and failure/session races remain supported by the maintained independent API/client/picker/form tests. Live catalog contained one registered package; enabled/disabled page controls were inspected, not represented as a live multi-page catalog. No multi-million-row data import is required for A01. The unrelated sequential-admission defect found during B06 testing is now task 181; it does not invalidate package creation.
+
+The owned target/browser were closed and scoped Compose containers/volumes/network removed. No user stack was changed. Composite A01 is accepted; its completed nodes are removed from the active roadmap graph.

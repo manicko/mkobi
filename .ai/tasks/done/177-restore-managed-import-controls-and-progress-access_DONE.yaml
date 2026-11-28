@@ -5,8 +5,21 @@ executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: bugfix
 status: done
-validate_gate: pending
+validate_gate: passed
 codex_review:
+  verdict: accepted
+  reviewed_on: '2026-11-28'
+  revision: 4cfcd3cc
+  evidence: >-
+    Existing 1789-test suite and both prior failing Codex real-projection cases
+    pass. Live queued import Hide/reopen preserves the same batch, blocks Start/
+    draft/reset, resumes reads only and sends no duplicate mutation. Releasing
+    the owned worker completed revision 1 and re-enabled normal controls.
+  follow_up: >-
+    A second explicit admission in the same mounted dashboard exposed old
+    controller batchId retention, now task 181. This is separate from the fixed
+    reason discriminator; B06/G-BATCH-CONTROLS stays open on 181.
+codex_review_0c8aabdd:
   verdict: reopened
   reviewed_on: '2026-11-28'
   revision: 0c8aabdd

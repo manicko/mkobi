@@ -5,7 +5,18 @@ executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: bugfix
 status: done
-validate_gate: pending
+validate_gate: passed
+codex_review:
+  verdict: accepted
+  reviewed_on: '2026-11-28'
+  revision: 4cfcd3cc
+  evidence: >-
+    Pure producer-evidence projection and UI/ARIA branch reviewed. Independent
+    full frontend run passed 1789 tests; lint/build passed. The all-prepared
+    nonterminal branch removes server percent and aria-valuenow without
+    claiming commit or a running SQL substep. Confirmation and terminal branches
+    retain existing contracts. The live small import completed correctly; no
+    full-size live finalization-duration or throughput claim is made.
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/72-managed-import-performance.md

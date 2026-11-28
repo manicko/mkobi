@@ -5,7 +5,24 @@ executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
 status: done
-validate_gate: pending
+validate_gate: passed
+codex_review:
+  verdict: accepted_as_research
+  reviewed_on: '2026-11-28'
+  revision: 4cfcd3cc
+  report_commit: 6c635ff6
+  evidence: >-
+    Corrected attribution/withdrawals and bounded owned benchmark reviewed.
+    Independent three-pair 32000-row reproduction persisted identical values
+    with no conflicts: array median 1863.3 ms/write, recordset 1168.6, about
+    37 percent lower. Absolute timings were host-load sensitive and do not
+    establish production-driver or full-inventory gains. Owned probe removed.
+  decision: >-
+    Task 180 authorizes one typed JSON bind through the real writer, preserving
+    validation/canonicalization and exact conflict semantics. No index removal,
+    COPY/staging, deadline increase or caching is authorized. Same-statement
+    duplicate keys must retain cardinality-error behavior, not last-write-wins.
+  gate: G-IMPORT-PERF remains open until measured implementation and full-size proof.
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/72-managed-import-performance.md
@@ -198,7 +215,7 @@ research_20261127:
       - bench_explain
       - idx176_all_indexes_insert
     shared_image_left_in_place: postgres:18-bookworm
-codex_review:
+codex_review_0c8aabdd:
   verdict: reopened
   reviewed_on: '2026-11-28'
   revision: 0c8aabdd

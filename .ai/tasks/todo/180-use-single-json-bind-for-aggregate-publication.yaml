@@ -1,0 +1,108 @@
+id: '180'
+title: Replace aggregate array binds with one typed JSON recordset document
+roadmap_milestone: P01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['176', '179']
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: Review of batch 62 and task 180 authorization
+description: >-
+  Corrected research identifies repeated UUID/JSONB-array bind encoding as an
+  avoidable publication cost. The parameterized jsonb_to_recordset prototype
+  preserves the existing conflict target and persisted values while reducing
+  measured write time. Apply the smallest writer-only change and verify it
+  through the actual SQLAlchemy/asyncpg production path, not only raw asyncpg.
+files:
+  - path: src/mkobi/data/storage/manager.py
+    targets: [StorageManager._write_set_based]
+  - path: tests/test_storage_manager.py
+  - path: tests/dashboard_packages/test_batch_publication.py
+    purpose: Reuse current worker/publication rollback and boundary regressions.
+    optional: true
+  - path: .ai/research/176-managed-import-performance/reproduce.py
+    purpose: Replace CLI print calls with the required module logging; add only a minimal actual-driver comparison if reused, not a benchmark framework.
+architectural_decision:
+  payload: >-
+    Keep canonicalizing each dims mapping through the current storage function.
+    Build one bounded Python list of objects containing graph_id as a UUID
+    string and the canonical dims and unchanged metrics. Bind this once as
+    JSONB through SQLAlchemy, alongside one typed dashboard UUID bind. Feed
+    jsonb_to_recordset into the existing insert-from-select. Do not stringify a
+    Python JSON document and then JSONB-bind that string (double encoding).
+  query: >-
+    Use a declared record projection graph_id UUID, dims JSONB, metrics JSONB.
+    Preserve the exact dashboard_id/graph_id/(dims::text) conflict target and
+    replacement of metrics only. Keep the plain-insert on_conflict=false path
+    and clear_old semantics equivalent. No user value may enter SQL text or
+    identifier construction. Keep SQLAlchemy Core composition and transaction
+    ownership at their current boundaries.
+  compatibility: >-
+    Retain validation, graph ownership checks, canonical scalar/string/null
+    identity, nested JSON and measure/coverage values, return counts, streaming,
+    existing statement row ceiling and the managed 8000-row publication ceiling.
+    Do not remove indexes, create staging tables, change schema/grain, use COPY,
+    cache guards, parallelize writes, raise limits/deadlines or commit per chunk.
+  duplicates: >-
+    Preserve the existing semantics exactly: separate statements can update an
+    existing key; duplicate canonical keys within one ON CONFLICT DO UPDATE
+    statement raise a cardinality error and roll back. Do not deduplicate, sum
+    or silently keep the last row inside a document. The research report's
+    phrase about duplicate keys being resolved is not an authorization to
+    change this contract.
+implementation_steps:
+  - >-
+    Pin a baseline and use an owned PostgreSQL sandbox with the deployed schema,
+    indexes, durability and finite resources. Compare array and JSON document
+    forms through actual AsyncSession execution with current JSONB codecs.
+    Keep the source tree served by the user's dev containers unchanged during
+    negative controls; use isolated copies/variants.
+  - >-
+    Implement the typed document form only inside _write_set_based, keeping
+    callers and public APIs unchanged. Keep constants/settings in their current
+    model locations; avoid introducing a parallel writer or feature flag.
+  - >-
+    Prove stored value/key and update/rollback equivalence, then run repeated
+    matched performance comparisons. If the actual driver path does not show a
+    reproducible improvement, report the evidence to Codex before landing an
+    unjustified production change; do not tune unrelated resources to pass.
+acceptance_criteria:
+  - >-
+    Actual PostgreSQL read-back is identical for canonical dims::text and every
+    metric, with numeric/boolean/text canonicalization, Unicode, quoted strings,
+    nested mappings/lists and real JSON null. Integer/string-equivalent dims
+    still address the same key; missing values never become zeros or empty
+    strings. Graph/dashboard isolation and blank-measure coverage are preserved.
+  - >-
+    APPEND updates replace only metrics for an existing key; plain insertion
+    and OVERWRITE/empty behavior remain correct. Duplicate keys within one
+    statement and invalid data still refuse atomically. A late failure during
+    real multi-graph publication leaves the prior revision/data/options intact.
+    Existing cancellation/lease/generation and 8000/1999 boundary checks pass.
+  - >-
+    The real writer is exercised with an 8000-row managed shape, an uneven tail
+    and a general-storage input spanning its existing per-statement ceiling.
+    No statement exceeds the current bounds. Tests verify actual stored rows
+    and failure behavior, not merely the presence of jsonb_to_recordset text.
+  - >-
+    Run at least three matched actual-driver comparisons on identical rows,
+    transaction/index state and resources, both empty and with a representative
+    250000 retained rows. Target at least 20 percent lower
+    median write wall time (conservative relative to the prototype's 37-47
+    percent observations), consistent direction per pair, unchanged values,
+    memory bounded by the same buffers, and no material WAL amplification.
+    Record all samples, CPU/memory, codec/driver versions and concurrent load.
+    Absolute sub-second timing and full-import gains are not assumed.
+  - >-
+    Run meaningful storage/managed publication regressions and backend lint/
+    declared typecheck. Leave the user's services, data, imports and unrelated
+    dirty files untouched. Any changed Python benchmark output uses logging.
+handoff: >-
+  Codex reviews the actual-driver evidence immediately on delivery, pins an
+  attributable candidate and executes the existing owned 35-member public-flow
+  measurement under unchanged approved bounds. G-IMPORT-PERF closes only on
+  measured whole-flow improvement and unchanged committed data, not on this
+  task's unit tests or the research prototype alone.
