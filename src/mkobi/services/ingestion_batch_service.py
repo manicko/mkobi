@@ -18,7 +18,7 @@ from mkobi.core.security import AsyncRateLimiter
 from mkobi.core.task_queue import ensure_batch_delivery
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.graphs import Graph
-from mkobi.db.models.filters import Filter
+from mkobi.db.models.filters import Filter, dashboard_filters
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.models.ingestion_batch import IngestionBatch
@@ -184,8 +184,9 @@ class IngestionBatchService(IIngestionBatchService):
         require_transition(set(binding.runtime_ids.graphs) == set(expected_graphs))
         require_transition(set(binding.runtime_ids.filters) == set(expected_filters))
         require_transition(set(binding.runtime_ids.layouts) == {"layout"})
-        for key, fields in expected_graphs.items():
-            row = (
+        graph_rows = {
+            row.id: row
+            for row in (
                 await db.execute(
                     select(
                         Graph.id,
@@ -195,35 +196,53 @@ class IngestionBatchService(IIngestionBatchService):
                         Graph.dimensions,
                         Graph.metrics,
                         Graph.config,
-                    ).where(Graph.id == binding.runtime_ids.graphs[key])
+                    ).where(Graph.id.in_(binding.runtime_ids.graphs.values()))
                 )
-            ).one_or_none()
+            ).all()
+        }
+        for key, fields in expected_graphs.items():
+            row = graph_rows.get(binding.runtime_ids.graphs[key])
             require_transition(
                 row is not None
                 and row.dashboard_id == target.id
                 and all(getattr(row, name) == value for name, value in fields.items())
             )
-        for key, fields in expected_filters.items():
-            identity = binding.runtime_ids.filters[key]
-            row = (
+        filter_rows = {
+            row.id: row
+            for row in (
                 await db.execute(
-                    select(Filter.name, Filter.type, Filter.config).where(
-                        Filter.id == identity
-                    )
+                    select(
+                        Filter.id,
+                        Filter.name,
+                        Filter.type,
+                        Filter.config,
+                    ).where(Filter.id.in_(binding.runtime_ids.filters.values()))
                 )
-            ).one_or_none()
+            ).all()
+        }
+        for key, fields in expected_filters.items():
+            row = filter_rows.get(binding.runtime_ids.filters[key])
             require_transition(
                 row is not None
                 and all(getattr(row, name) == value for name, value in fields.items())
             )
-            require_transition(
-                set(
-                    await self.guard.dashboard_filter_repo.get_filter_dashboards(
-                        identity, db
+        associations: dict[UUID, set[UUID]] = {}
+        for filter_id, dashboard_id in (
+            await db.execute(
+                select(
+                    dashboard_filters.c.filter_id,
+                    dashboard_filters.c.dashboard_id,
+                ).where(
+                    dashboard_filters.c.filter_id.in_(
+                        binding.runtime_ids.filters.values()
                     )
                 )
-                == {target.id}
             )
+        ).all():
+            associations.setdefault(filter_id, set()).add(dashboard_id)
+        for key in expected_filters:
+            identity = binding.runtime_ids.filters[key]
+            require_transition(associations.get(identity, set()) == {target.id})
         layout_id = binding.runtime_ids.layouts["layout"]
         layout = (
             await db.execute(

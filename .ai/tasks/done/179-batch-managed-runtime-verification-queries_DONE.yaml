@@ -1,0 +1,186 @@
+id: '179'
+title: Batch runtime-definition verification reads without caching or skipping checks
+roadmap_milestone: P01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: done
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: Codex review on 0c8aabdd
+description: >-
+  _verify_runtime verifies each graph and filter separately. For the current
+  definition it performs 11 graph reads, 4 filter reads, 4 relationship reads,
+  one layout read and one processing-config read. Reduce those round trips
+  while checking the same current database evidence at every existing boundary.
+files:
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets: [IngestionBatchService._verify_runtime]
+  - path: tests/dashboard_packages/test_batch_service.py
+    optional: true
+  - path: tests/dashboard_packages/test_batch_runtime_verification.py
+    optional: true
+architectural_decision:
+  queries: >-
+    Fetch the expected graphs in one projected SELECT, expected filters in one
+    projected SELECT, and all associations for those filter ids in one SELECT;
+    retain the separate layout and processing reads. Compare exact runtime-id
+    membership, every existing projected field and each filter's complete
+    dashboard-association set. Do not prefilter associations to the current
+    dashboard, which would conceal an illicit second association. Keep scalar
+    projections; never load aggregated-data relationships. Use the existing
+    mapped dashboard_filters association in this verification-only read path.
+  lifetime: >-
+    Preserve every managed_target invocation, authorization, timeouts, frozen
+    binding/epoch comparison, lease operation and final locked verification.
+    No per-attempt/global cache, relaxed cadence, trusted-payload flag, schema
+    migration or alteration of the aggregate writer. Another package with more
+    charts changes the returned relation, not the query count or hard-coded ids.
+acceptance_criteria:
+  - >-
+    Instrument actual SQL execution for _verify_runtime in PostgreSQL. Current
+    valid Theiss verification uses at most five SELECTs instead of 21, and a
+    second differently sized definition has constant query count. Measure the
+    verification scope separately from authorization/timeout/lease statements.
+  - >-
+    All prior field/membership checks are preserved. Missing or changed graph,
+    filter, layout, processing config, missing association and extra foreign
+    dashboard association are refused. A mutation between two verifications
+    is detected by the second call, proving no stale cache. Tampering before
+    publication cannot produce a committed revision or partial rows.
+  - >-
+    Tests meaningfully fail against the per-item query implementation or a
+    removed validation guard. Compare repeated timings on identical owned data
+    and report results without promising an unmeasured full-import speedup.
+    Existing ingestion/publication/lifecycle regressions, lint and declared
+    backend typecheck pass. No user import or running service is modified.
+handoff: >-
+  Codex verifies the SQL-count reduction and preserved fences. This small
+  improvement does not establish that metadata verification dominates the full
+  import; task 176 still must attribute and optimize the main write bottleneck.
+ownership: >-
+  You are not alone in the repository. Preserve other agents' edits. Scope
+  changes to the verifier and focused tests; proposed broader changes return
+  to Codex for design before implementation.
+implementation_20261128:
+  status: done
+  validate_gate: pending
+  production_change: >-
+    `IngestionBatchService._verify_runtime` only (plus the one import of the
+    already-mapped `dashboard_filters` table it now needs). The in-memory
+    `require_transition` membership pre-checks, `managed_target`
+    (`install_timeouts`, locked/unlocked target read, `authorize`, frozen
+    binding/epoch comparison), the single call site and the final locked
+    verification are byte-identical. Layout and processing-config reads are
+    verbatim; only the graph/filter/association loops changed.
+  measured_selects:
+    baseline_theiss: 21
+    baseline_derived: 14
+    after_theiss: 5
+    after_derived: 5
+    target: 5
+    breakdown: >-
+      Baseline Theiss = 11 graph + 4 filter + 4 association + 1 layout + 1
+      processing. Baseline derived = 4 graph + 4 filter + 4 association + 1
+      layout + 1 processing. After = 1 projected graph IN, 1 projected filter
+      IN (with `Filter.id`), 1 association IN over `dashboard_filters` filtered
+      only by `filter_id`, 1 layout, 1 processing config. Both definitions now
+      execute exactly 5 verification SELECTs (constant query count, not row
+      count).
+  counting_discipline: >-
+    Local `capture_verification_selects` context manager (Tech Lead option 2:
+    `tests/dashboard_packages/query_fixtures.py` untouched) listens on
+    `maker.kw["bind"].sync_engine` `after_cursor_execute`, counts only SELECTs
+    whose text matches `\b(graphs|filters|dashboard_filters|layouts|
+    processing_configs)\b` (`dashboard_filters` cannot be matched by the
+    `filters` alternative because `_` is a word character). The primary
+    measurement calls `service._verify_runtime` directly inside an owned
+    transaction, so authorization/timeout/lease/locked-read statements are
+    outside the window by construction. A second test brackets
+    `managed_target(lock=True)` and classifies statements: verification = 5
+    while `set_config` (timeouts), `from dashboards` (locked read) and
+    `from users` (authorization) land in the fence set. Failure messages print
+    the full captured SQL list.
+  derived_definition: >-
+    Real provisioning path used (no synthetic-binding fallback). A strict
+    subset of the trusted Theiss definition is derived with `model_copy`:
+    manifest key `theiss-small` / version `2.0.1`, four profile charts
+    (`ad-type-mix`, `distribution-mix`, `prime-mix`, `channel-mix`), all seven
+    controls with `chart_ids` trimmed to the subset, and a two-section layout
+    that still places every chart and control exactly once. The document is
+    round-tripped through `DashboardPackageDefinition.model_validate_json` (the
+    same boundary the stored binding restores through) so an invalid fixture
+    fails at setup. It is provisioned through the real
+    `DashboardPackageService.apply("theiss-small", …, db)` by patching that
+    instance's `_load_definition`, in a caller-owned transaction with
+    `commit()`, `dashboard_id=None`; real graph/filter/layout/processing rows
+    and real `dashboard_filters` associations are created. Teardown reuses
+    `package_env` exactly: dashboard rows, `pkg.{id}.`-prefixed filters and
+    layouts, cascading graphs/processing config, and the actor user. The two
+    definitions are never the same object, so the constant-count criterion is
+    not vacuous.
+  refusal_matrix:
+    assertion: 'AppException with code ErrorCode.INVALID_TRANSITION (the code `require_transition` raises); 9/9 passed.'
+    cases:
+      - missing graph row: refused
+      - changed graph field: refused
+      - graph on another dashboard: refused
+      - missing filter row: refused
+      - changed filter field: refused
+      - missing association: refused
+      - extra foreign association: refused (no dashboard prefilter; a prefiltered query would conceal it)
+      - changed layout definition: refused
+      - changed processing config: refused
+    guard_sanity_check: >-
+      Scratch-only: relaxing the association equality to a superset (`>=`) made
+      the extra-foreign-association case fail with "DID NOT RAISE AppException";
+      the guard was restored immediately (no scratch marker remains).
+  freshness_and_publication:
+    stale_reads: >-
+      Two consecutive verifications on unchanged rows both pass; changing one
+      graph name between them makes the second call raise INVALID_TRANSITION,
+      proving per-attempt reads (no cache).
+    no_partial_commit: >-
+      A row tamper before publication drives the real
+      `run_ingestion_batch` path; the batch settles FAILED with
+      `result is None`, no `AggregatedData` rows exist for the dashboard, and
+      `package_data_state.published_revision` stays None.
+  timings_seconds: '[0.0479, 0.0511, 0.046, 0.0467, 0.0477] for 5 consecutive verifications on the same owned Theiss dashboard; each repeat opens a session, loads the target, verifies and rolls back. Statement count was constant (5) across repeats.'
+  note_on_speedup: >-
+    No full-import speedup is claimed. This measures only the verification
+    scope; task 176 still owns main write-path attribution.
+  files_changed:
+    - src/mkobi/services/ingestion_batch_service.py
+    - tests/dashboard_packages/test_batch_runtime_verification.py
+  diff_stat_confirmation: >-
+    `git diff --stat -- src/mkobi/services/ingestion_batch_service.py` ->
+    `1 file changed, 36 insertions(+), 17 deletions(-)`. The diff has exactly
+    two hunks: the `Filter, dashboard_filters` import and the `_verify_runtime`
+    body. No other production symbol changed.
+  runner:
+    - 'docker ps --filter name=mkobi-test-test-db-1 (healthy; 5432/tcp -> 0.0.0.0:15434)'
+    - '.\Makefile.ps1 test-select --collect-only -q tests/dashboard_packages/test_batch_runtime_verification.py -> 16 collected'
+    - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_runtime_verification.py -q -> 16 passed'
+    - '.\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_package_lifecycle.py tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_repository.py tests/dashboard_packages/test_batch_preparation.py -q -> 113 passed'
+    - '.\Makefile.ps1 lint -> All checks passed!'
+    - '.\Makefile.ps1 typecheck -> Success: no issues found in 148 source files'
+  runner_deviation: >-
+    The roadmap runner names `tests/dashboard_packages/test_batch_service.py`,
+    which does not exist in this tree. Substituted the service-adjacent
+    `test_batch_api.py` and `test_batch_repository.py` alongside publication,
+    lifecycle and preparation (113 passed).
+  pre_fix_evidence: >-
+    Baseline run before any production edit: 1 failed / 2 errors, then after the
+    fixture was made valid 1 passed / 1 failed with
+    "Theiss: 21 verification SELECTs captured … assert 21 <= 5". The
+    constant-count test also failed pre-change (small = 14, Theiss = 21).
+  untouched: >-
+    `tests/dashboard_packages/query_fixtures.py`, `dashboard_filter_repo.py`,
+    `dashboard_package_service.py`, the aggregate writer, every frontend file,
+    schema/migrations and DTOs. Peer dirty entries (useManagedBatchLane.ts and
+    its untracked test, the line-ending-only managedDashboardPdfPlan.test.ts,
+    .kilo/.codex deletions, .opencode/opencode.jsonc, untracked plan 62) were
+    preserved; no repo-wide format command ran.
+
