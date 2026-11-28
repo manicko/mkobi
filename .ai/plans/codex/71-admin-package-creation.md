@@ -36,17 +36,27 @@ Library references verified by the researcher: [MUI asynchronous Autocomplete](h
 
 | Task | Scope | Dependencies | Owner | Status |
 | --- | --- | --- | --- | --- |
-| [170](../../tasks/todo/170-discover-dashboard-packages.yaml) | Trusted registry and bounded manifest catalog | None | DeepSeek | Ready |
-| [171](../../tasks/todo/171-complete-package-creation-metadata.yaml) | Description and atomic name-conflict handling | None | DeepSeek | Ready |
-| [172](../../tasks/todo/172-add-package-creation-clients-and-form-model.yaml) | Callable clients and pure creation rules | 170, 171 | DeepSeek | Pending dependencies |
-| [173](../../tasks/todo/173-add-paged-dashboard-package-picker.yaml) | Searchable bounded package picker | 172 | DeepSeek | Pending dependency |
-| [174](../../tasks/todo/174-integrate-package-dashboard-creation.yaml) | Existing form integration and user/API docs | 171, 172, 173 | DeepSeek | Pending dependencies |
-| `G-ADMIN-CREATE` | Independent API and live form acceptance | 170–174 | Codex | Pending implementation |
+| [170](../../tasks/done/170-discover-dashboard-packages_DONE.yaml) | Trusted registry and bounded manifest catalog | None | DeepSeek | Accepted |
+| [171](../../tasks/done/171-complete-package-creation-metadata_DONE.yaml) | Description and atomic name-conflict handling | None | DeepSeek | Accepted |
+| [172](../../tasks/done/172-add-package-creation-clients-and-form-model_DONE.yaml) | Callable clients and pure creation rules | 170, 171 | DeepSeek | Accepted |
+| [173](../../tasks/done/173-add-paged-dashboard-package-picker_DONE.yaml) | Searchable bounded package picker | 172 | DeepSeek | Accepted |
+| [174](../../tasks/todo/174-integrate-package-dashboard-creation.yaml) | Existing form integration and user/API docs | 171, 172, 173 accepted | DeepSeek | Reopened, focused correction ready |
+| `G-ADMIN-CREATE` | Independent API and live form acceptance | 174 correction | Codex | In progress; package creation live check passed |
 
-All task specifications are settled; no user decision or external input blocks this feature. 170 and 171 may run concurrently. Task 172 consumes their finalized contracts. Keep implementation within each task's file ownership; developer completion is not Codex acceptance.
+No user decision or external input blocks this feature. Tasks 170–173 are accepted; 174 needs mode-aware completion preserving blank-mode behavior. Keep the correction within the existing form/management ownership; do not rebuild the accepted catalog, clients or picker.
 
 Codex must execute `G-ADMIN-CREATE` immediately after delivery: inspect the production diff; verify a second fixture package and a large synthetic catalog through callable/API tests; verify atomic creation, conflict and rollback; then consume a disposable live admin target. In the browser, verify keyboard selection, stale-search handling, page replacement, selection retention, 390 px and desktop layouts, both creation modes, one apply request, navigation to the returned managed dashboard and Upload data availability. Confirm the package's charts/filter/layout binding and zero publication without uploading the 35-file inventory. This gate requires no capacity rerun, full-data import or production deployment. Preserve unrelated user containers and data; clean only the owned disposable target.
 
 Run focused backend/client/picker/form checks per task, existing package resource/lifecycle regressions for backend changes, and frontend lint/typecheck/build/full suite once after final integration. Record exact commands/revisions and limitations. Keep DONE YAML status and validation state truthful: `status: done` means delivered; `validate_gate: pending` remains until Codex accepts it. Do not leave a delivered task labeled pending merely because it moved folders.
 
-No calendar ETA is supported before implementation measurements. The historical dashboard MVP remains 16/16 accepted; `A01` is a new usability outcome, initially 0/1 accepted.
+No calendar ETA is supported. A01 remains 0/1 accepted until its composite gate passes. Historical functional MVP acceptance and the reopened B06 repair are tracked in the roadmap.
+
+## Codex review completed 2026-11-28
+
+At `0c8aabdd` plus the explicitly bounded 175 worktree repair, independent frontend checks passed **92 files / 1771 tests**, lint and TypeScript/Vite build; backend catalog/provisioning/lifecycle/resource selection passed **84 tests**. The owned `mkobi-082-admin-176` target served a current bundle and current backend source on loopback 18860 with separate DB/broker/staging.
+
+The general 082 seeder refused its obsolete one-CSV V1/V2 retained-contract assumption. This did not block admin acceptance: the already healthy owned target was consumed as a fresh unseeded admin setup. Live UI checks signed in, opened both modes, selected Theiss by keyboard with title/key/version visible, edited name/description, observed disabled in-flight fields, created the package and reached the exact returned managed dashboard `c7bb7c0b-6d73-4b83-8c62-cef051be9957`. Upload data was enabled without audience/data and opened the real empty dialog.
+
+**174 reopened:** blank creation also navigated to `/dashboard/e2fd7ab3-110d-4707-b77b-953f5e58b3c7`. The agreed contract preserves Admin completion for blank mode. The shared `onCreated(id)` routes both modes into an unconditional navigate. Correct that boundary and add a mode-specific regression; no requirement decision is missing. Narrow-width, multi-page/stale-search and composite recovery acceptance remain to finish after the correction; green component cases are not presented as those live results.
+
+The stopped owned project was retired with its exact compose file/project using `down -v --remove-orphans`. Subsequent project-label container, volume and network listings are empty. No user dev/test/Qdrant resources or real uploads were changed. Reviewed outcomes and dependency history remain here; accepted 170–173 are removed from the active roadmap graph.

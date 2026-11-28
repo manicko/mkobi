@@ -4,8 +4,16 @@ roadmap_milestone: A01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
+codex_review:
+  verdict: accepted
+  reviewed_on: '2026-11-28'
+  revision: 0c8aabdd
+  evidence: >-
+    Independent backend selection passed 84 tests including metadata/conflict/
+    lifecycle checks. Live package creation with an edited name/description
+    succeeded atomically in the owned target; composite A01 awaits 174 repair.
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/71-admin-package-creation.md

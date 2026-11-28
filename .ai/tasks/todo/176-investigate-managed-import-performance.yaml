@@ -212,6 +212,9 @@ codex_review:
       Correct combined-job attribution and arithmetic. The 1407 upserts /
       11167990 rows combine three publication windows, not preparation/merge.
       Whole-flow 375/6 is 62.5 seconds, not 14 seconds of preparation.
+      Runtime definition verification occurs at managed_target boundaries and
+      preparation heartbeat; renew_publication's per-chunk lease CAS does not
+      execute that full verification. Attribute this cost to its actual phase.
     - >-
       Remove unsupported refutations and bottleneck shares. Zero conflicts
       does not eliminate unique-index probes; a timeout does not prove that a

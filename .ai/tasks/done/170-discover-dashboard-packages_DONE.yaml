@@ -4,8 +4,16 @@ roadmap_milestone: A01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
+codex_review:
+  verdict: accepted
+  reviewed_on: '2026-11-28'
+  revision: 0c8aabdd
+  evidence: >-
+    Independent catalog/API/provisioning/lifecycle/resource selection passed
+    84 tests. Live isolated admin package browsing returned the current Theiss
+    descriptor and completed package selection; composite A01 remains open on 174.
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/71-admin-package-creation.md

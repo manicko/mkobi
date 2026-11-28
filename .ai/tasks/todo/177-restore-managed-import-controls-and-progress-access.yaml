@@ -6,6 +6,39 @@ verification_owner: Codex
 type: bugfix
 status: pending
 validate_gate: pending
+codex_review:
+  verdict: reopened
+  reviewed_on: '2026-11-28'
+  revision: 0c8aabdd
+  accepted_scope: >-
+    Open-versus-write separation, observing draft freeze and controlled
+    Hide/reopen mutation-count regressions are retained. Empty-data Upload data
+    opens live in the owned current-bundle target. No user import was altered.
+  finding: >-
+    laneReason derives confirmation state from retryable. The real
+    resolveBatchView returns retryable=false during PREPARING and true during
+    AWAITING_CONFIRMATION. Thus the UI tells a preparing batch it needs
+    confirmation, and tells an actually waiting batch only that import is
+    progressing. Codex's two real-projection regression cases both fail.
+  reproduction: .ai/tmp/codex-177-reason-regression.test.ts
+  required_revision:
+    - >-
+      Derive the awaiting-confirmation reason from the authoritative status or
+      load-evidence discriminator, not retryability. PREPARING/PUBLISHING report
+      import in progress; AWAITING_CONFIRMATION reports the existing confirmation
+      route. Unknown/transient snapshots retain conservative write admission.
+    - >-
+      Add the two cases with resolveBatchView-produced views to the maintained
+      regression suite. Keep the open/dialog/Start/Reset/Cancel safeguards and
+      task 175 ownership intact. Do not expand this into a controller rewrite.
+    - >-
+      Correct the claimed residual about a controller preparing phase: that
+      string is not a ManagedBatchPhase; the server status is a different
+      concept. Verify current code rather than carrying speculative defects.
+  checks: >-
+    Existing full frontend run passed 1771 tests, while the two additional
+    Codex reason regressions fail before repair. Lint/build passed. Codex
+    rechecks the real Hide/reopen and reason flows after this focused revision.
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/theiss-roadmap.md

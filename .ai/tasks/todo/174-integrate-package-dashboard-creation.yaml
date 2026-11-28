@@ -6,6 +6,36 @@ verification_owner: Codex
 type: implementation
 status: pending
 validate_gate: pending
+codex_review:
+  verdict: reopened
+  reviewed_on: '2026-11-28'
+  revision: 0c8aabdd
+  finding: >-
+    Both successful creation modes call onCreated(id); DashboardManagement's
+    handler always navigates. This changes the agreed blank-dashboard behavior.
+    A live owned target reproduced blank creation navigating to /dashboard/
+    e2fd7ab3-110d-4707-b77b-953f5e58b3c7 instead of remaining in Admin.
+  accepted_evidence: >-
+    Package mode was exercised live with keyboard selection, edited name and
+    description, frozen submission, navigation to returned id and enabled Upload
+    data on the empty managed dashboard. Independent complete frontend run
+    passed 1771 tests; 84 backend catalog/provisioning/lifecycle/resource tests
+    passed, frontend lint/build passed. This is not full A01 acceptance.
+  required_revision:
+    - >-
+      Make completion mode-aware using the existing creation-mode type. On
+      blank success keep the user in Admin, close/reset the form and refresh
+      the dashboard lists; on package success navigate to the exact returned id.
+      Preserve the package authority/single-send/uncertainty guards. Do not
+      weaken the confirmed requirements to match the implementation.
+    - >-
+      Add a real form/management integration regression proving zero navigation
+      for blank creation and exactly one correct navigation for package creation,
+      with the expected cache invalidations. Retain edited input on refusals.
+    - >-
+      Correct the delivery note that describes generic navigation as preserved
+      behavior. Run focused form/admin checks, lint and typecheck. Codex then
+      completes narrow/desktop, picker and end-to-end G-ADMIN-CREATE checks.
 priority: high
 depends_on: ['171', '172', '173']
 source_reference: .ai/plans/codex/71-admin-package-creation.md

@@ -4,8 +4,17 @@ roadmap_milestone: A01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
+codex_review:
+  verdict: accepted
+  reviewed_on: '2026-11-28'
+  revision: 0c8aabdd
+  evidence: >-
+    Independent complete frontend run passed 1771 tests, including the repaired
+    picker cases for bounded large catalog, selection, paging and stale reads.
+    Live picker opened with title/key/version and accepted keyboard selection.
+    Composite narrow/desktop admin-flow acceptance remains with G-ADMIN-CREATE.
 priority: high
 depends_on: ['172']
 source_reference: .ai/plans/codex/71-admin-package-creation.md
