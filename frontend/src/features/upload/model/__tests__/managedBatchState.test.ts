@@ -22,6 +22,7 @@ import {
   isTransferred,
   resolveBatchInventory,
   resolveBatchView,
+  resolveFinalizationPresentation,
   UNESTABLISHED_TRANSFER_LABEL,
   type BatchStatusCode,
   type BatchDraftMember,
@@ -1149,5 +1150,182 @@ describe('status coverage guards', () => {
       // No terminal state is an in-flight local transfer.
       expect(value.transfer.mode, `mode ${literal}`).not.toBe('local')
     }
+  })
+})
+
+/**
+ * Every member prepared is not every member published: the producer's progress
+ * stops rising once preparation is done, while publication can still take most
+ * of the run. These cases pin the presentation rule for that window and the
+ * states that must NOT adopt it.
+ */
+describe('finalization presentation', () => {
+  /** `count` members whose preparation evidence the producer reported. */
+  function preparedMembers(count: number): BatchMemberStatus[] {
+    return Array.from({ length: count }, (_, ordinal) => member({
+      id: `s-${String(ordinal)}`,
+      ordinal,
+      status: IngestionMemberStatus.PREPARED,
+    }))
+  }
+
+  it('presents an all-prepared PREPARING report as an indeterminate finalization', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members: preparedMembers(35),
+        uploaded_members: 35,
+        prepared_members: 35,
+        progress: 99,
+      }),
+    }))
+
+    const presentation = resolveFinalizationPresentation(value)
+    if (!presentation.finalizing) throw new Error('expected a finalizing presentation')
+
+    expect(presentation.serverPercent).toBeNull()
+    expect(presentation.notice).toContain('prepared')
+    expect(presentation.notice).not.toContain('99')
+    expect(presentation.notice).not.toMatch(/\d+\s*%/)
+    expect(presentation.notice).toMatch(/not measured/i)
+    // Only the transfer channel survives; the server percentage is not claimed.
+    expect(presentation.progressLine).toBe('Transfer 99%')
+    expect(presentation.progressLine).not.toContain('server 99%')
+    expect(Object.isFrozen(presentation)).toBe(true)
+  })
+
+  it('presents an all-prepared PUBLISHING report the same way', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PUBLISHING,
+        members: preparedMembers(35),
+        uploaded_members: 35,
+        prepared_members: 35,
+        progress: 99,
+      }),
+    }))
+
+    const presentation = resolveFinalizationPresentation(value)
+    if (!presentation.finalizing) throw new Error('expected a finalizing presentation')
+
+    expect(presentation.serverPercent).toBeNull()
+    expect(presentation.notice).toContain('prepared')
+    expect(presentation.notice).not.toContain('99')
+    expect(presentation.progressLine).toBe('Transfer 99%')
+  })
+
+  it('keeps the authoritative server percentage while one member is still preparing', () => {
+    const members = preparedMembers(35)
+    members[34] = member({ id: 's-34', ordinal: 34, status: IngestionMemberStatus.PREPARING })
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members,
+        uploaded_members: 35,
+        prepared_members: 34,
+        progress: 99,
+      }),
+    }))
+
+    const presentation = resolveFinalizationPresentation(value)
+    if (presentation.finalizing) throw new Error('expected an authoritative presentation')
+
+    expect(presentation.serverPercent).toBe(99)
+    expect(presentation.notice).toBeNull()
+    expect(presentation.progressLine).toBe(value.progressLabel)
+    expect(presentation.progressLine).toContain('server 99%')
+    expect(Object.isFrozen(presentation)).toBe(true)
+  })
+
+  it('leaves an all-prepared AWAITING_CONFIRMATION report to its own confirmation flow', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+        members: preparedMembers(35),
+        uploaded_members: 35,
+        prepared_members: 35,
+        progress: 99,
+      }),
+    }))
+
+    const presentation = resolveFinalizationPresentation(value)
+    if (presentation.finalizing) throw new Error('expected an authoritative presentation')
+
+    expect(presentation.notice).toBeNull()
+    expect(presentation.serverPercent).toBe(99)
+  })
+
+  it('leaves a completed report at its committed 100 percent', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.COMPLETED,
+        members: [
+          committedMember({ id: 's-0', ordinal: 0 }),
+          committedMember({ id: 's-1', ordinal: 1 }),
+        ],
+        uploaded_members: 2,
+        prepared_members: 2,
+        progress: 100,
+        result: {
+          counts: { source_rows: 10, eligible_rows: 8, excluded_rows: 2, aggregate_rows: 4 },
+          published_revision: 1,
+          incoming_dates: [],
+        },
+      }),
+    }))
+
+    const presentation = resolveFinalizationPresentation(value)
+    if (presentation.finalizing) throw new Error('expected a committed presentation')
+
+    expect(presentation.serverPercent).toBe(100)
+    expect(presentation.notice).toBeNull()
+    expect(presentation.progressLine).toBe(value.progressLabel)
+  })
+
+  it.each([
+    IngestionBatchStatus.FAILED,
+    IngestionBatchStatus.EXPIRED,
+    IngestionBatchStatus.CANCELLED,
+  ])('never presents a terminal %s report as an active finalization', (terminal) => {
+    const value = shown(view({
+      batch: status({
+        status: terminal,
+        members: preparedMembers(2),
+        uploaded_members: 2,
+        prepared_members: 2,
+        progress: 99,
+      }),
+    }))
+
+    const presentation = resolveFinalizationPresentation(value)
+    expect(presentation.finalizing).toBe(false)
+    if (presentation.finalizing) return
+    expect(presentation.notice).toBeNull()
+    expect(presentation.serverPercent).toBe(value.server.percent)
+    expect(presentation.progressLine).toBe(value.progressLabel)
+  })
+
+  it('does not fabricate a stage from empty or inconsistent count evidence', () => {
+    const empty = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members: [],
+        uploaded_members: 0,
+        prepared_members: 0,
+        progress: 99,
+      }),
+    }))
+    const overPrepared = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+        uploaded_members: 1,
+        prepared_members: 2,
+        progress: 99,
+      }),
+    }))
+
+    expect(resolveFinalizationPresentation(empty).finalizing).toBe(false)
+    expect(resolveFinalizationPresentation(overPrepared).finalizing).toBe(false)
   })
 })

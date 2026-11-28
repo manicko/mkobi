@@ -1,0 +1,181 @@
+id: '178'
+title: Show truthful indeterminate finalization after all import members are prepared
+roadmap_milestone: P01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: bugfix
+status: done
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: Codex review on 0c8aabdd
+description: >-
+  The producer's overall percentage reaches 99 after all members are uploaded
+  and prepared, while publication may still take most of the run. Present the
+  observed evidence without implying 1 percent of time remains or inventing a
+  currently executing publication substep.
+files:
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+  - path: frontend/src/features/upload/model/__tests__/managedBatchState.test.ts
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+  - path: docs/07-frontend/upload-ui.md
+architectural_decision:
+  projection: >-
+    Add a small pure callable progress-presentation projection in the existing
+    batch model. Use accepted server status and authoritative total/prepared
+    counts. For a nonterminal preparing/publishing report with positive member
+    total and every member prepared, describe the evidence as all files prepared
+    and waiting for publication to finish. Render indeterminate server progress
+    instead of the misleading overall 99 percent label/ARIA percentage. Do not
+    claim a specific current SQL step or that publication has already committed.
+  compatibility: >-
+    Leave the server DTO/progress field, controller and seven ingestion operations
+    unchanged. Keep the transferred-file count, data-quality warnings, recovery
+    actions and truthful failed/expired/cancelled/completed outcomes. Awaiting
+    confirmation retains its own explicit action and message. No new telemetry
+    table, status polling loop, weighted percent or ETA.
+acceptance_criteria:
+  - >-
+    A real projected report with 35/35 prepared, status preparing and server
+    progress 99 renders an honest finalization notice and an indeterminate bar
+    with no numeric server 99 percent claim. The same rule is testable without
+    React through the exported pure projection.
+  - >-
+    A partly prepared batch retains its authoritative progress; all-prepared
+    awaiting_confirmation still offers the original confirmation flow. Completed
+    reports show committed completion; failed/expired/cancelled cases never
+    become apparently active finalization. Empty or inconsistent count evidence
+    must not fabricate a stage. Transfer progress/counts stay separate.
+  - >-
+    Tests fail against the old presentation and cover both visible text and
+    accessible progress semantics. No extra GET or mutation is created; existing
+    blank-cell notices and progress/recovery tests pass. Run focused model/UI
+    suites, lint and typecheck; document the finalization behavior.
+handoff: >-
+  Delivered work contributes truthful progress to G-IMPORT-PERF but supplies no
+  throughput improvement. Codex reviews alongside task 179 and corrected 176.
+ownership: >-
+  Other agents are editing admin creation and action-disable reasons. Do not
+  revert their work or edit managedDataActionsState/CreateDashboardDialog here.
+implementation_20261128:
+  status: done
+  validate_gate: pending
+  defect: >-
+    After every member was prepared, the region still rendered `server 99%` from
+    `clampPercent(batch.progress)` and a determinate LinearProgress with
+    `aria-valuenow=99`, although publication could still take most of the run. The
+    surface therefore implied the import was nearly finished. Component/unit
+    evidence only; Codex still owns live acceptance.
+  projection:
+    name: 'resolveFinalizationPresentation(view: BatchViewSuccess)'
+    location: >-
+      frontend/src/features/upload/model/managedBatchState.ts, beside
+      resolveBatchView (module scope after progressLabel). Exported pure function
+      returning a frozen discriminated union `BatchFinalizationPresentation`.
+    rule: >-
+      finalizing === true iff view.status is PREPARING or PUBLISHING and
+      view.counts.total > 0 and view.counts.prepared === view.counts.total. Then
+      serverPercent is null, progressLine keeps the transfer channel alone
+      (`Transfer {view.transfer.percent}%`, or the existing unestablished wording),
+      and notice states the evidence only: all files are prepared, the server is
+      still finishing publication, and this step's progress is not measured. The
+      notice names no SQL or import step, claims no committed publication and
+      states no remaining percentage, ETA or "1% left". Every other view keeps
+      notice null, serverPercent === view.server.percent and
+      progressLine === view.progressLabel.
+    unchanged: >-
+      resolveBatchView, progressLabel, clampPercent and every existing
+      BatchViewSuccess field are byte-for-byte unchanged (no field added: plan
+      §5.6), so managedDashboardActions.test.tsx, ManagedBatchUploadModal.test.tsx
+      and every other view literal stay untouched. No DTO, controller, ingestion
+      operation, request, poll or telemetry change.
+  ui: >-
+    BatchProgress.tsx computes the presentation from the published view, renders
+    presentation.progressLine, renders presentation.notice as a plain Typography
+    (deliberately not an Alert: the blank-cell suite asserts a no-diagnostics lane
+    shows no alert) in the same region, and renders the server bar as an
+    indeterminate LinearProgress labelled "Server finalization progress" with no
+    `value` and no `aria-valuenow`. Non-finalizing states keep the existing
+    determinate bar. The transfer bar, TransferredMilestone, ActivePhase, notices,
+    blank-cell details, cleanup warning and recovery buttons are untouched.
+  files_changed:
+    - frontend/src/features/upload/model/managedBatchState.ts
+    - frontend/src/features/upload/ui/BatchProgress.tsx
+    - frontend/src/features/upload/model/__tests__/managedBatchState.test.ts
+    - frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+    - docs/07-frontend/upload-ui.md
+  tests_added:
+    - >-
+      managedBatchState.test.ts: describe('finalization presentation'), 9 pure
+      cases through the real resolveBatchView: 35/35 PREPARING progress 99 ->
+      finalizing, serverPercent null, notice contains "prepared" and no "99"/"%",
+      progressLine 'Transfer 99%' (no 'server 99%'), frozen; the same for
+      PUBLISHING; PREPARING 34/35 -> not finalizing, serverPercent 99, notice null,
+      progressLine === view.progressLabel; AWAITING_CONFIRMATION 35/35 -> not
+      finalizing; COMPLETED -> not finalizing, serverPercent 100; FAILED, EXPIRED
+      and CANCELLED with prepared === total -> not finalizing; total === 0 and
+      prepared > total -> not finalizing.
+    - >-
+      BatchProgress.test.tsx: describe('finalization after every member is
+      prepared') renders the REAL projection of a PREPARING 2/2 prepared, progress
+      99 status; asserts the evidence-only notice is visible, `queryByText(/server
+      99%/)` is null, the bar found by its accessible label 'Server finalization
+      progress' has no aria-valuenow, the transfer bar keeps its own aria-valuenow
+      99, and no completion is claimed.
+  maintained_cases_adjusted:
+    - >-
+      Deviation, reported to the Tech Lead: the exact finalization rule makes two
+      pre-existing blank-cell-suite cases all-prepared, so they could not stay both
+      unmodified and green. (1) 'renders an older response ... with its progress and
+      controls intact': the legacy fixture now has one PREPARED and one UPLOADED
+      member (1 of 2 prepared), so the case keeps exercising absent diagnostics
+      plus authoritative progress instead of owning the finalization state; its
+      assertions are unchanged. (2) 'publishes one blank-cell notice through the
+      real controller ...': the diagnosed lane is legitimately all-prepared, so the
+      single rendered-line assertion now compares against
+      resolveFinalizationPresentation(published).progressLine (the Agent-First
+      parity anchor) instead of the raw published.progressLabel; the notice-count
+      assertions and the legacy lane are unchanged. No assertion was deleted or
+      weakened.
+    - >-
+      BatchProgress.test.tsx fixture default COUNTS.prepared is now 0 (was 2). The
+      default lane models members that were only transferred, so two byte-100 /
+      transport-unknown cases no longer accidentally claim preparation; their
+      assertions are unchanged.
+  pre_fix_failures: >-
+    Focused run before the production change: 10 failed | 89 passed (99).
+    managedBatchState.test.ts 64 tests | 9 failed, each
+    "TypeError: resolveFinalizationPresentation is not a function". BatchProgress
+    test.tsx 35 tests | 1 failed: "TestingLibraryElementError: Unable to find an
+    element with the text: /all files are prepared/i"; the printed region showed
+    the misleading "Transfer 99% · server 99%" line plus a determinate bar
+    "Server progress" with aria-valuenow="99".
+  post_fix_counts:
+    focused: >-
+      npm --prefix frontend run test -- --coverage.enabled=false
+      src/features/upload/model/__tests__/managedBatchState.test.ts
+      src/features/upload/__tests__/BatchProgress.test.tsx -> 2 files, 99 tests
+      passed (64 model + 35 component).
+    fast_path: '.\Makefile.ps1 fe-test-fast src/features/upload/__tests__/BatchProgress.test.tsx -> 1 file, 35 tests passed.'
+    upload_regression: 'npx vitest run src/features/upload -> 14 files, 375 tests passed.'
+    lint: '.\Makefile.ps1 fe-lint -> exit 0, no output.'
+    build: 'npm --prefix frontend run build -> exit 0, built in 6.42s (pre-existing >500 kB chunk notice only).'
+  commands:
+    - 'npm --prefix frontend run test -- --coverage.enabled=false src/features/upload/model/__tests__/managedBatchState.test.ts src/features/upload/__tests__/BatchProgress.test.tsx'
+    - '.\Makefile.ps1 fe-test-fast src/features/upload/__tests__/BatchProgress.test.tsx'
+    - '.\Makefile.ps1 fe-lint'
+    - 'npm --prefix frontend run build'
+    - 'npm --prefix frontend run test -- --coverage.enabled=false src/features/upload'
+  untouched:
+    - >-
+      managedDataActionsState.ts, ManagedDashboardActions.tsx,
+      ManagedBatchUploadModal.tsx, every admin file, useManagedBatchLane.ts and
+      useManagedBatchLane.test.tsx (task 175), all backend files, and 177's reason
+      subsection in docs/07-frontend/upload-ui.md. The pre-existing dirty entries
+      (peer lane hook + its untracked test, the line-ending-only
+      managedDashboardPdfPlan.test.ts, .kilo/.codex deletions,
+      .opencode/opencode.jsonc) were preserved; no repo-wide format command ran and
+      no client/api import was added to the two production files.
+

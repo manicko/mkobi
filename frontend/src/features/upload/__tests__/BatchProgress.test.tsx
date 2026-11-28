@@ -44,7 +44,7 @@ import type {
   BatchViewResult,
   BatchViewSuccess,
 } from '../model/managedBatchState'
-import { resolveBatchView, UNESTABLISHED_TRANSFER_LABEL } from '../model/managedBatchState'
+import { resolveBatchView, resolveFinalizationPresentation, UNESTABLISHED_TRANSFER_LABEL } from '../model/managedBatchState'
 import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
 import type {
   ManagedBatchApiPort,
@@ -151,7 +151,10 @@ function snapshot(overrides: Partial<ManagedBatchSnapshot> = {}): ManagedBatchSn
   }
 }
 
-const COUNTS = { total: 2, uploaded: 2, prepared: 2, completed: 2, failed: 0 }
+// The default server counts of a fixture lane whose members were only
+// transferred: nothing is prepared yet, so no case accidentally lands in the
+// all-prepared finalization state.
+const COUNTS = { total: 2, uploaded: 2, prepared: 0, completed: 2, failed: 0 }
 
 interface ViewOverrides extends Partial<Omit<BatchViewSuccess, 'status'>> {
   status: IngestionBatchStatus
@@ -341,6 +344,48 @@ describe('truthful transfer and server progress', { timeout: SUITE_TIMEOUT_MS },
     expect(within(region).getByText(/no data was published/i)).toBeInTheDocument()
     expect(within(region).queryByText(/publication revision/i)).toBeNull()
     expect(within(region).getByRole('list', { name: /publication counts/i })).toHaveTextContent('0')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Finalization: every member prepared, publication still running
+// ---------------------------------------------------------------------------
+
+describe('finalization after every member is prepared', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('replaces the numeric server percentage with an indeterminate finalization', () => {
+    // The REAL projection of an all-prepared PREPARING report: its own server
+    // percentage is the misleading 99 this case exists to stop rendering.
+    const base = realStatus()
+    const preparedStatus = realStatus({
+      status: IngestionBatchStatus.PREPARING,
+      members: [base.members[0], base.members[1]].map((entry) => ({
+        ...entry,
+        status: IngestionMemberStatus.PREPARED,
+        counts: { source_rows: 10, eligible_rows: 9, excluded_rows: 1, aggregate_rows: 4 },
+      })),
+      uploaded_members: 2,
+      prepared_members: 2,
+      progress: 99,
+    })
+    const { controller } = createControllerDouble(
+      snapshot({ phase: 'observing', view: projected(preparedStatus) }),
+    )
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    // The notice states the observed evidence only: everything is prepared and
+    // publication is still finishing, so this step has no measured percentage.
+    expect(within(region).getByText(/all files are prepared/i)).toBeInTheDocument()
+    expect(within(region).getByText(/still finishing publication/i)).toBeInTheDocument()
+    expect(within(region).getByText(/not measured/i)).toBeInTheDocument()
+    // The misleading numeric claim is gone from the text and from the bar.
+    expect(within(region).queryByText(/server 99%/)).toBeNull()
+    const finalization = within(region).getByLabelText('Server finalization progress')
+    expect(finalization).not.toHaveAttribute('aria-valuenow')
+    // The transfer channel keeps its own measured percentage.
+    expect(within(region).getByRole('progressbar', { name: /transfer progress/i }))
+      .toHaveAttribute('aria-valuenow', '99')
+    expect(within(region).queryByText(/batch completed/i)).toBeNull()
   })
 })
 
@@ -1220,6 +1265,9 @@ describe('blank numeric cell notice', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('renders an older response without diagnostics or coverage with its progress and controls intact', async () => {
     const user = userEvent.setup()
     // The pre-125 wire shape: no `blank_numeric_cells` on the member at all.
+    // One of the two members is still unprepared, so this legacy response keeps
+    // its authoritative server progress instead of the all-prepared
+    // finalization presentation; the case is about the absent diagnostics.
     const legacy = realStatus({
       members: [
         {
@@ -1231,8 +1279,17 @@ describe('blank numeric cell notice', { timeout: SUITE_TIMEOUT_MS }, () => {
           counts: { source_rows: 10, eligible_rows: 9, excluded_rows: 1, aggregate_rows: 4 },
           error: null,
         },
+        {
+          id: 'm-1',
+          ordinal: 1,
+          filename: 'b.csv',
+          extension: FileExtensionEnum.CSV,
+          status: IngestionMemberStatus.UPLOADED,
+          counts: null,
+          error: null,
+        },
       ],
-      uploaded_members: 1,
+      uploaded_members: 2,
       prepared_members: 1,
       progress: 50,
     })
@@ -1326,7 +1383,11 @@ describe('blank numeric cell notice', { timeout: SUITE_TIMEOUT_MS }, () => {
 
         const rendered = render(<BatchProgress controller={created} />)
         const region = screen.getByRole('region', { name: /batch progress/i })
-        expect(within(region).getByText(published.progressLabel)).toBeInTheDocument()
+        // The region renders the model's presentation verbatim: the diagnosed
+        // lane is all-prepared, so that is the transfer-only finalization line.
+        expect(
+          within(region).getByText(resolveFinalizationPresentation(published).progressLine),
+        ).toBeInTheDocument()
         expect(within(region).getByText(/1 of 1 files transferred to the server/i)).toBeInTheDocument()
         rendered.unmount()
       } finally {

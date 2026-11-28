@@ -945,6 +945,66 @@ function progressLabel(transfer: BatchTransfer, server: BatchServerProgress): st
   return `Transfer ${transfer.percent}% \u00b7 server ${server.percent}%`
 }
 
+/**
+ * The honest progress presentation for a report whose members are all prepared.
+ *
+ * `finalizing` is a state, not a measurement: the producer's overall percentage
+ * stops rising once preparation is complete, while publication can still take
+ * most of the run. This is a presentation-only projection over the view the
+ * controller already published; it reads nothing and writes nothing.
+ */
+export type BatchFinalizationPresentation =
+  | {
+    readonly finalizing: true
+    readonly notice: string
+    readonly serverPercent: null
+    readonly progressLine: string
+  }
+  | {
+    readonly finalizing: false
+    readonly notice: null
+    readonly serverPercent: number
+    readonly progressLine: string
+  }
+
+const FINALIZATION_NOTICE =
+  'All files are prepared. The server is still finishing publication, and this step\'s progress is not measured.'
+
+/**
+ * Present the two progress channels truthfully for one reported status.
+ *
+ * A non-terminal `preparing`/`publishing` report whose positive member total is
+ * entirely prepared is in finalization: the notice states only that observed
+ * evidence, the server percentage is withheld (`serverPercent: null`), and the
+ * progress line keeps the transfer channel alone. Every other report keeps the
+ * projection's own `server.percent` and `progressLabel` unchanged.
+ */
+export function resolveFinalizationPresentation(view: BatchViewSuccess): BatchFinalizationPresentation {
+  const finalizing = (view.status === IngestionBatchStatus.PREPARING ||
+    view.status === IngestionBatchStatus.PUBLISHING) &&
+    view.counts.total > 0 &&
+    view.counts.prepared === view.counts.total
+  if (!finalizing) {
+    return Object.freeze({
+      finalizing: false as const,
+      notice: null,
+      serverPercent: view.server.percent,
+      progressLine: view.progressLabel,
+    })
+  }
+  // Finalization has no measured server percentage; an unestablished transfer
+  // keeps the projection's own wording instead of inventing a number.
+  const transferLine = view.transfer.mode === 'unestablished'
+    ? UNESTABLISHED_TRANSFER_LABEL
+    : `Transfer ${view.transfer.percent}%`
+  return Object.freeze({
+    finalizing: true as const,
+    notice: FINALIZATION_NOTICE,
+    serverPercent: null,
+    progressLine: transferLine,
+  })
+}
+
 function memberView(
   entry: BatchMemberStatus,
   file: File | null,

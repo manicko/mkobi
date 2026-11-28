@@ -6,8 +6,13 @@
  * from the snapshot verbatim:
  *
  * - the transfer channel and the server channel stay separate, and the single
- *   progress line is the controller's own `view.progressLabel` — no percentage
- *   is computed locally, and byte 100 is never shown as completion;
+ *   progress line is the model's own presentation (`view.progressLabel`, or the
+ *   finalization projection once every member is prepared) — no percentage is
+ *   computed locally, and byte 100 is never shown as completion;
+ * - an all-prepared batch that is still preparing/publishing is presented as an
+ *   indeterminate finalization: the transfer channel keeps its measured value,
+ *   the notice states only the observed evidence, and the server bar carries no
+ *   numeric claim;
  * - the server phase comes from the derived `BatchViewSuccess` the controller
  *   published (`resolveBatchView`), never from a status decoded here;
  * - the publication counts are the committed `result.counts`, so a zero-eligible
@@ -27,6 +32,7 @@ import { Alert, Box, Button, Chip, List, ListItem, ListItemText, LinearProgress,
 import { IngestionBatchStatus, IngestionCleanupStatus } from '../../../shared/types/enums'
 import {
   isBatchTerminal,
+  resolveFinalizationPresentation,
   type BatchNotice,
   type BatchNoticeKind,
   type BatchViewSuccess,
@@ -423,6 +429,9 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
   const serverProgressKnown = view !== null &&
     !(view.transfer.mode === 'unestablished' && view.result === null)
   const serverPercent = serverProgressKnown ? view.server.percent : null
+  // The presentation is a pure projection of the published view: an all-prepared
+  // batch that is still preparing/publishing has no measured server percentage.
+  const presentation = view === null ? null : resolveFinalizationPresentation(view)
   // A read-only Refresh is offered whenever the controller says one is
   // admissible. While a write is unresolved that is the recovery action; every
   // mutation (Load, Cancel, a start) stays frozen by the same state.
@@ -447,7 +456,7 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
   return (
     <Box component="section" aria-label="Batch progress" sx={{ mt: 2 }}>
       <Stack spacing={1.5}>
-        {view === null
+        {view === null || presentation === null
           ? (
             <Typography variant="body2" color="textSecondary" component="p">
               Waiting for the first server status.
@@ -456,8 +465,13 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
           : (
             <>
               <Typography variant="body2" component="p">
-                {view.progressLabel}
+                {presentation.progressLine}
               </Typography>
+              {presentation.finalizing && (
+                <Typography variant="body2" color="textSecondary" component="p">
+                  {presentation.notice}
+                </Typography>
+              )}
               {transferPercent !== null && (
                 <LinearProgress
                   variant="determinate"
@@ -468,16 +482,23 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
                   aria-valuenow={transferPercent}
                 />
               )}
-              {serverPercent !== null && (
-                <LinearProgress
-                  variant="determinate"
-                  value={view.server.percent}
-                  aria-label="Server progress"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={view.server.percent}
-                />
-              )}
+              {presentation.finalizing
+                ? (
+                  <LinearProgress
+                    variant="indeterminate"
+                    aria-label="Server finalization progress"
+                  />
+                )
+                : serverPercent !== null && (
+                  <LinearProgress
+                    variant="determinate"
+                    value={view.server.percent}
+                    aria-label="Server progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={view.server.percent}
+                  />
+                )}
               <TransferredMilestone view={view} />
               <ActivePhase view={view} />
               <WarningTuple view={view} />
