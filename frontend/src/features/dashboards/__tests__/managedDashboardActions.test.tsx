@@ -651,6 +651,17 @@ function settledView(): BatchViewSuccess {
   return { ...completedView(), retryable: true }
 }
 
+/** The producer's confirmation gate: everything prepared, waiting for the user. */
+function awaitingConfirmationView(): BatchViewSuccess {
+  return {
+    ...pendingView(),
+    status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+    retryable: true,
+    server: { percent: 99, uploaded: 1, prepared: 1, total: 1 },
+    progressLabel: 'Server: awaiting your confirmation',
+  }
+}
+
 function openUploadDialog(): void {
   headerAction(/upload data/i).click()
 }
@@ -785,6 +796,32 @@ describe('ManagedDashboardActions opened separately from writes', { timeout: SUI
     await waitFor(() => { expect(headerAction(/reset data/i)).toBeEnabled() })
     expect(headerAction(/upload data/i)).toBeEnabled()
     expect(textIn(surface(), /import is in progress/i)).toBe(false)
+  })
+
+  it('states the awaiting-confirmation reason and keeps Upload data open without a mutation', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    const { lane } = renderActions()
+    act(() => {
+      lane.publish({ phase: 'observing', batchId: 'batch-1', view: awaitingConfirmationView() })
+    })
+    await waitFor(() => { expect(headerAction(/reset data/i)).toBeDisabled() })
+
+    // The gate is stated as a confirmation request, not as an import in progress.
+    expect(headerAction(/upload data/i)).toBeEnabled()
+    expect(textIn(surface(), /waiting for your confirmation/i)).toBe(true)
+    expect(textIn(surface(), /import is in progress/i)).toBe(false)
+
+    // Start is withheld while the producer waits for the user's confirmation.
+    openUploadDialog()
+    const dialog = await screen.findByRole('dialog', { name: 'Upload data' })
+    expect(within(dialog).getByRole('button', { name: /start the batch/i })).toBeDisabled()
+
+    // Opening replays nothing: no admission, no cancel, no clear.
+    expect(lane.start).not.toHaveBeenCalled()
+    expect(lane.cancel).not.toHaveBeenCalled()
+    expect(lane.clearData).not.toHaveBeenCalled()
+    expect(lane.setVisible.mock.calls.at(-1)).toEqual([true])
+    await user.keyboard('{Escape}')
   })
 })
 
