@@ -67,7 +67,8 @@ logger = logging.getLogger(__name__)
 #: chunks of a graph and flushing at this ceiling reduces that to
 #: ``ceil(R / PUBLICATION_ROWS_PER_WRITE)`` calls. The ceiling is deliberately
 #: below :attr:`StorageManager.ROWS_PER_STATEMENT`, so every coalesced write is
-#: still one bounded ``INSERT ... SELECT ... FROM unnest(...)`` statement.
+#: still one bounded statement: one ``INSERT ... SELECT`` over the typed JSON
+#: recordset document the storage writer binds.
 PUBLICATION_ROWS_PER_WRITE = 8000
 
 if PUBLICATION_ROWS_PER_WRITE >= StorageManager.ROWS_PER_STATEMENT:  # pragma: no cover
