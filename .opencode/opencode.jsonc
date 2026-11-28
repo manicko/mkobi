@@ -11,24 +11,5 @@
       "effect": "ask"
     }
   ],
-  "mcp": {
-    "servers": {
-      "serena": {
-        "type": "local",
-        "command": [
-          "serena",
-          "start-mcp-server",
-          "--context",
-          "ide-assistant",
-          "--project-from-cwd",
-          "--agent-interface",
-          "REPL"
-        ],
-        "environment": {
-          "PYTHONIOENCODING": "utf-8"
-        }
-      }
-    }
-  },
   "default_agent": "tech-lead"
 }
