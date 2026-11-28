@@ -335,13 +335,18 @@ command and stays authoritative.
   uncertain lane, so a reopened dialog can never reshape an admitted inventory.
 - **Reasons are stated, never internal identifiers.** A withheld action shows a
   short sentence: session expired, lane unavailable, data state unavailable,
-  import in progress, unresolved previous import, or awaiting confirmation. An
+  import in progress, unresolved previous import, or awaiting confirmation. The
+  reason comes from the authoritative batch status the lane last read: an
+  `awaiting_confirmation` batch is reported as waiting for confirmation, any
+  other non-terminal status as an import in progress, and a terminal status
+  reports no lane reason at all. Retryability never decides the reason. An
   active import points at the dialog as the progress and recovery route; an
   expired authority points at signing in again, never at a bypass.
 - **Terminal status re-enables what is allowed.** After an authoritative
   `completed`/`failed`/`cancelled`/`expired`, Reset is offered again (subject to
-  its own confirmation and single send) and Start follows the producer's
-  `retryable`. Nothing is cleared, cancelled or reset merely to unlock the UI.
+  its own confirmation and single send) and Start is offered again under its own
+  remaining rules: a known data state and the controller's own admission.
+  Nothing is cleared, cancelled or reset merely to unlock the UI.
 
 - **After a data write** the host calls `refreshAfterBatch` /
   `acceptClearResult` / `reconcileCurrentData`

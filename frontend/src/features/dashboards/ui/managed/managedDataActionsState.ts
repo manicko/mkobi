@@ -11,7 +11,7 @@
  * sees afterwards.
  */
 
-import { DashboardPermission, PackageDataStatus } from '../../../../shared/types/enums'
+import { DashboardPermission, IngestionBatchStatus, PackageDataStatus } from '../../../../shared/types/enums'
 import type { ManagedSavedControlStorage } from '../../model/managedDashboardState'
 import type {
   ManagedBatchPhase,
@@ -51,12 +51,18 @@ const ACTIVE_LANE_PHASES: ReadonlySet<ManagedBatchPhase> = new Set<ManagedBatchP
   'observing',
 ])
 
-/** The inventory evidence this lane read back from the producer's report. */
-function reportedRetryAllowed(snapshot: ManagedBatchSnapshot): boolean | null {
-  const view = snapshot.view
-  if (view === null || view.ok !== true) return null
-  return view.retryable
-}
+/**
+ * The authoritative batch statuses that mean the producer is still working.
+ *
+ * The confirmation gate is reported separately: an `AWAITING_CONFIRMATION`
+ * batch is not progressing, it is waiting for the user.
+ */
+const IN_PROGRESS_BATCH_STATUSES: ReadonlySet<IngestionBatchStatus> = new Set<IngestionBatchStatus>([
+  IngestionBatchStatus.ADMITTING,
+  IngestionBatchStatus.QUEUED,
+  IngestionBatchStatus.PREPARING,
+  IngestionBatchStatus.PUBLISHING,
+])
 
 /**
  * Whether this lane's data target is known.
@@ -104,14 +110,23 @@ export const DATA_ACTION_REASONS: Readonly<Record<DataActionReason, string>> = O
   preparing_for_confirmation: 'This import is waiting for your confirmation. Use Upload data to continue it.',
 })
 
-/** The lane phase, reduced to the reason it refuses an action for, if any. */
+/**
+ * The lane phase and batch status, reduced to the reason it refuses an action for.
+ *
+ * The awaiting-confirmation route is derived from the authoritative batch status,
+ * never from retryability: `retryable` is also false while the producer is
+ * preparing and publishing. Without a trustworthy view, a lane that already
+ * holds admitted work keeps the conservative in-progress reason.
+ */
 function laneReason(snapshot: ManagedBatchSnapshot): DataActionReason | null {
   if (snapshot.uncertain) return 'previous_import_unresolved'
-  if (ACTIVE_LANE_PHASES.has(snapshot.phase)) {
-    return reportedRetryAllowed(snapshot) === false ? 'preparing_for_confirmation' : 'import_in_progress'
+  const view = snapshot.view
+  if (view !== null && view.ok === true) {
+    if (view.status === IngestionBatchStatus.AWAITING_CONFIRMATION) return 'preparing_for_confirmation'
+    if (IN_PROGRESS_BATCH_STATUSES.has(view.status)) return 'import_in_progress'
+    return null
   }
-  const retryable = reportedRetryAllowed(snapshot)
-  if (retryable === false) return 'preparing_for_confirmation'
+  if (snapshot.batchId !== null || ACTIVE_LANE_PHASES.has(snapshot.phase)) return 'import_in_progress'
   return null
 }
 

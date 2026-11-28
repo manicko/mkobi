@@ -4,7 +4,7 @@ roadmap_milestone: B06
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: bugfix
-status: pending
+status: done
 validate_gate: pending
 codex_review:
   verdict: reopened
@@ -255,10 +255,10 @@ implementation_20261127:
       build: 'npm --prefix frontend run build -> built in 8.12s (pre-existing >500 kB chunk notice only).'
       typecheck: 'tsc --noEmit -p tsconfig.app.json -> no errors.'
       full_suite: >-
-        npx vitest run --exclude "**/useManagedBatchLane.test.tsx" ->
-        1 failed file / 90 passed (91), 15 failed / 1747 passed (1762). The only
-        failure is src/features/admin/__tests__/DashboardPackagePicker.test.tsx
-        (admin package creation, outside this task's scope, not touched).
+        Corrected on 2026-11-28: the earlier "15 failed in
+        DashboardPackagePicker.test.tsx" claim does not reproduce and must not be
+        carried forward. The audit measured that file at 15 passed / 15; the
+        focused gates recorded in implementation_20261128 are authoritative.
   files:
     - frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
     - frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
@@ -272,10 +272,88 @@ implementation_20261127:
       test were not edited (a peer owns them); 175's lifecycle is preserved.
   notes:
     - >-
-      Observed, not changed: isDraftFrozen does not include a server 'preparing'
-      state, so a retained draft is editable then; Start, however, stays disabled
-      and no write is admitted, and this is outside task 177's listed phases.
+      Corrected on 2026-11-28: the earlier "server 'preparing' state" residual is
+      refuted. ManagedBatchPhase is idle | draft | starting | uploading |
+      finalizing | observing | disposed | revoked and has no 'preparing' member;
+      'preparing' is a server batch status (IngestionBatchStatus.PREPARING), a
+      different concept. No controller defect exists, so nothing is carried
+      forward.
     - >-
       Observed, not changed: an uncertain operation's Cancel button is enabled in
       the dialog while reconciliation reads remain, but the controller refuses it
       authoritatively (the precondition is textually wrong there, not the write).
+
+implementation_20261128:
+  executor: DeepSeek V4.1 Flash
+  status: done
+  validate_gate: pending
+  base_revision: e71f624d
+  corrected_defect: >-
+    laneReason inferred "awaiting confirmation" from view.retryable, but the real
+    resolveBatchView sets retryable = terminal || AWAITING_CONFIRMATION. PREPARING
+    and PUBLISHING (retryable false) were therefore told they needed confirmation,
+    and AWAITING_CONFIRMATION (retryable true) was told an import was merely
+    progressing.
+  derivation: >-
+    laneReason now reads the authoritative BatchViewSuccess.status. snapshot.uncertain
+    still reports previous_import_unresolved. A trustworthy view reports
+    preparing_for_confirmation for AWAITING_CONFIRMATION, import_in_progress for
+    ADMITTING/QUEUED/PREPARING/PUBLISHING (IN_PROGRESS_BATCH_STATUSES), and null for
+    COMPLETED/FAILED/CANCELLED/EXPIRED. Without a trustworthy view, a lane that
+    still holds admitted work (batchId or an ACTIVE_LANE_PHASES member) keeps the
+    conservative import_in_progress; a fresh lane still reports null, so the
+    root-Strict-Mode empty-dashboard control case is unchanged. reportedRetryAllowed
+    was deleted; IngestionBatchStatus joined the existing enums import.
+    DataActionReason, DATA_ACTION_REASONS, openBlockedReason, startBlockedReason,
+    resetBlockedReason and every user-facing string are unchanged.
+  files_changed:
+    - frontend/src/features/dashboards/ui/managed/managedDataActionsState.ts
+    - frontend/src/features/dashboards/__tests__/managedDashboardActions.test.tsx
+    - docs/07-frontend/upload-ui.md
+  tests_added:
+    - >-
+      describe('ManagedDashboardActions reason derivation, real projection') with
+      4 cases built from a real createManagedBatchController + real resolveBatchView
+      + real BatchStatus: PREPARING (progress 99, one PREPARED member) and PUBLISHING
+      -> import_in_progress / "An import is in progress."; AWAITING_CONFIRMATION ->
+      preparing_for_confirmation / "waiting for your confirmation"; COMPLETED with a
+      known data state -> null. owner.dispose() runs in finally.
+    - >-
+      One maintained assertion corrected: 'offers Upload data but not Start ... while
+      a batch is observing' asserted the progress sentence was absent. That
+      expectation encoded the old retryable-derived reason; observing a QUEUED batch
+      now shows the truthful "An import is in progress." sentence beside the
+      withheld Start.
+  pre_fix_failures: >-
+    Focused run before the production change: 4 failed | 29 passed (33).
+    "expected 'preparing_for_confirmation' to be 'import_in_progress'" (PREPARING),
+    the same text for PUBLISHING, "expected 'import_in_progress' to be
+    'preparing_for_confirmation'" (AWAITING_CONFIRMATION), and "expected
+    'import_in_progress' to be null" (COMPLETED).
+  post_fix_counts:
+    focused: 'src/features/dashboards/__tests__/managedDashboardActions.test.tsx -> 1 file, 33 tests passed.'
+    dialog_and_lane: >-
+      ManagedBatchUploadModal.test.tsx + useManagedBatchLane.test.tsx -> 2 files,
+      39 tests passed (root Strict Mode empty-dashboard case green).
+    codex_repro: '.ai/tmp/codex-177-reason-regression.test.ts -> 2 failed before, 2 passed after (reference only, not a deliverable).'
+    lint: '.\Makefile.ps1 fe-lint -> exit 0, no output.'
+    build: 'npm --prefix frontend run build -> built in 5.25s (pre-existing >500 kB chunk notice only).'
+  commands:
+    - '.\Makefile.ps1 fe-test-fast src/features/dashboards/__tests__/managedDashboardActions.test.tsx'
+    - 'npm --prefix frontend run test -- --coverage.enabled=false src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx src/features/dashboards/__tests__/useManagedBatchLane.test.tsx'
+    - 'Push-Location frontend; npx vitest run --config ../.ai/tmp/codex-177-reason-regression.config.ts; Pop-Location'
+    - '.\Makefile.ps1 fe-lint'
+    - 'npm --prefix frontend run build'
+  untouched:
+    - >-
+      frontend/src/features/upload/model/managedBatchState.ts (task 178),
+      BatchProgress.tsx, ManagedDashboardActions.tsx, ManagedBatchUploadModal.tsx,
+      useManagedBatchLane.ts and its test (task 175), and every admin file. The 30
+      pre-existing dirty entries were preserved; no repo-wide format command ran.
+  docs: >-
+    docs/07-frontend/upload-ui.md now states that the reason comes from the
+    authoritative batch status (awaiting confirmation vs import in progress) and
+    that retryability never decides the reason; the terminal-status sentence no
+    longer claims Start follows retryable. The 178 progress/finalization region was
+    not touched.
+

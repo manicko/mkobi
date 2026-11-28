@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import React, { type ComponentProps } from 'react'
 import { FileExtensionEnum, IngestionBatchStatus, IngestionCleanupStatus, IngestionMemberStatus, PackageDataStatus } from '../../../shared/types/enums'
 import type { BatchStatus, DashboardPackageDataState } from '../../../shared/types/ingestionBatch.types'
-import type { BatchViewSuccess } from '../../upload/model/managedBatchState'
+import { resolveBatchView, type BatchViewSuccess } from '../../upload/model/managedBatchState'
 import type {
   ManagedBatchCommandResult,
   ManagedBatchController,
@@ -19,6 +19,11 @@ import { ManagedDashboardActions } from '../ui/managed/ManagedDashboardActions'
 import type { ManagedDataWriteFence } from '../ui/managed/managedDashboardViewState'
 import { ManagedBatchUploadModal } from '../../upload/ui/ManagedBatchUploadModal'
 import { createManagedBatchController } from '../../upload/model/useManagedBatchController'
+import {
+  DATA_ACTION_REASONS,
+  startBlockedReason,
+  type DataActionReason,
+} from '../ui/managed/managedDataActionsState'
 
 /**
  * Every case here renders the real dashboard action surfaces,
@@ -661,7 +666,8 @@ describe('ManagedDashboardActions opened separately from writes', { timeout: SUI
 
     // Open is a read: an active import keeps its one route back to its progress.
     expect(headerAction(/upload data/i)).toBeEnabled()
-    expect(textIn(surface(), /an import is in progress/i)).toBe(false)
+    // The withheld Start is explained by the authoritative status, not retryability.
+    expect(textIn(surface(), /an import is in progress/i)).toBe(true)
 
     openUploadDialog()
     const dialog = await screen.findByRole('dialog', { name: 'Upload data' })
@@ -1015,5 +1021,101 @@ describe('ManagedDashboardActions open versus write, real controller', { timeout
     } finally {
       laneController.dispose()
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Task 177, reason derivation. The reopening proved the reason was inferred from
+// `view.retryable`, which the real projection reports as false while PREPARING
+// and true while AWAITING_CONFIRMATION. These cases build the REAL projection
+// from a REAL controller and assert both the produced reason and the sentence
+// the surface shows from DATA_ACTION_REASONS; only the transport is absent.
+// ---------------------------------------------------------------------------
+
+describe('ManagedDashboardActions reason derivation, real projection', { timeout: SUITE_TIMEOUT_MS }, () => {
+  function reasonBatch(status: IngestionBatchStatus): BatchStatus {
+    const finished = status === IngestionBatchStatus.COMPLETED
+    return {
+      id: 'reason-batch',
+      dashboard_id: 'reason-dashboard',
+      generation: 1,
+      status,
+      members: [{
+        id: 'reason-member',
+        ordinal: 0,
+        filename: 'part.csv',
+        extension: FileExtensionEnum.CSV,
+        status: finished ? IngestionMemberStatus.COMPLETED : IngestionMemberStatus.PREPARED,
+        counts: null,
+        error: null,
+      }],
+      uploaded_members: 1,
+      prepared_members: 1,
+      progress: finished ? 100 : 99,
+      warning_revision: 1,
+      incoming_dates: [],
+      cleanup_status: finished ? IngestionCleanupStatus.COMPLETED : IngestionCleanupStatus.PENDING,
+      cleanup_error: null,
+      error: null,
+      result: finished
+        ? {
+          counts: { source_rows: 1, eligible_rows: 1, excluded_rows: 0, aggregate_rows: 1 },
+          published_revision: 2,
+          incoming_dates: [],
+        }
+        : null,
+      delivery_uncertain: null,
+    }
+  }
+
+  /** The reason a real observing lane holding that projected batch produces. */
+  function projectedReason(
+    status: IngestionBatchStatus, dataStatus: PackageDataStatus,
+  ): DataActionReason | null {
+    const identity = { actorId: 'reason-actor', dashboardId: 'reason-dashboard', sessionRevision }
+    const owner = createManagedBatchController({
+      identity: () => identity,
+      storage: sessionStorage,
+      clock: Date.now,
+    })
+    if (!owner.ok) throw new Error('expected an owned lane')
+    try {
+      const view = resolveBatchView({
+        dashboardId: identity.dashboardId,
+        now: Date.now,
+        batch: reasonBatch(status),
+      })
+      if (view.ok !== true) throw new Error('expected a projected batch')
+      const snapshot = { ...owner.getSnapshot(), phase: 'observing' as const, batchId: 'reason-batch', view }
+      return startBlockedReason(snapshot, dataStatus)
+    } finally {
+      owner.dispose()
+    }
+  }
+
+  function reasonSentence(reason: DataActionReason | null): string | null {
+    return reason === null ? null : DATA_ACTION_REASONS[reason]
+  }
+
+  it('reports a PREPARING batch as an import in progress, not a confirmation request', () => {
+    const reason = projectedReason(IngestionBatchStatus.PREPARING, PackageDataStatus.EMPTY)
+    expect(reason).toBe('import_in_progress')
+    expect(reasonSentence(reason)).toContain('An import is in progress.')
+  })
+
+  it('reports a PUBLISHING batch as an import in progress', () => {
+    const reason = projectedReason(IngestionBatchStatus.PUBLISHING, PackageDataStatus.EMPTY)
+    expect(reason).toBe('import_in_progress')
+    expect(reasonSentence(reason)).toContain('An import is in progress.')
+  })
+
+  it('reports an AWAITING_CONFIRMATION batch as waiting for confirmation', () => {
+    const reason = projectedReason(IngestionBatchStatus.AWAITING_CONFIRMATION, PackageDataStatus.EMPTY)
+    expect(reason).toBe('preparing_for_confirmation')
+    expect(reasonSentence(reason)).toContain('waiting for your confirmation')
+  })
+
+  it('admits Start again for a terminal batch with a known data state', () => {
+    expect(projectedReason(IngestionBatchStatus.COMPLETED, PackageDataStatus.COMPATIBLE)).toBeNull()
   })
 })
