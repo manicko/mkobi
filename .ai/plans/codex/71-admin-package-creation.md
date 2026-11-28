@@ -1,0 +1,52 @@
+# Packaged dashboard creation in the admin form
+
+Owner: Codex. Reviewed `aa0d4e5a` on 2026-11-27. Milestone: `A01`.
+
+## Outcome and findings
+
+Users must create a configured dashboard from **Admin → Dashboard Management → Create Dashboard**, without Swagger or a separate setup screen. Preserve generic dashboard creation. A large catalog must remain searchable without downloading or rendering every package.
+
+Research completed by `/root/research_package_creation`; Codex confirmed the existing create/apply boundaries. No application code changed in this planning pass.
+
+- `DashboardManagement.tsx` and `adminApi.createDashboard` currently post only name, description and optional generic layout to `/dashboards/`.
+- `dashboard_packages/registry.py` permits only `theiss` and loads the complete definition. Listing must use lightweight manifests from the same trusted registration source, not that full loader for every result.
+- `DashboardPackageService.apply` already creates the dashboard, configuration, charts, filters, processing configuration, layout and owner access atomically. Its request accepts name but not description.
+- `idx_dashboards_name` is globally unique. Package apply needs a precise duplicate-name conflict response after rollback. Generic creation already returns a conflict.
+- Generic names are ASCII-validated; package names currently support Unicode with length limits. Package mode must not inherit the generic-only restriction.
+
+## Architectural decisions
+
+1. **One registry.** Use explicit reviewed key-to-resource-anchor registrations for both listing and full loading. Retain the separate trusted processor/version registry. Never derive executable/import/filesystem paths from request keys; no directory scanning or runtime plugin uploads.
+2. **Manifest catalog.** Add admin-authorized `GET /api/v1/dashboards/packages`. Query: `q` optional, at most 200 characters; `offset >= 0`, default 0; `1 <= limit <= 100`, default 20. Search trimmed/casefolded text as a substring of title or key; empty query matches all. Sort by `(title.casefold(), key)` before slicing. Response: `{items: [{key, title, version}], total_count, offset, limit}`. `total_count` describes the matching relation before paging. Offset beyond the end returns an empty page. Use a process-lifetime immutable cached metadata snapshot of registered manifests; full definitions remain lazy and are validated when loaded. No charts, filters, processing files or retained data are loaded for catalog browsing. Invalid trusted manifests fail visibly; do not silently omit registrations.
+3. **Instance metadata.** Extend existing apply with optional creation-only `description`, maximum 200 characters, persisted in its existing transaction. Preserve `{}` and current name behavior. Explicit description on a request with `dashboard_id` is refused with named validation, including explicit null; synchronization is not a metadata-edit API. Do not change existing name synchronization behavior. Translate only a verified `idx_dashboards_name` unique violation into existing `DUPLICATE_RESOURCE` / HTTP 409 / RFC 9457 after rollback; other failures retain their actual classification. No extra create/update request and no migration.
+4. **Same form, two modes.** Put **Blank dashboard / From package** above the existing fields; default to Blank dashboard. Package mode requires a registered selection, keeps editable name/description, hides the generic Layout field and states that the package supplies its charts, filters and layout. Suggest the selected title only while the instance name is pristine; never replace user input. Retain common field values across mode changes, but project only fields relevant to the active mode. Package names follow existing apply length rules; generic validation is unchanged. A manifest title that cannot fit the instance-name rules needs user editing, not silent truncation.
+5. **Bounded selection.** Use the existing MUI Autocomplete, 300 ms debounced server search and page replacement: 20 rows per page with accessible Previous/Next controls outside listbox options. Disable client filtering and free-text creation. Show title and key/version; identify by key. Keep the selected descriptor independently from the current result page. Cancel superseded reads and key cache entries by authenticated session revision, query, offset and limit; reset offset on a new search. Never show previous-query rows as current. Render loading, empty and read-error/retry states explicitly. No fetch-all, unbounded infinite list or virtualization dependency.
+6. **One shared command.** Export typed catalog and package-create functions and pure mode-specific validation/request projection outside React. Package creation sends one apply POST with name and optional description, no `dashboard_id`, no layout/config and no data-invalidation acknowledgment. Do not preview automatically: initial creation has no existing data to invalidate. Use the shared Axios/error/session machinery, disable auth-refresh replay and mutation retries, and fence double clicks synchronously. Disable form edits/dismissal while submission is in flight. A transport failure after dispatch may be ambiguous: freeze inline resubmission and tell the user to check the refreshed dashboard list before beginning a new explicit attempt. No new durable idempotency framework is warranted here.
+7. **Usable completion.** After confirmed package creation, refresh admin and regular dashboard list caches and open the exact returned `/dashboard/{dashboard_id}` using the router. Do not require a second metadata/detail fetch before navigation. Generic creation keeps its current completion behavior. Stale-session results must not navigate or change current-session caches. Creation does not import files or change runtime capacity settings.
+
+## Trade-off and change check
+
+A deployment-local trusted registry is enough for current packages. Adding another provider or thousands of reviewed packages changes registrations/resources, not the form. Catalog reads load cached manifest metadata and return at most the requested page; apply alone loads the selected complete definition. Process restart refreshes the immutable catalog. Offset pages are sufficient for that immutable relation. A future remote/mutable marketplace would justify a different catalog backend or cursor semantics; it does not justify one now.
+
+Package descriptions, categories, favorites, version selection, remote installation, custom package upload and edits to existing managed dashboards are outside this feature. The existing layout choice remains a generic-dashboard option.
+
+Library references verified by the researcher: [MUI asynchronous Autocomplete](https://mui.com/material-ui/react-autocomplete/), [TanStack query cancellation](https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation), [TanStack pagination](https://tanstack.com/query/latest/docs/framework/react/guides/paginated-queries).
+
+## Implementation and acceptance
+
+| Task | Scope | Dependencies | Owner | Status |
+| --- | --- | --- | --- | --- |
+| [170](../../tasks/todo/170-discover-dashboard-packages.yaml) | Trusted registry and bounded manifest catalog | None | DeepSeek | Ready |
+| [171](../../tasks/todo/171-complete-package-creation-metadata.yaml) | Description and atomic name-conflict handling | None | DeepSeek | Ready |
+| [172](../../tasks/todo/172-add-package-creation-clients-and-form-model.yaml) | Callable clients and pure creation rules | 170, 171 | DeepSeek | Pending dependencies |
+| [173](../../tasks/todo/173-add-paged-dashboard-package-picker.yaml) | Searchable bounded package picker | 172 | DeepSeek | Pending dependency |
+| [174](../../tasks/todo/174-integrate-package-dashboard-creation.yaml) | Existing form integration and user/API docs | 171, 172, 173 | DeepSeek | Pending dependencies |
+| `G-ADMIN-CREATE` | Independent API and live form acceptance | 170–174 | Codex | Pending implementation |
+
+All task specifications are settled; no user decision or external input blocks this feature. 170 and 171 may run concurrently. Task 172 consumes their finalized contracts. Keep implementation within each task's file ownership; developer completion is not Codex acceptance.
+
+Codex must execute `G-ADMIN-CREATE` immediately after delivery: inspect the production diff; verify a second fixture package and a large synthetic catalog through callable/API tests; verify atomic creation, conflict and rollback; then consume a disposable live admin target. In the browser, verify keyboard selection, stale-search handling, page replacement, selection retention, 390 px and desktop layouts, both creation modes, one apply request, navigation to the returned managed dashboard and Upload data availability. Confirm the package's charts/filter/layout binding and zero publication without uploading the 35-file inventory. This gate requires no capacity rerun, full-data import or production deployment. Preserve unrelated user containers and data; clean only the owned disposable target.
+
+Run focused backend/client/picker/form checks per task, existing package resource/lifecycle regressions for backend changes, and frontend lint/typecheck/build/full suite once after final integration. Record exact commands/revisions and limitations. Keep DONE YAML status and validation state truthful: `status: done` means delivered; `validate_gate: pending` remains until Codex accepts it. Do not leave a delivered task labeled pending merely because it moved folders.
+
+No calendar ETA is supported before implementation measurements. The historical dashboard MVP remains 16/16 accepted; `A01` is a new usability outcome, initially 0/1 accepted.

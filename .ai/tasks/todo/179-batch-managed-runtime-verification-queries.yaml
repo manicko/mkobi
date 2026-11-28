@@ -1,0 +1,66 @@
+id: '179'
+title: Batch runtime-definition verification reads without caching or skipping checks
+roadmap_milestone: P01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: Codex review on 0c8aabdd
+description: >-
+  _verify_runtime verifies each graph and filter separately. For the current
+  definition it performs 11 graph reads, 4 filter reads, 4 relationship reads,
+  one layout read and one processing-config read. Reduce those round trips
+  while checking the same current database evidence at every existing boundary.
+files:
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets: [IngestionBatchService._verify_runtime]
+  - path: tests/dashboard_packages/test_batch_service.py
+    optional: true
+  - path: tests/dashboard_packages/test_batch_runtime_verification.py
+    optional: true
+architectural_decision:
+  queries: >-
+    Fetch the expected graphs in one projected SELECT, expected filters in one
+    projected SELECT, and all associations for those filter ids in one SELECT;
+    retain the separate layout and processing reads. Compare exact runtime-id
+    membership, every existing projected field and each filter's complete
+    dashboard-association set. Do not prefilter associations to the current
+    dashboard, which would conceal an illicit second association. Keep scalar
+    projections; never load aggregated-data relationships. Use the existing
+    mapped dashboard_filters association in this verification-only read path.
+  lifetime: >-
+    Preserve every managed_target invocation, authorization, timeouts, frozen
+    binding/epoch comparison, lease operation and final locked verification.
+    No per-attempt/global cache, relaxed cadence, trusted-payload flag, schema
+    migration or alteration of the aggregate writer. Another package with more
+    charts changes the returned relation, not the query count or hard-coded ids.
+acceptance_criteria:
+  - >-
+    Instrument actual SQL execution for _verify_runtime in PostgreSQL. Current
+    valid Theiss verification uses at most five SELECTs instead of 21, and a
+    second differently sized definition has constant query count. Measure the
+    verification scope separately from authorization/timeout/lease statements.
+  - >-
+    All prior field/membership checks are preserved. Missing or changed graph,
+    filter, layout, processing config, missing association and extra foreign
+    dashboard association are refused. A mutation between two verifications
+    is detected by the second call, proving no stale cache. Tampering before
+    publication cannot produce a committed revision or partial rows.
+  - >-
+    Tests meaningfully fail against the per-item query implementation or a
+    removed validation guard. Compare repeated timings on identical owned data
+    and report results without promising an unmeasured full-import speedup.
+    Existing ingestion/publication/lifecycle regressions, lint and declared
+    backend typecheck pass. No user import or running service is modified.
+handoff: >-
+  Codex verifies the SQL-count reduction and preserved fences. This small
+  improvement does not establish that metadata verification dominates the full
+  import; task 176 still must attribute and optimize the main write bottleneck.
+ownership: >-
+  You are not alone in the repository. Preserve other agents' edits. Scope
+  changes to the verifier and focused tests; proposed broader changes return
+  to Codex for design before implementation.

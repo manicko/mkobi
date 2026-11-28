@@ -1,0 +1,61 @@
+id: '178'
+title: Show truthful indeterminate finalization after all import members are prepared
+roadmap_milestone: P01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: bugfix
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: Codex review on 0c8aabdd
+description: >-
+  The producer's overall percentage reaches 99 after all members are uploaded
+  and prepared, while publication may still take most of the run. Present the
+  observed evidence without implying 1 percent of time remains or inventing a
+  currently executing publication substep.
+files:
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+  - path: frontend/src/features/upload/model/__tests__/managedBatchState.test.ts
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+  - path: docs/07-frontend/upload-ui.md
+architectural_decision:
+  projection: >-
+    Add a small pure callable progress-presentation projection in the existing
+    batch model. Use accepted server status and authoritative total/prepared
+    counts. For a nonterminal preparing/publishing report with positive member
+    total and every member prepared, describe the evidence as all files prepared
+    and waiting for publication to finish. Render indeterminate server progress
+    instead of the misleading overall 99 percent label/ARIA percentage. Do not
+    claim a specific current SQL step or that publication has already committed.
+  compatibility: >-
+    Leave the server DTO/progress field, controller and seven ingestion operations
+    unchanged. Keep the transferred-file count, data-quality warnings, recovery
+    actions and truthful failed/expired/cancelled/completed outcomes. Awaiting
+    confirmation retains its own explicit action and message. No new telemetry
+    table, status polling loop, weighted percent or ETA.
+acceptance_criteria:
+  - >-
+    A real projected report with 35/35 prepared, status preparing and server
+    progress 99 renders an honest finalization notice and an indeterminate bar
+    with no numeric server 99 percent claim. The same rule is testable without
+    React through the exported pure projection.
+  - >-
+    A partly prepared batch retains its authoritative progress; all-prepared
+    awaiting_confirmation still offers the original confirmation flow. Completed
+    reports show committed completion; failed/expired/cancelled cases never
+    become apparently active finalization. Empty or inconsistent count evidence
+    must not fabricate a stage. Transfer progress/counts stay separate.
+  - >-
+    Tests fail against the old presentation and cover both visible text and
+    accessible progress semantics. No extra GET or mutation is created; existing
+    blank-cell notices and progress/recovery tests pass. Run focused model/UI
+    suites, lint and typecheck; document the finalization behavior.
+handoff: >-
+  Delivered work contributes truthful progress to G-IMPORT-PERF but supplies no
+  throughput improvement. Codex reviews alongside task 179 and corrected 176.
+ownership: >-
+  Other agents are editing admin creation and action-disable reasons. Do not
+  revert their work or edit managedDataActionsState/CreateDashboardDialog here.

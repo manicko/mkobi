@@ -2,7 +2,9 @@
 
 Codex owns this roadmap and the supporting plans in this folder. Agent batch plans and research live in the parent planning directory.
 
-**100% accepted · 16 of 16 MVP milestones · Reviewed 2026-11-26**
+**MVP: 15 of 16 milestones accepted (94%) · B06 reopened for active-import control access · Reviewed 2026-11-27**
+
+**New admin setup feature: A01 pending · 0 of 1 accepted.** The prior MVP acceptance does not establish UI support for packaged dashboard creation.
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -20,7 +22,7 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 | `DV2-3-VERIFY` · Live V2 browser acceptance | Accepted | Current production/development response replay at 1920/1366/390/return passes; prior live 35-file public-flow proof retained. `G-PRESENTATION`. [Review 70](70-theiss-final-acceptance.md) | — |
 | `B05` · V1 and shared browser regression | Accepted | Codex verified V1 and unmanaged routing, audience discovery, filters, keyboard selection, paging, Select all, Clear, and recovery from a failed option read on `8120387a` (`G-B05`). [Evidence](48-theiss-browser-handoff-acceptance.md#v1-browser-acceptance-on-2026-11-14) | — |
 | `DV2-4` · PNG and full-dashboard PDF | Accepted | 164: ordinary and wide/missing boundary PNGs/full PDFs pass independent exact checks and raster review in both typography profiles. `G-EXPORT`. [Review 70](70-theiss-final-acceptance.md) | — |
-| `B06` · Batch upload and reset | Accepted | 117 and 118 passed. Historical batch/reset acceptance retained; live reset suppressed a delayed chart response (`G-BATCH-ACCEPT`). Current presentation redesign is separately open. [Evidence](48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579) | — |
+| `B06` · Batch upload and reset | Reopened · fix ready | 175's lifecycle fix remains intact. 177 separates reopening progress/recovery from write admission; the current observing-phase gate can strand a hidden import dialog. Preserve unsafe-reset guards and explain refusals. Codex verifies `G-BATCH-CONTROLS` after delivery; historical batch/reset evidence remains valid in its tested scope. [175 review](../../tasks/done/175-preserve-upload-lane-through-strict-mode_DONE.yaml), [historical evidence](48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579) | [177](../../tasks/todo/177-restore-managed-import-controls-and-progress-access.yaml) |
 | `DV2-5` · Integrated candidate and rollback | Accepted | Codex reconciled the accepted browser and batch evidence with the export retest and a rollback replay on the pinned `d28dc1a3` production image. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
 | `B07` · Installed candidate, sizing and real-data release | Accepted | Historical installed/sizing/full-data/publication acceptance retained in dated reviews. [Approved bounds](29-theiss-b07-approved-bounds.json), 047 r2, 098, 028 (`6268c023`); later deadline/query capacity amendments retained. Recovery is bookkeeping, not a new run. | — |
 | `D01/V01` · Release documentation and final acceptance | Accepted | V2 API/scatter docs, geometry and verification recipe synchronized; specification trace and dependency review complete. `G-DOCS` / `G-FINAL`. [Review 70](70-theiss-final-acceptance.md) | — |
@@ -29,10 +31,31 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 
 Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
 
-Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. All accepted MVP and M01 tasks/gates are omitted. Only the external CI-input branch remains active; completion and dependency history stays in the tables, dated reviews and archived YAML.
+Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. Package creation and import performance are separate scoped outcomes; the CI-input branch remains independent.
 
 ```mermaid
 flowchart TD
+    C["170 · Package catalog<br/>DeepSeek · Delivered"]
+    M["171 · Creation metadata/conflicts<br/>DeepSeek · Delivered"]
+    F["172 · Clients and form rules<br/>DeepSeek · Delivered"]
+    P["173 · Searchable paged picker<br/>DeepSeek · Ready"]
+    U["174 · Form integration/docs<br/>DeepSeek · Pending dependencies"]
+    G["G-ADMIN-CREATE · A01 acceptance<br/>Codex · Pending implementation"]
+    C --> F
+    M --> F
+    F --> P
+    M --> U
+    F --> U
+    P --> U
+    U -.-> G
+    R["176 · Import performance investigation<br/>DeepSeek · Ready"]
+    D["Select measured optimization and issue tasks<br/>Codex · After 176"]
+    V["G-IMPORT-PERF · P01 acceptance<br/>Codex · After optimization implementation"]
+    R -.-> D
+    D -.-> V
+    B["177 · Restore import progress access<br/>DeepSeek · Ready"]
+    BC["G-BATCH-CONTROLS · B06 reacceptance<br/>Codex · After 177"]
+    B -.-> BC
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
     I -.-> Q
@@ -40,10 +63,12 @@ flowchart TD
 
 ## Current work
 
-- **MVP complete** · **16/16 (100%)** remains accepted; the dated gate trace is in [Final review 70](70-theiss-final-acceptance.md).
+- **MVP follow-up open** · **15/16 (94%)** accepted after reopening B06 for active-import control reachability; historical acceptance remains in [Final review 70](70-theiss-final-acceptance.md).
+- **B06 control fix ready** · [177](../../tasks/todo/177-restore-managed-import-controls-and-progress-access.yaml) restores safe progress/recovery access while a batch runs or is unresolved, with explicit explanations for unavailable writes. Task 175's source hash is unchanged; no rollback is demonstrated. Codex owns `G-BATCH-CONTROLS` immediately after delivery. Independent of A01 and 176; the active user import must not be changed to unlock buttons.
 - **M01 complete** · 169 independently accepted at `87cb3dcd`: clean install/lock verification, 1683 tests, lint/build, production audit and ten PNG/two PDF replay checks pass. [Acceptance](70-theiss-final-acceptance.md#task-169-acceptance)
-- **No ready coding work** · `todo/` is empty. The three scoped Plotly-chain production audit entries remain recorded; no forced incompatible upgrade or further MVP task is planned.
-- **Only active blocker / owner** · TQ-03 awaits CI-maintainer confirmation of a hosted runner and mapped PR. Codex runs the existing CI verification after those inputs arrive. No calendar ETA is supported by evidence.
+- **A01 implementation in progress** · [Plan 71](71-admin-package-creation.md): 170–172 are delivered; 173–174 remain in the implementation queue. Delivery is not independent Codex acceptance. Codex runs `G-ADMIN-CREATE` after the complete flow is delivered. No external input blocks A01.
+- **P01 performance investigation ready** · [176](../../tasks/todo/176-investigate-managed-import-performance.yaml) measures the slow 99% publication plateau, resource use, query/render costs and candidate remedies. Independent of A01. Codex selects measured changes and creates the implementation batch immediately after research review. Functional MVP acceptance is not a performance SLA. [Plan 72](72-managed-import-performance.md)
+- **External blocker / owner** · TQ-03 awaits CI-maintainer confirmation of a hosted runner and mapped PR. Codex runs the existing CI verification after those inputs arrive. No calendar ETA is supported by evidence. The three scoped Plotly-chain audit entries remain recorded separately.
 
 ## Independent maintenance
 
@@ -52,6 +77,22 @@ These outcomes are outside the sixteen MVP milestones; they do not change its ac
 | Milestone | Status | Next action / evidence | Open tasks |
 | --- | --- | --- | --- |
 | `M01` · Compatible client dependency maintenance | Accepted | 169 verified at `87cb3dcd`: reproducible lock, scoped audit reduction, 1683 tests and current production/development exports pass. [Acceptance](70-theiss-final-acceptance.md#task-169-acceptance) | — |
+
+## Admin setup extension
+
+This new user-requested outcome is separate from the sixteen accepted MVP milestones. Progress: **0/1 accepted (0%)**.
+
+| Milestone | Status | Next action / evidence | Open tasks |
+| --- | --- | --- | --- |
+| `A01` · Create configured dashboards through the admin form | Implementation in progress | 170–172 delivered; complete 173–174, then Codex verifies the complete flow at `G-ADMIN-CREATE`. [Plan 71](71-admin-package-creation.md) | [173](../../tasks/todo/173-add-paged-dashboard-package-picker.yaml), [174](../../tasks/todo/174-integrate-package-dashboard-creation.yaml) |
+
+## Import performance
+
+User-requested optimization is separate from historical functional acceptance. Progress: **0/1 accepted (0%)**. No measured completion ETA or SLA is available yet.
+
+| Milestone | Status | Next action / evidence | Open tasks |
+| --- | --- | --- | --- |
+| `P01` · Measured managed import optimization and truthful progress | Pending · research ready | DeepSeek profiles the exact 99% plateau and resources; Codex verifies findings, selects the smallest effective remedies and issues implementation tasks. Codex owns `G-IMPORT-PERF` after implementation, comparing identical workload/environment and checking data integrity and progress truthfulness. No dependency on A01 or external CI inputs. [Plan 72](72-managed-import-performance.md) | [176](../../tasks/todo/176-investigate-managed-import-performance.yaml) |
 
 ## Repository test workflow
 

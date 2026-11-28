@@ -1,0 +1,96 @@
+id: '175'
+title: Keep managed upload usable after the development Strict Mode lifecycle check
+roadmap_milestone: B06
+executor: Implementor
+verification_owner: Codex
+type: bugfix
+status: done
+validate_gate: passed
+priority: high
+depends_on: []
+description: >-
+  On a freshly provisioned packaged dashboard in the Vite development app,
+  Upload data and Reset data are disabled even though package_data_state.status
+  is empty. Root Strict Mode replays effect cleanup/setup, while the memoized
+  upload controller survives cleanup in its terminal disposed state.
+files:
+  - path: frontend/src/features/dashboards/ui/managed/useManagedBatchLane.ts
+  - path: frontend/src/features/dashboards/__tests__/useManagedBatchLane.test.tsx
+architectural_decision:
+  ownership: >-
+    Acquire the registered controller in an effect and dispose that exact
+    controller in that effect's cleanup. Publish the acquired controller through
+    hook state, scoped to the current identity and acquisition inputs. Return
+    null until a controller belonging to the current scope is acquired. Effect
+    replay must acquire a new usable controller after the old one is disposed.
+    Keep controller creation and its ownership-registry writes out of render.
+  safety: >-
+    Preserve immediate disposal on real unmount and scope changes, ownership
+    exclusion, authority fencing, draft persistence and disposal's no-write
+    behavior. Do not disable Strict Mode, revive disposed controllers, weaken
+    Upload/Reset safety gates or add a timer-based disposal grace period.
+  boundaries: >-
+    No backend/package/ingestion semantics or capacity changes. No audience
+    selection is required to open Upload data. Other agents are implementing
+    admin package creation; do not edit their files or revert their changes.
+acceptance_criteria:
+  - >-
+    Use the real hook/controller under a ROOT Strict Mode boundary (Testing
+    Library reactStrictMode: true, not a nested wrapper). After effects settle,
+    the controller is owned, not disposed/revoked, and usable. The regression
+    test must fail on the original hook; non-Strict Mode must also pass.
+  - >-
+    Render real ManagedDashboardActions with the acquired controller and EMPTY
+    data status. Upload data is enabled without audience/data, and clicking it
+    opens the real upload dialog. Opening and lifecycle replay send no write.
+  - >-
+    Same-scope rerenders preserve the active controller. Changing dashboard,
+    actor or session revision disposes the prior lane and exposes only the
+    current lane. Unmount disposes immediately, prevents later commands and
+    releases ownership for a subsequent real mount without a Cancel request.
+verification:
+  - Focused hook/action/controller tests; frontend lint and typecheck.
+  - Codex rechecks root-Strict reproduction and fresh dev upload availability.
+evidence:
+  reproduction: .ai/tmp/upload-lane-strict-repro.test.ts
+  command: node node_modules/vitest/vitest.mjs run --config ../.ai/tmp/upload-lane-strict-repro.config.ts
+  baseline: 'Root Strict Mode: 1 failed (disposed true); non-Strict: 1 passed.'
+completion:
+  - Record exact checks and touched files, set status done, keep validate_gate pending until Codex review.
+  - Do not stage or commit unrelated changes; do not commit unless requested.
+codex_review:
+  verdict: accepted
+  reviewed_on: '2026-11-27'
+  base_revision: 20b053d5
+  delivery: Uncommitted working-tree repair; unrelated concurrent changes preserved.
+  source_sha256: d3b4e9b28af9f9edc6a317d6b1f01ea55155a20e77352a9bbe9f4ad84c3e6d11
+  test_sha256: 0fad681fa83e202240cd8d1ea8bc7d763a864c4ae927c77c5b61a48d2ecbb355
+  implementation_checks:
+    - Focused real-hook, action and controller suites passed, 3 files / 50 tests.
+    - node node_modules/typescript/bin/tsc -b --pretty false passed.
+    - node node_modules/eslint/bin/eslint.js . passed.
+    - Scoped git diff --check passed.
+  independent_checks:
+    - >-
+      From frontend: node node_modules/vitest/vitest.mjs run
+      src/features/dashboards/__tests__/useManagedBatchLane.test.tsx;
+      all 9 cases passed, including real empty-data Upload dialog opening
+      under root Strict Mode, immediate disposal and identity fencing.
+    - >-
+      The independent scratch reproduction failed disposed=false on the
+      original root-Strict hook (1 failed / 1 passed), then passed both cases
+      against the final repair. The ordinary non-Strict control passed both times.
+    - >-
+      Source review confirms acquisition leaves render, the current scope
+      fences the exposed controller, cleanup disposes the exact owner, and
+      fresh inline callback references cannot cause reacquisition loops.
+    - >-
+      The actual dev database contains the new managed dashboard with status
+      empty and zero ingestion batches. The Vite server serves the repaired
+      useState/effect-owned hook. Both backend roles already have B07 bounds.
+  limitations:
+    - >-
+      Native browser verification was attempted but stopped by computer-use
+      because it could not reliably establish the Windows Chrome URL.
+      No live click, actual file upload or publication is claimed for this repair.
+    - Full frontend suite/build not repeated; focused regression, lint and typecheck passed.

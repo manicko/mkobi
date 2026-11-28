@@ -1,5 +1,7 @@
 # Task 176 — Managed import performance: phase attribution and ranking
 
+> **Codex review, 2026-11-27: reopened.** The publication timeout and capped-progress diagnosis are supported. Several performance conclusions and recommendations below are not accepted: combined-job log attribution, mismatched benchmark transaction/EXPLAIN conditions, unmeasured bottleneck shares and unreproduced comparisons. See [the controlling review and correction scope](../plans/codex/72-managed-import-performance.md#codex-review-on-0c8aabdd). Do not implement COPY, index removal, runtime-verification caching or validation bypasses from this report.
+
 Status: research only. No production code, schema, API, progress or service was
 changed. Acceptance belongs to Codex; nothing here claims G-IMPORT-PERF.
 

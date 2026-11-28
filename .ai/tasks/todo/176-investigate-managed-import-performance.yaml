@@ -18,6 +18,8 @@ description: >-
 files:
   - path: .ai/research/176-managed-import-performance.md
     purpose: Durable, reproducible findings and implementation-ready recommendations.
+  - path: .ai/research/176-managed-import-performance/reproduce.py
+    purpose: Minimal clone-runnable owned benchmark and evidence collector; no private inputs.
   - path: .ai/tmp/176-managed-import-performance/
     purpose: Sanitized raw observations, isolated diagnostic scripts and prototypes.
 production_read_scope:
@@ -196,3 +198,51 @@ research_20261127:
       - bench_explain
       - idx176_all_indexes_insert
     shared_image_left_in_place: postgres:18-bookworm
+codex_review:
+  verdict: reopened
+  reviewed_on: '2026-11-28'
+  revision: 0c8aabdd
+  controlling_review: .ai/plans/codex/72-managed-import-performance.md#codex-review-on-0c8aabdd
+  accepted_findings:
+    - The 99 percent plateau excludes publication work; full imports time out in aggregate publication.
+    - The current worker uses image-baked application code and a named data volume.
+    - Raw stored benchmark medians and the canonical results digest recompute correctly.
+  required_revision:
+    - >-
+      Correct combined-job attribution and arithmetic. The 1407 upserts /
+      11167990 rows combine three publication windows, not preparation/merge.
+      Whole-flow 375/6 is 62.5 seconds, not 14 seconds of preparation.
+    - >-
+      Remove unsupported refutations and bottleneck shares. Zero conflicts
+      does not eliminate unique-index probes; a timeout does not prove that a
+      longer timeout can never finish. Do not treat tuple statistics as exact
+      counts. Label unmeasured Python, preparation, options/query/render work.
+    - >-
+      Make the minimal benchmark clone-runnable at the declared reproduce.py
+      path, with documented owned setup/cleanup, bounded deterministic inputs,
+      current schema/index identity and effective CPU/memory/durability settings.
+      No new benchmark framework and no private source data committed.
+    - >-
+      Match one atomic production publication transaction and exact values/
+      conflicts/indexes for compared variants. Do not time an update after an
+      EXPLAINed insert as though they were the same operation. Isolate EXPLAIN
+      side effects with fresh equivalent datasets; rollback alone still leaves
+      physical/cache effects and is not a reset of benchmark history.
+    - >-
+      Repeat representative independent before/after runs at least three times,
+      report all samples, noise and overhead, and verify identical persisted
+      values/null coverage. Finish the bounded index-cost/prototype experiment
+      with injective keys or explicitly withdraw unsupported recommendations.
+      Explain anomalous runs; do not assert relative comparisons survive unknown
+      host contention. A reduced sample is not a full-inventory performance proof.
+    - >-
+      Complete missing phase/resource attribution using bounded read-only
+      sampling or owned instrumentation; the original task allows those reads.
+      Describe unavailable evidence honestly, with the smallest executable next
+      measurement. Do not call required original scope prohibited or out of scope.
+    - >-
+      Replace the report's unsafe caching/validation-bypass advice with measured
+      proposals preserving guards and canonical identity. Tasks 178/179 are
+      separately authorized; do not edit their production modules in this task.
+  documentation_reference: https://www.postgresql.org/docs/18/sql-explain.html
+  state: Ready for DeepSeek correction; no external gate or user decision required.
