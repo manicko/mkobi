@@ -26,6 +26,15 @@
  * and inline error ownership (``skipErrorToast``); RFC 7807 extraction reuses
  * the shared ``extractApiError`` handler. Superseded responses are discarded
  * before they can replace newer state.
+ *
+ * Two transport policies live here rather than on the shared instance:
+ *
+ * - Managed V2 reads of one actor, session revision and dashboard are admitted
+ *   one at a time (``managedDashboardReadAdmission``), so chart, option-page,
+ *   direct and post-write replacement reads of a dashboard share one server
+ *   budget. Distinct scopes stay independent.
+ * - Each of those POSTs carries a finite per-request ceiling
+ *   (``MANAGED_READ_TIMEOUT_MS``). The process-wide instance stays unbounded.
  */
 
 import { useQuery, type QueryClient } from '@tanstack/react-query'
@@ -67,6 +76,7 @@ import {
   type ManagedControlSelections,
   type ManagedV2QueryContext,
 } from '../model/managedDashboardState'
+import { createManagedReadAdmission } from '../model/managedDashboardReadAdmission'
 import {
   fenceManagedGeneration,
   isManagedGenerationFenced,
@@ -337,6 +347,23 @@ export function managedV2OptionPageQueryKey(
   return managedV2Key(MANAGED_OPTION_PAGE_KEY_PREFIX, dashboardId, authority, request)
 }
 
+/**
+ * Per-request ceiling for one managed V2 read POST, in milliseconds.
+ *
+ * It starts at the actual HTTP dispatch, after admission, so queue time is
+ * deliberately not bounded here: same-scope reads serialize, and a waiter's
+ * wait is the sum of the admitted reads ahead of it. The host's existing
+ * loading state covers that wait and adds no error of its own.
+ *
+ * The 30 s server budget (``managed_query_timeout_seconds``) is unchanged and
+ * still authoritative: this ceiling is ~1.5x that budget, so a server-side
+ * timeout arrives first as its existing 503.
+ */
+export const MANAGED_READ_TIMEOUT_MS = 45_000
+
+/** The one admission instance every managed V2 read passes through. */
+const managedReadAdmission = createManagedReadAdmission()
+
 /** Send the exact V2 key body once. The host owns recovery on a typed conflict. */
 export async function requestManagedV2Query(
   dashboardId: string,
@@ -348,25 +375,37 @@ export async function requestManagedV2Query(
     signal.throwIfAborted()
     if (!isAuthenticatedSessionCurrent(authority.sessionRevision)) throw new AuthSessionSupersededError()
   }
-  requireCurrent()
-  const { data } = await axiosInstance.post<DashboardPackageQueryResponse>(managedQueryPath(dashboardId), request, {
-    signal, authSessionRevision: authority.sessionRevision, skipErrorToast: true, skipAuthRefresh: true,
-  })
-  requireCurrent()
-  const echoed = data.entity_scope
-  const expected = request.entity_scope
-  const matches = data.generation && managedGenerationSignature(data.generation) === managedGenerationSignature(authority.generation) &&
-    echoed?.dimension_mode === expected.dimension_mode &&
-    JSON.stringify(echoed.category_ids) === JSON.stringify(expected.category_ids) &&
-    JSON.stringify(echoed.entity_ids) === JSON.stringify(expected.entity_ids) &&
-    (request.chart_ids == null || JSON.stringify(data.charts.map((chart) => chart.chart_id)) === JSON.stringify(request.chart_ids)) &&
-    data.options.length === (request.options?.length ?? 0) &&
-    (request.options ?? []).every((option, index) => {
-      const page = data.options[index]
-      return page.control_id === option.control_id && page.offset === option.offset && page.limit === option.limit
+  // Admission opens the protected block and nothing may sit between the two:
+  // a throw from the post-admission check below would otherwise skip the
+  // release and wedge this scope until the session revision changes.
+  const release = await managedReadAdmission.acquire(
+    { actorId: authority.actorId, sessionRevision: authority.sessionRevision, dashboardId }, signal,
+  )
+  try {
+    requireCurrent()
+    const { data } = await axiosInstance.post<DashboardPackageQueryResponse>(managedQueryPath(dashboardId), request, {
+      signal, authSessionRevision: authority.sessionRevision, skipErrorToast: true, skipAuthRefresh: true,
+      timeout: MANAGED_READ_TIMEOUT_MS, transitional: { clarifyTimeoutError: true },
     })
-  if (!matches) throw new ManagedV2ResponseMismatchError()
-  return data
+    requireCurrent()
+    const echoed = data.entity_scope
+    const expected = request.entity_scope
+    const matches = data.generation && managedGenerationSignature(data.generation) === managedGenerationSignature(authority.generation) &&
+      echoed?.dimension_mode === expected.dimension_mode &&
+      JSON.stringify(echoed.category_ids) === JSON.stringify(expected.category_ids) &&
+      JSON.stringify(echoed.entity_ids) === JSON.stringify(expected.entity_ids) &&
+      (request.chart_ids == null || JSON.stringify(data.charts.map((chart) => chart.chart_id)) === JSON.stringify(request.chart_ids)) &&
+      data.options.length === (request.options?.length ?? 0) &&
+      (request.options ?? []).every((option, index) => {
+        const page = data.options[index]
+        return page.control_id === option.control_id && page.offset === option.offset && page.limit === option.limit
+      })
+    if (!matches) throw new ManagedV2ResponseMismatchError()
+    return data
+  } finally {
+    // Only settlement releases the lease: an abort alone keeps it held.
+    release()
+  }
 }
 
 /**
@@ -422,6 +461,20 @@ function responseStatus(error: unknown): number | null {
 }
 
 /**
+ * The raw transport code of an Axios error.
+ *
+ * ``extractApiError`` rewrites a response-less rejection into
+ * ``INTERNAL_ERROR``, so a transport branch must read the error itself.
+ */
+function transportCode(error: unknown): string | null {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code
+    return typeof code === 'string' ? code : null
+  }
+  return null
+}
+
+/**
  * Classify a managed-query error into distinct failure kinds.
  *
  * A 409 generation conflict is deliberately distinct from a 409
@@ -429,6 +482,13 @@ function responseStatus(error: unknown): number | null {
  * (which is a *successful* response carrying ``status: 'output_limit'``, never
  * an error). 503 timeouts, 403 denials, 404 misses and 422 validation failures
  * each keep their own kind.
+ *
+ * A clarified Axios transport timeout (``ETIMEDOUT``, raised only because the
+ * managed-read POST sets ``transitional.clarifyTimeoutError``) is the same
+ * ``timeout`` kind as a server-side 503. Cancellation codes
+ * (``ECONNABORTED``, ``ERR_CANCELED``, a native ``AbortError``) stay ``unknown``
+ * so a filter change never renders as a failed read, and 401 keeps its ``unknown``
+ * kind so the host can compensate for it.
  */
 export function classifyManagedQueryError(error: unknown): ManagedQueryFailure {
   const extracted = extractApiError(error)
@@ -456,6 +516,9 @@ export function classifyManagedQueryError(error: unknown): ManagedQueryFailure {
     return { kind: 'validation', status, ...extracted }
   }
   if (status === 503) {
+    return { kind: 'timeout', status, ...extracted }
+  }
+  if (transportCode(error) === 'ETIMEDOUT') {
     return { kind: 'timeout', status, ...extracted }
   }
   return { kind: 'unknown', status, ...extracted }

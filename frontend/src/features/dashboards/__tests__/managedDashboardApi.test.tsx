@@ -25,6 +25,28 @@ const { post } = vi.hoisted(() => ({
   >(),
 }))
 
+// Task 182: the module holds one admission instance, so this suite wraps the
+// factory to count acquisitions of that instance. The wrapper delegates to the
+// real implementation; nothing about admission behaviour is replaced.
+const { admissionInstances } = vi.hoisted(() => ({ admissionInstances: [] as unknown[] }))
+
+vi.mock('../model/managedDashboardReadAdmission', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../model/managedDashboardReadAdmission')>()
+  return {
+    ...actual,
+    createManagedReadAdmission: () => {
+      const instance = actual.createManagedReadAdmission()
+      const wrapped = {
+        acquire: vi.fn((scope: Parameters<typeof instance.acquire>[0], signal: AbortSignal) =>
+          instance.acquire(scope, signal)),
+        retainedScopeCount: () => instance.retainedScopeCount(),
+      }
+      admissionInstances.push(wrapped)
+      return wrapped
+    },
+  }
+})
+
 vi.mock('../../../shared/api/axiosInstance', () => ({
   default: { post },
 }))
@@ -52,6 +74,7 @@ import {
   type ManagedGenerationRefresh,
   enumerateAllOptionValues,
   MAX_SELECT_ALL_RESTARTS,
+  MANAGED_READ_TIMEOUT_MS,
 } from '../api/managedDashboardApi'
 import { transitionManagedV2Selection, type ManagedControlSelections } from '../model/managedDashboardState'
 import { buildExpectedGeneration, buildManagedGeneration } from '../ui/managed/managedDashboardViewState'
@@ -204,7 +227,8 @@ describe('callable V2 managed query commands', () => {
       entity_scope: { ...request.entity_scope, entity_ids: [] } } })
     await expect(requestManagedV2Query('dash-1', request, caller, signal)).resolves.toEqual(valid)
     expect(post.mock.calls[0]).toEqual([managedQueryPath('dash-1'), request,
-      { signal, skipAuthRefresh: true, skipErrorToast: true, authSessionRevision: sessionRevision }])
+      { signal, skipAuthRefresh: true, skipErrorToast: true, authSessionRevision: sessionRevision,
+        timeout: 45_000, transitional: { clarifyTimeoutError: true } }])
     await expect(requestManagedV2Query('dash-1', request, caller, signal)).rejects.toBeInstanceOf(ManagedV2ResponseMismatchError)
     beginAuthenticatedSession('replacement')
     await expect(requestManagedV2Query('dash-1', request, caller, signal)).rejects.toBeInstanceOf(AuthSessionSupersededError)
@@ -882,5 +906,122 @@ describe('falsey versus null in the request body', () => {
       active_week_threshold: null,
     })
     expect(keyWithZero).not.toBe(keyWithNull)
+  })
+})
+
+// Task 182. The shared boundary now admits one managed read per actor, session
+// revision and dashboard, and every managed V2 read POST carries a finite
+// transport ceiling. Each case uses its own dashboard id and a fresh session
+// revision, because the API module holds exactly one admission instance: an
+// unsettled lease would wedge every later case of the same scope.
+function admissionProbe() {
+  return admissionInstances[0] as {
+    acquire: { mock: { calls: unknown[][] } }
+    retainedScopeCount: () => number
+  }
+}
+
+describe('managed read admission and transport ceiling', () => {
+  /** One valid options-only read fixture for its own dashboard scope. */
+  function fixture(dashboardId: string) {
+    const binding = v2Binding()
+    const publication = { published_revision: null, reset_epoch: 3 }
+    const generation = buildManagedGeneration(dashboardId, binding, publication)
+    const request = buildManagedV2OptionsRequest({
+      binding, expectedGeneration: buildExpectedGeneration(binding, publication), scope: 'market',
+      selections: { sample: 'A' }, options: [{ control_id: 'sample', offset: 0, limit: 100 }],
+    })
+    const response: DashboardPackageQueryResponse = {
+      ...makeResponse(), generation, entity_scope: request.entity_scope,
+      options: [{ control_id: 'sample', offset: 0, limit: 100, total_count: 0, values: [], validity: null }],
+    }
+    return { request, response, generation }
+  }
+
+  /** A caller authority for one fresh session revision. */
+  function callerFor(dashboardId: string, generation: ReturnType<typeof fixture>['generation']) {
+    return { actorId: 'actor-1', sessionRevision: beginAuthenticatedSession(`admission-${dashboardId}`), generation }
+  }
+
+  /** Let every queued microtask of the admission handoff run. */
+  async function flush(): Promise<void> {
+    for (let index = 0; index < 8; index += 1) await Promise.resolve()
+  }
+
+  it('records the 45 s ceiling and the clarified timeout on the managed read POST', async () => {
+    const dashboardId = 'dash-ceiling'
+    const { request, response, generation } = fixture(dashboardId)
+    const caller = callerFor(dashboardId, generation)
+    post.mockResolvedValueOnce({ data: response })
+    const { signal } = new AbortController()
+
+    await expect(requestManagedV2Query(dashboardId, request, caller, signal)).resolves.toEqual(response)
+
+    expect(MANAGED_READ_TIMEOUT_MS).toBe(45_000)
+    expect(post.mock.calls[0][2]).toEqual({
+      signal, authSessionRevision: caller.sessionRevision, skipErrorToast: true, skipAuthRefresh: true,
+      timeout: MANAGED_READ_TIMEOUT_MS, transitional: { clarifyTimeoutError: true },
+    })
+  })
+
+  it('surfaces a clarified transport timeout as the existing timeout kind and admits the next read', async () => {
+    const dashboardId = 'dash-timeout'
+    const { request, response, generation } = fixture(dashboardId)
+    const caller = callerFor(dashboardId, generation)
+    const timedOut = Object.assign(new Error('timeout of 45000ms exceeded'), { code: 'ETIMEDOUT', isAxiosError: true })
+    post.mockRejectedValueOnce(timedOut).mockResolvedValueOnce({ data: response })
+    const { signal } = new AbortController()
+
+    const error = await requestManagedV2Query(dashboardId, request, caller, signal).catch((reason: unknown) => reason)
+    expect(managedDashboardApi.classifyError(error)).toMatchObject({ kind: 'timeout', status: null })
+
+    // The failed read released its lease, so the next read dispatches at once
+    // with its own fresh ceiling rather than inheriting the failed one.
+    await expect(requestManagedV2Query(dashboardId, request, caller, signal)).resolves.toEqual(response)
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls[1][2]).toMatchObject({ timeout: 45_000, transitional: { clarifyTimeoutError: true } })
+    expect(admissionProbe().retainedScopeCount()).toBe(0)
+  })
+
+  it('holds a queued read until the first settles, so each POST starts its own ceiling', async () => {
+    const dashboardId = 'dash-queue'
+    const { request, response, generation } = fixture(dashboardId)
+    const caller = callerFor(dashboardId, generation)
+    let releaseFirst!: (value: { data: DashboardPackageQueryResponse }) => void
+    const firstReply = new Promise<{ data: DashboardPackageQueryResponse }>((resolve) => { releaseFirst = resolve })
+    post.mockReturnValueOnce(firstReply).mockResolvedValueOnce({ data: response })
+    const probe = admissionProbe()
+    const acquisitionsBefore = probe.acquire.mock.calls.length
+
+    const first = requestManagedV2Query(dashboardId, request, caller, new AbortController().signal)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    const second = requestManagedV2Query(dashboardId, request, caller, new AbortController().signal)
+    await flush()
+    // The queued read has not been dispatched, so no HTTP allowance has started
+    // for it and the first read's ceiling is the only one running.
+    expect(post).toHaveBeenCalledTimes(1)
+
+    releaseFirst({ data: response })
+    await expect(first).resolves.toEqual(response)
+    await expect(second).resolves.toEqual(response)
+    expect(post).toHaveBeenCalledTimes(2)
+    // One acquisition per call: no lease is nested and none is skipped.
+    expect(probe.acquire.mock.calls).toHaveLength(acquisitionsBefore + 2)
+    expect(post.mock.calls[1][2]).toMatchObject({ timeout: MANAGED_READ_TIMEOUT_MS, transitional: { clarifyTimeoutError: true } })
+    expect(probe.retainedScopeCount()).toBe(0)
+  })
+
+  it('keeps cancellation, supersession and authentication failures out of the timeout kind', () => {
+    const classify = (error: unknown) => managedDashboardApi.classifyError(error).kind
+    // Cancellation keeps today's `unknown` so a filter change never renders a
+    // failed read; only the clarified transport timeout joins `503`.
+    expect(classify(Object.assign(new Error('aborted'), { name: 'CanceledError', code: 'ERR_CANCELED' }))).toBe('unknown')
+    expect(classify(Object.assign(new Error('aborted'), { name: 'CanceledError', code: 'ECONNABORTED' }))).toBe('unknown')
+    expect(classify(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))).toBe('unknown')
+    expect(classify(new AuthSessionSupersededError())).toBe('unknown')
+    expect(classify({ response: { status: 401, data: {} } })).toBe('unknown')
+    // The existing server-side timeout keeps its kind.
+    expect(classify({ response: { status: 503, data: {} } })).toBe('timeout')
+    expect(classify(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT', isAxiosError: true }))).toBe('timeout')
   })
 })

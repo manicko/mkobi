@@ -41,6 +41,7 @@ import {
   managedV2OptionPageQueryKey,
   reconcileCurrentData,
   refreshAfterBatch,
+  requestManagedV2Query,
 } from '../api/managedDashboardApi'
 import {
   dashboardDetailQueryKey,
@@ -450,3 +451,46 @@ describe('reconcile current data', () => {
 async function sendQuery(url: string, body: ManagedV2QueryRequest, signal: AbortSignal) {
   return post(url, body, { signal, skipErrorToast: true })
 }
+
+/**
+ * Task 182: the fence's replacement reads cross the same admission boundary as
+ * the rendered host, so one dashboard's replacement read holds that scope until
+ * it actually settles. These cases drive the real `refreshAfterBatch` and the
+ * real callable read against the same actor, session revision and dashboard.
+ */
+describe('managed read admission at the fence boundary (task 182)', () => {
+  it('holds the scope until a replacement read settles, then admits the next read', async () => {
+    const authority = detailAuthority(source, sessionRevision)
+    const market = marketRequest(source)
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation(() => held.promise)
+    get.mockResolvedValue({ data: source })
+
+    const refreshing = refreshAfterBatch(client, {
+      dashboardId: DASHBOARD_ID, authority, scopedRequests: { market },
+    })
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    // The second read of the same scope is not dispatched while the fence's
+    // replacement read is outstanding.
+    const queued = requestManagedV2Query(DASHBOARD_ID, market, authority, new AbortController().signal)
+    for (let index = 0; index < 8; index += 1) await Promise.resolve()
+    expect(post).toHaveBeenCalledTimes(1)
+
+    // Only the replacement read's own settlement releases the lease.
+    await act(() => { held.resolve({ data: response(source, market, 7) }); return Promise.resolve() })
+    await refreshing
+    await expect(queued).resolves.toMatchObject({ total_returned_rows: 1 })
+
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls[0][2]).toMatchObject({ timeout: 45_000, transitional: { clarifyTimeoutError: true } })
+    expect(post.mock.calls[1][2]).toMatchObject({ timeout: 45_000, transitional: { clarifyTimeoutError: true } })
+
+    // The registry is drained: a further read of the same scope dispatches at
+    // once instead of waiting behind a retained entry.
+    post.mockResolvedValueOnce({ data: response(source, market, 8) })
+    await expect(requestManagedV2Query(DASHBOARD_ID, market, authority, new AbortController().signal))
+      .resolves.toMatchObject({ total_returned_rows: 1 })
+    expect(post).toHaveBeenCalledTimes(3)
+  })
+})

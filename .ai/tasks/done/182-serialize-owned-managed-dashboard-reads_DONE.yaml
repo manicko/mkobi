@@ -1,0 +1,130 @@
+id: '182'
+title: Serialize managed reads at the shared authenticated-dashboard client boundary
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: Full-data query follow-up
+problem: >-
+  dfd9e67a starts market and structure reads together; both exceed the existing
+  30-second server budget on verified 35-file data under DB 2 CPU / 2 GiB.
+  Exact payloads pass sequentially in 16.888 and 22.431 seconds. The shared
+  requestManagedV2Query function is also used by post-write replacement reads:
+  a component-only fix would leave that path unprotected. Its current Axios
+  instance has no finite timeout, so queued work also needs bounded transport.
+files:
+  - path: frontend/src/features/dashboards/model/managedDashboardReadAdmission.ts
+    purpose: Small callable cancellation-aware scoped read-admission utility.
+  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
+    targets: [requestManagedV2Query, classifyManagedQueryError]
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardReadAdmission.test.ts
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    optional: true
+    purpose: Default composed load regression, with real API client boundary.
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardApi.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardFence.test.tsx
+  - path: docs/07-frontend/architecture.md
+    optional: true
+architecture:
+  boundary: >-
+    Admit at requestManagedV2Query, so chart, option-page, direct callable and
+    post-publication fence reads all use the same policy. Scope admission by
+    the captured actorId, sessionRevision and dashboardId. Exclude generation
+    from this physical resource key; each request keeps its own existing
+    generation checks. Different actor/dashboard scopes remain independent.
+  state: >-
+    Keep only active/pending admission metadata, never request results, validity
+    or snapshots. Remove idle scope entries after every completion/cancellation,
+    guarding cleanup against removing a newer entry. No global cross-scope
+    lock, persistent cache, timer sweep, priorities or scheduling framework.
+  lease: >-
+    acquire(scope,signal) returns an idempotent release callback. One lease per
+    scope; FIFO among live waiters. Already-aborted calls refuse immediately.
+    Queued abort removes/rejects that waiter without releasing the active slot.
+    Remove abort listeners on departure. Active abort alone does not free its
+    lease: release only in the actual operation's finally after settlement.
+  integration: >-
+    Keep caller inFlight registration, cancellation barriers and all existing
+    authority/response-generation checks. At the shared API boundary acquire,
+    recheck requireCurrent after admission and before HTTP, run the existing
+    request plus response validation, and release in finally on every outcome.
+    An aborted/known stale queued caller must never reach HTTP. An ordinary
+    market failure releases capacity; structure is not business-dependent on
+    market success. Do not change guardedManagedQuery or fence semantics.
+  finitude: >-
+    Define a named 45000 ms transport ceiling for managed V2 read POSTs only,
+    starting at actual HTTP dispatch after admission. Set it in the per-request
+    Axios config with transitional.clarifyTimeoutError=true; do not change global Axios defaults, server budgets, batch
+    operations or metadata/export deadlines. Classify the clarified Axios ETIMEDOUT as the existing timeout
+    failure kind. Do not broadly reclassify every ECONNABORTED/native abort; keep cancellation and
+    authentication failures distinct. Never replay a timeout automatically.
+  lifecycle: >-
+    Use existing owned signals/authority checks. No React-effect permanent
+    dispose flag: Strict Mode cleanup must not poison subsequent reads. Remove
+    cancelled waiters promptly during rapid scope/filter changes. The scope
+    registry must not retain completed actors/dashboards or response bodies.
+  tradeoff: >-
+    Total page latency becomes the sum of admitted reads; this fixes the
+    default same-dashboard contention without claiming faster SQL or globally
+    solving multi-user server capacity. Preserve all independent request bodies,
+    query keys, profile-year behavior and the no-retry/refetch policy.
+  rejected_alternative: >-
+    Do not rely on structure enabled following market isFetching/isSuccess.
+    Disabling does not cancel an active query, cached refetch can overlap, and
+    fence/headless callers bypass that hook. Do not combine distinct scopes.
+acceptance_criteria:
+  - >-
+    Real composed view/API tests hold the first request and prove peak active
+    managed POSTs is one for market/structure/options of the same scope. Both
+    chart groups complete with unchanged bodies/generation. Negative control:
+    removing admission makes the concurrency regression fail.
+  - >-
+    Test direct requestManagedV2Query callers and existing refreshAfterBatch /
+    replaceScopedRead paths through the same admission. Distinct scopes do not
+    block one another. Preserve cancellation barriers and stale-response fences.
+  - >-
+    Pure admission tests prove FIFO, prompt queued cancellation, already-aborted
+    rejection, no active-credit release on queued/active abort alone, idempotent
+    release and progress after failure. Deferred transport tests prove the lease
+    remains held until actual settlement. Idle scope reuse is not poisoned.
+  - >-
+    Exercise filter/generation changes, obsolete queued search, authority loss,
+    Strict Mode/unmount and cached refetch/invalidation. Cancelled/known-stale
+    callers do not send or publish; current reads are neither lost nor stuck.
+    Profile-year-only changes do not refetch market; no mutation is serialized
+    or replayed by this read-only facility.
+  - >-
+    Assert the 45000 ms config at actual dispatch. With controlled timeout/error
+    delivery, a stalled read surfaces the existing timeout kind and releases the
+    next waiter; queue wait does not consume its successor's HTTP allowance.
+    Use fake clocks/deferred promises, not real 30/45-second test sleeps.
+  - >-
+    Run focused managed API/view/query-key/authority/data-write-fence tests,
+    frontend lint and tsc -b/build. No larger server deadline, extra resources,
+    less data, hidden entities, arithmetic/null/coverage change or validation cache.
+handoff: >-
+  Codex restores the retained full-data fixture and verifies default load,
+  filter/profile-year changes and post-write refresh after delivery. Both chart
+  groups must succeed within the unchanged per-request server budget. No new
+  35-file replay or live benchmark is required from the implementor.
+implementation_context:
+  - >-
+    requestManagedV2Query already receives actorId/sessionRevision/generation and
+    AbortSignal and validates the response. replaceScopedRead calls this same
+    function. The normal view execute also maintains caller ownership checks;
+    leave those intact. Never put this policy in the global axios instance.
+  - >-
+    Context7 returned current sources because exact declared TanStack 5.100.9
+    and Axios 1.20.0 docs are unindexed. Installed source confirms enabled is
+    not cancellation and the Axios instance has default timeout 0. Per-request
+    Axios timeout and both timeout error codes are documented by Axios.
+ownership: >-
+  You are not alone in the workspace. Do not revert other agents' work or
+  modify user/fixture services. Task 183 owns label retention in the view;
+  coordinate any optional shared test edits. Keep changes out of unrelated
+  dirty files. Codex owns live acceptance and roadmap gate decisions.

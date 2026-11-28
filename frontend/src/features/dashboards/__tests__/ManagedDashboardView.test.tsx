@@ -1241,7 +1241,8 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     for (const [, body, { signal, ...options }] of post.mock.calls) {
       expect(body.entity_scope).toEqual({ dimension_mode: 'brand', category_ids: [], entity_ids: [] })
       expect(signal).toBeInstanceOf(AbortSignal)
-      expect(options).toEqual({ skipAuthRefresh: true, skipErrorToast: true, authSessionRevision: authority.sessionRevision })
+      expect(options).toEqual({ skipAuthRefresh: true, skipErrorToast: true, authSessionRevision: authority.sessionRevision,
+        timeout: 45_000, transitional: { clarifyTimeoutError: true } })
     }
 
     await userEvent.click(screen.getByRole('button', { name: '2025' }))
@@ -1425,8 +1426,10 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
       return provisional && request.chart_ids?.includes('annual') ? held.promise : Promise.resolve({ data })
     })
     renderView(dashboard)
-    await screen.findByText('Channel mix')
-    expect(post).toHaveBeenCalledTimes(2)
+    // The provisional market read holds the scope, so it is the only dispatched
+    // read; the structure read waits behind it.
+    await screen.findByText(MANAGED_LOADING_MESSAGE)
+    expect(post).toHaveBeenCalledTimes(1)
     const firstMarket = post.mock.calls.find(([, request]) => request.chart_ids?.includes('annual'))![1]
     const corrected = makeV2Response(firstMarket, dashboard)
     const category = corrected.options.find((page) => page.control_id === 'category')!
@@ -1482,7 +1485,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
       await cancelQueries(filters)
       if (filters?.queryKey?.[0] === MANAGED_QUERY_KEY_PREFIX) await cancel.promise
     })
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     const previousSignals = post.mock.calls.map(([, , config]) => config.signal)
     await act(async () => { market.reject(conflict); structure.reject(conflict); await Promise.allSettled([market.promise, structure.promise]) })
     expect(previousSignals.every((signal) => signal?.aborted)).toBe(true)
@@ -1497,7 +1500,9 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(client.getQueryData(detailKey)).toBe(dashboard)
     expect(screen.getByRole('button', { name: 'Header action' })).toBeInTheDocument()
     await act(async () => { cancel.resolve(); await cancel.promise })
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(4))
+    // Same-scope reads are admitted one at a time: only the first changed-ID
+    // replacement read has been dispatched while it is outstanding.
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
     expect(get).toHaveBeenCalledTimes(2)
     const [url, { signal, ...refresh }] = get.mock.calls[1]
     expect(url).toBe('/dashboards/managed-1')
@@ -1509,9 +1514,8 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
       entity_scope: { dimension_mode: 'brand', category_ids: [], entity_ids: [] },
       expected_generation: { published_revision: 4, reset_epoch: 2, definition_revision: 8, fingerprint: 'fp-rebound' } }
     const options = (ids: string[]) => ids.map((id) => ({ control_id: `new-${id}`, offset: 0, limit: 100 }))
-    expect(post.mock.calls.slice(2).map(([, body]) => body)).toEqual([
+    expect(post.mock.calls.slice(1).map(([, body]) => body)).toEqual([
       { ...request, chart_ids: ['new-annual'], options: options(['audience', 'category', 'mode', 'entities']) },
-      { ...request, chart_ids: ['new-channels'], options: options(['profile']) },
     ])
     await act(async () => {
       oldDetail.resolve({ data: { ...dashboard, name: 'Stale routine detail' } })
@@ -1520,6 +1524,10 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(client.getQueryData(detailKey)).toEqual(next)
     await act(async () => { rebound.reject(conflict); await Promise.allSettled([rebound.promise]) })
     expect(await screen.findByText(MANAGED_GENERATION_CONFLICT_MESSAGE)).toBeInTheDocument()
+    // The queued structure replacement read of this generation never reaches
+    // HTTP: the conflict fences the generation before its slot opens.
+    expect(post.mock.calls.filter(([, body]) => body.chart_ids?.some((id) => id.endsWith('channels'))))
+      .toHaveLength(0)
     const readCount = post.mock.calls.length
     act(() => { focusManager.setFocused(false); onlineManager.setOnline(false) })
     act(() => { focusManager.setFocused(true); onlineManager.setOnline(true) })
@@ -1555,7 +1563,8 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     post.mockReturnValueOnce(held.promise)
     const view = renderView(dashboard, <button>Header action</button>)
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    // The held market read owns the scope, so only one read has been dispatched.
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     const [, first, initial] = post.mock.calls[0]
     expect(first.chart_ids).toEqual(['annual'])
     view.rerenderDashboard(dashboard, apiError(503, ErrorCode.INTERNAL_ERROR))
@@ -2084,10 +2093,16 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
     expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
     expect(screen.queryByTestId('plotly-values')).not.toBeInTheDocument()
 
+    // Same-scope reads are admitted one at a time, so the structure read is
+    // dispatched only after the held market read has settled.
     await act(async () => {
       heldMarket.resolve({ data: makeV2Response(marketRequest!, dashboard) })
+      await heldMarket.promise
+    })
+    await waitFor(() => expect(structureRequest).toBeDefined())
+    await act(async () => {
       heldStructure.resolve({ data: makeV2Response(structureRequest!, dashboard) })
-      await Promise.all([heldMarket.promise, heldStructure.promise])
+      await heldStructure.promise
     })
     await expectV2Chart()
   })
@@ -2212,5 +2227,177 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
     // The previous dashboard's retained map is scoped, so the value stays
     // unresolved here instead of borrowing the old scope's label.
     expect(screen.getByRole('combobox', { name: 'Audience' })).not.toHaveTextContent('Adults 25+')
+  })
+})
+
+/**
+ * Task 182: the shared managed-read boundary admits one read per actor, session
+ * revision and dashboard, so market, structure and option reads of one
+ * dashboard cannot compete for the same server budget. These cases drive the
+ * real composed host across that boundary; the HTTP seam and Plotly stay mocked
+ * exactly as in the rest of this file.
+ */
+describe('ManagedDashboardView managed read admission (task 182)', () => {
+  /** One label per managed read the host issues. */
+  function readLabel(request: DashboardPackageQueryRequest): string {
+    if (request.chart_ids?.includes('annual')) return 'market'
+    if (request.chart_ids?.includes('channels')) return 'structure'
+    if (request.chart_ids?.length) return 'chart'
+    // A paged or searched control read, or any options-only read with an audience.
+    if (request.options?.some((option) => option.search != null || option.offset > 0)) return 'options'
+    return request.audience ? 'options' : 'discovery'
+  }
+
+  /**
+   * Install a POST mock that records dispatch/settlement order and the peak
+   * number of concurrently outstanding managed reads.
+   */
+  function trackPosts(respond: (
+    request: DashboardPackageQueryRequest, url: string, config: { signal?: AbortSignal },
+  ) => Promise<{ data: DashboardPackageQueryResponse }>) {
+    const state = { active: 0, peak: 0, events: [] as string[], dispatched: [] as DashboardPackageQueryRequest[] }
+    post.mockImplementation((url, request, config) => {
+      const label = readLabel(request)
+      state.dispatched.push(request)
+      state.active += 1
+      state.peak = Math.max(state.peak, state.active)
+      state.events.push(`dispatch:${label}`)
+      return respond(request, url, config).finally(() => {
+        state.active -= 1
+        state.events.push(`settle:${label}`)
+      })
+    })
+    return state
+  }
+
+  /** A deferred reply that also settles when the caller's signal aborts, like the real transport. */
+  function abortable(
+    held: { readonly promise: Promise<{ data: DashboardPackageQueryResponse }> },
+    config: { signal?: AbortSignal },
+  ): Promise<{ data: DashboardPackageQueryResponse }> {
+    return new Promise((resolve, reject) => {
+      config.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'CanceledError' })))
+      void held.promise.then(resolve, reject)
+    })
+  }
+
+  it('keeps market, structure and option reads of one scope to a single active managed POST', async () => {
+    const dashboard = makeV2Dashboard()
+    const heldPage = hold<{ data: DashboardPackageQueryResponse }>()
+    const heldMarket = hold<{ data: DashboardPackageQueryResponse }>()
+    const state = trackPosts((request, _url, config) => {
+      if (request.options?.some((option) => option.search != null)) return abortable(heldPage, config)
+      if (readLabel(request) === 'market') return abortable(heldMarket, config)
+      return Promise.resolve({ data: makeV2Response(request, dashboard) })
+    })
+
+    // Discovery is accepted first, so the option surface can issue its own read.
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const surface = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), '%')
+    await waitFor(() => expect(state.dispatched.filter((request) => request.options?.some((option) => option.search != null))).toHaveLength(1))
+    // Close the surface so the page-level controls are addressable again; the
+    // page read itself stays outstanding.
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Entities' })).not.toBeInTheDocument())
+
+    // The option read owns the scope, so the audience-bearing market read of the
+    // same scope is not dispatched behind it (the filter change cancels the
+    // option read, and its settlement is what admits the market read).
+    await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(state.dispatched.some((request) => readLabel(request) === 'market')).toBe(true))
+    const marketBody = state.dispatched.find((request) => readLabel(request) === 'market')!
+    expect(marketBody.audience).toBe('Adults 18+')
+    // The structure read is admitted only after the market read settles.
+    expect(state.dispatched.filter((request) => readLabel(request) === 'structure')).toHaveLength(0)
+    expect(state.peak).toBe(1)
+
+    await act(async () => { heldMarket.resolve({ data: makeV2Response(marketBody, dashboard) }); await heldMarket.promise })
+    await waitFor(() => expect(state.dispatched.filter((request) => readLabel(request) === 'structure')).toHaveLength(1))
+
+    // Peak concurrency across option, market and structure reads is one, and each
+    // read settles before the next one is dispatched.
+    expect(state.peak).toBe(1)
+    expect(state.active).toBe(0)
+    expect(state.events.filter((event) => /:(options|market|structure)$/.test(event))).toEqual([
+      'dispatch:options', 'settle:options', 'dispatch:market', 'settle:market', 'dispatch:structure', 'settle:structure',
+    ])
+
+    // Both chart groups complete from their own unchanged bodies and generation.
+    const structureBody = state.dispatched.find((request) => readLabel(request) === 'structure')!
+    expect(marketBody).toMatchObject({
+      chart_ids: ['annual'], audience: 'Adults 18+',
+      entity_scope: { dimension_mode: 'brand', category_ids: [], entity_ids: [] },
+    })
+    expect(structureBody).toMatchObject({
+      chart_ids: ['channels'], audience: 'Adults 18+',
+      entity_scope: { dimension_mode: 'brand', category_ids: [], entity_ids: [] },
+    })
+    expect(structureBody.expected_generation).toEqual(marketBody.expected_generation)
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
+    expect(await screen.findByTestId('managed-chart-card-channels')).toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_GENERATION_CONFLICT_MESSAGE)).not.toBeInTheDocument()
+  })
+
+  it('never blocks a read of another dashboard scope', async () => {
+    const first = makeV2Dashboard()
+    first.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    const second = { ...makeV2Dashboard(), id: 'managed-2' }
+    second.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    const heldFirst = hold<{ data: DashboardPackageQueryResponse }>()
+    const state = trackPosts((request, url) => {
+      if (url.includes('/dashboards/managed-1/') && readLabel(request) === 'market') return heldFirst.promise
+      return Promise.resolve({ data: makeV2Response(request, url.includes('/dashboards/managed-2/') ? second : first) })
+    })
+
+    renderView(first)
+    await waitFor(() => expect(state.dispatched.filter((request) => readLabel(request) === 'market')).toHaveLength(1))
+    // The held read owns the managed-1 scope only; managed-2 is independent.
+    renderView(second)
+    await waitFor(() => expect(state.dispatched.filter((request) => readLabel(request) === 'market')).toHaveLength(2))
+    expect(state.peak).toBe(2)
+
+    await act(async () => {
+      heldFirst.resolve({ data: makeV2Response(state.dispatched[0], first) })
+      await heldFirst.promise
+    })
+    await waitFor(() => expect(state.active).toBe(0))
+  })
+
+  it('releases a scope whose held read settles after unmount, so the next read is admitted', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    let aborted = 0
+    post.mockImplementation((_url, request, config) => {
+      if (readLabel(request) !== 'market') return Promise.resolve({ data: makeV2Response(request, dashboard) })
+      return new Promise((resolve, reject) => {
+        config.signal?.addEventListener('abort', () => {
+          aborted += 1
+          reject(Object.assign(new Error('aborted'), { name: 'CanceledError' }))
+        })
+        void held.promise.then(resolve, reject)
+      })
+    })
+
+    const first = renderView(dashboard)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    first.unmount()
+    // An abort alone does not release the lease: the settled transport rejection does.
+    await waitFor(() => expect(aborted).toBe(1))
+
+    // No permanent dispose flag exists, so a fresh mount of the same scope is
+    // admitted instead of waiting forever behind the cancelled read.
+    const replacement = makeV2Dashboard()
+    replacement.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, replacement) }))
+    post.mockClear()
+    renderView(replacement)
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
+    expect(await screen.findByTestId('managed-chart-card-channels')).toBeInTheDocument()
   })
 })
