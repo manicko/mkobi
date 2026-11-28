@@ -360,6 +360,36 @@ command and stays authoritative.
   its own confirmation and single send) and Start is offered again under its own
   remaining rules: a known data state and the controller's own admission.
   Nothing is cleared, cancelled or reset merely to unlock the UI.
+- **A settled attempt ends with its batch.** The lane outlives its batches — the
+  mounted dashboard reuses one controller across dialog open and close — so the
+  controller retires a finished attempt (`retireSettledAttempt` in
+  `model/useManagedBatchController.ts`) before a new draft replaces the files or an
+  explicit Start begins. The retired attempt's batch id, projected view, fault,
+  overlap and indexed-date evidence, transfer ledger, progress, Load decisions and
+  read budget are released, so choosing a new file and pressing Start begins a
+  genuinely new attempt instead of being refused as *"The create response names
+  another batch."*
+- **Only a definitively terminal, settled attempt is retired.** The attempt must
+  be `completed`/`failed`/`cancelled`/`expired` with nothing in flight, no
+  dispatched write unresolved, no read in progress and the lane's authority still
+  current. `awaiting_confirmation` is never terminal and releases nothing; the
+  same holds for any non-terminal status, an unsettled or uncertain attempt, a
+  revoked or disposed lane, and a lane whose intent persistence froze
+  (`intentsFrozen`, permanent) — that last case refuses the transition truthfully
+  rather than proceeding. When any term fails, nothing is released and the
+  existing refusal path is unchanged.
+- **Retirement preserves the lane's fences.** The monotonic epoch, operation id
+  and observation sequence keep advancing. The lane's visibility, its spent clear
+  tokens and its admission window belong to the lane, not to the attempt, and are
+  kept.
+- **A new draft is never the previous batch's outcome.** The settled attempt is
+  retired before the new files replace the draft, so a finished batch's result,
+  progress, fault and dates cannot keep rendering over the new selection.
+- **A confirmed reset does not yet end the attempt.** The **Reset data** action
+  (`DELETE …/data`) clears the retained data and advances the generation, but it
+  does not retire the attempt identity (deferred follow-up `FU-1`). A reset
+  followed by a new upload without remounting the dashboard can still meet the
+  previous batch's id; that path is not covered by the rule above.
 
 - **After a data write** the host calls `refreshAfterBatch` /
   `acceptClearResult` / `reconcileCurrentData`
@@ -386,7 +416,7 @@ deadline and not a completion promise:
 | Legacy fallback | **900 s** (15 minutes) | The window used when the producer advertises nothing usable (`OBSERVATION_LIMITS.pollBudgetMs`). |
 | Clamp | **60 minutes** | The largest advertised window the client honours, whatever the producer sends (`maxAdvertisedWindowMs`). |
 | Cadence | **2 s** for the first minute, **15 s** afterwards | The fast opening keeps a short import responsive; the steady cadence makes a long advertised window affordable inside the read cap. |
-| Read cap | **300** reads (`maxPollReads`) | Shared by every run and **never raised** by an advertisement. Exhausting the window or the cap pauses observation, never fails the lane. |
+| Read cap | **300** reads (`maxPollReads`) | A per-run budget of 300 reads (`maxPollReads`), reset at the start of each observation run — `observeKnownBatch` sets `observation.reads = 0` — and **never raised** by an advertisement. Exhausting the window or the cap pauses observation, never fails the lane. |
 
 - **Terminal UI.** A terminal status (`completed`, `failed`, `cancelled`,
   `expired`) renders the outcome explicitly and arms nothing further.

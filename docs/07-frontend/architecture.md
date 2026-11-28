@@ -259,7 +259,7 @@ managed flow is separate and lives in `features/upload/`:
 | API client | `api/ingestionBatchApi.ts` | One typed callable per ingestion-batch route; captures the session revision before dispatch, never retries, never replays |
 | Pure model | `model/managedBatchState.ts` | Draft admission (≤64 members, `.csv`/`.csv.gz`), status decoding, byte-100 ≠ completion, typed refusals |
 | Write-intent persistence | `model/managedBatchPersistence.ts` | Versioned known-batch / pending-write record and separate unknown-create / unknown-clear sentinels in authenticated session storage |
-| Single-owner controller | `model/useManagedBatchController.ts` | `createManagedBatchController` — one lane per actor/dashboard/revision; observation with bounded polling, admission, single-send Load/Cancel, confirmed clear, reconciliation (including the snapshot's `readReconciliationAvailable` for a read-only Refresh) |
+| Single-owner controller | `model/useManagedBatchController.ts` | `createManagedBatchController` — one lane per actor/dashboard/revision; observation with bounded polling, admission, single-send Load/Cancel, confirmed clear, reconciliation (including the snapshot's `readReconciliationAvailable` for a read-only Refresh), and the attempt-lifetime boundary that retires a settled terminal attempt before a new draft or admission |
 | UI | `ui/ManagedBatchUploadModal.tsx`, `ui/BatchProgress.tsx`, `ui/BatchFileDropzone.tsx` | Dialog, and a progress/recovery region that renders only authoritative server state (no locally derived percentages) |
 | Composition | `features/dashboards/ui/managed/ManagedDashboardActions.tsx`, `ClearDashboardDataDialog.tsx` | Wires the controller, the fence and the explicit clear confirmation into the V2 host |
 

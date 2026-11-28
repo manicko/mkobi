@@ -195,7 +195,9 @@ stmt.on_conflict_do_update(
 
 Using `AggregatedData.dims` (a plain column reference) would generate `ON CONFLICT (dashboard_id, graph_id, dims)`, which fails with `InvalidColumnReferenceError` because no unique index matches that plain column specification. The expression index requires the explicit `((dims)::text)` form.
 
-**Affected methods:** `StorageManager.upsert_aggregate()` and `StorageManager._bulk_upsert()`.
+**Affected methods:** `StorageManager.upsert_aggregate()` (single-row UPSERT) and `StorageManager._bulk_upsert()`, which delegates the set-based statement to `StorageManager._write_set_based()`.
+
+**Bind form:** the rows of one chunk are bound as a single typed JSON document — one `JSONB` bind plus one dashboard UUID bind — and expanded by `jsonb_to_recordset` into the insert-from-select, so a statement carries two parameters regardless of its row count; the conflict target and the metrics-only replacement on APPEND are unchanged. The single document replaced the array form because that form encoded every UUID and JSON value client-side per row, and that encoding dominated the write's client CPU.
 
 ---
 

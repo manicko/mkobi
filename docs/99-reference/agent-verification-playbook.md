@@ -714,6 +714,9 @@ one.
   completes a member, a load or a batch.
 - Hide and navigation never issue Load or Cancel; clear requires an explicit
   confirmation and a dashboard permission of EDIT or ADMIN.
+- A settled terminal attempt is retired before a new draft or an explicit Start,
+  so a new admission is never refused as the previous batch's id;
+  `awaiting_confirmation` and any unsettled or uncertain attempt release nothing.
 - The observer freezes its window from the first settled healthy read: a usable
   `observation_window_seconds` replaces the 900 s legacy window (clamped to 60
   minutes), the cadence is 2 s for the first minute then 15 s, and the 300-read
@@ -724,6 +727,8 @@ one.
 `frontend/src/features/dashboards/model/managedDashboardExport.test.ts`,
 `frontend/src/features/dashboards/ui/managed/useManagedDashboardPdfAction.test.tsx`,
 `frontend/src/features/upload/model/__tests__/useManagedBatchController.test.ts`,
+`frontend/src/features/upload/model/__tests__/managedBatchController.repeatedAdmission.test.ts`,
+`frontend/src/features/dashboards/__tests__/managedDashboardActions.test.tsx`,
 `frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.test.ts`,
 `frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts`.
 
