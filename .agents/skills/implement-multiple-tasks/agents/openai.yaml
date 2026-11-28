@@ -1,0 +1,4 @@
+interface:
+  display_name: "Implement Multiple Tasks"
+  short_description: "Run a dependency-ordered task batch"
+  default_prompt: "Use $implement-multiple-tasks to implement a batch from .ai/tasks/todo."
