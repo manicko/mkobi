@@ -1,9 +1,16 @@
-# Task 176 — Managed import performance: phase attribution and ranking
+# Task 176 — Managed import performance: corrected attribution and one measured remedy
 
-> **Codex review, 2026-11-27: reopened.** The publication timeout and capped-progress diagnosis are supported. Several performance conclusions and recommendations below are not accepted: combined-job log attribution, mismatched benchmark transaction/EXPLAIN conditions, unmeasured bottleneck shares and unreproduced comparisons. See [the controlling review and correction scope](../plans/codex/72-managed-import-performance.md#codex-review-on-0c8aabdd). Do not implement COPY, index removal, runtime-verification caching or validation bypasses from this report.
+> **Corrected 2026-11-28 (supersedes the 2026-11-27 edition).** This revision
+> answers every item of the controlling review
+> ([72-managed-import-performance.md § Codex review on 0c8aabdd](../plans/codex/72-managed-import-performance.md#codex-review-on-0c8aabdd)).
+> The publication-timeout diagnosis is retained. Several 2026-11-27 conclusions
+> are **withdrawn** because their benchmarks compared different work; one
+> recommendation (a bind-form change) is new and measured. Nothing here is an
+> accepted optimization: `G-IMPORT-PERF` stays open, and `validate_gate` stays
+> `pending` for Codex.
 
-Status: research only. No production code, schema, API, progress or service was
-changed. Acceptance belongs to Codex; nothing here claims G-IMPORT-PERF.
+Status: research only. No production code, schema, API, progress, configuration
+or service was changed. `validate_gate: pending`; verification owner Codex.
 
 Signed: researcher
 
@@ -11,50 +18,73 @@ Signed: researcher
 
 ## 0. How to read this document
 
-Every claim carries one label:
+| Label | Meaning |
+|---|---|
+| **FACT (source)** | Read directly in the repository at the revision in §2, with file and line. |
+| **FACT (measurement)** | Observed in an owned, disposable sandbox or from retained sanitized logs; the artefact and method are named. |
+| **INFERENCE** | Follows from facts by reasoning; not directly measured. |
+| **OPEN** | Not established either way; the smallest next measurement is given in §14. |
+| **REFUTED** | Tested and contradicted, with the test stated. |
+| **WITHDRAWN** | A claim from the 2026-11-27 edition that this revision retracts. |
 
-- **FACT (source)** — read directly in the repository at the revision in §1.
-- **FACT (measurement)** — observed by a bounded read-only sample or an owned,
-  disposable sandbox run whose artefact is named. Method and caveats are given.
-- **INFERENCE** — follows from facts by reasoning; not directly measured.
-- **OPEN** — hypothesis that this research neither confirmed nor refuted.
-- **REFUTED** — tested and contradicted.
-
-Raw artefacts live in `.ai/tmp/176-managed-import-performance/` (git-ignored).
-The numbers that matter are inlined below so the document survives a clone; the
-sandbox scripts are kept so the measurements can be reproduced, not re-read.
+Raw artefacts: `.ai/tmp/176-managed-import-performance/` (git-ignored, populated
+for inspection). Every number that supports a conclusion is inlined here so the
+report survives a clone. The benchmark is
+[`.ai/research/176-managed-import-performance/reproduce.py`](176-managed-import-performance/reproduce.py).
 
 ---
 
-## 1. Environment and identity
+## 1. What changed against the 2026-11-27 edition
+
+| 2026-11-27 claim | Correction now supported by evidence |
+|---|---|
+| "1 407 upserts / 11 167 990 rows" are preparation or merge throughput | **WITHDRAWN.** They are publication writes from **three separate attempts** (622/4 955 059; 129/985 872; 656/5 227 059). Re-derived independently from the retained log; the sum reproduces exactly (§5). |
+| "375 s / 6 members ≈ 14 s per member before any publication" | **WITHDRAWN.** 375 s is whole-flow wall time → 62.5 s/member. The same run gives publication 275 s (74 %) and pre-publication 94 s (15.7 s/member) (§5). |
+| "Unique-index arbitration is refuted: 8 000 tuples inserted with 0 conflicting tuples" | **WITHDRAWN as a refutation.** Zero conflicts removes the `DO UPDATE` heap write only; every upsert still probes the unique index. Measured: the conflict clause costs ≈0 (1 337 vs 1 342 ms) while the unique index itself sits inside the 314–462 ms (27–34 %) secondary-index share measured across sessions (§8.4, §9). |
+| "Raise the deadline and the batch will finish — refuted" | **WITHDRAWN.** A 2 400 s timeout was *observed*. At measured write rates the budget is ~11–26 % short, so a longer deadline is *untested*, not disproven (§5.3). |
+| "21 statements on every member-progress commit **and every lease renewal**" | **WITHDRAWN.** 21 verification SELECTs at `0e5137ce`; at HEAD (`2f219fd4`, task 179) it is **5**. Verification runs at `managed_target` boundaries only; `renew_publication` issues a lease CAS and no verification (§6). |
+| "Per-member reload duration is never timed" | **Measured:** 4.18 ms per 5-SELECT verification cycle → 0.64 s for a whole 2 400 s attempt (§6). |
+| `EXPLAIN ANALYZE` matched by a client-time run of the same statement | **WITHDRAWN.** `EXPLAIN ANALYZE` executes the modifying statement; the timed run then re-inserted the same keys. This revision never runs `EXPLAIN ANALYZE`; only `EXPLAIN` (no execution) for plan identity, on fresh databases, with exact `count(*)` for rows and conflicts (§8). |
+| "COPY → staging is 138 ms + 417 ms vs 1 087 ms (1.8× saving)" | **WITHDRAWN as a comparison** (different work, autocommit, `synchronous_commit=local`, no `ON CONFLICT`). The corrected atomic prototype is fast (692 ms/write) but **no better than the bind-form remedy** (736 ms) and needs a staging relation → not selected (§8.5, §10). |
+| "Row `VALUES` is slower: 1 698 ms vs 2 557 ms" | **WITHDRAWN.** The old VALUES arm took the conflict path for all 8 000 rows. With fresh keys and one atomic transaction, inline `VALUES` is *faster* than the shipped `unnest` form — but it cannot be used in production because values must stay bind parameters (§8.5). |
+| Python/preparation shares unmeasured | **Partly measured:** client CPU per 64 000 rows is 5.89 s for the shipped bind form vs 0.95 s for a single-JSON document (0.74 s vs 0.12 s per 8 000-row write), of which ~0.05 s per write is `json.dumps`; the rest is asyncpg bind encoding (§7.3, §10). |
+| "Live `pg_stat_activity`/`pg_locks` sampling was forbidden" | **WITHDRAWN.** The task allows bounded read-only sampling; this revision performed it by mapping the writing backend's own PID, and found no blocking (§8.6). |
+| Tuple statistics used as row counts | **WITHDRAWN.** Exact `count(*)` and exact `rows sent − rows persisted` are used throughout (§8.2). |
+| "The ~70 s/write case is an unexplained hazard" | **Still unexplained, but not reproduced** in 840 first-pass write samples (48 of them from two defective prototype arms); a per-run guard and a bounded candidate analysis is given (§8.7). |
+| Ranked bottlenecks with shares | Replaced by §12: only measured shares are stated; publication ≈ 78 % of the flow at the observed rate (derived), preparation ≈ 22 % (window, not decomposed). Options/query/render remain **OPEN**. |
+
+Retained from 2026-11-27 without change: the 99 % formula; the single atomic
+publication transaction and its external invisibility; the image-baked worker
+source and ext4 named data volume; the fact that the full 35-member attempt
+times out inside aggregate publication.
+
+---
+
+## 2. Environment and identity
 
 | Item | Value |
 |---|---|
-| Repo revision at report time | `0e5137ce995548e36c6691c3693383ae2fe7e6a1` |
-| Revision while the failing run was captured | same working tree; 12 dirty/untracked entries at report time |
-| Dirty bounds | `M .ai/plans/codex/theiss-roadmap.md`, `M frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts`, `M frontend/src/features/dashboards/ui/managed/useManagedBatchLane.ts`, `D .ai/tmp/check_retry.py`, `D .ai/tmp/check_retry_path.py`, `D .ai/tmp/d5-3-researcher-validation.md`, `?? .ai/plans/61-…`, `?? .ai/plans/codex/71-…`, `?? .ai/plans/codex/72-…`, `?? .ai/tasks/done/175-…_DONE.yaml`, `?? .ai/tasks/todo/`, `?? frontend/src/features/dashboards/__tests__/useManagedBatchLane.test.tsx`. None of these are ingestion code. |
-| Other agents | Tasks 171–175, 177 were editing frontend controls and package creation concurrently. Task 176 did not touch those files. |
-| Dev stack images | app `sha256:ad6250b0ec4bb9b61b6196af54e23b22e7c368f930f5f90ad69462e921f3612a`, rq-worker `sha256:a378a8db5804279b289c738d7b1bb6dfce159b1e4ca7cb65786ccb2e53151243`, db `sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650` |
-| Source mount type | **No source bind mount.** The worker mounts only `C:\py_dev\mkobi\alembic` → `/app/alembic` (ro) and `C:\py_dev\mkobi\alembic.ini` → `/app/alembic.ini` (ro). Application code is inside the image at `/app/src` on the overlay filesystem; data is `volume mkobi_app_data` → `/app/data` on `/dev/sdd` (ext4). |
-| Source provenance check | `md5sum /app/src/mkobi/workers/ingestion_batch_worker.py` = `76e0d4676b59a06e9ce800ea9c101cc5`, identical to the host file and identical mtime (`2026-11-17 19:29:45`). |
-| PostgreSQL | server 18.6 (`postgres:18-bookworm`), `shared_buffers=128MB`, `work_mem=4MB`, `max_wal_size=1GB`, `fsync=on`, `synchronous_commit=on`, `wal_level=replica`. |
-| Effective managed bounds (worker env) | `MANAGED_BATCH__JOB_TIMEOUT_SECONDS=2400`, `MAX_AGGREGATE_ROWS=20 000 000`, `MAX_INTERMEDIATE_BYTES=2 147 483 648`, `MAX_MEMBERS=35`, `MAX_MEMBER_COMPRESSED_BYTES=16 777 216`, `MAX_MEMBER_EXPANDED_BYTES=268 435 456`, `MAX_TOTAL_EXPANDED_BYTES=5 368 709 120` |
-| Config defaults (`src/mkobi/config.py:614-620`) | `chunk_rows=2 000`, `max_aggregate_rows=250 000`, `job_timeout_seconds=900`, `heartbeat_seconds=20` — the deployment overrides them, so **the worker runs a 2 400 s deadline and a 20 s heartbeat**. |
-| `aggregated_data` shape (`alembic/versions/000000000000_initial_schema.py`, `000000000003`) | `id bigserial PK`, `dashboard_id uuid`, `graph_id uuid`, `dims jsonb`, `metrics jsonb`; indexes `pkey`, `(dashboard_id)`, `(graph_id)`, `(dashboard_id, graph_id)`, GIN `(dims)`, `(dashboard_id, graph_id, (dims->>'audience'))`, unique `(dashboard_id, graph_id, (dims::text))` — **seven indexes, one of them GIN**. |
-| Table size after the failed runs | `pg_total_relation_size('aggregated_data')` = **3 349 MB**, `n_live_tup = 0` (the failing transactions rolled back; the space is dead tuples awaiting vacuum) |
-| Hardware | single Windows 11 host running Docker Desktop; the sandbox measured on the same host, same PostgreSQL version and identical settings |
+| Repository revision | `2f219fd499793e4078ebd4a951d4cd4c69ec32de` (`feat/react`), 2026-11-28 13:24 +0100 |
+| Relevant commits since the reviewed revision | `f91b042f` perf(ingestion): batch runtime-definition verification reads (task 179); `2f219fd4` test(ingestion): prove the verification runs inside the fence count |
+| Working tree at report time | Peer changes, untouched by this task: `M frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts`, `M frontend/src/features/dashboards/ui/managed/useManagedBatchLane.ts`, `?? .ai/plans/62-…`, `?? frontend/src/features/dashboards/__tests__/useManagedBatchLane.test.tsx`. This task's own additions are listed in §16. |
+| Benchmark container | `mkobi-176-bench`, `mkobi-176-supp`, `mkobi-176-ret`, `mkobi-176-smoke` — all created and removed by this task, label `mkobi.task=176` |
+| Image | `postgres:18-bookworm`, id `sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35`, server **18.7 (Debian 18.7-1.pgdg12+5)** |
+| Pinned envelope | `--cpus 2`, `--memory 4g`, `--memory-swap 4g`, loopback-only publish on a Docker-assigned port |
+| Effective server settings | `shared_buffers=128MB` (16 384 × 8 kB), `work_mem=4MB`, `max_wal_size=1GB`, `fsync=on`, `synchronous_commit=on`, `wal_level=replica`, `autovacuum=on`, `checkpoint_timeout=300 s` — asserted by the script (`durability_ok`) |
+| Schema identity | `aggregated_data` columns `id bigserial PK, dashboard_id uuid, graph_id uuid, dims jsonb, metrics jsonb`; indexes `aggregated_data_pkey`, `idx_aggregated_data_dashboard_id`, `idx_aggregated_data_graph_id`, `idx_aggregated_data_dashboard_graph`, `idx_aggregated_data_dims_gin`, `idx_aggregated_data_dashboard_graph_audience`, `uq_aggregated_data_dashboard_graph_dims`; `indexdef_sha256 = db8a6d8f4e0f4b8813b952be10c85d8edbd00acc78cbe3fe5a8893cc39e669bf`. The script checks every index name against `alembic/versions/000000000000_initial_schema.py`, revision `000000000003` and `src/mkobi/db/models/aggregated_data.py` |
+| Hardware | one Windows 11 host, Docker Desktop, 16 logical CPUs; the benchmark container was capped at 2 CPUs / 4 GiB |
 
-**Consequence for the source-bind hypothesis:** on this deployment the "slow
-Windows bind mount" story cannot apply to application code, because application
-code is baked into the image and `/app/data` is an ext4 named volume, not a bind
-mount. Any remaining filesystem-latency cost can only come from the Windows
-Docker Desktop I/O path in general, not from per-read `stat()` on a bind mount.
+**Host contention was not controlled.** Another agent's test suite was running
+concurrently for part of the campaign. This is reported, not hidden: run-to-run
+drift between the first and last repetition of the same arm was 1.01×–1.41×
+(§8.3), so only differences larger than that are treated as real. No claim in
+this report depends on a difference smaller than the observed drift.
 
 ---
 
-## 2. What 99% actually measures — FACT (source)
+## 3. What "99 %" measures — FACT (source, unchanged)
 
-`src/mkobi/services/ingestion_batch_service.py:276-278`:
+`src/mkobi/services/ingestion_batch_service.py:296-298`:
 
 ```python
 progress = (
@@ -63,456 +93,725 @@ progress = (
 )
 ```
 
-Therefore:
+1. The denominator is `2 × member_count`; one half for uploaded members, one
+   half for prepared members.
+2. Only `COMPLETED` yields 100.
+3. **Publication contributes nothing to the number.** `publish_prepared`
+   (`ingestion_batch_worker.py:240-325`) writes aggregates, rebuilds filter
+   options, bumps the revision and completes the batch without touching
+   progress.
 
-1. The denominator is `2 × member_count`: one half for members uploaded, one
-   half for members prepared.
-2. The value can only reach 100 by the `COMPLETED` branch; otherwise it is
-   clamped at 99.
-3. **Publication carries no progress input.** The call sites that write to the
-   publication path — `run_ingestion_batch`'s `store_prepared(...)`,
-   `rebuild_options(...)`, the repository's `commit(...)` — never recompute
-   progress (FACT (source), `ingestion_batch_worker.py:452-470`). There is no
-   "1% left" term anywhere: 99 means "all members uploaded and prepared", and
-   the remaining work (every aggregate write, filter rebuild, revision bump,
-   commit) is invisible to the number.
-
-**99 is not 1% of remaining time, and it is not a render or chart stage.** It is
-an integer count of member state transitions. Once a batch is at 99, its
-displayed value cannot move again until the single fact of `COMPLETED` appears —
-so a batch that spends 20 minutes in publication shows 99 for 20 minutes.
+99 therefore means "every member uploaded and prepared", not "1 % of the time
+remains", and not a chart or browser stage. A batch that spends 29 minutes in
+publication displays 99 for 29 minutes.
 
 ---
 
-## 3. Atomic visibility — FACT (source)
+## 4. Atomic visibility and the smallest safe observation boundary — FACT (source)
 
-`ingestion_batch_worker.py:288-322` (`publish_prepared`) runs:
-
-1. `async with db.begin():` a **single** transaction that writes aggregates
-   (`store_prepared`), rebuilds filter values (`rebuild_options`), compares the
-   revision, sets `PUBLISHING`, then sets `COMPLETED` and `finished_at`.
-2. `PUBLISHING` is emitted **inside** that transaction and is followed by
-   `COMPLETED` before the same transaction commits.
+`publish_prepared` performs all of its work in one session transaction
+(`async with maker() as db:` at `ingestion_batch_worker.py:255`) that contains
+the aggregate writes, the filter option rebuild, the revision update,
+`PUBLISHING`, `COMPLETED` and a single `await db.commit()` at `:322`.
 
 Consequences:
 
-- An external reader can never observe `PUBLISHING`, because the row is
-  uncommitted and invisible, and it is overwritten before commit. **FACT
-  (source)** and consistent with the observed record: no batch row in
-  `ingestion_batches` has ever held that state.
-- External readers observe only: `status`, `updated_at` (bumped by `_change` on
-  every member transition), `generation`, `attempts`, `lease_deadline`, and,
-  after commit, `finished_at`.
-- Therefore a status label alone cannot locate which substep is executing. The
-  smallest safe externally observable boundary is "the job is inside the
-  publication transaction", distinguishable only by the absence of further
-  `updated_at` changes plus (in a job we control) a server-side `pg_stat_activity`
-  sample. Row counts cannot be used: uncommitted rows are invisible to readers,
-  and counting published rows would be a scan of millions of rows.
+- `PUBLISHING` is written and overwritten before commit, so no external reader
+  can ever observe it.
+- External readers can see only `status`, `updated_at`, `generation`,
+  `attempts`, `lease_deadline` and, after commit, `finished_at`.
+- Row counts cannot be used as progress: uncommitted rows are invisible, and
+  counting them would be a multi-million-row scan.
+- The smallest safe external boundary is "the job is inside the publication
+  transaction", observable as "all members prepared, status PREPARING, no
+  further `updated_at` change". The only truthful completion signal is
+  `COMPLETED`.
+
+This is unchanged from the 2026-11-27 edition and still governs the progress
+recommendation in §13.4. The UI work for it is task 178, not this task.
 
 ---
 
-## 4. Verified per-row and per-chunk costs in the publication loop — FACT (source)
+## 5. Corrected phase attribution of the observed attempts
 
-Reading `ingestion_batch_worker.py:584-624`, `package_batch.py:838-886` and
-`storage/manager.py:563-619`:
+Source: the retained sanitized worker log (`worker-log-since-0920.jsonl`),
+re-parsed by `rederive_publication_windows.py` → `publication-windows.json`.
+Each `Upserted N aggregates` line is a `StorageManager.save_aggregates` call,
+i.e. a publication write. The log keeps timestamps and batch ids; dashboard and
+user identifiers were redacted before retention.
 
-1. **Double materialisation.** Each 2 000-row prepared part is turned into
-   `PreparedAggregateRecord` Pydantic objects (validation on every row), then
-   re-flattened into plain dicts for the 8 000-row write. Every row is
-   validated once and copied between two representations before any SQL runs.
-2. **`_validate_aggregates` re-walks every row** of the 8 000-row buffer.
-3. **`_canonicalize_dims` walks the same rows a second time** to coerce scalars.
-4. **`_validate_graphs_exist` issues one `SELECT` per 8 000-row write** — per
-   write, not per batch, so a 7 112 420-row publication performs ~889 of them.
-5. **Double lease renewal per 2 000-row chunk** inside the publication loop
-   (`flush` and again after the chunk), i.e. ~7 112 renewals for the full run.
-6. The write itself is `INSERT … SELECT FROM unnest(uuid[], uuid[], jsonb[], jsonb[])
-   ON CONFLICT (dashboard_id, graph_id, (dims::text)) DO UPDATE SET metrics` —
-   one statement per 8 000 rows, with no staging table and no bulk path.
+| Window | Batch | Job start → stop | Wall | Pre-publication | Writes | Rows | Write span | s/write | rows/s | Outcome |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| A | `99bf95db…` (35 members) | 09:27:19 → 10:07:22 | 2 403 s | 701 s | 622 | 4 955 059 | 1 696 s | 2.73 | 2 922 | deadline |
+| B | `38a7d53f…` (6 members) | 10:23:36 → 10:29:46 | 370 s | 94 s | 129 | 985 872 | 275 s | 2.15 | 3 585 | **success** |
+| C | `249951ee…` (35 members) | 10:37:55 → 11:17:56 | 2 401 s | 673 s | 656 | 5 227 059 | 1 726 s | 2.64 | 3 028 | deadline |
+| | **totals** | | | | **1 407** | **11 167 990** | 3 697 s | | | |
 
-These are structural facts about the code, not timings. §6 prices the SQL; §5
-prices the per-member overhead from the live log.
+*Job A/B/C start lines are `process_ingestion_batch(...)`; stops are the
+`Managed batch execution stopped` warning (A, C) and RQ `Job OK` (B).*
+
+### 5.1 Correct arithmetic (FACT, measurement)
+
+- The three windows sum exactly to the figure the previous edition attributed to
+  "preparation": 622 + 129 + 656 = **1 407** writes and
+  4 955 059 + 985 872 + 5 227 059 = **11 167 990** rows. They are three
+  publication windows across 62 minutes, not one preparation phase.
+- Window B, the only completed publication in the log: whole flow 370 s,
+  pre-publication 94 s, publication 275 s (74 %), completion 1 s. Its
+  15.7 s/member pre-publication figure covers queue, claim, loader
+  construction, member parsing and aggregation parts; it is **not** decomposed
+  further here (§14).
+- A and C stopped 3 s and 1 s after start + 2 400 s, i.e. exactly on the
+  configured `MANAGED_BATCH__JOB_TIMEOUT_SECONDS=2400`.
+- The final 35 writes of C (280 000 rows) are a *tail*, not the publication.
+  C wrote **656 writes / 5 227 059 rows** (73.5 % of the historical
+  7 112 420-row inventory) before the deadline fired inside the upsert.
+
+### 5.2 Why the previous edition's "14 s per member" was wrong
+
+`375 s ÷ 6 = 62.5 s` of whole-flow wall time per member. The split measured
+above is publication 275 s + pre-publication 94 s, i.e. publication is the
+larger half even for a small batch. No per-member preparation time was ever
+derived from 375 s correctly; the correct statement is 15.7 s/member
+pre-publication for a 600 000-source-row batch.
+
+### 5.3 Budget arithmetic — INFERENCE, bounded
+
+Using C's own measured rate and its published row count:
+
+- rows remaining: 7 112 420 − 5 227 059 = 1 885 361 → 236 more writes;
+- 236 × 2.64 s = 623 s → publication need ≈ 1 726 + 623 = **2 349 s**;
+- pre-publication spent: 673 s → total need ≈ **3 022 s** against a 2 400 s
+  budget: **≈622 s (26 %) short**.
+- Cross-check from B's row rate: 7 112 420 ÷ 985 872 × 275 s = **1 983 s** of
+  publication → 2 656 s total, still **256 s (11 %) short**.
+
+So at the observed rates the deadline cannot cover preparation plus publication.
+This does **not** prove that a longer deadline can never finish: later writes
+could be faster (warm cache) or slower (deeper indexes, more WAL). A longer
+deadline is therefore **untested**, and raising it is not proposed as an
+optimization (§13.3).
+
+**The historical 7 112 420-row figure is the inventory identity from tasks
+047/141; the expected count for a specific upload must be derived from that
+input.** No claim here depends on the exact total beyond the statement that
+publication had not finished.
 
 ---
 
-## 5. Per-member "invariant reload" — FACT (measurement, from the live log)
+## 6. Where runtime verification and lease renewal actually run
 
-`IngestionBatchService.managed_target` → `_verify_runtime` is called on every
-member-progress commit and on every lease renewal. For the batch bound to this
-dashboard (11 charts, 7 filters, 4 with a field) it issues **21 statements**:
-11 graph lookups + 4 × 2 filter lookups + 1 layout + 1 processing config
-(artefact `verify-runtime-statement-count.json`).
+### 6.1 Call sites — FACT (source, HEAD `2f219fd4`)
 
-Live worker log evidence, batch `249951ee…`, 10:37–10:39 (redacted copy at
-`worker-log-since-0920.jsonl`, filtered view
-`worker-window-1037-1119-nonmanager.txt`):
+| Site | Line | What it does |
+|---|---|---|
+| `prepare_owned` → `progress(None)` | `ingestion_batch_worker.py:429` | one `managed_target` before preparation starts |
+| `progress(member)` | `:375-403` | `managed_target` + lease CAS + member record, once per prepared member (35×) |
+| `execution_heartbeat` | `:111-150` | every `heartbeat_seconds` (20 s): lease CAS + batch read + `managed_target` |
+| `publish_prepared` entry | `:257-259` | one `managed_target` when publication begins |
+| `renew_publication` | `:171-179` | **only** `IngestionBatchRepository.renew_execution` — a CAS `UPDATE`; no verification |
+| `store_prepared` | `:575-623` | `renew_publication` before each chunk read, once after each `admit`, once before each flush |
 
-- `dashboard_filter_repo :: Got dashboards for filter: filter_id=…, count=1` —
-  **612 times** in the captured window, four per verification, matching the
-  formula;
-- `loader :: CSVLoader initialized with config=…` — repeated per member, i.e.
-  the loader is reconstructed rather than reused;
-- `base :: … process_ingestion_batch` — one job, 2 400 s.
+`managed_target` → `_verify_runtime` (`ingestion_batch_service.py:178-263`)
+issues **five** SELECTs at HEAD (graphs, filters, dashboard-filter
+associations, layout, processing config — batched by task 179). At the revision
+the previous edition measured (`0e5137ce`) the same method issued 21.
 
-Preparation throughput in the same log, from `worker-upsert-timeline.csv`:
+### 6.2 Counts per attempt — INFERENCE from the call sites
 
-- 1 407 `Upserted 8000 aggregates` events, 11 167 990 member-part rows total;
-- inter-write gaps: 1 215 gaps of 2–4 s, 138 of 4–10 s, 5 ≥ 10 s,
-  two of them the inter-member 1 074 s and 1 163 s idle windows;
-- per-minute rates range from ≈1 860 to ≈4 360 rows/s. The fast windows are the
-  merge windows (no `dashboard_filter_repo` lines at all): ≈4 000–4 300 rows/s.
+| Boundary | Count for a 35-member, 2 400 s attempt |
+|---|---:|
+| `progress(None)` | 1 |
+| `progress(member)` | 35 |
+| heartbeat (20 s cadence over ~2 400 s) | ~115–120 |
+| publication entry | 1 |
+| **verification boundaries** | **≈152–157** |
+| verification SELECTs at HEAD (5 each) | ≈760–785 |
+| verification SELECTs at `0e5137ce` (21 each) | ≈3 200–3 300 |
 
-**INFERENCE:** the reload cost is real but its absolute share cannot be stated
-from logs alone — the log carries no statement durations. What the log *does*
-establish is that each prepared member pays the reload several times, and that
-a 6-member run took 375 s wall-clock (10:23:30 → 10:29:45), i.e. ≈14 s per
-small member before any publication.
+### 6.3 Measured cost — FACT (measurement, `verify-runtime-cost.json`)
+
+Owned replica with the Theiss shape (11 graphs, 7 filters, 1 layout,
+1 processing config), 157 cycles, same container envelope:
+
+| Component | Median | Model total |
+|---|---:|---:|
+| 5-SELECT verification cycle | 4.178 ms (p90 5.238) | **0.64 s** per attempt |
+| per-chunk lease CAS (`renew_execution` shape) | 1.818 ms | **15.05 s** for 8 003 CAS statements |
+| per-write `_validate_graphs_exist` SELECT | 0.848 ms | **0.79 s** for 889 writes |
+
+These are independent round trips over loopback and exclude SQLAlchemy ORM
+hydration and the authorization query, so they are lower bounds. Even at 3× the
+measured cost, verification is <0.1 % of a 2 400 s attempt and the lease CAS
+≈2 % of the publication need. **Statement round trips in the verification and
+lease paths are not the bottleneck.** The previous edition ranked the "per-member
+invariant reload" second by unmeasured assertion; that ranking is withdrawn.
 
 ---
 
-## 6. The real-run failure — FACT (measurement)
+## 7. Publication write path: structure, statement counts, client cost
 
-From the worker log and `ingestion_batches` (read-only):
+### 7.1 Structure — FACT (source)
 
-| Field | Batch `249951ee-3b7d-4775-844c-8796a57fb467` |
-|---|---|
-| created_at | 2026-11-27 10:37:26 UTC |
-| RQ job total | **0:40:01.35** (2 401 s) |
-| status / attempts / generation | `failed` / 1 / 1 |
-| members | all 35 `prepared` |
-| error | `{"code": "PROCESSING_FAILED", "detail": "Managed batch could not be processed"}` |
-| cleanup | `{"code": "FILE_PROCESSING_ERROR", "detail": "Bounded cleanup pass is incomplete; cleanup will retry"}`, `cleanup_status = failed` |
-| finished_at | 11:17:56 (the moment of the failure, not a successful commit) |
+- Buffer ceiling `PUBLICATION_ROWS_PER_WRITE = 8000`
+  (`ingestion_batch_worker.py:71`), below `StorageManager.ROWS_PER_STATEMENT =
+  16383` (`manager.py:189`).
+- `save_aggregates` per 8 000-row buffer (`manager.py:203-300`):
+  `_validate_aggregates` (full walk), one `_validate_graphs_exist` SELECT, and
+  one `INSERT … SELECT FROM unnest(uuid[], uuid[], jsonb[], jsonb[])
+  ON CONFLICT (dashboard_id, graph_id, ((dims)::text)) DO UPDATE SET metrics`
+  (`_write_set_based`, `manager.py:536-619`).
+- `_canonicalize_dims` runs per row in that loop (`:568`). It is also the
+  guarantee that the bytes stored and the bytes indexed are identical; it is a
+  correctness mechanism, not an optional step.
 
-Stack trace (verbatim shape, redacted):
+For 7 112 420 rows: `ceil(7 112 420 / 8 000) = 889` writes → 889 INSERT + 889
+graph-existence SELECTs; `ceil(7 112 420 / 2 000) = 3 557` chunk reads →
+7 114 chunk CAS + 889 flush CAS. Approximately **9 800 statements inside one
+transaction**.
+
+### 7.2 Client-side Python cost — FACT (measurement, `python-per-row-cost.json`)
+
+Production functions, 8 000 realistic rows, 5 repetitions, no database:
+
+| Step | Median | All samples (ms) |
+|---|---:|---|
+| `StorageManager._validate_aggregates` | 4.58 ms | 6.13, 4.58, 4.09, 4.47, 6.00 |
+| `_canonicalize_dims` × 8 000 (real function) | 69.12 ms | 66.27, 69.12, 91.14, 67.42, 69.56 |
+| `json.dumps` of the dims/metrics arrays | 47.79 ms | 50.33, 47.79, 48.62, 43.53, 46.53 |
+| **total** | **121.5 ms** | 15.2 µs/row → **≈108 s** over 889 writes (≈4.6 % of the 2 349 s publication need) |
+
+### 7.3 Bind encoding dominates the rest of the client cost — FACT (measurement)
+
+`time.process_time()` around the atomic transaction in the sandbox, per 64 000
+rows (three runs each):
+
+| Arm | Client CPU median | Per 8 000-row write |
+|---|---:|---:|
+| shipped `unnest` + 4 arrays (`uuid[], uuid[], jsonb[], jsonb[]`) | 5.89 s | **0.74 s** |
+| inline `VALUES` prototype | 1.62 s | 0.20 s |
+| single JSONB document (`jsonb_to_recordset`) | 0.95 s | **0.12 s** |
+| COPY into an unlogged staging relation | 1.33 s | 0.17 s |
+
+The shipped form spends ~0.74 s of CPU per 8 000-row write encoding four bind
+arrays, of which `json.dumps` accounts for ~0.05 s (measured 47.79 ms per
+8 000 rows, §7.2) and asyncpg's per-element `jsonb[]`/`uuid[]` encoding for the
+remainder (~0.69 s). Server-side buffer touches are identical across the two
+fast forms (§10), so this is a client-side and wire-format cost, not extra SQL
+work.
+
+---
+
+## 8. Owned atomic benchmark — method and results
+
+### 8.1 Method fidelity (answers the review's benchmark bullets)
+
+- **One atomic transaction per run**, exactly like `publish_prepared`: N
+  8 000-row writes then a single `COMMIT`, `fsync=on`,
+  `synchronous_commit=on`. The previous edition used autocommit and
+  `synchronous_commit=local`; that comparison is withdrawn.
+- **Fresh database per run**, freshly built index set, `ANALYZE`, `CHECKPOINT`
+  before the transaction. No run inherits another run's heap, dead tuples, cache
+  or query history.
+- **No `EXPLAIN ANALYZE` anywhere.** `EXPLAIN` (without `ANALYZE`, no
+  execution) is used only for plan identity. Rows persisted come from exact
+  `count(*)`; conflicts are exact `rows sent − rows persisted`.
+- **Identical payload bytes across arms**: the payload is a deterministic
+  function of (write index, row) with an injective `(dashboard, graph, dims)`
+  key. The script computes the SHA-256 of the persisted rows per run and
+  compares it with the SHA-256 of the sent payload; the digest is identical
+  across all arms within a repetition.
+- **Repetition**: 3 independent runs per arm (each a new database), arms
+  interleaved rep-major so drift affects every arm. All per-write samples are
+  retained in the JSON.
+- **Resource attribution**: WAL from `pg_current_wal_lsn()` deltas,
+  `pg_stat_database` (blocks, temp, tuples) and `pg_stat_io` deltas; waits from
+  a bounded 200 ms sample of `pg_stat_activity`, `pg_locks` and
+  `pg_blocking_pids` for the **writing backend's own PID** (`pg_backend_pid()`),
+  not `application_name`.
+
+Command (exact):
 
 ```
-ingestion_batch_worker.py:452  async with (scope := asyncio.timeout(config.managed_batch.job_timeout_seconds)):
-  -> :455 await publish_prepared(...)
-     -> :291 await store_prepared(prepared, staging, target.id, claim, db, config)
-        -> :611 await admit(...)
-           -> :594 await flush(graph_id, buffered)
-              -> :580 await StorageManager(db).save_aggregates(...)   # "Upserted 8000 aggregates" x35
-                 -> manager.py:529 _bulk_upsert -> :607 _write_set_based -> db.execute(...)
-asyncio.exceptions.CancelledError  (direct cause)  ->  TimeoutError
+uv run --with asyncpg python .ai/research/176-managed-import-performance/reproduce.py \
+    --name mkobi-176-bench --reps 3 --writes 8 --retained 250000
 ```
 
-**FACTS that follow:**
+Each run: 8 × 8 000 = 64 000 rows, 11 graphs, 16 dims including a real JSON
+`null` in 10 % of rows, 4 measures plus a `__mkobi_coverage` block. The command
+above was executed **end to end as written** on 2026-11-28 (15 arms × 3 reps,
+18 min 50 s wall, artefact `bench-20261128T142717Z.json`,
+`evidence_sha256 90d1f24d…`). Its medians repeat the earlier sessions within the
+reported ranges:
 
-1. The batch reached 99% (all members prepared) and then spent its remaining
-   time in **publication**, specifically inside the aggregate upsert, until the
-   2 400 s deadline fired mid-statement.
-2. The cancellation happens **inside** `db.execute`, so the publication
-   transaction aborts: no `COMPLETED`, no revision bump, no committed rows. The
-   table is back to `n_live_tup = 0` with 3 349 MB of dead tuples.
-3. Two of the most recent three batches have this exact shape
-   (`99bf95db…` 09:26 → 10:07 and `249951ee…` 10:37 → 11:17), while a much
-   smaller 6-member batch (`38a7d53f…`, 600 000 source rows, 985 872 aggregate
-   rows) completed in 375 s. **INFERENCE:** the failure is dominated by data
-   volume, not by member count.
-4. The numbers are consistent: the last writes before the kill were 35 × 8 000 =
-   280 000 rows at ~2.2–2.7 s per write.
+| Arm (confirmation run) | median ms/write | min–max | previous sessions |
+|---|---:|---|---|
+| `upsert_unnest` | 1 369.2 | 1 236.4–1 559.3 | 1 337.1, 1 312.1, 1 546.9 |
+| `recordset_prototype` | 719.5 | 702.7–741.5 | 735.6, 792.3 |
+| `recordset_prototype_retained` | 806.7 | 762.4–850.1 | 856.2 |
+| `upsert_unnest_retained` | 1 359.6 | 1 277.4–1 479.6 | 1 341.3, 1 557.9 |
+| `copy_staging_prototype` (truncated) | 667.3 | 665.6–767.1 | 692.1 (unlogged variant) |
+| `insert_plain_control` | 1 160.9 | 1 123.9–1 174.7 | 1 342.3 |
+| `index_none_insert` | 846.9 | 818.2–1 015.5 | 880.5 |
 
----
+The three campaigns that supply each table below were produced by the same
+script with `--arms` subsets; the confirmation run is the single-invocation
+check of the delivered command.
 
-## 7. Sandbox measurement of the publication write — FACT (measurement)
+### 8.2 Main campaign — FACT (measurement)
 
-Method: an **owned, disposable** `postgres:18-bookworm` container
-(`mkobi-176-bench`, label `mkobi.task=176`), same server version and same
-settings as dev, exact table DDL and all seven indexes copied from the
-migrations, one fresh database per variant, container removed and its databases
-dropped afterwards (§10). Each variant executed the exact shipped statement with
-8 000-row payloads of realistic dims/metrics, `synchronous_commit=local` to
-isolate storage work, autovacuum disabled to keep the loop clean. Client-side
-monotonic timing around the single `execute`.
+`bench-20261128T125827Z.json`, `evidence_sha256 d25613df43389ffb6d8de7798adbf175e920c183db803cb129e084ac006311c6`
 
-Artefact: `publication-bench.json`, `sha256 c62b2e0e24928a0e7939cd95332f295bb4c1a9df82a033b6c31151007a8c2109`.
+| Arm | Reps | median ms/write | min | max | transaction s (median) | rows/s | WAL B/row | conflicts | value+null check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `upsert_unnest` (shipped) | 3 | **1 337.1** | 1 057.2 | 1 471.6 | 10.85 | 5 898 | 3 644.6 | 0 | ok |
+| `upsert_values_prototype` | 3 | 1 037.5 | 753.1 | 1 392.4 | 8.19 | 7 816 | 3 644.5 | 0 | ok |
+| `copy_staging_prototype` | 3 | 3 122.6 | 2 565.6 | 3 587.4 | 27.78 | 2 304 | 16 848.8 | 0 | ok (arm defective — §8.5) |
+| `insert_plain_control` | 3 | 1 342.3 | 952.7 | 1 503.5 | 10.79 | 5 930 | 3 596.5 | 0 | ok |
+| `upsert_conflicts_control` | 3 | 1 303.5 | 1 037.0 | 1 457.1 | 21.04 | 3 041 | 7 042.3 | **64 000** | ok |
+| `index_no_gin` | 3 | 1 115.0 | 918.0 | 1 149.0 | 9.09 | 7 039 | 2 287.7 | 0 | ok |
+| `index_no_audience` | 3 | 1 311.4 | 1 133.5 | 1 415.6 | 10.59 | 6 042 | 3 539.8 | 0 | ok |
+| `index_only_unique` | 3 | 1 155.2 | 1 004.0 | 1 155.2 | 9.31 | 6 872 | 1 945.6 | 0 | ok |
+| `index_none_insert` (pkey only) | 3 | 880.5 | 868.6 | 917.6 | 7.11 | 8 999 | 991.9 | 0 | ok |
+| `upsert_unnest_retained` (250 k rows) | 3 | 1 341.3 | 1 253.0 | 1 496.9 | 10.79 | 5 930 | 3 809.2 | 0 | ok |
+| `copy_staging_prototype_retained` | 3 | 3 398.1 | 2 942.3 | 6 852.5 | 28.63 | 2 235 | 17 030.8 | 0 | ok (defective — §8.5) |
 
-| Variant | Rows retained | Writes | Median / write | p10 | p90 | WAL bytes / row |
+Every run persisted exactly 64 000 payload rows (314 000 with 250 k retained),
+`mismatched_rows = 0`, and the same null coverage (6 400 rows with
+`dims->>'audience' IS NULL`; 51 855 with the retained seed). `tup_updated = 0`
+in the 0-conflict arms.
+
+**Within-transaction slope** (last half ÷ first half of each transaction's
+writes): 1.03× for the shipped form, 1.00× retained, 0.94–1.07× for the index
+variants. Over 64 000 rows the per-write cost is flat, so the ~2× gap between
+these numbers and the production 2.15–2.73 s/write is *not* intra-transaction
+growth over 8 writes; it must come from retention at millions of rows or from
+the production I/O path (§14). No production-rate claim is made here.
+
+### 8.3 Noise, drift and overhead — FACT (measurement)
+
+- Per-rep medians for the shipped arm: 1 057.2 / 1 471.6 / 1 337.1 ms (drift
+  last/first 1.26×). Same arm in the two other sessions: 1 312.1 ms and
+  1 546.9 ms.
+- Largest clean single-write outlier: 3.60 s (2.39× the run median,
+  `insert_plain_control` rep 2 write 4) — an `IO:DataFileExtend`-adjacent
+  pause, not an isolated case.
+- Sampling overhead: the wait sampler is a separate connection issuing four
+  catalog queries every 200 ms; it is <1 % of the run's statements and its CPU
+  is included in the client-CPU figures above, i.e. already accounted for, not
+  hidden.
+- Reported *differences* below are all ≥ the observed drift (1.4×) or are
+  supported by two independent sessions.
+
+### 8.4 What the arms separate — FACT (measurement)
+
+- **Conflict arbitration is not a cost at 0 conflicts**: shipped upsert
+  1 337.1 ms vs plain insert without a conflict clause 1 342.3 ms (overlapping
+  ranges). A conflicting write is measurable: the control arm writes every
+  payload twice and pays 1 303.5 ms per *first-pass* write (the second pass
+  measured separately: the run's transaction is 21.04 s vs 10.79 s, i.e. +95 %)
+  with 64 000 exact conflicts and 7 042 B WAL per payload row.
+- **The unique index is still probed in the 0-conflict case** (both statement
+  forms maintain it); removing it is part of the 462 ms index share, not of an
+  "arbitration" term.
+- **Retained size**: 250 k pre-loaded rows raise the shipped write from
+  1 337.1 to 1 341.3 ms in this campaign (+0.3 %, inside noise). This does not
+  reproduce the previous edition's ×2.15 claim at 6.63 M rows; that claim is
+  **withdrawn** as unsupported at this scale, and the production gap remains
+  **OPEN** (§14).
+- **Dead tuples**: deleting 250 000 rows and writing into the resulting heap
+  (`upsert_after_delete_dead_tuples`, supplement) gives 1 389.7 ms vs
+  1 388.9 ms for the clean 250 k retained arm — **no measurable effect** at
+  this size. A "vacuum before retry" remedy is therefore not supported and is
+  not proposed.
+
+### 8.5 Prototype corrections and withdrawn prototype results
+
+- `copy_staging_prototype` (temp table) accumulated the staged rows: each move
+  re-upserted every earlier write's rows. The evidence of the defect is in the
+  data itself — its within-transaction slope is **3.04×** (last write 2.6× the
+  first) and its WAL is 16.8 KB/row, ~4.6× the shipped arm. That arm is
+  **superseded** and not used for any conclusion.
+- The corrected prototype (truncate the staging relation after each move,
+  unlogged relation, same transaction, same rows, same `ON CONFLICT`) is
+  measured in §8.5b.
+- Inline `VALUES` was compared on fresh keys with one atomic transaction, so
+  the previous edition's 8 000-conflict artifact is not present. It is faster
+  than the shipped form, but it inlines every value into SQL text; that is not
+  acceptable for user data (no bind parameters, 4.5 MB statements) and it is
+  reported only as attribution evidence.
+
+### 8.5b Form comparison — FACT (measurement)
+
+Same payload, same index set, same atomic transaction, three independent runs:
+
+| Campaign | Arm | median ms/write | min | max | WAL B/row | client CPU per 8 k rows |
 |---|---|---:|---:|---:|---:|---:|
-| upsert, empty table | 0 | 60 | **1 087 ms** | 999 | 1 238 | 4 559 |
-| upsert, 2 M retained | 2 000 000 | 60 | **1 615 ms** | 1 532 | 1 846 | 10 391 |
-| upsert, 6.63 M retained | 6 632 420 | 60 | **2 338 ms** | 2 003 | 2 826 | 10 644 |
-| plain insert, empty table | 0 | 60 | **1 439 ms** | 1 206 | 1 762 | 4 523 |
-| plain insert, 6.63 M retained | 6 632 420 | 60 | **2 288 ms** | 1 808 | 3 187 | 10 599 |
+| `bench-…T130936Z` (`8f7379d8…`) | `upsert_unnest` | 1 312.1 | 1 296.7 | 1 319.7 | 3 644.6 | 0.74 s |
+| | `recordset_prototype` (single JSONB document) | **735.6** | 693.5 | 753.2 | 3 644.5 | 0.12 s |
+| | `copy_staging_unlogged_prototype` (truncated) | 692.1 | 678.1 | 725.6 | 3 645.0 | 0.17 s |
+| | `upsert_after_delete_dead_tuples` | 1 389.7 | 1 371.2 | 1 452.7 | 3 808.9 | — |
+| `bench-…T131755Z` (`886c3dca…`) | `upsert_unnest` | 1 546.9 | 1 287.7 | 1 563.8 | 3 644.6 | — |
+| | `recordset_prototype` | **792.3** | 791.8 | 924.2 | 3 644.5 | — |
+| | `upsert_unnest_retained` (250 k) | 1 557.9 | 1 502.8 | 1 581.9 | 3 809.7 | — |
+| | `recordset_prototype_retained` (250 k) | **856.2** | 797.3 | 1 123.3 | 3 809.4 | — |
 
-Server-side plan of the shipped statement, empty table (`explain-publication.json`):
+The single-document form is **1.69–1.95× faster** (1.78×/1.95× at empty table,
+1.82× at 250 k retained, 1.69× retained in the confirmation run), with identical
+WAL per row, identical persisted values, identical null coverage and zero
+conflicts. `pg_stat_database.blks_hit` is 38.4 per row for both forms — the
+server does the same index and heap work; the difference is parameter encoding
+and decoding.
 
-```
-ModifyTable (Insert, Conflict Resolution UPDATE)  rows=8000  time=696.0 ms
-   Tuples Inserted: 8000   Conflicting Tuples: 0
-   shared hit=169 793 read=4 dirtied=2 261 written=2 259
-  Function Scan  rows=8000  time=22.5 ms  hit=8 014
-```
+### 8.6 Waits, locks and I/O — FACT (measurement)
 
-COPY of the same 8 000 rows into an unindexed staging table: **138 ms**;
-`INSERT … SELECT` from staging into the indexed table: **417 ms**.
+Across all clean runs: `max_ungranted_locks = 0`, `pg_blocking_pids` always
+empty, cluster-wide ungranted locks 0. The writing backend's sampled states were
+dominated by `none:active` (51–72 %) and `Client:ClientRead` (18–41 %, i.e. the
+client encoding/serialising the next payload), with occasional
+`IO:DataFileExtend`, `IO:WalWrite`, `IO:WalSync`, `LWLock:WALWrite`. No lock
+wait of any kind was observed — the publication transaction is **not** blocked
+by another session in this environment. Whether the *dev* run was blocked was
+never established and is not claimed.
 
-**Interpretation (labelled):**
+I/O deltas are retained per run in the artefact (`io_delta`, `wal`,
+`db_counters`). Example (`upsert_unnest`, rep 1): 233 251 632 WAL bytes for
+64 000 rows, `blks_hit` 2 457 640 (38.4/row), `blks_read` 7, `temp_bytes` 0,
+`tup_inserted` 64 000, `xact_commit` 2.
 
-- **FACT:** the statement is server-bound. 696 of 1 605 ms client time is inside
-  `ModifyTable`; only 22.5 ms is payload decoding, so client-side encoding and
-  IPC are not the bottleneck of the write itself.
-- **FACT:** the write touches ~170 k shared buffers for 8 000 rows (~21 buffers
-  per row) — that is the seven indexes plus the heap, not the payload.
-- **FACT:** per-row WAL roughly doubles with 8 000-row payloads versus the
-  observed 2 000-row writes (≈4.5 KB/row vs ≈0.5 KB/row implied by the real-run
-  timeline), and grows again to ≈10.5 KB/row at multi-million-row retained size.
-- **FACT:** a plain `INSERT` is no faster than the upsert, and sometimes slower;
-  the conflict path is not the differentiator.
-- **INFERENCE:** retained data makes each write slower (1 087 → 2 338 ms, ×2.15
-  from 0 to 6.63 M rows), consistent with deeper index trees and more WAL per
-  row.
+### 8.7 The ~70 s/write hazard — not reproduced; guard added
 
-### 7.1 The ~70 s/write anomaly — OPEN, labelled a measurement hazard
+840 first-pass write samples across the four campaigns (48 of them from the two
+defective staging arms of the first campaign) contain no outlier above 2.6× the
+run median; the slowest clean single write is 3.60 s, and the confirmation run's
+largest ratio is 1.42×. The previous edition's
+~70 s/write observation is therefore **not reproduced** under the corrected
+method. Candidate explanations and what the evidence now says:
 
-A later run of the *same* benchmark code against the same container produced
-≈70 s per write with `tuples_inserted = 0`, while an earlier run of identical
-code produced 1.09 s. Both are in `publication-bench.json` history and neither
-explains the other. Candidate causes, none verified: WAL/checkpoint saturation
-after the 6.63 M seed, a stale database left from an earlier failed variant, or
-host I/O contention from the user's real import running at the same time.
-
-**This anomaly must not be read as a performance figure.** Any adoption decision
-that depends on the numbers in §7 must first re-run the benchmark on a quiet
-host and reproduce the 1 087/1 615/2 338 ms medians.
-
----
-
-## 8. Hypotheses: refuted and still open
-
-### REFUTED
-
-| Hypothesis | Evidence |
+| Candidate | Status |
 |---|---|
-| "A row-`VALUES` payload will let PostgreSQL avoid the per-row unique-index probe and be faster." | `prototype-b.json`: unnest median **1 698 ms**, VALUES median **2 557 ms** over 30 identical writes; the VALUES plan showed `Conflicting Tuples: 8000` (it took the conflict path for every row) and 260 k buffer hits vs 170 k. |
-| "The write is dominated by unique-index arbitration / conflict resolution." | `explain-publication.json`: `Tuples Inserted: 8000`, `Conflicting Tuples: 0`. Arbitration is not the cost; index maintenance and WAL are. |
-| "Raise the deadline and the batch will finish." | WAL per row is **4.5–10.6 KB**; 7.1 M rows therefore generate tens of GB of WAL per attempt. The deadline is not the limiting resource; the volume of durable writes is. Raising it moves the failure later without changing the shape. |
-| "The slow path is the Windows bind-mounted source." | `/app/src` is inside the image (image on overlay, mtime and md5 identical to the repo), and `/app/data` is an ext4 named volume. Application code is never read through a bind mount. This refutes the hypothesis for **publication**; see the open item below for preparation. |
+| Pre-existing rows made every write a conflict/update | **REFUTED**: the conflicts control (100 % conflicts) costs 1.30 s/write first pass and 2.6 s including the repeat — nowhere near 70 s. |
+| Staging-table accumulation | **REFUTED for this case**: reproduced deliberately (§8.5) and produces 3×, not 60×. |
+| Checkpoint/WAL saturation immediately after a 6.63 M-row seed | **OPEN**: plausible and untested at that size; the 250 k retained arm shows +0.3 %. Smallest next measurement: seed 6.63 M rows, run the same atomic transaction twice with wait sampling. |
+| Host I/O starvation while the user's import and other agents ran | **OPEN**: plausible; the original observation shares the host with the user's live import. Not controllable here. |
 
-### OPEN
-
-1. **Windows Docker Desktop I/O throughput in general.** Not separated from the
-   sandbox host. The sandbox used the same host, so its absolute numbers may be
-   depressed by the same I/O path; the *relative* comparisons remain valid.
-2. **Index-decomposition.** The experiment that would price the GIN index, the
-   audience expression index and the unique `(dims::text)` index separately was
-   **inconclusive and is not reported as data**: the synthetic dims generator
-   intermittently produced duplicate `(graph_id, dims)` keys across variants, so
-   the runs aborted (`bench_indexes_run.log` shows only duplicate-key failures).
-   No number from that script is used anywhere in this document.
-3. **Per-member `_verify_runtime` duration.** Known to be 21 statements; never
-   timed. The share of the ≈14 s per small member that belongs to the reload is
-   unknown.
-4. **Preparation-phase I/O.** The loader and Parquet/CSV read path were not
-   measured in isolation, so a filesystem-latency contribution to preparation
-   remains possible even though the bind-mount story is refuted.
-5. **Live `pg_stat_activity` / `pg_locks` / `pg_blocking_pids` sample during an
-   active import.** Not taken: the task forbids intrusive observation while a
-   user run may be active, and no owned full-size run was started.
-6. **Frontend query and render timing.** Not measured at all: no sample of the
-   filter-option queries, the aggregate reads or the figure construction.
-7. **The 3× repetition of the VALUES prototype.** Only one run of 30 writes per
-   arm exists; the *direction* of the result (VALUES slower) is large enough to
-   survive noise, but the magnitude is not pinned.
-8. **Why 8 000-row payloads multiply WAL per row versus 2 000-row ones.** Observed, not
-   explained at the page level.
+`reproduce.py` therefore records every write sample, and the summariser reports
+the max/median ratio per run so a re-occurrence is visible rather than silent.
 
 ---
 
-## 9. Ranked bottlenecks (verified share only)
+## 9. Index-cost experiment — finished, partial resolution
 
-Shares are given only where a measurement supports one. Where a bottleneck is
-verified to exist but not to have a measured share, the report says so instead
-of inventing a percentage.
+The 2026-11-27 experiment aborted on duplicate synthetic keys. It is now
+finished: injective keys per row and per write, three repetitions per variant,
+fresh database per run. Outcome (all at 0 conflicts, exact counts):
 
-1. **Publication write path — verified, dominant time share.**
-   The batch dies *here* (FACT, §6); the statement is server-bound at 696 of
-   1 605 ms with ~170 k buffer touches per 8 000 rows (FACT, §7). At 7.1 M rows
-   this is ≈890 writes of ≥1.1 s each on an empty table and ≥2.3 s each at
-   realistic retained size: **≈16–35 minutes of pure statement time** before
-   any client-side work. Share of the batch's publication window: high, but the
-   exact fraction is **OPEN** because publication never ran to completion.
-2. **Per-member invariant reload — verified overhead per member and per renewal.**
-   21 statements per verification, 612 filter lookups in the captured window,
-   loader re-initialised per member (FACT, §5). A 6-member batch taking 375 s
-   implies ≈14 s per member; how much of that is reload is **OPEN**. It is
-   amplified by 35 members.
-3. **Per-row client work in the publication loop — verified to exist, unmeasured
-   in time.** Pydantic materialisation per row, dict re-copy, `_validate_aggregates`
-   re-walk, `_canonicalize_dims` second walk, per-write `_validate_graphs_exist`,
-   double lease renewal (FACT, §4). On the observed 11.2 M member-part rows this
-   is 22 M+ Python row operations minimum.
-4. **Retained-size growth of the write — verified (×2.15 from 0 to 6.63 M rows,
-   FACT §7) but not separable from index maintenance (OPEN §8.2).** Because the
-   table never accumulates during a failed run, each attempt starts from an
-   empty heap and still pays multi-million-row index depth only in the sandbox
-   model — in production the table is empty on retry (FACT: `n_live_tup = 0`).
-5. **Preparation throughput instability — verified 1 860 → 4 360 rows/s across
-   windows (FACT §5) but not attributed.** The fast windows coincide with the
-   merge phase.
+| Variant | Indexes present | median ms/write | min–max |
+|---|---|---:|---|
+| `index_none_insert` | pkey only, plain insert | **880.5** | 868.6–917.6 |
+| `insert_plain_control` | pkey + all six secondary, plain insert | **1 342.3** | 952.7–1 503.5 |
+| `upsert_unnest` | pkey + all six secondary, upsert | 1 337.1 | 1 057.2–1 471.6 |
+| `index_only_unique` | pkey + `uq_…_dims` | 1 155.2 | 1 004.0–1 155.2 |
+| `index_no_gin` | all except GIN | 1 115.0 | 918.0–1 149.0 |
+| `index_no_audience` | all except audience | 1 311.4 | 1 133.5–1 415.6 |
+
+**Resolvable:** the whole secondary index set costs **1 342.3 − 880.5 =
+461.8 ms/write ≈ 34 %** of a write at this size and retention (ranges do not
+overlap). The confirmation run reproduces the same comparison at
+1 160.9 − 846.9 = **314.0 ms ≈ 27 %**; the measured share is therefore
+**314–462 ms (27–34 %)** across sessions, and only that range is claimed.
+
+**Not resolvable at 3 reps:** per-index shares. `no_gin` (1 115.0) is faster
+than `only_unique` (1 155.2), which cannot be true if the GIN index were the
+only difference; the ordering is non-monotonic within the ±10 % noise, and the
+confirmation run repeats the same non-monotonic ordering (`no_gin` 1 072.6,
+`only_unique` 1 051.9). A point estimate of ~220 ms for GIN is visible but
+**not separable**. Increasing repetitions, not the design, is what this needs.
+
+**Consequence:** the experiment now prices the index set as a whole and does not
+support removing any single index. Removals remain a decision for Codex and
+would additionally need query-usage evidence (no runtime query plan evidence was
+collected here). No index change is proposed by this research.
 
 ---
 
-## 10. Recommendations (smallest scopes)
+## 10. The one measured remedy: a single-JSONB bind form
 
-Each recommendation states what is verified to justify it, what must be measured
-before adoption, and a target that is measurable rather than promised.
+**Finding (FACT, measurement).** The shipped write statement binds four arrays,
+one of them 8 000-element `jsonb[]`. Encoding those arrays costs ~0.74 s of
+client CPU per write, and the server pays the matching decode. Replacing the
+four parameters with **one JSONB document** plus a set-returning function keeps
+every value a bind parameter, keeps the same conflict target and index set, and
+does the same heap and index work:
 
-### R1 — Stop re-verifying invariant metadata on every member commit and lease renewal
+```sql
+INSERT INTO aggregated_data (dashboard_id, graph_id, dims, metrics)
+SELECT $1::uuid, r.graph_id, r.dims, r.metrics
+FROM jsonb_to_recordset($2::jsonb) AS r(graph_id uuid, dims jsonb, metrics jsonb)
+ON CONFLICT (dashboard_id, graph_id, ((dims)::text))
+DO UPDATE SET metrics = excluded.metrics
+```
 
-- **Justification:** 21 statements per verification, executed several times per
-  member (FACT §5).
-- **Scope:** cache the verified runtime inside the execution attempt (per claim
-  token / generation), and re-verify on a bounded cadence rather than on every
-  progress write.
-- **Files:** `src/mkobi/services/ingestion_batch_service.py` (`managed_target`,
-  `_verify_runtime`), `src/mkobi/workers/ingestion_batch_worker.py` (call sites),
-  `src/mkobi/db/repositories/ingestion_batch_repo.py` (`_change` callers).
-- **Dependencies:** none new.
-- **Compatibility risks:** if package metadata changes mid-run, a cached runtime
-  could publish against stale ids. Mitigation: keep the verification on the
-  first call and on the final publication, and fence the cache by
-  `execution_token` plus `generation`.
-- **Tests:** a controlled batch that mutates a filter between two progress
-  writes must still refuse to publish; statement-count assertion that a member
-  commit issues O(1) statements, not 21.
-- **Measurable target:** statements per member-progress commit drop from 21 to
-  ≤2; member wall-clock for a 6-member batch falls measurably below 375 s with
-  the same input.
+Measured effect (same rows, same transaction, same index set): 1 312.1 →
+735.6 ms (empty table) and 1 557.9 → 856.2 ms (250 k retained); the confirmation
+run gives 1 369.2 → 719.5 ms and 1 359.6 → 806.7 ms. Relative saving
+**−44 % to −47 % at empty table and −41 % to −45 % at 250 k retained**;
+identical WAL/row (3 644.6 vs 3 644.5), identical `blks_hit`/row (38.4),
+identical persisted values and null coverage, 0 conflicts.
 
-### R2 — Stop re-validating and re-canonicalising rows already canonicalised upstream
+Why this preserves every guard:
 
-- **Justification:** FACT §4 items 1–4; the prepared part is already a validated
-  `PreparedAggregateRecord` payload before `save_aggregates` re-walks it.
-- **Scope:** pass already-canonical dims/metrics straight into the write buffer;
-  keep `_validate_aggregates` only as a boundary check for non-prepared callers.
-  Build the write payload once.
-- **Files:** `src/mkobi/data/storage/manager.py` (`save_aggregates`,
-  `_validate_aggregates`, `_canonicalize_dims`), `src/mkobi/data/processing/package_batch.py`
-  (materialisation), `src/mkobi/workers/ingestion_batch_worker.py` (`admit`/`flush`).
+- `_canonicalize_dims` still runs per row before the document is built, so the
+  bytes stored and indexed are unchanged; the conflict target is unchanged.
+- Values stay bind parameters; no SQL text is built from data.
+- Same single publication transaction, same lease renewals, same statement
+  count per 8 000-row buffer, same `MAX_INTERMEDIATE_BYTES`-bounded payload
+  (one document per buffer, ≤8 000 rows).
+- Failure mode: a malformed document raises a SQL error inside the transaction,
+  which rolls back exactly like a failed array bind today.
+
+What remains unproven: the gain at production retention and scale. The delta is
+a fixed per-write saving; whether the *relative* saving survives at millions of
+retained rows and on the dev I/O path must be measured on the full 35-member
+flow before any whole-import claim.
+
+---
+
+## 11. Hypotheses: refuted, withdrawn, open
+
+| Hypothesis | Status | Evidence |
+|---|---|---|
+| Raising the deadline finishes the batch | **OPEN** (was "refuted") | §5.3: 11–26 % short at measured rates; untested |
+| Unique-index conflict arbitration dominates the write | **REFUTED** | §8.4: 1 337 vs 1 342 ms with/without the conflict clause; conflicts cost +95 % only when they exist |
+| Zero conflicts means no unique-index probe | **FALSE** | the probe is part of the 462 ms index share in both forms |
+| Row `VALUES` is slower than `unnest` | **REFUTED** (old A/B invalid) | §8.2: 1 037.5 vs 1 337.1 ms; not usable in production |
+| COPY staging is 1.8× faster than the upsert | **WITHDRAWN** (invalid comparison) | §8.5b: corrected prototype 692.1 ms is real but no better than the bind-form remedy |
+| Dead tuples from a rolled-back attempt slow the retry | **REFUTED at 250 k rows** | 1 389.7 vs 1 388.9 ms |
+| Retained data doubles the write at 250 k rows | **NOT SUPPORTED at this size** | +0.3 %; the ×2.15 claim at 6.63 M is withdrawn |
+| Runtime verification is a leading bottleneck | **WITHDRAWN** | 4.18 ms/cycle → 0.64 s/attempt |
+| Lease CAS per chunk is a leading bottleneck | **REFUTED as leading; measured** | 1.818 ms × 8 003 = 15.05 s ≈ 0.6 % of the publication need |
+| The write is blocked by locks | **REFUTED in the owned environment** | 0 ungranted locks, empty `pg_blocking_pids`, 0 cluster-wide ungranted locks |
+| Python per-row work dominates | **NOT SUPPORTED** | 121.5 ms per 8 000 rows ≈ 4.6 % of the publication need; bind encoding is 6× larger (§7.3) |
+| The ~70 s/write case is a real per-write rate | **NOT REPRODUCED** | §8.7 |
+| Windows bind-mounted source slows publication | **REFUTED (retained)** | image-baked `/app/src`, ext4 named volume |
+
+---
+
+## 12. Ranked bottlenecks with measured shares
+
+Shares are relative to the **publication window of a 35-member attempt at the
+observed rate** (≈2 349 s, §5.3). No share is invented for anything unmeasured.
+
+1. **Aggregate upsert statement execution — dominant, measured components.**
+   Per 8 000-row write at empty table / 250 k retained: 1 337 ms / 1 341 ms
+   (1 369 ms / 1 360 ms in the confirmation run). Two additive components are
+   measured inside that write: the secondary index set costs **314–462 ms
+   (27–34 %)** and the four-array bind form costs **~576–650 ms (44–47 %)** —
+   the part §10 removes. What remains after that removal (≈720–736 ms, of
+   which 314–462 ms is still index maintenance) is heap insertion, WAL, the
+   primary key and the round trip.
+2. **Publication phase as a whole — ≈78 % of the flow** (2 349 s of the
+   ≈3 022 s the attempt needs at measured rates; derived, §5.3).
+3. **Preparation phase — ≈22 % of the flow** (673–701 s for 35 members in A/C;
+   94 s for 6 members in B). Not decomposed into loader/parse/aggregate/parts
+   (**OPEN**).
+4. **Filter-option rebuild inside the publication transaction — unmeasured.**
+   `rebuild_options` (`ingestion_batch_worker.py:182-230`) runs 3 lease CAS plus
+   one `SELECT DISTINCT` per filter field over that graph's freshly written
+   rows, plus a save. Bound: a handful of statements; cost unknown at 7.1 M rows
+   (**OPEN**, §14).
+5. **Verification boundaries — measured, negligible** (0.64 s per attempt).
+6. **Per-chunk lease CAS — measured, small** (15.05 s ≈ 0.6 % of the
+   publication need), plus 0.79 s of graph-existence SELECTs.
+7. **Frontend query and render — entirely unmeasured** (**OPEN**). Nothing in
+   this report attributes the plateau to the browser; the plateau is arithmetic
+   (§3) regardless of what the browser does.
+
+---
+
+## 13. Recommendations
+
+### 13.1 R1 — Replace the four-array bind form with one JSONB document (implementation-ready)
+
+- **Justification:** §7.3 and §10. Measured −44 % to −47 % per write (empty
+  table) and −41 % to −45 % (250 k retained) across four sessions, with
+  identical SQL work, values, nulls and conflict semantics.
+- **Scope:** `src/mkobi/data/storage/manager.py::_write_set_based` — change the
+  statement to `jsonb_to_recordset` and build one document parameter instead of
+  four arrays. No schema, migration, durability, validation or lease change.
+- **Files:** `src/mkobi/data/storage/manager.py`; tests under
+  `tests/` that assert statement shape/rows written (e.g. the existing storage
+  manager tests) and a new case for an 8 000-row buffer.
 - **Dependencies:** none.
-- **Compatibility risks:** direct-call paths to `save_aggregates` that are *not*
-  prepared parts still need validation; the split must be explicit.
-- **Tests:** identical stored `dims`/`metrics` JSON for a prepared part before
-  and after the change; a raw-dict caller still rejected on invalid input.
-- **Measurable target:** ≤1 Python pass over the write payload instead of 3;
-  publication CPU time per row reduced by a measured factor (must be measured,
-  not asserted).
+- **Compatibility risks:** `jsonb_to_recordset` requires an array of objects
+  with the declared keys — a malformed element raises inside the transaction
+  (rollback, same failure class as a bad bind today); a single document is
+  larger than each array but the buffer ceiling already bounds it; PostgreSQL
+  versions before 9.4 are irrelevant here (deployment is 18.x).
+- **Tests:** identical stored `dims`/`metrics` JSON and identical
+  `(dims::text)` index keys before/after; invalid payload still rejected;
+  duplicate keys inside one document still resolved by `ON CONFLICT`;
+  `clear_old` path unchanged.
+- **Measurable target:** per-write median ≤ 900 ms at 8 000 rows with the same
+  index set and ≤250 k retained rows in the owned container (measured
+  735.6–856.2 ms); then a full 35-member replay must show a shorter publication
+  window with unchanged persisted data and unchanged revision/lease behaviour.
 
-### R3 — Evaluate COPY → staging → set-based move instead of per-chunk upserts
+### 13.2 R2 — Keep canonicalisation, validation and every guard; do not cache runtime verification
 
-- **Justification:** the sandbox moved the same 8 000 rows in **138 ms + 417 ms**
-  instead of 1 087 ms (FACT §7). That is a >1.8× saving on the statement alone.
-- **Scope (evaluation only, do not adopt yet):** stage each graph's rows into an
-  unindexed `UNLOGGED` staging table with COPY, then one
-  `INSERT … SELECT … ON CONFLICT` per graph.
-- **Files:** `src/mkobi/data/storage/manager.py` (`_bulk_upsert`,
-  `_write_set_based`), a new Alembic migration only if a staging table is
-  persisted.
-- **Dependencies:** an owner-scoped staging table or a temp table; must respect
-  `MAX_INTERMEDIATE_BYTES`.
-- **Compatibility risks:** COPY bypasses SQLAlchemy's bind path (need explicit
-  encoding of `jsonb`), `UNLOGGED` tables are truncated on crash (acceptable for
-  staging), and the conflict statement still re-touches every index.
-- **Blocked on:** the index decomposition in §8.2 — until we know whether the
-  GIN index or the `(dims::text)` unique index dominates, a staging move might
-  merely relocate the same cost.
-- **Measurable target (once unblocked):** 8 000 rows published in <700 ms median
-  at empty-table retained size, and <1.5× the empty-table cost at 6.6 M
-  retained, on a quiet host, 3 repetitions.
+- The previous edition proposed caching the verified runtime per token and
+  generation and skipping canonicalisation for "already prepared" rows. **Both
+  are withdrawn.** A token/generation does not prove that graph, filter, layout
+  or processing rows are unchanged, and prepared Pydantic records are not proof
+  of storage-canonical JSON.
+- What is already authorized and already delivered: task 179 batched the
+  verification reads from 21 to 5 SELECTs at fixed boundaries. Measured cost
+  after that change is 0.64 s per attempt (§6.3), so **no further optimization
+  of this path is warranted**; it is not a bottleneck.
 
-### R4 — Do not treat "raise the deadline" as a remedy
+### 13.3 R3 — Do not present a deadline increase as an optimization
 
-- **Justification:** REFUTED in §8. Recorded here so it is not re-proposed.
+At measured rates the 2 400 s budget is 11–26 % short (§5.3). If Codex wants to
+test a larger deadline, the smallest experiment is: rerun one 35-member baseline
+with `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` raised by ~50 % on an owned
+environment, sampling `pg_stat_activity`/`pg_stat_wal` throughout, and compare
+per-write cost in the second half of the window with the first half. Until that
+exists, "longer deadline" is untested, and it cannot make the import faster.
 
-### R5 — Build the missing index decomposition before any index change
+### 13.4 R4 — Truthful progress (unchanged, separately authorized as task 178)
 
-- **Justification:** §8.2. It is a measurement prerequisite, not a code change.
-- **Scope:** the owned benchmark with an injective key generator and 3
-  repetitions, on a quiet host.
-- **Measurable target:** a per-index cost table for the 8 000-row write.
-
----
-
-## 11. Truthful progress presentation (separate from throughput)
-
-The current number cannot be made honest by re-scaling it. Recommendations:
-
-1. **Stages with known counts, or an explicit indeterminate stage.** The only
-   countable quantities the server genuinely knows are `uploaded` and `prepared`
-   members. Those support two determinate stages: "uploading n/N" and
-   "preparing n/N". Everything after that — aggregate writes, filter rebuild,
-   commit — has **no known total** and must be displayed as a named active stage
-   without a percentage ("publishing", "building filter options"), not as 99.
-2. **Never invent an ETA or a remaining percentage.** Retained-size growth makes
-   per-write cost non-constant (FACT §7), so any linear extrapolation is
-   misleading.
-3. **Never show a committed row count during publication.** Those rows are
-   uncommitted and invisible; a count could only be produced by scanning, and it
-   would be wrong at abort.
-4. **Explain the atomic boundary in the UI copy.** PUBLISHING is not externally
-   observable (§3); a reader can only know "prepared, publication in progress".
-   Wording should say exactly that rather than implying a numerical nearness to
-   completion.
-5. **Report failure truthfully.** The 249951ee shape — "all members prepared,
-   then failed in publication, nothing committed" — should be distinguishable
-   from "failed while reading member 4". Today both read
+1. Two determinate stages only: "uploading n/N" and "preparing n/N" from the
+   member counts the server actually has.
+2. Everything after preparation is an indeterminate named stage ("publishing",
+   "building filter options"); never a percentage, never 99 as "almost done".
+3. Never show an ETA or a committed row count — publication rows are
+   uncommitted and invisible, and per-write cost is not constant.
+4. Say "prepared; publication in progress" rather than implying numeric
+   nearness; `PUBLISHING` is not externally observable (§4).
+5. Distinguish "failed while reading member 4" from "all members prepared, then
+   failed inside publication"; today both read
    `PROCESSING_FAILED / Managed batch could not be processed`.
 
+### 13.5 R5 — Index evidence for Codex, no removal proposed
+
+The measured secondary-index share is 34 % of a write (§9). Per-index shares
+are not resolvable at 3 reps, and no query-usage evidence was collected. Any
+index change should first be justified by query plans of the real dashboard
+reads, which is the smallest next measurement in §14.
+
+### 13.6 R6 — Withdrawn recommendations
+
+- Skip/soften `_validate_aggregates` or `_canonicalize_dims` (measured 4.6 %
+  client share; the canonicalisation is what makes the unique index key equal to
+  the stored value).
+- Cache runtime verification (see 13.2).
+- COPY → staging as an unqualified win (corrected prototype is 692 ms/write but
+  needs a staging relation and is no better than R1's 736 ms).
+- "Raise the deadline and it finishes."
+- "Zero conflicts proves index arbitration is free."
+- "Retained data doubles the write" at 250 k rows (not supported).
+
 ---
 
-## 12. What remains unmeasured, and why
+## 14. What is still unmeasured, with the smallest next measurement
 
-| Item | Why |
-|---|---|
-| Per-member reload duration | Needs instrumentation or a statement-duration log sample; both were outside the allowed observation budget. |
-| Index-by-index cost | The experiment aborted on synthetic duplicate keys (§8.2); re-run is required. |
-| Live lock/wait profile during an active import | The user's batch may be running; intrusive sampling was forbidden and no owned full-size run was started. |
-| Frontend query and render timing | Out of scope for the bounded observation; no sample was taken. |
-| Preparation-phase filesystem contribution | Refuted for the bind-mount form, not isolated as raw I/O cost. |
-| VALUES prototype magnitude | One repetition per arm, not three. |
-| The ~70 s/write anomaly | Unexplained; labelled a hazard (§7.1). |
+| Item | Status | Smallest executable next measurement |
+|---|---|---|
+| `rebuild_options` cost (`SELECT DISTINCT` × filter fields over freshly written rows) at full size | **OPEN** | Time the seven DISTINCT queries inside one transaction against an owned 7.1 M-row table loaded from a bounded deterministic seed; report median of 3. |
+| Preparation internals (loader, parse, aggregate, part write) per member | **OPEN** | One worker process with an owned dataset and per-phase monotonic timestamps; or reuse the 141 timing harness with `worker-log` durations at INFO. |
+| Dashboard option/aggregate query cost | **OPEN** | `EXPLAIN (ANALYZE, BUFFERS)` of the exact option and chart queries against an owned full-size dataset (read-only, no production rows). |
+| Browser figure construction | **OPEN** | Frontend performance marks around the chart data fetch and the first painted figure on a loopback dev stack, with the same 11-graph dashboard. |
+| Full 35-member replay before/after R1 | **OPEN** | The B07 bounds with the historical inventory in an owned environment, one baseline + one R1 build, publication window and persisted-data comparison. |
+| Per-index cost resolution | **OPEN** | Repeat §9 with ≥10 reps per variant on an idle host. |
+| The ~70 s/write case | **OPEN** | Seed 6.63 M rows, then run the same atomic transaction twice with wait sampling and checkpoint logging. |
+| Production's 2.15–2.73 s/write vs the sandbox's 1.31–1.56 s | **OPEN** | In-worker instrumentation of one owned full-size publication: per-write client CPU, server-side statement time, and `pg_stat_io` deltas. |
+| Whether a longer deadline completes | **OPEN** | §13.3. |
+
+A 64 000-row atomic transaction with 250 k retained rows is a **bounded model**,
+not a full-inventory proof. No whole-import speedup is claimed from it.
 
 ---
 
-## 13. Cleanup proof (owned resources)
+## 15. Cleanup proof (owned resources)
 
-Executed at report time:
+Every container was created by this task with `--label mkobi.task=176` and a
+`mkobi-176-` name, and removed by the same script run that created it
+(`docker rm -f -v`). Verification executed after the last campaign:
 
 ```
 $ docker ps -a --filter label=mkobi.task=176 --format '{{.Names}}|{{.Status}}'
 (no output)
 $ docker ps -a --filter name=mkobi-176- --format '{{.Names}}|{{.Status}}'
 (no output)
-$ docker exec mkobi-176-bench psql ... "SELECT datname FROM pg_database WHERE datname NOT IN ('postgres','template0','template1')"
-(no rows)
+$ docker volume ls --filter label=mkobi.task=176 --format '{{.Name}}'
+(no output)
+$ docker volume ls --format '{{.Name}}' | Select-String "mkobi-176"
+(no output)
+$ docker network ls --format '{{.Name}}' | Select-String "mkobi-176"
+(no output)
 ```
 
-Databases dropped before removal of the container: `bench`, `bench_explain`,
-`idx176_all_indexes_insert`. The container `mkobi-176-bench` was stopped and
-removed. The shared image `postgres:18-bookworm` was left in place because it is
-the same image the dev stack uses.
+The shared `postgres:18-bookworm` image remains (it is a public base image, not
+an owned resource). The user's dev stack (`mkobi-app-1`, `mkobi-rq-worker-1`,
+`mkobi-db-1`, `mkobi-redis-1`, `qdrant`) and the test stack
+(`mkobi-test-test-db-1`, `mkobi-test-test-redis-1`) were never started,
+stopped, reconfigured or written to. Databases created inside owned containers
+were dropped with the container; no database or user was created on any shared
+server.
 
-The dev stack (`mkobi-app-1`, `mkobi-rq-worker-1`, `mkobi-db-1`, `mkobi-redis-1`,
-`mkobi-frontend-1`, test stack, `qdrant`) was **not** touched.
+Interruption during the campaign left no residue: the smoke container was
+removed after the failed `pg_isready` probe, and the debug container
+(`mkobi-176-debug`) was removed with its anonymous volume.
 
 ---
 
-## 14. Artefact index
+## 16. Artefacts and reproduction
 
-| Path (`.ai/tmp/176-managed-import-performance/`) | Content |
+### 16.1 Deliverable
+
+`.ai/research/176-managed-import-performance/reproduce.py` — clone-runnable,
+stdlib + `asyncpg` only:
+
+```
+uv run --with asyncpg python .ai/research/176-managed-import-performance/reproduce.py \
+    --name mkobi-176-bench --reps 3 --writes 8 --retained 250000
+```
+
+It creates its own container, asserts the durability settings and the repository
+schema identity, records plain `EXPLAIN` (no execution) plan identity, runs the
+arms rep-major in fresh databases, verifies every persisted row, prints the
+summary and removes the container. `--keep` leaves it for inspection; `--arms`
+selects a subset. Raw JSON goes to `.ai/tmp/176-managed-import-performance/`.
+
+### 16.2 Raw evidence (git-ignored, retained)
+
+| Path under `.ai/tmp/176-managed-import-performance/` | Content |
 |---|---|
-| `publication-bench.json` | sandbox medians, all 60 samples per variant, `sha256 c62b2e0e…` |
-| `explain-publication.json` | server-side plan of the shipped statement |
-| `prototype-b.json` | unnest vs VALUES A/B |
-| `verify-runtime-statement-count.json` | 21 statements per `_verify_runtime` |
-| `worker-log-since-0920.jsonl` | redacted worker log (dashboard/user ids replaced) |
-| `worker-upsert-timeline.csv` | per-minute writes and rows |
-| `worker-window-1037-1119-nonmanager.txt` | redacted non-manager events for the failed batch |
-| `app-log-since-1030.log` | redacted API log for the same window |
-| `bench_indexes_run.log` | **failed** index decomposition (duplicate keys) — evidence of the open item, not data |
-| `bench_publication.py`, `explain_probe.py`, `prototype_ab.py`, `bench_indexes.py`, `observe_worker_log.py`, `count_verify_runtime_statements.py`, `show_plans.py` | reproduction scripts |
+| `bench-20261128T125827Z.json` | main campaign, 11 arms × 3 reps, all per-write samples, `sha256 d25613df…` |
+| `bench-20261128T130936Z.json` | form comparison + dead tuples, 5 arms × 3 reps, `sha256 8f7379d8…` |
+| `bench-20261128T131755Z.json` | retained A/B (`upsert_unnest` vs `recordset`, 0 and 250 k), 4 arms × 3 reps, `sha256 886c3dca…` |
+| `bench-20261128T142717Z.json` | **confirmation run of the exact documented command**, 15 arms × 3 reps, `sha256 90d1f24d…` |
+| `bench-20261128T143044Z.json` | post-edit smoke run of the delivered script (2 arms × 1 rep) after a lint-only change, `sha256 da76320c…` |
+| `campaign-20261128*.log` | console output of the four campaigns |
+| `python-per-row-cost.json` | `_validate_aggregates` / `_canonicalize_dims` / `json.dumps` samples |
+| `verify-runtime-cost.json` | 5-SELECT cycle, lease CAS, graph-existence timings |
+| `publication-windows.json` + `rederive_publication_windows.py` | the three publication windows re-derived from the log |
+| `rederive_publication_windows.py`, `python_per_row_cost.py`, `verify_runtime_cost.py`, `summarize_campaign.py` | scratch analysis scripts |
+| `worker-log-since-0920.jsonl`, `worker-upsert-timeline.csv`, `worker-window-1037-1119-nonmanager.txt`, `app-log-since-1030.log` | retained 2026-11-27 sanitized logs, re-parsed here |
+| `publication-bench.json`, `explain-publication.json`, `prototype-b.json`, `bench_publication.py`, `explain_probe.py`, `prototype_ab.py`, `bench_indexes.py`, `bench_indexes_run.log`, `count_verify_runtime_statements.py`, `observe_worker_log.py`, `show_plans.py` | **2026-11-27 artefacts, retained for audit; superseded by the corrected benchmark and not used for any conclusion except where §1 says so** |
+
+No private or production rows are retained: payloads are synthetic and
+deterministic, and the logs were sanitized at capture time.
+
+---
+
+## 17. Scope statement
+
+This report identifies the phase that consumes the time (aggregate publication),
+quantifies the cost components it can measure (secondary indexes 34 %, bind form
+44 % removable, Python 4.6 %, lease/verification ≤2 %), withdraws the claims the
+review listed, and proposes one small, guard-preserving implementation with a
+measured target. It does **not** accept `G-IMPORT-PERF`, does not claim a
+whole-import completion time, and does not modify production code.
 
 Signed: researcher

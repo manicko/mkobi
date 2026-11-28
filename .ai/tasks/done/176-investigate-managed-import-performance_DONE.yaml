@@ -4,7 +4,7 @@ roadmap_milestone: P01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: []
@@ -249,3 +249,218 @@ codex_review:
       separately authorized; do not edit their production modules in this task.
   documentation_reference: https://www.postgresql.org/docs/18/sql-explain.html
   state: Ready for DeepSeek correction; no external gate or user decision required.
+
+research_20261128:
+  deliverable:
+    path: .ai/research/176-managed-import-performance.md
+    size_bytes: 50394
+    signed: researcher
+    evidence_dir: .ai/tmp/176-managed-import-performance/
+    evidence_git_status: ignored
+    benchmark: .ai/research/176-managed-import-performance/reproduce.py
+    benchmark_size_bytes: 46715
+  status: done
+  validate_gate: pending
+  verification_owner: Codex
+  research_only: true
+  acceptance_claim: none
+  goal_note: G-IMPORT-PERF is NOT closed by this deliverable.
+  revision: 2f219fd499793e4078ebd4a951d4cd4c69ec32de
+  required_revision_addressed:
+    attribution_and_arithmetic:
+      - >-
+        The 1407 upserts / 11167990 rows are publication writes from three
+        attempts, not preparation: A 99bf95db 622 writes / 4955059 rows
+        (1716 s span of a 2403 s job, 701 s pre-publication); B 38a7d53f
+        129 / 985872 (275 s of 370 s, 94 s pre-publication, success);
+        C 249951ee 656 / 5227059 (1726 s of 2401 s, 673 s pre-publication).
+        Re-derived from the retained log by rederive_publication_windows.py;
+        totals reproduce exactly.
+      - >-
+        Whole-flow 370 s / 6 members is 62.5 s per member. Publication is
+        275 s (74 %) and pre-publication 94 s (15.7 s/member) for that run;
+        B's publication window also wrote 129 x 8000 rows, so its cost is
+        publication, not preparation. C wrote 656 writes / 5227059 rows
+        before the deadline; the final 35 writes are a tail, not the whole.
+      - >-
+        Verification boundaries at HEAD are managed_target calls: 1
+        progress(None) + 35 member boundaries + ~115-120 heartbeats + 1
+        publication entry. renew_publication performs only the lease CAS
+        (ingestion_batch_worker.py:171-179). Measured: 4.178 ms per 5-SELECT
+        cycle (0.64 s per attempt), 1.818 ms per CAS (15.05 s for 8003 CAS),
+        0.848 ms per graph-existence SELECT (0.79 s for 889 writes).
+    unsupported_claims_removed:
+      - Zero conflicts does not eliminate unique-index probes; measured
+        conflict-clause cost is ~0 (upsert 1337.1 ms vs plain insert
+        1342.3 ms) while the unique index is inside the 461.8 ms (34 %)
+        secondary-index share.
+      - A timeout is only a timeout; the deadline analysis (11-26 % budget
+        short at measured rates) is labelled an inference, and "a longer
+        deadline can never finish" is withdrawn as untested.
+      - Exact count(*) and rows-sent-minus-rows-persisted replace tuple
+        statistics throughout.
+      - Python/preparation/options/query/render shares are labelled measured
+        or OPEN with the smallest next measurement.
+    benchmark_fidelity:
+      - One atomic transaction per run (8 x 8000 rows then one COMMIT) with
+        fsync=on and synchronous_commit=on asserted; fresh database, freshly
+        built index set, ANALYZE and CHECKPOINT before each transaction.
+      - No EXPLAIN ANALYZE anywhere; plain EXPLAIN only, for plan identity
+        (arbiter uq_aggregated_data_dashboard_graph_dims, ModifyTable over
+        Function Scan vs Values Scan).
+      - Exact conflicts/rows/index set per variant; identical payload bytes
+        across arms (per-rep payload SHA-256 equal across arms); full row
+        equality and null-coverage check per run.
+      - Index-cost experiment finished with injective keys and no
+        duplicate-key abort. Total secondary index cost is 461.8 ms/write
+        (34 %); per-index shares are not resolvable at 3 reps because the
+        variant ordering is non-monotonic (+/-10 % noise). No index removal is
+        proposed.
+    repetition:
+      - Three independent runs per arm, rep-major interleaving; 840 first-pass
+        write samples across four campaigns (48 from two defective prototype
+        arms), all retained in the JSON artefacts.
+      - Reported drift 1.01x-1.41x between first and last repetition; no claim
+        rests on a smaller difference.
+      - Persisted rows exactly 64000 (314000 with 250k retained),
+        mismatched_rows=0, identical payload SHA-256, null coverage 6400
+        (51855 retained) in every run.
+      - The ~70 s/write hazard is not reproduced (slowest clean write 3.60 s,
+        2.39x run median); candidates and the smallest next measurement are
+        recorded.
+    missing_attribution:
+      - Bounded read-only sampling was implemented and used (pg_stat_activity,
+        pg_locks, pg_blocking_pids for the writing backend's own PID, plus
+        pg_stat_database, pg_stat_wal and pg_stat_io deltas). Result was zero
+        ungranted locks, empty blocking PIDs and waits dominated by CPU and
+        ClientRead.
+      - Options rebuild, preparation internals, chart queries and browser
+        render remain unmeasured and are listed with the smallest executable
+        next measurement; the original scope is not called prohibited.
+    unsafe_advice_replaced:
+      - Caching or bypassing runtime verification and storage canonicalisation
+        is withdrawn. Task 179's batching is the only authorized reduction and
+        is measured negligible (0.64 s per attempt).
+      - The remaining recommendation preserves every guard - one JSONB bind
+        parameter with jsonb_to_recordset instead of four arrays, same
+        conflict target, same index set, same transaction, same
+        canonicalisation, no schema or durability change.
+  corrected_arithmetic:
+    publication_windows_seconds:
+      A: {job: 2403, pre_publication: 701, write_span: 1696, writes: 622, rows: 4955059, seconds_per_write: 2.73}
+      B: {job: 370, pre_publication: 94, write_span: 275, writes: 129, rows: 985872, seconds_per_write: 2.15}
+      C: {job: 2401, pre_publication: 673, write_span: 1726, writes: 656, rows: 5227059, seconds_per_write: 2.64}
+      totals: {writes: 1407, rows: 11167990}
+    budget_check_C:
+      rows_remaining: 1885361
+      remaining_writes: 236
+      remaining_publication_seconds: 623
+      publication_need_seconds: 2349
+      total_need_seconds: 3022
+      budget_seconds: 2400
+      deficit_seconds: 622
+      cross_check_from_B: {publication_seconds: 1983, total_seconds: 2656, deficit_seconds: 256}
+      interpretation: measured-rate inference only; a longer deadline is untested.
+  measured_samples:
+    location: .ai/tmp/176-managed-import-performance/bench-20261128T125827Z.json (+ T130936Z, T131755Z)
+    main_campaign_medians_ms_per_write:
+      upsert_unnest: 1337.1
+      upsert_values_prototype: 1037.5
+      insert_plain_control: 1342.3
+      upsert_conflicts_control: 1303.5
+      index_no_gin: 1115.0
+      index_no_audience: 1311.4
+      index_only_unique: 1155.2
+      index_none_insert: 880.5
+      upsert_unnest_retained_250k: 1341.3
+      copy_staging_prototype_defective: 3122.6
+    form_comparison_medians_ms_per_write:
+      upsert_unnest: {empty: 1312.1, retained_250k: 1557.9}
+      recordset_prototype: {empty: 735.6, retained_250k: 856.2}
+      copy_staging_unlogged_truncated: {empty: 692.1}
+      upsert_after_delete_dead_tuples_250k: {median: 1389.7}
+    client_cpu_per_64000_rows_seconds:
+      unnest_four_arrays: 5.89
+      recordset: 0.95
+      copy_unlogged: 1.33
+      inline_values: 1.62
+    confirmation_run:
+      artefact: bench-20261128T142717Z.json
+      evidence_sha256: 90d1f24d4c9c4f608f1c3d0136e216c1393b289896568b94645fea2b1494f5e0
+      arms: 15
+      reps: 3
+      wall_seconds: 1130
+      medians_ms_per_write:
+        upsert_unnest: 1369.2
+        recordset_prototype: 719.5
+        recordset_prototype_retained: 806.7
+        upsert_unnest_retained: 1359.6
+        insert_plain_control: 1160.9
+        index_none_insert: 846.9
+        copy_staging_truncated: 667.3
+        copy_staging_unlogged: 685.3
+        upsert_after_delete_dead_tuples: 1285.8
+    python_per_8000_rows_ms:
+      validate_aggregates: 4.58
+      canonicalize_dims: 69.12
+      json_dumps: 47.79
+      total: 121.49
+    verification_costs:
+      five_select_cycle_ms: 4.178
+      lease_cas_ms: 1.818
+      graph_existence_select_ms: 0.848
+  index_experiment:
+    outcome: finished
+    total_secondary_index_share: {ms_per_write: 461.8, percent: 34.4, confirmation: 314.0, confirmation_percent: 27.0, claimed_range: 314-462 ms (27-34 %)}
+    per_index_resolution: not separable (non-monotonic ordering within +/-10 % noise in both the main and confirmation campaigns)
+    recommendation: no index removal proposed; query-plan evidence required first
+  measured_remedy:
+    name: single JSONB bind form
+    statement: INSERT ... SELECT $1::uuid, r.graph_id, r.dims, r.metrics FROM jsonb_to_recordset($2::jsonb) AS r(graph_id uuid, dims jsonb, metrics jsonb) ON CONFLICT (dashboard_id, graph_id, ((dims)::text)) DO UPDATE SET metrics = excluded.metrics
+    effect: 1312.1 -> 735.6 ms/write (empty table); 1557.9 -> 856.2 ms/write (250k retained)
+    invariants: identical WAL per row, identical blks_hit per row, identical persisted rows and null coverage, zero conflicts
+    scope: src/mkobi/data/storage/manager.py::_write_set_based plus tests; no schema, durability, validation or lease change
+    unproven: whole-flow gain at 35 members and multi-million retention
+  withdrawn:
+    - preparation share of the 1407 writes
+    - 14 s per member derived from 375 s
+    - zero conflicts as an index-arbitration refutation
+    - deadline increase as scientifically refuted
+    - 21 verification statements on every lease renewal
+    - EXPLAIN-then-time comparison
+    - COPY 138+417 ms vs 1087 ms comparison
+    - VALUES slower than unnest
+    - runtime-verification caching and canonicalisation bypass
+    - retained data doubling the write at 250k rows
+    - live sampling described as forbidden
+  unmeasured:
+    - filter option rebuild cost at full size
+    - preparation internals per member
+    - chart query and browser render timing
+    - per-index cost resolution
+    - the ~70 s/write case
+    - production 2.15-2.73 s/write vs sandbox 1.31-1.56 s/write
+    - whole 35-member replay before/after the bind-form change
+  cleanup_proof:
+    owned_containers_label_mkobi_task_176: 0
+    owned_containers_name_prefix_mkobi-176-: 0
+    owned_volumes_label_mkobi_task_176: 0
+    owned_volumes_name_prefix_mkobi-176-: 0
+    owned_networks_name_prefix_mkobi-176-: 0
+    databases_removed_with_owned_containers: true
+    shared_image_left_in_place: postgres:18-bookworm sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    user_and_test_stacks_touched: none
+  reproduce_command: >-
+    uv run --with asyncpg python .ai/research/176-managed-import-performance/reproduce.py
+    --name mkobi-176-bench --reps 3 --writes 8 --retained 250000
+  reproduce_ran_end_to_end: true
+  reproduce_variants:
+    - Full documented command, single invocation 2026-11-28 15:08-15:27 local, 15 arms x 3 reps, artefact bench-20261128T142717Z.json (sha256 90d1f24d...), exit 0.
+    - --name mkobi-176-supp --reps 3 --writes 8 --retained 250000 --arms upsert_unnest,recordset,copy_staging_unlogged,upsert_after_delete
+    - --name mkobi-176-ret --reps 3 --writes 8 --retained 250000 --arms upsert_unnest,recordset
+  boundaries_respected:
+    - No production code, schema, API, progress or configuration change.
+    - src/mkobi/services/ingestion_batch_service.py, upload/frontend modules and tasks 174/177/178/179 YAMLs untouched.
+    - .ai/plans/62-…, .ai/tmp/audit-batch-174-179.md and the validator report untouched.
+    - Peer dirty files preserved; only research paths staged.
+  state: Research corrected; Codex verifies evidence and owns any follow-up implementation task.
