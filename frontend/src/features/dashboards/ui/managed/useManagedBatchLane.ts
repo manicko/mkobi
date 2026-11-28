@@ -21,7 +21,7 @@
  * has already left.
  */
 
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   createManagedBatchController,
   type ManagedBatchClearEvent,
@@ -40,7 +40,7 @@ export interface ManagedBatchLaneScope {
   dashboardId: string
 }
 
-/** The host's lane, or `null` while the lane could not be owned. */
+/** The host's lane, or `null` until the current scope acquires ownership. */
 export interface ManagedBatchLane {
   controller: ManagedBatchController | null
   /** The stored write-intent resolution under this lane's identity (014). */
@@ -59,39 +59,47 @@ export interface UseManagedBatchLaneParams {
 /**
  * Own, expose and release the lane for one actor and dashboard.
  *
- * The lane is created once per mount and identity. If the identity changes the
- * previous lane is disposed and a new one is acquired; that cannot happen for a
- * live dashboard because the view is keyed by the same identity, but the hook
- * stays correct if a host remounts without a key change.
+ * Each effect setup acquires a lane, and its cleanup disposes that exact lane.
+ * Strict Mode's cleanup/setup replay therefore acquires a fresh owner rather
+ * than retaining a disposed controller. A changed scope exposes no previous
+ * controller while its replacement is being acquired.
  */
 export function useManagedBatchLane({
   scope, onCleared, onClearFailed, clock,
 }: UseManagedBatchLaneParams): ManagedBatchLane {
   const { actorId, sessionRevision, dashboardId } = scope
-  const identity = useMemo<ManagedBatchControllerIdentity>(
-    () => ({ actorId, sessionRevision, dashboardId }),
-    [actorId, sessionRevision, dashboardId],
+  const acquisition = useMemo(
+    () => ({
+      identity: { actorId, sessionRevision, dashboardId } satisfies ManagedBatchControllerIdentity,
+      clock: clock ?? Date.now,
+      onCleared,
+      onClearFailed,
+    }),
+    // Capture callbacks when acquiring a scope; changing callback references
+    // must not replace its lane or discard its draft on a host rerender.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [actorId, sessionRevision, dashboardId, clock],
   )
+  const [owned, setOwned] = useState<{
+    acquisition: typeof acquisition
+    controller: ManagedBatchController | null
+  } | null>(null)
 
-  const controller = useMemo<ManagedBatchController | null>(() => {
+  useEffect(() => {
     const created = createManagedBatchController({
       storage: sessionStorage,
-      identity: () => identity,
-      clock: clock ?? Date.now,
-      ...(onCleared === undefined ? {} : { onCleared }),
-      ...(onClearFailed === undefined ? {} : { onClearFailed }),
+      identity: () => acquisition.identity,
+      clock: acquisition.clock,
+      ...(acquisition.onCleared === undefined ? {} : { onCleared: acquisition.onCleared }),
+      ...(acquisition.onClearFailed === undefined ? {} : { onClearFailed: acquisition.onClearFailed }),
     })
-    return created.ok ? created : null
-    // The lane is re-created only when its identity changes; callbacks are read
-    // at creation because the lane forwards whatever the host wired then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [identity, clock])
-
-  useEffect(() => (
-    () => {
+    const controller = created.ok ? created : null
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- publish the resource acquired by this effect, never during render
+    setOwned({ acquisition, controller })
+    return () => {
       controller?.dispose()
     }
-  ), [controller])
+  }, [acquisition])
 
   const readWriteIntent = useMemo(
     () => (): BatchWriteIntentResolution => resolveBatchWriteIntent(sessionStorage, {
@@ -102,5 +110,5 @@ export function useManagedBatchLane({
 
   // The read is bound to this mount's identity, so the progress region can
   // never read another actor's or another dashboard's intent record.
-  return { controller, readWriteIntent }
+  return { controller: owned?.acquisition === acquisition ? owned.controller : null, readWriteIntent }
 }
