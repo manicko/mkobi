@@ -92,6 +92,17 @@ export type CreateDashboardFailure =
  */
 export type CreateDashboardOutcome = { readonly dashboardId: string } | CreateDashboardFailure
 
+/**
+ * A settled success: the created id and the mode that dispatched it.
+ *
+ * The caller owns completion, and the two modes complete differently: Blank
+ * stays in Admin, From package navigates to the created dashboard.
+ */
+export interface CreatedDashboard {
+  readonly dashboardId: string
+  readonly mode: DashboardCreationMode
+}
+
 export interface CreateDashboardDialogProps {
   readonly open: boolean
   /** Generic mode: the caller's client creates a blank dashboard. */
@@ -102,8 +113,8 @@ export interface CreateDashboardDialogProps {
     request: DashboardPackageCreateRequest,
     authority: CapturedSessionAuthority,
   ) => Promise<CreateDashboardOutcome>
-  /** Settled success. The caller closes the dialog and resets the form. */
-  readonly onCreated: (dashboardId: string) => void
+  /** Settled success, with the mode that produced it. The caller completes. */
+  readonly onCreated: (created: CreatedDashboard) => void
   /** Settled close that does not create anything (Cancel, Escape, dismissal). */
   readonly onClose: () => void
   /** Generic-mode creation is in flight (the caller's mutation is pending). */
@@ -275,7 +286,9 @@ export function CreateDashboardDialog({
     setSuperseded(null)
     try {
       const outcome = await requestCreation(draft, request)
-      if ('dashboardId' in outcome) onCreated(outcome.dashboardId)
+      // The dispatched draft is frozen (`locked`), so `draft.mode` is the mode
+      // that produced this outcome, not a later selection.
+      if ('dashboardId' in outcome) onCreated({ dashboardId: outcome.dashboardId, mode: draft.mode })
       else settleFailure(outcome, attempt)
     } finally {
       inFlightRef.current = false

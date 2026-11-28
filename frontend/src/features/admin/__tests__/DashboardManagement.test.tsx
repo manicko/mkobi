@@ -100,6 +100,17 @@ const salesDashboard: DashboardAdmin = {
   updated_at: '2026-01-02T09:00:00Z',
 }
 
+/** A row the refreshed admin list returns after a creation. */
+function adminRow(id: string, name: string): DashboardAdmin {
+  return {
+    id,
+    name,
+    description: '',
+    created_at: '2026-01-03T09:00:00Z',
+    updated_at: '2026-01-03T09:00:00Z',
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Transport boundaries
 // ---------------------------------------------------------------------------
@@ -205,8 +216,13 @@ async function advanceDebounce(): Promise<void> {
 // Render harness
 // ---------------------------------------------------------------------------
 
+/** Every distinct path the router committed, in order. */
+const visited: string[] = []
+
 function CurrentLocation() {
   const location = useLocation()
+  // Consecutive re-renders are not navigations; a path change is.
+  if (visited[visited.length - 1] !== location.pathname) visited.push(location.pathname)
   return <div data-testid="location">{location.pathname}</div>
 }
 
@@ -236,6 +252,7 @@ function createRecordingQueryClient(): QueryClient {
 
 function renderAdmin() {
   invalidated.length = 0
+  visited.length = 0
   const queryClient = createRecordingQueryClient()
 
 
@@ -300,6 +317,9 @@ describe('DashboardManagement — generic creation', { timeout: SUITE_TIMEOUT_MS
   it('defaults to Blank and sends the unchanged generic payload', async () => {
     const user = userEvent.setup()
     mockCreateDashboard.mockResolvedValue({ id: 'new-1', name: 'New Board' } as never)
+    mockGetDashboards
+      .mockResolvedValueOnce([salesDashboard])
+      .mockResolvedValue([salesDashboard, adminRow('new-1', 'New Board')])
 
     renderAdmin()
     const dialog = await openCreateDialog()
@@ -317,10 +337,61 @@ describe('DashboardManagement — generic creation', { timeout: SUITE_TIMEOUT_MS
     })
     // No package apply was sent for a blank dashboard.
     expect(applyCalls).toHaveLength(0)
-    // The generic mutation invalidates both list caches; the view opens the new dashboard.
+    // The generic mutation invalidates both list caches; the blank flow stays in Admin.
     await waitFor(() => expect(invalidated).toContainEqual(['admin', 'dashboards']))
     expect(invalidated).toContainEqual(['dashboards', 'my'])
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/dashboard/new-1'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The location probe only renders on /dashboard/:id: blank creation never went there.
+    expect(screen.queryByTestId('location')).toBeNull()
+    expect(visited).toEqual([])
+    // The refreshed admin list shows the new dashboard in place.
+    expect(await screen.findByText('New Board')).toBeInTheDocument()
+  })
+
+  it('blank creation stays in Admin, closes the form, invalidates both lists and navigates nowhere', async () => {
+    const user = userEvent.setup()
+    mockCreateDashboard.mockResolvedValue({ id: 'blank-keep', name: 'Stays Here' } as never)
+    mockGetDashboards
+      .mockResolvedValueOnce([salesDashboard])
+      .mockResolvedValue([salesDashboard, adminRow('blank-keep', 'Stays Here')])
+
+    renderAdmin()
+    const dialog = await openCreateDialog()
+    await user.type(within(dialog).getByLabelText('Name'), 'Stays Here')
+    await user.click(createButton(dialog))
+
+    await waitFor(() => expect(mockCreateDashboard).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByTestId('location')).toBeNull()
+    expect(visited).toEqual([])
+    expect(invalidated).toContainEqual(['admin', 'dashboards'])
+    expect(invalidated).toContainEqual(['dashboards', 'my'])
+    // The refreshed admin list shows the created row without leaving the page.
+    expect(await screen.findByText('Stays Here')).toBeInTheDocument()
+
+    // The form was reset: the next open is a fresh blank form in Admin.
+    const reopened = await openCreateDialog()
+    expect(within(reopened).getByLabelText('Name')).toHaveValue('')
+    expect(visited).toEqual([])
+  })
+
+  it('a refused blank creation keeps the form, the input and the Admin route', async () => {
+    const user = userEvent.setup()
+    mockCreateDashboard.mockRejectedValue({
+      response: { status: 403, data: { code: 'PERMISSION_DENIED', detail: 'not allowed' } },
+    })
+    renderAdmin()
+    const dialog = await openCreateDialog()
+
+    await user.type(within(dialog).getByLabelText('Name'), 'Denied Board')
+    await user.click(createButton(dialog))
+
+    expect(await within(dialog).findByText(/Correct the fields/)).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Denied Board')
+    expect(screen.queryByTestId('location')).toBeNull()
+    expect(visited).toEqual([])
+    expect(invalidated).toHaveLength(0)
   })
 
   it('blocks submission and shows the generic ASCII field error for an invalid name', async () => {
@@ -405,6 +476,35 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     expect(invalidated).toContainEqual(['admin', 'dashboards'])
     expect(invalidated).toContainEqual(['dashboards', 'my'])
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('package creation navigates exactly once to the returned id and invalidates both lists', async () => {
+    const user = userEvent.setup()
+    const returned = 'fedcba98-7654-4321-8abc-def012345678'
+    renderAdmin()
+    const dialog = await openCreateDialog()
+
+    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
+    await choosePackage(user, 'Theiss')
+    const submit = createButton(dialog)
+    // Two clicks in one task must still dispatch a single apply.
+    await act(async () => {
+      submit.click()
+      submit.click()
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(pendingApplies).toHaveLength(1))
+    successfulApply(returned)
+    await flush()
+
+    // Exactly one navigation, to the exact id the apply returned.
+    await waitFor(() => expect(visited).toEqual([`/dashboard/${returned}`]))
+    expect(await screen.findByTestId('location')).toHaveTextContent(`/dashboard/${returned}`)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(applyCalls).toHaveLength(1)
+    expect(mockCreateDashboard).not.toHaveBeenCalled()
+    expect(invalidated).toContainEqual(['admin', 'dashboards'])
+    expect(invalidated).toContainEqual(['dashboards', 'my'])
   })
 
   it('cannot send twice on a duplicate click, Enter, or re-render', async () => {
@@ -675,14 +775,23 @@ describe('DashboardManagement — package catalog availability', { timeout: SUIT
     const user = userEvent.setup()
     catalogFailure = 'network'
     mockCreateDashboard.mockResolvedValue({ id: 'blank-1', name: 'Blank One' } as never)
+    mockGetDashboards
+      .mockResolvedValueOnce([salesDashboard])
+      .mockResolvedValue([salesDashboard, adminRow('blank-1', 'Blank One')])
 
     renderAdmin()
     const dialog = await openCreateDialog()
     await user.type(within(dialog).getByLabelText('Name'), 'Blank One')
     await user.click(createButton(dialog))
 
-    await waitFor(() => expect(mockCreateDashboard).toHaveBeenCalled())
-    expect(screen.getByTestId('location')).toHaveTextContent('/dashboard/blank-1')
+    await waitFor(() => expect(mockCreateDashboard).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Blank creation stays in Admin even when the package catalog is unavailable.
+    expect(screen.queryByTestId('location')).toBeNull()
+    expect(visited).toEqual([])
+    expect(invalidated).toContainEqual(['admin', 'dashboards'])
+    expect(invalidated).toContainEqual(['dashboards', 'my'])
+    expect(await screen.findByText('Blank One')).toBeInTheDocument()
   })
 
   it('refuses packaged creation without an accepted selection on an empty catalog', async () => {

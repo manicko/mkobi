@@ -42,7 +42,8 @@ import {
   DashboardPackageCreationError,
   isSessionAuthorityCurrent,
 } from '../api/dashboardPackageApi'
-import { CreateDashboardDialog, type CreateDashboardFailure } from './CreateDashboardDialog'
+import { CreateDashboardDialog, type CreateDashboardFailure, type CreatedDashboard } from './CreateDashboardDialog'
+import { DASHBOARD_CREATION_MODES } from '../model/dashboardCreation'
 
 /** The admin dashboard list; a creation must be visible here immediately. */
 const ADMIN_DASHBOARDS_QUERY_KEY = ['admin', 'dashboards'] as const
@@ -216,13 +217,20 @@ export function DashboardManagement() {
   )
 
   const handleCreated = useCallback(
-    (dashboardId: string) => {
-      // A confirmed create: invalidate the admin list and the regular list
-      // before leaving, so both show the new dashboard on the next render.
+    (created: CreatedDashboard) => {
+      // A confirmed create: refresh the admin list and the regular list so both
+      // show the new dashboard on the next render.
       void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: MY_DASHBOARDS_QUERY_KEY })
       setCreateDialogOpen(false)
-      void Promise.resolve(navigate(`/dashboard/${dashboardId}`))
+      if (created.mode === DASHBOARD_CREATION_MODES.FROM_PACKAGE) {
+        // A packaged dashboard is immediately usable: open it exactly once.
+        void Promise.resolve(navigate(`/dashboard/${created.dashboardId}`))
+        return
+      }
+      // Blank creation stays in Admin: refresh the table in place and reset the
+      // keyed form so the next open carries no leftover mode, input or error.
+      setCreateFormKey((key) => key + 1)
     },
     [navigate, queryClient],
   )

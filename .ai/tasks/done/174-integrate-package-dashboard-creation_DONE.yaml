@@ -4,7 +4,7 @@ roadmap_milestone: A01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: done
 validate_gate: pending
 codex_review:
   verdict: reopened
@@ -158,7 +158,7 @@ implementation_20261127:
   completion:
     - "On confirmed package success invalidate exactly ['admin','dashboards'] and ['dashboards','my'], then navigate(`/dashboard/${dashboard_id}`) via useNavigate."
     - "No second detail request is a condition of navigation."
-    - "Generic (Blank) creation keeps adminApi.createDashboard; its mutation also invalidates both list keys and the view navigates to the created id."
+    - "Generic (Blank) creation keeps adminApi.createDashboard and its mutation invalidates both list keys. CORRECTED in implementation_20261128: this first pass was mode-blind — handleCreated navigated for Blank as well. The delivered contract is Blank closes and resets the form and stays in Admin; only From package navigates (once) to the returned id."
   gates:
     focused_fe_test_fast: "Test Files 1 passed (1); Tests 21 passed (21) — .\\Makefile.ps1 fe-test-fast src/features/admin/__tests__/DashboardManagement.test.tsx"
     full_frontend_suite: "Test Files 92 passed (92); Tests 1757 passed (1757) — npx vitest run (frontend/)"
@@ -169,3 +169,122 @@ implementation_20261127:
     - "No task 172/173 contract or chart files were edited."
     - "Tests use the real task-172 model/client and task-173 picker; only createDashboard (generic client) and the Axios adapter (catalog/apply) are controlled."
     - "This is not live G-ADMIN-CREATE acceptance; Codex must still run the plan-71 live creation and managed-host checks."
+
+implementation_20261128:
+  status: done
+  validate_gate: pending   # Codex owns the live G-ADMIN-CREATE acceptance
+  revision: 2308f232        # implementation base; changes delivered in the follow-up commit
+  executor: DeepSeek V4.1 Flash
+  defect: >-
+    Codex reopened 174 because completion was mode-blind:
+    DashboardManagement.handleCreated(dashboardId) invalidated both lists, closed the
+    dialog and then navigated to /dashboard/{id} unconditionally. CreateDashboardDialog
+    had draft.mode at submit (CreateDashboardDialog.tsx:277-278) but the onCreated
+    contract dropped it, so a blank creation left Admin instead of staying there.
+  mode_aware_completion:
+    contract: >-
+      CreateDashboardDialog.onCreated now receives { dashboardId, mode } (exported
+      CreatedDashboard; mode is the dispatched DashboardCreationMode). The dispatched
+      draft is frozen by locked/inFlightRef, so draft.mode is the mode that produced the
+      outcome, not a later selection.
+    always: >-
+      handleCreated invalidates exactly ['admin','dashboards'] and ['dashboards','my']
+      and closes the dialog for both modes.
+    blank: >-
+      No navigation. The admin table re-renders in place from the invalidation and the
+      keyed form is reset with setCreateFormKey((key) => key + 1), the same mechanism
+      openCreateDialog uses. Both query-key constants remain the single definition
+      sites; no shared key module was introduced.
+    from_package: >-
+      void Promise.resolve(navigate(`/dashboard/${created.dashboardId}`)) exactly once;
+      no second detail request is a condition of navigation.
+    preserved: >-
+      Single send (inFlightRef plus disabled controls), uncertainty suppression for the
+      same attempt, definite-refusal state retention, superseded-session handling
+      (neither navigate nor cache), edited-name protection and the apply client's
+      skipAuthRefresh are unchanged.
+  files:
+    - frontend/src/features/admin/ui/CreateDashboardDialog.tsx   # onCreated carries the mode
+    - frontend/src/features/admin/ui/DashboardManagement.tsx     # mode-aware handleCreated
+    - frontend/src/features/admin/__tests__/DashboardManagement.test.tsx
+    - docs/07-frontend/architecture.md                           # :168-171 completion contract
+  tests:
+    corrected:
+      - >-
+        'defaults to Blank and sends the unchanged generic payload' previously asserted
+        the location probe showed /dashboard/new-1. It now asserts the dialog closed,
+        queryByTestId('location') is null, no router path was committed, both
+        invalidations, and the created 'New Board' row in the refreshed admin list.
+      - >-
+        'keeps Blank creation independent when the catalog fails to load' previously
+        asserted /dashboard/blank-1; it now asserts the same blank contract and the
+        'Blank One' row.
+    added:
+      - >-
+        'blank creation stays in Admin, closes the form, invalidates both lists and
+        navigates nowhere' - mockCreateDashboard called exactly once, dialog closed, no
+        location probe, zero committed paths, both invalidations, created row visible; a
+        reopened form is empty.
+      - >-
+        'package creation navigates exactly once to the returned id and invalidates both
+        lists' - two clicks in one task produce one apply, the destination is exactly the
+        returned UUID and the ordered path log has one entry; mockCreateDashboard not
+        called; both invalidations.
+      - >-
+        'a refused blank creation keeps the form, the input and the Admin route' - the
+        dialog, the typed name and the Admin route survive; no invalidation, no path.
+    harness: >-
+      CurrentLocation records each committed path change in an ordered visited array,
+      reset per render; 'navigates nowhere' is asserted as visited equal to [] and
+      'exactly once' as visited equal to ['/dashboard/<returned-uuid>']. Only adminApi,
+      react-hot-toast, @mui/x-data-grid and the shared Axios adapter are controlled; the
+      task-172 model, the task-173 picker and the real package client are exercised.
+    kept_green: >-
+      The uncertainty, lost-response, 401-without-retry, superseded-session,
+      edited-name, keyboard, narrow-layout, duplicate-name and single-send cases remain
+      unmodified and pass.
+  pre_fix_failures: >-
+    .\Makefile.ps1 fe-test-fast src/features/admin/__tests__/DashboardManagement.test.tsx
+    before the production change: 3 failed | 21 passed (24 tests), each
+    'AssertionError: expected <div data-testid="location"></div> to be null' with
+    received '/dashboard/new-1' (defaults to Blank), '/dashboard/blank-keep' (blank
+    stays in Admin regression) and '/dashboard/blank-1' (catalog-failure blank case).
+    This proves the corrected assertions encode zero navigation and fail against the
+    unconditional navigate.
+  post_fix_counts:
+    fast_path: '.\Makefile.ps1 fe-test-fast src/features/admin/__tests__/DashboardManagement.test.tsx -> 1 file, 24 tests passed.'
+    focused: 'npm --prefix frontend run test -- --coverage.enabled=false src/features/admin/__tests__/DashboardManagement.test.tsx src/features/admin/__tests__/DashboardPackagePicker.test.tsx -> 2 files, 39 tests passed.'
+    fe_lint: '.\Makefile.ps1 fe-lint -> eslint . exit 0, no output.'
+    frontend_build: 'npm --prefix frontend run build -> tsc -b clean, vite built in 6.09s, exit 0 (pre-existing >500 kB chunk notice only).'
+    full_frontend_suite: 'Push-Location frontend; npx vitest run; Pop-Location -> 92 files, 1788 tests passed.'
+    backend_regressions: '.\Makefile.ps1 test-select -k "package_catalog or package_provisioning or package_lifecycle" -v -> 74 passed, 3525 deselected in 37.45s.'
+  commands:
+    - '.\Makefile.ps1 fe-test-fast src/features/admin/__tests__/DashboardManagement.test.tsx'
+    - 'npm --prefix frontend run test -- --coverage.enabled=false src/features/admin/__tests__/DashboardManagement.test.tsx src/features/admin/__tests__/DashboardPackagePicker.test.tsx'
+    - '.\Makefile.ps1 fe-lint'
+    - 'npm --prefix frontend run build'
+    - 'Push-Location frontend; npx vitest run; Pop-Location'
+    - '.\Makefile.ps1 test-select -k "package_catalog or package_provisioning or package_lifecycle" -v'
+  docs:
+    architecture: >-
+      docs/07-frontend/architecture.md:168-171 now states the mode-aware contract: both
+      modes invalidate exactly ['admin','dashboards'] and ['dashboards','my'] and close
+      the dialog; Blank keeps the user in Admin, re-renders the table in place and resets
+      the keyed form; From package navigates once to /dashboard/{dashboard_id} with no
+      second detail request.
+    verified_not_rewritten:
+      - 'docs/11-guides/create-dashboard.md: the Blank subsection states no post-create navigation and the From package subsection says the form opens the new dashboard; neither contradicts the contract.'
+      - 'docs/02-dashboards/dashboards-api.md:589-591 is scoped to the package apply response and remains correct.'
+      - 'docs/99-reference/agent-verification-playbook.md:246-251 already carries the MG-1 correction and makes no generic-navigation claim.'
+  untouched:
+    - >-
+      managedDataActionsState.ts, managedBatchState.ts, BatchProgress.tsx,
+      ManagedDashboardActions.tsx, ManagedBatchUploadModal.tsx, every managed upload
+      lane file (task 175), and all backend files. The pre-existing dirty entries -
+      useManagedBatchLane.ts (modified), its untracked test, the line-ending-only
+      managedDashboardPdfPlan.test.ts, the .kilo/.codex deletions and
+      .opencode/opencode.jsonc - were preserved; no repo-wide format command ran.
+  acceptance_boundary: >-
+    Component/unit evidence only. This is not the live G-ADMIN-CREATE acceptance; Codex
+    still owns the plan-71 live blank/package creation and managed-host checks, so the
+    A01 roadmap gate and validate_gate stay open.

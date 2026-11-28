@@ -165,10 +165,12 @@ re-render cannot send twice. The dialog never retries and never replays after a 
   have been created, disables inline resubmission, and offers a check of the dashboard list.
 - *Superseded session* neither navigates nor writes the next session's cache.
 
-**Completion.** A confirmed success invalidates exactly `['admin', 'dashboards']` and
-`['dashboards', 'my']` and navigates to `/dashboard/{dashboard_id}` through the existing router.
-The dialog is keyed per open, so every open is a fresh form with no leaked mode, selection or
-error.
+**Completion.** Both modes invalidate exactly `['admin', 'dashboards']` and
+`['dashboards', 'my']` and close the dialog. A **Blank** success stays in Admin: the admin table
+re-renders in place with the new row and the form is reset for the next open. A **From package**
+success navigates once to `/dashboard/{dashboard_id}` through the existing router; no second detail
+request is a condition of navigation. The dialog is keyed per open, so every open is a fresh form
+with no leaked mode, selection or error.
 
 ## Managed V2 surface
 
