@@ -29,5 +29,6 @@
         }
       }
     }
-  }
+  },
+  "default_agent": "tech-lead"
 }
