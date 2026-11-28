@@ -190,8 +190,8 @@ class DataValidator:
     def _validate_finite_values(self, df: pl.DataFrame) -> list[str]:
         """Check float columns for non-finite values (nan / +/-inf).
 
-        A non-finite value in a float metric column would reach the
-        ARRAY(JSONB) bind verbatim and be rejected by PostgreSQL, so it must
+        A non-finite value in a float metric column would reach the single
+        JSONB document bind verbatim and be rejected by PostgreSQL, so it must
         be refused before aggregation.
 
         Args:
