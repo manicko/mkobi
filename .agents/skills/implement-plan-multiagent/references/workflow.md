@@ -2,6 +2,9 @@
 
 # Workflow
 Do not argue on the workflow, just follow.
+Max allowed parallel subagents = 2
+If stop or break prefer resume old session not launching new agent.
+
 ## 0. Inspect relevant current architecture and implementation 
 
 Launch an `Auditor` to inspect the current codebase relevant to the plan.
