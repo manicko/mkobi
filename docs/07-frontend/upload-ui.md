@@ -385,11 +385,17 @@ command and stays authoritative.
 - **A new draft is never the previous batch's outcome.** The settled attempt is
   retired before the new files replace the draft, so a finished batch's result,
   progress, fault and dates cannot keep rendering over the new selection.
-- **A confirmed reset does not yet end the attempt.** The **Reset data** action
-  (`DELETE …/data`) clears the retained data and advances the generation, but it
-  does not retire the attempt identity (deferred follow-up `FU-1`). A reset
-  followed by a new upload without remounting the dashboard can still meet the
-  previous batch's id; that path is not covered by the rule above.
+- **A reset does not itself end the attempt.** The **Reset data** action
+  (`DELETE …/data`) advances the generation and clears the retained data
+  (`runClear` resolves the intent sentinel and returns the lane to its idle phase
+  through `finishOperation`, which leaves `view` and `batchId` untouched), so the
+  attempt remains settled and terminal. The next draft or explicit Start then
+  retires it (`retireSettledAttempt` in `model/useManagedBatchController.ts`), so
+  a reset followed by a new upload starts a fresh attempt without remounting the
+  dashboard; an **unresolved** clear is the one case that keeps the previous
+  identity — retirement requires `admission.ambiguous === null`, so an uncertain
+  clear truthfully preserves the old intent and refuses the new admission rather
+  than silently starting it.
 
 - **After a data write** the host calls `refreshAfterBatch` /
   `acceptClearResult` / `reconcileCurrentData`
