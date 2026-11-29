@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { StrictMode } from 'react'
 import { readFileSync } from 'node:fs'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -2399,5 +2400,125 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
     renderView(replacement)
     expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
     expect(await screen.findByTestId('managed-chart-card-channels')).toBeInTheDocument()
+  })
+
+  /**
+   * The queued half of cancellation: a read that has not started its POST yet is
+   * removed from the admission queue when its own signal aborts, so it never
+   * reaches HTTP and never disturbs the read that holds the lease.
+   */
+  it('never dispatches a queued option search that becomes obsolete, and admits the current one', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    const heldStructure = hold<{ data: DashboardPackageQueryResponse }>()
+    let structureSignal: AbortSignal | undefined
+    const isSearch = (request: DashboardPackageQueryRequest) =>
+      request.options?.some((option) => option.search != null) ?? false
+    const state = trackPosts((request, _url, config) => {
+      if (readLabel(request) === 'structure' && request.profile_year === 2025) {
+        structureSignal = config.signal
+        return heldStructure.promise
+      }
+      return Promise.resolve({ data: makeV2Response(request, dashboard) })
+    })
+    const flushMicrotasks = async () => {
+      for (let index = 0; index < 8; index += 1) await Promise.resolve()
+    }
+    const user = userEvent.setup()
+    renderView(dashboard)
+    expect(await screen.findByTestId('managed-chart-card-channels')).toBeInTheDocument()
+
+    // A year change re-reads the structure group only, so that read owns the
+    // lease while the market group (and its accepted option pages) stays intact.
+    await user.click(await screen.findByRole('button', { name: '2025' }))
+    await waitFor(() => expect(state.dispatched.some((request) =>
+      readLabel(request) === 'structure' && request.profile_year === 2025)).toBe(true))
+    expect(state.active).toBe(1)
+
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const surface = await screen.findByRole('listbox', { name: 'Entities' })
+    const search = within(surface).getByRole('textbox', { name: 'Entities search' })
+    search.focus()
+    await user.keyboard('z')
+    await act(async () => { await flushMicrotasks() })
+    // The search is admitted behind the held structure read: queued, not sent.
+    expect(state.dispatched.filter(isSearch)).toHaveLength(0)
+    expect(state.active).toBe(1)
+
+    // A newer keystroke replaces the queued search, aborting it while it waits.
+    await user.keyboard('z')
+    await act(async () => { await flushMicrotasks() })
+    expect(state.dispatched.filter(isSearch)).toHaveLength(0)
+    expect(state.active).toBe(1)
+    // The active structure read and its lease are undisturbed by that abort.
+    expect(structureSignal?.aborted).toBe(false)
+
+    const structureBody = state.dispatched.find((request) =>
+      readLabel(request) === 'structure' && request.profile_year === 2025)!
+    await act(async () => {
+      heldStructure.resolve({ data: makeV2Response(structureBody, dashboard) })
+      await heldStructure.promise
+    })
+
+    // The obsolete search never reached HTTP; the current one dispatched after
+    // the lease was released and completed normally.
+    await waitFor(() => expect(state.dispatched.filter(isSearch)).toHaveLength(1))
+    expect(state.dispatched.find(isSearch)!.options)
+      .toEqual([{ control_id: 'entities', offset: 0, limit: 100, search: 'zz' }])
+    expect(state.dispatched.some((request) =>
+      request.options?.some((option) => option.search === 'z'))).toBe(false)
+    await waitFor(() => expect(state.active).toBe(0))
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
+    expect(state.dispatched.length).toBe(4)
+    expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
+  })
+})
+
+/**
+ * Task 182 AC-4: React Strict Mode runs mount effects twice and disposes the
+ * first instance. The managed host owns no dispose flag of its own, so the reads
+ * the discarded mount started must settle and leave the admission scope free
+ * rather than wedging every later read of the same actor, revision and
+ * dashboard.
+ */
+describe('ManagedDashboardView Strict Mode remount (task 182 AC-4)', () => {
+  /** Render the real host under StrictMode with its own client and authority. */
+  function renderStrict(dashboard: DashboardDetail) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const authority = { actorId: 'actor-1', sessionRevision: getAuthenticatedSessionAuthority().revision }
+    client.setQueryData(authIdentityQueryKey(authority.sessionRevision), { id: authority.actorId })
+    clients.push(client)
+    const result = render(
+      <StrictMode>
+        <QueryClientProvider client={client}>
+          <ManagedDashboardView dashboardId={dashboard.id} dashboard={dashboard} authority={authority} />
+        </QueryClientProvider>
+      </StrictMode>,
+    )
+    return { ...result, authority }
+  }
+
+  it('admits a later same-scope read after the discarded mount settled and cleaned up', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderStrict(dashboard)
+
+    // Both mounts run before this settles: the accepted charts prove the first
+    // mount's reads finished and its effect cleanup already ran.
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
+    expect(await screen.findByTestId('managed-chart-card-channels')).toBeInTheDocument()
+    const settled = post.mock.calls.length
+    expect(settled).toBeGreaterThan(0)
+
+    // A later same-scope read still dispatches and completes: nothing latched a
+    // disposed state into the scope or the host.
+    await choose('Audience', 'Adults 25+')
+    await waitFor(() => expect(post.mock.calls.length).toBeGreaterThan(settled))
+    const later = post.mock.calls.slice(settled).map(([, request]) => request)
+    expect(later.some((request) => request.audience === 'Adults 25+')).toBe(true)
+    await waitFor(() => expect(within(screen.getByTestId('managed-chart-card-annual'))
+      .getByTestId('plotly-values')).toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

@@ -1024,4 +1024,52 @@ describe('managed read admission and transport ceiling', () => {
     expect(classify({ response: { status: 503, data: {} } })).toBe('timeout')
     expect(classify(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT', isAxiosError: true }))).toBe('timeout')
   })
+
+  /**
+   * The post-admission authority check sits between the lease grant and the
+   * POST, so its refusal must run the same release as a settled read. A queued
+   * caller whose revision is no longer current proves both halves: it is
+   * refused before any HTTP, and the next current read of that scope dispatches
+   * instead of waiting behind a leaked lease.
+   */
+  it('refuses a queued caller whose session revision is no longer current and releases its scope', async () => {
+    const dashboardId = 'dash-superseded'
+    const { request, response, generation } = fixture(dashboardId)
+    const caller = callerFor(dashboardId, generation)
+    const probe = admissionProbe()
+    const acquisitionsBefore = probe.acquire.mock.calls.length
+    let releaseHeld!: (value: { data: DashboardPackageQueryResponse }) => void
+    const heldReply = new Promise<{ data: DashboardPackageQueryResponse }>((resolve) => { releaseHeld = resolve })
+    post.mockReturnValueOnce(heldReply)
+
+    const held = requestManagedV2Query(dashboardId, request, caller, new AbortController().signal)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    // Same actor, revision and dashboard: the second caller queues behind the
+    // held lease instead of dispatching a second POST.
+    const queued = requestManagedV2Query(dashboardId, request, caller, new AbortController().signal)
+    await flush()
+    expect(post).toHaveBeenCalledTimes(1)
+
+    // The session moves on while the queued caller waits.
+    beginAuthenticatedSession(`superseded-${dashboardId}`)
+
+    releaseHeld({ data: response })
+    await expect(held).rejects.toBeInstanceOf(AuthSessionSupersededError)
+    await expect(queued).rejects.toBeInstanceOf(AuthSessionSupersededError)
+    // The refusal happened after admission, before the POST, and released the
+    // scope rather than leaking its lease.
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(probe.acquire.mock.calls).toHaveLength(acquisitionsBefore + 2)
+    expect(probe.retainedScopeCount()).toBe(0)
+
+    // A current read of the same actor and dashboard is admitted at once.
+    const current = callerFor(dashboardId, generation)
+    post.mockResolvedValueOnce({ data: response })
+    await expect(requestManagedV2Query(dashboardId, request, current, new AbortController().signal))
+      .resolves.toEqual(response)
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls[1][2]).toMatchObject({ timeout: MANAGED_READ_TIMEOUT_MS })
+    expect(probe.retainedScopeCount()).toBe(0)
+  })
 })
