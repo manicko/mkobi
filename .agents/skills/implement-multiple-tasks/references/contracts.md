@@ -29,7 +29,7 @@ Send the absolute task path, project rules, and paths to its audit, research, an
 1. Read the dependencies and acceptance criteria. Verify critical premises before coding. If behavior already exists, verify it and finalize without duplicating it.
 2. For missing or broken behavior that requires tests, write meaningful behavior or interaction tests first. Record the expected failure against the real pre-fix artifact. Investigate unexpected passes or failures for unrelated reasons before implementing. Exercise public behavior and layer interactions.
 3. Make the smallest compliant change. Run the relevant tests, lint, type checks, and build checks. For runtime-sensitive work, run a live smoke check when feasible and record the reason if skipped. Fix only introduced failures. Preserve architecture and report unrelated defects separately. A required check without passing evidence blocks completion.
-4. When checks pass, move the original unchanged from `todo/` to `done/` as `*_DONE.yaml` or `*_DONE.md`. Check for an existing destination before moving. Stage only explicit task paths, including the move, and make one conventional commit. Preserve pre-existing changes and inspect the index before committing. Stop if the commit cannot be isolated safely. Never use `git add -A`, `git add .`, `git reset`, `git checkout`, `git restore`, or history rewriting.
+4. When checks pass, move the original unchanged from `todo/` to `done/` as `*_DONE.yaml` or `*_DONE.md`. Check for an existing destination before moving. Stage only explicit task paths, including the move, and make one conventional commit. Preserve pre-existing changes and inspect the index before committing. Stop if the commit cannot be isolated safely. Never use `git add -A`, `git add .`, `git reset`, `git restore`, `git checkout` in any form, `git switch`, `git commit --amend`, rebase, or any other history rewriting. For temporarily reverting a file to record failing-before evidence, follow [Temporary reverts](#temporary-reverts-for-failing-before-evidence) instead.
 5. Return `IMPLEMENTATION_COMPLETE` or `IMPLEMENTATION_BLOCKED` with changed paths, check commands and results, the commit hash if created, and blockers.
 
 The Tech Lead verifies the returned evidence, the unchanged move, and the commit diff against approved paths before counting a task complete. The read-only helper below checks byte identity and that the specified commit contains the moved file and omits its original path. Review the commit scope and check evidence separately. Run from the repository root, substituting the absolute path to the bundled script.
@@ -40,6 +40,40 @@ python <skill-dir>/scripts/check_task_move.py verify .ai/tasks/todo/<task>.yaml 
 ```
 
 If Python 3.11+ is unavailable, check for a destination collision and compare raw SHA-256 hashes before and after. Inspect the pinned Git tree and verify the committed blob against the working file using the destination’s Git attributes.
+
+## Temporary reverts for failing-before evidence
+
+Proving "fails before the fix" tempts an agent to revert a tracked file in place and re-run. Do it in an isolated copy or through a **path-scoped** stash; never by checking a path out.
+
+**Preferred — isolated worktree.** Create a throwaway worktree at the base revision, place the new test there, run it, then remove the worktree:
+
+```text
+git worktree add .ai/tmp/<task>-prefix <base-revision>
+# copy the new test file into the worktree, run the focused command there
+git worktree remove --force .ai/tmp/<task>-prefix
+```
+
+The shared tree is never touched, so no other agent's work is at risk.
+
+**Acceptable when a worktree is impractical — path-scoped stash:**
+
+```text
+git status --porcelain > .ai/tmp/<task>/tree-before.txt
+git stash push -m "task-<id> pre-fix" -- <explicit paths>
+# run the pre-fix command, record the failure
+git stash pop
+```
+
+Then prove restoration: the stash list has the same entries it had before, `git status --porcelain` matches `tree-before.txt`, and the restored files hash identically to their pre-stash state. If `pop` conflicts, stop and report — do not resolve it by reverting.
+
+**Forbidden, and why:**
+
+- `git checkout -- <path>`, `git checkout <rev> -- <path>`, `git restore`, `git checkout .`, `git reset --hard` — a working-tree overwrite is unrecoverable: there is no reflog and no object to restore from.
+- `git switch` or `git checkout <branch>` — moves the shared HEAD under every other agent.
+- A `git stash` without `-- <paths>` — it captures concurrent agents' uncommitted work into your stash and leaves them with a reverted tree.
+- `git commit --amend` after a commit has been reported — the reviewer has already validated the replaced object. Corrections are new, additional commits.
+
+Multiple agents share this worktree. Any command whose blast radius is "the tree" rather than "named paths" is out of bounds.
 
 ## Final validation
 
