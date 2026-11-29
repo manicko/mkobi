@@ -105,6 +105,13 @@ A single Axios instance (`frontend/src/shared/api/axiosInstance.ts`) is configur
 - **Request interceptor:** Attaches `Authorization: Bearer <token>` header after checking token expiration.
 - **Response interceptor:** An expired credential is omitted from the request without clearing the session; on a `401` response, the permitted refresh replaces it and replays the request. Only a failed refresh removes the token, shows a toast notification, and redirects to `/login`; explicit logout, a new authenticated session (actor change), and the identity/login catches also clear the session.
 
+**Managed V2 read transport policy.** Two bounds apply to managed V2 reads only; neither is set on the shared instance:
+
+- **One physical read at a time per scope.** `createManagedReadAdmission` (`features/dashboards/model/managedDashboardReadAdmission.ts`; one instance held by `features/dashboards/api/managedDashboardApi.ts`) admits one `POST …/package-query` per actor + session revision + dashboard. Market, structure, option-page and post-write replacement reads of the same dashboard therefore serialize instead of competing for the same server budget; different actors or dashboards never block one another. The data generation is deliberately not part of the scope, so each request keeps its own generation check. A lease is released only in the operation's `finally` after settlement; a queued or already-aborted caller is refused before dispatch with the signal's own abort reason, and an abort alone never frees a lease. There is no per-waiter queue deadline: a waiter's wait is the sum of the admitted reads ahead of it, covered by the query's existing loading state, and admission adds no failure of its own.
+- **A finite per-request ceiling.** Each managed V2 read POST carries the named `MANAGED_READ_TIMEOUT_MS` ceiling (45 000 ms) with `transitional.clarifyTimeoutError`; a clarified Axios `ETIMEDOUT` maps to the existing `timeout` failure kind. The ceiling starts at dispatch, so admission queue time is not bounded by it. The 30 s server work budget is unchanged and remains authoritative — a server-side timeout arrives first as its existing `503`.
+
+The process-wide Axios instance stays unbounded, and legacy V1 host reads (`requestManagedQuery`, `requestManagedOptions`, `enumerateAllOptionValues`) are neither admitted nor bounded.
+
 ### Environment Variables
 
 | Variable | Required | Default | Description |

@@ -238,6 +238,13 @@ filter options never describe the previous data. See
 [Frontend Architecture → Managed V2 surface](architecture.md#managed-v2-surface)
 for the modules and their contracts.
 
+A selected managed filter keeps the accepted display label of its value while
+the replacement option read is loading or has failed; that label is presentation
+evidence only — it proves no selection validity, sends no id and changes no
+request — and it is pruned when the selection, authority, dashboard or data
+generation changes. A value no accepted answer has labelled stays unresolved and
+never falls back to a raw id.
+
 #### Managed coverage affordance
 
 `ManagedChartCard` shows a per-chart coverage affordance derived solely from the
