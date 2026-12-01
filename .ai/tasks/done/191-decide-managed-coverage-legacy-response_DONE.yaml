@@ -1,0 +1,53 @@
+id: '191'
+title: Define the legacy aggregate response for managed dashboards
+roadmap_milestone: P05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: blocked
+validate_gate: pending
+priority: normal
+depends_on:
+  - '190'
+blocked_by:
+  - '190'
+
+source_reference: .ai/research/189-dashboard-read-app-oom.md
+source_section: Section 9.4
+
+description: >-
+  The legacy aggregate route flattens managed row metrics into GraphDataResponse.
+  Its scalar response validation rejects the internal __mkobi_coverage object and
+  nullable measures. The route converts the resulting validation failure into
+  NOT_FOUND even when the dashboard and graph exist. Choose the intended contract
+  once task 190 has bounded the read path.
+
+execution:
+  - >-
+    One DeepSeek investigator reviews the documented API and callers, and
+    reproduces the failure on small scoped fixtures for the dashboard-wide
+    and graph-specific branches. Use at most two elapsed hours including
+    evidence and report. One Codex reviewer evaluates the resulting contract
+    decision after the handoff.
+  - >-
+    Compare retaining legacy support with a typed public scalar projection
+    against an explicit managed-dashboard refusal that points callers to
+    package-query. Use actual caller and contract evidence when recommending
+    one. Account for absent and null measures, observed zero, reserved coverage
+    metadata, and the cost and compatibility of exposing a successful
+    20,000-row response. Preserve existing access and cross-dashboard behavior.
+  - >-
+    Keep production code read-only. Use a small local fixture or the accepted
+    owned test setup. No full re-import, new framework, or concurrent load tests.
+
+acceptance_criteria:
+  - Produce one recommended API contract with HTTP status, schema and documented owner.
+  - >-
+    Specify tests for both legacy request forms, valid unmanaged behavior,
+    legitimate missing and foreign graph errors and managed null/zero semantics.
+    If recommending a successful legacy response, retain the 190 memory and
+    row-cap checks on a populated managed fixture and keep coverage internal.
+  - Codex records an explicit contract decision before authorizing code.
+
+deliverables:
+  - .ai/research/191-managed-coverage-legacy-response.md
