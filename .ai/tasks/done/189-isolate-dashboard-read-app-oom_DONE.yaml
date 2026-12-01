@@ -1,0 +1,72 @@
+id: '189'
+title: Isolate the app OOM observed during the dashboard read replay
+roadmap_milestone: P04
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: P04 app memory during dashboard reads
+evidence_reference: .ai/tmp/187-evidence/observations.json
+
+description: >-
+  Both 187 arms served all managed chart groups, then timed out after 120 s on the
+  unfiltered legacy GET /api/v1/data/aggregated request. The subsequent first single
+  ad-type-mix capture disconnected when the 1 GiB app container was OOM-killed.
+  The chart retry returned 200 after restart. On the candidate, memory.current was
+  already 1,070,194,688 bytes before the capture. Determine which request or
+  unfinished operation created the pressure and whether the normal managed path
+  can reproduce it on its own.
+
+execution:
+  - >-
+    One DeepSeek investigator owns the isolated replay and report. One Codex
+    architecture reviewer can examine the trace in parallel with setup and reviews
+    the verdict after measurement. Allow up to four elapsed hours with setup
+    capped at 60 minutes.
+  - >-
+    Read the 187 exports and harness from the primary checkout, where they were
+    retained locally. Reuse an owned revision-1 Theiss fixture from those exports
+    if practical.
+    Otherwise run a single two-member import using the 187 pair on the accepted
+    candidate. Use a fresh app process for each read sequence while retaining the
+    same published data in the disposable database. Keep the observed 1 GiB app
+    limit and match the recorded worker and database setup. Run all load-generating
+    steps sequentially. Leave shared stacks and the reference dashboard read-only.
+  - >-
+    Compare a managed-only control, including the grouped chart reads and the
+    ad-type-mix capture, against the same sequence with the recorded unfiltered
+    legacy request inserted before capture. Reuse the same authorized actor,
+    audience and filters. Record timestamps around each request and monitor app
+    cgroup current/peak memory, anonymous memory, swap, OOM and restarts. Track
+    whether the legacy query or response work persists after client disconnect,
+    using app logs and a bounded PostgreSQL activity sample. Use at most three
+    read sequences, including at most one targeted probe at the implicated boundary.
+  - >-
+    Trace the implicated path from route through service, repository and response.
+    Check whether memory grows in data retrieval, model/response assembly or work
+    that continues after a deadline. If the evidence supports a fix, propose one
+    smallest viable boundary and state its compatibility impact. Preserve the
+    managed query snapshot, chart results and existing legacy contract unless a
+    contract decision is explicitly approved in a later implementation task.
+
+acceptance_criteria:
+  - >-
+    Report the pinned revision, fixture, request parameters and order, app
+    settings, memory/event timeline and HTTP outcomes for each arm. A retry
+    is recovery evidence and cannot pass a first-attempt reliability check.
+  - >-
+    Establish whether the OOM requires the legacy request, occurs on managed-only
+    reads or remains inconclusive. Identify the smallest corrective task with an
+    acceptance check, or document the concrete missing evidence and stop within
+    the timebox.
+
+deliverables:
+  - .ai/research/189-dashboard-read-app-oom.md
+
+non_goals:
+  - Production changes, raised memory or time limits, a full 35-member replay, or a new profiling framework.
