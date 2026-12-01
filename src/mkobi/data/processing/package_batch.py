@@ -15,7 +15,7 @@ import polars as pl
 from polars.exceptions import PanicException as _PolarsPanicException
 
 from mkobi.config import ManagedBatchSettings
-from mkobi.dashboard_packages.registry import get_preprocessor
+from mkobi.dashboard_packages.registry import Preprocessor, get_preprocessor
 from mkobi.dashboard_packages.theiss.numeric_input import (
     is_blank_numeric,
     numeric_fields,
@@ -33,6 +33,7 @@ from mkobi.models.ingestion_batch import (
     AggregateCoverage,
     BatchAdmission,
     BatchCounts,
+    BatchMemberDeclaration,
     BatchPreparation,
     BlankNumericCellColumn,
     BlankNumericCellDiagnostics,
@@ -60,7 +61,6 @@ _CONTRIBUTION_FACTS = "__mkobi_contribution_facts"
 # The per-record evidence of the blank pass: each declared numeric field's
 # blank flag, the record's one-based ordinal and the header labels it blanked.
 # Only the member being prepared reads them; no stored part carries them.
-_BLANK_FLAG_COLUMN = "__mkobi_blank_flag"
 _BLANK_ORDINAL_PREFIX = "__mkobi_record_ordinal"
 _BLANK_CELLS_COLUMN = "__mkobi_blank_cells"
 _BLANK_LABELS_COLUMN = "__mkobi_blank_labels"
@@ -133,8 +133,32 @@ def _count(source: pl.LazyFrame, chunk_rows: int) -> int:
         iterator.close()
 
 
+def _materialize(source: pl.LazyFrame, budget: _Budget) -> pl.DataFrame:
+    """Read one member's CSV rows exactly once into a single materialized frame.
+
+    ``checked_scan`` already validated the archive and the expanded size, and
+    ``checked_batches`` stays the only execution door, so this is the member's
+    one full decode. Cancellation is observed between the yielded batches — the
+    only cancellation point inside a member's parse — through the existing
+    ``_Budget.check`` seam. A header-only member yields no batches; its empty
+    frame is built from the checked reader schema so the later projection sees
+    the columns a zero-row read would have produced.
+    """
+    frames: list[pl.DataFrame] = []
+    iterator = CSVLoader.checked_batches(source, budget.settings.chunk_rows)
+    try:
+        for frame in iterator:
+            budget.check()
+            frames.append(frame)
+    finally:
+        iterator.close()
+    if not frames:
+        return pl.DataFrame(schema=source.collect_schema())
+    return pl.concat(frames, rechunk=False)
+
+
 def _source_columns(
-    source: pl.LazyFrame, processing: PackageProcessingDefinition
+    source: pl.DataFrame, processing: PackageProcessingDefinition
 ) -> dict[str, str]:
     """Map each declared numeric canonical field to its raw column, exactly.
 
@@ -149,14 +173,14 @@ def _source_columns(
     return {field: raw for field, raw in resolved.items() if field in numeric}
 
 
-def _blank_flag(source: pl.LazyFrame, raw: str, separator: str) -> pl.DataFrame:
+def _blank_flag(raw: str, separator: str, field: str) -> pl.Expr:
     """One declared numeric column's blank flag, per record of this reader.
 
     The shared predicate runs once per record. A null token — including the
     blank cell of a column the reader typed as all-null — reaches the predicate
     as exactly that, because ``skip_nulls`` keeps it visible as "no token".
     """
-    flags: pl.DataFrame = source.select(
+    return (
         pl.col(raw)
         .map_elements(
             lambda cell, separator=separator: is_blank_numeric(cell, separator),
@@ -164,29 +188,25 @@ def _blank_flag(source: pl.LazyFrame, raw: str, separator: str) -> pl.DataFrame:
             skip_nulls=False,
         )
         .fill_null(pl.lit(True))
-        .alias(_BLANK_FLAG_COLUMN)
-    ).collect(engine="streaming")
-    return flags
+        .alias(field)
+    )
 
 
 def _blank_evidence(
-    source: pl.LazyFrame, processing: PackageProcessingDefinition
+    source: pl.DataFrame, processing: PackageProcessingDefinition
 ) -> pl.DataFrame:
     """Every declared numeric field's blank flag, one row per data record.
 
     The projection keeps only what the evidence needs, so a numeric cell value
     never leaves the reader. A record is identified by its one-based position in
     reader order, header excluded, so a record quoted over several physical
-    lines is still one record.
+    lines is still one record. Every declared flag is projected together in one
+    pass over the materialized records instead of one pass per field.
     """
     columns = _source_columns(source, processing)
     separator = processing.decimal_separator
-    flags = [
-        _blank_flag(source, raw, separator)[_BLANK_FLAG_COLUMN]
-        for raw in columns.values()
-    ]
-    evidence = pl.DataFrame(
-        {field: flag for field, flag in zip(columns, flags, strict=True)}
+    evidence = source.select(
+        [_blank_flag(raw, separator, field) for field, raw in columns.items()]
     )
     return evidence.with_row_index(_BLANK_ORDINAL_PREFIX, offset=1)
 
@@ -584,6 +604,90 @@ def _union_schema(paths: Sequence[str]) -> dict[str, pl.DataType] | None:
     return schema
 
 
+def _prepare_member(
+    declaration: BatchMemberDeclaration,
+    path: Path,
+    loader: CSVLoader,
+    *,
+    processing: PackageProcessingDefinition,
+    processor: Preprocessor,
+    templates: tuple[PreparedGraph, ...],
+    claim: ExecutionClaim,
+    staging: BatchStaging,
+    budget: _Budget,
+    incoming_dates: set[date],
+) -> PreparedMember:
+    """Prepare one member inside a scope that releases its frames on return.
+
+    The materialized reader records, their blank evidence and the lazy canonical
+    plan are locals of this function. The returned ``PreparedMember`` carries
+    only artifact references and counts, so no frame or lazy reference to this
+    member stays reachable once the next member starts scanning.
+    """
+    source, expanded = loader.checked_scan(
+        path,
+        separator=processing.delimiter,
+        encoding=processing.encoding,
+        has_header=True,
+    )
+    raw = _materialize(source, budget)
+    try:
+        # The blank evidence reads every record of the source, so a record the
+        # processor later drops still reports what its cells carried.
+        evidence = _blank_evidence(raw, processing)
+    except (pl.exceptions.PolarsError, ValueError) as exc:
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source values"
+        ) from exc
+    # The metadata-only length plan is independent of the materialized parse, so
+    # this compares two different executions of the same reader.
+    source_rows = _count(source, budget.settings.chunk_rows)
+    if len(evidence) != source_rows:
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR,
+            detail="Managed source batch boundaries do not cover every record",
+        )
+    diagnostics = _blank_diagnostics(evidence, processing)
+    try:
+        canonical = processor(raw.lazy())
+    except (pl.exceptions.PolarsError, ValueError) as exc:
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source schema"
+        ) from exc
+    eligible_rows = _count(canonical, budget.settings.chunk_rows)
+    before_rows, before_bytes = budget.rows, budget.bytes
+    graphs = tuple(
+        _write_parts(
+            _group(canonical, graph.dimensions, graph.measure_ids),
+            graph,
+            claim,
+            staging,
+            budget,
+            incoming_dates,
+        )
+        for graph in templates
+    )
+    counts = BatchCounts(
+        source_rows=source_rows,
+        eligible_rows=eligible_rows,
+        excluded_rows=source_rows - eligible_rows,
+        aggregate_rows=budget.rows - before_rows,
+    )
+    return PreparedMember(
+        member_id=declaration.id,
+        graphs=graphs,
+        preparation=BatchPreparation(
+            references=tuple(
+                part.reference for graph in graphs for part in graph.parts
+            ),
+            expanded_bytes=expanded,
+            intermediate_bytes=budget.bytes - before_bytes,
+            counts=counts,
+            blank_numeric_cells=diagnostics,
+        ),
+    )
+
+
 def prepare_batch(
     admission: BatchAdmission,
     claim: ExecutionClaim,
@@ -669,69 +773,22 @@ def prepare_batch(
                 ],
             )
         )
-        source, expanded = loader.checked_scan(
+        member = _prepare_member(
+            declaration,
             path,
-            separator=definition.processing.delimiter,
-            encoding=definition.processing.encoding,
-            has_header=True,
+            loader,
+            processing=definition.processing,
+            processor=processor,
+            templates=templates,
+            claim=claim,
+            staging=staging,
+            budget=budget,
+            incoming_dates=incoming_dates,
         )
-        expanded_total += expanded
-        try:
-            # The blank evidence reads every record of the source, so a record
-            # the processor later drops still reports what its cells carried.
-            evidence = _blank_evidence(source, definition.processing)
-        except (pl.exceptions.PolarsError, ValueError) as exc:
-            raise AppException(
-                code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source values"
-            ) from exc
-        source_rows = _count(source, settings.chunk_rows)
-        if len(evidence) != source_rows:
-            raise AppException(
-                code=ErrorCode.VALIDATION_ERROR,
-                detail="Managed source batch boundaries do not cover every record",
-            )
-        diagnostics = _blank_diagnostics(evidence, definition.processing)
-        try:
-            canonical = processor(source)
-        except (pl.exceptions.PolarsError, ValueError) as exc:
-            raise AppException(
-                code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source schema"
-            ) from exc
-        eligible_rows = _count(canonical, settings.chunk_rows)
-        before_rows, before_bytes = budget.rows, budget.bytes
-        graphs = tuple(
-            _write_parts(
-                _group(canonical, graph.dimensions, graph.measure_ids),
-                graph,
-                claim,
-                staging,
-                budget,
-                incoming_dates,
-            )
-            for graph in templates
-        )
-        counts = BatchCounts(
-            source_rows=source_rows,
-            eligible_rows=eligible_rows,
-            excluded_rows=source_rows - eligible_rows,
-            aggregate_rows=budget.rows - before_rows,
-        )
-        member = PreparedMember(
-            member_id=declaration.id,
-            graphs=graphs,
-            preparation=BatchPreparation(
-                references=tuple(
-                    part.reference for graph in graphs for part in graph.parts
-                ),
-                expanded_bytes=expanded,
-                intermediate_bytes=budget.bytes - before_bytes,
-                counts=counts,
-                blank_numeric_cells=diagnostics,
-            ),
-        )
+        expanded_total += member.preparation.expanded_bytes
         members.append(member)
-        source_total += source_rows
-        eligible_total += eligible_rows
+        source_total += member.preparation.counts.source_rows
+        eligible_total += member.preparation.counts.eligible_rows
         if on_member_prepared is not None:
             on_member_prepared(member)
     merged: list[PreparedGraph] = []

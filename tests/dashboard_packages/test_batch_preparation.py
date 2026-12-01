@@ -7,6 +7,7 @@ import json
 from datetime import date
 import polars as pl
 from uuid import uuid4
+import weakref
 
 import pytest
 from mkobi.config import ManagedBatchSettings
@@ -44,9 +45,10 @@ def _clear_pairing_cache():
 
 
 def input_bytes(rows):
+    fieldnames = list(rows[0]) if rows else list(source_row())
     text = io.StringIO(newline="")
     writer = csv.DictWriter(
-        text, fieldnames=list(rows[0]), delimiter=";", lineterminator="\n"
+        text, fieldnames=fieldnames, delimiter=";", lineterminator="\n"
     )
     writer.writeheader()
     writer.writerows(rows)
@@ -485,3 +487,123 @@ def test_preparation_resolves_each_distinct_chart_measure_tuple_once(
     prepare_batch(*inputs, ManagedBatchSettings(chunk_rows=1))
     assert len(resolutions) == len(distinct)
 
+
+def _csv_plan_kind(frame: pl.LazyFrame) -> str | None:
+    """Classify one Polars execution: CSV data decode, metadata length, other.
+
+    The gzip archive preflight is not a Polars execution, so it never reaches
+    here. A plan over an in-memory frame or Parquet carries no ``Csv`` node and
+    is excluded. Of the two CSV shapes, Polars renders the metadata-only
+    ``select(len)`` as a ``FAST COUNT (Csv)`` root, while a plan that must read
+    column values renders ``Csv SCAN``. The schema alone cannot tell them apart:
+    the filtered canonical count also projects a single ``count`` column, so the
+    plan node itself is the discriminator.
+    """
+    plan = frame.explain()
+    if "Csv" not in plan:
+        return None
+    return "length" if "FAST COUNT (Csv)" in plan else "decode"
+
+
+@pytest.fixture
+def csv_executions(monkeypatch):
+    """Count source-CSV plan executions by kind across ``prepare_batch``."""
+    counts = {"decode": 0, "length": 0}
+    original_collect = pl.LazyFrame.collect
+    original_batches = pl.LazyFrame.collect_batches
+
+    def record(frame: pl.LazyFrame) -> None:
+        kind = _csv_plan_kind(frame)
+        if kind is not None:
+            counts[kind] += 1
+
+    def counting_collect(self, *args, **kwargs):
+        record(self)
+        return original_collect(self, *args, **kwargs)
+
+    def counting_batches(self, *args, **kwargs):
+        record(self)
+        return original_batches(self, *args, **kwargs)
+
+    monkeypatch.setattr(pl.LazyFrame, "collect", counting_collect)
+    monkeypatch.setattr(pl.LazyFrame, "collect_batches", counting_batches)
+    return counts
+
+
+def test_each_member_source_csv_plan_is_decoded_once(tmp_path, csv_executions):
+    """Two members decode their source exactly once each, plus one length plan."""
+    inputs = batch_input(tmp_path, [[source_row()], [source_row(RtgPerSum="150")]])
+    snapshots = []
+    result = prepare_batch(
+        *inputs,
+        ManagedBatchSettings(chunk_rows=1),
+        on_member_prepared=lambda member: snapshots.append(dict(csv_executions)),
+    )
+    assert len(snapshots) == 2
+    assert snapshots[0] == {"decode": 1, "length": 1}
+    assert snapshots[1] == {"decode": 2, "length": 2}
+    assert csv_executions == {"decode": 2, "length": 2}
+    assert result.counts.source_rows == 2
+
+
+def test_header_only_member_prepares_an_empty_batch(tmp_path):
+    """A member with a header and no data records prepares cleanly and empty."""
+    inputs = batch_input(tmp_path, [[]])
+    result = prepare_batch(*inputs, ManagedBatchSettings())
+    assert result.counts.source_rows == 0
+    assert result.counts.eligible_rows == 0
+    assert result.counts.excluded_rows == 0
+    assert result.counts.aggregate_rows == 0
+    assert len(result.graphs) == 11
+    assert all(not graph.parts for graph in result.graphs)
+    assert len(result.members) == 1
+    assert len(result.members[0].graphs) == 11
+    assert all(not graph.parts for graph in result.members[0].graphs)
+    assert result.members[0].preparation.blank_numeric_cells is None
+    assert result.incoming_dates == ()
+    assert list(iter_prepared_graph_chunks(result, inputs[2], 1)) == []
+
+
+def test_member_materialization_is_released_before_next_member_scans(
+    tmp_path, monkeypatch
+):
+    """No frame of member N stays reachable when member N+1 starts scanning."""
+    inputs = batch_input(tmp_path, [[source_row()], [source_row(RtgPerSum="150")]])
+    original = package_batch._materialize
+    references = []
+
+    def recording(source, budget):
+        frame = original(source, budget)
+        references.append(weakref.ref(frame))
+        return frame
+
+    monkeypatch.setattr(package_batch, "_materialize", recording)
+    alive = []
+    prepare_batch(
+        *inputs,
+        ManagedBatchSettings(chunk_rows=1),
+        on_member_prepared=lambda member: alive.append(
+            [reference() is not None for reference in references]
+        ),
+    )
+    assert len(alive) == 2
+    assert alive[0] == [False]
+    assert alive[1] == [False, False]
+
+
+def test_cancellation_is_observed_while_collecting_source_batches(tmp_path):
+    """The per-member parse honours the existing cancellation seam per batch."""
+    inputs = batch_input(tmp_path, [[source_row(), source_row(RtgPerSum="150")]])
+    calls = []
+
+    def cancelled():
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("Cancelled while collecting batches")
+
+    with pytest.raises(RuntimeError, match="Cancelled while collecting batches"):
+        prepare_batch(
+            *inputs, ManagedBatchSettings(chunk_rows=1), check_cancelled=cancelled
+        )
+    assert len(calls) == 2
+    assert not list(inputs[2].root.rglob("*.parquet"))
