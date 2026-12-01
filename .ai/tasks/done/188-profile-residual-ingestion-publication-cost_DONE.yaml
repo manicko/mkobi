@@ -1,0 +1,64 @@
+id: '188'
+title: Test whether row construction dominates publication after the fast paths
+roadmap_milestone: P03
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: normal
+depends_on:
+  - '187'
+
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: P03 residual publication cost
+evidence_reference: .ai/research/184-managed-publication-profile.md
+
+description: >-
+  On the accepted 186 baseline, determine whether per-row coverage and record
+  construction remains a meaningful cost relative to payload encoding and writes.
+  The older 184 profile measured that path while it still re-read metrics.json per
+  row. Use the new baseline before deciding whether the residual merits a change.
+
+execution:
+  - >-
+    One DeepSeek researcher traces aggregate_record, _stored_coverage, chunk yield
+    and the JSON-bind write. In parallel, one Codex architecture reviewer checks
+    where validation and coverage contracts belong. Agree on the measured boundaries
+    before running the probe.
+  - >-
+    The same researcher owns the single pipeline slot for measurements. Reuse the
+    184 bounded publication fixture/probe, one fixed input and revision, an owned
+    PostgreSQL database, equal data state and B07 limits. Run one uninstrumented
+    anchor and up to two measured replays without competing loads. Report host load,
+    wall time, per-row CPU where available, row/flush counts and probe overhead.
+    Keep row construction, argument encoding and inclusive DB timings separate.
+    If the probe cannot separate bind, transit and server time, report that limit.
+  - >-
+    One Codex reviewer evaluates the evidence after measurement. Compare the measured
+    share and spread with the maximum possible end-to-end saving from that component.
+    Decide whether to propose one narrowly scoped experiment, park the hypothesis
+    or mark it inconclusive.
+
+time_budget: >-
+  Six elapsed hours including setup and reporting. If the probe is unusable,
+  stop attempting setup at 90 minutes and report the specific missing measurement.
+  No 35-file replay or profiling framework.
+
+constraints:
+  - Read-only production code and reference dashboard. Only owned disposable runs.
+  - Preserve Pydantic validation at existing boundaries, coverage and null semantics, and atomic publication.
+  - No production changes, index or schema changes, or skipped validation.
+
+deliverables:
+  - .ai/research/188-residual-ingestion-publication-cost.md
+
+acceptance_criteria:
+  - >-
+    Report identifies commit, workload, limits, exact measured boundaries, every
+    sample and uncertainty. Check matching keys, values, coverage and flush counts.
+    Distinguish representative publication costs from whole-import observations.
+  - >-
+    Recommend at most one small candidate with an equivalence check and measured
+    rationale, or state why evidence is inconclusive or the payoff is too small.
+    Record any blocked or unverified measurement within the timebox.
