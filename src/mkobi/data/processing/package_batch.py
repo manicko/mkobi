@@ -4,6 +4,7 @@ This synchronous module owns no database session, queue, publication or lease.
 Only grouped scalar/chunk outputs leave Polars' lazy execution boundary.
 """
 
+import functools
 from collections.abc import Callable, Generator, Sequence
 from datetime import date
 from pathlib import Path
@@ -281,12 +282,17 @@ def _pair_key(raw: str, standard: str) -> str:
     return f"{raw}__{standard}"
 
 
+@functools.cache
 def _pairing(measures: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
     """The declared raw/standard duration families a chart's measures form.
 
     A family pairs its two supplied sums so a ratio over them is read only from
     facts that observed both. A chart that binds neither member of a family
     declares no pair.
+
+    The result is cached because the packaged Theiss ``metrics.json`` this reads
+    is an immutable package resource for the lifetime of the process; it is the
+    packaged definition, deliberately not the batch's frozen ``binding.snapshot``.
     """
     metrics = metrics_definition()
     by_id = {measure.id: measure for measure in metrics.measures}

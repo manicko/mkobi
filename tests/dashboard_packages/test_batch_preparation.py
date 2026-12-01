@@ -33,6 +33,16 @@ from mkobi.data.processing import package_batch
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
 
 
+@pytest.fixture(autouse=True)
+def _clear_pairing_cache():
+    """Isolate the process-global pairing cache from every other test."""
+    package_batch._pairing.cache_clear()
+    try:
+        yield
+    finally:
+        package_batch._pairing.cache_clear()
+
+
 def input_bytes(rows):
     text = io.StringIO(newline="")
     writer = csv.DictWriter(
@@ -431,3 +441,47 @@ def test_narrow_parquet_writer_panic_is_typed(tmp_path, monkeypatch):
         prepare_batch(*inputs, ManagedBatchSettings())
     assert raised.value.code == ErrorCode.INVALID_FILE_TYPE
     assert not list(inputs[2].root.rglob("*.partial"))
+
+
+def test_pairing_resolution_is_cached_per_distinct_measure_tuple(monkeypatch):
+    """Two calls with one tuple plus a different tuple resolve twice, not thrice."""
+    resolutions = []
+    original = package_batch.metrics_definition
+
+    def counting_definition():
+        resolutions.append(1)
+        return original()
+
+    monkeypatch.setattr(package_batch, "metrics_definition", counting_definition)
+    shared = (
+        "RtgPerSum",
+        "StandRtgPerSum",
+        "SalesRtgPerSum",
+        "StandSalesRtgPerSum",
+    )
+    other = ("RtgPerSum",)
+    assert package_batch._pairing(shared) == package_batch._pairing(shared)
+    package_batch._pairing(other)
+    assert len(resolutions) == 2
+
+
+def test_preparation_resolves_each_distinct_chart_measure_tuple_once(
+    tmp_path, monkeypatch
+):
+    """A two-member batch resolves the packaged definition once per distinct tuple."""
+    inputs = batch_input(tmp_path, [[source_row()], [source_row(RtgPerSum="150")]])
+    distinct = {
+        tuple(chart.measure_ids)
+        for chart in inputs[0].context.binding.snapshot.charts
+    }
+    resolutions = []
+    original = package_batch.metrics_definition
+
+    def counting_definition():
+        resolutions.append(1)
+        return original()
+
+    monkeypatch.setattr(package_batch, "metrics_definition", counting_definition)
+    prepare_batch(*inputs, ManagedBatchSettings(chunk_rows=1))
+    assert len(resolutions) == len(distinct)
+
