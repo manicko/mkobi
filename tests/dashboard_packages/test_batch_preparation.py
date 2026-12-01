@@ -638,31 +638,49 @@ def _caller_names() -> list[str]:
 
 
 def test_cancellation_is_raised_inside_the_member_parse(tmp_path, csv_executions):
-    """The mid-parse check fires in ``_materialize``, not a later charge_rows.
+    """The mid-parse check fires after the first batch, not after the loop.
 
-    A second cancellation landing at the per-written-frame ``charge_rows`` check
-    would pass a weaker assertion, so this records the calling frames and the
-    CSV decode count at each invocation: the member boundary fires first with no
-    decode, and the raise must happen with ``_materialize`` on the stack after
-    exactly one decode.
+    A check placed once after the collect loop would also carry ``_materialize``
+    on its stack, so this records the batches the member's reader actually yielded
+    at each cancellation: the member-boundary call sees none, and the raise must
+    happen after exactly one yielded batch, with one decode and no length plan.
     """
-    inputs = batch_input(tmp_path, [[source_row(), source_row(RtgPerSum="150")]])
-    observed: list[tuple[list[str], dict[str, int]]] = []
+    inputs = batch_input(
+        tmp_path,
+        [[source_row(), source_row(RtgPerSum="150"), source_row(RtgPerSum="250")]],
+    )
+    batches = {"yielded": 0}
+    original = package_batch.CSVLoader.__dict__["checked_batches"]
+
+    def counting_batches(source, chunk_rows):
+        for frame in original.__func__(source, chunk_rows):
+            batches["yielded"] += 1
+            yield frame
+
+    package_batch.CSVLoader.checked_batches = staticmethod(counting_batches)
+    observed: list[tuple[list[str], dict[str, int], int]] = []
 
     def cancelled():
         stack = _caller_names()
-        observed.append((stack, dict(csv_executions)))
+        observed.append((stack, dict(csv_executions), batches["yielded"]))
         if "_materialize" in stack:
             raise RuntimeError("Cancelled inside the member parse")
 
-    with pytest.raises(RuntimeError, match="Cancelled inside the member parse"):
-        prepare_batch(
-            *inputs, ManagedBatchSettings(chunk_rows=1), check_cancelled=cancelled
-        )
+    try:
+        with pytest.raises(RuntimeError, match="Cancelled inside the member parse"):
+            prepare_batch(
+                *inputs,
+                ManagedBatchSettings(chunk_rows=1),
+                check_cancelled=cancelled,
+            )
+    finally:
+        package_batch.CSVLoader.checked_batches = original
     assert len(observed) == 2
-    boundary_stack, _boundary_counts = observed[0]
-    parse_stack, parse_counts = observed[1]
+    boundary_stack, _boundary_counts, boundary_batches = observed[0]
+    parse_stack, parse_counts, parse_batches = observed[1]
     assert "_materialize" not in boundary_stack
     assert "_materialize" in parse_stack
     assert parse_counts == {"decode": 1, "length": 0}
+    assert boundary_batches == 0
+    assert parse_batches == 1
     assert not list(inputs[2].root.rglob("*.parquet"))
