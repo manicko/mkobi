@@ -1,15 +1,18 @@
 """Synthetic bounded preparation and complete exact-key merge checks."""
 
 import csv
+import dataclasses
 import gzip
+import inspect
 import io
 import json
+from collections.abc import Iterator
 from datetime import date
 import polars as pl
 from uuid import uuid4
-import weakref
 
 import pytest
+from pydantic import BaseModel
 from mkobi.config import ManagedBatchSettings
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.data.processing.package_batch import (
@@ -554,46 +557,112 @@ def test_header_only_member_prepares_an_empty_batch(tmp_path):
     assert list(iter_prepared_graph_chunks(result, inputs[2], 1)) == []
 
 
-def test_member_materialization_is_released_before_next_member_scans(
-    tmp_path, monkeypatch
-):
-    """No frame of member N stays reachable when member N+1 starts scanning."""
+_FRAME_TYPES = (pl.DataFrame, pl.LazyFrame, pl.Series, pl.Expr)
+
+
+def _reachable_objects(value: object) -> Iterator[object]:
+    """Yield ``value`` and every object reachable through containers and models."""
+    seen: set[int] = set()
+    pending: list[object] = [value]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        yield current
+        if isinstance(current, _FRAME_TYPES):
+            continue
+        if isinstance(
+            current, (str, bytes, int, float, complex, bool, type(None), date)
+        ):
+            continue
+        if isinstance(current, dict):
+            pending.extend(current.values())
+        elif isinstance(current, (tuple, list, set, frozenset)):
+            pending.extend(current)
+        elif isinstance(current, BaseModel):
+            pending.extend(
+                getattr(current, name) for name in type(current).model_fields
+            )
+            pending.extend(vars(current).values())
+        elif dataclasses.is_dataclass(current) and not isinstance(current, type):
+            pending.extend(
+                getattr(current, field.name) for field in dataclasses.fields(current)
+            )
+        elif hasattr(current, "__dict__"):
+            pending.extend(vars(current).values())
+
+
+def _assert_metadata_only(value: object) -> None:
+    """No frame, lazy plan, series or expression may be reachable from ``value``."""
+    leaked = [
+        type(item).__name__
+        for item in _reachable_objects(value)
+        if isinstance(item, _FRAME_TYPES)
+    ]
+    assert leaked == [], f"prepared metadata reached frames: {leaked}"
+
+
+def test_prepared_results_expose_metadata_only(tmp_path):
+    """Per-member and batch results carry references and counts, never frames.
+
+    Peak process memory is task 187's gate; this asserts the structural property
+    that makes it possible: the per-member scope returns metadata only, so no
+    materialized frame, lazy canonical plan, series or expression belongs to the
+    object graph of either a ``PreparedMember`` or the ``PreparedBatch``.
+    """
     inputs = batch_input(tmp_path, [[source_row()], [source_row(RtgPerSum="150")]])
-    original = package_batch._materialize
-    references = []
-
-    def recording(source, budget):
-        frame = original(source, budget)
-        references.append(weakref.ref(frame))
-        return frame
-
-    monkeypatch.setattr(package_batch, "_materialize", recording)
-    alive = []
-    prepare_batch(
+    members = []
+    result = prepare_batch(
         *inputs,
         ManagedBatchSettings(chunk_rows=1),
-        on_member_prepared=lambda member: alive.append(
-            [reference() is not None for reference in references]
-        ),
+        on_member_prepared=members.append,
     )
-    assert len(alive) == 2
-    assert alive[0] == [False]
-    assert alive[1] == [False, False]
+    assert len(members) == 2
+    for member in members:
+        _assert_metadata_only(member)
+    _assert_metadata_only(result)
 
 
-def test_cancellation_is_observed_while_collecting_source_batches(tmp_path):
-    """The per-member parse honours the existing cancellation seam per batch."""
+def _caller_names() -> list[str]:
+    """The names of the active Python frames, innermost first."""
+    names: list[str] = []
+    frame = inspect.currentframe()
+    try:
+        while frame is not None:
+            names.append(frame.f_code.co_name)
+            frame = frame.f_back
+    finally:
+        del frame
+    return names
+
+
+def test_cancellation_is_raised_inside_the_member_parse(tmp_path, csv_executions):
+    """The mid-parse check fires in ``_materialize``, not a later charge_rows.
+
+    A second cancellation landing at the per-written-frame ``charge_rows`` check
+    would pass a weaker assertion, so this records the calling frames and the
+    CSV decode count at each invocation: the member boundary fires first with no
+    decode, and the raise must happen with ``_materialize`` on the stack after
+    exactly one decode.
+    """
     inputs = batch_input(tmp_path, [[source_row(), source_row(RtgPerSum="150")]])
-    calls = []
+    observed: list[tuple[list[str], dict[str, int]]] = []
 
     def cancelled():
-        calls.append(1)
-        if len(calls) == 2:
-            raise RuntimeError("Cancelled while collecting batches")
+        stack = _caller_names()
+        observed.append((stack, dict(csv_executions)))
+        if "_materialize" in stack:
+            raise RuntimeError("Cancelled inside the member parse")
 
-    with pytest.raises(RuntimeError, match="Cancelled while collecting batches"):
+    with pytest.raises(RuntimeError, match="Cancelled inside the member parse"):
         prepare_batch(
             *inputs, ManagedBatchSettings(chunk_rows=1), check_cancelled=cancelled
         )
-    assert len(calls) == 2
+    assert len(observed) == 2
+    boundary_stack, _boundary_counts = observed[0]
+    parse_stack, parse_counts = observed[1]
+    assert "_materialize" not in boundary_stack
+    assert "_materialize" in parse_stack
+    assert parse_counts == {"decode": 1, "length": 0}
     assert not list(inputs[2].root.rglob("*.parquet"))
