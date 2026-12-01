@@ -1,0 +1,131 @@
+id: '187'
+title: Verify cached pairing and single-parse member preparation
+roadmap_milestone: P02
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on:
+  - '186'
+verifies:
+  - '186'
+
+source_reference: .ai/audit/pipeline_report_02.md
+source_section: Sections 27-30
+evidence_reference: .ai/audit/pipeline_report_02/t2.4/p12-combined-t35.md
+
+time_budget: >-
+  Up to 8 elapsed hours for setup, review, runs, triage and evidence. Together with
+  the 2 hours of checks in 186, the verification budget is 10 hours. Stop at the
+  limit and report completed checks, failing or missing gates and the smallest
+  next action. Only one retry may replace an invalid run within the timebox.
+
+baseline_revision: '1e8ec62f082c7eee7f2e62ae6969a0bdc7aeff85'
+candidate_revision: '29421a8229ad43dd5a78b8150e564861e9c797c6'
+r1_only_revision: '7629075ccf2d13c17a52987be7cce389420001e7'
+
+handoff: >-
+  Use a fresh DeepSeek verification session independent of the 186 implementation.
+  Codex reviewed the production diff at the pinned candidate. Repository Ruff and
+  mypy passed locally. The isolated Linux suite and both managed imports still need
+  to run. Before reserving the pipeline slot, verify access to Docker Desktop's
+  Linux engine. If access is denied, report it to Codex as an environment blocker.
+
+verification_steps:
+  - review_and_static_checks: >-
+      One Codex architecture reviewer checks the diff, especially the lifetime of
+      raw frames, collected batches and their lazy references before the next
+      member's scan. One DeepSeek verifier owns evidence collection. Reuse
+      the recorded backend lint and typecheck if the tested source is unchanged.
+      Use the pinned revisions above. Verify the
+      image IDs and baked source hashes of app and worker before each import.
+      Read the 186 delivery summary, dataset and T2.4 tools from the primary
+      checkout. Prepare any comparator, sampler or driver adjustments in
+      .ai/tmp/187-verification, with a dry run before the first upload.
+  - focused_tests: >-
+      The DeepSeek verifier runs the suites listed in 186 plus test_batch_publication.py
+      in the repository test container from the candidate checkout. Use Compose
+      directly with a unique project and free TEST_DB_HOST_PORT, TEST_REDIS_HOST_PORT
+      and TEST_APP_HOST_PORT values. Reuse the focused call-count and mid-parse
+      cancellation regressions. Include the test that proves
+      publication remains atomic on failure
+      (test_any_late_failure_rolls_back_all_publication_state). Run resource-intensive
+      work sequentially with the import pair.
+  - comparison_and_memory: >-
+      The DeepSeek verifier runs one baseline import followed by one candidate import
+      through the existing managed service/worker path. Stage only
+      data_table_20261023-114606_18.csv.gz and data_table_20261023-114606_19.csv.gz
+      in the driver's input directory in that order and record their SHA-256 hashes.
+      Member 18 is the largest known (136517912 expanded bytes). The pair shares
+      87 raw base keys. Confirm that at least one shared eligible aggregate key
+      exercises the merge. Use separate fresh databases, identical B07 worker/DB
+      settings, and image-baked code. Use distinct, owned Compose projects for
+      each arm and keep per-row instrumentation off in both arms.
+  - export_and_compare: >-
+      The same verifier exports each arm before teardown. Capture complete chart
+      business payloads from the existing query endpoint in sequential groups
+      with the same filters. The reused driver saves only chart summaries, so
+      supplement it with the smallest scratch capture. Export all persisted
+      aggregate rows and option sets from the owned database. Resolve graph UUIDs
+      to stable package chart IDs and compare by canonical dimension key.
+      The existing oracle's counts and sampled hashes are a cross-check.
+      Compare member diagnostics and sample ordinals, per-chart counts, batch
+      source/eligible/excluded counts and published revision 1.
+  - worker_memory: >-
+      During the same candidate import, the verifier starts the sampler before
+      finalize and identifies the RQ work-horse PID for the batch in the Linux
+      worker container. Capture its VmHWM or equivalent through preparation,
+      global merge and publication and collect the configured 5 GiB cap,
+      container OOM event and restart deltas. Prove the measured PID ran the job.
+      A sampler reading only the RQ parent does not satisfy the memory gate.
+      Record elapsed time, worker CPU and host load when available. Treat timing
+      as observational and state any missing telemetry.
+  - rollback_check: >-
+      The DeepSeek verifier uses a disposable candidate worktree after the comparison.
+      Reverse the net production patch from R1-only to candidate so R2 and its
+      annotation follow-up are removed together. Compare the production file
+      with the pinned R1-only blob. Reverse the net baseline-to-R1 patch and
+      compare the production tree with the baseline. The baseline run supplies
+      runtime evidence for the restored source. In this rehearsal, task history
+      and candidate-specific tests remain outside the rollback patches.
+  - acceptance_review: >-
+      One Codex reviewer checks the evidence for each gate and records the tested
+      revision and acceptance decision after the DeepSeek handoff. Keep 188 gated
+      on acceptance of 187.
+
+pass_criteria:
+  - Backend lint, typecheck and focused tests pass. The diff stays within 186 scope.
+  - >-
+    Aggregate keys, counts, warning samples, nulls, coverage counters, option sets
+    and published revision match exactly. Float values including joint coverage
+    sums match with rel_tol=1e-10 and abs_tol=1e-12. All eleven chart reads succeed
+    and their business payloads match under the same rules. Normalize only generated
+    identifiers and timestamps.
+  - >-
+    The candidate completes with peak job RSS below 5 GiB at the B07 cap, no worker
+    OOM or restart, and code review confirms a single member's frames are live at a
+    time. Missing memory evidence leaves the gate open.
+  - >-
+    The focused probes show one cold resolution per distinct tuple in a serial
+    process and one full Polars CSV decode per member. The checked gzip preflight
+    and independent length-only CSV plan still run. The rollback check passes.
+
+failure_action: >-
+  Return an implementation failure to 186 with the failing criterion and evidence.
+  An environment blocker or unexecuted gate leaves verification open.
+
+notes:
+  - >-
+    Use one pipeline slot across all agents and both arms. Finish each upload, job,
+    chart read and teardown before starting another arm. Read-only review may run
+    in parallel. The reference dashboard and shared dev/test resources stay read-only.
+  - >-
+    If the largest real member is unavailable, run the remaining checks on a
+    representative synthetic fixture and mark the real-member memory gate unverified.
+    No full 35-member replay or performance percentage is required for MVP acceptance.
+  - >-
+    Budget 90 minutes for preflight and static checks, 45 for focused tests,
+    180 for the two sequential arms and exports, 45 for rollback and 60 for
+    reporting. Reserve the final 60 minutes for triage or the single invalid-arm retry.
