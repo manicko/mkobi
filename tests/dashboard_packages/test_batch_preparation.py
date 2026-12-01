@@ -34,16 +34,6 @@ from mkobi.data.processing import package_batch
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
 
 
-@pytest.fixture(autouse=True)
-def _clear_pairing_cache():
-    """Isolate the process-global pairing cache from every other test."""
-    package_batch._pairing.cache_clear()
-    try:
-        yield
-    finally:
-        package_batch._pairing.cache_clear()
-
-
 def input_bytes(rows):
     fieldnames = list(rows[0]) if rows else list(source_row())
     text = io.StringIO(newline="")

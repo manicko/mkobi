@@ -20,8 +20,25 @@ from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
+from mkobi.data.processing import package_batch
 from mkobi.models.enums import UserRole
 from tests.dashboard_packages import query_fixtures as fx
+
+
+@pytest.fixture(autouse=True)
+def _clear_pairing_cache():
+    """Keep the process-global pairing cache cold around every package test.
+
+    ``_pairing`` is memoised process-wide, keyed on the measure-id tuple. The
+    packaged definition it reads is process-global cached state, so every test
+    in this package starts and ends cold: a test that replaces the packaged
+    resource can never poison the pairs an unrelated module resolves later.
+    """
+    package_batch._pairing.cache_clear()
+    try:
+        yield
+    finally:
+        package_batch._pairing.cache_clear()
 
 
 @pytest.fixture
