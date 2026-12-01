@@ -158,7 +158,7 @@ def _materialize(source: pl.LazyFrame, budget: _Budget) -> pl.DataFrame:
 
 
 def _source_columns(
-    source: pl.DataFrame, processing: PackageProcessingDefinition
+    source: pl.DataFrame | pl.LazyFrame, processing: PackageProcessingDefinition
 ) -> dict[str, str]:
     """Map each declared numeric canonical field to its raw column, exactly.
 
@@ -167,6 +167,10 @@ def _source_columns(
     header the reader spells in another case therefore stays unresolved: looking it
     up fails the read exactly as the processor's required-header barrier does, which
     is the honest outcome, not a silently guessed column.
+
+    Both frame kinds are accepted because both expose ``collect_schema``: the
+    preparation path passes its materialized frame and diagnostics callers may
+    pass a lazy plan.
     """
     numeric = set(numeric_fields(processing))
     resolved = resolve_source_columns(processing, source.collect_schema().names())
