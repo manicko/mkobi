@@ -1,0 +1,106 @@
+id: '190'
+title: Prevent aggregate hydration during graph metadata reads
+roadmap_milestone: P04
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on:
+  - '189'
+
+source_reference: .ai/research/189-dashboard-read-app-oom.md
+source_section: Sections 8 and 9.1-9.3
+
+description: >-
+  Both forms of GET /api/v1/data/aggregated read Graph entities for metadata.
+  Their default selectin relationships can load AggregatedData before the
+  existing response limits apply. The dashboard-wide request alone OOM-killed
+  the 1 GiB app on the 571,683-row fixture. The graph-specific path reaches
+  the same relationships through GraphRepository.get.
+
+implementation:
+  - >-
+    Apply query-local raiseload using the existing repository pattern. Cover
+    GraphRepository.get, get_by_dashboard_id, get_by_dashboard_ids, get_all,
+    and get_by_name_and_dashboard. Review and apply the same discipline to the
+    initial entity lookups in update and delete while preserving refresh and
+    unit-of-work behavior. Keep the mapper defaults and relationship cascades.
+  - >-
+    Reuse the current Graph entity, repository interface, scalar metadata,
+    ordering and optional pagination. Existing graph CRUD, package apply and
+    delete-orphan behavior must still work. The application must keep calling
+    the existing bounded aggregate and count queries for the actual response.
+  - >-
+    Production changes belong in graph_repo.py. Reuse the statement recorder in
+    tests/test_aggregated_read_path.py and existing row-cap, graph CRUD and
+    package provisioning tests. Keep any live probe in scratch.
+
+execution:
+  - >-
+    One DeepSeek implementer reads the original report, maps scalar callers and
+    captures the small unmanaged pre-change HTTP bodies before implementing.
+    One Codex reviewer can review API compatibility and write-path call sites
+    in parallel. The same DeepSeek agent runs focused and live checks.
+  - >-
+    The live checks share one pipeline slot. Use an owned disposable database
+    and the 189 app envelope (1 GiB and 1 CPU), B07 worker and DB settings, and a
+    fresh app process for each arm. Reuse the 189 Theiss fixture or run the same
+    two-member import once. Keep the reference and shared stacks read-only.
+    Use first attempts only and capture SQL deterministically using full
+    statement logging or isolated pg_stat_statements deltas.
+  - >-
+    One Codex reviewer opens the SQL, response, resource and write-path
+    artifacts after handoff. Keep all verification within 10 elapsed hours,
+    including up to 4 hours for DeepSeek checks and up to 6 hours for Codex
+    acceptance. At the cap, record each remaining criterion and its blocker.
+
+acceptance_criteria:
+  AC1: >-
+    On a successful unmanaged fixture with 11 graphs and unspent row budget
+    at each graph lookup, dashboard-wide GET issues 11 ordered, graph- and
+    dashboard-scoped LIMIT row reads, 11 per-graph counts and one dashboard
+    total count. The single-graph GET issues one bounded row read, one per-graph
+    count and one dashboard total count. No selectin aggregate row fetch and
+    no dashboard-only aggregate row fetch occur. COUNT statements without a
+    LIMIT are expected, including the dashboard-only total count.
+  AC2: >-
+    On the owned 571,683-row incident fixture, record pg_stat_user_tables
+    deltas for aggregated_data across each legacy request with no competing
+    queries. Require delta seq_scan = 0 and delta seq_tup_read < 1000. Sampled
+    pg_stat_activity alone cannot prove statement absence.
+  AC3: >-
+    On that managed fixture both legacy request forms complete on the first
+    attempt with the existing 404 within 5 s. Select a populated graph for
+    the graph-specific request. App anonymous peak stays below 250 MiB at
+    0.2 s sampling. Require zero new memory.events.max events, zero OOM events,
+    unchanged RestartCount and no missing samples across request and drain.
+  AC4: >-
+    Capture both 200 responses before and after on the same small unmanaged
+    fixture below the caps, with stable UUIDs and inputs. Require equal JSON
+    bodies, including all fields, graph and data ordering, served key lists,
+    layout, true totals and truncation flags. Require byte-identical JSON
+    response bodies for the fixed fixture.
+  AC5: >-
+    Use an unmanaged fixture with more than 20,000 rows available after
+    applying the per-graph limit, so the dashboard cap binds. Require 200 in
+    under 15 s, exactly 20,000 served rows and truthful counts/truncation.
+    App anonymous peak stays below 400 MiB at 0.2 s sampling with swap usage
+    reported, zero new memory.events.max events and unchanged RestartCount.
+  AC6: >-
+    In fresh ORM sessions, reuse deterministic statement capture to prove
+    metadata reads emit no aggregated_data statement. Cover both route lookup
+    methods and affected sibling reads. Access to graph.aggregated_data
+    raises InvalidRequestError. Focused CRUD and package provisioning checks
+    prove that graph deletion still removes its owned aggregates and leaves
+    other graphs' aggregates intact. Unit-of-work SQL during deletion is allowed.
+  AC7: >-
+    Preserve permissions, graph ownership, ordering, response models, row
+    and container limits, bounded data/count queries and mapper cascades.
+    No migration, index, timeout, public API or managed query change.
+
+non_goals:
+  - The managed legacy response 404 belongs to 191.
+  - Legacy route deadlines and disconnect handling remain follow-ups.
+  - No global mapper or ORM policy change.
