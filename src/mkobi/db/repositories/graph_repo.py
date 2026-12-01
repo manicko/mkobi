@@ -11,11 +11,50 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from mkobi.db.models import graphs as graph_model
 from mkobi.interfaces.repository_interfaces import IGraphRepository
 
 logger = logging.getLogger(__name__)
+
+#: Graph relationships no caller of this repository reads.
+#:
+#: Both are ``lazy="selectin"`` on the model, so an unadorned entity read fires
+#: a batched select for each. ``aggregated_data`` is the graph's whole stored
+#: aggregate volume, and ``dashboard`` reaches the *second hop* -- ``Dashboard``
+#: is itself ``selectin`` on ``aggregated_data`` and ``graphs``, and
+#: ``graphs`` loads ``Graph`` rows whose own relationship is eager again -- so
+#: one graph read materialises a whole dashboard's aggregates. That two-hop
+#: cascade, running before the route's 2,000-per-graph / 20,000-total caps are
+#: applied, is what made ``GET /api/v1/data/aggregated`` allocate the incident
+#: table.
+#:
+#: Nothing in this file's callers reads either relationship: the response
+#: payload comes from ``AggregatedDataRepository`` under a ``LIMIT``, and every
+#: caller of these methods consumes scalar columns only (``GraphRead`` declares
+#: no relationship field, and Pydantic ``from_attributes`` touches declared
+#: fields only). They are refused by name rather than with a wildcard, matching
+#: ``dashboard_repo._metadata_only``: a future relationship is a decision, not
+#: an inherited assumption.
+_UNUSED_RELATIONSHIPS = ("aggregated_data", "dashboard")
+
+
+def _metadata_only() -> list[Any]:
+    """Loader options for a graph metadata read.
+
+    Refuses every relationship no caller reads, so the read stays at the graph
+    statement and is independent of the stored aggregate volume, and any
+    accidental access raises an ``InvalidRequestError`` instead of silently
+    loading the table.
+
+    The delete lookup carries the same options: the refusal is a *query* option,
+    not a mapper default, and SQLAlchemy's unit of work performs its cascade
+    history lookup with ``NO_RAISE`` set, so ``cascade="all, delete-orphan"``
+    still loads and deletes the graph's own rows. That behaviour is pinned by
+    ``TestGraphMetadataReads::test_delete_still_removes_the_owned_aggregates_only``.
+    """
+    return [raiseload(getattr(graph_model.Graph, name)) for name in _UNUSED_RELATIONSHIPS]
 
 
 class GraphRepository(IGraphRepository):
@@ -28,7 +67,13 @@ class GraphRepository(IGraphRepository):
     """
 
     async def get(self, id: UUID, db: AsyncSession) -> graph_model.Graph | None:
-        """Get graph by ID.
+        """Get graph by ID, refusing both relationships.
+
+        The ``graph_id`` branch of ``GET /api/v1/data/aggregated`` is one of the
+        two request paths that reaches this method; its callers read scalars
+        only (``type``, ``name``, ``config``, ``dashboard_id``), never the
+        graph's aggregate rows nor its dashboard entity -- see
+        ``_metadata_only``.
 
         Args:
             id: Graph identifier (UUID).
@@ -39,7 +84,9 @@ class GraphRepository(IGraphRepository):
         """
         try:
             result = await db.execute(
-                select(graph_model.Graph).where(graph_model.Graph.id == id)
+                select(graph_model.Graph)
+                .where(graph_model.Graph.id == id)
+                .options(*_metadata_only())
             )
             graph = result.scalar_one_or_none()
             if graph:
@@ -68,6 +115,10 @@ class GraphRepository(IGraphRepository):
         between identical requests; pinning the order makes both the unbounded
         and the bounded paths deterministic (DP-108).
 
+        Both relationships are refused: the endpoint that calls this reads a
+        graph's scalar metadata and then fetches each graph's aggregates through
+        its own ``LIMIT``-bounded query (see ``_metadata_only``).
+
         Returns:
             List of dashboard graphs ordered by ascending id.
         """
@@ -76,6 +127,7 @@ class GraphRepository(IGraphRepository):
                 select(graph_model.Graph)
                 .where(graph_model.Graph.dashboard_id == dashboard_id)
                 .order_by(graph_model.Graph.id)
+                .options(*_metadata_only())
             )
             if limit is not None:
                 query = query.offset(skip).limit(limit)
@@ -103,6 +155,9 @@ class GraphRepository(IGraphRepository):
             limit: Optional maximum number of rows; ``None`` returns all.
             skip: Number of rows to skip (offset).
 
+        Both relationships are refused; callers read scalar metadata only (see
+        ``_metadata_only``).
+
         Returns:
             List of graphs from the specified dashboards.
             Empty list if dashboard_ids is empty.
@@ -110,8 +165,10 @@ class GraphRepository(IGraphRepository):
         if not dashboard_ids:
             return []
         try:
-            query = select(graph_model.Graph).where(
-                graph_model.Graph.dashboard_id.in_(dashboard_ids)
+            query = (
+                select(graph_model.Graph)
+                .where(graph_model.Graph.dashboard_id.in_(dashboard_ids))
+                .options(*_metadata_only())
             )
             if limit is not None:
                 query = query.offset(skip).limit(limit)
@@ -153,6 +210,13 @@ class GraphRepository(IGraphRepository):
     ) -> graph_model.Graph | None:
         """Update graph data.
 
+        The initial lookup refuses both relationships, and the ``refresh`` after
+        the flush keeps them refused: ``Session.refresh`` re-applies the loader
+        options recorded on the instance's state, so the refresh reloads the
+        modified columns and the write path never hydrates the graph's
+        aggregates. Update cascades do not load an unloaded collection, so the
+        unit of work is unaffected.
+
         Args:
             id: Graph identifier (UUID).
             db: Async database session.
@@ -163,7 +227,9 @@ class GraphRepository(IGraphRepository):
         """
         try:
             result = await db.execute(
-                select(graph_model.Graph).where(graph_model.Graph.id == id)
+                select(graph_model.Graph)
+                .where(graph_model.Graph.id == id)
+                .options(*_metadata_only())
             )
             graph_obj = result.scalar_one_or_none()
             if not graph_obj:
@@ -183,6 +249,12 @@ class GraphRepository(IGraphRepository):
     async def delete(self, id: UUID, db: AsyncSession) -> bool:
         """Delete graph.
 
+        The lookup refuses both relationships like every other read here. The
+        delete-orphan cascade is unaffected: during the flush the unit of work
+        performs its own collection load (with the ``NO_RAISE`` history flag), so
+        exactly this graph's aggregate rows are deleted and a sibling graph's
+        rows are untouched. The cascade itself is not modified.
+
         Args:
             id: Graph identifier (UUID).
             db: Async database session.
@@ -192,7 +264,9 @@ class GraphRepository(IGraphRepository):
         """
         try:
             result = await db.execute(
-                select(graph_model.Graph).where(graph_model.Graph.id == id)
+                select(graph_model.Graph)
+                .where(graph_model.Graph.id == id)
+                .options(*_metadata_only())
             )
             graph_obj = result.scalar_one_or_none()
             if not graph_obj:
@@ -216,11 +290,14 @@ class GraphRepository(IGraphRepository):
             limit: Optional maximum number of rows; ``None`` returns all.
             skip: Number of rows to skip (offset).
 
+        Both relationships are refused; callers read scalar metadata only (see
+        ``_metadata_only``).
+
         Returns:
             List of graphs.
         """
         try:
-            query = select(graph_model.Graph)
+            query = select(graph_model.Graph).options(*_metadata_only())
             if limit is not None:
                 query = query.offset(skip).limit(limit)
             result = await db.execute(query)
@@ -236,6 +313,9 @@ class GraphRepository(IGraphRepository):
     ) -> graph_model.Graph | None:
         """Get graph by name and dashboard ID.
 
+        Both relationships are refused; callers read scalar metadata only (see
+        ``_metadata_only``).
+
         Args:
             name: Graph name.
             dashboard_id: Dashboard identifier.
@@ -246,10 +326,12 @@ class GraphRepository(IGraphRepository):
         """
         try:
             result = await db.execute(
-                select(graph_model.Graph).where(
+                select(graph_model.Graph)
+                .where(
                     graph_model.Graph.name == name,
                     graph_model.Graph.dashboard_id == dashboard_id,
                 )
+                .options(*_metadata_only())
             )
             graph = result.scalar_one_or_none()
             if graph:

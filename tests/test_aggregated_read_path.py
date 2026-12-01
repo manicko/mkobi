@@ -28,7 +28,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import status
 from httpx import AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from mkobi.data.storage.manager import StorageManager
 from mkobi.db.models.dashboard import Dashboard
@@ -1196,3 +1196,228 @@ class TestDashboardMetadataReads:
             )
         finally:
             event.remove(connection, "before_cursor_execute", refuse)
+
+
+class TestGraphMetadataReads:
+    """A graph metadata read must not hydrate the graph's aggregates.
+
+    ``Graph.aggregated_data`` and ``Graph.dashboard`` are both ``lazy="selectin"``
+    at the mapper level, and ``dashboard`` is the *second* hop: the loaded
+    ``Dashboard`` eagerly loads its own ``aggregated_data`` and its ``graphs``,
+    whose ``Graph`` rows are eager again. One ``select(Graph)`` therefore
+    materialises a whole dashboard's aggregate volume -- before the aggregate
+    route's 2,000-per-graph / 20,000-total caps are applied, which is what made
+    ``GET /api/v1/data/aggregated`` allocate the incident table.
+
+    These tests pin the fix at the repository boundary: the metadata reads emit
+    no ``aggregated_data`` statement, an access on the returned objects raises
+    ``InvalidRequestError`` instead of silently loading, the update path keeps
+    that refusal across its ``refresh``, and deleting a graph still deletes its
+    owned aggregate rows while leaving another graph's rows intact.
+    """
+
+    @staticmethod
+    def _count_rows(session, graph_id: UUID) -> object:
+        from mkobi.db.models.aggregated_data import AggregatedData
+
+        return session.scalar(
+            select(func.count())
+            .select_from(AggregatedData)
+            .where(AggregatedData.graph_id == graph_id)
+        )
+
+    async def test_get_by_dashboard_id_reads_only_the_graph_row(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """The dashboard-wide route lookup issues the graph row and nothing else.
+
+        Before the fix this read fired the selectin ``FROM aggregated_data WHERE
+        graph_id IN (...)`` (the incident statement) and, through
+        ``Graph.dashboard``, ``FROM aggregated_data WHERE dashboard_id IN
+        (...)`` -- the whole dashboard.
+        """
+        from sqlalchemy.exc import InvalidRequestError
+
+        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, test_user["id"], rows=3
+        )
+        async_db_session.expunge_all()  # a fresh instance, as the route gets one
+
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            graphs = await GraphRepository().get_by_dashboard_id(
+                dashboard_id, async_db_session
+            )
+
+        assert [graph.id for graph in graphs] == [graph_id]
+        statements = [_normalize(statement) for statement in counter.statements]
+        assert counter.count_matching("from aggregated_data") == 0, statements
+        assert counter.count_matching("from dashboards") == 0, statements
+        assert len(statements) == 1, statements
+        assert " from graphs " in f" {statements[0].lower()} "
+
+        with pytest.raises(InvalidRequestError):
+            _ = graphs[0].aggregated_data
+        with pytest.raises(InvalidRequestError):
+            _ = graphs[0].dashboard
+
+    async def test_get_reads_only_the_graph_row_for_the_single_graph_branch(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """``?graph_id=``'s lookup never reaches the dashboard's aggregate set."""
+        from sqlalchemy.exc import InvalidRequestError
+
+        _dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, test_user["id"], rows=3
+        )
+        async_db_session.expunge_all()
+
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            graph = await GraphRepository().get(id=graph_id, db=async_db_session)
+
+        assert graph is not None
+        assert counter.count_matching("from aggregated_data") == 0, counter.statements
+        assert counter.count_matching("from dashboards") == 0, counter.statements
+        assert len(counter.statements) == 1, counter.statements
+
+        with pytest.raises(InvalidRequestError):
+            _ = graph.aggregated_data
+        with pytest.raises(InvalidRequestError):
+            _ = graph.dashboard
+
+    async def test_sibling_entity_reads_are_metadata_only(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """``get_all``, ``get_by_dashboard_ids`` and ``get_by_name_and_dashboard``.
+
+        The rest of the file's entity reads are one ``select(Graph)`` away from
+        the same defect, so they carry the same discipline.
+        """
+        from sqlalchemy.exc import InvalidRequestError
+
+        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, test_user["id"], rows=2
+        )
+        repo = GraphRepository()
+        reads = (
+            lambda: repo.get_all(async_db_session),
+            lambda: repo.get_by_dashboard_ids([dashboard_id], async_db_session),
+            lambda: repo.get_by_name_and_dashboard(
+                "Aggregate Read Graph", dashboard_id, async_db_session
+            ),
+        )
+        for read in reads:
+            async_db_session.expunge_all()
+            connection = (await async_db_session.connection()).sync_connection
+            with _StatementCounter(connection) as counter:
+                result = await read()
+            assert result is not None
+            assert counter.count_matching("from aggregated_data") == 0, counter.statements
+            assert counter.count_matching("from dashboards") == 0, counter.statements
+            loaded = result if isinstance(result, list) else [result]
+            # ``get_all`` is not scoped to this fixture: other committed rows in
+            # the suite are expected. Every returned graph is still a metadata
+            # read, which is what is asserted.
+            assert any(graph.id == graph_id for graph in loaded)
+            for graph in loaded:
+                with pytest.raises(InvalidRequestError):
+                    _ = graph.aggregated_data
+
+    async def test_update_keeps_the_refusal_across_its_refresh(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """The update lookup and its post-flush ``refresh`` load no aggregate.
+
+        ``Session.refresh`` re-applies the loader options recorded on the
+        instance, so the refresh reloads the modified columns and keeps the
+        relationships refused. If it fell back to the mapper's ``selectin``
+        default, the access below would return a list instead of raising.
+        """
+        from sqlalchemy.exc import InvalidRequestError
+
+        _dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, test_user["id"], rows=2
+        )
+        async_db_session.expunge_all()
+
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            updated = await GraphRepository().update(
+                graph_id, async_db_session, name="Renamed Graph"
+            )
+
+        assert updated is not None
+        assert updated.name == "Renamed Graph"
+        assert counter.count_matching("from aggregated_data") == 0, counter.statements
+        assert counter.count_matching("from dashboards") == 0, counter.statements
+        with pytest.raises(InvalidRequestError):
+            _ = updated.aggregated_data
+
+    async def test_delete_still_removes_the_owned_aggregates_only(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """The delete lookup refuses the dashboard hop and keeps the cascade.
+
+        ``Graph.aggregated_data`` carries ``cascade="all, delete-orphan"``, so
+        the unit of work loads the owned collection during the flush and then
+        deletes it row by row; those rows are ``AggregatedData`` entities whose
+        own ``dashboard``/``graph`` relationships are eager, so the flush issues
+        unit-of-work SQL beyond the lookup. AC6 allows exactly that. What must
+        hold is the outcome: the deleted rows are that graph's, and a sibling
+        graph on the same dashboard keeps every row. The lookup itself is
+        asserted to be the plain graph row -- the refused ``dashboard`` hop is
+        absent from it.
+        """
+        dashboard_id, graph_a_id, graph_b_id = (
+            await _setup_dashboard_with_two_layout_graphs(async_db_session, test_user["id"])
+        )
+        assert await self._count_rows(async_db_session, graph_a_id) == 2
+        assert await self._count_rows(async_db_session, graph_b_id) == 2
+        async_db_session.expunge_all()
+
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            deleted = await GraphRepository().delete(graph_a_id, async_db_session)
+        await async_db_session.commit()
+
+        assert deleted is True
+        statements = [_normalize(statement) for statement in counter.statements]
+        # The lookup is the first statement: the graph row, no dashboard join.
+        assert statements[0].startswith("SELECT graphs."), statements[0]
+        assert " FROM dashboards" not in statements[0], statements[0]
+        assert " JOIN " not in statements[0], statements[0]
+        # The owned rows are gone with the graph; the sibling's are untouched.
+        assert await self._count_rows(async_db_session, graph_a_id) == 0
+        assert await self._count_rows(async_db_session, graph_b_id) == 2
+        assert await async_db_session.scalar(
+            select(Dashboard.id).where(Dashboard.id == dashboard_id)
+        ) == dashboard_id
+
+    async def test_both_route_branches_issue_no_aggregate_relationship_read(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """The endpoint's own SQL has no selectin and no dashboard-only row read.
+
+        The graph row's per-graph ``LIMIT`` read and the two ``count(*)``
+        statements are the intended shape and are asserted present.
+        """
+        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, test_user["id"], rows=3
+        )
+        connection = (await async_db_session.connection()).sync_connection
+
+        for params in (
+            {"dashboard_id": str(dashboard_id)},
+            {"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
+        ):
+            with _StatementCounter(connection) as counter:
+                response = await authenticated_client.get(
+                    "/data/aggregated", params=params
+                )
+            assert response.status_code == status.HTTP_200_OK
+            assert counter.count_matching("from aggregated_data") == 3, counter.statements
+            assert counter.count_matching("graph_id in") == 0, counter.statements
+            assert counter.count_matching("dashboard_id in") == 0, counter.statements
+            assert counter.count_matching("limit") == 1, counter.statements
+            assert counter.count_matching("count(") == 2, counter.statements
