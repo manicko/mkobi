@@ -1,0 +1,98 @@
+id: '186'
+title: Adopt cached pairing and single-parse member preparation
+roadmap_milestone: P02
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+
+source_reference: .ai/audit/pipeline_report_02.md
+source_section: Sections 27-30
+evidence_reference: .ai/audit/pipeline_report_02/t2.4/p12-combined-t35.md
+evidence_reference_2: .ai/audit/pipeline_report_02/t2.4/p2-consolidate-preparation.md
+
+description: >-
+  Remove repeated package-metric resolution during preparation and publication, and
+  repeated Polars CSV parses during member preparation. The two-change prototype
+  recorded 862.640 s versus 1,974.459 s in one 35-file pair under unequal host load.
+  Treat that pair as rationale for adoption. Gate adoption on work counts, output
+  parity and memory in task 187.
+
+scope:
+  production_code: src/mkobi/data/processing/package_batch.py
+  tests: Focused regression checks in the existing preparation or coverage test modules.
+  delivery: Two narrowly scoped commits, R1 then R2, including their affected tests.
+
+changes:
+  - action: add_code
+    id: R1
+    description: >-
+      Apply functools.cache to _pairing. The key is the exact immutable measure_ids
+      tuple and the value is an immutable tuple of raw/standard pairs. Document that
+      the packaged Theiss metrics.json is immutable for the lifetime of the process.
+      Leave metrics_definition and all caller signatures intact. Clear the cache around
+      tests that replace the resource. A cold serial path resolves each distinct tuple
+      once, then hits the cache across both _group and _stored_coverage.
+  - action: refactor
+    id: R2
+    description: >-
+      Keep CSVLoader.checked_scan, including its full gzip archive and expanded-byte
+      preflight. Execute its CSV row plan once per member through checked_batches.
+      Materialize only that member with pl.concat(..., rechunk=False) and preserve the
+      checked schema when no batches are yielded. Derive source count from the parsed
+      frame and project declared numeric blank flags together over the raw records.
+      Reuse the existing processor and lazy canonical plan for the eligible count and
+      chart reductions. Keep per-member and global reductions on the existing writer.
+    constraints:
+      - >-
+        Release all materialized frames and LazyFrame references to the current
+        member before the next member starts scanning. A small per-member scope
+        may return metadata only. Check cancellation while collecting batches,
+        close the iterator on all exits and retain existing typed errors.
+      - >-
+        Preserve reader record order, warning counts and sample ordinals including
+        excluded records. Preserve exact compressed and expanded limits, cancellation,
+        row and byte accounting, streamed aggregate parts and configured chunk sizes.
+
+execution:
+  - One DeepSeek implementer handles R1 and R2 sequentially in an isolated checkout.
+  - >-
+    The same agent runs focused regression checks sequentially after the changes.
+    Allow up to 2 hours for checks, including triage and reruns. Task 187 owns the
+    production-path comparison and worker memory measurement.
+
+acceptance_criteria:
+  - >-
+    A focused cold-cache check exercises repeated use of the same tuple and a
+    different tuple. Resolution count matches the number of distinct tuples.
+    Cache state is isolated from later tests.
+  - >-
+    A focused check processes at least two members and sees one Polars CSV row-plan
+    execution per member. Count executions of the source CSV plan, excluding archive
+    preflight and reads of in-memory frames or Parquet. Preserve member counts,
+    blank diagnostics including row ordinals, and empty and invalid input behavior.
+  - >-
+    Existing tests listed below pass. Summarize the changes, checks run, base revision
+    and the two commit IDs for Codex. Record any missing check and its blocker.
+
+tests_to_run:
+  - tests/dashboard_packages/test_batch_preparation.py
+  - tests/dashboard_packages/test_batch_blank_diagnostics.py
+  - tests/dashboard_packages/test_batch_lazy_loader.py
+  - tests/dashboard_packages/test_batch_null_aggregates.py
+
+rollback: >-
+  Revert R2 alone to restore repeated parsing while retaining R1, or revert R2
+  followed by R1 to restore the baseline. Both use the same persisted format
+  and consumer contract. A routine rollback requires no migration or re-import.
+
+non_goals:
+  - Whole-batch or grouped materialization, canonical-frame materialization, and new caches outside _pairing.
+  - Changes to schema, indexes, chunk or flush sizes, leases, deadlines, or atomic publication.
+  - New production instrumentation, a profiling harness, or a new T35 campaign.
+ownership: >-
+  Preserve all concurrent work. Use only disposable resources owned by this task.
+  Keep the reference dashboard and its stack read-only.
