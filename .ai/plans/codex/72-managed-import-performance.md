@@ -4,7 +4,7 @@ Owner: Codex. This file tracks the managed import performance branch and the app
 
 **P01 review at `dfd9e67a` on 2026-11-28.** 180/181 and B06 accepted. The full-size candidate/control comparison and independent value checks close G-IMPORT-PERF / P01. B07 reopened on the newly reproduced default concurrent-read failure.
 
-**Performance branch, reviewed at `36a6aa68` on 2026-12-02.** [P02](#p02-adopt-the-measured-fast-paths), [P04](#p04-app-memory-during-dashboard-reads), [P05](#p05-legacy-response-for-managed-dashboards) and [P06](#p06-graph-creation) are accepted. [P03](#p03-residual-publication-cost) research is accepted and its implementation is parked. [P07](#p07-dashboard-update-metadata-reads) is ready for DeepSeek. Codex owns architecture and acceptance.
+**Performance branch, reviewed at `3859bcad` on 2026-12-02.** [P08](#p08-dashboard-deletion-and-retention) and [P10](#p10-shared-dashboard-config-projection) are accepted. [P09](#p09-processing-log-retention-policy) policy and migration are accepted in the repository. Production measurement remains open. Codex owns architecture and acceptance.
 
 ## Verified starting point
 
@@ -196,7 +196,10 @@ The previous 35-file pair observed 1,974.459 s versus 862.640 s with unequal hos
 | P04 | Accepted at `1f93cbde` | Bounded legacy aggregate reads and graph metadata lookups. [190 evidence](../../tmp/190-evidence/REPORT.md) | Codex |
 | P05 | Accepted at `36a6aa68` | Package-query conflict and frontend error vocabulary parity. [Archived 193](../../tasks/done/193-return-managed-package-query-required_DONE.yaml) | Codex |
 | P06 | Accepted at `341f6ac0` | Bounded public graph creation and package apply create seam. [Archived 192](../../tasks/done/192-bound-graph-creation-metadata-reads_DONE.yaml) | Codex |
-| P07 | Ready | Bound dashboard update metadata reads. [194](../../tasks/todo/194-bound-dashboard-update-metadata-reads.yaml) | DeepSeek |
+| P07 | Accepted at `c9c71567` | Bounded dashboard update reads and correct metadata read-back. [Archived 194](../../tasks/done/194-bound-dashboard-update-metadata-reads_DONE.yaml) | Codex |
+| P08 | Accepted at `fbcaddd3` | Bounded dashboard deletion with retention parity. [Archived 196](../../tasks/done/196-bound-dashboard-deletion-with-retention-parity_DONE.yaml) | Codex |
+| P09 | Accepted in repository at `9e4d5690` | Processing-log CASCADE. Production detached-log count pending. [Archived 197](../../tasks/done/197-decide-processing-log-retention-policy_DONE.yaml) | Production database owner measures. |
+| P10 | Accepted at `10f25736` | Shared scalar dashboard configuration read. [Archived 198](../../tasks/done/198-share-dashboard-config-projection_DONE.yaml) | Codex |
 
 **189 accepted at `29421a82`.** Codex checked the raw request, cgroup, Docker and SQL records. The managed-only control returned 200 on all 19 transactions (login plus 18 reads) with 125.0 MiB peak app anonymous memory. The legacy-only GET produced zero response bytes in 172.355 s and OOM-killed the app with 1,018.3 MiB peak anonymous memory. The recorded selectin query on `aggregated_data.graph_id IN (...)` had neither a row limit nor a dashboard predicate. The counters increased by one sequential scan and 434,001 tuples read before termination. [Archived 189](../../tasks/done/189-isolate-dashboard-read-app-oom_DONE.yaml) · [Research](../../research/189-dashboard-read-app-oom.md)
 
@@ -214,13 +217,59 @@ The previous 35-file pair observed 1,974.459 s versus 862.640 s with unequal hos
 
 ## P07 dashboard update metadata reads
 
-[194](../../tasks/todo/194-bound-dashboard-update-metadata-reads.yaml) is ready for DeepSeek. The captured changing package apply issued four unbounded aggregate row reads: dashboard and graph collections at both the initial entity lookup and post-write refresh. The public PUT uses the same repository method. Reuse scoped metadata loading and verify a current layout and server-generated `updated_at` in the response. Keep the package apply transaction and retained data intact. Validate on small populated fixtures, within six hours and one runtime slot.
+**194 and P07 accepted at `c9c71567`.** Codex re-counted the raw SQL from all five cases. Aggregate reads fell from four to zero in each case. The guard-preloaded PUT fell from 39 statements to 15, and changing package apply from 58 to 34. The package repair retained all 40 aggregate rows and advanced the definition revision to 2. The task moved byte-identically in `b18510d4`. [SQL evidence](../../tmp/194-evidence/SUMMARY.md) · [Validator checkpoint](../../tmp/validate-194.md)
 
-Keep the duplicate dashboard-config projection, malformed package-binding error, unmanaged null-dimension error, legacy deadline/disconnect, graph update relationship-name probing and harness portability behind 194. The independent API inventory check reports a missing `GET /api/v1/dashboards/packages` entry in the Linux evidence. The inventory is outside the 193 frontend gate and is a separate documentation follow-up.
+The metadata read-back refreshes the trigger-generated `updated_at` on the identity-mapped instance and provides the current layout. The returned instance is used for scalar fields and `layout`. Other previously loaded to-one relationships can remain stale. The explicit layout option documents the response dependency while the current mapper also loads it by default.
+
+## P08 dashboard deletion and retention
+
+**195 research accepted.** Codex opened the raw captures and confirmed seven tree reloads in the managed route: one in the lock lookup, five in owned filter and layout checks, and one in the repository. The 1,980-aggregate HTTP fixture issued 146 statements and fetched 27,874 graph and aggregate rows. In the separate 19,800-row synthetic measurement, the current service seam fetched 277,354 rows in 34.149 s. The repository-only candidate ran two statements in 0.043 s and fetched zero graph or aggregate rows. Full-route timing of the composite remains open. [Archived 195](../../tasks/done/195-decide-bounded-dashboard-deletion_DONE.yaml) · [Research and decisions](../../research/195-dashboard-delete-retention.md)
+
+**196 and P08 accepted.** The full managed DELETE fixture fell from 152 to 31 SQL statements and from seven executemany calls to zero. Processing logs are deleted before the parent. The service removes unreferenced owned filters and layouts, and detached ingestion batches keep their members and cleanup responsibility. The retention suite checks the bidirectional FK inventory, post-delete references, shared objects, rollback and non-admin worker settlement. [Capture and checks](../../tmp/196-evidence/EVIDENCE.md)
+
+## P09 processing log retention policy
+
+**197 and the ratified Option A accepted.** The model and revision `000000000005` enforce `ON DELETE CASCADE` for attached processing logs. Dashboard deletion overrides their 90-day retention window. The explicit log delete stays in place for mixed-version rollout. Comparison of the two saved captures found the same dispositions and 31 statements on both FK versions. The release pin and role-evidence defaults reference revision 005. The focused Linux evidence includes deletion, concurrency and installed-release checks. [Policy decision](../../research/197-processing-log-retention-policy.md) · [Disposition comparison](../../tmp/196-evidence/fk-cascade/disposition-compare.txt)
+
+**Production release check.** The database owner runs the status-count query on the approved production database using read-only access. No count is available in the repository evidence. Keep existing detached rows and obtain separate approval for any cleanup. Schedule revision 005 for a suitable rollout window. The `DROP CONSTRAINT` lock is held through validation and transaction commit under the current Alembic configuration. Confirm the intended table and current FK in the target schema before rollout. [PostgreSQL lock semantics](https://www.postgresql.org/docs/18/explicit-locking.html)
+
+```sql
+SELECT status, count(*)
+FROM processing_logs
+WHERE dashboard_id IS NULL
+GROUP BY status;
+```
+
+The historical P3 GIN-index prototype remains parked. If scheduled, rebase its migration onto the then-current head. With head `000000000005`, the P3 revision must be `000000000006` with parent `000000000005`.
+
+## P10 shared dashboard config projection
+
+**198 and P10 accepted at `10f25736`.** Both service paths share the scalar `Dashboard.config` read. Codex reopened all 19 capture pairs. SQL, counts and outcomes matched, with only seeded UUIDs differing in five request parameter maps. A missing dashboard and a stored NULL config both return `None` after one projection. The compatibility check now constructs the default data-state model for a missing dashboard and has no observed side effect. [Archived 198](../../tasks/done/198-share-dashboard-config-projection_DONE.yaml) · [Evidence](../../tmp/198-evidence/README.md)
+
+Legacy precedence is access, filter payload parsing and shape validation, the config read and `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`, filter admissibility by declared type, graph ownership, `DASHBOARD_PACKAGE_QUERY_REQUIRED`, then aggregates. Both captures return the incompatibility 409 for a missing graph on a reupload-required dashboard, with zero graph SELECTs. The statement mutation establishes that the raw cross-path equality assertion catches drift. The mutation retargeted that test to a scratch probe and did not establish that the NULL/missing test catches drift.
+
+Both capture manifests report the same Git HEAD. The after manifest records modified source files and supplies no tested-source digest. For any future dirty-tree comparison, record the tested source identity alongside HEAD. Keep the config helper in its present module. Reconsider extracting `dashboard_config_rules` when a fourth production consumer needs the stored-config contract.
+
+Task 199 remains on its independent test-workflow track. The cleanup-phase queries are bounded and remain parked. Malformed package bindings, unmanaged null dimensions, the legacy deadline, stale comments and harness portability remain in the backlog. The Linux API inventory check reports a missing `GET /api/v1/dashboards/packages` entry as a separate documentation follow-up.
+
+## P11 remaining managed-import cost
+
+**P01–P10 remain accepted.** One bounded research task remains before closing the current MVP throughput round. [Task 200](../../tasks/todo/200-measure-managed-publication-write-cost.yaml) is ready for DeepSeek V4.1 Flash with Codex verification.
+
+The two-member 187 candidate at `29421a82` logged 75 successful writes. Its first-to-last successful write window was **83 s of a 94.167 s worker job** at the resolution of the log timestamps. The earlier 35-member combined prototype logged 893 writes over **768 s of an 862.863 s worker job**. The window includes the intervening reads from prepared parts, row construction, lease and ownership checks, encoding and database calls. The prototype used different source and host conditions. Its client also recorded 11.316 s from batch creation to uploaded members, outside the worker job. The earlier W35 warm-up recorded 44.4 s rebuilding options. Keep that phase visible when comparing workloads with different retained volume. [187 worker log](../../tmp/187-evidence/arms/candidate/rq-worker.log) · [P12 T35 worker log](../../tmp/t24-evidence/P12-T35/rq-worker.log) · [T35 client result](../../tmp/t24-evidence/P12-T35/driver/result.json)
+
+| Candidate | Evidence and decision |
+| --- | --- |
+| Avoid temporary-file I/O in the aggregate writer | 184 observed about 7.4 MB per full 8,000-row statement. At the accepted fast-path baseline, 188 measured storage at 50.3–51.0% of bounded publication including encoding. The fraction saved by avoiding temp I/O is open. Compare 8,000 and 4,000 rows using the same prepared data, initial table state and transaction. |
+| Cheaper record construction | 188 measured about 35% of bounded publication. Its specific shortcut was estimated to save roughly 10% of publication and changes serialized coverage for integer-valued sums. Keep it parked under the existing reopen criteria. |
+| Prepare the canonical frame once per member | P2 tried it before adoption. A Windows preparation replay at `3859bcad` used the unchanged `package_batch.py` and a scratch-only processor wrapper on the real 100,000-row `_18` file. Sequential baseline/candidate/candidate/baseline timings were 8.858/7.445/6.133/7.817 s, about 1.55 s or 19% lower median preparation time. The first pair matched all 308,305 prepared records across 11 charts at the 187 tolerance, with exact counts, keys, nulls, zeros and diagnostic digest. The 187 worker reached its first successful write about 11 s into a 94 s job, so the end-to-end opportunity on that workload is small. A Windows process peak is only a local observation. Park until a workload shows a materially larger preparation share. [Local receipts and probe](../../tmp/200-local-screen/) |
+| Wider preparation scope, alternative write transport and the GIN index | 185 used the older preparation baseline. Wider scopes add memory and artifact ownership costs. The corrected COPY comparison in 176 showed little margin over JSON binding, and the P3 GIN result fell inside observed variation. Reconsider only if new measurements identify a material bottleneck there. |
+
+For task 200, roughly 10% of measured whole-import time is the proposed threshold for scheduling implementation. Compare savings with observed spread and require equivalent stored data and rollback. Keep the eight-hour research cap, one serial execution slot and a single prototype. Close the current MVP throughput round after this check if it finds no repeatable, quality-preserving improvement of that scale. Preserve any inconclusive finding with its measurement boundary.
 
 ```mermaid
 flowchart TD
-    T["194 · DeepSeek · Ready"]
-    G["P07 · Codex · Awaits verification"]
-    T -.-> G
+    D["Production database owner · Read-only count pending"]
+    P["Detached-log cleanup · Separate approval"]
+    D -.-> P
 ```
