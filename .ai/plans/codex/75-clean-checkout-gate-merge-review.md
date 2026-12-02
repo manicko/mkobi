@@ -84,7 +84,7 @@ then-current candidate rather than treating this temporary tree as a branch.
 
 ## Next work and boundaries
 
-[199](../../tasks/todo/199-harden-csp-provenance-and-refresh-integrated-gate.yaml)
+[199](../../tasks/done/199-harden-csp-provenance-and-refresh-integrated-gate_DONE.yaml)
 is ready for DeepSeek: harden explicit provenance configuration, replace the
 tautology with a falsifiable policy check, reconcile 107/108 from existing
 evidence, and record the complete gate once on an attributable candidate that
@@ -274,5 +274,196 @@ databases were never used or migrated. Test image `mkobi-test-test-app` /
   evidence is genuinely absent and the variable is unset.
 - `TQ-03` still needs the CI-maintainer runner/PR inputs and paired samples;
   `FE-RECHECK-001` instrumentation is still open.
+
+This record claims no hosted or CI acceptance.
+
+## Codex acceptance of task 199 and remaining merge gate
+
+Reviewed the final delivery `55535270` on 2026-12-02. **199 accepted**, including
+the explicit failed-gate reporting branch of its acceptance criteria. **TQ-01's
+current integration qualification remains red; merge verdict: HOLD pending 201.**
+The initial recommendation above was preliminary and does not override this
+verdict. No shared branch has been merged by this review.
+
+The tracked evidence now exists in the candidate, and its integration copy
+matched SHA-256 `6ac2b79e2c3b811bd06678e2033105953d122ef127774bb701d34d8bc5925fe4`
+before this reviewer appendix. Only the nginx test changes between `e9d534c9`
+and `5ce132aa`; the two later commits add evidence only. The final UTF-8 error
+handler, falsifiable positive/negative policy checks and original exact
+provenance assertions are present. Records 107/108 add only supported status
+and historical evidence; criteria are preserved. No production or migration
+change appears in the delivery against input `9e4d5690`.
+
+Independent Codex checks on the final candidate:
+
+| Check | Result |
+| --- | --- |
+| Host PowerShell complement | 34 passed in 54.85 s |
+| Full host nginx module | 27 passed, 2 default-provenance skips in 12.51 s; both live checks executed |
+| Retained full backend log | 3,646 passed, 41 skipped, 1 deselected, 2 failed; 85.43%; exit 1, as reported |
+| Source attribution | Failing audience module and migration inputs unchanged by 199; assertions expect 003 after upgrade to current head 005 |
+| Branch state | `feat/react` is now `3859bcad`; 199 is based on `9e4d5690`, excluding task 198's source and test changes |
+| Simulated latest combination | `17e8a80bfaf3bea12d077d16aadc86b2ea597912`, no conflicts before planning updates |
+| Isolated latest-combination focused run | 28 passed, 4 declared skips in 5.86 s; inventory CLI check exits 0 |
+| Latest-combination bad explicit evidence path | Both provenance cases fail, exit 1, naming variable and path as required |
+
+The two newer integration commits introduce the scalar config-read
+consolidation and two tests. No fresh complete-gate verdict is transferred
+to that newer source. The 199 migration/frontend evidence can cover its
+test-only/doc-only successors where inputs are unchanged; it cannot qualify
+later changed backend source by assertion.
+
+**Architecture decision for [201](../../tasks/todo/201-isolate-audience-migration-revision-and-qualify-current-gate.yaml):**
+make the audience-index rehearsal target its named revision 003 from parent
+002, retaining exact version, index, rollback and refusal assertions. Do not
+merely change the expected value to the evolving head; that retains coupling
+to unrelated future migrations. Check the entire latest migration chain and
+ORM drift separately through the existing full-head validation. The official
+[Alembic upgrade API](https://alembic.sqlalchemy.org/en/latest/api/commands.html#alembic.command.upgrade)
+supports a specific revision target; its
+[script-directory API](https://alembic.sqlalchemy.org/en/latest/api/script.html)
+provides the actual current head for the separate full-chain check (retrieved
+through Context7 during this review).
+
+201 is ready for DeepSeek with 199 accepted; it must combine the latest pinned
+integration and accepted candidate without resetting shared branches. Codex
+reviews the fixed tests and complete-gate result immediately afterward and
+then gives the merge verdict. This is a concrete implementation prerequisite,
+not an external blocker or an action waiting for the user to trigger validation.
+Parallel architecture/performance task 200 remains with its existing owner.
+
+Reviewer logs are retained under `.ai/tmp/codex-201-review/` for the isolated
+latest-combination probe, and `codex-host-pwsh.log` / `codex-host-edge.log` under
+the candidate's `.ai/tmp/199-integrated-gate/`. All review containers are removed;
+the candidate worktree is preserved for its owner and the next implementation.
+
+## Qualified combined candidate (task 201)
+
+Recorded 2026-12-02 for
+[201](../../tasks/todo/201-isolate-audience-migration-revision-and-qualify-current-gate.yaml).
+The failed combined result recorded in the task-199 sections above is **historical** from
+here on: it describes `5ce132aa` before the audience rehearsal was decoupled from the
+evolving global head, and nothing in it is rewritten or withdrawn. This section supersedes
+its verdict for the combined source measured below. **The combined candidate `97ddbede`
+passes the complete covered backend gate**, which satisfies the condition the task-199 HOLD
+was waiting on. This record states the qualification result only; the merge decision remains
+with Codex. No shared branch was merged by this record, and it claims no hosted or CI
+acceptance.
+
+| Reference | Verified value |
+| --- | --- |
+| Integration `feat/react` | `3859bcad30dc8552a127d72ff8ad8572ba1ef842` (includes task 198's scalar projection) |
+| Accepted candidate `codex/199-integrated-gate` | `55535270fcb45da89bf018f574e9c03df90bde9d` |
+| Merge commit / tree | `e5adb72d` / `17e8a80b` |
+| Fix commit / tree | `97ddbede` / `45792d1d` |
+
+### The change, and why the failure is not integration's
+
+Five `_upgrade(migration, "head")` targets in
+`tests/dashboard_packages/test_audience_index_migration.py` became
+`_upgrade(migration, _REVISION)`, so the rehearsal climbs to its own revision
+`000000000003` from parent `000000000002` instead of whatever the global head happens to
+be. The "current head" test was renamed to `…links_to_its_parent…`, which is what it
+actually asserts, and one docstring was corrected. Every assertion was kept: the upgrade
+path still asserts `await _version(engine) == _REVISION`, and both refusal paths still
+require `version == _PARENT` together with the absent or INVALID index state. No fixture,
+`alembic/` or `src/` file changed, and no xfail, skip or deselection was introduced. The
+commit touches one file, seven insertions and seven deletions.
+
+The audience test was byte-identical to its state at integration `9e4d5690` before the fix:
+`git diff 9e4d5690..e5adb72d -- tests/dashboard_packages/test_audience_index_migration.py`
+is empty. Neither input touched it; the expectation simply went stale when the migration head
+advanced to `000000000005`, which is why the module failed at the merge commit and at
+`9e4d5690` alike.
+
+### Measured results at `97ddbede`
+
+Isolated PostgreSQL, owned project `mkobi-201` (ports 25440 / 26390 / 28010):
+
+| Check | Result |
+| --- | --- |
+| Audience module, six tests (`postfix-final-97ddbede.log`) | 6 passed in 6.20 s, exit 0 |
+| Observed revision sequence (`postfix-audience-sequence.log`) | `002 → 003 → 002 → 003`; both refusal paths keep `version == _PARENT` and the absent/INVALID index state |
+| Pre-fix reproduction at `e5adb72d` (`prefix-audience-module.log`) | 2 failed, 4 passed in 6.50 s, exit 1; the same two test ids; `assert '000000000005' == '000000000003'` |
+| Related modules `tests/test_migration_index_policy.py`, `tests/test_migration_lock.py`, `tests/test_dashboard_deletion_retention.py` (`related-migration-tests.log`) | 17 passed in 11.17 s, exit 0 |
+| `ruff check` on the edited test (`lint.log`) | "All checks passed!", exit 0 |
+
+### Latest head and drift, on a separate owned database
+
+Project `mkobi-201-mig` (ports 25441 / 26391 / 28011), fresh database,
+`migration-check.log`:
+
+| Measure | Result |
+| --- | --- |
+| `alembic heads` | `000000000005 (head)` |
+| `alembic upgrade head` path | `000000000000 → 1 → 2 → 3 → 5`, exit 0 |
+| `alembic_version.version_num` | `000000000005` |
+| `alembic check` | "No new upgrade operations detected.", exit 0 |
+
+The whole chain and ORM drift are still validated against the real head, while the module
+no longer couples to it: no literal `005` is hard-coded in the test.
+
+### Complete serial covered backend gate — passed
+
+`backend-gate.log`, serial, coverage enabled, project `mkobi-201-gate` (ports
+25441 / 26391 / 28011), image `mkobi-201-gate-test-app` built from the candidate:
+
+| Measure | Result |
+| --- | --- |
+| Tests | 3,650 passed, 41 skipped, 1 deselected, 0 failed |
+| Coverage | 85.45% |
+| pytest time | 1794.66 s (29:54) |
+| Launcher time | 1811.1 s |
+| Exit code | 0 |
+
+The 41 skips are the declared set and were not widened: 34 pwsh-gated cases that remain
+host-only by design, 5 Docker-gated live checks and 2 CSP provenance halves. Scoped
+teardown removed only this project's containers, volumes and network; no other stack and
+no operator database was touched.
+
+### Reused task-199 results
+
+These were not measured again. They carry over to `97ddbede` because their inputs are
+byte-identical to the task-199 candidate, and the proofs are empty diffs:
+
+| Area | Proof | Inherited result |
+| --- | --- | --- |
+| Frontend | `git diff e9d534c9..97ddbede -- frontend/` empty | 94 files, 1,841 tests; coverage 88.23 / 82.17 / 88.79 / 90.74; lint 49.0 s; build 25.1 s |
+| Host checks | `git diff 5ce132aa..97ddbede -- Makefile.ps1 tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py tests/test_nginx_edge_listener.py docker/` empty | PowerShell complement 34 passed in 96.55 s; host nginx 27 passed, 2 skipped in 5.01 s with both live checks executed |
+
+### Disclosed pre-existing condition
+
+`ruff format --check` with the pinned ruff 0.15.17 (`uv.lock`) and
+`[tool.ruff.format] preview = true` reports seven hunks on the edited file
+(`format-work.log`, `hunks-work.txt`). The identical seven hunks are reported for the
+pre-fix blob at `e5adb72d`, and the same command over the tracked tree reports 291 files
+that would be reformatted. Black is the project formatter and `ruff format` is not a gate,
+so this is recorded as a pre-existing, repo-wide condition — not as a defect introduced by
+this change.
+
+### Isolation and retained logs
+
+| Project | Host ports (DB / Redis / app) | Purpose |
+| --- | --- | --- |
+| `mkobi-201` | 25440 / 26390 / 28010 | audience module and pre-fix reproduction |
+| `mkobi-201-mig` | 25441 / 26391 / 28011 | latest head and drift |
+| `mkobi-201-gate` | 25441 / 26391 / 28011 | complete covered gate |
+
+Raw logs are operator-local under the candidate's `.ai/tmp/201-migration-gate/` and
+git-ignored; they are referenced by filename and are not portable acceptance artifacts:
+`backend-gate.log`, `migration-check.log`, `postfix-final-97ddbede.log`,
+`postfix-audience-module.log`, `postfix-audience-sequence.log`,
+`prefix-audience-module.log`, `related-migration-tests.log`, `lint.log`,
+`format-work.log`, `format-head.log`, `hunks-work.txt`, `hunks-head.txt`.
+
+### Open items
+
+- `TQ-03` still needs the CI runner/PR inputs and paired samples; this record does not
+  close that hosted gate.
+- `FE-RECHECK-001` instrumentation is still open.
+- 34 pwsh-gated cases remain host-only; inside the container they are declared skips, not
+  failures.
+- The ruff-format condition above stays open as repo-wide formatting cleanup, outside this
+  task's scope.
 
 This record claims no hosted or CI acceptance.
