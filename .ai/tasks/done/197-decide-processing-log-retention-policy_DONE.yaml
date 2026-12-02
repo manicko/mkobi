@@ -1,0 +1,40 @@
+id: '197'
+title: Decide processing log retention after dashboard deletion
+roadmap_milestone: P09
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: normal
+depends_on:
+  - '195'
+
+source_reference: .ai/research/195-dashboard-delete-retention.md
+source_section: Decision D1 and sections 4 and 9
+
+description: >-
+  Dashboard deletion currently removes processing_logs through the ORM, while
+  the deployed foreign key declares SET NULL. Task 196 preserves deletion
+  explicitly. Resolve the policy independently of that implementation.
+
+execution:
+  - >-
+    One DeepSeek researcher spends up to two elapsed hours tracing deletion
+    paths, admin log readers, attribution and the existing age-based cleanup.
+    Reuse the 195 evidence and coordinate any bounded fixture checks with 196.
+    No production code, migration or production data operations.
+  - >-
+    Compare schema-enforced deletion with deliberate detached retention.
+    For each option state the user-facing behavior, impact on logs that are
+    already detached, attribution, retention window, migration compatibility
+    and the smallest acceptance check. Keep ingestion batch retention separate.
+
+acceptance_criteria:
+  - Produce one recommended policy and identify its product decision owner.
+  - >-
+    Record the approved decision before scheduling a code change. Until then
+    196 preserves deletion of target logs and the deployed schema.
+
+deliverables:
+  - .ai/research/197-processing-log-retention-policy.md
