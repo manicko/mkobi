@@ -33,9 +33,17 @@ once a daemon is reachable, any failure of the live edge is a hard failure, so a
 pristine checkout cannot pass the gate without the production path being served.
 
 Negative controls recorded on baseline ``c796de11`` live in
-``.ai/tmp/codex-b07-c796de11/`` and are reused verbatim: the image refusal and,
-with only the image allowance, the worker refusal. The final PNG/PDF download
-inspection on the shipped candidate is Codex-owned and is not produced here.
+``.ai/tmp/codex-b07-c796de11/``: the image refusal and, with only the image
+allowance, the worker refusal. That evidence is operator-local and not
+committed, so each control is split in two: an artifact-free invariant always
+runs (the image-only template render, and a negative control that removes the
+``img-src`` ``blob:`` allowance from the real rendered policy), while the
+recorded-provenance half -- the exact JSON comparison -- needs the directory
+named by ``MKOBI_CSP_BASELINE_DIR``. Unset, absent evidence skips with its
+truthful reason; set, an empty, missing, non-directory, incomplete, unreadable,
+malformed or unexpected evidence path fails the run instead of skipping, so a
+mistyped path cannot fake coverage. The final PNG/PDF download inspection on the
+shipped candidate is Codex-owned and is not produced here.
 """
 
 import http.client
@@ -65,8 +73,15 @@ _NGINX_HEALTHCHECK_TARGET = "http://127.0.0.1/"
 # The only variable the production entrypoint substitutes.
 _RENDERED_BODY_SIZE = "512m"
 
-# Baseline evidence recorded on candidate c796de11 (Codex-owned).
-_BASELINE_EVIDENCE = _REPO_ROOT / ".ai" / "tmp" / "codex-b07-c796de11"
+# Baseline evidence recorded on candidate c796de11 (Codex-owned, operator-local).
+# It is not committed; MKOBI_CSP_BASELINE_DIR names the directory that holds the
+# two JSON files so an operator can point at their own copy. Setting the variable
+# is an explicit request, so an unusable directory fails instead of skipping.
+_CSP_BASELINE_DIR_VARIABLE = "MKOBI_CSP_BASELINE_DIR"
+_DEFAULT_BASELINE_EVIDENCE = _REPO_ROOT / ".ai" / "tmp" / "codex-b07-c796de11"
+_CSP_BASELINE_OVERRIDE = os.environ.get(_CSP_BASELINE_DIR_VARIABLE)
+_CSP_BASELINE_EXPLICIT = _CSP_BASELINE_DIR_VARIABLE in os.environ
+_BASELINE_EVIDENCE = Path(_CSP_BASELINE_OVERRIDE or str(_DEFAULT_BASELINE_EVIDENCE))
 _BASELINE_IMAGE_REFUSAL = _BASELINE_EVIDENCE / "export-csp-baseline.json"
 _BASELINE_WORKER_REFUSAL = _BASELINE_EVIDENCE / "export-worker-csp-baseline.json"
 _BASELINE_IMAGE_REFUSAL_JSON = (
@@ -77,13 +92,6 @@ _BASELINE_WORKER_REFUSAL_JSON = (
     '"source": "http://127.0.0.1:18723/assets/pdfmake-Cm0-0bPI.js", "line": 2}'
 )
 _BASELINE_WORKER_REFUSALS = 11
-
-# The policy recorded on baseline c796de11: no blob: in img-src and no
-# worker-src, which is what produced both refusals.
-_BASELINE_POLICY = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"
-)
 
 # The exact rendered policy. Every directive is pinned so a future edit cannot
 # silently broaden script-src, connect-src, frame-ancestors or default-src.
@@ -161,6 +169,76 @@ def _csp_directives(policy: str) -> dict[str, list[str]]:
     return directives
 
 
+def _missing_evidence_reason(path: Path) -> str:
+    """Skip reason for provenance half when the operator-local evidence is absent."""
+    return (
+        f"recorded CSP evidence {path} is operator-local and absent; "
+        f"set {_CSP_BASELINE_DIR_VARIABLE} to the directory that holds it"
+    )
+
+
+def _load_recorded_violations(
+    path: Path, *, explicit: bool, override: str | None
+) -> dict[str, object]:
+    """Read recorded CSP violations, failing when the evidence was requested.
+
+    With ``MKOBI_CSP_BASELINE_DIR`` unset, absent operator-local evidence is
+    optional provenance and the test skips. Once the operator names a directory,
+    every problem with that directory or the file is a failure: a mistyped value
+    must never turn into a silent skip.
+    """
+    if explicit:
+        if override is None or not override.strip():
+            pytest.fail(
+                f"{_CSP_BASELINE_DIR_VARIABLE} is set but empty; an explicit "
+                f"request must name the directory holding {path}, or be unset to "
+                "skip the provenance half"
+            )
+        directory = path.parent
+        if not directory.exists():
+            pytest.fail(
+                f"{_CSP_BASELINE_DIR_VARIABLE}={override} does not exist; "
+                f"expected the directory holding {path}"
+            )
+        if not directory.is_dir():
+            pytest.fail(
+                f"{_CSP_BASELINE_DIR_VARIABLE}={override} is not a directory; "
+                f"expected the directory holding {path}"
+            )
+        if not path.is_file():
+            pytest.fail(
+                f"{path.name} is missing from the {_CSP_BASELINE_DIR_VARIABLE} "
+                f"directory {directory}; expected {path}"
+            )
+    elif not path.is_file():
+        pytest.skip(_missing_evidence_reason(path))
+
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        pytest.fail(
+            f"cannot read CSP evidence {path} selected by "
+            f"{_CSP_BASELINE_DIR_VARIABLE}: {error}"
+        )
+
+    try:
+        recorded = json.loads(text)
+    except json.JSONDecodeError as error:
+        pytest.fail(
+            f"CSP evidence {path} selected by {_CSP_BASELINE_DIR_VARIABLE} is not "
+            f"valid JSON: {error}"
+        )
+
+    if not isinstance(recorded, dict) or not isinstance(
+        recorded.get("violations"), list
+    ):
+        pytest.fail(
+            f"CSP evidence {path} selected by {_CSP_BASELINE_DIR_VARIABLE} must be "
+            f"a JSON object with a violations array; got {type(recorded).__name__}"
+        )
+    return recorded
+
+
 def _rendered_policy() -> str:
     matches: list[str] = re.findall(
         r'add_header\s+Content-Security-Policy\s+"([^"]*)"\s+always;',
@@ -178,6 +256,16 @@ def _image_allowance_only(template_text: str) -> str:
         "img-src 'self' data: blob:; worker-src 'self' blob:;",
         "img-src 'self' data: blob:;",
     )
+
+
+def _image_allowance_removed(policy: str) -> str:
+    """The rendered policy with the ``blob:`` token dropped from ``img-src``."""
+    granted = "img-src 'self' data: blob:;"
+    assert granted in policy, (
+        "the rendered policy no longer grants the img-src blob: allowance; "
+        "the negative control would be vacuous"
+    )
+    return policy.replace(granted, "img-src 'self' data:;")
 
 
 def _csp_header_values(headers: list[tuple[str, str]]) -> list[str]:
@@ -439,6 +527,11 @@ def test_rendered_policy_is_exactly_the_export_allowances() -> None:
     ]
 
 
+def test_rendered_policy_passes_the_export_checker() -> None:
+    """The real template satisfies the export policy checker with no failures."""
+    assert _export_policy_failures(_rendered_policy()) == []
+
+
 def test_rendered_policy_keeps_nginx_own_variables() -> None:
     """Only the body-size variable is substituted; nginx's own ``$`` tokens survive."""
     rendered = _rendered_config()
@@ -447,21 +540,33 @@ def test_rendered_policy_keeps_nginx_own_variables() -> None:
     assert "$host" in rendered
 
 
+def test_policy_checker_refuses_a_policy_without_the_image_blob() -> None:
+    """Falsifiable negative control: dropping the img-src blob: must be reported."""
+    policy = _rendered_policy()
+    without_image = _image_allowance_removed(policy)
+    assert without_image != policy
+    failures = _export_policy_failures(without_image)
+    assert any(failure.startswith("img-src") for failure in failures), (
+        "the export checker must report the removed img-src blob: allowance; "
+        f"got {failures}"
+    )
+
+
 def test_baseline_refused_the_png_blob() -> None:
-    """Negative control: baseline c796de11 recorded an img-src/blob refusal."""
-    recorded = json.loads(_BASELINE_IMAGE_REFUSAL.read_text(encoding="utf-8"))
-    assert len(recorded["violations"]) == 1
-    assert json.dumps(recorded["violations"][0]) == _BASELINE_IMAGE_REFUSAL_JSON
-    assert "blob:" not in _csp_directives(_BASELINE_POLICY)["img-src"]
-
-
-def test_baseline_image_only_allowance_still_refused_the_worker() -> None:
-    """Negative control: img-src ``blob:`` alone leaves no ``worker-src`` for the worker."""
-    recorded = json.loads(_BASELINE_WORKER_REFUSAL.read_text(encoding="utf-8"))
+    """Recorded provenance: baseline c796de11 recorded an img-src/blob refusal."""
+    recorded = _load_recorded_violations(
+        _BASELINE_IMAGE_REFUSAL,
+        explicit=_CSP_BASELINE_EXPLICIT,
+        override=_CSP_BASELINE_OVERRIDE,
+    )
     violations = recorded["violations"]
-    assert len(violations) == _BASELINE_WORKER_REFUSALS
-    assert all(json.dumps(item) == _BASELINE_WORKER_REFUSAL_JSON for item in violations)
+    assert isinstance(violations, list)
+    assert len(violations) == 1
+    assert json.dumps(violations[0]) == _BASELINE_IMAGE_REFUSAL_JSON
 
+
+def test_image_only_allowance_leaves_the_worker_refused() -> None:
+    """Artifact-free invariant: img-src blob: alone leaves no worker-src allowance."""
     template_text = _TEMPLATE.read_text(encoding="utf-8")
     image_only = _image_allowance_only(template_text)
     assert image_only != template_text
@@ -475,6 +580,153 @@ def test_baseline_image_only_allowance_still_refused_the_worker() -> None:
     assert "worker-src" not in directives
     # No worker-src means the worker falls back to default-src, which has no blob:.
     assert "blob:" not in directives["default-src"]
+
+
+def test_baseline_image_only_allowance_still_refused_the_worker() -> None:
+    """Recorded provenance: img-src blob: alone left no worker-src for the worker."""
+    recorded = _load_recorded_violations(
+        _BASELINE_WORKER_REFUSAL,
+        explicit=_CSP_BASELINE_EXPLICIT,
+        override=_CSP_BASELINE_OVERRIDE,
+    )
+    violations = recorded["violations"]
+    assert isinstance(violations, list)
+    assert len(violations) == _BASELINE_WORKER_REFUSALS
+    assert all(json.dumps(item) == _BASELINE_WORKER_REFUSAL_JSON for item in violations)
+
+
+def _write_evidence_document(directory: Path, text: str) -> Path:
+    """Write one evidence file into ``directory`` and return its path."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "export-csp-baseline.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_provenance_skips_when_unset_evidence_is_absent(tmp_path: Path) -> None:
+    """No explicit request and no default evidence: the provenance half skips."""
+    path = tmp_path / "export-csp-baseline.json"
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        _load_recorded_violations(path, explicit=False, override=None)
+    reason = str(skipped.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in reason
+    assert "operator-local and absent" in reason
+
+
+def test_provenance_reads_a_valid_explicit_directory(tmp_path: Path) -> None:
+    """A valid explicit directory returns the recorded document unchanged."""
+    document = {"violations": [{"directive": "img-src", "blocked": "blob"}]}
+    path = _write_evidence_document(tmp_path, json.dumps(document))
+    recorded = _load_recorded_violations(path, explicit=True, override=str(tmp_path))
+    assert recorded == document
+
+
+@pytest.mark.parametrize("override", ["", "   "])
+def test_provenance_fails_on_a_blank_override(tmp_path: Path, override: str) -> None:
+    """An explicit request with no directory must fail, not fall back or skip."""
+    path = tmp_path / "export-csp-baseline.json"
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _load_recorded_violations(path, explicit=True, override=override)
+    message = str(failed.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in message
+    assert str(path) in message
+
+
+def test_provenance_fails_on_a_nonexistent_directory(tmp_path: Path) -> None:
+    """A mistyped directory fails instead of skipping."""
+    directory = tmp_path / "absent"
+    path = directory / "export-csp-baseline.json"
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _load_recorded_violations(path, explicit=True, override=str(directory))
+    message = str(failed.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in message
+    assert "does not exist" in message
+    assert str(path) in message
+
+
+def test_provenance_fails_when_the_override_is_a_file(tmp_path: Path) -> None:
+    """A path that is not a directory fails instead of skipping."""
+    blocked = tmp_path / "not-a-directory"
+    blocked.write_text("not a directory", encoding="utf-8")
+    path = blocked / "export-csp-baseline.json"
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _load_recorded_violations(path, explicit=True, override=str(blocked))
+    message = str(failed.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in message
+    assert "is not a directory" in message
+    assert str(path) in message
+
+
+def test_provenance_fails_when_the_required_file_is_missing(
+    tmp_path: Path,
+) -> None:
+    """An existing directory without the required file fails instead of skipping."""
+    path = tmp_path / "export-csp-baseline.json"
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _load_recorded_violations(path, explicit=True, override=str(tmp_path))
+    message = str(failed.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in message
+    assert "is missing from" in message
+    assert str(path) in message
+
+
+def test_provenance_fails_when_the_file_is_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable file fails; the read is monkeypatched so root cannot mask it."""
+    path = _write_evidence_document(tmp_path, json.dumps({"violations": []}))
+    original = Path.read_text
+
+    def deny_evidence_read(self: Path, *args: object, **kwargs: object) -> str:
+        if self == path:
+            raise PermissionError("permission denied")
+        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", deny_evidence_read)
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _load_recorded_violations(path, explicit=True, override=str(tmp_path))
+    message = str(failed.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in message
+    assert "cannot read" in message
+    assert str(path) in message
+
+
+def test_provenance_fails_on_undecodable_evidence(tmp_path: Path) -> None:
+    """Invalid UTF-8 bytes fail with the path and variable named, not a codec dump."""
+    path = tmp_path / "export-csp-baseline.json"
+    path.write_bytes(b'\xff\xfe{"violations": []}')
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _load_recorded_violations(path, explicit=True, override=str(tmp_path))
+    message = str(failed.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in message
+    assert "cannot read" in message
+    assert str(path) in message
+
+
+def test_provenance_fails_on_malformed_json(tmp_path: Path) -> None:
+    """Evidence that is not JSON fails instead of skipping."""
+    path = _write_evidence_document(tmp_path, '{"violations": [')
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _load_recorded_violations(path, explicit=True, override=str(tmp_path))
+    message = str(failed.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in message
+    assert "is not valid JSON" in message
+    assert str(path) in message
+
+
+@pytest.mark.parametrize(
+    "document",
+    ["[]", "null", '{"other": 1}', '{"violations": {}}'],
+)
+def test_provenance_fails_on_unexpected_content(tmp_path: Path, document: str) -> None:
+    """Evidence that is not an object with a violations array fails."""
+    path = _write_evidence_document(tmp_path, document)
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _load_recorded_violations(path, explicit=True, override=str(tmp_path))
+    message = str(failed.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in message
+    assert "violations array" in message
+    assert str(path) in message
 
 
 def test_live_entrypoint_serves_the_export_policy() -> None:

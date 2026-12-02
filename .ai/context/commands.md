@@ -193,11 +193,18 @@ output. `backup` writes the dump inside the container and copies it out itself.
 | Focused frontend tests without coverage | `.\Makefile.ps1 fe-test-fast [file-filter ...]` |
 | Frontend tests (vitest) | `.\Makefile.ps1 fe-test` |
 | Aggregate lint, typecheck, full frontend coverage and migration drift | `.\Makefile.ps1 check` |
+| Regenerate the API capability inventory | `.\Makefile.ps1 api-inventory` |
+| Verify the committed inventory without writing | `.\Makefile.ps1 api-inventory -Check` |
 | Production frontend build | `npm --prefix frontend run build` |
 
 The frontend commands are host-native and require `.\Makefile.ps1 fe-install` once.
 `fe-test-fast` defaults to the shared enum tests and fails when no file matches the
 supplied filters.
+
+`api-inventory` runs `.ai/tools/generate_api_inventory.py` inside the `test-app`
+image and writes `.ai/context/api-inventory.json`; `-Check` compares the generated
+document with the committed one instead of writing. The `check` aggregate does not
+run it.
 
 ## Diagnostics and cleanup
 

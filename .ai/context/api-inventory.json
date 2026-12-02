@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-10-30T11:49:47Z",
+  "generated_at": "2026-12-02T08:00:10Z",
   "generator": "See docs/99-reference/api-capability-inventory.md > Maintenance",
   "operations": [
     {
@@ -226,6 +226,15 @@
       "method": "GET",
       "path": "/api/v1/dashboards/my",
       "response_model": "list[DashboardSummary]",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/api/v1/dashboards/packages",
+      "response_model": "DashboardPackageCatalogPage",
       "tags": [
         "dashboards"
       ]
