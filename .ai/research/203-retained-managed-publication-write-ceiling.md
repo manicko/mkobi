@@ -415,10 +415,13 @@ fifth arm and why AC1's "all arms" is read as the four measured arms (§2, D1/au
 
 **What would change the answer:** (i) a higher-`n` design with an A/A control at the same ceiling and a
 pre-registered materiality bound, so that a 1–3 s effect is identified rather than read off a 22 s
-two-sample range; or (ii) a mechanism with a bound above the 10 % bar — the measured head-room is **0 % of
-temp bytes and −1.8 % of server execute**, and the 16,000 arm's own execute spread (35.734–44.553 s;
-range 8.819 s, 24.7 % of the lower value) means **the wall is uninformative rather than neutral; no
-measured quantity points to a saving**.
+two-sample range; or (ii) a mechanism with a bound above the 10 % bar. The **structural levers show no
+saving** — temp bytes unchanged at 584,526,604 B, per-row server execute flat at 68.98 → 70.22 µs,
+per-statement execute doubling, arm-mean execute −1.80 % — and the 16,000 arm's own execute spread
+(35.734–44.553 s; range 8.819 s, 24.7 % of the lower value) makes the wall uninformative rather than
+neutral. The only positive movements are second-order and inseparable from host noise at n = 2 — P2's
+wall (+7.054 s in the pre-registered sign), P2's 4.00 s reader term and 36 fewer statements — so no
+measured quantity establishes a saving that could be projected against the 10 % bar.
 
 ## 9. Limits of this evidence
 
