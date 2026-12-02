@@ -34,8 +34,14 @@ pristine checkout cannot pass the gate without the production path being served.
 
 Negative controls recorded on baseline ``c796de11`` live in
 ``.ai/tmp/codex-b07-c796de11/`` and are reused verbatim: the image refusal and,
-with only the image allowance, the worker refusal. The final PNG/PDF download
-inspection on the shipped candidate is Codex-owned and is not produced here.
+with only the image allowance, the worker refusal. That evidence is
+operator-local and not committed, so each control is split in two: the
+artifact-free invariant (the baseline policy text and the image-only template
+render) always runs, while the recorded-provenance half (the exact JSON
+comparison) is skipped when the evidence directory is absent. Point
+``MKOBI_CSP_BASELINE_DIR`` at the directory holding the two JSON files to run
+the provenance half. The final PNG/PDF download inspection on the shipped
+candidate is Codex-owned and is not produced here.
 """
 
 import http.client
@@ -65,8 +71,13 @@ _NGINX_HEALTHCHECK_TARGET = "http://127.0.0.1/"
 # The only variable the production entrypoint substitutes.
 _RENDERED_BODY_SIZE = "512m"
 
-# Baseline evidence recorded on candidate c796de11 (Codex-owned).
-_BASELINE_EVIDENCE = _REPO_ROOT / ".ai" / "tmp" / "codex-b07-c796de11"
+# Baseline evidence recorded on candidate c796de11 (Codex-owned, operator-local).
+# It is not committed; MKOBI_CSP_BASELINE_DIR overrides the directory that holds
+# the two JSON files so an operator can point at their own copy.
+_DEFAULT_BASELINE_EVIDENCE = _REPO_ROOT / ".ai" / "tmp" / "codex-b07-c796de11"
+_BASELINE_EVIDENCE = Path(
+    os.environ.get("MKOBI_CSP_BASELINE_DIR", str(_DEFAULT_BASELINE_EVIDENCE))
+)
 _BASELINE_IMAGE_REFUSAL = _BASELINE_EVIDENCE / "export-csp-baseline.json"
 _BASELINE_WORKER_REFUSAL = _BASELINE_EVIDENCE / "export-worker-csp-baseline.json"
 _BASELINE_IMAGE_REFUSAL_JSON = (
@@ -159,6 +170,14 @@ def _csp_directives(policy: str) -> dict[str, list[str]]:
         if tokens:
             directives[tokens[0]] = tokens[1:]
     return directives
+
+
+def _missing_evidence_reason(path: Path) -> str:
+    """Skip reason for provenance half when the operator-local evidence is absent."""
+    return (
+        f"recorded CSP evidence {path} is operator-local and absent; "
+        "set MKOBI_CSP_BASELINE_DIR to the directory that holds it"
+    )
 
 
 def _rendered_policy() -> str:
@@ -447,21 +466,24 @@ def test_rendered_policy_keeps_nginx_own_variables() -> None:
     assert "$host" in rendered
 
 
-def test_baseline_refused_the_png_blob() -> None:
-    """Negative control: baseline c796de11 recorded an img-src/blob refusal."""
-    recorded = json.loads(_BASELINE_IMAGE_REFUSAL.read_text(encoding="utf-8"))
-    assert len(recorded["violations"]) == 1
-    assert json.dumps(recorded["violations"][0]) == _BASELINE_IMAGE_REFUSAL_JSON
+def test_baseline_policy_has_no_image_blob() -> None:
+    """Artifact-free invariant: the baseline policy never granted img-src blob:."""
     assert "blob:" not in _csp_directives(_BASELINE_POLICY)["img-src"]
 
 
-def test_baseline_image_only_allowance_still_refused_the_worker() -> None:
-    """Negative control: img-src ``blob:`` alone leaves no ``worker-src`` for the worker."""
-    recorded = json.loads(_BASELINE_WORKER_REFUSAL.read_text(encoding="utf-8"))
-    violations = recorded["violations"]
-    assert len(violations) == _BASELINE_WORKER_REFUSALS
-    assert all(json.dumps(item) == _BASELINE_WORKER_REFUSAL_JSON for item in violations)
+@pytest.mark.skipif(
+    not _BASELINE_IMAGE_REFUSAL.is_file(),
+    reason=_missing_evidence_reason(_BASELINE_IMAGE_REFUSAL),
+)
+def test_baseline_refused_the_png_blob() -> None:
+    """Recorded provenance: baseline c796de11 recorded an img-src/blob refusal."""
+    recorded = json.loads(_BASELINE_IMAGE_REFUSAL.read_text(encoding="utf-8"))
+    assert len(recorded["violations"]) == 1
+    assert json.dumps(recorded["violations"][0]) == _BASELINE_IMAGE_REFUSAL_JSON
 
+
+def test_image_only_allowance_leaves_the_worker_refused() -> None:
+    """Artifact-free invariant: img-src blob: alone leaves no worker-src allowance."""
     template_text = _TEMPLATE.read_text(encoding="utf-8")
     image_only = _image_allowance_only(template_text)
     assert image_only != template_text
@@ -475,6 +497,18 @@ def test_baseline_image_only_allowance_still_refused_the_worker() -> None:
     assert "worker-src" not in directives
     # No worker-src means the worker falls back to default-src, which has no blob:.
     assert "blob:" not in directives["default-src"]
+
+
+@pytest.mark.skipif(
+    not _BASELINE_WORKER_REFUSAL.is_file(),
+    reason=_missing_evidence_reason(_BASELINE_WORKER_REFUSAL),
+)
+def test_baseline_image_only_allowance_still_refused_the_worker() -> None:
+    """Recorded provenance: img-src blob: alone left no worker-src for the worker."""
+    recorded = json.loads(_BASELINE_WORKER_REFUSAL.read_text(encoding="utf-8"))
+    violations = recorded["violations"]
+    assert len(violations) == _BASELINE_WORKER_REFUSALS
+    assert all(json.dumps(item) == _BASELINE_WORKER_REFUSAL_JSON for item in violations)
 
 
 def test_live_entrypoint_serves_the_export_policy() -> None:
