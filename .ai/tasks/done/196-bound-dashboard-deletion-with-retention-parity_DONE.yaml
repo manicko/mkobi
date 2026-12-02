@@ -1,0 +1,109 @@
+id: '196'
+title: Bound dashboard deletion while preserving record retention
+roadmap_milestone: P08
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on:
+  - '195'
+
+source_reference: .ai/research/195-dashboard-delete-retention.md
+source_section: Decisions D1-D3 and sections 8-9
+evidence_reference: .ai/tmp/195-evidence/out/current_route_non_admin.json
+
+implementation:
+  A: >-
+    In DashboardService.delete_dashboard, use the existing relationship-free
+    dashboard lookup under the advisory rebuild lock. Keep authorization, the
+    missing-dashboard result, the call order and the service-owned transaction.
+  B: >-
+    In ManagedDashboardGuard.capture_owned_globals, use scalar ID and name
+    projections for the mapped Filter and Layout records in place of entity
+    loads and refreshes. Keep authorization, missing-object handling and the
+    ownership-drift error. Keep cleanup_owned_globals and its reference checks
+    after parent deletion.
+  C: >-
+    In DashboardRepository.delete only, delete the target's processing_logs
+    before the dashboard row, then rely on deployed foreign keys. Use
+    synchronize_session=False for both statements and keep the affected-row
+    found/not-found result. Ingestion batches detach with their members and
+    cleanup state intact. Keep exception handling and caller-owned commit.
+
+execution:
+  - >-
+    One DeepSeek implementer delivers A, B and C together and runs the focused
+    checks. One Codex reviewer can trace ownership and rollback in parallel
+    and independently checks the delivered SQL, schema and row dispositions.
+    A repo-only probe is useful for diagnosis. Acceptance uses the complete
+    HTTP route. Keep runtime checks sequential, within eight elapsed hours
+    total for implementation checks and acceptance.
+  - >-
+    Use the existing statement recorder, the managed guard fixtures, and a
+    disposable migrated PostgreSQL database. Use small populated fixtures and
+    keep a sibling as a control. No full import or reference-dashboard writes.
+    Preserve mapper defaults, cascade declarations, FK schema and public
+    responses. Processing-log schema or retention changes belong to 197.
+
+acceptance_criteria:
+  AC01: >-
+    Through the authenticated DELETE route, on a managed dashboard with three
+    graphs and 150 aggregate rows, capture zero aggregate or graph row
+    SELECTs after the advisory lock. Every dashboard SELECT is the scalar
+    lock read by ID or the existing cleanup layout-reference read. Include
+    access links, values, config, logs, settled and in-flight batches, and a
+    populated sibling.
+  AC02: >-
+    Between the advisory lock and the first DELETE, capture no eager
+    collection loads. Assert the forbidden query shapes from section 8,
+    item 2. Allow the existing single-row role and dashboard ACL checks.
+  AC03: >-
+    Capture exactly two deletes of the dashboard and its subordinate rows,
+    ordered processing_logs then dashboards. Other deletes may remove only
+    verified unreferenced owned filters and layouts, one object per statement.
+    No executemany in the delete request.
+  AC04: >-
+    Assert the full retention matrix against row identities. Target graphs,
+    aggregates, grants, filter links and values, processing config and logs
+    are removed. Ingestion batches retain their frozen context and status
+    with dashboard_id NULL, and member records remain identical. The sibling
+    remains unchanged row for row.
+  AC05: >-
+    A sibling's references to the target's verified owned layout and one
+    filter keep those objects alive. Remove the remaining unreferenced owned
+    filters and retain exactly the sibling's layout reference.
+  AC06: >-
+    Reuse the existing late cleanup rollback test and add the early failure
+    before cleanup from the research probe. Snapshot comparisons prove that
+    parent, logs, batches, owned objects and sibling data roll back together.
+  AC07: >-
+    Pin the order of log and dashboard DELETE statements in a regression
+    assertion. A log DELETE after the parent DELETE must fail this check.
+  AC08: >-
+    Deleting an unmanaged dashboard removes its filter links and keeps its
+    ordinary filter and layout objects. Preserve existing 204, 403 and
+    missing-dashboard 404 behavior.
+  AC09: >-
+    Pin the whole-request statement ceiling from the first passing composite
+    run on the fixed fixture. A hidden synchronization SELECT or eager load
+    must fail the regression. Record the count and query classes.
+  AC10: >-
+    Compare live pg_constraint FK definitions to Base.metadata in both
+    directions, including child and target columns and delete action. Require
+    the eight expected tables referencing dashboards. Graphs, access links,
+    dashboard filters, processing configs, aggregates and filter values use
+    CASCADE. Processing logs and ingestion batches use SET NULL.
+  AC11: >-
+    On the populated fixture, check all eight child tables for remaining
+    references to the deleted ID and verify member identity and parent batch
+    links. Prove that retained batches are detached and no child rows are
+    orphaned. The behavioral check is required in addition to FK inventory.
+  AC12: >-
+    A detached in-flight batch with an editor uploader fails with
+    PERMISSION_DENIED after the ACL rows disappear, cannot publish, and
+    remains eligible for cleanup. Keep the worker's current behavior.
+  AC13: >-
+    Keep the existing graph delete cascade regression green. Deleting one
+    graph still removes its own aggregates and preserves sibling graphs.
