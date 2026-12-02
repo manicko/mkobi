@@ -114,6 +114,12 @@ describe('sharedErrorMessages', () => {
     ).toBe('Dashboard data requires reupload')
   })
 
+  it('contains the managed package query required message', () => {
+    expect(sharedErrorMessages[ErrorCode.DASHBOARD_PACKAGE_QUERY_REQUIRED]).toBe(
+      'This dashboard is package-bound; it must be read through the package query endpoint',
+    )
+  })
+
   it('all messages are in English', () => {
     const cyrillicPattern = /[а-яё]/i
     Object.values(sharedErrorMessages).forEach((message) => {
