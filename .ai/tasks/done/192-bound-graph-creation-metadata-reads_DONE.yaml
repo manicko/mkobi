@@ -1,0 +1,66 @@
+id: '192'
+title: Bound metadata reads during graph creation
+roadmap_milestone: P06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on:
+  - '190'
+
+source_reference: .ai/tmp/validate-190.md
+source_section: W1 graph creation refresh
+
+description: >-
+  GraphRepository.create flushes a new graph and then refreshes it with the
+  mapper's eager relationship defaults. The validator captured a dashboard-wide
+  aggregate fetch from this refresh even though the new graph had no aggregates.
+  Both POST /api/v1/graphs and package apply use this repository method. The
+  public create path also enters ManagedDashboardGuard.mutation before the
+  insert. Verify that the full create path stays independent of retained volume.
+
+implementation:
+  - >-
+    Use the populated scalar columns from the existing flush if PostgreSQL
+    returned all required fields. If an explicit read is needed, use a
+    column-only refresh or the existing metadata-only query pattern. Prove all
+    GraphRead fields are available without implicit I/O, including generated
+    id and created_at, and preserve both generated and supplied IDs.
+  - >-
+    Trace SQL for the public create guard on an existing populated dashboard.
+    If its current dashboard load hydrates aggregates, reuse the existing
+    relationship opt-out only for this scalar guard path. Keep advisory
+    locking, permission checks, package-managed mutation refusal, transaction
+    ownership and error behavior. Package apply already uses the guarded
+    metadata load. Measure the create boundary there without suppressing
+    legitimate package count or preview queries.
+  - >-
+    Keep the fix local to graph creation and its guard call where evidenced.
+    Leave mapper defaults, cascades, update/delete behavior, worker paths and
+    schema intact. Update stale repository comments about the create path.
+
+execution:
+  - >-
+    One DeepSeek implementer captures failing-before SQL and implements the
+    smallest supported change. One Codex reviewer can trace the transaction
+    and public caller paths in parallel, then accepts the evidence after handoff.
+  - >-
+    Reuse the 190 statement recorder and existing graph and package provisioning
+    suites. Use a small owned populated fixture. Allow four elapsed hours total
+    for the implementation checks and independent acceptance. Run any
+    load-generating checks sequentially. No full import or reference-stack writes.
+
+acceptance_criteria:
+  - >-
+    On a populated dashboard, deterministic statement capture shows no
+    aggregated_data row reads from GraphRepository.create or from the public
+    create guard and response path. The public endpoint returns the same
+    status and scalar response contract. The new regression fails on the
+    original refresh.
+  - >-
+    Package apply creates a graph through the same repository seam without
+    relationship hydration. Focused checks verify response fields, dashboard
+    scope, protected mutations, apply/rollback and retention of existing
+    aggregate rows. Keep the 190 read and delete-orphan regressions green.
