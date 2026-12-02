@@ -18,16 +18,17 @@ from mkobi.interfaces.repository_interfaces import IDashboardRepository
 
 logger = get_logger(__name__)
 
-#: Dashboard relationships no public metadata read consumes.
+#: Dashboard relationships no metadata read consumes.
 #:
 #: Every one is ``lazy="selectin"`` on the model, so an unadorned entity read
 #: fires a batched select for each. Two of them reach ``aggregated_data`` -- the
 #: dashboard's own, and ``Graph.aggregated_data`` transitively, because loading
 #: ``graphs`` loads ``Graph`` instances whose relationship is also eager -- which
 #: is why a metadata read scaled with stored aggregate volume. They are refused
-#: by name rather than with a wildcard: a wildcard also covers ``layout`` (the one
-#: relationship the detail DTO reads) and no option ordering reliably brings it
-#: back, while naming the refusals keeps the single allowed load explicit.
+#: because no caller reads them. ``layout`` is deliberately not in the list: the
+#: detail and update responses serialise it, and a named ``selectinload`` would
+#: override a wildcard anyway; naming the refusals keeps that one allowed load
+#: visible.
 _UNUSED_RELATIONSHIPS = (
     "accesses",
     "users",
@@ -43,11 +44,16 @@ _UNUSED_RELATIONSHIPS = (
 def _metadata_only(*, with_layout: bool = False):
     """Loader options for a dashboard metadata read.
 
-    Refuses every relationship the DTO never reads, so the read is bounded and
-    independent of the aggregate volume, and any accidental access raises an
-    ``InvalidRequestError`` instead of silently loading. ``layout`` is loaded
-    only where the caller needs it: the detail DTO reads scalars plus ``layout``,
-    the list DTOs read scalars only.
+    Refuses the eight relationships no caller reads, so the read is bounded and
+    independent of the aggregate volume, and an accidental access to one raises
+    an ``InvalidRequestError`` instead of silently loading. ``layout`` is not
+    refused: it is ``lazy="selectin"`` on the mapper, so every metadata read
+    loads it through the mapper default whether or not ``with_layout`` is set.
+    ``with_layout=True`` adds the explicit ``selectinload`` for the callers whose
+    response serialises it; that documents the dependency and keeps the read
+    independent of a future mapper-default change. ``with_layout=False`` does
+    not suppress the load, so a caller that truly must not read ``layout`` needs
+    a different helper.
     """
     options = [raiseload(getattr(dashboard_model.Dashboard, name))
                for name in _UNUSED_RELATIONSHIPS]
@@ -190,11 +196,14 @@ class DashboardRepository(IDashboardRepository):
     ) -> dashboard_model.Dashboard | None:
         """Update dashboard data with bounded metadata reads.
 
-        The lookup and the post-write reload use the same query-local metadata
-        policy as the read methods, so neither loads ``graphs``, the dashboard's
-        own ``aggregated_data``, or any other relationship. A read-back is still
-        required: a database trigger owns ``updated_at``, so the flushed
-        instance is stale until the row is fetched again.
+        The lookup and the post-write reload refuse the eight relationships no
+        caller reads -- including ``graphs`` and the dashboard's own
+        ``aggregated_data`` -- so neither touches the retained aggregate volume.
+        Both do load ``layout``: it is ``lazy="selectin"`` on the mapper, and the
+        read-back names it explicitly because the response serialises it.
+
+        A read-back is still required: a database trigger owns ``updated_at``,
+        so the flushed instance is stale until the row is fetched again.
 
         The read-back re-selects the metadata with ``populate_existing`` rather
         than refreshing the instance. The public PUT path loads the dashboard
@@ -202,8 +211,17 @@ class DashboardRepository(IDashboardRepository):
         already holds a scalar-only instance; a plain select would return it
         without re-reading the trigger's timestamp, while ``refresh`` would
         re-apply the mapper's eager defaults. ``populate_existing`` re-reads the
-        stored columns and reloads the ``layout`` the response serialises, and
-        keeps every other relationship refused.
+        stored columns, and the metadata policy reloads ``layout``.
+
+        ``populate_existing`` reloads the instance under that policy: previously
+        loaded collections are expired and their ``raiseload`` raises on access.
+        A previously loaded to-one is not expired that way and can keep a stale
+        value. The returned instance is therefore safe for the scalar columns
+        (``id``, ``name``, ``description``, ``config``, ``layout_id``,
+        ``created_by``, ``created_at``, ``updated_at``) and for ``layout``; do
+        not read any other relationship from it. ``processing_config`` is the
+        only other to-one, and it can be stale on the package-create arm, where
+        ``create``'s refresh loaded it earlier in the same session.
 
         Args:
             id: Dashboard identifier (UUID).
