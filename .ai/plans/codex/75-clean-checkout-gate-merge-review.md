@@ -104,9 +104,10 @@ baselines. Parallel architecture/performance plans and dirty files were preserve
 ## Integrated-gate evidence (task 199)
 
 Final record, 2026-12-02, on candidate `5ce132aa` (branch `codex/199-integrated-gate`),
-which carries both the fix branch and the integration lineage. This is the complete gate
-measured on the final candidate and it supersedes the earlier `e9d534c9` reading; every
-other section of this review is unchanged. Raw logs are operator-local under
+which carries both the fix branch and the integration lineage. The backend gate was measured
+at `5ce132aa`; the migration and frontend checks were carried from `e9d534c9`, with the
+justification given in their sections. This record supersedes the earlier `e9d534c9` reading;
+every other section of this review is unchanged. Raw logs are operator-local under
 `.ai/tmp/199-integrated-gate/` in the candidate worktree (git-ignored); they are referenced
 by filename and are not portable acceptance artifacts.
 
@@ -117,14 +118,48 @@ by filename and are not portable acceptance artifacts.
 | Merge commit | `c6a0ea0f`; tree `976ca3f7e397d7bcf8e8d19cc0febcf2972e3abb` (equals the simulated merge; no conflicts) |
 | Final candidate under test | `5ce132aa` — `fix(tests): name the evidence path for undecodable CSP evidence` |
 
-`5ce132aa` changes only `tests/test_nginx_edge_listener.py`: recorded evidence that cannot be
-decoded now fails with the variable and path named, and one regression test covers it. It
-touches no production module, schema, frontend source or runtime dependency, so the single
-extra test is the only behavioural difference against `e9d534c9`.
+`5ce132aa` changes only `tests/test_nginx_edge_listener.py`, in exactly two ways: the evidence
+read failure now catches `UnicodeError` alongside `OSError` (`except (OSError, UnicodeError)`)
+so undecodable evidence fails with the variable and path named, and one regression test writes
+invalid UTF-8 bytes and asserts that message. Those two deltas — the handler branch and the
+added test — are the only behavioural difference against `e9d534c9`; no production module,
+schema, frontend source or runtime dependency is touched.
+
+### Commands used
+
+Host-port environment: gate project `mkobi-199` publishes DB 25434 / Redis 26381 / app 28001;
+migration project `mkobi-199-mig` publishes DB 25436 / Redis 26383 / app 28003.
+
+Backend complete gate and migration checks:
+
+```bash
+docker compose -p mkobi-199 -f docker/docker-compose.test.yml build test-app
+docker compose -p mkobi-199 -f docker/docker-compose.test.yml up -d --wait --wait-timeout 240 test-db test-redis
+docker compose -p mkobi-199 -f docker/docker-compose.test.yml run --rm --no-deps -e COVERAGE_FILE=/tmp/.coverage test-app pytest --cov=src/mkobi --cov-report=term-missing
+
+docker compose -p mkobi-199-mig -f docker/docker-compose.test.yml run --rm test-migrate
+docker compose -p mkobi-199-mig -f docker/docker-compose.test.yml run --rm test-migrate alembic check
+```
+
+Frontend, from the repository root:
+
+```bash
+npm --prefix frontend ci --no-audit --no-fund
+npm --prefix frontend run test -- --coverage.reportsDirectory=<dir> --reporter=default --reporter=json --outputFile.json=<file>
+npm --prefix frontend run lint
+npm --prefix frontend run build -- --outDir <dir>
+```
+
+Host checks, with `UV_PROJECT_ENVIRONMENT=C:\py_dev\mkobi\.venv`:
+
+```bash
+uv run --no-sync pytest -q --no-cov tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py
+uv run --no-sync pytest -q --no-cov tests/test_nginx_edge_listener.py -rs
+```
 
 ### Backend complete covered gate — failed
 
-`backend-gate.log`, serial, coverage enabled, project `mkobi-199`:
+`backend-gate.log`, serial, coverage enabled, project `mkobi-199`, measured at `5ce132aa`:
 
 | Measure | Result |
 | --- | --- |
@@ -150,13 +185,14 @@ is empty. The test was last changed by `93914b79`; `9e4d5690` moved the head to
 task-199 regression. The combined gate is therefore **not green**, and the failed
 criterion is recorded here exactly as observed.
 
-### Migration validation — passed
+### Migration validation — passed, measured at `e9d534c9`
 
 `migration-check.log`, isolated project `mkobi-199-mig`: `alembic upgrade head` applied
 `000000000000 → 1 → 2 → 3 → 5`, exit 0; `alembic check` printed
-"No new upgrade operations detected.", exit 0. The migration inputs are identical at
-`5ce132aa`, whose only change is a test module. Teardown removed only this project's
-containers, volumes and network.
+"No new upgrade operations detected.", exit 0. The log was produced at `e9d534c9`, and the
+migration inputs are identical at `5ce132aa`, whose only change is the Python nginx test
+module, so the result carries over to the final candidate. Teardown removed only this
+project's containers, volumes and network.
 
 ### Frontend — passed, measured at `e9d534c9`
 
@@ -176,8 +212,8 @@ There is no separate `typecheck` script; `tsc -b` runs inside `build`.
 
 ### Focused and host validation — passed
 
-Measured on `5ce132aa`; the host runs used Python 3.14.0, pwsh 7,
-`UV_PROJECT_ENVIRONMENT=C:\py_dev\mkobi\.venv` and `--no-sync`.
+The image and host rows below were measured on `5ce132aa`; the host runs used Python 3.14.0,
+pwsh 7, `UV_PROJECT_ENVIRONMENT=C:\py_dev\mkobi\.venv` and `--no-sync`.
 
 | Check | Result |
 | --- | --- |
@@ -192,13 +228,25 @@ empty or whitespace override, nonexistent directory, file-as-directory, missing 
 malformed JSON and wrong-content JSON each yield a nonzero pytest verdict naming the
 variable and path; the unreadable file is covered by a monkeypatched unit test.
 
-Fail-closed proof: the pre-fix helper with an explicit missing directory produced
-1 passed and 2 skipped at exit 0. The same module plus only the new regression test
-failed with `NameError` at exit 1. A valid-directory control passed. Deleting the
-checker's `img-src` rule made the new policy test fail.
+Fail-closed proof, cited from the logs under `.ai/tmp/199-integrated-gate/logs/`:
+
+| Proof | Log | Result |
+| --- | --- | --- |
+| Pre-fix module with `MKOBI_CSP_BASELINE_DIR` set to an absent directory | `proof-old-helper.log` | 2 skipped, exit 0 |
+| Same setting with the fixed module | `proof-old-helper.log` | 2 failed, exit 1; each message names `MKOBI_CSP_BASELINE_DIR` and the evidence path |
+| Checker's `img-src` branch removed | `proof-mutation.log` | 1 failed, 4 passed, 24 deselected, exit 1; `the export checker must report the removed img-src blob: allowance; got []` |
+
+Together these show that an explicit but absent evidence directory used to pass silently and
+now fails closed, and that the replacement policy test is falsifiable rather than tautological.
 
 `5ce132aa` closes the undecodable case: evidence that cannot be decoded now fails with the
 variable and the path named, and the pre-fix helper reported the raw codec error instead.
+
+`.ai/tmp/199-integrated-gate/logs/` also retains earlier standalone runs made before
+`5ce132aa`: `host-nginx-edge.log` (26 passed, 2 skipped), `host-pwsh-complement.log`
+(34 passed in 49.70 s) and `matrix-*.log` (28 collected). They are kept for audit; the
+canonical results are `host-checks.log` and `backend-gate.log` at the final candidate, and
+none of these files was removed.
 
 ### Isolation and ownership
 
