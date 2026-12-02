@@ -23,13 +23,15 @@ reference system was touched. Deliverable of task 203 (archived byte-identically
 
 ## 0. What was asked, and what this closes
 
-Task 200 measured the retained path once per ceiling and reported an 18.03 s reversal in favour of the
-smaller write, of which **9.33 s sat in the reader residual** and the WAL difference (+25.7 %) could not
-be separated from one extra checkpoint. It recorded that reversal as **suggestive, not established**, and
-named the next unit: *a paired, reversed retained-table test at 16,000 rows with `wal_records`/`wal_fpi`/
-`wal_buffers_full` and the checkpoint count inside each window* (200 §9, §12). Task 203 is that unit and
-nothing else: four retained publications, one fixed artifact, the same host, the same decision rule fixed
-before the first container.
+Task 200 measured the retained path once per ceiling and reported an **18.03 s reversal against the
+smaller write** — the 4,000-row arm was slower (A_ret 127.577 s vs B_ret 145.604 s) — of which **9.33 s
+sat in the reader residual** and the WAL difference (+25.7 %) could not be separated from one extra
+checkpoint. It recorded that reversal as **suggestive, not established**, and named the next unit: *a
+paired, reversed retained-table test at 16,000 rows with `wal_records`/`wal_fpi`/`wal_buffers_full` and
+the checkpoint count inside each window* (200 §9, §12). Task 203 is that unit and nothing else: four
+retained publications, one fixed artifact, the same host, the same decision rule fixed before the first
+campaign container (one disclosed identity-only container preceded it; see
+`.ai/tmp/203/preregistration.md` §Disclosure).
 
 ## 1. Identity
 
@@ -42,8 +44,8 @@ before the first container.
 | 187 inputs | `data_table_20261023-114606_18.csv.gz` 10,079,750 B `5bf0f7c377767c1d…`; `…_19.csv.gz` 9,470,501 B `38add8e083eb27e6…` |
 | Database | `postgres@sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650` = **PostgreSQL 18.6**, `--cpus 2 --memory 2g --memory-swap 2g`, container `mkobi-203-db`, label `mkobi.task=203` |
 | DB settings (measured) | `shared_buffers=128 MB`, **`work_mem=4 MB`**, `temp_buffers=8 MB`, `maintenance_work_mem=64 MB`, `effective_cache_size=4 GB`, `fsync=on`, `synchronous_commit=on`, `full_page_writes=on`, `wal_level=replica`, `wal_compression=off`, `max_wal_size=1 GB`, `min_wal_size=80 MB`, `checkpoint_timeout=300 s`, `checkpoint_completion_target=0.9`, `max_parallel_workers_per_gather=2`, `jit=on`, `autovacuum=on`, `track_counts=on`, `stats_fetch_consistency=cache`, **`log_checkpoints=on`**; diagnostic-only additions `log_min_duration_statement=0`, `log_temp_files=0`, `log_parameter_max_length=0`, `log_line_prefix='%m [%p] '` |
-| Schema | Alembic head `000000000005`, recreated per arm. Seven aggregate indexes: pkey 12.9 MB, `dashboard_graph` 3.9 MB, `dashboard_graph_audience` 4.2 MB, `dashboard_id` 3.7 MB, `dims_gin` 19.4 MB, `graph_id` 3.8 MB, `uq_aggregated_data_dashboard_graph_dims` **329,048,064 B (313.8 MiB)** after one publication |
-| Client | project image, **4 CPU / 5 GiB / no swap** (`run_probe.py`: `--cpus 4 --memory 5g --memory-swap 5g`), loopback-only database, no broker in the measured path. **No POLARS setting is supplied** by `create_env.py`, `run_probe.py` or the build; the probe process exports `POLARS_MAX_THREADS=1` as an inert leftover from the 200 harness, and **preparation is not part of the measured path** in 203 (the artifact is replayed, never prepared), so no merge or Polars setting can affect any measured number |
+| Schema | Alembic head `000000000005`, recreated per arm. Seven aggregate indexes **after the measured publication (two publications in the recreated database)**, from `receipts/arm-a1.json` `environment`: `aggregated_data_pkey` 25,706,496 B, `dashboard_graph` 8,413,184, `dashboard_graph_audience` 8,609,792, `dashboard_id` 7,987,200, `dims_gin` 33,300,480, `graph_id` 8,216,576, `uq_aggregated_data_dashboard_graph_dims` **347,308,032 B (331.2 MiB)**; `aggregated_data` heap 1,774,755,840 B. After a **single** publication the same indexes were 12,861,440 / 3,842,048 / 4,202,496 / 3,727,360 / 19,374,080 / 3,751,936 / 329,121,792 B (`receipts/dry-run-2.json`), so the difference is the extra publication, not a schema difference |
+| Client | project image, **`--cpus 4 --memory 5g --memory-swap 5g`**, loopback-only database, no broker in the measured path. The **probe process sets `POLARS_MAX_THREADS=1`** (inherited from the 200 harness), and it **governs the parquet decode in the measured reader** (`pl.scan_parquet`, `data/processing/package_batch.py:935`, called from the worker's `store_prepared` reader path) — identically in every arm. **Preparation/merge is not in the measured path** in 203 because the artifact is replayed, never prepared |
 | Limits | B07 unchanged: 35 members, 16 MiB compressed/member, 384 MiB total compressed, 256 MiB expanded/member, 5 GiB total expanded, 2 GiB intermediate, 20 M aggregate rows, 2400 s job timeout; `chunk_rows=2000`, `execution_lease=120 s`, `heartbeat=20 s`, `statement_timeout=30 s`, `lock_timeout=5 s`, pool `10/20` |
 | Write bound | `StorageManager.ROWS_PER_STATEMENT = 65535 // 4 = **16,383**`; the harness asserts `ceiling < 16,383` itself, because the import-time guard cannot see a runtime assignment |
 | Broker | owned `redis:7.4-alpine`, upload rate limiter only, outside every measured interval |
@@ -66,7 +68,11 @@ graph UUIDs, new relfilenodes, different page fill and LSN by construction.
 
 **One process per arm.** Each arm is its own `docker run --rm … --spec <arm>`, so
 `PUBLICATION_ROWS_PER_WRITE` cannot leak between arms and the RSS peak is per arm. Strict order
-`a1 → b1 → b2 → a2`, no overlap, one load-generating step at a time.
+`a1 → b1 → b2 → a2`, no overlap, one load-generating step at a time. **"All arms" means these four
+measured arms**, which share the byte-identical artifact. The failure gate, had it been triggered, would
+have run through the production `run_ingestion_batch`, which always re-prepares, so its prepared bytes
+would *not* have been byte-identical; AC1's "identical prepared artifact … in all arms" is therefore read
+as the four measured arms, and the reading is disclosed rather than implied (D1, audit M2).
 
 **The only experimental variable** is `mkobi.workers.ingestion_batch_worker.PUBLICATION_ROWS_PER_WRITE`
 (read once at the top of `store_prepared`), set to the arm ceiling in the probe process. No production
@@ -346,7 +352,8 @@ try: the pair that contains B1 is the pair whose delta is negative for the candi
 
 ## 8. Decision — the rule, field by field
 
-Copied from `.ai/tmp/203/preregistration.md` §2 (D7 verbatim, written before the first container):
+Copied from `.ai/tmp/203/preregistration.md` §2 (D7 verbatim, written before the first campaign container;
+one disclosed identity-only container preceded it — see the pre-registration's §Disclosure):
 
 > *Credible publication signal* iff both pair deltas are positive (`S_P1 > 0` and `S_P2 > 0`) **and** at
 > least one of: (a) both pair deltas exceed `V`, or (b) server execute falls by ≥ 5 % at 16,000 with the
@@ -402,13 +409,16 @@ verify the original data/options/revision remain, and the normal worker records 
 condition did not hold, so 203 did not run it. The boundary that remains untested by 203 is precisely the
 one 200 could not reach either: **a real-worker terminal-`failed` settlement after a successful candidate
 flush** — reachable only through `run_ingestion_batch` with the committed lease still live, and 200's
-recorded `preparing` boundary stands unchanged.
+recorded `preparing` boundary stands unchanged. That gate would also have published its own preparation,
+not the pinned artifact (`run_ingestion_batch` always re-prepares), which is why it is a gate and not a
+fifth arm and why AC1's "all arms" is read as the four measured arms (§2, D1/audit M2).
 
 **What would change the answer:** (i) a higher-`n` design with an A/A control at the same ceiling and a
 pre-registered materiality bound, so that a 1–3 s effect is identified rather than read off a 22 s
-two-sample range; or (ii) a mechanism with a bound above the 10 % bar — this experiment puts the whole
-lever's measured head-room at **0 % of temp bytes and −1.8 % of server execute**, which no noise
-correction can turn into a saving.
+two-sample range; or (ii) a mechanism with a bound above the 10 % bar — the measured head-room is **0 % of
+temp bytes and −1.8 % of server execute**, and the 16,000 arm's own execute spread (35.734–44.553 s;
+range 8.819 s, 24.7 % of the lower value) means **the wall is uninformative rather than neutral; no
+measured quantity points to a saving**.
 
 ## 9. Limits of this evidence
 
@@ -486,6 +496,13 @@ Each `run_arm.py` takes one `docker stats` snapshot, launches **one** probe cont
 (`--spec <arm> --out /receipts/arm-<arm>.json`), snapshots again, and exports the measured window with
 `docker logs --since <start> --until <end> mkobi-203-db > logs/db-<arm>.log`.
 
+**Reproduction fidelity, stated.** The delivered `run_arm.py` contains the corrected `{{.MemPerc}}`
+template; **the campaign itself ran the earlier `{{.MemPercent}}` version**, which is why the per-arm
+`docker stats` files are empty. That template bug is a **reporting defect, not a harness defect that
+invalidated a run** — no measured window, gate or rule input reads it — so under D7 it did **not** trigger
+a schedule restart. A re-run reproduces the protocol with working stats capture and no change to any
+measured quantity.
+
 Artefacts (all under `.ai/tmp/203/`): `preregistration.md`, `probe203.py`, `run_probe.py`, `run_arm.py`,
 `analyse_arms.py`, `pin_artifact.py`, `verify_pin_after.py`, `make_receipt.py`, `create_env.py`,
 `teardown_203.py`, `artifact-fixed/`, `build/`, `receipts/{artifact-pin,artifact-pin-after,
@@ -520,7 +537,7 @@ recorded in `.ai/plans/codex/72-managed-import-performance.md`, not in the YAML.
 | `.ai/tasks/done/203-test-larger-managed-writes-on-retained-data_DONE.yaml` | the task (archived byte-identically with this report) |
 | `.ai/tmp/203-audit/audit-203.md` | signed pre-execution audit (no blockers; complex/high) |
 | `.ai/tmp/203/decisions.md` | Tech Lead decisions D1–D14 |
-| `.ai/tmp/203/preregistration.md` | the decision rule, fixed before the first container |
+| `.ai/tmp/203/preregistration.md` | the decision rule, fixed before the first campaign container (one disclosed identity-only container preceded it) |
 | `.ai/research/200-managed-publication-write-cost.md` | the prior unit (4,000 vs 8,000, fresh + one retained pair) |
 | `.ai/tmp/203/receipts/*.json` | every unedited receipt named above |
 
