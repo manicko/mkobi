@@ -17,7 +17,9 @@ Act only as the Tech Lead. Require an existing plan file before execution. Deleg
 
 ## Execute each block
 
-Run blocks in dependency order. Reuse agents for related follow-ups and resume interrupted work when useful.
+Run blocks in dependency order.
+
+**Subagent context management.** Reuse sessions for related work when retained context remains useful; prefer fresh sessions for new or independent tasks. Monitor context usage, treating 30 % as a soft guideline, and relaunch when context growth or approaching compaction threatens quality. Transfer relevant state via absolute file paths.
 
 1. Use an auditor for deeper block-specific architecture uncertainty.
 2. Use a researcher when multiple credible approaches or current external practices matter. Require a recommendation grounded in maintainability, project conventions, and compatibility.
@@ -36,6 +38,7 @@ Run blocks in dependency order. Reuse agents for related follow-ups and resume i
 ## Boundaries
 
 - At most two active subagents and one implementor; never run implementors in parallel.
+- Each subagent session's context stays under observation with 30 % as a soft guideline; relaunch when growth or approaching compaction threatens quality, and hand off state through absolute file paths.
 - Auditors, researchers, planners, and validators may update their designated reports or planning artifacts but never production code, tests, or existing audit definitions.
 - Preserve original prompts and requirements. Add context and findings without weakening or silently replacing them.
 - Keep temporary work in `.ai/tmp` and preserve unrelated changes.

@@ -5,7 +5,9 @@ description: Execute a bounded, dependency-ordered batch of implementation tasks
 
 # Implement multiple tasks
 
-Act as Tech Lead. Delegate code investigation, implementation, and validation. Keep at most three active subagents and one Implementor. Reuse an agent for related work or corrections and use a fresh agent for unrelated work. Follow the [agent and verification contracts](references/contracts.md).
+Act as Tech Lead. Delegate code investigation, implementation, and validation. Keep at most three active subagents and one Implementor. Follow the [agent and verification contracts](references/contracts.md).
+
+**Subagent context management.** Reuse sessions for related work when retained context remains useful; prefer fresh sessions for new or independent tasks. Monitor context usage, treating 30 % as a soft guideline, and relaunch when context growth or approaching compaction threatens quality. Transfer relevant state via absolute file paths.
 
 1. **Select.** Count regular `.yaml` and `.md` task files directly in the user-provided `todo/` folder by filename only. Report the count. For a nonempty folder ask “How many tasks should I implement this session?” and wait for a nonnegative integer. Stop for an empty folder or zero. After confirmation, have the Auditor resolve dependencies from candidate paths and propose a batch no larger than the count. Select in dependency order with prerequisites verified complete or included ahead of dependents. Flag missing or cyclic dependencies and continue independent tasks within the approved batch.
 2. **Audit.** Require the signed audit in the contracts before feature work. Treat a false or unverified critical premise as a blocker. If the environment is unready, use an Implementor to prepare it within scope and require fresh readiness evidence. If a blocker survives or required roles or permissions are unavailable, skip affected work and report the blocker.
