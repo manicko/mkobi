@@ -275,13 +275,14 @@ class DashboardRepository(IDashboardRepository):
         deliberately not used here because they would load the whole retained
         volume first.
 
-        ``processing_logs`` is deleted explicitly and *before* the dashboard row.
-        Its deployed rule is ``ON DELETE SET NULL``, which would retain the
-        history, while dashboard deletion's contract is that the history dies
-        with the dashboard. The statement must run first because the foreign key
-        nulls the column as soon as the parent row is gone. ``SET NULL`` on
-        ``ingestion_batches`` is the intended disposition: the batches detach and
-        survive with their members and cleanup state.
+        ``processing_logs`` is also deleted explicitly, and *before* the
+        dashboard row. The deployed rule is now ``ON DELETE CASCADE``, so the
+        foreign key enforces the same disposition for every other delete path;
+        keeping this statement makes the delete explicit and ordered inside this
+        transaction, independent of the FK action, and keeps the ordering fence
+        meaningful. ``SET NULL`` on ``ingestion_batches`` is the intended
+        disposition: the batches detach and survive with their members and
+        cleanup state.
 
         ``synchronize_session=False`` keeps the delete purely set-based; nothing
         in this path needs in-session synchronisation and the service owns the

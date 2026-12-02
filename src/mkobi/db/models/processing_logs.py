@@ -36,7 +36,7 @@ class ProcessingLog(Base):
 
     dashboard_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("dashboards.id", ondelete="SET NULL"),
+        ForeignKey("dashboards.id", ondelete="CASCADE"),
         nullable=True,
     )
 

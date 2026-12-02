@@ -141,6 +141,10 @@ class Dashboard(Base):
     )
 
     # Relationship with processing logs
+    # Inert for dashboard deletion after task 196: DashboardRepository.delete
+    # issues a Core DELETE and the deployed FK is ON DELETE CASCADE. The
+    # cascade still governs ORM unit-of-work deletes on any other path, so it is
+    # kept (removal deserves its own evidence).
     processing_logs: Mapped[list[ProcessingLog]] = relationship(
         "ProcessingLog",
         back_populates="dashboard",

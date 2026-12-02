@@ -88,7 +88,7 @@ EXPECTED_CHILD_TABLES = {
     "graphs": "CASCADE",
     "ingestion_batches": "SET NULL",
     "processing_configs": "CASCADE",
-    "processing_logs": "SET NULL",
+    "processing_logs": "CASCADE",
 }
 
 
