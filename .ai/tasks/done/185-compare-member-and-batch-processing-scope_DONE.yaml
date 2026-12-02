@@ -1,0 +1,122 @@
+id: '185'
+title: Compare per-member, grouped and whole-batch preparation architectures
+roadmap_milestone: P02
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: done
+validate_gate: passed
+codex_review:
+  reviewed_on: '2026-12-01'
+  evidence: .ai/research/185-processing-scope-comparison.md
+  decision: >-
+    Accept the execution trace and synthetic comparison as research. Adopt one
+    parse per member in task 186. Park the grouped and whole-batch designs
+    given their ownership and memory trade-offs and the older baseline.
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: Processing scope architecture comparison
+description: >-
+  Determine which work is repeated per file and which runs over the full managed
+  batch. Test whether a wider Polars execution scope reduces preparation and
+  total import cost. Per-file execution is a hypothesis to examine, not proof
+  of a defective architecture; a whole-batch plan is not automatically faster
+  or memory bounded. This complements 184's publication profiling.
+deliverables:
+  - .ai/research/185-processing-scope-comparison.md
+  - .ai/research/185-processing-scope-comparison/reproduce.py
+scope:
+  production: Read only; no source, test, dependency, configuration or schema changes.
+  probe: Minimal synthetic reproduction and isolated experimental plans only.
+  scratch: .ai/tmp/185-processing-scope/
+read_paths:
+  - src/mkobi/workers/ingestion_batch_worker.py
+  - src/mkobi/data/processing/package_batch.py
+  - src/mkobi/data/processing/theiss/
+  - src/mkobi/data/storage/manager.py
+  - tests/dashboard_packages/
+  - .ai/research/176-managed-import-performance.md
+  - .ai/tasks/done/184-decompose-current-managed-publication-cost_DONE.yaml
+research_steps:
+  - >-
+    Trace upload, validation/blank diagnostics, decompression, source preparation,
+    each graph's reductions, intermediate writes, cross-member merge, row
+    conversion, publication and commit. Identify the actual scope at each step:
+    file, graph, bounded group or entire batch. Cite symbols and loop/collection
+    boundaries; count source scans, materializations and intermediate passes.
+    Verify rather than assume whether global aggregation already occurs.
+  - >-
+    Consult current official Polars documentation via the repository's Context7
+    workflow. Inspect actual lazy plans and materialization/streaming boundaries.
+    Distinguish scanning many paths lazily from concatenating eager frames in
+    RAM. Identify which operator, compression, schema or Python boundary prevents
+    streaming or optimizer reuse; do not infer sharing from a common LazyFrame.
+  - >-
+    Compare three bounded preparation arms over identical input: the unchanged
+    production per-member/global-merge baseline; bounded groups of members with
+    the same final reduction; one whole-batch lazy scope after required per-file
+    admission/normalization. Record any unsupported arm and its exact reason.
+    Preserve the production reducer/processor semantics; label prototype-only
+    adapters and their overhead. Do not optimize the baseline or change storage
+    writes, indexes or resource limits while comparing execution scope.
+  - >-
+    Use deterministic synthetic inputs with identical combined facts split into
+    1, several and 35 files. Include repeated keys across files, uneven sizes,
+    declared schema mappings, schema normalization, blank numeric cells, true
+    zeros and all-null measures. Also compare a fixed-count growing workload.
+    Record compressed/expanded bytes and row/key cardinality. Do not make the
+    design depend on provider names, particular source columns or sponsorship.
+  - >-
+    Prove output parity using sorted canonical keys, values, null/observation
+    counts, coverage and each member's warning counts/sample row ordinals.
+    Preserve source identity and original row ordinals through a wider plan.
+    Include a negative control that would expose a lost cross-file duplicate
+    merge or all-null-to-zero error, rather than comparing only aggregate totals.
+  - >-
+    Run at least three matched repetitions per measured arm on one attributed
+    revision under worker 4 CPU / 5 GiB / no swap and finite deadlines/scratch
+    limits. Alternate arm order and state cache/load conditions. Measure wall
+    time, process/cgroup CPU and peak memory, source reads, intermediate bytes,
+    scratch peak and final row conversion cost. Include input/decompression and
+    required diagnostics in every arm, reporting their exclusive costs separately.
+    An OOM/refusal is an outcome, not a reason to silently increase the envelope.
+  - >-
+    Report preparation benefit separately from publication. Use 184's accepted
+    phase evidence if available, otherwise the recorded full-run boundaries as
+    approximate context only. Bound the possible whole-import gain by the time
+    actually affected; do not claim faster SQL or a full-import speedup from a
+    faster preparation-only prototype. No default repeat of the private 35-file
+    import is required; disclose synthetic scale limitations.
+  - >-
+    Recommend keep-current, bounded-group or whole-batch, based on measured
+    trade-offs. Explain cancellation/deadline checks, leases, per-member failure
+    attribution, cap accounting, progress, cleanup/recovery and atomic publication
+    implications. Identify the smallest compatible code boundary and regression
+    checks for any later implementation. Codex decides the architecture after
+    evidence review; this task does not authorize a production rewrite.
+constraints:
+  - You are not alone; preserve others' edits and all user dev/test resources.
+  - Coordinate timing windows with 184; do not run competing performance campaigns.
+  - 184 and 185 are independently ready; neither waits for the other's report.
+  - Reuse existing processor/reducer contracts rather than copy the whole worker.
+  - Preserve validation, typed null policy, warnings, limits, fences and atomicity.
+  - No new production hooks, processing framework, COPY migration or raised budgets.
+  - Mutate only explicitly owned disposable probe resources; prove scoped cleanup.
+  - Keep private input/rows/credentials out of committed artifacts; use logging.
+acceptance_criteria:
+  - >-
+    Report contains a current-code scope diagram with referenced symbols and
+    verified per-file versus global work, including any repeated scans or merges.
+  - >-
+    Clone-runnable probe and durable raw sample tables compare all feasible arms
+    fairly, with full value/null/coverage/member-diagnostic parity and negative
+    controls. Include every failed or capped run and concrete memory constraints.
+  - >-
+    Recommendation quantifies supported preparation gains and memory/I/O costs,
+    distinguishes measured results from whole-import estimates and states any
+    missing scale evidence. No presumption that larger scope is the right design.
+  - >-
+    P02 receives an actionable architecture recommendation with exact affected
+    boundaries, compatibility risks and implementation acceptance checks. No
+    production change or performance gate is claimed; owned resources are removed.

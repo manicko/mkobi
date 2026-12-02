@@ -1,10 +1,10 @@
 # Theiss dashboard roadmap
 
-Codex owns this roadmap and the supporting plans in this folder. Agent batch plans and research live in the parent planning directory.
+This chat owns the Theiss dashboard's functional roadmap and acceptance records. Architecture and import-performance development belong to the parallel agent; their plans and task statuses are reference material, not work to execute or plan here. Historical shared records remain linked below.
 
-**MVP: 15 of 16 milestones accepted (94%) · B06 awaits the repeated-admission fix 181 · Reviewed 2026-11-28**
+**Theiss functional MVP: 16 of 16 milestones accepted (100%) · 182/183 and B07 read follow-up accepted · Reviewed 2026-12-01**
 
-**Admin setup: A01 accepted · 1 of 1 (100%). Import optimization: P01 in progress · 0 of 1 accepted.**
+**Admin setup: A01 accepted · 1 of 1 (100%). Acceptance applies to the recorded baselines; newer backend performance changes require the parallel owner's qualification.**
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -22,38 +22,32 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 | `DV2-3-VERIFY` · Live V2 browser acceptance | Accepted | Current production/development response replay at 1920/1366/390/return passes; prior live 35-file public-flow proof retained. `G-PRESENTATION`. [Review 70](70-theiss-final-acceptance.md) | — |
 | `B05` · V1 and shared browser regression | Accepted | Codex verified V1 and unmanaged routing, audience discovery, filters, keyboard selection, paging, Select all, Clear, and recovery from a failed option read on `8120387a` (`G-B05`). [Evidence](48-theiss-browser-handoff-acceptance.md#v1-browser-acceptance-on-2026-11-14) | — |
 | `DV2-4` · PNG and full-dashboard PDF | Accepted | 164: ordinary and wide/missing boundary PNGs/full PDFs pass independent exact checks and raster review in both typography profiles. `G-EXPORT`. [Review 70](70-theiss-final-acceptance.md) | — |
-| `B06` · Batch upload and reset | In progress · 181 ready | 175/177 accepted; live Hide/reopen and first synthetic publication pass. A second import retains the old batch ID and stalls after create: 181 fixes the attempt-lifetime transition. Codex completes the sequential/overlap flow after delivery. [Review](72-managed-import-performance.md#review-of-batch-62-and-task-180-authorization) | [181](../../tasks/todo/181-reset-settled-state-before-a-new-managed-admission.yaml) |
+| `B06` · Batch upload and reset | Accepted | 181 independently accepted at `dfd9e67a`: two live imports on the same mounted dashboard, explicit overlap Load, revisions 1→2, Hide/reopen without replay and confirmed Reset. [Review](72-managed-import-performance.md#batch-180181-independent-acceptance) | — |
 | `DV2-5` · Integrated candidate and rollback | Accepted | Codex reconciled the accepted browser and batch evidence with the export retest and a rollback replay on the pinned `d28dc1a3` production image. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
-| `B07` · Installed candidate, sizing and real-data release | Accepted | Historical installed/sizing/full-data/publication acceptance retained in dated reviews. [Approved bounds](29-theiss-b07-approved-bounds.json), 047 r2, 098, 028 (`6268c023`); later deadline/query capacity amendments retained. Recovery is bookkeeping, not a new run. | — |
+| `B07` · Installed candidate, sizing and real-data release | Accepted | 182/183 accepted on frontend `1e8ec62f` against retained full-data backend `dfd9e67a`: eight real sequential reads, eleven charts, profile-year/filter/option changes and injected-503 recovery pass. Historical installed/sizing/publication evidence retained. [Review 73](73-theiss-dashboard-read-acceptance.md) | — |
 | `D01/V01` · Release documentation and final acceptance | Accepted | V2 API/scatter docs, geometry and verification recipe synchronized; specification trace and dependency review complete. `G-DOCS` / `G-FINAL`. [Review 70](70-theiss-final-acceptance.md) | — |
 
 ## Release dependencies
 
 Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
 
-Accepted tasks/gates are omitted from this active view; their history remains above and in the task archive. Package creation and import performance are separate scoped outcomes; the CI-input branch remains independent.
+Accepted tasks/gates are omitted from this active view; their evidence and dependencies remain above and in the task archive. No open functional Theiss gate remains. Parallel performance work and repository CI are outside this chat's execution scope.
 
 ```mermaid
 flowchart TD
-    W["180 · Single-JSON publication bind<br/>DeepSeek · Ready"]
-    V["G-IMPORT-PERF · Actual-driver + 35-file proof<br/>Codex · After 180"]
-    W -.-> V
-    B["181 · Fresh state for repeated admission<br/>DeepSeek · Ready"]
-    BC["G-BATCH-CONTROLS · Sequential and overlap flow<br/>Codex · After 181"]
-    B -.-> BC
-    I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
-    Q["TQ-03 · Independent of MVP<br/>Codex · Waits on CI inputs"]
-    I -.-> Q
+    S["Theiss dashboard<br/>Codex · No open functional gates"]
+    X["Architecture / import performance<br/>Parallel agent · Outside this chat"]
 ```
 
 ## Current work
 
-- **MVP follow-up open** · **15/16 (94%)** accepted; historical scope remains in [Final review 70](70-theiss-final-acceptance.md). B06 now awaits a newly reproduced second-admission fix, not the already accepted 177 correction.
-- **B06 next step ready** · [181](../../tasks/todo/181-reset-settled-state-before-a-new-managed-admission.yaml) fixes stale attempt identity/budget/view after a terminal batch. Live first import and Hide/reopen pass with exactly one create/PUT/finalize. Codex resumes sequential/overlap acceptance immediately after delivery. No dependency on 180.
+- **Theiss functional follow-up complete** · **16/16 (100%)** accepted on recorded baselines. 182/183 close the B07 read regression; no additional Theiss implementation task is justified. [Review 73](73-theiss-dashboard-read-acceptance.md)
+- **B06 accepted** · 181 retired settled attempt state safely; two browser publications and Reset pass. No pending B06 implementation.
 - **M01 complete** · 169 independently accepted at `87cb3dcd`: clean install/lock verification, 1683 tests, lint/build, production audit and ten PNG/two PDF replay checks pass. [Acceptance](70-theiss-final-acceptance.md#task-169-acceptance)
 - **A01 accepted** · 170–174 and `G-ADMIN-CREATE` accepted at `4cfcd3cc`: Blank stays in Admin; Package creates/navigates with keyboard selection, 390px form, retained selection after a no-match search, single apply and enabled empty Upload dialog. [Plan 71](71-admin-package-creation.md#batch-62-acceptance-at-4cfcd3cc)
-- **P01 implementation ready** · 176 accepted as research; 178/179 accepted. Independent bounded reproduction shows approximately 37% lower prototype write median with a single JSON bind; this is not yet a production/full-import gain. [180](../../tasks/todo/180-use-single-json-bind-for-aggregate-publication.yaml) implements and checks the actual writer. Codex then measures the full 35-member public flow under existing bounds. [Review and plan](72-managed-import-performance.md#review-of-batch-62-and-task-180-authorization)
-- **External blocker / owner** · TQ-03 awaits CI-maintainer confirmation of a hosted runner and mapped PR. Codex runs the existing CI verification after those inputs arrive. No calendar ETA is supported by evidence. The three scoped Plotly-chain audit entries remain recorded separately.
+- **P01 accepted** · JSON-writer candidate publishes all 35 files in 34m57s; the matched old-writer control exhausts the same 2,400s execution budget and rolls back to zero rows. Source sums/counts/warnings match independently. No finished-run speedup percentage or SLA is claimed. [Acceptance](72-managed-import-performance.md#whole-flow-control-acceptance)
+- **184 evidence reviewed** · Eleven existing research records reconcile; reproduction, Git-delivery and lint/logging findings are recorded for the parallel owner. No new performance task or experiment. [Review 73](73-theiss-dashboard-read-acceptance.md#task-184-research-review-and-owner-handoff)
+- **Outside this chat** · Architecture/performance execution and qualification continue with the parallel agent. TQ-03's CI-maintainer runner/PR inputs remain independent of Theiss acceptance. No ETA is asserted for either branch here.
 
 ## Independent maintenance
 
@@ -71,13 +65,9 @@ This outcome is separate from the sixteen historical MVP milestones. Progress: *
 | --- | --- | --- | --- |
 | `A01` · Create configured dashboards through the admin form | Accepted | Mode-aware completion, live configured creation, narrow/desktop controls and independent API/client/picker/form tests pass. Large-catalog, paging and failure/authority races are covered by maintained integration tests; the live catalog contains one package. [Acceptance](71-admin-package-creation.md#batch-62-acceptance-at-4cfcd3cc) | — |
 
-## Import performance
+## Parallel architecture and performance work
 
-User-requested optimization is separate from historical functional acceptance. Progress: **0/1 accepted (0%)**. No measured completion ETA or SLA is available yet.
-
-| Milestone | Status | Next action / evidence | Open tasks |
-| --- | --- | --- | --- |
-| `P01` · Measured managed import optimization and truthful progress | In progress · 180 ready | Corrected research and 178/179 accepted. Implement the typed JSON-document bind without relaxing guards, prove gain on the actual driver, then Codex runs the attributable full-size import. No external blocker or measured completion ETA. [Plan 72](72-managed-import-performance.md) | [180](../../tasks/todo/180-use-single-json-bind-for-aggregate-publication.yaml) |
+The parallel agent owns current plans, implementation and verification for this work, including tasks 185–188. This roadmap does not duplicate their live statuses or assign their checks to this chat. [Shared historical/performance record](72-managed-import-performance.md). P01's previously accepted evidence remains historical; task 184's bounded findings and artifact review are recorded in [Review 73](73-theiss-dashboard-read-acceptance.md#task-184-research-review-and-owner-handoff).
 
 ## Repository test workflow
 

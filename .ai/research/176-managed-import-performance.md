@@ -5,10 +5,21 @@
 > ([72-managed-import-performance.md § Codex review on 0c8aabdd](../plans/codex/72-managed-import-performance.md#codex-review-on-0c8aabdd)).
 > The publication-timeout diagnosis is retained. Several 2026-11-27 conclusions
 > are **withdrawn** because their benchmarks compared different work; one
-> recommendation (a bind-form change) is new and measured. Nothing here is an
-> deployed optimization: `G-IMPORT-PERF` stays open. Codex accepted this corrected
-> research at `4cfcd3cc`; [task 180](../tasks/todo/180-use-single-json-bind-for-aggregate-publication.yaml)
-> requires verification through the actual production writer and full-size flow.
+> recommendation (a bind-form change) is measured. Codex accepted this corrected
+> research at `4cfcd3cc`. The source findings below describe that research revision;
+> the later implementation and acceptance are recorded in the follow-up below.
+
+> **Verified follow-up, 2026-11-28:** [180](../tasks/done/180-use-single-json-bind-for-aggregate-publication_DONE.yaml)
+> implemented the bind-form change. Repeated actual-driver write medians improved
+> 33–37%. With the same 35 inputs and approved limits, the candidate published
+> 7,112,420 rows in 2,096.597 s after finalize; the old-writer control exhausted its
+> 2,400 s execution budget and rolled back to zero rows. `G-IMPORT-PERF` is accepted.
+> See [the later measurements and their limits](../plans/codex/72-managed-import-performance.md#whole-flow-control-acceptance).
+> Section 14's full-inventory comparison is therefore completed, not a new research
+> prerequisite. Remaining upload-speed work needs a focused profile of the current
+> worker/database publication path; the old bind-cost shares must not be applied
+> unchanged after 180. The separate concurrent dashboard-read failure is addressed
+> by tasks 182/183 and does not explain the upload's 99% plateau.
 
 Status: research only. No production code, schema, API, progress, configuration
 or service was changed by the research task. Research validation passed; verification owner Codex.
@@ -651,8 +662,8 @@ observed rate** (≈2 349 s, §5.3). No share is invented for anything unmeasure
   versions before 9.4 are irrelevant here (deployment is 18.x).
 - **Tests:** identical stored `dims`/`metrics` JSON and identical
   `(dims::text)` index keys before/after; invalid payload still rejected;
-  duplicate keys inside one document still resolved by `ON CONFLICT`;
-  `clear_old` path unchanged.
+  duplicate canonical keys within one `ON CONFLICT DO UPDATE` statement
+  still refuse atomically; separate-statement updates and `clear_old` remain unchanged.
 - **Measurable target:** per-write median ≤ 900 ms at 8 000 rows with the same
   index set and ≤250 k retained rows in the owned container (measured
   735.6–856.2 ms); then a full 35-member replay must show a shorter publication

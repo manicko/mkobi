@@ -1,0 +1,77 @@
+id: '194'
+title: Bound metadata reads when updating a dashboard
+roadmap_milestone: P07
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on:
+  - '192'
+
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: P07 dashboard update metadata reads
+evidence_reference: .ai/tmp/192-evidence/after/package_apply_create.json
+evidence_reference_2: .ai/tmp/validate-192.md
+
+description: >-
+  DashboardRepository.update uses an unrestricted Dashboard select and a
+  post-flush refresh. The 192 changing package-apply capture still issued
+  four aggregate row reads through Dashboard.aggregated_data and
+  Dashboard.graphs. An ordinary dashboard PUT also uses this repository
+  method. Remove aggregate hydration from both update paths.
+
+implementation:
+  - >-
+    Reuse the repository's query-local metadata loading policy. Ensure the
+    initial lookup and the post-write read cannot hydrate aggregates or the
+    graph tree. Reuse the current mutation guard and package apply lock.
+    Account for a Dashboard already in the session after the scalar-only
+    guard; the update response needs the current layout where applicable.
+  - >-
+    Preserve the database-generated updated_at from the update trigger.
+    Reload only the required scalar fields and the response's layout if
+    needed. Verify the layout is current after it is replaced or cleared.
+    Preserve all supported scalar updates, existing permission and
+    validation ordering, and the caller's transaction boundary. Use the
+    existing metadata read and refresh mechanisms supported by this project.
+  - >-
+    Keep the change scoped to DashboardRepository.update and its update
+    callers only if evidence requires a caller adjustment. Keep create,
+    delete, mapper defaults, schema, indexes, and package query behavior
+    outside the fix.
+
+execution:
+  - >-
+    One DeepSeek implementer captures failing-before SQL from a small owned
+    populated dashboard and a changing package apply that retains existing
+    data. Use the 192 evidence from the primary checkout to identify the
+    original statements. One Codex reviewer can trace identity-map and
+    transaction behavior in parallel, then verify the delivery.
+  - >-
+    Reuse the existing scoped statement recorder and focused dashboard,
+    managed guard and package lifecycle tests. Run load-generating checks
+    sequentially. Allow up to six elapsed hours for combined implementation
+    checks and independent acceptance. No full-file import or reference
+    dashboard writes.
+
+acceptance_criteria:
+  - >-
+    Before/after SQL capture attributes aggregate hydration to the update
+    path. On the candidate, no aggregate row SELECT originates from the
+    repository lookup, post-write read, or public PUT response construction.
+    The changing package apply loses the four eager row reads seen in 192.
+    Keep any unrelated legitimate count or compatibility checks and account
+    for them separately.
+  - >-
+    On the normal authorized PUT path, the response matches the persisted
+    metadata, including the database-generated updated_at and unchanged,
+    replaced and cleared layout cases. The regression exercises a Dashboard
+    previously loaded through the mutation guard. Managed write refusal,
+    permission checks, and missing-dashboard behavior stay intact.
+  - >-
+    A changing package apply still persists the intended binding and revision,
+    retains existing aggregate rows when the data contract permits it, and
+    rolls back on failure. Run the focused 192 and 193 regression tests
+    alongside the new update check where affected.

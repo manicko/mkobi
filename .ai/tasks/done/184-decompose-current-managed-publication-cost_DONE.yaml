@@ -1,0 +1,167 @@
+id: '184'
+title: Decompose the current managed publication loop into measured Python, I/O and SQL costs
+roadmap_milestone: P02
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: done
+validate_gate: passed
+codex_review:
+  reviewed_on: '2026-12-01'
+  evidence: .ai/research/184-managed-publication-profile.md
+  decision: >-
+    Accept the bounded profile as evidence for task 186. Task 188 measures the
+    residual on the accepted implementation. Full-scale attribution remains
+    outside this research acceptance.
+priority: high
+dashboard_review:
+  reviewed_on: '2026-12-01'
+  verdict: bounded_evidence_verified_with_artifact_findings
+  evidence: .ai/plans/codex/73-theiss-dashboard-read-acceptance.md
+  scope: >-
+    Reconciled all eleven existing run records, row/value digests and residual
+    arithmetic; containerized help and syntax pass. No experiment repeated.
+    Untracked delivery, reproduction recipe and lint/logging findings are
+    recorded for the parallel architecture/performance owner. This review
+    neither changes that owner's existing acceptance nor qualifies a full-size
+    speedup or the newer backend implementation. No new performance task.
+depends_on: ['180']
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: Current publication cost decomposition
+problem: >-
+  The accepted JSON-document writer completes the full 35-file workload, but
+  the first-to-last completed storage-write window still spans 1554 seconds.
+  That is a mixed Python/file/driver/database interval, not measured SQL-only
+  time. Task 176 identified the previous array-bind cost; its old shares do
+  not explain the current path. Determine where current publication time goes
+  before Codex selects another optimization.
+deliverables:
+  - .ai/research/184-managed-publication-profile.md
+  - .ai/research/184-managed-publication-profile/reproduce.py
+scope:
+  production_code: Read only; no implementation or source/test/config/dependency changes.
+  scratch: Raw/private samples and temporary probes remain under .ai/tmp/184-publication-profile/.
+  report: Persist sanitized sample tables, method, limitations and reproduction instructions.
+read_paths:
+  - src/mkobi/workers/ingestion_batch_worker.py
+  - src/mkobi/data/processing/package_batch.py
+  - src/mkobi/data/storage/manager.py
+  - src/mkobi/db/repositories/ingestion_batch_repo.py
+  - tests/dashboard_packages/test_batch_publication.py
+  - .ai/research/176-managed-import-performance/reproduce.py
+  - .ai/plans/codex/72-managed-import-performance.md
+stages_to_trace_and_measure:
+  - id: file_read
+    path: iter_prepared_graph_chunks / CSVLoader.checked_batches
+    work: Resolve/verify owned prepared parts; open/decode already merged Parquet; materialize batches.
+  - id: row_materialization
+    path: aggregate_record / _stored_coverage / PreparedAggregateRecord
+    work: Python row iteration, dimensions/date projection, measure/coverage models and model_dump.
+  - id: buffer
+    path: store_prepared / admit / flush
+    work: Convert records to dicts; graph-contiguous buffering and exactly bounded 8000-row flushes.
+  - id: storage_validation
+    path: save_aggregates / _validate_aggregates / _validate_graphs_exist
+    work: Row shape/type validation in Python and graph/dashboard ownership SELECTs.
+  - id: parameters
+    path: _write_set_based / _canonicalize_dims
+    work: Canonicalize dims, convert UUIDs, build one document, compose SQL, serialize/process binds.
+  - id: sql_execution
+    path: AsyncSession.execute / actual PostgreSQL insert-select-upsert
+    work: Driver encoding/transport plus database JSON conversion, key lookup, heap/index/WAL work and waits.
+  - id: coordination
+    path: renew_publication / iterator scheduling / logging
+    work: Lease CAS around reads/writes, coroutine/thread handoffs and remaining loop overhead.
+  - id: outside_window
+    path: publish_prepared / rebuild_options / complete_publication / commit
+    work: Measure separately; do not put option rebuilding or the final commit inside first-to-last writes.
+research_steps:
+  - >-
+    Trace the current real call chain and count operations per chunk, per flush,
+    per graph and per publication. Explain that first-to-last log timestamps
+    omit the first flush's earlier work and the final commit. Report nested
+    inclusive timings separately from exclusive phase totals; no double counting.
+  - >-
+    Build the smallest owned probe using the actual store_prepared/save_aggregates
+    path and real prepared Parquet records. Reuse existing fixture/setup helpers
+    where sound. Do not copy/rewrite worker algorithms, mock storage guards,
+    measure only raw asyncpg or only _write_set_based and call that the full loop.
+  - >-
+    Match current payload structure and sizes, coverage models, real zero/missing
+    measures, dimensions, per-graph boundaries, 2000-row reader chunks and 8000-row
+    writes with an uneven tail. Use deterministic injective synthetic identities;
+    record payload hashes and actual persisted rows/values. Derive shape from
+    trusted definitions/statistics; production logic must not acquire fixture-
+    specific columns, provider values or magic brand/category names.
+  - >-
+    First use bounded representative publications. Run at least three matched
+    repetitions, one atomic transaction per publication, production schema/
+    indexes/durability, current source image, worker 4 CPU / 5 GiB no swap and
+    DB 2 CPU / 2 GiB no swap. Record versions, resource limits, cache/retained-
+    table state, other load and every sample. Never compare inserts with updates.
+  - >-
+    Separate client wall/CPU, background-reader work and database statement
+    execution/waits/I/O. db.execute elapsed time includes serializers, driver,
+    server and transit; do not label it PostgreSQL CPU. Profile native reader
+    threads too. Measure instrumentation overhead against the same unprofiled
+    workload. Never sum nested cumulative profiler times as exclusive wall time.
+  - >-
+    Use small versus retained-table measurements to detect scale effects. The
+    existing full-data fixture may supply bounded read-only statistics or a
+    read-only export to a separate disposable sandbox; never write to or stop
+    it or the user's dev/test services. Keep private exports ignored. Do not
+    repeat the 35-file import by default. If a scale conclusion remains open,
+    state the precise smallest missing measurement rather than extrapolating.
+  - >-
+    Produce an attributed phase table with calls, rows/bytes, wall and CPU,
+    sample spread, inclusive/exclusive meaning and residual. Rank supported
+    costs and identify exact code locations for the smallest next optimization.
+    Compare options and compatibility risks; Codex makes the architecture and
+    implementation decision after reviewing evidence. No optimizer lands here.
+constraints:
+  - Keep canonicalization, validation, null/coverage, conflict semantics, leases and atomicity intact.
+  - No index removal, COPY/staging design, skipped checks, larger budgets or relaxed durability.
+  - Do not assume Python dominates because there is per-row code or SQL dominates because execute awaits.
+  - No percentage or whole-flow speedup inferred from a small synthetic model alone.
+  - Database mutations are allowed only in the new explicitly owned disposable probe.
+  - Do not expose source row values, credentials, SQL bind payloads or private dumps in committed reports.
+  - Use logging and finite resource/deadline bounds; preserve foreign containers/files and clean owned probes.
+acceptance_criteria:
+  - >-
+    The durable report explains all stages above with current symbols and proves
+    it measured the complete representative publication loop. Account for the
+    measured wall time with disjoint buckets/residual, retaining honest inclusive
+    SQL/driver boundaries where exact separation is unavailable. A large
+    unexplained residual is not reported as an identified dominant component.
+  - >-
+    Three or more comparable samples and profiler-overhead controls preserve
+    persisted row/value/coverage equality. Include raw sample values and workload
+    identity in the report; ignored file paths alone are insufficient evidence.
+  - >-
+    Provide a ranked, evidence-supported recommendation with expected affected
+    component, trade-off, exact files, correctness/negative controls and limits
+    of scale applicability. Explicitly say what remains unknown and what should
+    not be optimized. Do not reopen the accepted 180 comparison merely because
+    substantial time remains after that improvement.
+  - >-
+    The minimal probe is clone-runnable with deterministic public/synthetic
+    inputs, current setup and bounded CLI parameters. No benchmark framework,
+    hidden dependency on private ignored evidence or new production hooks.
+  - >-
+    Owner-labelled cleanup proves no probe containers/volumes/networks remain;
+    the retained read fixture and original input bytes are unchanged. Report
+    research acceptance does not claim an implementation or speedup.
+fixture_reference:
+  owner: Codex
+  project: mkobi-082-review182
+  origin: http://127.0.0.1:18880
+  handoff: .ai/tmp/codex-182-live/read-fixture-handoff.json
+  policy: >-
+    Optional read-only scale/shape evidence, not an execution prerequisite.
+    Synthetic probe must work without this fixture. Do not invoke mutating
+    endpoints or change its lifecycle. If absent, continue the bounded probe and
+    record that full-size attribution is still unverified.
+ownership: >-
+  You are not alone in the workspace. Do not revert others' edits. Tasks 182/183
+  change the frontend; this backend research is independent. Avoid competing
+  timing campaigns and heavy suites while collecting controlled measurements.

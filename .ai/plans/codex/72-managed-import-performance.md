@@ -1,8 +1,10 @@
 # Managed import performance and the 99% plateau
 
-Owner: Codex. Milestone: P01. Requested 2026-11-27. Historical functional MVP acceptance is retained; acceptable import performance is a separate, unfinished outcome.
+Owner: Codex. This file tracks the managed import performance branch and the app-memory follow-up discovered during verification. B07 release evidence remains in the functional roadmap.
 
-**Current state, reviewed at `4cfcd3cc` on 2026-11-28:** corrected 176 accepted as research; 174/177/178/179 accepted. A01 is closed. Task 180 authorizes the measured bind-form improvement through the production writer. Independent B06 task 181 fixes a newly reproduced second-admission defect. The earlier rejection below remains the historical review of `0c8aabdd`, not the current verdict.
+**P01 review at `dfd9e67a` on 2026-11-28.** 180/181 and B06 accepted. The full-size candidate/control comparison and independent value checks close G-IMPORT-PERF / P01. B07 reopened on the newly reproduced default concurrent-read failure.
+
+**Performance branch, reviewed at `36a6aa68` on 2026-12-02.** [P02](#p02-adopt-the-measured-fast-paths), [P04](#p04-app-memory-during-dashboard-reads), [P05](#p05-legacy-response-for-managed-dashboards) and [P06](#p06-graph-creation) are accepted. [P03](#p03-residual-publication-cost) research is accepted and its implementation is parked. [P07](#p07-dashboard-update-metadata-reads) is ready for DeepSeek. Codex owns architecture and acceptance.
 
 ## Verified starting point
 
@@ -20,10 +22,10 @@ Owner: Codex. Milestone: P01. Requested 2026-11-27. Historical functional MVP ac
 | Research decision | Codex | Complete | Select one typed JSON document; preserve indexes, canonicalization and all guards |
 | [178](../../tasks/done/178-show-truthful-import-finalization-progress_DONE.yaml) | DeepSeek; Codex reviewed | Accepted | Truthful indeterminate finalization projection and accessible rendering |
 | [179](../../tasks/done/179-batch-managed-runtime-verification-queries_DONE.yaml) | DeepSeek; Codex reviewed | Accepted | Five metadata verification reads without caching or skipped guards |
-| [180](../../tasks/todo/180-use-single-json-bind-for-aggregate-publication.yaml) | DeepSeek | Ready | Actual-writer typed JSON bind change and matched production-driver comparison |
-| `G-IMPORT-PERF` | Codex | After implementation | Compare the same workload/environment before/after and verify public-flow completion, correctness and honest progress |
+| [180](../../tasks/done/180-use-single-json-bind-for-aggregate-publication_DONE.yaml) | DeepSeek; Codex reviewed | Accepted | Actual-driver median improves 36.62% empty / 32.92% retained; all five pairs per size are faster and value-identical |
+| `G-IMPORT-PERF` | Codex | Accepted | Candidate published in 2,096.597 s; matched old-writer control exhausted the 2,400 s execution budget, rolled back and left zero rows. Independent source/value/warning checks pass. |
 
-Task 180 is ready; task 181 is an independent B06 correction. No speculative COPY/index task is created. Codex immediately reviews their delivery and executes the now-ready owned full-inventory and repeated-admission checks; neither requires the user to trigger a Codex gate manually.
+180 and 181 are accepted. Codex completed repeated-admission and full-inventory/control branches in the same review. New full-data read defects justify only 182/183; their implementation is now the next dependency.
 
 ## Architectural constraints and change check
 
@@ -91,3 +93,134 @@ The benchmark uses raw asyncpg; production uses SQLAlchemy's JSONB codecs and se
 **178/179 accepted in their scope:** meaningful independent projection/UI/ARIA/guard tests pass and the first public-flow synthetic publication succeeded. No full-size live finalization-duration or throughput improvement is claimed. G-IMPORT-PERF still needs actual-writer 180 evidence and the owned 35-member public flow under the unchanged approved B07 envelope. Codex owns candidate attribution, exact row/value/null/coverage comparisons, phase/resource timing and scoped teardown after delivery; these are pending Codex actions, not external blockers.
 
 Synthetic source SHA-256: `97192713f2886691d9465f5780f93d5d37c99c92d7ada36ba8d35fefd9d80f82`. Scratch evidence is in `.ai/tmp/codex-180-*`; the controlling numbers, outcomes and limitations are recorded here for clone durability. The browser session was closed; the exact owned Compose project and probe container were removed. Post-cleanup project-label container, volume and network inventories and the probe-name container inventory were empty. Existing user dev/test/Qdrant stacks were not changed. No ready Codex acceptance remains before the two named implementation changes; external TQ-03 CI inputs remain separate.
+
+## Batch 180/181 independent acceptance
+
+Reviewed `dfd9e67a` on 2026-11-28. Preserved unrelated `.opencode/opencode.jsonc` and newline-only PDF-test edits. No production implementation changes made by Codex.
+
+- **180 accepted:** `5a48a014` plus chunk-bound test `a8a2266f`. One typed JSONB document and dashboard UUID; declared record fields; canonicalization, exact conflict target, metrics-only updates, duplicate-key refusal, atomic publication, 16,383 storage ceiling and 8,000 managed ceiling preserved. Independent PostgreSQL storage/publication run: **79 passed**; lint clean; typecheck **148 files** clean. Recomputed all ten matched pairs from the recorded actual-driver samples: empty median 5.2919 → 3.3538 s (**36.62% lower**), 250k retained 5.9414 → 3.9854 s (**32.92% lower**), matching full-table digests and 32,000 committed rows per pair. This validates the recorded experiment, not an independent benchmark rerun or an end-to-end speedup claim. Additional storage cases live in `test_storage_set_based_write.py`; task file list reconciled. The benchmark stayed in ignored scratch and uses logging; the unrelated permanent prototype was not edited.
+- **181 accepted:** `197bea82` and headless regression `c7062f5b`; **337 focused frontend cases** pass independently. Terminal/current-authority/no-ambiguity retirement preserves monotonic fences and unknown intents. Real browser on the baked candidate: first batch `e5d2b079-8e70-4f48-ab2b-33fd1509beb9` completed at revision 1; Hide/reopen added no mutation. Second batch `e31fb05f-15e7-4575-82fb-f0cc542e8f8d` used its own member, stopped at awaiting_confirmation with prior 2,563 rows intact, and completed at revision 2 only after explicit Load. Both publications: 237 source / 233 eligible / 4 excluded / 2,563 aggregate rows. Confirmed Reset removed all rows from this dashboard; unrelated dashboard/data untouched. Browser session closed after consumption.
+- **Full-run execution record (completed):** owned project `mkobi-082-review182`; fresh dashboard `980956c6-66c4-4de1-a368-3f6cad167321`, batch `09c6d874-93b2-432d-9e01-3b7da5c2bcf3`. Current source baked into `mkobi/codex-review:182` over an attributed existing dependency image; no source bind mounts. All 35 gzip inputs (352,112,434 compressed bytes) uploaded once, one finalize, finite read-only observation with renewed authentication. Worker 4 CPU / 5 GiB no swap, DB 2 CPU / 2 GiB no swap, managed deadline 2,400 s; B07 byte/row limits unchanged. App-data free-space floor checked. The completed candidate/control results are recorded below. The control is removed; the consumed candidate fixture is deliberately retained read-only for the next acceptance.
+
+The batch report's FU-1 through FU-7 are recorded in plan 63; they are not seven automatically approved implementation tasks. A reset/readmission call-site change, exposing internal fence counters, extra scripts and broad documentation cleanup require a demonstrated need. Existing `setFiles`/headless `start` retirement already covers the next admission after a settled reset. Current clear behavior preserves the prior batch's historical outcome and clears published data. No speculative fence rewrite or performance setting change is authorized.
+
+## Full-data query follow-up
+
+**Candidate measurement:** `dfd9e67a`, image `sha256:66bed9e11b42e2785e3b83084f2803554062f53a0152e065531b4074f9bd7416`; 35 uploads **14.721 s**, finalize to observed completion **2,096.597 s** (34m 56.6s), total **2,111.575 s**, revision 1. Exactly **893** storage calls, maximum **8,000**, sum **7,112,420**. All members prepared by the 455.981 s status sample; first and last completed storage flush at approximately 471.19 / 2,025.19 s after finalize (worker timestamps have one-second precision). This is not a claim that the entire interval after the final write was SQL or rendering: filter-save log messages occur over the following minute and terminal polling adds observation delay.
+
+The pinned PostgreSQL runtime is **18.6**, seven aggregate indexes, `fsync=on`, `synchronous_commit=on`; worker **4 CPU / 5 GiB / no swap**, DB **2 CPU / 2 GiB / no swap**, managed deadline **2,400 s**. Sampled worker memory peak **2,359,074,816 bytes**, swap zero; sampled worker CPU delta **2,589.58 CPU-s** over **2,096.52 s**. Post-merge staging observation **1,794,524,273 bytes** is a retained-size observation, not an independently sampled peak. The original input order/content digest is exactly `d8340def9050137b938578cf8de31f310580e81a12eb1e47465a3b7304984564`.
+
+**Independent value check passed:** a separate streaming CSV/Decimal scan used the declared numeric mappings and blank policy, without the production processor/reducer. All **11 graphs** match all four source rating sums (relative tolerance 1e-10, absolute floor 1e-6), exact observed counts and exact eligible-fact counts. The eligible population is **2,152,877** of **3,421,233** source records. Per-measure observed counts: TVR and standardized TVR **2,149,700** each; sales and standardized sales **2,141,195** each. Every member's blank-cell totals, affected-record count, column counts and first three sample ordinals match the independent scan. This is aggregate/value/count reconciliation, not a claim of an independent full row-by-row key comparison. Local raw proof is under `.ai/tmp/codex-182-live/`; it is ignored/private and not committed.
+
+**New release-read defect:** the normal browser selected `all 18+`, all categories/entities, complete published date range. The market (G01–G04) and structure (G05–G11) requests both returned **503 at about 30.07 s**. The real view starts both `useQuery` calls independently. Replaying the exact saved payloads sequentially through the public API succeeds: **16.888 s** and **22.431 s**. Both contain the same expected generation; only their documented chart/options scopes differ. The first options-only request succeeded in about **8.19 s**. This establishes a concurrent-load failure, not which SQL statement or coordination remedy is optimal. No query deadline, CPU, memory, filter or result cap was raised.
+
+**Secondary UI defect:** after that 503 the heading/request retains `all 18+` but the audience Select is blank. Existing retained-label capture derives labels from pages for *already selected* values; replacing the key can remove the source page before the newly selected label enters that map. [183](../../tasks/todo/183-retain-selected-option-label-when-chart-query-fails.yaml) captures known presentation evidence at the selection transition while preserving validity and authority boundaries. It is independent of backend profiling.
+
+**Codex architecture decision:** [182](../../tasks/todo/182-serialize-owned-managed-dashboard-reads.yaml) admits one managed query at a time per captured actor/session/dashboard at the shared callable `requestManagedV2Query` boundary. This covers chart, option-page, direct client and post-write fence reads; a component-only gate would miss `refreshAfterBatch → replaceScopedRead`. Preserve each request's independent body, generation checks and failure handling. The small cancellation-aware lease utility keeps only active/waiting metadata, removes aborted waiters and idle scopes, and releases after actual request settlement. No global cross-scope lock, response cache or scheduling framework is needed. A named **45,000 ms managed-read-only client timeout**, starting at dispatch after admission, bounds the previous unlimited Axios default while leaving the **30 s server budget** unchanged. Preserve existing no-retry policy and use per-request clarifyTimeoutError so ETIMEDOUT is distinct from native cancellation/auth errors.
+
+**Alternative and trade-off:** gating structure on market success invents a domain dependency; toggling `enabled` also does not cancel active work and misses direct/fence callers. Current TanStack [query source](https://github.com/TanStack/query/blob/main/packages/query-core/src/query.ts), Axios [configuration documentation](https://github.com/axios/axios/blob/v1.x/README.md) and installed sources were checked (exact declared documentation versions were unindexed in Context7). The selected policy serializes same-dashboard reads; sampled total chart-read time becomes about 39 s. It does not make SQL faster or promise server-wide multi-user capacity. Later measured SQL improvements can revise the local policy.
+
+**Implementation ownership:** 182 owns the client/model admission and API/fence tests. [183](../../tasks/todo/183-retain-selected-option-label-when-chart-query-fails.yaml) owns selection-label capture and its view/filter tests. Both are ready without a dependency on the other. No further research/approval gate is required. Codex owns live full-data load, scope-change, failure/retry and post-write acceptance after delivery.
+
+## Whole-flow control acceptance
+
+**G-IMPORT-PERF / P01 accepted** on the bounded evidence, 2026-11-28. The candidate used `dfd9e67a`; the control was the same baked source except the previous storage writer (`3d4da7b4`), image `sha256:1b881688425e3e904c4c20cdbd109ab027d3cd4438cf5bdf9120ea2cd5bd0519`. AST inspection confirms other functions match after excluding documentation. Both used fresh logically empty databases after the same two-publication/reset warmup, identical 35 inputs, PostgreSQL 18.6, seven indexes, durability on and unchanged B07 resource/byte/row/deadline limits. Candidate services were stopped during the control. Original input bytes were re-hashed after both runs and are unchanged.
+
+| Observation | Candidate: JSON document | Control: previous arrays |
+| --- | --- | --- |
+| Publication | Completed, revision 1 | FAILED, no published result |
+| Finalize to observed terminal | 2,096.597 s | 2,414.770 s, including polling delay |
+| Worker execution limit | 2,400 s, not exhausted | Owned asyncio timeout fired at 2,400 s; worker returned in 2,400.357 s |
+| Completed storage calls / rows sent | 893 / 7,112,420 | 856 / 6,818,863 before rollback |
+| Largest write | 8,000 | 8,000 |
+| Committed aggregate rows | 7,112,420 | **0**, independently counted after failure |
+| Sampled worker memory peak | 2,359,074,816 B | 2,254,348,288 B |
+| Swap | 0 | 0 |
+
+The control log traces `asyncio.timeout(job_timeout_seconds)` to TimeoutError during the old writer's SQL execution. Its public error is the deliberately generic PROCESSING_FAILED; neither broker `Job OK` nor the display shell's exit status is evidence of publication success. The completion-asserting control driver exits its Python run with AssertionError after saving the truthful FAILED evidence. No bytes/rows were partially committed.
+
+This is **one controlled full-flow pair**, corroborating the five matched actual-driver pairs per size. Because the control did not complete, no completed-run end-to-end speedup percentage, general SLA or future import ETA is claimed. The candidate completes within the same budget the previous writer exhausts; individual-writer medians remain 36.62% / 32.92% lower on the repeated matched workloads.
+
+**Operational disposition:** `mkobi-082-review182-control` is removed, with zero remaining containers, volumes or networks verified. The candidate full-data fixture is restored at loopback `http://127.0.0.1:18880`, project `mkobi-082-review182`, for read-only 182/183 acceptance. Worker stays stopped; app/database/broker are healthy. Codex owns lifecycle and teardown after consuming the next acceptance; it can restore retained volumes rather than re-importing. The local operational handoff is `.ai/tmp/codex-182-live/read-fixture-handoff.json`. User dev/test/Qdrant services remain untouched.
+
+**Current checks:** independent 79 backend storage/publication cases, 337 focused frontend cases, backend/frontend lint, 148-file backend typecheck and the freshly built staged frontend pass. New YAML task schemas/links and the active graph are synchronized. No production implementation was changed by Codex. Remaining actions require the two named DeepSeek implementations; the only independent external blocker is TQ-03's CI-maintainer runner/PR input.
+
+**Fixture cleanup completion:** the restored publication initially still reported its independently retryable incomplete cleanup pass. Codex invoked the existing namespace-owned reconciler cleanup callable repeatedly, without changing its 200-entry/5-second pass limits or lease/CAS checks. After **16 bounded passes**, status is **cleanup completed**; published revision 1 and the 7,112,420-row result remain intact. Only disposable staging copies were removed. The worker was resumed for inspection and is stopped again for the retained read-only fixture. No cleanup code defect or additional implementation task is asserted from an expected bounded retry.
+
+## Current publication cost decomposition
+
+The original [184 brief](../../tasks/done/184-decompose-current-managed-publication-cost_DONE.yaml) requested a decomposition of the remaining first-to-last aggregate-write window. [The bounded profile](../../research/184-managed-publication-profile.md) identified per-row package metric resolution and coverage construction. The measured shares describe the pre-186 implementation.
+
+The traced path is `publish_prepared`, `store_prepared`, `iter_prepared_graph_chunks`, `aggregate_record/_stored_coverage`, buffering, then `StorageManager.save_aggregates` through ownership validation and the JSON-bind PostgreSQL upsert. Lease renewals run before and after reads and before flushes. Publication reads merged Parquet aggregates and constructs coverage and record objects for each row before insertion.
+
+The **1,554-second observed window** starts after the first `Upserted` call completes and ends when the last completes. It includes intervening file I/O, row/model construction, buffer/dict work, validation, ownership/lease SQL, canonicalization, serialization, driver/transport and PostgreSQL execution/index/WAL work. It excludes the first flush's preceding work and subsequent option rebuilding, revision/completion bookkeeping and commit. The latter stay separate in 184's measurements.
+
+**Research design:** one consistent representative workload supplies the per-stage timings, with three matched repetitions and an instrumentation-overhead control. Use real worker/storage code and valid prepared files; preserve every invariant. Start bounded, add retained-table scale evidence when justified, and keep any private export/probe database separate from the read-only fixture. A small clone-runnable synthetic probe and durable sample table prevent another result that depends on transient scripts. `db.execute` elapsed is inclusive, not proof that all its time is in PostgreSQL. No old bind-cost share is reused after 180.
+
+**Decision boundary:** report verified costs, uncertainty and minimal compatible alternatives. Codex decides implementation from that report; data grain, schema/index, validation and transaction changes are not pre-authorized. Source/provider-specific input values remain adapter/fixture concerns. There is no supported research ETA or additional whole-import speed target yet.
+
+## Processing scope architecture comparison
+
+The original [185 brief](../../tasks/done/185-compare-member-and-batch-processing-scope_DONE.yaml) requested a comparison of member, group and batch execution. [The synthetic study](../../research/185-processing-scope-comparison.md) confirmed that member parts already feed a global merge. Its grouped prototype used the old repeated-parse baseline.
+
+Wider execution scopes can reduce intermediate work. A group design would also need to account for per-member admission, warning attribution, artifact ownership and progress. Eager whole-batch residency can exceed the worker limit because B07 admits up to 5 GiB expanded before frame overhead.
+
+The comparison informs P02. Grouped preparation stays parked until evidence on the accepted single-parse baseline shows that additional preparation work merits the extra memory and coordination.
+
+## P02 adopt the measured fast paths
+
+DeepSeek delivered [186](../../tasks/done/186-adopt-ingestion-fast-paths-cached-pairing-single-decode_DONE.yaml) at `29421a82`. Codex accepted the implementation after checking the seven-commit range, matching the source SHA-256 to the Validator's copy, and rerunning the 29 preparation tests and scoped Ruff checks. The final delivery reported 123 passing Linux tests across the five batch modules. The production change is confined to `package_batch.py`. The archive commit precedes the follow-up fixes, so use the final revision for verification.
+
+**187 and P02 accepted.** The isolated Linux suite passed 123 tests. On the `_18` and `_19` pair, baseline `1e8ec62f` and candidate `29421a82` published 571,683 rows and merged 1,116 cross-member chart keys. Codex reran the comparison on the two database exports and all 11 captured chart payloads. No float fell outside the `1e-10` relative and `1e-12` absolute tolerance. This real pair had no blank numeric diagnostics. The focused suite covers that path. The candidate RQ job peaked at 651.62 MiB of its 5 GiB cap, with zero worker OOM kills or restarts. Both net reverse patches restored their target Git blobs in an independent scratch replay. [Archived 187](../../tasks/done/187-verify-ingestion-fast-paths-adoption_DONE.yaml) · [Verification record](../../tmp/187-evidence/VERIFICATION.md) · [Codex parity recheck](../../tmp/187-evidence/codex-parity-recheck.json)
+
+The app restarted once after an OOM in each arm. The eventual HTTP 200 responses establish chart payload parity. [P04](#p04-app-memory-during-dashboard-reads) records the diagnosis and fix for the app OOM. The two-member timing is observational because host load differed between arms.
+
+| Decision | Architecture constraint |
+| --- | --- |
+| Cache pairing by measure tuple | Use the process-immutable packaged definition. Resolve each distinct tuple once on the serial path. |
+| Decode each member's CSV rows once | Keep the gzip size and archive preflight and the independent length-only CSV plan. Drop the member's frames and lazy references before scanning the next member. Keep streaming chart reductions through the existing writer and global merge. |
+| Accept on bounded correctness evidence | Reuse focused tests and run one two-member baseline/candidate pair under B07. Check typed limits, exact keys and coverage counts, tolerant float parity, actual worker peak and rollback. Keep leases and atomic publication. |
+
+Spend up to 2 hours on 186's focused checks and up to 8 hours on 187's verification, including setup, triage and reporting. Allow one active load-generating step at a time across the branch. Read-only code review and research can run in parallel. Use owned disposable resources and leave the reference stack read-only. At the cap, record which gates passed, failed or remain open. Use these P02 checks for 186 and 187 in place of the earlier P01 benchmark repetitions.
+
+The previous 35-file pair observed 1,974.459 s versus 862.640 s with unequal host load. The MVP gate requires equivalent output, reduced work and a bounded worker. Measuring a production speedup percentage can wait for a release decision that needs it. Record host occupancy when measuring comparative performance.
+
+## P03 residual publication cost
+
+**188 research accepted. Implementation parked.** Codex recomputed both replays from their raw receipts at `29421a82`. Row construction accounted for 34.97% and 35.48% of publication on the bounded fixture. The proposed mapping shortcut removes only a fraction of that work and has a small projected whole-import payoff. A local reproduction confirmed that integer-valued coverage sums serialize as `1000` under the proposed shortcut where the current validated path emits `1000.0`. Python mapping equality misses the change. Reopen under the report's scale or adjacent-change triggers and require serialized JSON byte parity plus rejection parity. [Archived 188](../../tasks/done/188-profile-residual-ingestion-publication-cost_DONE.yaml) · [Research and reopen criteria](../../research/188-residual-ingestion-publication-cost.md#64-reopen-trigger-and-the-ready-made-acceptance-criterion)
+
+## P04 app memory during dashboard reads
+
+| Milestone | Status | Next action | Owner |
+| --- | --- | --- | --- |
+| P04 | Accepted at `1f93cbde` | Bounded legacy aggregate reads and graph metadata lookups. [190 evidence](../../tmp/190-evidence/REPORT.md) | Codex |
+| P05 | Accepted at `36a6aa68` | Package-query conflict and frontend error vocabulary parity. [Archived 193](../../tasks/done/193-return-managed-package-query-required_DONE.yaml) | Codex |
+| P06 | Accepted at `341f6ac0` | Bounded public graph creation and package apply create seam. [Archived 192](../../tasks/done/192-bound-graph-creation-metadata-reads_DONE.yaml) | Codex |
+| P07 | Ready | Bound dashboard update metadata reads. [194](../../tasks/todo/194-bound-dashboard-update-metadata-reads.yaml) | DeepSeek |
+
+**189 accepted at `29421a82`.** Codex checked the raw request, cgroup, Docker and SQL records. The managed-only control returned 200 on all 19 transactions (login plus 18 reads) with 125.0 MiB peak app anonymous memory. The legacy-only GET produced zero response bytes in 172.355 s and OOM-killed the app with 1,018.3 MiB peak anonymous memory. The recorded selectin query on `aggregated_data.graph_id IN (...)` had neither a row limit nor a dashboard predicate. The counters increased by one sequential scan and 434,001 tuples read before termination. [Archived 189](../../tasks/done/189-isolate-dashboard-read-app-oom_DONE.yaml) · [Research](../../research/189-dashboard-read-app-oom.md)
+
+**190 and P04 accepted at `1f93cbde`.** Seven graph lookups now use query-local relationship refusals. Codex checked the recorded SQL, counters, response bytes and cgroup samples. Both legacy request forms reached the existing 404 in 0.593/0.604 s at 133.0/131.8 MiB app anonymous memory on the 571,683-row incident fixture. Sequential scans and sequential tuples read stayed unchanged. Both unmanaged response bodies matched byte for byte. The 23,100-row fixture served exactly 20,000 with truthful counts. The focused suite and the independent Validator checked graph mutations and delete-orphan behavior. The batch used that Validator checkpoint without a separate audit. [Archived 190](../../tasks/done/190-prevent-graph-metadata-aggregate-hydration_DONE.yaml) · [Independent checkpoint](../../tmp/validate-190.md)
+
+## P05 legacy response for managed dashboards
+
+**191 contract accepted.** The legacy route will return RFC 9457 HTTP 409 `DASHBOARD_PACKAGE_QUERY_REQUIRED` on a package-bound dashboard. Access, filter validation and graph ownership checks precede the refusal, which issues zero aggregate statements and points callers to POST `package-query`. Both unmanaged forms retain their response. [Archived 191](../../tasks/done/191-decide-managed-coverage-legacy-response_DONE.yaml) · [Recorded decision](../../research/191-managed-coverage-legacy-response.md#10-recorded-contract-decision)
+
+**193 and P05 accepted through `36a6aa68`.** Both legacy forms refuse a readable, package-bound dashboard with the documented 409 without querying aggregates. Missing and foreign graph error bodies match. A reupload-required binding still fails the existing compatibility check before graph lookup with `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`. That earlier error is a compatibility exception to the planned ordering for the new refusal. Both unmanaged 200 bodies match their pre-change captures. The change updated the four contract documents and OpenAPI. The frontend fix restored enum and message parity. The recorded frontend gate passed 1,841 tests. Codex independently reran the two affected frontend files (51 tests) and compared the raw response captures. [Backend checkpoint](../../tmp/validate-193.md) · [Frontend gate](../../tmp/193-evidence/fe-test-after-fix.log)
+
+## P06 graph creation
+
+**192 and P06 accepted at `341f6ac0`.** Codex reopened the statement captures. Both repository create variants fell from 13 statements to one, and the public POST fell from 31 to seven without aggregate reads. The ORM supplies a UUID before the insert when needed. PostgreSQL returns the database-generated `created_at`. The create seam in package apply stopped reading aggregates. The four remaining aggregate row queries in the full changing apply originate in the dashboard update. The delivery used independent Validator checkpoints without a separate audit. [SQL evidence](../../tmp/192-evidence/SUMMARY.md) · [Validator checkpoint](../../tmp/validate-192.md)
+
+## P07 dashboard update metadata reads
+
+[194](../../tasks/todo/194-bound-dashboard-update-metadata-reads.yaml) is ready for DeepSeek. The captured changing package apply issued four unbounded aggregate row reads: dashboard and graph collections at both the initial entity lookup and post-write refresh. The public PUT uses the same repository method. Reuse scoped metadata loading and verify a current layout and server-generated `updated_at` in the response. Keep the package apply transaction and retained data intact. Validate on small populated fixtures, within six hours and one runtime slot.
+
+Keep the duplicate dashboard-config projection, malformed package-binding error, unmanaged null-dimension error, legacy deadline/disconnect, graph update relationship-name probing and harness portability behind 194. The independent API inventory check reports a missing `GET /api/v1/dashboards/packages` entry in the Linux evidence. The inventory is outside the 193 frontend gate and is a separate documentation follow-up.
+
+```mermaid
+flowchart TD
+    T["194 · DeepSeek · Ready"]
+    G["P07 · Codex · Awaits verification"]
+    T -.-> G
+```

@@ -4,8 +4,8 @@ roadmap_milestone: P01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
 priority: high
 depends_on: ['176', '179']
 source_reference: .ai/plans/codex/72-managed-import-performance.md
@@ -19,6 +19,8 @@ description: >-
 files:
   - path: src/mkobi/data/storage/manager.py
     targets: [StorageManager._write_set_based]
+  - path: tests/test_storage_set_based_write.py
+    purpose: Actual PostgreSQL recordset equivalence and chunk-bound regressions.
   - path: tests/test_storage_manager.py
   - path: tests/dashboard_packages/test_batch_publication.py
     purpose: Reuse current worker/publication rollback and boundary regressions.
@@ -106,3 +108,12 @@ handoff: >-
   measurement under unchanged approved bounds. G-IMPORT-PERF closes only on
   measured whole-flow improvement and unchanged committed data, not on this
   task's unit tests or the research prototype alone.
+
+codex_review:
+  verdict: accepted
+  revision: dfd9e67a
+  date: 2026-11-28
+  evidence: .ai/plans/codex/72-managed-import-performance.md#batch-180181-independent-acceptance
+
+  operational_gate: G-IMPORT-PERF accepted
+  operational_evidence: .ai/plans/codex/72-managed-import-performance.md#whole-flow-control-acceptance
