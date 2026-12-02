@@ -1,0 +1,49 @@
+id: '198'
+title: Share the scalar dashboard configuration read
+roadmap_milestone: P10
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on:
+  - '193'
+
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: P10 shared dashboard config projection
+
+description: >-
+  ManagedDashboardGuard.readable and DataService.dashboard_config implement
+  the same scalar Dashboard.config lookup and compatibility check. Give
+  that specific read one owner so the two legacy call paths cannot drift.
+
+implementation:
+  - >-
+    Reuse one scalar config read in the existing guard and DataService.
+    Keep current public methods and caller behavior. Preserve missing
+    dashboard and NULL config handling and the existing order of
+    DASHBOARD_PACKAGE_DATA_INCOMPATIBLE and DASHBOARD_PACKAGE_QUERY_REQUIRED.
+    Keep the
+    managed query snapshot and lock paths outside this change.
+  - >-
+    Keep the helper local to the existing code boundary. Avoid a new
+    repository interface, cache, ORM policy or extra database query.
+
+execution:
+  - >-
+    One DeepSeek implementer runs the existing targeted compatibility
+    and legacy aggregate refusal cases, including the SQL-shape assertions.
+    One Codex reviewer checks the diff and receipts after handoff. Budget
+    two elapsed hours for checks and acceptance. No import or live data.
+
+acceptance_criteria:
+  - >-
+    Both call paths use a single shared SELECT of Dashboard.config by ID
+    per invocation. No entity loading, extra statements, or ordering
+    changes in the tested legacy requests.
+  - >-
+    Existing checks cover missing or NULL configs, reupload-required
+    configs, normal unmanaged reads and both 193 refusal forms. The
+    refusal retains zero aggregate statements. Report changes to query
+    counts separately from code consolidation.
