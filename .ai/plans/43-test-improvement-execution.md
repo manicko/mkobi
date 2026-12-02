@@ -11,6 +11,12 @@ earlier red `5ce132aa` result remains historical. Merge is approved against
 `a441e6a1`, with reconciled documentation, but no shared-branch merge occurred:
 the operation was rejected by approval policy. TQ-03's external CI inputs remain
 missing. See [final review](codex/75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-201-and-final-merge-verdict).
+That rejection is now historical: the qualified branch (199/201) is integrated at
+merge `0a995c93`, whose verification inputs equal `97ddbede` — `git diff --stat
+97ddbede..0a995c93 -- src tests alembic docker frontend pyproject.toml uv.lock
+Makefile.ps1 .ai/tools .ai/context AGENTS.md docs` is empty — and the focused
+merged-tree checks report 34 passed, 4 declared skips and a current API inventory.
+See [the integration record](codex/75-clean-checkout-gate-merge-review.md#integration-record-task-202).
 
 | Block | Prerequisite | Status and evidence |
 | --- | --- | --- |

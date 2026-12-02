@@ -547,7 +547,7 @@ subsequent paired samples; FE-RECHECK-001 remains a separate deferred measuremen
 ### Authorized Codex merge task
 
 The user explicitly requested a Codex merge task after this acceptance.
-[202](../../tasks/todo/202-merge-qualified-test-gate-into-feat-react.yaml) owns the
+[202](../../tasks/done/202-merge-qualified-test-gate-into-feat-react_DONE.yaml) owns the
 local `codex/201-qualified-gate` to `feat/react` merge, the two documentation
 resolutions and integration-status updates. The source is approved at
 `3bbe1f75`; qualified runtime/test inputs are `97ddbede`. It is blocked only by
@@ -555,3 +555,89 @@ the execution session's Git permission, not by a new product decision or test
 implementation. Reuse accepted gate evidence when merge inputs remain identical;
 new tests are warranted only by changed inputs or an actual concern. No push,
 deployment or branch deletion is authorized.
+
+## Integration record (task 202)
+
+Completed 2026-12-02. The approved qualified branch is integrated into `feat/react` as a normal
+non-fast-forward merge commit. This section records the integration itself; it does not re-decide
+tasks 199 or 201 and it rewrites no earlier measurement above.
+
+| Reference | Value |
+| --- | --- |
+| Merge commit | `0a995c93b730d650d4f095a1fc165945e9cd134f` — `Merge qualified test gate (199, 201) into feat/react` |
+| First parent (target `feat/react`) | `3982a27573698484b3a06af60036ab5bbfeacb71` |
+| Second parent (source `codex/201-qualified-gate`) | `3bbe1f75bf6b76850bd22f980a718001f699d213` |
+| Reviewed target tip | `1f05e166`, advanced to `3982a275` |
+| Qualified runtime/test revision | `97ddbede` |
+| Ancestors of the merge | `3bbe1f75`, `4962bb3d` (fix tip), `3859bcad`, `1f05e166`, `3982a275`, `97ddbede` |
+
+`git merge-base --is-ancestor` returns success for every revision in the ancestry row, so the
+fix branch, the qualified candidate, the reviewed target and the advanced target are all
+reachable from `0a995c93`; both histories are preserved rather than flattened.
+
+### Target delta before integration
+
+The reviewed target tip was `1f05e166`. The target then advanced to `3982a275` through three
+planning-only commits — `dbf8a17d`, `a3755527` and `3982a275` — whose file list covers only
+`.ai/plans`, `.ai/research` and `.ai/tasks`. No runtime, test, migration, dependency or tooling
+input changed in that delta, so it did not invalidate the qualified source.
+
+### Conflict resolutions
+
+Exactly the two conflicts predicted by the task-201 acceptance appeared, plus one automatic
+merge:
+
+| Path | Kind | Resolution |
+| --- | --- | --- |
+| `.ai/plans/codex/75-clean-checkout-gate-merge-review.md` | add/add | Kept the newer reconciled target content |
+| `.ai/plans/codex/theiss-roadmap.md` | content | Kept the newer reconciled target content |
+| `.ai/plans/43-test-improvement-execution.md` | automatic | Retained both the 2026-12-02 review paragraph and the refreshed `56385857` / `0aa17c69` rows (3,592 / 85.33 / 1,840) |
+
+Both resolutions keep the target version because at those tips it already contained all candidate
+evidence, the Codex acceptance sections and the current task links. Nothing from the candidate
+side was discarded: the qualified migration-test fix and the 199 hardening are present through
+the source parent, and the review copy now carries the full 199/201 record. No whole-merge
+ours/theirs preference was applied and no other path conflicted.
+
+### Input equality against the qualified revision
+
+```bash
+git diff --stat 97ddbede..0a995c93 -- src tests alembic docker frontend pyproject.toml uv.lock Makefile.ps1 .ai/tools .ai/context AGENTS.md docs
+```
+
+The command produces no output and exits 0, so every verification input of the merged tree equals
+the qualified revision. The only differences against `97ddbede` are planning and status records
+(`43`, `72`, `75`, the roadmap, research 197 and 200, done 199/200/201 and todo 202, the last of
+which this record commit closes).
+
+### Focused checks on the merged tree
+
+Run on project `mkobi-202-check`, host ports 25450 / 26395 / 28020, with an image built from the
+merge commit:
+
+| Check | Result |
+| --- | --- |
+| `tests/dashboard_packages/test_audience_index_migration.py`, `tests/test_agent_entry_documentation.py`, `tests/test_nginx_edge_listener.py` | 34 passed, 4 skipped in 11.59 s, exit 0 |
+| `python .ai/tools/generate_api_inventory.py --check` | "API inventory is current", exit 0 |
+
+The four skips are the two absent provenance halves and the two host-Docker live checks — the
+same declared conditions recorded for the earlier candidates, not new exclusions. Scoped teardown
+removed only that project's containers, volumes and network.
+
+### Reused qualified gate and inherited evidence
+
+Because the inputs are identical, the complete result at `97ddbede` was reused rather than
+repeated:
+
+- Complete serial covered backend gate: **3,650 passed, 41 skipped, 1 deselected, 0 failed,
+  85.45% coverage, exit 0**.
+- Frontend: 94 files and 1,841 tests at 88.23 / 82.17 / 88.79 / 90.74 coverage; lint and build
+  green.
+- Host PowerShell complement: 34 passed. Host live edge module: 27 passed, 2 skipped.
+
+### Operational statements
+
+Nothing was pushed and nothing was deployed. No branch was deleted and no history was rewritten;
+the merge commit was not amended. The earlier approval-policy rejection recorded above remains
+part of the history of this work — it is not a live blocker, and it did not change the approved
+verdict or any measured result.

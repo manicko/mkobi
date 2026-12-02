@@ -4,22 +4,25 @@ roadmap_milestone: TQ-01
 executor: Codex
 verification_owner: Codex
 type: operational
-status: blocked
-validate_gate: pending
+status: done
+validate_gate: passed
 priority: high
 depends_on: ['199', '201']
-blocked_by: [git_merge_permission]
+blocked_by: []
 blockers:
   - id: git_merge_permission
     owner: Codex execution environment operator
+    state: resolved
+    resolved_by_commit: '0a995c93b730d650d4f095a1fc165945e9cd134f'
     reason: >-
       The previous standard git merge was rejected because it requires approval
       while that session uses approval policy Never. Implementation, tests and
       the merge verdict are already accepted; this is a tool-permission blocker.
     resolution: >-
-      Execute in a Codex session that permits the standard Git merge. Clear
-      this blocker when permitted; do not request another product decision or
-      repeat accepted qualification merely to unblock an environment capability.
+      Resolved by executing the standard Git merge in a permitted session. The
+      merge commit is 0a995c93b730d650d4f095a1fc165945e9cd134f on feat/react. The
+      earlier approval-policy rejection is retained as history and is not a live
+      blocker; no bypass, alias or Git plumbing workaround was used.
 source_reference: .ai/plans/codex/75-clean-checkout-gate-merge-review.md
 source_section: Codex acceptance of task 201 and final merge verdict
 authorization: >-
@@ -110,3 +113,82 @@ acceptance_criteria:
   - Runtime/test identity or newly required verification supports the merged-source verdict.
   - Foreign files, histories, services and parallel performance work are preserved.
   - Roadmap and tracked evidence identify the real merge commit; no pending integration claim remains.
+integration_record:
+  date: '2026-12-02'
+  verdict: passed
+  target_branch: feat/react
+  merge_commit: '0a995c93b730d650d4f095a1fc165945e9cd134f'
+  merge_message: 'Merge qualified test gate (199, 201) into feat/react'
+  parents:
+    target: '3982a27573698484b3a06af60036ab5bbfeacb71'
+    source: '3bbe1f75bf6b76850bd22f980a718001f699d213'
+  ancestry:
+    - '3bbe1f75bf6b76850bd22f980a718001f699d213'
+    - '4962bb3da70fe408cc15cdfeedd803cc90d018f5'
+    - '3859bcad30dc8552a127d72ff8ad8572ba1ef842'
+    - '1f05e166'
+    - '3982a27573698484b3a06af60036ab5bbfeacb71'
+    - '97ddbede6b33dfd69fc98fd4b636d2a7e639a294'
+  ancestry_proof: >-
+    git merge-base --is-ancestor returns success for every revision listed, so
+    the fix tip, the qualified candidate, the reviewed target and the advanced
+    target are all reachable from the merge commit and both histories survive.
+  target_delta: >-
+    The reviewed target tip 1f05e166 advanced to 3982a275 through three
+    planning-only commits (dbf8a17d, a3755527, 3982a275) touching only
+    .ai/plans, .ai/research and .ai/tasks. No runtime, test, migration,
+    dependency or tooling input changed in that delta.
+  conflict_resolutions:
+    - path: .ai/plans/codex/75-clean-checkout-gate-merge-review.md
+      kind: add/add
+      resolution: >-
+        Kept the newer reconciled target content, which already contained all
+        candidate evidence plus the Codex acceptance sections and current task
+        links. The qualified migration-test fix and 199 hardening remain
+        reachable through the source parent.
+    - path: .ai/plans/codex/theiss-roadmap.md
+      kind: content
+      resolution: >-
+        Kept the newer reconciled target content for the same reason; no source
+        evidence or newer task status was discarded.
+    - path: .ai/plans/43-test-improvement-execution.md
+      kind: automatic
+      resolution: >-
+        Auto-merged and retained both the 2026-12-02 review paragraph and the
+        refreshed 56385857 / 0aa17c69 rows (3,592 / 85.33 / 1,840).
+  input_equality:
+    command: >-
+      git diff --stat 97ddbede..0a995c93 -- src tests alembic docker frontend
+      pyproject.toml uv.lock Makefile.ps1 .ai/tools .ai/context AGENTS.md docs
+    result: empty output, exit 0
+    detail: >-
+      Every verification input of the merged tree equals the qualified
+      revision. The only differences are planning and status records (43, 72,
+      75, the roadmap, research 197 and 200, done 199/200/201 and this task).
+  focused_checks:
+    - check: >-
+        tests/dashboard_packages/test_audience_index_migration.py,
+        tests/test_agent_entry_documentation.py,
+        tests/test_nginx_edge_listener.py
+      result: 34 passed, 4 skipped in 11.59 s, exit 0
+      note: >-
+        The 4 skips are the two absent provenance halves and the two
+        host-Docker live checks, not new exclusions.
+    - check: python .ai/tools/generate_api_inventory.py --check
+      result: '"API inventory is current", exit 0'
+  isolation: >-
+    Checks ran on project mkobi-202-check, host ports 25450 / 26395 / 28020, with
+    an image built from the merge commit. Scoped teardown removed only that
+    project's containers, volumes and network.
+  reused_gate:
+    revision: '97ddbede'
+    backend: >-
+      3,650 passed, 41 skipped, 1 deselected, 0 failed, 85.45% coverage, exit 0
+      (complete serial covered gate)
+    frontend: >-
+      94 files, 1,841 tests at 88.23 / 82.17 / 88.79 / 90.74; lint and build green
+    host: PowerShell complement 34 passed; host live edge 27 passed, 2 skipped
+  operational_statements: >-
+    Nothing was pushed and nothing was deployed. No branch was deleted and no
+    history was rewritten; the merge commit was not amended. The earlier
+    approval-policy rejection is history, not a live blocker.
