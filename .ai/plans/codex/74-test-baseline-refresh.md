@@ -85,23 +85,26 @@ unchanged, and the frontend gates were measured at `0aa17c69` directly (§5).
 
 ### 2.2 Commands executed
 
-Backend: the repository's covered route (`Makefile.ps1` `Invoke-TestAll` →
-`Invoke-TestAppPytest`), run from each isolated checkout:
+Backend: the harness `.ai/tmp/11-test-baseline/run-backend-gate.ps1` (the
+repaired run used the parameterized `.ai/tmp/11-test-baseline/run-gate.ps1`,
+same body), run from each isolated checkout. It builds the image explicitly
+before the repository covered route:
 
 ```
-docker compose -p mkobi-test -f docker/docker-compose.test.yml \
-  up -d --wait --wait-timeout 180 test-db test-redis
-docker compose -p mkobi-test -f docker/docker-compose.test.yml \
-  run --rm --no-deps -e COVERAGE_FILE=/tmp/.coverage test-app pytest \
-  -o cache_dir=/tmp/pytest_cache \
+docker compose -p mkobi-test -f <checkout>/docker/docker-compose.test.yml \
+  build test-app
+docker compose -p mkobi-test -f <checkout>/docker/docker-compose.test.yml \
+  up -d --wait --wait-timeout 240 test-db test-redis
+docker compose -p mkobi-test -f <checkout>/docker/docker-compose.test.yml \
+  run --rm --no-deps -e 'COVERAGE_FILE=/tmp/.coverage' test-app pytest \
   --cov=src/mkobi --cov-report=term-missing
 ```
 
 `pyproject.toml` `addopts` supplies the rest of the gate
 (`--import-mode=importlib -ra -v --strict-markers -m 'not release'
 --cov-fail-under=65`). The logs record the build, database bring-up, pytest run
-and exit code; they do not echo the literal argv, so the block above is the
-repository route rather than a transcript.
+and exit code; they do not echo the literal argv, so the block above is
+transcribed from the harness scripts rather than echoed by the run.
 
 Frontend, from the isolated `frontend/` at `0aa17c69`:
 
@@ -161,7 +164,7 @@ dirty inputs and were separate 22–27 minute samples on the same host.
 
 | Group | Count | Node locations | Owner | Reason |
 |---|---|---|---|---|
-| PowerShell absent | **34** | `tests/test_makefile_dev_env_guard.py:101,143,155,171,189,206,231,256,277,297` (10) · `tests/test_makefile_test_shadow.py:205,258,303,329,356×4,391,429,567,598,636,656,675,702×3,746,763,796,812,833,849` (24) | repository test author (`TQ-01` maintenance) | `pwsh` is not installed in the Linux test image; both modules gate on `shutil.which("pwsh")` |
+| PowerShell absent | **34** | `tests/test_makefile_dev_env_guard.py:101,143,155,171,189,206,231,256,277,297` (10) · `tests/test_makefile_test_shadow.py:205,258,303,329,356×4,391,429,567,598,636,656,675,702×3,746,763,796,812,833,849` (24) | repository test author (`TQ-01` maintenance) | `pwsh` is not installed in the Linux test image. `test_makefile_dev_env_guard.py` gates on `shutil.which("pwsh")`; `test_makefile_test_shadow.py` gates on `shutil.which("pwsh") is None or shutil.which("git") is None`. `git` is present in the image, so `pwsh` is the operative missing tool. |
 | Docker CLI absent | **5** | `tests/dashboard_packages/test_theiss_v2_browser_stage.py:556` · `tests/dashboard_packages/test_theiss_v2_live_fixture.py:1741` · `tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal_stage.py:224` · `tests/test_nginx_edge_listener.py:328` ×2 | operator host / Codex live-stage evidence | the test image has no Docker CLI; the cases probe Compose configuration or the live production edge |
 | CSP provenance absent | **2** | `tests/test_nginx_edge_listener.py:474` and `:502` | operator (Codex-owned evidence recorded on `c796de11`) | "recorded CSP evidence … is operator-local and absent; set `MKOBI_CSP_BASELINE_DIR` to the directory that holds it" |
 
@@ -295,13 +298,23 @@ green baseline is measured on a genuinely clean tree.
 7. **No hosted CI evidence exists.** No runner was confirmed and no PR was
    mapped; `TQ-03` remains blocked on both. Nothing in this record should be
    read as a CI result.
-8. **The archived `85657b30` figures remain historical.** That log (3,226
+8. **Task records 107 and 108 remain inconsistent with the ledger (inherited
+   `PLAN-IMPL-003`).**
+   `.ai/tasks/done/107-bind-test-shadow-to-checkout_DONE.yaml` and
+   `.ai/tasks/done/108-benchmark-frontend-test-workers_DONE.yaml` still declare
+   `status: pending` and carry no `evidence:` block, while the ledger and the
+   roadmap present the work as delivered. This batch did **not** fix that: the
+   session permission layer rejected edits to `.ai/tasks/**`. The correction is
+   an open follow-up (a task-record change, not a measurement gap); the
+   implementations are present, and the evidence for 108 is
+   `47-tq03-frontend-worker-evidence.md`.
+9. **The archived `85657b30` figures remain historical.** That log (3,226
    passed, 37 skipped, 1 deselected, 84.10%) describes an earlier revision and
    an earlier suite; it is superseded as a baseline by the numbers above and is
    kept only as history in the ledger.
-9. **Raw logs are operator-local.** Every table here derives from the files in
-   §9, which are git-ignored and not committed. The derived tables are
-   reproducible only from those files or by re-running the commands in §2.2.
+10. **Raw logs are operator-local.** Every table here derives from the files in
+    §9, which are git-ignored and not committed. The derived tables are
+    reproducible only from those files or by re-running the commands in §2.2.
 
 ## 9. Retained logs and artifacts
 
@@ -312,11 +325,16 @@ All under `.ai/tmp/11-test-baseline/` (git-ignored — `.gitignore:259`
 |---|---|
 | `backend-gate.log` | pre-repair covered gate at `d2de8fcc`: build, bring-up, full pytest output, coverage table, failures, exit `1` |
 | `backend-gate-fixed.log` | repaired covered gate at `56385857`: same shape, skips, coverage, exit `0` |
+| `run-backend-gate.ps1`, `run-gate.ps1` | the backend harnesses used for the pre-repair and repaired runs |
 | `frontend-install.log` | `npm ci` transcript (628 packages) |
-| `frontend-test.log`, `final-test.log` | covered Vitest runs (pre-repair and `0aa17c69`) |
+| `frontend-test.log` | covered Vitest run at `d2de8fcc` (pre-repair) |
+| `fixed-test.log` | covered Vitest run at `56385857` |
+| `final-test.log` | covered Vitest run at `0aa17c69` |
 | `coverage-results.json`, `coverage-results-fixed.json` | machine-readable per-test records |
-| `final-lint.log`, `final-build.log` | ESLint and production build transcripts |
-| `frontend-lint.log`, `frontend-build.log` | earlier lint/build transcripts |
+| `frontend-lint.log`, `frontend-build.log` | ESLint and production build at `d2de8fcc` |
+| `fixed-lint.log`, `fixed-build.log` | ESLint and production build at `56385857` |
+| `final-lint.log`, `final-build.log` | ESLint and production build at `0aa17c69` |
+| `run-frontend.ps1`, `run-frontend-fixed.ps1` | the frontend harnesses used for the pre-repair and later lanes |
 | `checkout/` | detached worktree at `d2de8fcc` |
 | `fixed/` | detached worktree at `0aa17c69`, with the isolated `frontend/node_modules` |
 
