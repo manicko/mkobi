@@ -3,14 +3,18 @@
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import InvalidRequestError
 
+from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
+from mkobi.db.models.graphs import Graph
 from mkobi.db.models.layout import Layout
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.processing_config_repo import ProcessingConfigRepository
+from mkobi.models.enums import ErrorCode, GraphType
 from mkobi.models.filters import FilterUpdate
 from mkobi.models.layout import LayoutUpdate
 from mkobi.services.dashboard_service import DashboardService
@@ -53,6 +57,66 @@ async def test_generic_managed_mutation_rejected(package_env, operation):
                 await guard.mutation(result.dashboard_id, db)
             else:
                 await guard.attachment(filter_id, db)
+
+
+async def test_mutation_returns_a_scalar_only_dashboard(package_env):
+    """The shared gate hands back a metadata handle, not a navigable entity.
+
+    ``mutation`` reloads with ``load_relationships=False``, so every dashboard
+    relationship is refused on the returned instance and callers must not
+    traverse them. The dashboard below really owns an aggregate row, so this is
+    not vacuous: dropping the argument would load the collection instead of
+    raising, which is exactly the dashboard-wide read the gate must not cause.
+    """
+    maker, actor, service = package_env
+    result = await activate(package_env)
+    guard = service.guard
+    populated_id = uuid4()
+
+    async with maker() as db:
+        dashboard = Dashboard(
+            id=populated_id,
+            name=f"populated-{populated_id}",
+            created_by=actor,
+            config={},
+        )
+        graph = Graph(
+            id=uuid4(),
+            dashboard_id=populated_id,
+            name=f"chart-{populated_id}",
+            type=GraphType.BAR,
+            config={},
+            dimensions=[],
+            metrics=[],
+        )
+        db.add_all([dashboard, graph])
+        await db.flush()
+        db.add(AggregatedData(
+            dashboard_id=populated_id,
+            graph_id=graph.id,
+            dims={"category": "a"},
+            metrics={"revenue": 1},
+        ))
+        await db.flush()
+
+        returned = await guard.mutation(populated_id, db)
+        assert returned is not None
+        assert returned.id == populated_id
+        assert returned.config == {}
+        with pytest.raises(InvalidRequestError):
+            _ = returned.aggregated_data
+        await db.rollback()
+
+    async with maker() as db:
+        assert await guard.mutation(uuid4(), db) is None
+        with pytest.raises(AppException) as refusal:
+            await guard.mutation(result.dashboard_id, db)
+        assert refusal.value.code is ErrorCode.PERMISSION_DENIED
+        assert (
+            refusal.value.detail
+            == "Use package apply to change managed definitions"
+        )
+        await db.rollback()
 
 
 @pytest.mark.parametrize("layout", [False, True])

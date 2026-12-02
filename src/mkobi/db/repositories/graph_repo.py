@@ -38,9 +38,11 @@ logger = logging.getLogger(__name__)
 #: ``dashboard_repo._metadata_only``: a future relationship is a decision, not
 #: an inherited assumption.
 #:
-#: ``create`` is the one entity path with no read at all: the insert's own
-#: ``RETURNING`` populates every column the response needs, so it never runs
-#: under the mapper defaults either (see :meth:`GraphRepository.create`).
+#: ``create`` is the one entity path with no read at all: ``id`` is the mapped
+#: column's client-side ``uuid4`` default, set on the instance before the insert
+#: carries it, and the insert's own ``RETURNING`` brings back the only
+#: server-generated column (``created_at``), so no follow-up read is needed (see
+#: :meth:`GraphRepository.create`).
 _UNUSED_RELATIONSHIPS = ("aggregated_data", "dashboard")
 
 
@@ -191,12 +193,16 @@ class GraphRepository(IGraphRepository):
     async def create(self, db: AsyncSession, **kwargs: Any) -> graph_model.Graph | None:
         """Create new graph.
 
-        The flush is the read. PostgreSQL returns the server default with the
-        insert (``INSERT … RETURNING graphs.created_at``) and ``id`` comes from
-        the column default, so the instance already carries every field
-        ``GraphRead`` declares — scalars and both timestamps — with no second
-        statement. A generated ``id`` and a caller-supplied one (package apply)
-        populate identically.
+        The flush is the read: the instance already holds every value
+        ``GraphRead`` declares, so no statement follows it. ``id`` comes from the
+        mapped column's client-side ``uuid4`` default, so it is set on the
+        instance *before* the insert writes it; ``created_at`` is the only
+        server-generated column, returned by the insert itself (``INSERT …
+        RETURNING graphs.created_at``). Every other field is a supplied argument
+        or a client default (``config``, ``dimensions``, ``metrics``), so the
+        response contract — every declared scalar plus ``id`` and
+        ``created_at`` — is complete without a second statement. A generated
+        ``id`` and a caller-supplied one (package apply) populate identically.
 
         No ``Session.refresh`` runs here. Under the mapper's ``selectin``
         defaults a refresh fires ``Graph.aggregated_data`` and then

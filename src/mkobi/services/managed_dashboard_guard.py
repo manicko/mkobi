@@ -162,14 +162,20 @@ class ManagedDashboardGuard:
     ) -> Dashboard | None:
         """Protect all generic dashboard-owned mutations, including legacy aliases.
 
-        The reload refuses every relationship. This check reads one scalar
-        (``Dashboard.config``) and every caller only tests the returned object
-        for absence, so loading the entity's ``selectin`` tree would materialise
-        the dashboard's aggregate rows and the graphs that own them — for
-        ``POST /api/v1/graphs`` that is a dashboard-wide read before the insert.
-        Coordination, authorization, the package-managed refusal, transaction
-        ownership and error behaviour are unchanged; ``lock_dashboard``'s
-        metadata-only form is the one package apply already uses.
+        The reload refuses every relationship. The returned instance is a
+        scalar-only handle: accessing any relationship on it raises
+        ``InvalidRequestError``, and the refusal sticks — collections that were
+        loaded before the reload are expired rather than left populated — until
+        the dashboard is loaded again. Callers must not traverse relationships;
+        re-select or refresh the dashboard if one is genuinely needed. This
+        check reads one scalar (``Dashboard.config``) and every caller only
+        tests the returned object for absence, so loading the entity's
+        ``selectin`` tree would materialise the dashboard's aggregate rows and
+        the graphs that own them — for ``POST /api/v1/graphs`` that is a
+        dashboard-wide read before the insert. Coordination, authorization, the
+        package-managed refusal, transaction ownership and error behaviour are
+        unchanged; ``lock_dashboard``'s metadata-only form is the one package
+        apply already uses.
         """
         dashboard = await self.lock_dashboard(
             dashboard_id, db, permission, load_relationships=False
