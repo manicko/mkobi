@@ -23,6 +23,7 @@ the ceiling named in that test's docstring.
 """
 
 import re
+from datetime import datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -1670,3 +1671,367 @@ class TestGraphCreationMetadataReads:
                     )
                     await db.execute(delete(User).where(User.id == actor))
                     await db.commit()
+
+
+def _as_datetime(value: str | datetime) -> datetime:
+    """Parse a JSON timestamp into an aware ``datetime`` for exact comparison."""
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+class TestDashboardUpdateMetadataReads:
+    """Updating a dashboard must not read the retained aggregate volume.
+
+    ``DashboardRepository.update`` used a bare ``select(Dashboard)`` and a
+    post-flush ``refresh``, both under the mapper's ``selectin`` defaults. Each
+    load hydrated the dashboard's own ``aggregated_data`` and, through
+    ``Dashboard.graphs``, every graph's rows -- four aggregate statements for
+    one update on a populated dashboard. The public ``PUT
+    /dashboards/{id}`` reaches the same call after
+    ``ManagedDashboardGuard.mutation`` has already put a scalar-only instance
+    in the identity map, and every changing package apply reaches it too.
+
+    These tests pin the update seam on a dashboard that really holds retained
+    rows: no ``aggregated_data`` statement from the repository lookup, the
+    post-write read, the public PUT response construction, or the package
+    apply's update call. They also keep the response honest: the reload still
+    carries the database trigger's ``updated_at`` and the current ``layout``
+    for unchanged, replaced and cleared values.
+    """
+
+    @staticmethod
+    async def _create_layout(session) -> UUID:
+        """Persist one layout and return its id without attaching it."""
+        from mkobi.db.models.layout import Layout
+
+        layout = Layout(
+            name=f"update-layout-{uuid4().hex[:8]}",
+            definition={"grid": [{"w": 12}]},
+        )
+        session.add(layout)
+        await session.flush()
+        return layout.id
+
+    @classmethod
+    async def _attach_layout(cls, session, dashboard_id: UUID) -> UUID:
+        """Store one layout on the dashboard and return its id."""
+        layout_id = await cls._create_layout(session)
+        await session.execute(
+            update(Dashboard)
+            .where(Dashboard.id == dashboard_id)
+            .values(layout_id=layout_id)
+        )
+        await session.commit()
+        return layout_id
+
+    @staticmethod
+    async def _persisted(session, dashboard_id: UUID):
+        """Read persisted metadata with scalar projections (no identity-map hit)."""
+        return (
+            await session.execute(
+                select(
+                    Dashboard.name,
+                    Dashboard.layout_id,
+                    Dashboard.created_at,
+                    Dashboard.updated_at,
+                ).where(Dashboard.id == dashboard_id)
+            )
+        ).one()
+
+    async def test_repo_update_reads_no_aggregate_and_returns_persisted_metadata(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """The cold repository update reads metadata only and keeps the trigger."""
+        from sqlalchemy.exc import InvalidRequestError
+
+        dashboard_id, _graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, test_user["id"], rows=2
+        )
+        layout_id = await self._attach_layout(async_db_session, dashboard_id)
+        before = await self._persisted(async_db_session, dashboard_id)
+        async_db_session.expunge_all()
+
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            updated = await DashboardRepository().update(
+                dashboard_id, async_db_session, name="Renamed By Repository"
+            )
+
+        assert updated is not None
+        assert counter.count_matching("from aggregated_data") == 0, counter.statements
+        assert counter.count_matching("from graphs") == 0, counter.statements
+        assert counter.count_matching("dashboard_id in") == 0, counter.statements
+        assert counter.count_matching("graph_id in") == 0, counter.statements
+
+        persisted = await self._persisted(async_db_session, dashboard_id)
+        assert updated.name == persisted.name == "Renamed By Repository"
+        assert updated.layout_id == persisted.layout_id == layout_id
+        assert updated.layout is not None and updated.layout.id == layout_id
+        assert updated.created_at == persisted.created_at
+        # The trigger wrote ``updated_at`` after the flush, so the instance must
+        # have been read back rather than trusted.
+        assert updated.updated_at == persisted.updated_at
+        assert persisted.updated_at != before.updated_at
+
+        with pytest.raises(InvalidRequestError):
+            _ = updated.graphs
+        with pytest.raises(InvalidRequestError):
+            _ = updated.aggregated_data
+        await async_db_session.commit()
+
+    @pytest.mark.parametrize("layout_mode", ["unchanged", "replaced", "cleared"])
+    async def test_public_put_after_guard_preload_reads_no_aggregate(
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        test_user: dict,
+        layout_mode: str,
+    ) -> None:
+        """The identity-map PUT path keeps the trigger value and the layout.
+
+        The dashboard is loaded through ``ManagedDashboardGuard.mutation``
+        before the request, so the plain lookup inside ``update`` would see an
+        existing instance and the old ``refresh`` would re-apply the eager
+        defaults. The captured window starts at the guard call, which is the
+        real public path, and the response is compared against a scalar read of
+        the persisted row.
+        """
+        from sqlalchemy.exc import InvalidRequestError
+
+        from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
+        dashboard_id, _graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, test_user["id"], rows=2
+        )
+        original_layout_id = await self._attach_layout(async_db_session, dashboard_id)
+        expected_layout_id: UUID | None = original_layout_id
+        payload: dict[str, object] = {"name": f"Renamed Via Route {layout_mode}"}
+        if layout_mode == "replaced":
+            expected_layout_id = await self._create_layout(async_db_session)
+            await async_db_session.commit()
+            payload["layout_id"] = str(expected_layout_id)
+        elif layout_mode == "cleared":
+            expected_layout_id = None
+            payload["layout_id"] = None
+        before = await self._persisted(async_db_session, dashboard_id)
+        async_db_session.expunge_all()
+
+        guard = ManagedDashboardGuard(actor_user_id=test_user["id"])
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            preloaded = await guard.mutation(
+                dashboard_id, async_db_session, DashboardPermission.EDIT
+            )
+            assert preloaded is not None
+            response = await authenticated_client.put(
+                f"/dashboards/{dashboard_id}", json=payload
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert counter.count_matching("from aggregated_data") == 0, counter.statements
+        assert counter.count_matching("dashboard_id in") == 0, counter.statements
+        assert counter.count_matching("graph_id in") == 0, counter.statements
+
+        body = response.json()
+        # The instance loaded through the guard is still the identity-mapped
+        # one and the update landed on it, not on a freshly loaded copy.
+        assert any(
+            value is preloaded for value in async_db_session.identity_map.values()
+        )
+        assert preloaded.name == body["name"] == payload["name"]
+        with pytest.raises(InvalidRequestError):
+            _ = preloaded.graphs
+        with pytest.raises(InvalidRequestError):
+            _ = preloaded.aggregated_data
+
+        persisted = await self._persisted(async_db_session, dashboard_id)
+        assert UUID(body["id"]) == dashboard_id
+        assert body["name"] == persisted.name
+        assert body["layout_id"] == (
+            str(expected_layout_id) if expected_layout_id is not None else None
+        )
+        assert persisted.layout_id == expected_layout_id
+        assert _as_datetime(body["created_at"]) == persisted.created_at
+        assert _as_datetime(body["updated_at"]) == persisted.updated_at
+        assert persisted.updated_at != before.updated_at
+
+        if expected_layout_id is None:
+            assert body["layout"] is None
+            assert preloaded.layout is None
+        else:
+            assert body["layout"] is not None
+            assert body["layout"]["id"] == str(expected_layout_id)
+            assert preloaded.layout is not None
+            assert preloaded.layout.id == expected_layout_id
+
+    async def test_missing_dashboard_update_still_reports_not_found(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A missing dashboard still returns ``None`` and a 404, with no read."""
+        from mkobi.models.enums import ErrorCode
+
+        missing = uuid4()
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            updated = await DashboardRepository().update(
+                missing, async_db_session, name="Never Stored"
+            )
+        assert updated is None
+        assert counter.count_matching("from aggregated_data") == 0, counter.statements
+
+        response = await authenticated_client.put(
+            f"/dashboards/{missing}", json={"name": "Never Stored"}
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.json()["code"] == ErrorCode.DASHBOARD_NOT_FOUND
+
+    async def test_package_apply_change_reads_no_aggregate_from_the_update_seam(
+        self, async_session_maker
+    ) -> None:
+        """A changing package apply's binding write reads no aggregate row.
+
+        The instance keeps ten other charts' retained rows (40 in total) while
+        one missing chart is repaired, so the update seam runs against a
+        populated dashboard. The assertions are on the update call itself; the
+        apply's package queries stay outside this boundary.
+        """
+        from sqlalchemy import delete
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+        from mkobi.db.models.filters import Filter
+        from mkobi.db.models.graphs import Graph
+        from mkobi.db.models.layout import Layout
+        from mkobi.db.models.user import User
+        from mkobi.models.dashboard_package import DashboardPackageApplyRequest
+        from mkobi.models.enums import UserRole
+        from mkobi.services.dashboard_package_service import DashboardPackageService
+        from mkobi.services.managed_dashboard_guard import (
+            ManagedDashboardGuard,
+            package_binding,
+        )
+
+        actor = uuid4()
+        async with async_session_maker() as db:
+            db.add(
+                User(
+                    id=actor,
+                    email=f"{actor}@update-seam.example.com",
+                    password_hash="unused",
+                    role=UserRole.ADMIN,
+                )
+            )
+            await db.commit()
+        service = DashboardPackageService(ManagedDashboardGuard(actor_user_id=actor))
+        dashboard_id: UUID | None = None
+        original_update = service.dashboard_repo.update
+        try:
+            async with async_session_maker() as db:
+                first = await service.apply("theiss", DashboardPackageApplyRequest(), db)
+                await db.commit()
+            dashboard_id = first.dashboard_id
+            graph_ids = list(first.binding.runtime_ids.graphs.values())
+
+            # Retained volume on the live instance, as an import leaves it.
+            async with async_session_maker() as db:
+                db.add_all(
+                    [
+                        AggregatedData(
+                            dashboard_id=dashboard_id,
+                            graph_id=graph_id,
+                            dims={"category": f"seam-{index}"},
+                            metrics={"value": index},
+                        )
+                        for graph_id in graph_ids
+                        for index in range(4)
+                    ]
+                )
+                await db.commit()
+
+            async with async_session_maker() as db:
+                doomed = await db.get(Graph, graph_ids[0])
+                assert doomed is not None
+                await db.delete(doomed)
+                await db.commit()
+            async with async_session_maker() as db:
+                retained_before = await db.scalar(
+                    select(func.count())
+                    .select_from(AggregatedData)
+                    .where(AggregatedData.dashboard_id == dashboard_id)
+                )
+
+            async with async_session_maker() as db:
+                connection = (await db.connection()).sync_connection
+                seam: dict[str, list[str]] = {}
+
+                async def instrumented_update(session, *args, **kwargs):
+                    """Slice the shared capture to exactly this repository call."""
+                    start = len(counter.statements)
+                    result = await original_update(session, *args, **kwargs)
+                    seam["statements"] = counter.statements[start:]
+                    return result
+
+                with _StatementCounter(connection) as counter:
+                    service.dashboard_repo.update = instrumented_update  # type: ignore[method-assign]
+                    applied = await service.apply(
+                        "theiss",
+                        DashboardPackageApplyRequest(dashboard_id=dashboard_id),
+                        db,
+                    )
+                    await db.commit()
+
+            assert applied.changed
+            assert applied.binding.definition_revision == 2
+            assert len(applied.binding.runtime_ids.graphs) == 11
+
+            statements = [_normalize(statement) for statement in seam["statements"]]
+            assert statements, "the apply did not reach the update seam"
+            assert not [s for s in statements if "from aggregated_data" in s.lower()], (
+                statements
+            )
+            for fragment in (
+                "from graphs",
+                "from processing_logs",
+                "from dashboard_filter_values",
+                "from users",
+                "from filters",
+                "from processing_configs",
+                "from dashboard_access",
+                "from registration_requests",
+            ):
+                assert not [s for s in statements if fragment in s.lower()], statements
+            assert [s for s in statements if s.startswith("UPDATE dashboards")], statements
+            assert (
+                len([s for s in statements if s.startswith("SELECT dashboards")]) == 2
+            ), statements
+
+            async with async_session_maker() as db:
+                dashboard = await db.get(Dashboard, dashboard_id)
+                assert dashboard is not None
+                assert package_binding(dashboard.config).definition_revision == 2
+                retained_after = await db.scalar(
+                    select(func.count())
+                    .select_from(AggregatedData)
+                    .where(AggregatedData.dashboard_id == dashboard_id)
+                )
+            assert retained_after == retained_before == 40
+        finally:
+            service.dashboard_repo.update = original_update  # type: ignore[method-assign]
+            if dashboard_id is not None:
+                async with async_session_maker() as db:
+                    dashboard = await db.get(Dashboard, dashboard_id)
+                    if dashboard is not None:
+                        await db.delete(dashboard)
+                    await db.execute(
+                        delete(Filter).where(
+                            Filter.name.startswith(f"pkg.{dashboard_id}.")
+                        )
+                    )
+                    await db.execute(
+                        delete(Layout).where(
+                            Layout.name.startswith(f"pkg.{dashboard_id}.")
+                        )
+                    )
+                    await db.execute(delete(User).where(User.id == actor))
+                    await db.commit()
+

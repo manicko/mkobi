@@ -188,7 +188,22 @@ class DashboardRepository(IDashboardRepository):
     async def update(
         self, id: UUID, db: AsyncSession, **kwargs: Any
     ) -> dashboard_model.Dashboard | None:
-        """Update dashboard data.
+        """Update dashboard data with bounded metadata reads.
+
+        The lookup and the post-write reload use the same query-local metadata
+        policy as the read methods, so neither loads ``graphs``, the dashboard's
+        own ``aggregated_data``, or any other relationship. A read-back is still
+        required: a database trigger owns ``updated_at``, so the flushed
+        instance is stale until the row is fetched again.
+
+        The read-back re-selects the metadata with ``populate_existing`` rather
+        than refreshing the instance. The public PUT path loads the dashboard
+        through ``ManagedDashboardGuard.mutation`` first, so the identity map
+        already holds a scalar-only instance; a plain select would return it
+        without re-reading the trigger's timestamp, while ``refresh`` would
+        re-apply the mapper's eager defaults. ``populate_existing`` re-reads the
+        stored columns and reloads the ``layout`` the response serialises, and
+        keeps every other relationship refused.
 
         Args:
             id: Dashboard identifier (UUID).
@@ -200,9 +215,9 @@ class DashboardRepository(IDashboardRepository):
         """
         try:
             result = await db.execute(
-                select(dashboard_model.Dashboard).where(
-                    dashboard_model.Dashboard.id == id
-                )
+                select(dashboard_model.Dashboard)
+                .where(dashboard_model.Dashboard.id == id)
+                .options(*_metadata_only())
             )
             dashboard_obj = result.scalar_one_or_none()
             if not dashboard_obj:
@@ -215,9 +230,16 @@ class DashboardRepository(IDashboardRepository):
                 if hasattr(dashboard_obj, key):
                     setattr(dashboard_obj, key, value)
             await db.flush()
-            await db.refresh(dashboard_obj)
+            reloaded = (
+                await db.execute(
+                    select(dashboard_model.Dashboard)
+                    .where(dashboard_model.Dashboard.id == id)
+                    .options(*_metadata_only(with_layout=True))
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one()
             logger.info("Dashboard updated", extra={"id": str(id)})
-            return cast(dashboard_model.Dashboard | None, dashboard_obj)
+            return cast(dashboard_model.Dashboard | None, reloaded)
         except SQLAlchemyError as e:
             logger.error(
                 "Error updating dashboard",
