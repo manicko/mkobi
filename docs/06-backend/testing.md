@@ -48,7 +48,10 @@ modules, the two `theiss_v2_package_rollback*` modules and
 The agent-first guards live beside the code they police. The meta-test
 `tests/test_agent_entry_documentation.py` (select with `-k agent_entry`) fails
 when a path referenced from the agent entry docs is missing or when a mounted
-`APIRoute` is absent from `docs/99-reference/api-capability-inventory.md`;
+`APIRoute` is absent from `.ai/context/api-inventory.json`; it also asserts that
+the tracked generator `.ai/tools/generate_api_inventory.py` reproduces the
+committed document in-process. Regenerate with `.\Makefile.ps1 api-inventory`
+and verify with `.\Makefile.ps1 api-inventory -Check`.
 `tests/dashboard_packages/test_agent_parity_scenarios.py` drives the whole
 authenticated request chain against the live app as an ordinary JWT client.
 

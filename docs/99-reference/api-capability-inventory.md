@@ -32,9 +32,11 @@ the parity question — "what can an agent call instead of a click?" — has an
 answer here too.
 
 The tables are curated from a generator that walks the live application
-(`create_app()`); the companion machine-readable file
+(`mkobi.main.app`); the companion machine-readable file
 [`.ai/context/api-inventory.json`](../../.ai/context/api-inventory.json) is
-produced by the same generator and must be regenerated, never hand-edited.
+produced by the same tracked generator
+([`.ai/tools/generate_api_inventory.py`](../../.ai/tools/generate_api_inventory.py))
+and must be regenerated, never hand-edited.
 
 ## Main Concepts
 
@@ -206,6 +208,7 @@ dependency callables in `src/mkobi/api/deps.py` is:
 
 | Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
 |---|---|---|---|---|---|
+| GET | `/api/v1/dashboards/packages` | admin | `DashboardPackageCatalogPage` | DQ | `tests/dashboard_packages/test_package_catalog_api.py` |
 | POST | `/api/v1/dashboards/packages/{package_key}/preview` | authenticated | `DashboardPackagePreview` | DQ | `tests/dashboard_packages/test_package_provisioning_api.py`, `tests/dashboard_packages/test_package_lifecycle.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 | POST | `/api/v1/dashboards/packages/{package_key}/apply` | authenticated | `DashboardPackageApplyResult` | BO | `tests/dashboard_packages/test_package_provisioning_api.py`, `tests/dashboard_packages/test_package_managed_guards.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 
@@ -461,34 +464,37 @@ classification, and `response_model` class name (or `null`).
 The JSON is generated, never hand-edited. Whenever a route is added, renamed, or
 removed, regenerate it and commit the result; the drift guard
 `tests/test_agent_entry_documentation.py` asserts that every mounted `APIRoute`
-appears in the committed inventory and that every inventory entry corresponds to
-a real route.
+appears in the committed inventory, that every inventory entry corresponds to a
+real route, and that the tracked generator reproduces the committed document
+in-process.
 
-Generation runs inside the `test-app` container image because the Windows host
-has no `libmagic` (importing `mkobi.app` fails on the host). The one-command
-recipe, from the repository root after `.\Makefile.ps1 test-up`:
+The generator is tracked at
+[`.ai/tools/generate_api_inventory.py`](../../.ai/tools/generate_api_inventory.py).
+It must run inside the `test-app` container image because the Windows host has
+no `libmagic` (importing `mkobi.main` fails on the host). From the repository
+root after `.\Makefile.ps1 test-up`:
 
 ```powershell
-# 1. Scratch the generator (never committed; the source is preserved below).
-#    Path: .ai/tmp/gen_api_inventory.py
-# 2. Run it inside a scratch container. The test-app service mounts the .ai tree
-#    read-only at /app/.ai (decision D-5, docker/docker-compose.test.yml), so the
-#    generator is reachable at /app/.ai/tmp/gen_api_inventory.py without a copy-in:
-docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm --no-deps -d --name mkobi-gen-scratch test-app tail -f /dev/null
-docker exec mkobi-gen-scratch python -c "import json,sys,logging; logging.disable(logging.CRITICAL); sys.path.insert(0,'/app'); exec(open('/app/.ai/tmp/gen_api_inventory.py').read().replace('if __name__','if False and __name__')); print(json.dumps(collect(), indent=2, sort_keys=True))" > .ai\tmp\api-inventory.raw.json
-# 3. Wrap the raw operation array with the schema_version / generated_at /
-#    generator metadata and write .ai/context/api-inventory.json.
-docker rm -f mkobi-gen-scratch
+# Regenerate and write .ai/context/api-inventory.json.
+.\Makefile.ps1 api-inventory
+
+# Verify the committed inventory matches the live application.
+# Writes nothing; exits non-zero on drift.
+.\Makefile.ps1 api-inventory -Check
 ```
 
-The generator itself sets `ENV=development` and `JWT__SECRET_KEY` (the same
-in-process recipe [`tests/test_openapi.py`](../../tests/test_openapi.py) uses:
-`clear_config_cache()` then `create_app()`), walks `app.routes` for `APIRoute`
-objects, classifies each operation's authorization from the resolved
-`route.dependant` graph (the technique
+The Makefile mounts `.ai/context` writable over the compose file's read-only
+`.ai` tree, runs the generator against the live `mkobi.main.app`, and forwards
+`SOURCE_DATE_EPOCH` when it is set. The generator sets `ENV` and
+`JWT__SECRET_KEY` defaults before the first application import (the same
+in-process recipe [`tests/test_openapi.py`](../../tests/test_openapi.py) uses),
+walks `app.routes` for `APIRoute` objects, classifies each operation's
+authorization from the resolved `route.dependant` graph (the technique
 [`tests/test_dashboard_scope_access_sweep.py`](../../tests/test_dashboard_scope_access_sweep.py)
 uses), reads the Pydantic `response_model`, and emits the operation list sorted
-by `(path, method)`. Two consecutive runs produce byte-identical output.
+by `(path, method)`. `generated_at` is the current UTC time unless
+`SOURCE_DATE_EPOCH` pins it, so two runs with the same value produce
+byte-identical output.
 
 ## Related Docs
 

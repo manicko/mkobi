@@ -24,10 +24,12 @@ than text:
   the inventory therefore fails this module; that is the point.
 
 **How to regenerate the inventory.** The JSON is generated, never hand-edited.
-See the "Maintenance" section of ``docs/99-reference/api-capability-inventory.md``
-for the recipe: it runs a generator inside the ``test-app`` container image
-(the Windows host has no ``libmagic``, so importing ``mkobi.app`` fails on the
-host), walks ``app.routes`` for ``APIRoute`` objects, and emits the operation
+The tracked generator is ``.ai/tools/generate_api_inventory.py``; it must run
+inside the ``test-app`` container image (the Windows host has no ``libmagic``,
+so importing ``mkobi.main`` fails on the host). From the repository root run
+``.\\Makefile.ps1 api-inventory`` to regenerate and
+``.\\Makefile.ps1 api-inventory -Check`` to verify without writing. The
+generator walks ``app.routes`` for ``APIRoute`` objects and emits the operation
 list sorted by ``(path, method)``. Regenerate and commit the result whenever a
 route is added, renamed, or removed.
 
@@ -58,9 +60,11 @@ mounts.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
+import types
 from pathlib import Path
 
 from fastapi.routing import APIRoute
@@ -84,6 +88,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _AGENTS_MD = Path("AGENTS.md")
 _COMMANDS_MD = Path(".ai/context/commands.md")
 _INVENTORY_JSON = Path(".ai/context/api-inventory.json")
+_GENERATOR_PY = Path(".ai/tools/generate_api_inventory.py")
 
 # Markdown link syntax: ``[label](target)``. The target group captures up to the
 # closing parenthesis; an optional title after the target is ignored.
@@ -261,6 +266,17 @@ def _live_operations() -> set[tuple[str, str]]:
     return operations
 
 
+def _load_inventory_generator() -> types.ModuleType:
+    """Load the tracked inventory generator from ``.ai/tools`` in-process."""
+    source = _repo_root() / _GENERATOR_PY
+    spec = importlib.util.spec_from_file_location("generate_api_inventory", source)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the API inventory generator at {source}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class TestAgentEntryDocumentationPathsExist:
     """Every local path referenced by the agent entry docs exists on disk."""
 
@@ -295,4 +311,24 @@ class TestAgentEntryInventoryCoversAllRoutes:
         no_live_route = sorted(committed - live)
         assert no_live_route == [], (
             "inventory entries with no live route: " f"{no_live_route}"
+        )
+
+
+class TestApiInventoryGeneratorReproducesCommittedInventory:
+    """The tracked generator and the committed document agree."""
+
+    def test_generator_reproduces_the_committed_inventory(self) -> None:
+        """Regenerating in-process yields the committed document (bar its timestamp)."""
+        generator = _load_inventory_generator()
+        generated = generator.build_inventory()
+        committed = json.loads(
+            (_repo_root() / _INVENTORY_JSON).read_text(encoding="utf-8")
+        )
+
+        generated.pop("generated_at", None)
+        committed.pop("generated_at", None)
+
+        assert generated == committed, (
+            "the tracked generator and .ai/context/api-inventory.json disagree; "
+            "regenerate with '.\\Makefile.ps1 api-inventory' and commit the result"
         )
