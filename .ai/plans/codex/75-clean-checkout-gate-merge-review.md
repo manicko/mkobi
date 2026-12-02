@@ -357,6 +357,12 @@ acceptance.
 | Merge commit / tree | `e5adb72d` / `17e8a80b` |
 | Fix commit / tree | `97ddbede` / `45792d1d` |
 
+The pin above is the source the candidate was built from. `feat/react` has since advanced to
+`a441e6a1` — `docs(plan): accept task 199 and scope migration gate repair` — and
+`git diff --name-status 3859bcad..a441e6a1` shows it touches only `.ai/plans/*` and
+`.ai/tasks/*`, so the source qualification is unaffected. The merge verdict must be recorded
+against the current tip `a441e6a1`, not against the pin.
+
 ### The change, and why the failure is not integration's
 
 Five `_upgrade(migration, "head")` targets in
@@ -401,7 +407,10 @@ Project `mkobi-201-mig` (ports 25441 / 26391 / 28011), fresh database,
 | `alembic check` | "No new upgrade operations detected.", exit 0 |
 
 The whole chain and ORM drift are still validated against the real head, while the module
-no longer couples to it: no literal `005` is hard-coded in the test.
+no longer couples to it: no literal `005` is hard-coded in the test. The numbering gap is
+intentional: revision `000000000004` was superseded by `9e4d5690` ("harden the cascade
+migration and pin the new head"), which is why the chain steps from `000000000003` straight
+to `000000000005`.
 
 ### Complete serial covered backend gate — passed
 
@@ -449,12 +458,23 @@ this change.
 | `mkobi-201-mig` | 25441 / 26391 / 28011 | latest head and drift |
 | `mkobi-201-gate` | 25441 / 26391 / 28011 | complete covered gate |
 
+`mkobi-201-mig` and `mkobi-201-gate` reused the same free port triple because the runs were
+sequential. The retained `migration-check.log` carries no `ps` or port line, so the ports
+cannot distinguish the two runs; the project names and project-scoped volumes do.
+
 Raw logs are operator-local under the candidate's `.ai/tmp/201-migration-gate/` and
 git-ignored; they are referenced by filename and are not portable acceptance artifacts:
 `backend-gate.log`, `migration-check.log`, `postfix-final-97ddbede.log`,
 `postfix-audience-module.log`, `postfix-audience-sequence.log`,
 `prefix-audience-module.log`, `related-migration-tests.log`, `lint.log`,
 `format-work.log`, `format-head.log`, `hunks-work.txt`, `hunks-head.txt`.
+
+### Where this record lives
+
+The task-199 sections are identical in both copies. The task-201 section is recorded only in
+the candidate copy; the copy committed on `feat/react` (`a441e6a1`, blob `a783e5ce`) ends
+with the task-199 sections, and the integration checkout carries this section as a
+working-tree change. No whole-file equality between the two copies is claimed.
 
 ### Open items
 
