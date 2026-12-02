@@ -465,6 +465,64 @@ value wins, because the merge is `{**dims, **metrics}`.
 
 ---
 
+### Package-bound dashboards are refused (`409`)
+
+A dashboard whose stored `config.package_binding` is activated **cannot** be served by
+this endpoint. Its retained rows carry a server-calculated chart result and the reserved
+`__mkobi_coverage` object, and the flat scalar `data` projection above has no field for
+either. The endpoint therefore refuses the dashboard instead of reporting "not found"
+for a resource that exists and is readable:
+
+| Attribute | Value |
+| --------- | ----- |
+| **Status** | `409 Conflict` |
+| **Media type** | `application/problem+json` ([RFC 9457](../08-security/error-format.md)) |
+| **Code** | `DASHBOARD_PACKAGE_QUERY_REQUIRED` |
+| **Title** | Managed dashboard requires package query |
+
+```json
+{
+  "type": "https://api.mkobi.com/errors/dashboard_package_query_required",
+  "title": "Managed dashboard requires package query",
+  "status": 409,
+  "detail": "This dashboard is package-bound, so the legacy aggregate projection cannot serve it. Read it with POST /api/v1/dashboards/{dashboard_id}/package-query",
+  "code": "DASHBOARD_PACKAGE_QUERY_REQUIRED",
+  "details": {
+    "use": {
+      "method": "POST",
+      "path": "/api/v1/dashboards/{dashboard_id}/package-query",
+      "contract": "docs/02-dashboards/dashboards-managed-query-api.md"
+    }
+  }
+}
+```
+
+`detail` states that the dashboard is package-bound and that the legacy projection
+cannot serve it; `details.use` is the machine-readable replacement — the exact POST
+route template and the document that owns its contract. An **empty** dashboard with an
+activated binding is refused the same way: the binding, not the row count, decides.
+
+**Precedence.** The refusal is decided in this order, and every earlier answer wins:
+
+1. authentication and `VIEW` permission on `dashboard_id` (`401` / `403`);
+2. `filters` shape and admissibility (`422`, see [Filter values and
+   admissibility](#filter-values-and-admissibility));
+3. a supplied `graph_id`'s lookup and ownership (`404 GRAPH_NOT_FOUND`, identical for a
+   missing and a foreign graph, so existence is not leaked);
+4. the package-binding refusal (`409`);
+5. and only then any aggregate read.
+
+The decision reads one scalar `dashboards.config` projection, so a refusal issues
+**zero** `aggregated_data` statements and loads no `Dashboard` entity. A
+reupload-required binding keeps its established position: the shared compatibility rule
+raises `409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` from step 2, before graph ownership,
+exactly as before this refusal existed.
+
+Both request forms — with and without `graph_id` — answer the same problem document. A
+dashboard with no `package_binding` is unaffected: both forms keep their `200` body.
+
+---
+
 ### Served measure and dimension names
 
 Each graph entry carries two name lists. They are the single source of truth for

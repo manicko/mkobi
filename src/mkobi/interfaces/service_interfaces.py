@@ -545,12 +545,15 @@ class IDataService(abc.ABC):
         dashboard_id: UUID,
         filters: dict[str, Any] | None,
         db: AsyncSession,
-    ) -> None:
+    ) -> dict[str, Any] | None:
         """Refuse a submitted filter value its declared type cannot evaluate.
 
         Read admissibility: a declared ``range`` filter, or a ``list`` value on
         a filter not declared ``multiselect``, is refused by name with the
         existing ``VALIDATION_ERROR``. An undeclared key is permitted.
+
+        Returns the dashboard's stored config, read once, so the caller can reuse
+        the same projection for its own decision without a second statement.
         """
         pass
 

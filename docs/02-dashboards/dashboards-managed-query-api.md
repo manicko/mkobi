@@ -23,6 +23,9 @@ The managed package-query surface for dashboards bound to a packaged definition,
 plus the operational consequence of a data-invalidating package upgrade. A
 dashboard with no `package_binding` uses the legacy aggregate read documented in
 [Dashboards API → Data Access Pattern](dashboards-api.md#data-access-pattern).
+The legacy read refuses a package-bound dashboard with
+`409 DASHBOARD_PACKAGE_QUERY_REQUIRED` and names this operation in its
+`details.use`.
 
 ## Main Concepts
 
@@ -38,7 +41,8 @@ dashboard with no `package_binding` uses the legacy aggregate read documented in
 ## Endpoint
 
 An activated `dashboard.config.package_binding` selects this server-calculated
-API instead of the legacy `GET /data/aggregated` read. Charts, contextual options,
+API instead of the legacy `GET /data/aggregated` read; the legacy read answers
+`409 DASHBOARD_PACKAGE_QUERY_REQUIRED` for that dashboard. Charts, contextual options,
 resource definition, and published data state belong to one fresh `REPEATABLE READ`
 snapshot. A concurrent publish or clear cannot interleave with that calculation.
 SQL applies allowlisted filters, display-group folding, and additive reductions;
@@ -404,5 +408,5 @@ the ordinary stale-client response and needs no data repair. Only
 - [Dashboards API](dashboards-api.md) — Dashboard CRUD, access, filters, and the legacy aggregate read
 - [Database Enums](../09-database/enums.md) — `DashboardQueryRowStatus`, `DashboardQueryValueReason`, `DashboardQueryCoverage`
 - [Processing Schema](../09-database/schema-processing.md) — the reserved `__mkobi_coverage` object and `aggregated_data`
-- [Error Format](../08-security/error-format.md) — `DASHBOARD_PACKAGE_GENERATION_CONFLICT` and `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`
+- [Error Format](../08-security/error-format.md) — `DASHBOARD_PACKAGE_GENERATION_CONFLICT`, `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` and the legacy read's `DASHBOARD_PACKAGE_QUERY_REQUIRED`
 - [Configuration](../06-backend/configuration.md) — managed-query work deadline and shared teardown-grace settings

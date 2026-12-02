@@ -347,6 +347,10 @@ class ErrorCode(StrEnum):
     # DASHBOARD_PACKAGE_DATA_INCOMPATIBLE (real retained-semantics drift): a
     # stale client simply refetches the whole dashboard under the new generation.
     DASHBOARD_PACKAGE_GENERATION_CONFLICT = "DASHBOARD_PACKAGE_GENERATION_CONFLICT"
+    # The target's state makes this read inapplicable: the dashboard is
+    # package-bound, and the legacy flat projection has no field for a managed
+    # chart result or its coverage. The remedy is the package-query operation.
+    DASHBOARD_PACKAGE_QUERY_REQUIRED = "DASHBOARD_PACKAGE_QUERY_REQUIRED"
 
     # Processing errors
     PROCESSING_FAILED = "PROCESSING_FAILED"

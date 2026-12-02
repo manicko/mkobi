@@ -9,11 +9,13 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
 from mkobi.core.permissions import check_dashboard_access, DashboardPermissionError
+from mkobi.db.models.dashboard import Dashboard
 from mkobi.interfaces.repository_interfaces import (
     IAggregatedDataRepository,
     IDashboardRepository,
@@ -23,7 +25,11 @@ from mkobi.interfaces.repository_interfaces import (
 from mkobi.interfaces.service_interfaces import IDataService, IProcessingConfigService
 from mkobi.models.data import ProcessingResultData, ProcessingResult, ProcessingStatusResponse, UploadResponse
 from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, ProcessingStatus, UploadMode
-from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+from mkobi.services.managed_dashboard_guard import (
+    ManagedDashboardGuard,
+    assert_readable_configuration,
+    package_binding,
+)
 from mkobi.services.file_processing import process_upload_with_session
 from mkobi.utils.exceptions import AppException
 
@@ -63,6 +69,30 @@ def _served_row_keys(records: list[_ServedRow]) -> tuple[list[str], list[str]]:
         for key in record.dims or {}:
             dimension_keys.setdefault(key, None)
     return list(metric_keys), list(dimension_keys)
+
+
+def _declared_filter_types(config: dict[str, Any] | None) -> dict[str, str]:
+    """Return ``field -> declared type`` from a dashboard's stored config.
+
+    Returns an empty mapping when the config is absent or carries no usable
+    ``filters`` list, which makes the caller permissive. The value is read off a
+    config the caller already holds, so admissibility costs no extra statement
+    and never loads the dashboard entity.
+    """
+    if not isinstance(config, dict):
+        return {}
+    stored = config.get("filters")
+    if not isinstance(stored, list) or not stored:
+        return {}
+    declared: dict[str, str] = {}
+    for element in stored:
+        if not isinstance(element, dict):
+            continue
+        field = element.get("field")
+        declared_type = element.get("type")
+        if isinstance(field, str) and isinstance(declared_type, str):
+            declared[field] = declared_type
+    return declared
 
 
 class DataService(IDataService):
@@ -319,12 +349,65 @@ class DataService(IDataService):
         await self.guard.readable(dashboard_id, db)
         return await self.agg_repo.count_by_dashboard_id(dashboard_id, db)
 
+    async def dashboard_config(
+        self, dashboard_id: UUID, db: AsyncSession
+    ) -> dict[str, Any] | None:
+        """Read the dashboard's stored config from one scalar projection.
+
+        The compatibility rule reads only ``Dashboard.config``, so this projects
+        that single column by primary key instead of loading the entity: loading
+        it fires every ``Dashboard`` ``selectin`` default (accesses, users,
+        layout, graphs, aggregates, filters, processing config/logs and filter
+        values), turning a read into the cascade tasks 189/190 bounded. A
+        missing dashboard and a stored ``NULL`` config both return ``None``.
+
+        ``assert_readable_configuration`` is the identical rule
+        ``ManagedDashboardGuard.readable`` applies, called on the value read here
+        rather than through a second statement, so a reupload-required dashboard
+        is still refused before any graph or row is read.
+        """
+        row = (await db.execute(
+            select(Dashboard.config).where(Dashboard.id == dashboard_id)
+        )).one_or_none()
+        config = row.config if row is not None else None
+        assert_readable_configuration(config)
+        return config
+
+    @staticmethod
+    def refuse_managed_legacy_read(config: dict[str, Any] | None) -> None:
+        """Refuse the legacy flat projection for a package-bound dashboard.
+
+        The legacy body is a flat scalar projection of retained rows and has no
+        field for a managed chart result or its coverage, so a package-bound
+        dashboard must be read through the server-calculated package query. The
+        caller has already answered authentication, filter admissibility and any
+        supplied-graph ownership, so this is a disposition, not an existence
+        oracle; nothing is read from the database here.
+        """
+        if package_binding(config) is None:
+            return
+        raise AppException(
+            code=ErrorCode.DASHBOARD_PACKAGE_QUERY_REQUIRED,
+            detail=(
+                "This dashboard is package-bound, so the legacy aggregate "
+                "projection cannot serve it. Read it with "
+                "POST /api/v1/dashboards/{dashboard_id}/package-query"
+            ),
+            details={
+                "use": {
+                    "method": "POST",
+                    "path": "/api/v1/dashboards/{dashboard_id}/package-query",
+                    "contract": "docs/02-dashboards/dashboards-managed-query-api.md",
+                }
+            },
+        )
+
     async def validate_filter_values(
         self,
         dashboard_id: UUID,
         filters: dict[str, Any] | None,
         db: AsyncSession,
-    ) -> None:
+    ) -> dict[str, Any] | None:
         """Refuse a submitted filter value the declared type cannot evaluate.
 
         This is the **admissibility** rule, as distinct from the transport
@@ -346,6 +429,11 @@ class DataService(IDataService):
         naming the filter, its declared type and the reason -- so a client gets
         a machine-readable pair without parsing prose.
 
+        Returns the dashboard's stored config read once by
+        :meth:`dashboard_config`, so the caller can apply the same value to its
+        own decision (the legacy route's package-binding refusal) without a
+        second statement and without loading the dashboard entity.
+
         Known bound: a dashboard declaring **no** ``filters`` at all that
         receives ``["0", "100"]`` is permitted and matched as a membership test.
         That wire form is indistinguishable from a legitimate two-value
@@ -354,10 +442,10 @@ class DataService(IDataService):
         not covered for a non-browser client, and is recorded as a bound rather
         than a closed hole.
         """
-        await self.guard.readable(dashboard_id, db)
-        declared = await self._declared_filter_types(dashboard_id, db)
+        config = await self.dashboard_config(dashboard_id, db)
+        declared = _declared_filter_types(config)
         if not declared or not filters:
-            return
+            return config
         for key, value in filters.items():
             declared_type = declared.get(key)
             if declared_type is None:
@@ -378,35 +466,7 @@ class DataService(IDataService):
                     "a list value is only valid for a filter declared "
                     "'multiselect'",
                 )
-
-    async def _declared_filter_types(
-        self, dashboard_id: UUID, db: AsyncSession
-    ) -> dict[str, str]:
-        """Return ``field -> declared type`` from the dashboard's stored config.
-
-        Returns an empty mapping when the dashboard is unreadable or its config
-        carries no usable ``filters`` list, which makes the caller permissive.
-        """
-        if self.dashboard_repo is None:
-            return {}
-        dashboard = await self.dashboard_repo.get(id=dashboard_id, db=db)
-        if dashboard is None:
-            return {}
-        config = dashboard.config
-        if not isinstance(config, dict):
-            return {}
-        stored = config.get("filters")
-        if not isinstance(stored, list) or not stored:
-            return {}
-        declared: dict[str, str] = {}
-        for element in stored:
-            if not isinstance(element, dict):
-                continue
-            field = element.get("field")
-            declared_type = element.get("type")
-            if isinstance(field, str) and isinstance(declared_type, str):
-                declared[field] = declared_type
-        return declared
+        return config
 
     @staticmethod
     def _refuse_filter_value(

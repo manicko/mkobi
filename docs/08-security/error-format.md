@@ -153,6 +153,7 @@ response body schema remains a `$ref` to the shared `ErrorResponse` model.
 | `DUPLICATE_RESOURCE` | 409 | Duplicate resource | Conflict |
 | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | 409 | Dashboard data requires reupload | Conflict |
 | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | 409 | Dashboard generation changed | Conflict |
+| `DASHBOARD_PACKAGE_QUERY_REQUIRED` | 409 | Managed dashboard requires package query | Conflict |
 | `PROCESSING_FAILED` | 500 | Processing failed | Processing |
 | `PROCESSING_EMPTY_SELECTION` | 500 | No aggregates produced | Processing |
 | `PROCESSING_IN_PROGRESS` | 500 | Processing in progress | Processing |
@@ -167,6 +168,7 @@ responses:
 | --- | --- | --- |
 | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | The caller supplied `expected_generation` and it no longer matches the current published generation (binding, data state, or both changed since the client cached it). | **Recoverable.** Refetch the whole dashboard under the new generation. |
 | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | The retained aggregated data is incompatible with the activated dashboard definition (e.g. `REUPLOAD_REQUIRED`, or the published contract fingerprint does not match the binding's data-contract fingerprint). | **Unrecoverable via refetch.** Requires a reupload of data for that dashboard. |
+| `DASHBOARD_PACKAGE_QUERY_REQUIRED` | The legacy `GET /api/v1/data/aggregated` read was asked for a package-bound dashboard. Its flat scalar body has no field for a managed chart result or its coverage. | **Not retryable as issued.** Use `details.use`: `POST /api/v1/dashboards/{dashboard_id}/package-query`. |
 
 A stale client simply refetches under the new generation; genuine data-state drift
 requires reupload. See the [Managed Dashboard Query endpoint](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options)

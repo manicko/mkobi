@@ -501,7 +501,8 @@ A caller outside that audience receives `403` whether or not the dashboard exist
 
 An activated `dashboard.config.package_binding` selects the server-calculated
 `POST /api/v1/dashboards/{dashboard_id}/package-query` API instead of the legacy
-`GET /data/aggregated` read. The complete managed contract — request and response
+`GET /data/aggregated` read, which answers `409 DASHBOARD_PACKAGE_QUERY_REQUIRED`
+for such a dashboard. The complete managed contract — request and response
 bodies, per-chart `metric_coverage`, chart states, applied timeout budgets, error
 responses, and the operational consequence of a data-invalidating package upgrade
 — lives in [Managed Dashboard Query API](dashboards-managed-query-api.md).
@@ -608,7 +609,10 @@ refresh-and-replay.
 ## Data Access Pattern
 
 This section describes unmanaged dashboards; managed packages use the
-[managed query contract](dashboards-managed-query-api.md).
+[managed query contract](dashboards-managed-query-api.md). A package-bound dashboard is
+refused by `GET /data/aggregated` with `409 DASHBOARD_PACKAGE_QUERY_REQUIRED` — its
+retained rows carry a chart result and coverage that the flat scalar body cannot
+express.
 
 Aggregated data is served through the data endpoints (see [Data API](../03-processing/processing-api.md) and [Data Flow](../00-overview/data-flow.md)). The typical flow:
 

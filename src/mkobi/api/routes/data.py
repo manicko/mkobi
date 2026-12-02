@@ -25,6 +25,7 @@ from mkobi.api.deps import (
 )
 from mkobi.api.schemas.responses import (
     auth_protected_responses,
+    error_409,
 )
 from mkobi.config import get_config
 from mkobi.core.permissions import check_dashboard_access, DashboardPermissionError
@@ -78,7 +79,7 @@ def _chart_layout(config: dict[str, object]) -> ChartLayoutConfig | None:
     status_code=status.HTTP_200_OK,
     summary="Get dashboard aggregated data",
     description="Returns data for all dashboard charts with applied filters.",
-    responses=auth_protected_responses,
+    responses={**auth_protected_responses, 409: error_409},
 )
 async def get_aggregated_data_endpoint(
     current_user: CurrentUser,
@@ -135,6 +136,14 @@ async def get_aggregated_data_endpoint(
     When graph_id is provided, returns data for a single graph.
     When graph_id is absent, returns data for all graphs in the dashboard.
 
+    A dashboard bound to a package (`config.package_binding`) cannot be served
+    by this flat projection: its rows carry a server-calculated chart result and
+    a reserved coverage object the scalar `data` union has no field for. Such a
+    dashboard is refused with `409 DASHBOARD_PACKAGE_QUERY_REQUIRED`, whose
+    `details.use` names `POST /api/v1/dashboards/{dashboard_id}/package-query`.
+    The refusal runs after authentication, filter admissibility and any supplied
+    graph's ownership check, and before the first `aggregated_data` statement.
+
     Args:
         dashboard_id: Dashboard ID.
         graph_id: Graph ID (optional). If absent, returns all dashboard graphs.
@@ -151,6 +160,8 @@ async def get_aggregated_data_endpoint(
     Raises:
         AppException 403: If user has no read access to dashboard.
         AppException 404: If dashboard or graph not found.
+        AppException 409: If the dashboard is bound to a package; the legacy
+            projection cannot serve it and the package query must be used.
         AppException 422: On an invalid filters payload, or a submitted value the
             dashboard's declared filter type cannot evaluate (a stored ``range``
             is refused by name).
@@ -203,9 +214,17 @@ async def get_aggregated_data_endpoint(
         # graph ownership check below, so an unevaluable filter answers 422
         # where a cross-dashboard ``graph_id`` would answer 404; access is
         # already checked above, so this is a disclosure ordering, not a hole.
-        await data_service.validate_filter_values(dashboard_id, parsed_filters, db)
+        # The call reads the dashboard's stored config once and returns it: the
+        # package-binding refusal below reuses that same value, so binding is
+        # decided from one scalar projection and never from a second read.
+        dashboard_config = await data_service.validate_filter_values(
+            dashboard_id, parsed_filters, db
+        )
 
-        # When graph_id is provided, return data for single graph
+        # When graph_id is provided, resolve and scope it before the managed
+        # refusal, so a missing or foreign graph answers the same
+        # ``GRAPH_NOT_FOUND`` for a package-bound dashboard as for any other.
+        single_graph = None
         if graph_id is not None:
             # Get graph to retrieve type and name using repository
             single_graph = await graph_repo.get(id=graph_id, db=db)
@@ -237,6 +256,16 @@ async def get_aggregated_data_endpoint(
                     detail="Graph not found",
                 )
 
+        # Every authentication, filter and supplied-graph answer has been given
+        # above. A package-bound dashboard is refused here, before the first
+        # aggregate statement: the legacy projection has no field for a managed
+        # chart result or its coverage, and the refusal names the read that does
+        # serve it.
+        data_service.refuse_managed_legacy_read(dashboard_config)
+
+        # When graph_id is provided, return data for single graph
+        if graph_id is not None:
+            assert single_graph is not None
             records, total_rows, metric_keys, dimension_keys = (
                 await data_service.get_bounded_aggregated_data(
                     dashboard_id=dashboard_id,
