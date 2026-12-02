@@ -1,0 +1,77 @@
+id: '200'
+title: Test whether smaller PostgreSQL writes accelerate managed publication
+roadmap_milestone: P11
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['187', '188']
+
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: P11 remaining managed-import cost
+evidence_reference: .ai/research/184-managed-publication-profile.md
+
+description: >-
+  Publication is the largest remaining interval on the accepted two-member
+  import. The earlier publication profile observed roughly 7.4 MB of temporary
+  files per full 8,000-row write. Quantify the avoidable part of the interval by
+  testing whether halving the worker's write ceiling reduces PostgreSQL temp
+  I/O enough to offset the cost of extra flushes.
+
+execution:
+  - >-
+    One DeepSeek researcher reuses the 187 import fixture and the 184/188
+    publication probe. Use the _18 + _19 pair on a pinned current revision.
+    Bound upload, queue/claim, member preparation, merge, publication
+    reading and row construction, encoding/write, options and commit. Use
+    existing receipts wherever their boundaries suffice. Separate inclusive
+    write time from database execute time and report unexplained time.
+  - >-
+    In an owned disposable PostgreSQL fixture, replay the same prepared rows
+    through store_prepared with the existing 8,000-row ceiling and with a
+    scratch-only 4,000-row ceiling. Keep reader chunk size, transaction scope,
+    indexes and database limits fixed. Compare like starting states and report
+    rows, write and lease statement counts, temp bytes, inclusive and server
+    time, worker/database peaks, host load and sample spread. If the initial
+    comparison has a credible signal, repeat in reverse order and check one
+    matched retained-table state. Record retained state and actual conflicts
+    for each comparison. Reuse an existing owned seed where available.
+  - >-
+    One independent Codex reviewer checks raw boundaries, source identities,
+    equivalence and the upper bound on whole-import saving. Propose a small
+    implementation only when repeatable savings exceed observed variation and
+    support approximately 10 percent or more of the measured import. Label that
+    projection separately from an observed whole-import result. Otherwise park
+    the size change or report which measurement remains inconclusive.
+
+time_budget: >-
+  Up to eight elapsed hours in total including setup, runs, reporting and the
+  review. Stop setup at 90 minutes if the isolated fixture or repeatable
+  instrumentation is unavailable. Run load-generating steps serially. No full
+  35-member replay or benchmark framework.
+
+constraints:
+  - Keep reference and production systems read-only. Keep any prototype local to disposable research.
+  - Keep B07 limits, parser and row validation, tenant and graph ownership, lock and lease checks, and atomic publication.
+  - Keep schema, indexes, work_mem, pool size, reader chunking and the existing upsert contract.
+
+deliverables:
+  - .ai/research/200-managed-publication-write-cost.md
+
+acceptance_criteria:
+  - >-
+    Evidence identifies the input hash, pinned revision and tested source
+    digest or immutable image in each arm. It records initial database state,
+    limits and the measurements with enough raw evidence to recompute them.
+  - >-
+    For a completed A/B, exact stored keys and serialized metrics/coverage
+    match for the same prepared input. Options, revision and terminal status
+    match on the owned full-path fixture or existing equivalent integration
+    check. A targeted rollback check shows that a failure after an earlier
+    flush publishes no partial result. Report any gate that did not run.
+  - >-
+    Explain whether temp data and whole publication latency move together at
+    4,000 rows. Identify the largest remaining measured cost and give one
+    next decision, with its evidence and uncertainty.
