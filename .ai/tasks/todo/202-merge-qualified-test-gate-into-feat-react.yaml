@@ -1,0 +1,112 @@
+id: '202'
+title: Merge the approved test-gate candidate into feat/react
+roadmap_milestone: TQ-01
+executor: Codex
+verification_owner: Codex
+type: operational
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['199', '201']
+blocked_by: [git_merge_permission]
+blockers:
+  - id: git_merge_permission
+    owner: Codex execution environment operator
+    reason: >-
+      The previous standard git merge was rejected because it requires approval
+      while that session uses approval policy Never. Implementation, tests and
+      the merge verdict are already accepted; this is a tool-permission blocker.
+    resolution: >-
+      Execute in a Codex session that permits the standard Git merge. Clear
+      this blocker when permitted; do not request another product decision or
+      repeat accepted qualification merely to unblock an environment capability.
+source_reference: .ai/plans/codex/75-clean-checkout-gate-merge-review.md
+source_section: Codex acceptance of task 201 and final merge verdict
+authorization: >-
+  The user explicitly requests a Codex merge task. This task authorizes the
+  reviewed local merge into feat/react, the two documentation resolutions,
+  scoped verification and acceptance-record updates. It does not authorize
+  pushing, deployment, branch deletion or shared-history rewriting.
+inputs:
+  target_branch: feat/react
+  reviewed_target_tip: '1f05e166'
+  source_branch: codex/201-qualified-gate
+  approved_source_tip: '3bbe1f75bf6b76850bd22f980a718001f699d213'
+  qualified_source_revision: '97ddbede6b33dfd69fc98fd4b636d2a7e639a294'
+  included_fix_branch: fix/clean-checkout-gate
+  included_fix_tip: '4962bb3da70fe408cc15cdfeedd803cc90d018f5'
+preflight:
+  - >-
+    Read task 199/201 acceptance and the final review. Record actual target and
+    source hashes, worktree paths and status. Verify the approved source and
+    fix tip are ancestors of the delivered source. If branch tips advanced,
+    inspect their delta: planning-only changes do not invalidate qualified code;
+    new runtime changes require corresponding verification before integration.
+  - >-
+    Locate the worktree holding feat/react; do not switch another agent's
+    checkout or update a checked-out branch through low-level ref commands.
+    Inventory foreign staged, unstaged and untracked files. Preserve plan 72,
+    research 197/200 and task 200. Do not use a blanket stash, reset, clean or
+    whole-tree checkout. Coordinate staged or overlapping foreign changes with
+    their owner; unrelated dirty files are not automatically an integration
+    blocker when Git can leave them untouched.
+merge_steps:
+  - >-
+    Perform a normal non-fast-forward merge of the approved qualified source
+    into feat/react, preserving both histories. Use codex/201-qualified-gate,
+    not the older fix branch alone: the qualified branch contains both 199
+    hardening and the 201 migration-test repair. Do not cherry-pick only the
+    evidence commits or omit the accepted fixes. If permission is refused,
+    record the exact rejection and leave the task blocked; do not bypass it
+    using aliases, subprocess tricks or Git plumbing.
+  - >-
+    Resolve the two known documentation conflicts explicitly:
+    .ai/plans/codex/75-clean-checkout-gate-merge-review.md and
+    .ai/plans/codex/theiss-roadmap.md. At the reviewed tips the target versions
+    already contain all candidate evidence plus Codex acceptance and current
+    task links. Preserve that reconciled content, historical red measurements,
+    green qualification and current parallel ownership. Confirm the ledger's
+    automatic merge preserves its latest acceptance summary. Never apply an
+    ours/theirs preference to the entire merge. Investigate any newly appearing
+    conflict rather than discarding newer source or guessing business behavior.
+  - >-
+    Inspect the staged merge before committing: no conflict markers or foreign
+    changes, all intended code/test/tool changes included, no runtime settings
+    or dependency changes beyond the approved history. Commit the normal merge
+    with a descriptive message; do not amend/reset/rebase shared commits.
+verification:
+  - >-
+    Prove approved source 3bbe1f75, fix tip 4962bb3d and the previous target are
+    ancestors of the actual merge commit. Check the audience module retains all
+    five named-revision targets and exact index/version/refusal assertions; verify
+    the inventory generator, command, provenance fix and 107/108 records survived.
+  - >-
+    Compare merged verification inputs against qualified 97ddbede: src, tests,
+    alembic, docker, frontend, dependency/pytest files, Makefile, .ai/tools,
+    .ai/context, AGENTS.md and relevant docs. If inputs are identical except
+    accepted planning/status records, reuse the attributed full result: 3650
+    passed, 41 declared skips, 1 deselected, 85.45%, exit 0; reuse unchanged
+    frontend/host evidence. Do not repeat the 30-minute gate without a changed
+    input, new failure or unresolved concern. Run affected focused checks and
+    inventory validation; broaden only if actual differences warrant it.
+  - >-
+    Verify task links, YAML, conflict-marker absence and workspace status.
+    Any service checks use owned isolated projects and cleanup, never a reset
+    of the user's stacks. No private full import or task-200 timing campaign.
+completion:
+  - >-
+    Record source/target/merge hashes, documentation resolutions, input-equality
+    proof, checks and foreign-file preservation in review 75. Update the ledger
+    and roadmap from integration pending to integrated at the merge commit.
+    Preserve earlier approval-policy rejection as history, not a live blocker.
+  - >-
+    Set this task status done and validate_gate passed, clear resolved blockers
+    and move it to done with the evidence. Remove 202 from the active diagram;
+    keep TQ-03 and unrelated deferred findings unchanged. Commit only owned
+    merge/task/acceptance records. No push or deletion of source branches.
+acceptance_criteria:
+  - Actual feat/react merge includes the qualified branch and preserves previous target history.
+  - Both documentation conflicts are resolved without losing evidence or newer task statuses.
+  - Runtime/test identity or newly required verification supports the merged-source verdict.
+  - Foreign files, histories, services and parallel performance work are preserved.
+  - Roadmap and tracked evidence identify the real merge commit; no pending integration claim remains.

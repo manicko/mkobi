@@ -543,3 +543,15 @@ No additional implementation task is justified by the duplicate historical
 assertions or non-gated formatter differences. Parallel task 200 remains with
 its existing owner. TQ-03 still waits for the confirmed runner/PR inputs and
 subsequent paired samples; FE-RECHECK-001 remains a separate deferred measurement.
+
+### Authorized Codex merge task
+
+The user explicitly requested a Codex merge task after this acceptance.
+[202](../../tasks/todo/202-merge-qualified-test-gate-into-feat-react.yaml) owns the
+local `codex/201-qualified-gate` to `feat/react` merge, the two documentation
+resolutions and integration-status updates. The source is approved at
+`3bbe1f75`; qualified runtime/test inputs are `97ddbede`. It is blocked only by
+the execution session's Git permission, not by a new product decision or test
+implementation. Reuse accepted gate evidence when merge inputs remain identical;
+new tests are warranted only by changed inputs or an actual concern. No push,
+deployment or branch deletion is authorized.

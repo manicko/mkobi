@@ -35,7 +35,7 @@ Accepted tasks/gates are omitted from this active view; their evidence and depen
 
 ```mermaid
 flowchart TD
-    M["Integrate approved qualified candidate<br/>Git operator · Approval-policy blocked"]
+    M["202 · Merge approved qualified candidate<br/>Codex · Git permission blocked"]
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Hosted verification and paired samples<br/>Codex · After CI inputs"]
     I -.-> Q
@@ -51,6 +51,7 @@ flowchart TD
 - **184 evidence reviewed** · Eleven existing research records reconcile; reproduction, Git-delivery and lint/logging findings are recorded for the parallel owner. No new performance task or experiment. [Review 73](73-theiss-dashboard-read-acceptance.md#task-184-research-review-and-owner-handoff)
 - **Outside this chat** · Architecture/performance execution and qualification continue with the parallel agent. TQ-03's CI-maintainer runner/PR inputs remain independent of Theiss acceptance. No ETA is asserted for either branch here.
 - **199/201 accepted; merge approved, 2026-12-02** · [201](../../tasks/done/201-isolate-audience-migration-revision-and-qualify-current-gate_DONE.yaml) qualifies source `97ddbede`: 3,650 backend passes, zero failures, 85.45% coverage; Codex independently reran 23 PostgreSQL checks. Delivery `3bbe1f75` contains the accepted 199 fixes and task 198's newer source. Two documentation conflicts against `a441e6a1` have reconciled content in the current review/roadmap. Git merge execution was rejected by approval policy; permitted Git operator owns integration. No shared-branch merge is claimed. [Final review](75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-201-and-final-merge-verdict)
+- **Codex integration task** · [202](../../tasks/todo/202-merge-qualified-test-gate-into-feat-react.yaml) explicitly authorizes the local qualified-branch merge, exact documentation resolutions and status updates. Its only current blocker is a session permitting Git merge; accepted 199/201 need no new product approval. No push or deployment is authorized.
 
 ## Independent maintenance
 
@@ -78,7 +79,7 @@ Track repository-wide test improvements here independently of the sixteen Theiss
 
 | Milestone | Status | Evidence or next action | Open tasks |
 | --- | --- | --- | --- |
-| `TQ-01` · Scoped developer commands and covered backend entry point | Accepted on qualified candidate; integration pending | 201 accepted on `97ddbede`: 3,650 passed, 41 declared skips, 1 deselected, zero failed, 85.45%; full head/drift green and 23 independent PostgreSQL checks pass. Documentation resolutions recorded; merge approved but execution blocked by Git approval policy. [Final review](75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-201-and-final-merge-verdict), [execution plan](../43-test-improvement-execution.md) | — |
+| `TQ-01` · Scoped developer commands and covered backend entry point | Accepted on qualified candidate; integration pending | 201 accepted on `97ddbede`: 3,650 passed, 41 declared skips, 1 deselected, zero failed, 85.45%; full head/drift green and 23 independent PostgreSQL checks pass. Documentation resolutions recorded; merge approved but execution blocked by Git approval policy. [Final review](75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-201-and-final-merge-verdict), [execution plan](../43-test-improvement-execution.md) | [202](../../tasks/todo/202-merge-qualified-test-gate-into-feat-react.yaml) · Codex |
 | `TQ-02` · Independent test behavior and resource ownership | Accepted | Browser teardown and the two-worker PostgreSQL pair passed. Explicit token checks reject worker aliases and invalid paths before setup. Only the verified worker scope is qualified. [105](../../tasks/done/105-close-test-harness-follow-ups_DONE.yaml), [106](../../tasks/done/106-isolate-explicit-token-worker-staging_DONE.yaml), [110](../../tasks/done/110-reject-ambiguous-test-run-tokens_DONE.yaml) | — |
 | `TQ-03` · Measured optimization and focused PR feedback | Blocked · external input | Scoped checks remain accepted. A confirmed hosted runner and mapped PR are missing; CI maintainer owns both inputs. Independent of MVP. [Frontend evidence](47-tq03-frontend-worker-evidence.md), [PostgreSQL evidence](51-tq03-postgresql-worker-evidence.md) | Codex after CI inputs |
 
