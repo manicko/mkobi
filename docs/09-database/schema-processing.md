@@ -238,7 +238,7 @@ Tracks the status of data processing tasks from start to completion or failure.
 ```sql
 CREATE TABLE processing_logs (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    dashboard_id    UUID REFERENCES dashboards(id) ON DELETE SET NULL,
+    dashboard_id    UUID REFERENCES dashboards(id) ON DELETE CASCADE,
     status          processing_status NOT NULL,
     message         VARCHAR(1000),
     started_at      TIMESTAMPTZ,
@@ -251,13 +251,20 @@ CREATE TABLE processing_logs (
 | Column        | Type            | Constraints                              | Description                    |
 | ------------- | --------------- | ---------------------------------------- | ------------------------------ |
 | `id`          | `UUID`          | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier              |
-| `dashboard_id`| `UUID`          | `REFERENCES dashboards(id) ON DELETE SET NULL` | Associated dashboard (optional) |
+| `dashboard_id`| `UUID`          | `REFERENCES dashboards(id) ON DELETE CASCADE` | Associated dashboard (optional) |
 | `status`      | `processing_status` | `NOT NULL`                           | Current processing status      |
 | `message`     | `VARCHAR(1000)` | Nullable                                 | Status or fixed failure-class message |
 | `started_at`  | `TIMESTAMPTZ`   | Nullable                                 | Processing start timestamp     |
 | `finished_at` | `TIMESTAMPTZ`   | Nullable                                 | Processing end timestamp       |
 | `error_code`  | `VARCHAR(50)`   | Nullable                                 | Machine-readable `ErrorCode` for RFC 9457 reporting |
 | `detail`      | `VARCHAR(1000)` | Nullable                                 | Structured, client-facing failure detail (e.g. names of skipped charts); never raw exception text |
+
+**Retention on dashboard deletion (197 §12):** `dashboard_id` is
+`ON DELETE CASCADE`, so deleting a dashboard deletes its processing logs in the
+same transaction. That explicit deletion trigger overrides the 90-day retention
+window for that dashboard's logs; the `cleanup_old_logs` sweep remains the bound
+for logs of dashboards that still exist. See
+`.ai/research/197-processing-log-retention-policy.md` §12.
 
 **ENUM type:** `processing_status` = `('started', 'queued', 'uploaded', 'processing', 'completed', 'failed')`
 

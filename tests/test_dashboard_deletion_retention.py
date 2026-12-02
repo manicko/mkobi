@@ -6,6 +6,9 @@ times and delete every child row through the ORM unit of work. It also destroyed
 implementation bounds the three seams (the lock read, the ownership capture and
 the repository delete) and keeps every observed row disposition.
 
+**Superseded:** ``197 §12`` ratified ``processing_logs.dashboard_id`` as
+``ON DELETE CASCADE``; the deployed FK and the model now both say CASCADE.
+
 These tests pin the result against real PostgreSQL and the real authenticated
 route:
 
@@ -616,8 +619,10 @@ async def test_bounded_deletion_capture(
     assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
     statements = recorder.sql
 
-    # AC09: the whole request stays under the ceiling measured on this fixture.
-    assert len(statements) <= STATEMENT_CEILING, statements
+    # AC09: the whole request stays at the ceiling measured on this fixture.
+    # Equality, not `<=`: a single added statement (for example a
+    # `synchronize_session='fetch'` SELECT) must fail alongside an eager load.
+    assert len(statements) == STATEMENT_CEILING, statements
     # AC03/AC07: no executemany anywhere, and the two dashboard-owned deletes
     # are ordered processing_logs then dashboards.
     assert recorder.executemany_count == 0, recorder.statements

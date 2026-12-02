@@ -1413,7 +1413,7 @@ def _role_evidence(
     processor_key: str = "theiss_v1",
     processor_version: int = 2,
     queue: str = "default",
-    migration_head: str = "000000000003",
+    migration_head: str = check.PINNED_MIGRATION_HEAD,
     staging_ok: bool = True,
     # A real probe reports the role-specific verdict only the shared challenge
     # exchange produces, so the fixture defaults to it per role.
