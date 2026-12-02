@@ -1,0 +1,75 @@
+id: '195'
+title: Define bounded dashboard deletion and its retention contract
+roadmap_milestone: P08
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on:
+  - '194'
+
+source_reference: .ai/plans/codex/72-managed-import-performance.md
+source_section: P08 dashboard deletion and retention
+evidence_reference: .ai/tmp/validate-194.md
+
+description: >-
+  Dashboard deletion loads a Dashboard during the rebuild lock and again
+  in DashboardRepository.delete. Both entity paths can hydrate large graph
+  and aggregate collections. The ORM delete-orphan policy and deployed
+  foreign-key delete actions differ. Establish the actual retention contract
+  before proposing a bounded production change.
+
+execution:
+  - >-
+    One DeepSeek investigator traces authorization, advisory locking, package
+    ownership capture, repository deletion, unreferenced package object cleanup
+    and commit. One Codex reviewer can inspect the contracts and worker fences
+    in parallel. Use the mounted route, real ORM and a disposable migrated
+    PostgreSQL database with synthetic records. Run load-generating checks
+    sequentially. Allow four elapsed hours total, including up to 60 minutes
+    for setup. No reference dashboard, private-data replay or full import.
+  - >-
+    Capture the existing DELETE behavior and SQL on a populated fixture with a
+    sibling dashboard. Include managed package ownership, retained aggregates,
+    processing logs, and one in-flight and one settled ingestion batch with
+    members. Use a focused rollback or existing fault-injection seam to check
+    atomicity. Record the behavior when owned globals are still referenced.
+    Trace the worker's handling of a missing dashboard and cleanup ownership.
+    Use an existing targeted check or one bounded probe if code alone leaves
+    a retention or publication invariant unresolved.
+  - >-
+    Compare the current ORM path with at most one disposable set-based
+    alternative using deployed foreign keys. If the alternative changes
+    processing-log retention, separately assess the smallest explicit cleanup
+    that preserves current behavior in the same transaction. Account for the
+    distinction between processing_logs and ingestion_batches even though both
+    foreign keys use SET NULL. Use deterministic statement capture to separate
+    app-side row hydration from database cascade work. No production changes.
+  - >-
+    Codex reviews the evidence and records the retention and implementation
+    decision. Prefer preserving observed behavior. Any intentional retention
+    change requires explicit approval before scheduling code.
+
+acceptance_criteria:
+  - >-
+    Report a matrix of actual row dispositions in the current and candidate
+    paths, with observed row identities or counts. Include the dashboard,
+    graphs, aggregates, access links, filter values, processing configs and
+    logs, ingestion batches and members, and shared or package-owned
+    layouts and filters. Distinguish FK actions, ORM cascades, and service
+    cleanup. State explicitly whether a retained record is detached or deleted.
+  - >-
+    Show which statements read graph and aggregate rows, which service phase
+    issued them, and whether the candidate avoids materializing them in the
+    app. Record the expected behavior of in-flight work and rollback, preserving
+    sibling data, permissions, lock ordering and package ownership rules.
+  - >-
+    Give Codex one recommended narrow implementation and concrete acceptance
+    tests, or document the unresolved product or runtime question within the
+    timebox. Preserve the existing behavior unless the retention decision
+    expressly changes it.
+
+deliverables:
+  - .ai/research/195-dashboard-delete-retention.md
