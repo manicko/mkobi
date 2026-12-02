@@ -4,8 +4,8 @@ roadmap_milestone: TQ-01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: bugfix
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
 priority: high
 depends_on: ['199']
 source_reference: .ai/plans/codex/75-clean-checkout-gate-merge-review.md
@@ -92,3 +92,24 @@ ownership: >-
   including plan 72, task 200 and research 197. Codex owns roadmap updates,
   final gate acceptance and the merge verdict. This task authorizes an isolated
   candidate only, not a merge into shared feat/react.
+codex_review:
+  date: '2026-12-02'
+  verdict: accepted
+  delivered_revision: '3bbe1f75'
+  qualified_source_revision: '97ddbede'
+  integration_source_input: '3859bcad'
+  reviewed_integration_tip: 'a441e6a1'
+  evidence: .ai/plans/codex/75-clean-checkout-gate-merge-review.md
+  independent_checks:
+    - Real isolated PostgreSQL audience, migration-policy, lock and retention selection passed 23 tests in 15.91 seconds.
+    - Full covered gate log verified 3650 passed, 41 skipped, 1 deselected, 85.45 percent coverage and exit 0.
+    - Five target changes preserve original assertions and both refusal paths; no production or migration edits.
+    - Frontend and host-check input diffs against accepted 199 evidence are empty.
+    - Qualified source and delivery differ only in the review document; current integration adds planning records only.
+  merge_verdict: approved_with_documentation_resolutions
+  delivery_state: >-
+    No merge into feat/react has occurred. A simulated merge finds conflicts
+    only in the review document and roadmap; this review reconciles their
+    content on feat/react. The attempted merge in an owned isolated worktree
+    was rejected by automatic approval policy, so a permitted Git operator
+    must perform the integration. This is not an implementation defect.

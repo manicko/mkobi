@@ -313,7 +313,7 @@ to that newer source. The 199 migration/frontend evidence can cover its
 test-only/doc-only successors where inputs are unchanged; it cannot qualify
 later changed backend source by assertion.
 
-**Architecture decision for [201](../../tasks/todo/201-isolate-audience-migration-revision-and-qualify-current-gate.yaml):**
+**Architecture decision for [201](../../tasks/done/201-isolate-audience-migration-revision-and-qualify-current-gate_DONE.yaml):**
 make the audience-index rehearsal target its named revision 003 from parent
 002, retaining exact version, index, rollback and refusal assertions. Do not
 merely change the expected value to the evolving head; that retains coupling
@@ -336,3 +336,210 @@ Reviewer logs are retained under `.ai/tmp/codex-201-review/` for the isolated
 latest-combination probe, and `codex-host-pwsh.log` / `codex-host-edge.log` under
 the candidate's `.ai/tmp/199-integrated-gate/`. All review containers are removed;
 the candidate worktree is preserved for its owner and the next implementation.
+
+## Qualified combined candidate (task 201)
+
+Recorded 2026-12-02 for
+[201](../../tasks/done/201-isolate-audience-migration-revision-and-qualify-current-gate_DONE.yaml).
+The failed combined result recorded in the task-199 sections above is **historical** from
+here on: it describes `5ce132aa` before the audience rehearsal was decoupled from the
+evolving global head, and nothing in it is rewritten or withdrawn. This section supersedes
+its verdict for the combined source measured below. **The combined candidate `97ddbede`
+passes the complete covered backend gate**, which satisfies the condition the task-199 HOLD
+was waiting on. This record states the qualification result only; the merge decision remains
+with Codex. No shared branch was merged by this record, and it claims no hosted or CI
+acceptance.
+
+| Reference | Verified value |
+| --- | --- |
+| Integration `feat/react` | `3859bcad30dc8552a127d72ff8ad8572ba1ef842` (includes task 198's scalar projection) |
+| Accepted candidate `codex/199-integrated-gate` | `55535270fcb45da89bf018f574e9c03df90bde9d` |
+| Merge commit / tree | `e5adb72d` / `17e8a80b` |
+| Fix commit / tree | `97ddbede` / `45792d1d` |
+
+The pin above is the source the candidate was built from. `feat/react` has since advanced to
+`a441e6a1` — `docs(plan): accept task 199 and scope migration gate repair` — and
+`git diff --name-status 3859bcad..a441e6a1` shows it touches only `.ai/plans/*` and
+`.ai/tasks/*`, so the source qualification is unaffected. The merge verdict must be recorded
+against the current tip `a441e6a1`, not against the pin.
+
+### The change, and why the failure is not integration's
+
+Five `_upgrade(migration, "head")` targets in
+`tests/dashboard_packages/test_audience_index_migration.py` became
+`_upgrade(migration, _REVISION)`, so the rehearsal climbs to its own revision
+`000000000003` from parent `000000000002` instead of whatever the global head happens to
+be. The "current head" test was renamed to `…links_to_its_parent…`, which is what it
+actually asserts, and one docstring was corrected. Every assertion was kept: the upgrade
+path still asserts `await _version(engine) == _REVISION`, and both refusal paths still
+require `version == _PARENT` together with the absent or INVALID index state. No fixture,
+`alembic/` or `src/` file changed, and no xfail, skip or deselection was introduced. The
+commit touches one file, seven insertions and seven deletions.
+
+The audience test was byte-identical to its state at integration `9e4d5690` before the fix:
+`git diff 9e4d5690..e5adb72d -- tests/dashboard_packages/test_audience_index_migration.py`
+is empty. Neither input touched it; the expectation simply went stale when the migration head
+advanced to `000000000005`, which is why the module failed at the merge commit and at
+`9e4d5690` alike.
+
+### Measured results at `97ddbede`
+
+Isolated PostgreSQL, owned project `mkobi-201` (ports 25440 / 26390 / 28010):
+
+| Check | Result |
+| --- | --- |
+| Audience module, six tests (`postfix-final-97ddbede.log`) | 6 passed in 6.20 s, exit 0 |
+| Observed revision sequence (`postfix-audience-sequence.log`) | `002 → 003 → 002 → 003`; both refusal paths keep `version == _PARENT` and the absent/INVALID index state |
+| Pre-fix reproduction at `e5adb72d` (`prefix-audience-module.log`) | 2 failed, 4 passed in 6.50 s, exit 1; the same two test ids; `assert '000000000005' == '000000000003'` |
+| Related modules `tests/test_migration_index_policy.py`, `tests/test_migration_lock.py`, `tests/test_dashboard_deletion_retention.py` (`related-migration-tests.log`) | 17 passed in 11.17 s, exit 0 |
+| `ruff check` on the edited test (`lint.log`) | "All checks passed!", exit 0 |
+
+### Latest head and drift, on a separate owned database
+
+Project `mkobi-201-mig` (ports 25441 / 26391 / 28011), fresh database,
+`migration-check.log`:
+
+| Measure | Result |
+| --- | --- |
+| `alembic heads` | `000000000005 (head)` |
+| `alembic upgrade head` path | `000000000000 → 1 → 2 → 3 → 5`, exit 0 |
+| `alembic_version.version_num` | `000000000005` |
+| `alembic check` | "No new upgrade operations detected.", exit 0 |
+
+The whole chain and ORM drift are still validated against the real head, while the module
+no longer couples to it: no literal `005` is hard-coded in the test. The numbering gap is
+intentional: revision `000000000004` was superseded by `9e4d5690` ("harden the cascade
+migration and pin the new head"), which is why the chain steps from `000000000003` straight
+to `000000000005`.
+
+### Complete serial covered backend gate — passed
+
+`backend-gate.log`, serial, coverage enabled, project `mkobi-201-gate` (ports
+25441 / 26391 / 28011), image `mkobi-201-gate-test-app` built from the candidate:
+
+| Measure | Result |
+| --- | --- |
+| Tests | 3,650 passed, 41 skipped, 1 deselected, 0 failed |
+| Coverage | 85.45% |
+| pytest time | 1794.66 s (29:54) |
+| Launcher time | 1811.1 s |
+| Exit code | 0 |
+
+The 41 skips are the declared set and were not widened: 34 pwsh-gated cases that remain
+host-only by design, 5 Docker-gated live checks and 2 CSP provenance halves. Scoped
+teardown removed only this project's containers, volumes and network; no other stack and
+no operator database was touched.
+
+### Reused task-199 results
+
+These were not measured again. They carry over to `97ddbede` because their inputs are
+byte-identical to the task-199 candidate, and the proofs are empty diffs:
+
+| Area | Proof | Inherited result |
+| --- | --- | --- |
+| Frontend | `git diff e9d534c9..97ddbede -- frontend/` empty | 94 files, 1,841 tests; coverage 88.23 / 82.17 / 88.79 / 90.74; lint 49.0 s; build 25.1 s |
+| Host checks | `git diff 5ce132aa..97ddbede -- Makefile.ps1 tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py tests/test_nginx_edge_listener.py docker/` empty | PowerShell complement 34 passed in 96.55 s; host nginx 27 passed, 2 skipped in 5.01 s with both live checks executed |
+
+### Disclosed pre-existing condition
+
+`ruff format --check` with the pinned ruff 0.15.17 (`uv.lock`) and
+`[tool.ruff.format] preview = true` reports seven hunks on the edited file
+(`format-work.log`, `hunks-work.txt`). The identical seven hunks are reported for the
+pre-fix blob at `e5adb72d`, and the same command over the tracked tree reports 291 files
+that would be reformatted. Black is the project formatter and `ruff format` is not a gate,
+so this is recorded as a pre-existing, repo-wide condition — not as a defect introduced by
+this change.
+
+### Isolation and retained logs
+
+| Project | Host ports (DB / Redis / app) | Purpose |
+| --- | --- | --- |
+| `mkobi-201` | 25440 / 26390 / 28010 | audience module and pre-fix reproduction |
+| `mkobi-201-mig` | 25441 / 26391 / 28011 | latest head and drift |
+| `mkobi-201-gate` | 25441 / 26391 / 28011 | complete covered gate |
+
+`mkobi-201-mig` and `mkobi-201-gate` reused the same free port triple because the runs were
+sequential. The retained `migration-check.log` carries no `ps` or port line, so the ports
+cannot distinguish the two runs; the project names and project-scoped volumes do.
+
+Raw logs are operator-local under the candidate's `.ai/tmp/201-migration-gate/` and
+git-ignored; they are referenced by filename and are not portable acceptance artifacts:
+`backend-gate.log`, `migration-check.log`, `postfix-final-97ddbede.log`,
+`postfix-audience-module.log`, `postfix-audience-sequence.log`,
+`prefix-audience-module.log`, `related-migration-tests.log`, `lint.log`,
+`format-work.log`, `format-head.log`, `hunks-work.txt`, `hunks-head.txt`.
+
+### Where this record lives
+
+The task-199 sections are identical in both copies. The task-201 section is recorded only in
+the candidate copy; the copy committed on `feat/react` (`a441e6a1`, blob `a783e5ce`) ends
+with the task-199 sections, and the integration checkout carries this section as a
+working-tree change. No whole-file equality between the two copies is claimed.
+
+### Open items
+
+- `TQ-03` still needs the CI runner/PR inputs and paired samples; this record does not
+  close that hosted gate.
+- `FE-RECHECK-001` instrumentation is still open.
+- 34 pwsh-gated cases remain host-only; inside the container they are declared skips, not
+  failures.
+- The ruff-format condition above stays open as repo-wide formatting cleanup, outside this
+  task's scope.
+
+This record claims no hosted or CI acceptance.
+
+## Codex acceptance of task 201 and final merge verdict
+
+Reviewed delivery `3bbe1f75` against integration `a441e6a1` on 2026-12-02.
+**201 accepted; TQ-01 accepted on qualified source `97ddbede`; merge APPROVED.**
+This supersedes the earlier HOLD verdict, not the historical red measurements.
+The shared integration branch is not merged yet and is not claimed to have
+executed the qualified code before integration.
+
+Codex independently ran the six audience cases and the existing migration
+policy, lock and retention modules on a new owned PostgreSQL/Redis project:
+**23 passed in 15.91 s**. The run used candidate `3bbe1f75`, whose runtime/test
+inputs match `97ddbede`, image
+`sha256:0df3afa214a9a3db0b71b91740379d10bce89f466c6cd42e0e6873e872167936`,
+project `mkobi-codex201-review`, ports 25449/26399/28019 and existing test limits.
+Raw commands/logs are in `.ai/tmp/codex-201-independent.py` and
+`.ai/tmp/codex-201-independent/`; owned services, volumes and network were removed.
+Other stacks, including the parallel task-200 project, were untouched.
+
+The full gate log confirms **3,650 passed / 41 skipped / 1 deselected / zero
+failures**, **85.45%** coverage and **exit 0** at `97ddbede`. Codex inspected
+that log rather than repeating the 29m54s complete gate. Source review confirms
+the five named-revision targets, unchanged behavioral assertions and no added
+skip/xfail. The complete-head/drift record remains independent and green at
+005. The frontend and host input comparisons used to carry 199 evidence are
+empty; the two documentation successors do not change measured source inputs.
+
+### Integration resolution and operational state
+
+The delivery's claim that merging against `a441e6a1` has no conflicts is
+incorrect. `git merge-tree --write-tree --name-only feat/react
+codex/201-qualified-gate` reports exactly two documentation conflicts:
+
+- `.ai/plans/codex/75-clean-checkout-gate-merge-review.md` (add/add);
+- `.ai/plans/codex/theiss-roadmap.md` (content).
+
+There is no production, migration, test or dependency conflict. The reviewed
+integration-only commit is planning metadata; qualification of the source is
+unaffected. The current integration copies of these two documents now retain
+the complete 199 and 201 evidence, historical failures and this final acceptance.
+At the reviewed tips, preserve those reconciled integration versions for the
+two conflicted documents; do not replace the entire checkout or discard the
+qualified migration-test fix. The ledger merges automatically and its current
+summary has also been updated. Recheck tips if a different source commit lands.
+
+A normal merge was attempted only in an owned disposable review worktree.
+Automatic approval review rejected the operation because it requires approval
+while this session's approval policy is Never. No merge process started, no
+shared branch was merged, and the clean disposable worktree was removed.
+The remaining integration action belongs to a permitted Git operator; it is
+not a new coding task or a failed test gate.
+
+No additional implementation task is justified by the duplicate historical
+assertions or non-gated formatter differences. Parallel task 200 remains with
+its existing owner. TQ-03 still waits for the confirmed runner/PR inputs and
+subsequent paired samples; FE-RECHECK-001 remains a separate deferred measurement.

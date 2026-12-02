@@ -2,14 +2,15 @@
 
 This ledger tracks implementation of the [phased test improvement plan](../audit/tests/08-test-improvement-plan.md). Existing Theiss candidate evidence remains attributable to its recorded revision. Repository-wide workflow milestones have independent acceptance. [Roadmap](codex/theiss-roadmap.md).
 
-**Current review, 2026-12-02:** 199 is accepted for its test hardening and exact
-failed-gate evidence. The combined candidate `5ce132aa` has 3,646 passes and two
-inherited audience-migration assertion failures at 85.43% coverage, exit 1.
-Historical green figures below do not qualify this candidate or the newer
-`feat/react` tip `3859bcad`. [201](../tasks/todo/201-isolate-audience-migration-revision-and-qualify-current-gate.yaml)
-is ready for the narrow revision-scope correction and current combined gate;
-Codex owns subsequent acceptance and merge verdict. See
-[review 75](codex/75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-199-and-remaining-merge-gate).
+**Current review, 2026-12-02:** 199 and
+[201](../tasks/done/201-isolate-audience-migration-revision-and-qualify-current-gate_DONE.yaml)
+are accepted. The qualified source `97ddbede` passes the complete covered backend
+gate: 3,650 passed, 41 declared skips, 1 deselected, zero failures, 85.45%, exit 0.
+Codex independently reran 23 PostgreSQL migration/policy/retention checks. The
+earlier red `5ce132aa` result remains historical. Merge is approved against
+`a441e6a1`, with reconciled documentation, but no shared-branch merge occurred:
+the operation was rejected by approval policy. TQ-03's external CI inputs remain
+missing. See [final review](codex/75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-201-and-final-merge-verdict).
 
 | Block | Prerequisite | Status and evidence |
 | --- | --- | --- |
