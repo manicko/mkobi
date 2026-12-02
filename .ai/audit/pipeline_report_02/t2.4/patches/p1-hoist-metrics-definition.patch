@@ -1,0 +1,31 @@
+diff --git a/src/mkobi/data/processing/package_batch.py b/src/mkobi/data/processing/package_batch.py
+index 8721cf57..cae69b4f 100644
+--- a/src/mkobi/data/processing/package_batch.py
++++ b/src/mkobi/data/processing/package_batch.py
+@@ -6,6 +6,7 @@ Only grouped scalar/chunk outputs leave Polars' lazy execution boundary.
+ 
+ from collections.abc import Callable, Generator, Sequence
+ from datetime import date
++from functools import cache
+ from pathlib import Path
+ from typing import Any, BinaryIO, cast
+ from uuid import uuid4
+@@ -281,12 +282,18 @@ def _pair_key(raw: str, standard: str) -> str:
+     return f"{raw}__{standard}"
+ 
+ 
++@cache
+ def _pairing(measures: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+     """The declared raw/standard duration families a chart's measures form.
+ 
+     A family pairs its two supplied sums so a ratio over them is read only from
+     facts that observed both. A chart that binds neither member of a family
+     declares no pair.
++
++    The packaged ``metrics.json`` is static for the lifetime of a batch, so the
++    resolved definition is read and validated once per distinct measure tuple
++    rather than once per aggregate row. ``_pairing.cache_clear()`` isolates
++    callers that replace the resource (tests) or start a new process.
+     """
+     metrics = metrics_definition()
+     by_id = {measure.id: measure for measure in metrics.measures}

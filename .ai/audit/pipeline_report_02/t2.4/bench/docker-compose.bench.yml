@@ -1,0 +1,383 @@
+# =============================================================================
+# Task 2 disposable benchmark stack (CB-4a / queue step S01).
+#
+# Derived from docker/docker-compose.yml + docker/docker-compose.b07.override.yml
+# and from the reference stack definition in .ai/tmp/codex-182-live
+# (docker-compose.stage.yml). Differences, and why:
+#
+#   * project name `mkobi-t2`                       — own volumes, own network
+#   * no `build:` sections, no `../src` mount       — F10 / T20 §4.4: the control
+#     arm is the baked image `mkobi/codex-review:182`; a source mount distorted
+#     wall by 18.7x at flat CPU (T14 §11.5)
+#   * no `nginx` service                            — `profiles: [production]`;
+#     the API is reached directly on 127.0.0.1:18890
+#   * `app` publishes 127.0.0.1:18890 only          — 18880-18882 stay with the
+#     reference stack, which is never started, never stopped, never read (F15)
+#   * B07 managed bounds + 4 CPU/5 GiB worker, 2 CPU/2 GiB db, no swap
+#   * db carries the declared instrumentation: `log_min_duration_statement = 0`
+#     and `pg_stat_statements` preloaded (A.2). Both are disposable-stack only.
+#   * rq-worker carries the CB-1 probe (PYTHONPATH shim) and the CB-2 output
+#     directory. The probe code and its output are NAMED VOLUMES, never host
+#     binds (plan re-validation D3, F19/V-d): a Windows path arrives over
+#     9p/drvfs and a per-open round trip would dominate HYP-04/HYP-05. The code is
+#     copied once by the one-shot `probe-seed` service into `probe_code`; the
+#     worker waits for it to complete so a run cannot start uninstrumented. The
+#     API does not carry the probe: only the worker is measured.
+#
+# NOTHING STARTS THIS FILE. Run it only after the plan authorises execution.
+# Exact command (see t2.4/README.md):
+#
+#   docker compose -p mkobi-t2 \
+#     -f .ai/audit/pipeline_report_02/t2.4/bench/docker-compose.bench.yml \
+#     --env-file <private bench env file> up -d
+#
+# Required environment (fail-closed; no placeholder defaults):
+#   DATABASE__PASSWORD  MKOBI_APP_PASSWORD  JWT__SECRET_KEY
+#   ADMIN_USERNAME      ADMIN_PASSWORD      CORS_ORIGINS
+# =============================================================================
+
+name: mkobi-t2
+
+services:
+  db:
+    image: postgres:18-bookworm@sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650
+    # Per-arm server-side state (G1-g). §A.2.2 defines three arms — U and N
+    # uninstrumented, I instrumented — and the state must be *producible*, so the
+    # statement-logging and stats settings are declared per arm here and read back
+    # from pg_settings before every run (run_step refuses a mismatch).
+    #   U/N : log_min_duration_statement=-1, pg_stat_statements.track=none
+    #   I   : log_min_duration_statement=0,  pg_stat_statements.track=all
+    # The preload itself is harmless and stays on: track=none makes it inert.
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_preload_libraries=pg_stat_statements"
+      - "-c"
+      - "pg_stat_statements.track=${BENCH_TRACK:-none}"
+      - "-c"
+      - "log_min_duration_statement=${BENCH_LOG_MIN_DURATION:--1}"
+      - "-c"
+      - "track_io_timing=${BENCH_TRACK_IO_TIMING:-on}"
+    environment:
+      POSTGRES_DB: bidb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DATABASE__PASSWORD:?DATABASE__PASSWORD is required}
+      MKOBI_APP_PASSWORD: ${MKOBI_APP_PASSWORD:?MKOBI_APP_PASSWORD is required}
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --locale=C.UTF-8"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ../../../../../docker/init-scripts:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bidb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    # B07: two CPUs, 2 GiB, swap disabled (mem_limit == memswap_limit).
+    mem_limit: 2147483648
+    memswap_limit: 2147483648
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: "2147483648"
+
+  migrate:
+    image: ${BENCH_IMAGE:-mkobi/codex-review:182}
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      ENV: production
+      DATABASE__HOST: db
+      DATABASE__PORT: 5432
+      DATABASE__USER: postgres
+      DATABASE__PASSWORD: ${DATABASE__PASSWORD:?DATABASE__PASSWORD is required}
+      DATABASE__DBNAME: bidb
+      DATABASE__TEST_DBNAME: bidb_test
+      JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY is required}
+      JWT__ALGORITHM: HS256
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
+      UPLOAD__TEMP_DIR: /app/data/tmp_uploads
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  redis:
+    image: redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+
+  app:
+    image: ${BENCH_IMAGE:-mkobi/codex-review:182}
+    # 18890 only: 18880-18882 belong to the reference stack (never touched).
+    ports:
+      - "127.0.0.1:18890:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ENV: production
+      DATABASE__HOST: db
+      DATABASE__PORT: 5432
+      DATABASE__USER: mkobi_app
+      DATABASE__PASSWORD: ${MKOBI_APP_PASSWORD:?MKOBI_APP_PASSWORD is required}
+      DATABASE__DBNAME: bidb
+      DATABASE__TEST_DBNAME: bidb_test
+      JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY is required}
+      JWT__ALGORITHM: HS256
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      UPLOAD__TEMP_DIR: /app/data/tmp_uploads
+      TMPDIR: /app/data/tmp_uploads
+      REDIS__HOST: redis
+      REDIS__PORT: "6379"
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
+      LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
+      LOGGING__JSON_LOGGING: "true"
+      RATE_LIMITER_FAIL_CLOSED: "true"
+      UPLOAD__MAX_FILE_SIZE_MB: "100"
+      # B07 managed projection (docker/docker-compose.b07.override.yml).
+      MANAGED_BATCH__MAX_MEMBERS: "35"
+      MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES: "16777216"
+      MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES: "402653184"
+      MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES: "268435456"
+      MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES: "5368709120"
+      MANAGED_BATCH__MAX_INTERMEDIATE_BYTES: "2147483648"
+      MANAGED_BATCH__MAX_AGGREGATE_ROWS: "20000000"
+      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "2400"
+    volumes:
+      - app_data:/app/data
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+
+  # One-shot seed of the probe code into a container-local volume.
+  #
+  # WHY THIS EXISTS (plan re-validation D3, F19/V-d). The probe must not be
+  # delivered by a host bind mount: a Windows path reaches the container over
+  # 9p/drvfs, which the plan's path-class invariant refuses, and a per-open
+  # round trip of 2.888 ms vs 10.7 us (t2.3b §3.2) would be paid by exactly the
+  # hypotheses this campaign is built on (HYP-04: 7.1 M metrics.json opens;
+  # HYP-05: 11-19 re-reads per member). So the code is COPIED once into the named
+  # volume `probe_code` and the measured worker mounts only that volume, whose
+  # class is the docker root (overlay image layer / ext4 volume).
+  #
+  # The host binds below belong to THIS container only. It performs no part of a
+  # measurement: it exits before the worker starts, and `rq-worker` waits for it.
+  probe-seed:
+    image: ${BENCH_IMAGE:-mkobi/codex-review:182}
+    # Root: a fresh named volume is root-owned, and the prod image runs as `app`.
+    user: "0:0"
+    command:
+      - "sh"
+      - "-c"
+      - >-
+        set -e;
+        mkdir -p /opt/probe/shim;
+        cp -a /seed/shim/. /opt/probe/shim/;
+        cp -a /seed/cgroup_sampler.py /opt/probe/cgroup_sampler.py;
+        cp -a /seed/mount_control.py /opt/probe/mount_control.py;
+        chmod -R a+rX /opt/probe;
+        rm -rf /opt/probe/shim/__pycache__;
+        mkdir -p /opt/probe-out;
+        chmod 0777 /opt/probe-out;
+        ls -l /opt/probe /opt/probe/shim
+    volumes:
+      - probe_code:/opt/probe
+      # The evidence volume is prepared here too: a fresh named volume is
+      # root-owned 0755, and the measured worker runs as `app`, so without this
+      # the probe's exit document could not be written at all.
+      - probe_out:/opt/probe-out
+      # Seed-time only. Never mounted by a service that carries measured load.
+      - ../shim:/seed/shim:ro
+      - ../cgroup_sampler.py:/seed/cgroup_sampler.py:ro
+      - ./mount_control.py:/seed/mount_control.py:ro
+    restart: "no"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # S00b positive control for the mount-class detector (see mount_control.py).
+  # Runs only under `--profile control`, never during a measured step, and its
+  # whole point is the HOST BIND it carries: the detector must show >= 10x
+  # per-open slowdown through that bind, or the detector is not measuring what
+  # everyone thinks it is (t2.3b §8 FP-1 layer 2).
+  mount-control:
+    image: ${BENCH_IMAGE:-mkobi/codex-review:182}
+    profiles: ["control"]
+    depends_on:
+      probe-seed:
+        condition: service_completed_successfully
+    command:
+      - "/app/.venv/bin/python"
+      - "/opt/probe/mount_control.py"
+      - "--local"
+      - "/control/local/control-src"
+      - "--host"
+      - "/control/host/control-src"
+      - "--files"
+      - "${MKOBI_CONTROL_FILES:-64}"
+      - "--iterations"
+      - "${MKOBI_CONTROL_ITERATIONS:-20}"
+      - "--min-ratio"
+      - "${MKOBI_CONTROL_MIN_RATIO:-10}"
+      - "--create"
+      - "--out"
+      - "/control/local/mount-control.json"
+    volumes:
+      - probe_code:/opt/probe:ro
+      - probe_out:/control/local:rw
+      # The deliberately inadmissible class. This is the control's IV.
+      - ${MKOBI_BENCH_EVIDENCE_DIR:-../../../../tmp/t24-evidence/default}/mount-control:/control/host:rw
+    restart: "no"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  rq-worker:
+    image: ${BENCH_IMAGE:-mkobi/codex-review:182}
+    command: ["/app/.venv/bin/python", "-m", "mkobi.rq_worker_wrapper"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      # The probe code must exist in the volume before the worker's PYTHONPATH
+      # points at it. Without this the worker starts unprobed and the run is
+      # silently uninstrumented.
+      probe-seed:
+        condition: service_completed_successfully
+    environment:
+      ENV: production
+      DATABASE__HOST: db
+      DATABASE__PORT: 5432
+      DATABASE__USER: mkobi_app
+      DATABASE__PASSWORD: ${MKOBI_APP_PASSWORD:?MKOBI_APP_PASSWORD is required}
+      DATABASE__DBNAME: bidb
+      DATABASE__TEST_DBNAME: bidb_test
+      JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY is required}
+      JWT__ALGORITHM: HS256
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
+      UPLOAD__TEMP_DIR: /app/data/tmp_uploads
+      LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
+      LOGGING__JSON_LOGGING: "true"
+      REDIS__HOST: redis
+      REDIS__PORT: "6379"
+      REDIS__DB: "0"
+      RATE_LIMITER_FAIL_CLOSED: "true"
+      UPLOAD__MAX_FILE_SIZE_MB: "100"
+      AUTO_MIGRATE: "false"
+      # B07 managed projection, identical to `app` on purpose: the API enqueues
+      # with this deadline and the worker self-cancels with it.
+      MANAGED_BATCH__MAX_MEMBERS: "35"
+      MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES: "16777216"
+      MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES: "402653184"
+      MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES: "268435456"
+      MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES: "5368709120"
+      MANAGED_BATCH__MAX_INTERMEDIATE_BYTES: "2147483648"
+      MANAGED_BATCH__MAX_AGGREGATE_ROWS: "20000000"
+      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "2400"
+      # --- CB-1 probe (t2.4/shim). Inert without MKOBI_PROBE_DIR, and gated on
+      # the argv marker so the healthcheck process installs nothing. The code is
+      # a container-local VOLUME, never a host bind: see probe-seed above and
+      # plan re-validation D3. The shim is self-contained (vendored recorder);
+      # nothing from tests/ is mounted.
+      PYTHONPATH: /opt/probe/shim
+      MKOBI_PROBE_DIR: /opt/probe-out
+      MKOBI_PROBE_BATCH_FILE: /opt/probe-out/current-batch.json
+      MKOBI_PROBE_CODE_ROOT: /opt/probe
+      MKOBI_PROBE_UPLOAD_DIR: /app/data/tmp_uploads
+      MKOBI_PROBE_ROW_SEAMS: ${MKOBI_PROBE_ROW_SEAMS:-1}
+    volumes:
+      - app_data:/app/data
+      - ../../../../../alembic:/app/alembic:ro
+      - ../../../../../alembic.ini:/app/alembic.ini:ro
+      # Probe code: read-only, container-local volume (ext4 in the VHDX).
+      - probe_code:/opt/probe:ro
+      # Probe documents: container-local volume, retrieved with `docker cp`
+      # before teardown. Deliberately NOT a host bind (D3).
+      - probe_out:/opt/probe-out:rw
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - "CMD"
+        - "/app/.venv/bin/python"
+        - "-c"
+        - "from mkobi.rq_worker_wrapper import main; main()"
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    # B07: four CPUs, 5 GiB, swap disabled.
+    mem_limit: 5368709120
+    memswap_limit: 5368709120
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: "5368709120"
+
+volumes:
+  postgres_data:
+  app_data:
+  redis_data:
+  # Probe code, seeded once by `probe-seed` and mounted read-only by the worker.
+  # A named volume, not a bind: the whole point of plan re-validation D3.
+  probe_code:
+  # Probe documents (and the sampler series). Retrieved with `docker cp`.
+  probe_out:
+
+networks:
+  default:
+    driver: bridge

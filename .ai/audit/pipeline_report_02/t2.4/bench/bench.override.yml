@@ -1,0 +1,36 @@
+# =============================================================================
+# Candidate-arm override for the Task 2 benchmark stack (E-14 / E-15 / E-21).
+#
+# Layered ON TOP of docker-compose.bench.yml, it changes exactly one thing: the
+# application image, and it changes it on all three services that must agree.
+# Nothing else is overridden — no limits, no environment, no mounts — because
+# D.3 rule 6 requires the same shim, the same envelope and the same limits in
+# both arms of every A/B.
+#
+# The candidate image is derived FROM the control image, so dependency layers,
+# ENV and entrypoint are provably identical and only `src/` moves (T20 §4.4
+# preferred option):
+#
+#   docker build -f .ai/audit/pipeline_report_02/t2.4/bench/Dockerfile.candidate \
+#     -t mkobi/codex-t24-candidate:<tag> .
+#
+# Usage (never run before the plan authorises execution):
+#
+#   BENCH_CANDIDATE_IMAGE=mkobi/codex-t24-candidate:<tag> \
+#   docker compose -p mkobi-t2 \
+#     -f .ai/audit/pipeline_report_02/t2.4/bench/docker-compose.bench.yml \
+#     -f .ai/audit/pipeline_report_02/t2.4/bench/bench.override.yml \
+#     --env-file <private bench env file> up -d
+#
+# The control arm is the same command WITHOUT this file.
+# =============================================================================
+
+services:
+  migrate:
+    image: ${BENCH_CANDIDATE_IMAGE:?BENCH_CANDIDATE_IMAGE is required for the candidate arm}
+
+  app:
+    image: ${BENCH_CANDIDATE_IMAGE:?BENCH_CANDIDATE_IMAGE is required for the candidate arm}
+
+  rq-worker:
+    image: ${BENCH_CANDIDATE_IMAGE:?BENCH_CANDIDATE_IMAGE is required for the candidate arm}

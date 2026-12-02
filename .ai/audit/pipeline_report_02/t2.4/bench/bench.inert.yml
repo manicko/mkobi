@@ -1,0 +1,13 @@
+# N — instrument-null arm. Layered ON TOP of docker-compose.bench.yml.
+#
+# The probe is fully installed (same image, same volume, same PYTHONPATH, same
+# seams patched) but every wrapper returns the original callable on its first
+# line, so the arm prices the *hooks* rather than the measurement. It is the null
+# arm the plan requires (T2.3 §1.1, D.3.6) and it is what makes "the shim's
+# absolute cost" reportable instead of assumed.
+#
+# Nothing else differs from B1: same image, same limits, same env, same data.
+services:
+  rq-worker:
+    environment:
+      MKOBI_PROBE_INERT: "1"

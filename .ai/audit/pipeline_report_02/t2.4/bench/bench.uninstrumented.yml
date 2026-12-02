@@ -1,0 +1,27 @@
+# U1 — uninstrumented arm. Layered ON TOP of docker-compose.bench.yml.
+#
+# The measured worker must run with the probe genuinely absent: no PYTHONPATH
+# entry, no probe env, and no probe_code volume. `sitecustomize` is then
+# unfindable and `worker_probe` is never imported, so the arm is uninstrumented by
+# construction rather than by a runtime switch that could be flipped by accident.
+#
+# `!reset` (compose >= 2.24) replaces the worker's volume list instead of
+# appending to it, so probe_code cannot be merged back in from the base file.
+# The evidence volume stays mounted so the cgroup series can still be written.
+#
+# Everything else — image, limits, env, the database — is identical to the
+# instrumented arm, which is what makes the two comparable.
+services:
+  rq-worker:
+    environment:
+      PYTHONPATH: ""
+      MKOBI_PROBE_DIR: ""
+      MKOBI_PROBE_BATCH_FILE: ""
+      MKOBI_PROBE_CODE_ROOT: ""
+      MKOBI_PROBE_UPLOAD_DIR: ""
+      MKOBI_PROBE_ROW_SEAMS: ""
+    volumes: !override
+      - app_data:/app/data
+      - ../../../../../alembic:/app/alembic:ro
+      - ../../../../../alembic.ini:/app/alembic.ini:ro
+      - probe_out:/opt/probe-out:rw

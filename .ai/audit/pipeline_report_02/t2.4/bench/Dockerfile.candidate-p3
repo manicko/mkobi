@@ -1,0 +1,9 @@
+# P3 candidate image: the control image plus the working tree's src/ and alembic/.
+#
+# The only change is revision 000000000004 (drop the unused dims GIN) and the
+# matching model declaration removal. Building from docker/Dockerfile:prod would
+# re-run uv sync and confound the A/B with a dependency-layer difference.
+FROM mkobi/codex-review:182
+
+COPY src/ /app/src/
+COPY alembic/ /app/alembic/

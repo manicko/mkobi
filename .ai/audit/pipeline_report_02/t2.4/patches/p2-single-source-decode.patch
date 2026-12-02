@@ -1,0 +1,117 @@
+diff --git a/src/mkobi/data/processing/package_batch.py b/src/mkobi/data/processing/package_batch.py
+index 8721cf57..beb2d911 100644
+--- a/src/mkobi/data/processing/package_batch.py
++++ b/src/mkobi/data/processing/package_batch.py
+@@ -59,7 +59,6 @@ _CONTRIBUTION_FACTS = "__mkobi_contribution_facts"
+ # The per-record evidence of the blank pass: each declared numeric field's
+ # blank flag, the record's one-based ordinal and the header labels it blanked.
+ # Only the member being prepared reads them; no stored part carries them.
+-_BLANK_FLAG_COLUMN = "__mkobi_blank_flag"
+ _BLANK_ORDINAL_PREFIX = "__mkobi_record_ordinal"
+ _BLANK_CELLS_COLUMN = "__mkobi_blank_cells"
+ _BLANK_LABELS_COLUMN = "__mkobi_blank_labels"
+@@ -148,45 +147,33 @@ def _source_columns(
+     return {field: raw for field, raw in resolved.items() if field in numeric}
+ 
+ 
+-def _blank_flag(source: pl.LazyFrame, raw: str, separator: str) -> pl.DataFrame:
+-    """One declared numeric column's blank flag, per record of this reader.
+-
+-    The shared predicate runs once per record. A null token ΓÇö including the
+-    blank cell of a column the reader typed as all-null ΓÇö reaches the predicate
+-    as exactly that, because ``skip_nulls`` keeps it visible as "no token".
+-    """
+-    flags: pl.DataFrame = source.select(
+-        pl.col(raw)
+-        .map_elements(
+-            lambda cell, separator=separator: is_blank_numeric(cell, separator),
+-            return_dtype=pl.Boolean,
+-            skip_nulls=False,
+-        )
+-        .fill_null(pl.lit(True))
+-        .alias(_BLANK_FLAG_COLUMN)
+-    ).collect(engine="streaming")
+-    return flags
+-
+-
+ def _blank_evidence(
+     source: pl.LazyFrame, processing: PackageProcessingDefinition
+ ) -> pl.DataFrame:
+     """Every declared numeric field's blank flag, one row per data record.
+ 
+-    The projection keeps only what the evidence needs, so a numeric cell value
+-    never leaves the reader. A record is identified by its one-based position in
+-    reader order, header excluded, so a record quoted over several physical
+-    lines is still one record.
++    All declared numeric columns are projected in **one** pass: the source is
++    read once for the whole evidence table, not once per field. The projection
++    keeps only what the evidence needs, so a numeric cell value never leaves the
++    reader. A record is identified by its one-based position in reader order,
++    header excluded, so a record quoted over several physical lines is still one
++    record.
+     """
+     columns = _source_columns(source, processing)
+     separator = processing.decimal_separator
+-    flags = [
+-        _blank_flag(source, raw, separator)[_BLANK_FLAG_COLUMN]
+-        for raw in columns.values()
+-    ]
+-    evidence = pl.DataFrame(
+-        {field: flag for field, flag in zip(columns, flags, strict=True)}
+-    )
++    evidence = source.select(
++        [
++            pl.col(raw)
++            .map_elements(
++                lambda cell, separator=separator: is_blank_numeric(cell, separator),
++                return_dtype=pl.Boolean,
++                skip_nulls=False,
++            )
++            .fill_null(pl.lit(True))
++            .alias(field)
++            for field, raw in columns.items()
++        ]
++    ).collect(engine="streaming")
+     return evidence.with_row_index(_BLANK_ORDINAL_PREFIX, offset=1)
+ 
+ 
+@@ -671,6 +658,23 @@ def prepare_batch(
+         )
+         expanded_total += expanded
+         try:
++            # One physical read per member. ``checked_scan`` returns a lazy plan;
++            # collecting its bounded batches once here means every downstream
++            # pass -- the blank evidence, both counts and the eleven chart
++            # reductions -- reads the in-memory member instead of re-opening and
++            # re-inflating the gzip. ``rechunk=False`` keeps the reader's
++            # 2,000-row chunk boundaries, so the downstream streaming reductions
++            # see the same batches the control sees.
++            source_frames = list(
++                CSVLoader.checked_batches(source, settings.chunk_rows)
++            )
++            source_rows = sum(frame.height for frame in source_frames)
++            source_frame = (
++                pl.concat(source_frames, rechunk=False)
++                if source_frames
++                else pl.DataFrame(schema=source.collect_schema())
++            )
++            source = source_frame.lazy()
+             # The blank evidence reads every record of the source, so a record
+             # the processor later drops still reports what its cells carried.
+             evidence = _blank_evidence(source, definition.processing)
+@@ -678,7 +682,6 @@ def prepare_batch(
+             raise AppException(
+                 code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source values"
+             ) from exc
+-        source_rows = _count(source, settings.chunk_rows)
+         if len(evidence) != source_rows:
+             raise AppException(
+                 code=ErrorCode.VALIDATION_ERROR,
+@@ -692,6 +695,7 @@ def prepare_batch(
+                 code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source schema"
+             ) from exc
+         eligible_rows = _count(canonical, settings.chunk_rows)
++        del evidence
+         before_rows, before_bytes = budget.rows, budget.bytes
+         graphs = tuple(
+             _write_parts(

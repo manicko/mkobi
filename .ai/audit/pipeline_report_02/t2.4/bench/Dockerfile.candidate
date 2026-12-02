@@ -1,0 +1,16 @@
+# Single-layer candidate image: the control image plus the working tree's src/.
+#
+# Derived FROM the control image on purpose (T20 §4.4, advisory 1). Rebuilding
+# from docker/Dockerfile:prod would re-run `uv sync` and the frontend build and
+# would confound the A/B with a dependency-layer difference; this layer changes
+# only the Python source under /app/src.
+#
+# Build (context must be the repository root, so `src/` resolves):
+#   docker build -f .ai/audit/pipeline_report_02/t2.4/bench/Dockerfile.candidate \
+#     -t mkobi/codex-t24-candidate:<tag> .
+#
+# A no-op build (identical src/) is the parity check in S04: its report.json must
+# match the control image's on a 1-member run (S05 detects a mismatch).
+FROM mkobi/codex-review:182
+
+COPY src/ /app/src/

@@ -1,0 +1,12 @@
+diff --git a/src/mkobi/db/models/aggregated_data.py b/src/mkobi/db/models/aggregated_data.py
+index 930d7217..b6e608a5 100644
+--- a/src/mkobi/db/models/aggregated_data.py
++++ b/src/mkobi/db/models/aggregated_data.py
+@@ -50,7 +50,6 @@ class AggregatedData(Base):
+         Index("idx_aggregated_data_graph_id", "graph_id"),
+         Index("idx_aggregated_data_dashboard_id", "dashboard_id"),
+         Index("idx_aggregated_data_dashboard_graph", "dashboard_id", "graph_id"),
+-        Index("idx_aggregated_data_dims_gin", "dims", postgresql_using="gin"),
+         # Managed audience access path: the trusted ``audience`` key rendered as a
+         # SQL literal by ``DashboardQueryRepository._audience_key`` matches this
+         # expression even under a generic prepared plan, while every client value
