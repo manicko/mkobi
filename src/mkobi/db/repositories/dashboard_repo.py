@@ -7,13 +7,14 @@ All methods use contextual session management and handle errors.
 from uuid import UUID
 from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload, selectinload
 
 from mkobi.core.logging_config import get_logger
 from mkobi.db.models import access as access_model, dashboard as dashboard_model
+from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.interfaces.repository_interfaces import IDashboardRepository
 
 logger = get_logger(__name__)
@@ -266,7 +267,25 @@ class DashboardRepository(IDashboardRepository):
             raise
 
     async def delete(self, id: UUID, db: AsyncSession) -> bool:
-        """Delete dashboard.
+        """Delete a dashboard through the deployed foreign keys, row-by-row-free.
+
+        The dashboard's graphs, retained aggregates, access rows, filter values,
+        processing config and M2M filter links are removed by the deployed
+        ``ON DELETE CASCADE`` rules; the ORM's ``delete-orphan`` cascades are
+        deliberately not used here because they would load the whole retained
+        volume first.
+
+        ``processing_logs`` is deleted explicitly and *before* the dashboard row.
+        Its deployed rule is ``ON DELETE SET NULL``, which would retain the
+        history, while dashboard deletion's contract is that the history dies
+        with the dashboard. The statement must run first because the foreign key
+        nulls the column as soon as the parent row is gone. ``SET NULL`` on
+        ``ingestion_batches`` is the intended disposition: the batches detach and
+        survive with their members and cleanup state.
+
+        ``synchronize_session=False`` keeps the delete purely set-based; nothing
+        in this path needs in-session synchronisation and the service owns the
+        commit.
 
         Args:
             id: Dashboard identifier (UUID).
@@ -276,20 +295,23 @@ class DashboardRepository(IDashboardRepository):
             True if deletion successful, False if dashboard not found.
         """
         try:
-            result = await db.execute(
-                select(dashboard_model.Dashboard).where(
-                    dashboard_model.Dashboard.id == id
-                )
+            await db.execute(
+                delete(ProcessingLog)
+                .where(ProcessingLog.dashboard_id == id)
+                .execution_options(synchronize_session=False)
             )
-            dashboard_obj = result.scalar_one_or_none()
-            if not dashboard_obj:
+            deleted = await db.execute(
+                delete(dashboard_model.Dashboard)
+                .where(dashboard_model.Dashboard.id == id)
+                .execution_options(synchronize_session=False)
+            )
+            await db.flush()
+            if deleted.rowcount != 1:
                 logger.warning(
                     "Dashboard not found for deletion",
                     extra={"id": str(id)},
                 )
                 return False
-            await db.delete(dashboard_obj)
-            await db.flush()
             logger.info("Dashboard deleted", extra={"id": str(id)})
             return True
         except SQLAlchemyError as e:

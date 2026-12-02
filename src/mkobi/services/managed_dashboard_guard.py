@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.models.filters import Filter
+from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
@@ -250,22 +252,33 @@ class ManagedDashboardGuard:
         return dashboard
 
     async def capture_owned_globals(self, dashboard: Dashboard, db: AsyncSession) -> tuple[list[UUID], list[UUID]]:
-        """Capture only mapped objects verified against their instance ownership."""
+        """Capture only mapped objects verified against their instance ownership.
+
+        The check needs two scalars per owned global -- its id and its name -- so
+        it projects them by primary key instead of loading the entity. Loading a
+        ``Filter`` or ``Layout`` fires the mapper's ``selectin`` back-reference to
+        ``dashboards``, and each loaded ``Dashboard`` re-fires its nine
+        ``selectin`` relationships, including the retained aggregate volume. A
+        missing object is skipped and an ownership mismatch raises the same
+        ``Package ownership drift`` error as the entity read did. Authorization
+        stays unchanged.
+        """
         binding = package_binding(dashboard.config)
         filters: list[UUID] = []
         layouts: list[UUID] = []
         if binding is not None:
             await self.authorize(db, dashboard.id)
-            for mapping, repo, captured in (
-                (binding.runtime_ids.filters, self.filter_repo, filters),
-                (binding.runtime_ids.layouts, self.layout_repo, layouts),
+            for mapping, model, captured in (
+                (binding.runtime_ids.filters, Filter, filters),
+                (binding.runtime_ids.layouts, Layout, layouts),
             ):
                 for key, object_id in mapping.items():
-                    obj = await repo.get(object_id, db)
-                    if obj is None:
+                    row = (await db.execute(
+                        select(model.id, model.name).where(model.id == object_id)
+                    )).one_or_none()
+                    if row is None:
                         continue
-                    await db.refresh(obj)
-                    if obj.name != owned_name(dashboard.id, key):
+                    if row.name != owned_name(dashboard.id, key):
                         raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Package ownership drift")
                     captured.append(object_id)
         return filters, layouts

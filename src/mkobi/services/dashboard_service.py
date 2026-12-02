@@ -370,7 +370,9 @@ class DashboardService(IDashboardService):
     ) -> bool:
         """Delete a dashboard and its verified unreferenced owned globals atomically."""
         try:
-            dashboard = await self.guard.lock_dashboard(dashboard_id, db)
+            dashboard = await self.guard.lock_dashboard(
+                dashboard_id, db, load_relationships=False
+            )
             if dashboard is None:
                 return False
             captured = await self.guard.capture_owned_globals(dashboard, db)
