@@ -154,6 +154,8 @@ function Show-Help {
     Write-Host "  check          Aggregate gate: runs lint + typecheck + fe-lint + fe-test + migration-check;"
     Write-Host "                 accumulates (does NOT stop at the first failure) and exits non-zero if any gate failed."
     Write-Host "                 Requires the test stack (migration-check runs against mkobi-test); start it with 'test-up'."
+    Write-Host "  api-inventory  Regenerate .ai/context/api-inventory.json inside the test image"
+    Write-Host "                 Add -Check to verify the committed inventory without writing"
     Write-Host ""
     Write-Host "Database:" -ForegroundColor Yellow
     Write-Host "  migrate        Run alembic upgrade head (one-shot migrate service)"
@@ -347,6 +349,30 @@ function Invoke-TestSelect {
 
 function Invoke-TestShell {
     docker compose @TestCompose run --rm -it --no-deps test-app bash
+}
+
+# Regenerate the machine-readable API inventory from the live application. The
+# generator lives in .ai/tools and the committed document in .ai/context, so the
+# run mounts the context directory writable over the compose file's read-only
+# .ai tree. -Check compares the committed document with the live app and writes
+# nothing; SOURCE_DATE_EPOCH is forwarded when set so repeated runs are
+# byte-identical.
+function Invoke-ApiInventory {
+    param([string[]] $Argv)
+    $check = ($Argv -contains '-Check') -or ($Argv -contains '--check')
+    $contextDirectory = Join-Path $PSScriptRoot '.ai/context'
+    $generatorArguments = @('python', '/app/.ai/tools/generate_api_inventory.py')
+    if ($check) {
+        $generatorArguments += '--check'
+    }
+    else {
+        $generatorArguments += @('--output', '/app/.ai/context/api-inventory.json')
+    }
+    $environmentArguments = @()
+    if ($env:SOURCE_DATE_EPOCH) {
+        $environmentArguments += @('-e', "SOURCE_DATE_EPOCH=$($env:SOURCE_DATE_EPOCH)")
+    }
+    docker compose @TestCompose run --rm --no-deps @environmentArguments -v "${contextDirectory}:/app/.ai/context" test-app @generatorArguments
 }
 
 # ---------------------------------------------------------------------------
@@ -1942,6 +1968,7 @@ switch ($TargetKey) {
     'test-select'      { Invoke-TestSelect }
     'test-shadow'      { Invoke-TestShadow }
     'test-shell'       { Invoke-TestShell }
+    'api-inventory'    { Invoke-ApiInventory -Argv $Rest }
     'lint'             { Invoke-Lint }
     'format'           { Invoke-Format }
     'typecheck'        { Invoke-Typecheck }

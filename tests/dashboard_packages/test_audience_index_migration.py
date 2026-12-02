@@ -56,7 +56,7 @@ def _migration_module() -> Any:
 
 
 async def _insert_published_rows(maker: async_sessionmaker[AsyncSession]) -> None:
-    """Insert one published dashboard/graph with two audience rows at head."""
+    """Insert one published dashboard/graph with two audience rows at the parent."""
     dashboard_id, graph_id = uuid4(), uuid4()
     async with maker() as db:
         await db.execute(
@@ -174,7 +174,7 @@ async def scratch_database() -> Any:
         await starter.drop_test_database()
 
 
-def test_revision_links_to_the_current_head_and_never_issues_concurrently() -> None:
+def test_revision_links_to_its_parent_and_never_issues_concurrently() -> None:
     """The revision is chained to ``000000000002`` and carries no CONCURRENTLY."""
     module = _migration_module()
     assert module.revision == _REVISION
@@ -235,7 +235,7 @@ async def test_upgrade_creates_a_valid_index_and_downgrade_removes_it(
     _, engine, migration = scratch_database
     assert await _index_state(engine) is None
 
-    await _upgrade(migration, "head")
+    await _upgrade(migration, _REVISION)
     state = await _index_state(engine)
     assert state is not None, "upgrade did not create the audience index"
     assert state["indisvalid"] is True and state["indisready"] is True
@@ -259,7 +259,7 @@ async def test_upgrade_creates_a_valid_index_and_downgrade_removes_it(
         "idx_aggregated_data_dims_gin",
         "uq_aggregated_data_dashboard_graph_dims",
     }
-    await _upgrade(migration, "head")
+    await _upgrade(migration, _REVISION)
     state = await _index_state(engine)
     assert state is not None and state["indisvalid"] is True
 
@@ -278,7 +278,7 @@ async def test_upgrade_is_a_no_op_when_the_valid_index_already_exists(
     pre = await _index_state(engine)
     assert pre is not None and pre["indisvalid"] is True
 
-    await _upgrade(migration, "head")
+    await _upgrade(migration, _REVISION)
     post = await _index_state(engine)
     assert post is not None and post["indisvalid"] is True
     assert post["indexdef"] == pre["indexdef"]
@@ -298,7 +298,7 @@ async def test_populated_table_without_the_index_is_refused_by_the_typed_guard(
     module = _migration_module()
 
     with pytest.raises(RuntimeError) as refusal:
-        await _upgrade(migration, "head")
+        await _upgrade(migration, _REVISION)
     assert type(refusal.value).__name__ == module.AudienceIndexRequiresOutOfBandBuild.__name__
     message = str(refusal.value)
     assert "CREATE INDEX CONCURRENTLY" in message
@@ -338,7 +338,7 @@ async def test_invalid_index_is_never_accepted(
     assert state["indisvalid"] is False, "the failed concurrent build must leave an INVALID index"
 
     with pytest.raises(RuntimeError) as refusal:
-        await _upgrade(migration, "head")
+        await _upgrade(migration, _REVISION)
     assert type(refusal.value).__name__ == module.AudienceIndexRequiresOutOfBandBuild.__name__
     assert "INVALID" in str(refusal.value)
     # The version never advanced past the parent while the index stayed invalid.
