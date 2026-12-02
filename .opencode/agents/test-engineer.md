@@ -27,6 +27,9 @@ permissions:
 - action: edit
   resource: '*'
   effect: deny
+- action: edit
+  resource: '*.md'
+  effect: allow
 - action: shell
   resource: '*'
   effect: deny

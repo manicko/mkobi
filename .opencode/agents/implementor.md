@@ -28,6 +28,9 @@ permissions:
   resource: '*'
   effect: allow
 - action: edit
+  resource: '*.md'
+  effect: allow
+- action: edit
   resource: '*.env'
   effect: allow
 - action: edit
