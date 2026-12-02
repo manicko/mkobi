@@ -215,7 +215,7 @@ def _load_recorded_violations(
 
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         pytest.fail(
             f"cannot read CSP evidence {path} selected by "
             f"{_CSP_BASELINE_DIR_VARIABLE}: {error}"
@@ -683,6 +683,18 @@ def test_provenance_fails_when_the_file_is_unreadable(
         return original(self, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(Path, "read_text", deny_evidence_read)
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _load_recorded_violations(path, explicit=True, override=str(tmp_path))
+    message = str(failed.value)
+    assert _CSP_BASELINE_DIR_VARIABLE in message
+    assert "cannot read" in message
+    assert str(path) in message
+
+
+def test_provenance_fails_on_undecodable_evidence(tmp_path: Path) -> None:
+    """Invalid UTF-8 bytes fail with the path and variable named, not a codec dump."""
+    path = tmp_path / "export-csp-baseline.json"
+    path.write_bytes(b'\xff\xfe{"violations": []}')
     with pytest.raises(pytest.fail.Exception) as failed:
         _load_recorded_violations(path, explicit=True, override=str(tmp_path))
     message = str(failed.value)
