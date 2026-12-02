@@ -160,8 +160,20 @@ class ManagedDashboardGuard:
         self, dashboard_id: UUID, db: AsyncSession,
         permission: DashboardPermission = DashboardPermission.ADMIN,
     ) -> Dashboard | None:
-        """Protect all generic dashboard-owned mutations, including legacy aliases."""
-        dashboard = await self.lock_dashboard(dashboard_id, db, permission)
+        """Protect all generic dashboard-owned mutations, including legacy aliases.
+
+        The reload refuses every relationship. This check reads one scalar
+        (``Dashboard.config``) and every caller only tests the returned object
+        for absence, so loading the entity's ``selectin`` tree would materialise
+        the dashboard's aggregate rows and the graphs that own them — for
+        ``POST /api/v1/graphs`` that is a dashboard-wide read before the insert.
+        Coordination, authorization, the package-managed refusal, transaction
+        ownership and error behaviour are unchanged; ``lock_dashboard``'s
+        metadata-only form is the one package apply already uses.
+        """
+        dashboard = await self.lock_dashboard(
+            dashboard_id, db, permission, load_relationships=False
+        )
         if dashboard is not None and package_binding(dashboard.config) is not None:
             raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Use package apply to change managed definitions")
         return dashboard

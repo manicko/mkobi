@@ -37,6 +37,10 @@ logger = logging.getLogger(__name__)
 #: fields only). They are refused by name rather than with a wildcard, matching
 #: ``dashboard_repo._metadata_only``: a future relationship is a decision, not
 #: an inherited assumption.
+#:
+#: ``create`` is the one entity path with no read at all: the insert's own
+#: ``RETURNING`` populates every column the response needs, so it never runs
+#: under the mapper defaults either (see :meth:`GraphRepository.create`).
 _UNUSED_RELATIONSHIPS = ("aggregated_data", "dashboard")
 
 
@@ -187,6 +191,21 @@ class GraphRepository(IGraphRepository):
     async def create(self, db: AsyncSession, **kwargs: Any) -> graph_model.Graph | None:
         """Create new graph.
 
+        The flush is the read. PostgreSQL returns the server default with the
+        insert (``INSERT … RETURNING graphs.created_at``) and ``id`` comes from
+        the column default, so the instance already carries every field
+        ``GraphRead`` declares — scalars and both timestamps — with no second
+        statement. A generated ``id`` and a caller-supplied one (package apply)
+        populate identically.
+
+        No ``Session.refresh`` runs here. Under the mapper's ``selectin``
+        defaults a refresh fires ``Graph.aggregated_data`` and then
+        ``Graph.dashboard``, whose own eager tree reads the whole owning
+        dashboard's aggregate rows — ``SELECT … FROM aggregated_data WHERE
+        dashboard_id IN (…)`` — for a graph that has no rows yet. That is why
+        creation cost scaled with retained volume on ``POST /api/v1/graphs``
+        and on package reconciliation.
+
         Args:
             db: Async database session.
             **kwargs: Graph parameters (name, type, config, etc.).
@@ -198,7 +217,6 @@ class GraphRepository(IGraphRepository):
             graph_obj = graph_model.Graph(**kwargs)
             db.add(graph_obj)
             await db.flush()
-            await db.refresh(graph_obj)
             logger.info("Graph created: id=%s, name=%s", graph_obj.id, graph_obj.name)
             return cast(graph_model.Graph | None, graph_obj)
         except SQLAlchemyError as e:

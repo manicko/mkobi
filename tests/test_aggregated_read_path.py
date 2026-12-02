@@ -38,7 +38,7 @@ from mkobi.models.enums import DashboardPermission
 from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.graph_service import GraphService
 from mkobi.db.repositories.graph_repo import GraphRepository
-from mkobi.models.graph import GraphCreate
+from mkobi.models.graph import GraphCreate, GraphRead
 from mkobi.utils.exceptions import AppException
 
 
@@ -1421,3 +1421,252 @@ class TestGraphMetadataReads:
             assert counter.count_matching("dashboard_id in") == 0, counter.statements
             assert counter.count_matching("limit") == 1, counter.statements
             assert counter.count_matching("count(") == 2, counter.statements
+
+
+class TestGraphCreationMetadataReads:
+    """Creating a graph must not read the dashboard's aggregate volume.
+
+    ``GraphRepository.create`` flushed and then refreshed the new instance under
+    the mapper's ``selectin`` defaults, so a graph with no rows of its own fired
+    ``Graph.aggregated_data`` and, through ``Graph.dashboard``, the owning
+    dashboard's whole eager tree -- ``SELECT … FROM aggregated_data WHERE
+    dashboard_id IN (…)`` for every retained row of the dashboard. The public
+    ``POST /graphs`` path also loaded that dashboard as an entity in
+    ``ManagedDashboardGuard.mutation`` before the insert, and package
+    reconciliation reaches the same repository seam.
+
+    Each test runs against a dashboard that already holds retained rows, so the
+    absence of an ``aggregated_data`` statement is not vacuous.
+    """
+
+    #: The created graph's non-identity fields, shared by the two create seams.
+    CREATE_FIELDS: dict[str, object] = {
+        "name": "Created Metadata Only",
+        "type": "bar",
+        "config": {"title": "Created"},
+        "dimensions": ["category"],
+        "metrics": ["revenue"],
+    }
+
+    @pytest.mark.parametrize("supplied_id", [False, True])
+    async def test_create_issues_the_insert_and_no_relationship_read(
+        self, async_db_session, test_user: dict, supplied_id: bool
+    ) -> None:
+        """One ``INSERT … RETURNING`` carries every field the response needs.
+
+        Both identity forms are pinned: the HTTP route lets the column default
+        generate ``id``, and package apply supplies the runtime identity. The
+        second statement this used to emit was the post-flush ``refresh``, so
+        the count of exactly one statement is the gate.
+        """
+        dashboard_id, _graph_a, _graph_b = (
+            await _setup_dashboard_with_two_layout_graphs(
+                async_db_session, test_user["id"]
+            )
+        )
+        async_db_session.expunge_all()
+        supplied = uuid4()
+        kwargs: dict[str, object] = dict(self.CREATE_FIELDS)
+        if supplied_id:
+            kwargs["id"] = supplied
+
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            created = await GraphRepository().create(
+                async_db_session, dashboard_id=dashboard_id, **kwargs
+            )
+
+        assert created is not None
+        statements = [_normalize(statement) for statement in counter.statements]
+        assert counter.count_matching("from aggregated_data") == 0, statements
+        assert counter.count_matching("from dashboards") == 0, statements
+        assert len(statements) == 1, statements
+        assert statements[0].startswith("INSERT INTO graphs"), statements[0]
+        # The server default rides the insert itself; anything else would have
+        # to be a second read of the row.
+        assert "RETURNING" in statements[0], statements[0]
+        assert "created_at" in statements[0], statements[0]
+
+        read = GraphRead.model_validate(created).model_dump(mode="json")
+        assert read["id"] == str(created.id)
+        assert read["dashboard_id"] == str(dashboard_id)
+        assert read["name"] == self.CREATE_FIELDS["name"]
+        assert read["type"] == "bar"
+        assert read["config"] == self.CREATE_FIELDS["config"]
+        assert read["dimensions"] == ["category"]
+        assert read["metrics"] == ["revenue"]
+        assert read["created_at"]
+        if supplied_id:
+            assert created.id == supplied
+
+        # The commit must not expire-and-reload the row either.
+        with _StatementCounter(connection) as commit_counter:
+            await async_db_session.commit()
+        assert commit_counter.count_matching("from graphs") == 0, commit_counter.statements
+        assert created.created_at is not None
+
+    async def test_public_create_path_reads_no_aggregate_rows(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """``POST /graphs`` keeps its 201 contract without an aggregate read.
+
+        The guard must still read the dashboard row -- the package-managed
+        refusal inspects ``config`` -- but as metadata only: no relationship
+        select, no ``aggregated_data`` statement, no ``IN (…)`` row read.
+        """
+        dashboard_id, _graph_a, _graph_b = (
+            await _setup_dashboard_with_two_layout_graphs(
+                async_db_session, test_user["id"]
+            )
+        )
+        async_db_session.expunge_all()
+
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            response = await authenticated_client.post(
+                "/graphs/",
+                json={"dashboard_id": str(dashboard_id), **self.CREATE_FIELDS},
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        body = response.json()
+        assert sorted(body) == [
+            "config",
+            "created_at",
+            "dashboard_id",
+            "dimensions",
+            "id",
+            "metrics",
+            "name",
+            "type",
+        ]
+        assert body["dashboard_id"] == str(dashboard_id)
+        assert body["name"] == self.CREATE_FIELDS["name"]
+        assert body["type"] == "bar"
+        assert body["created_at"]
+
+        statements = [_normalize(statement) for statement in counter.statements]
+        assert counter.count_matching("from aggregated_data") == 0, statements
+        assert counter.count_matching("graph_id in") == 0, statements
+        assert counter.count_matching("dashboard_id in") == 0, statements
+        # Exactly one dashboard statement: the guard's own row, no joins and no
+        # relationship select riding along.
+        assert counter.count_matching("from dashboards") == 1, statements
+        guard_read = next(
+            statement for statement in statements if " from dashboards" in statement.lower()
+        )
+        assert " JOIN " not in guard_read, guard_read
+        assert "processing_logs" not in guard_read.lower(), guard_read
+        assert "aggregated_data" not in guard_read.lower(), guard_read
+
+    async def test_package_apply_create_seam_issues_only_the_insert(
+        self, async_session_maker
+    ) -> None:
+        """Package reconciliation's create call reads no aggregate row.
+
+        The instance keeps ten other charts' retained rows while one missing
+        chart is repaired, so the seam runs against a populated dashboard. Only
+        the seam is asserted: the apply's own dashboard-config write is a
+        different repository call and is not part of this boundary.
+        """
+        from sqlalchemy import delete
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+        from mkobi.db.models.filters import Filter
+        from mkobi.db.models.graphs import Graph
+        from mkobi.db.models.layout import Layout
+        from mkobi.db.models.user import User
+        from mkobi.models.dashboard_package import DashboardPackageApplyRequest
+        from mkobi.models.enums import UserRole
+        from mkobi.services.dashboard_package_service import DashboardPackageService
+        from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
+        actor = uuid4()
+        async with async_session_maker() as db:
+            db.add(
+                User(
+                    id=actor,
+                    email=f"{actor}@creation-seam.example.com",
+                    password_hash="unused",
+                    role=UserRole.ADMIN,
+                )
+            )
+            await db.commit()
+        service = DashboardPackageService(ManagedDashboardGuard(actor_user_id=actor))
+        dashboard_id: UUID | None = None
+        original_create = service.graph_repo.create
+        try:
+            async with async_session_maker() as db:
+                first = await service.apply("theiss", DashboardPackageApplyRequest(), db)
+                await db.commit()
+            dashboard_id = first.dashboard_id
+            graph_ids = list(first.binding.runtime_ids.graphs.values())
+
+            # Retained volume on the live instance, as an import leaves it.
+            async with async_session_maker() as db:
+                db.add_all(
+                    [
+                        AggregatedData(
+                            dashboard_id=dashboard_id,
+                            graph_id=graph_id,
+                            dims={"category": f"seam-{index}"},
+                            metrics={"value": index},
+                        )
+                        for graph_id in graph_ids
+                        for index in range(2)
+                    ]
+                )
+                await db.commit()
+
+            async with async_session_maker() as db:
+                doomed = await db.get(Graph, graph_ids[0])
+                assert doomed is not None
+                await db.delete(doomed)
+                await db.commit()
+
+            async with async_session_maker() as db:
+                connection = (await db.connection()).sync_connection
+                seam: dict[str, list[str]] = {}
+
+                async def instrumented_create(session, **kwargs):
+                    """Slice the capture to exactly this repository call."""
+                    start = len(counter.statements)
+                    result = await original_create(session, **kwargs)
+                    seam["statements"] = counter.statements[start:]
+                    return result
+
+                with _StatementCounter(connection) as counter:
+                    service.graph_repo.create = instrumented_create  # type: ignore[method-assign]
+                    applied = await service.apply(
+                        "theiss",
+                        DashboardPackageApplyRequest(dashboard_id=dashboard_id),
+                        db,
+                    )
+                    await db.commit()
+
+            assert applied.changed
+            assert len(applied.binding.runtime_ids.graphs) == 11
+            statements = [_normalize(statement) for statement in seam["statements"]]
+            assert statements, "the reconcile did not reach the create seam"
+            assert len(statements) == 1, statements
+            assert statements[0].startswith("INSERT INTO graphs"), statements[0]
+            assert "RETURNING" in statements[0], statements[0]
+        finally:
+            service.graph_repo.create = original_create  # type: ignore[method-assign]
+            if dashboard_id is not None:
+                async with async_session_maker() as db:
+                    dashboard = await db.get(Dashboard, dashboard_id)
+                    if dashboard is not None:
+                        await db.delete(dashboard)
+                    await db.execute(
+                        delete(Filter).where(
+                            Filter.name.startswith(f"pkg.{dashboard_id}.")
+                        )
+                    )
+                    await db.execute(
+                        delete(Layout).where(
+                            Layout.name.startswith(f"pkg.{dashboard_id}.")
+                        )
+                    )
+                    await db.execute(delete(User).where(User.id == actor))
+                    await db.commit()
