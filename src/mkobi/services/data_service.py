@@ -9,13 +9,11 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
 from mkobi.core.permissions import check_dashboard_access, DashboardPermissionError
-from mkobi.db.models.dashboard import Dashboard
 from mkobi.interfaces.repository_interfaces import (
     IAggregatedDataRepository,
     IDashboardRepository,
@@ -27,8 +25,8 @@ from mkobi.models.data import ProcessingResultData, ProcessingResult, Processing
 from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, ProcessingStatus, UploadMode
 from mkobi.services.managed_dashboard_guard import (
     ManagedDashboardGuard,
-    assert_readable_configuration,
     package_binding,
+    read_dashboard_config,
 )
 from mkobi.services.file_processing import process_upload_with_session
 from mkobi.utils.exceptions import AppException
@@ -352,26 +350,21 @@ class DataService(IDataService):
     async def dashboard_config(
         self, dashboard_id: UUID, db: AsyncSession
     ) -> dict[str, Any] | None:
-        """Read the dashboard's stored config from one scalar projection.
+        """Read the dashboard's stored config through the one shared projection.
 
-        The compatibility rule reads only ``Dashboard.config``, so this projects
-        that single column by primary key instead of loading the entity: loading
-        it fires every ``Dashboard`` ``selectin`` default (accesses, users,
-        layout, graphs, aggregates, filters, processing config/logs and filter
-        values), turning a read into the cascade tasks 189/190 bounded. A
-        missing dashboard and a stored ``NULL`` config both return ``None``.
+        The read and the compatibility rule belong to
+        :func:`~mkobi.services.managed_dashboard_guard.read_dashboard_config`,
+        the same unit ``ManagedDashboardGuard.readable`` uses, so the two legacy
+        call paths cannot drift: neither can become an entity load while the
+        other stays a single-column select, and a reupload-required dashboard is
+        still refused before any graph or row is read. A missing dashboard and a
+        stored ``NULL`` config both return ``None``.
 
-        ``assert_readable_configuration`` is the identical rule
-        ``ManagedDashboardGuard.readable`` applies, called on the value read here
-        rather than through a second statement, so a reupload-required dashboard
-        is still refused before any graph or row is read.
+        Authorization and locking are deliberately absent here and in the shared
+        unit: this method runs after the route has answered authentication, and
+        the guard's own access checks stay on their existing paths.
         """
-        row = (await db.execute(
-            select(Dashboard.config).where(Dashboard.id == dashboard_id)
-        )).one_or_none()
-        config = row.config if row is not None else None
-        assert_readable_configuration(config)
-        return config
+        return await read_dashboard_config(dashboard_id, db)
 
     @staticmethod
     def refuse_managed_legacy_read(config: dict[str, Any] | None) -> None:

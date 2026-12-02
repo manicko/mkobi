@@ -428,6 +428,94 @@ class TestAggregateReadStatementCount:
         assert len(counter.statements) <= 2
 
 
+class TestSharedConfigProjection:
+    """One owner for the scalar config read, pinned at both call paths.
+
+    ``ManagedDashboardGuard.readable`` and ``DataService.dashboard_config`` both
+    read ``dashboards.config`` and apply the compatibility rule. Task 198 moved
+    that read into ``read_dashboard_config`` so neither site can drift back to an
+    entity load while the other stays scalar. The suites that assert each path's
+    shape separately cannot notice a *second*, slightly different projection
+    being re-introduced at one site; these two cases compare the paths directly.
+
+    A ``NULL`` config and a missing dashboard are the same short-circuit: no
+    binding, no refusal, and the caller sees ``None`` (``readable`` returns
+    nothing). Both are covered here because neither was pinned anywhere.
+    """
+
+    async def test_both_paths_emit_the_same_single_projection(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """The two call paths issue one byte-identical ``dashboards.config`` select."""
+        from mkobi.db.repositories.aggregated_data_repo import (
+            AggregatedDataRepository,
+        )
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.services.data_service import DataService
+        from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
+        dashboard_id, _graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, test_user["id"], rows=0
+        )
+        service = DataService(
+            agg_repo=AggregatedDataRepository(),
+            log_repo=ProcessingLogRepository(),
+            graph_repo=GraphRepository(),
+        )
+        connection = (await async_db_session.connection()).sync_connection
+
+        with _StatementCounter(connection) as guard_counter:
+            await ManagedDashboardGuard().readable(dashboard_id, async_db_session)
+        with _StatementCounter(connection) as service_counter:
+            config = await service.dashboard_config(dashboard_id, async_db_session)
+
+        assert config is not None
+        assert config["graph_types"] == ["bar"]
+        assert len(guard_counter.statements) == 1, guard_counter.statements
+        assert len(service_counter.statements) == 1, service_counter.statements
+        _assert_compatibility_projection(_normalize(guard_counter.statements[0]))
+        assert guard_counter.statements == service_counter.statements
+
+    async def test_missing_dashboard_and_null_config_agree_on_both_paths(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """Neither path raises or adds a statement for a missing or ``NULL`` config."""
+        from mkobi.db.repositories.aggregated_data_repo import (
+            AggregatedDataRepository,
+        )
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.services.data_service import DataService
+        from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
+        null_config_id = uuid4()
+        missing_id = uuid4()
+        async_db_session.add(Dashboard(
+            id=null_config_id,
+            name=f"null-config-{null_config_id.hex[:8]}",
+            config=None,
+            created_by=test_user["id"],
+        ))
+        await async_db_session.flush()
+
+        service = DataService(
+            agg_repo=AggregatedDataRepository(),
+            log_repo=ProcessingLogRepository(),
+            graph_repo=GraphRepository(),
+        )
+        guard = ManagedDashboardGuard()
+        connection = (await async_db_session.connection()).sync_connection
+
+        for dashboard_id in (null_config_id, missing_id):
+            for call in (guard.readable, service.dashboard_config):
+                with _StatementCounter(connection) as counter:
+                    returned = await call(dashboard_id, async_db_session)
+                assert returned is None
+                assert len(counter.statements) == 1, counter.statements
+                _assert_compatibility_projection(
+                    _normalize(counter.statements[0])
+                )
+
+
 class TestAggregateResponseShape:
     """The endpoint's output shape is unchanged by the read-path fix."""
 

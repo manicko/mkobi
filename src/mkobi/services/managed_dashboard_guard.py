@@ -70,6 +70,40 @@ def assert_readable_configuration(
                            detail="Dashboard data requires reupload")
 
 
+async def read_dashboard_config(
+    dashboard_id: UUID, db: AsyncSession,
+) -> dict[str, Any] | None:
+    """Read one dashboard's stored config and apply the compatibility rule.
+
+    This is the single owner of the scalar-config read: both
+    :meth:`ManagedDashboardGuard.readable` and
+    ``DataService.dashboard_config`` call it, so the projection that tasks
+    189/190 fought to make scalar cannot be turned back into an entity load at
+    one site while the other stays scalar. The rule reads only
+    ``Dashboard.config``, so it projects that single column by primary key
+    instead of loading the entity; loading the entity fires every ``selectin``
+    default on ``Dashboard`` (accesses, users, layout, graphs, aggregates,
+    filters, processing config/logs and filter values), turning a read into the
+    cascade those tasks bounded.
+
+    A missing dashboard and a stored ``NULL`` config both yield ``None``;
+    :func:`assert_readable_configuration` treats ``None`` as "no binding", so
+    both short-circuit exactly as the pre-consolidation code did.
+
+    It is deliberately narrow: no authorization, no coordination lock and no
+    transaction ownership, because the two callers differ on exactly those --
+    ``readable`` is reachable from read paths that check access separately, and
+    ``DataService.dashboard_config`` runs after the route has already answered
+    authentication. It owns the read and the rule, nothing else.
+    """
+    row = (await db.execute(
+        select(Dashboard.config).where(Dashboard.id == dashboard_id)
+    )).one_or_none()
+    config = row.config if row is not None else None
+    assert_readable_configuration(config)
+    return config
+
+
 def canonical_filter_fields(binding: DashboardPackageBinding | None, dashboard_id: UUID) -> dict[str, str]:
     """Resolve only mapped names; legacy config.field has no global new interpretation."""
     if binding is None:
@@ -223,20 +257,13 @@ class ManagedDashboardGuard:
     async def readable(self, dashboard_id: UUID, db: AsyncSession) -> None:
         """Never serve stale aggregates or options under an incompatible definition.
 
-        The compatibility rule reads only ``Dashboard.config``, so this projects
-        that single column by primary key instead of loading the entity. Loading
-        the entity fires every ``selectin`` default on ``Dashboard`` (accesses,
-        users, layout, graphs, aggregates, filters, processing config/logs and
-        filter values), turning a scalar guard into the read-path cascade it must
-        not cause. A missing dashboard and a stored ``NULL`` config both
-        short-circuit, exactly as the entity load did.
+        The rule and its single-column projection live in
+        :func:`read_dashboard_config`, which both this guard and
+        ``DataService.dashboard_config`` call. This method adds nothing to it:
+        no access check, no lock, no commit -- its callers answer those on their
+        own paths, and this call keeps their established exception and ordering.
         """
-        row = (await db.execute(
-            select(Dashboard.config).where(Dashboard.id == dashboard_id)
-        )).one_or_none()
-        if row is None:
-            return
-        assert_readable_configuration(row.config)
+        await read_dashboard_config(dashboard_id, db)
 
     async def legacy_upload(self, dashboard_id: UUID, db: AsyncSession) -> Dashboard | None:
         """Used at admission and independently under the worker rebuild lock."""
