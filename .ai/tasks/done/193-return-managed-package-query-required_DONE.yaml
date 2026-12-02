@@ -1,0 +1,78 @@
+id: '193'
+title: Return the package-query conflict for managed legacy reads
+roadmap_milestone: P05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on:
+  - '190'
+  - '191'
+
+source_reference: .ai/research/191-managed-coverage-legacy-response.md
+source_section: Sections 5, 7 and 10
+
+description: >-
+  Implement the accepted contract for GET /api/v1/data/aggregated on a
+  package-bound dashboard. Both legacy forms return 409
+  DASHBOARD_PACKAGE_QUERY_REQUIRED via the central RFC 9457 problem handler,
+  with the POST package-query endpoint in details.use. Keep the approved
+  title, type and details schema from the decision.
+
+implementation:
+  - >-
+    Preserve precedence in this order: authentication and VIEW permission,
+    filter validation, supplied graph lookup and ownership, managed-dashboard
+    refusal, aggregate reads. Missing and foreign graphs return the same
+    GRAPH_NOT_FOUND problem even for managed dashboards.
+  - >-
+    Determine binding via package_binding from a scalar Dashboard.config
+    projection. Reuse that config for filter admissibility where practical
+    and preserve the established filter rule. Inspect the current shared
+    readable guard, which can raise DATA_INCOMPATIBLE before graph ownership
+    on a reupload-required dashboard. Keep this legacy route's approved order
+    for that state as well. Leave the shared compatibility and package-query
+    behavior intact.
+  - >-
+    Register the code, status and title in the centralized error vocabulary,
+    and declare the 409 problem response in OpenAPI. Update all four contract
+    documents in the same change.
+
+documentation:
+  - docs/03-processing/processing-api.md
+  - docs/02-dashboards/dashboards-managed-query-api.md
+  - docs/02-dashboards/dashboards-api.md
+  - docs/08-security/error-format.md
+
+execution:
+  - >-
+    One DeepSeek implementer uses the recorded contract and existing HTTP,
+    SQL-capture and error-vocabulary fixtures. One Codex reviewer checks the
+    precedence and SQL evidence after delivery. Allow four elapsed hours for
+    focused tests and acceptance, and serialize all load-generating checks.
+    Reuse owned fixture data where practical. No full import.
+
+acceptance_criteria:
+  - >-
+    Both managed forms return the same 409 problem document with the agreed
+    title, type, code, detail and details.use fields, including the exact
+    POST route template. A refusal issues zero aggregated_data statements
+    on a populated fixture. An empty but package-bound dashboard also refuses.
+  - >-
+    Test 403 for a caller without VIEW, 422 for invalid filters, and identical
+    404 GRAPH_NOT_FOUND for missing and foreign graph IDs. Cover the same
+    ordering with a reupload-required managed binding. Use the existing
+    statement recorder to prove the route does not load the Dashboard entity
+    as part of binding detection.
+  - >-
+    Both unmanaged forms retain byte-identical 200 bodies on the 190 control.
+    Reuse the row-cap checks and the populated managed first-attempt resource
+    check under the 190 app envelope, with 409 and zero aggregate statements
+    for the refusal. Managed package-query still distinguishes unobserved
+    values from observed zero. The reserved coverage metadata stays internal.
+  - >-
+    The four docs, OpenAPI, response format and error vocabulary tests agree.
+    Preserve the 190 loader fix. The unmanaged null-dimensions issue and
+    legacy deadline remain outside this task.
