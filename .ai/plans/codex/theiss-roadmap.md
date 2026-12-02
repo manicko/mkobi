@@ -35,8 +35,12 @@ Accepted tasks/gates are omitted from this active view; their evidence and depen
 
 ```mermaid
 flowchart TD
-    S["Theiss dashboard<br/>Codex · No open functional gates"]
-    X["Architecture / import performance<br/>Parallel agent · Outside this chat"]
+    T["201 · Fix revision-scoped migration tests + current gate<br/>DeepSeek · Ready"]
+    V["TQ-01 · Gate acceptance and merge verdict<br/>Codex · After 201"]
+    T -.-> V
+    I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
+    Q["TQ-03 · Hosted verification and paired samples<br/>Codex · After CI inputs"]
+    I -.-> Q
 ```
 
 ## Current work
@@ -48,6 +52,7 @@ flowchart TD
 - **P01 accepted** · JSON-writer candidate publishes all 35 files in 34m57s; the matched old-writer control exhausts the same 2,400s execution budget and rolls back to zero rows. Source sums/counts/warnings match independently. No finished-run speedup percentage or SLA is claimed. [Acceptance](72-managed-import-performance.md#whole-flow-control-acceptance)
 - **184 evidence reviewed** · Eleven existing research records reconcile; reproduction, Git-delivery and lint/logging findings are recorded for the parallel owner. No new performance task or experiment. [Review 73](73-theiss-dashboard-read-acceptance.md#task-184-research-review-and-owner-handoff)
 - **Outside this chat** · Architecture/performance execution and qualification continue with the parallel agent. TQ-03's CI-maintainer runner/PR inputs remain independent of Theiss acceptance. No ETA is asserted for either branch here.
+- **199 accepted; merge held, 2026-12-02** · [199](../../tasks/done/199-harden-csp-provenance-and-refresh-integrated-gate_DONE.yaml) at `55535270` fixes provenance and records the true full gate: 3,646 passed / 2 inherited audience-migration assertion failures. Codex reran 34 host PowerShell checks and 27 nginx checks, including both live checks. Current `feat/react` is `3859bcad`; [201](../../tasks/todo/201-isolate-audience-migration-revision-and-qualify-current-gate.yaml) fixes revision-scoped tests and qualifies the latest combination. No merge performed or green integration verdict issued. [Review 75](75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-199-and-remaining-merge-gate)
 
 ## Independent maintenance
 
@@ -75,7 +80,7 @@ Track repository-wide test improvements here independently of the sixteen Theiss
 
 | Milestone | Status | Evidence or next action | Open tasks |
 | --- | --- | --- | --- |
-| `TQ-01` · Scoped developer commands and covered backend entry point | Accepted | 113 restored the Linux rollback tests. The verified covered run passed 3,226 tests at 84.10% coverage. The host checks cover the PowerShell cases skipped in Linux. [113 evidence](../../tasks/done/113-run-rollback-tests-in-linux-suite_DONE.yaml), [execution plan](../43-test-improvement-execution.md) | — |
+| `TQ-01` · Scoped developer commands and covered backend entry point | Historical acceptance retained; current gate blocked on repair | 199 accepted with truthful red evidence at `5ce132aa`: 3,646 passed / 2 inherited revision-003-versus-head-005 test failures. 201 targets the named revision and checks current head separately before a fresh combined gate and Codex merge verdict. [Review 75](75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-199-and-remaining-merge-gate), [execution plan](../43-test-improvement-execution.md) | [201](../../tasks/todo/201-isolate-audience-migration-revision-and-qualify-current-gate.yaml) |
 | `TQ-02` · Independent test behavior and resource ownership | Accepted | Browser teardown and the two-worker PostgreSQL pair passed. Explicit token checks reject worker aliases and invalid paths before setup. Only the verified worker scope is qualified. [105](../../tasks/done/105-close-test-harness-follow-ups_DONE.yaml), [106](../../tasks/done/106-isolate-explicit-token-worker-staging_DONE.yaml), [110](../../tasks/done/110-reject-ambiguous-test-run-tokens_DONE.yaml) | — |
 | `TQ-03` · Measured optimization and focused PR feedback | Blocked · external input | Scoped checks remain accepted. A confirmed hosted runner and mapped PR are missing; CI maintainer owns both inputs. Independent of MVP. [Frontend evidence](47-tq03-frontend-worker-evidence.md), [PostgreSQL evidence](51-tq03-postgresql-worker-evidence.md) | Codex after CI inputs |
 

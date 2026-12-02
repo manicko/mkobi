@@ -1,0 +1,112 @@
+id: '199'
+title: Harden CSP provenance checks and refresh the integrated test gate
+roadmap_milestone: TQ-01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: bugfix
+status: done
+validate_gate: passed
+priority: normal
+depends_on: []
+source_reference: .ai/plans/codex/75-clean-checkout-gate-merge-review.md
+source_section: Next work and boundaries
+description: >-
+  The clean-checkout gate branch is mergeable, but explicit missing CSP
+  evidence silently skips verification, a baseline test is tautological,
+  and its full-suite evidence predates current integration changes. Close
+  these narrow test-workflow gaps without changing production behavior.
+execution:
+  - >-
+    Use your own isolated codex/ worktree from the latest feat/react. If
+    fix/clean-checkout-gate is not integrated yet, include its delivered
+    commits in this candidate without rewriting either shared branch.
+    Record both input revisions and the final candidate. No dependency on
+    CI credentials, a PR or task 198; preserve parallel architecture work.
+files:
+  - tests/test_nginx_edge_listener.py
+  - .ai/tasks/done/107-bind-test-shadow-to-checkout_DONE.yaml
+  - .ai/tasks/done/108-benchmark-frontend-test-workers_DONE.yaml
+  - .ai/plans/codex/75-clean-checkout-gate-merge-review.md
+implementation:
+  - >-
+    Distinguish default optional provenance from an explicit operator request.
+    When MKOBI_CSP_BASELINE_DIR is unset, missing default historical files may
+    skip with the existing truthful reason. When the variable is set, an empty
+    value, nonexistent directory, non-directory, missing required file,
+    unreadable file, malformed JSON or unexpected evidence content must fail
+    clearly instead of skip. Preserve valid evidence assertions. Use a small
+    test-local helper if useful; do not add a provenance framework or alter
+    production configuration. Do not require ignored history for normal CI.
+  - >-
+    Remove the literal-only baseline assertion or replace it with a behavioral
+    negative control through the existing policy checker using a policy derived
+    from the actual template. Demonstrate an image-blob refusal and retain the
+    independent image-only worker refusal. No fixed literal self-comparison
+    counts as current production-policy coverage.
+  - >-
+    Reconcile status and evidence metadata in DONE records 107/108 with their
+    existing verified delivery and reviewer records, including plans 45 and 47.
+    Preserve acceptance criteria and historical revisions; do not claim new
+    benchmark measurements or hosted acceptance from this bookkeeping change.
+    If evidence conflicts, report the precise unresolved field rather than
+    inventing a pass or rewriting historical criteria.
+validation:
+  - >-
+    Exercise unset/default-absent, valid explicit directory, empty override,
+    nonexistent/non-directory paths, incomplete directory, malformed/wrong
+    evidence and an unreadable-file case using deterministic isolated fixtures.
+    Cases that request invalid evidence must produce a nonzero pytest verdict.
+    Prove the invalid-explicit-path regression fails against the old helper.
+    Prove the replacement policy test detects the relevant removed allowance.
+  - >-
+    Run the agent-entry/inventory and nginx modules, generator api-inventory
+    -Check, the existing host PowerShell complement and host live edge checks.
+    Keep only unavailable optional environment capabilities skipped with reasons;
+    do not modify coverage floors, budgets or assertions to make the gate pass.
+  - >-
+    After code fixes, run the complete serial covered backend gate once and
+    the covered frontend suite, lint/type checks and build on the final combined
+    candidate using existing commands. Include migration validation for the
+    current head; do not revert newer migrations to the branch's older baseline.
+    Use an explicitly owned isolated Compose project, ports and volumes; never
+    reset or migrate the user's existing development/test databases. Record exact
+    revision, commands, environment, exits, counts, coverage and skip IDs/reasons.
+  - >-
+    Append concise actual evidence to the existing review document; keep raw
+    logs under .ai/tmp/199-integrated-gate/. If any real regression appears,
+    preserve the failed result and report its code location to Codex rather
+    than expanding scope or weakening the gate. Prove ownership-scoped cleanup.
+acceptance_criteria:
+  - Explicit invalid provenance fails; absence of optional default history still skips honestly.
+  - Policy negative controls are falsifiable and current real nginx checks remain intact.
+  - 107/108 records match their demonstrated historical acceptance without invented evidence.
+  - >-
+    TQ-01 receives a green attributable combined-candidate gate, or an exact
+    failed criterion for Codex review without a false acceptance. Historical
+    branch results are not promoted to a newer revision by assumption.
+  - Production logic, security policy, runtime resources and parallel work remain unchanged.
+ownership: >-
+  You are not alone in this repository. Do not revert, stage or overwrite
+  other agents' files, including the parallel import-performance plan. No
+  merging shared branches or rewriting shared history is authorized by this
+  task. Codex updates the roadmap and makes the final acceptance decision.
+codex_review:
+  date: '2026-12-02'
+  verdict: accepted
+  delivered_revision: '55535270'
+  measured_backend_revision: '5ce132aa'
+  integration_input: '9e4d5690'
+  newer_integration_tip: '3859bcad'
+  evidence: .ai/plans/codex/75-clean-checkout-gate-merge-review.md
+  independent_checks:
+    - Host PowerShell complement 34 passed; final candidate.
+    - Host nginx 27 passed, 2 optional provenance skips; both live entrypoint checks executed.
+    - Committed evidence matches integration copy; code/record changes reviewed.
+    - Newer integration and delivered candidate merge without conflicts in the reviewed snapshot.
+    - Latest simulated combination passes 28 focused cases with 4 declared skips; inventory check passes and invalid explicit evidence fails as required.
+  qualification: >-
+    Acceptance criteria explicitly permit an exact failed-gate report. Backend
+    3646 passed, 41 skipped, 1 deselected, 2 inherited migration-test failures,
+    85.43%, exit 1 is verified evidence, not a green TQ-01 verdict. No merge
+    approval follows from this task acceptance. Task 201 owns the uncovered
+    revision-scope defect and fresh current-candidate qualification.

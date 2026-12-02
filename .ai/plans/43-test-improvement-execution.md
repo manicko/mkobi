@@ -2,6 +2,15 @@
 
 This ledger tracks implementation of the [phased test improvement plan](../audit/tests/08-test-improvement-plan.md). Existing Theiss candidate evidence remains attributable to its recorded revision. Repository-wide workflow milestones have independent acceptance. [Roadmap](codex/theiss-roadmap.md).
 
+**Current review, 2026-12-02:** 199 is accepted for its test hardening and exact
+failed-gate evidence. The combined candidate `5ce132aa` has 3,646 passes and two
+inherited audience-migration assertion failures at 85.43% coverage, exit 1.
+Historical green figures below do not qualify this candidate or the newer
+`feat/react` tip `3859bcad`. [201](../tasks/todo/201-isolate-audience-migration-revision-and-qualify-current-gate.yaml)
+is ready for the narrow revision-scope correction and current combined gate;
+Codex owns subsequent acceptance and merge verdict. See
+[review 75](codex/75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-199-and-remaining-merge-gate).
+
 | Block | Prerequisite | Status and evidence |
 | --- | --- | --- |
 | 0 · Baseline and scoped recipes | Existing audit | Backend and frontend baselines are recorded. The initial fast slices establish feasibility. Representative workload sampling remains part of rollout. |

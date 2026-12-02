@@ -1,0 +1,94 @@
+id: '201'
+title: Isolate audience-index revision tests and qualify the current combined gate
+roadmap_milestone: TQ-01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: bugfix
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['199']
+source_reference: .ai/plans/codex/75-clean-checkout-gate-merge-review.md
+source_section: Codex acceptance of task 199 and remaining merge gate
+description: >-
+  Two inherited audience-index tests upgrade to head but assert revision 003.
+  Head is now 005, so both fail despite the index behavior passing. Restore
+  revision-scoped testing without tying it to unrelated future migrations,
+  then collect an attributable gate for the current combined candidate.
+execution:
+  - >-
+    Pin latest feat/react at the start (reviewed tip 3859bcad) and include
+    codex/199-integrated-gate at 55535270 in your own isolated codex/ worktree.
+    Record both full input hashes. Include task 198's newer scalar projection;
+    do not reset the integration base to 9e4d5690 to reuse old green evidence.
+    Preserve both planning histories if their files overlap. Do not merge,
+    reset, amend or rewrite either shared branch. Pin the test candidate once
+    fixes are ready; record later branch movement rather than restart endlessly.
+files:
+  - tests/dashboard_packages/test_audience_index_migration.py
+  - .ai/plans/codex/75-clean-checkout-gate-merge-review.md
+architecture_decision: >-
+  This module tests the specific audience-index revision, not the latest schema.
+  Its scratch database starts at _PARENT; target _REVISION for every upgrade
+  exercising that revision, including repeat upgrade, out-of-band index no-op
+  and refusal paths. Keep the exact _REVISION and _PARENT assertions. Verify
+  upgrade-to-latest-head and ORM drift separately through the existing complete
+  migration command. Merely replacing expected revision 003 with dynamic head
+  would retain unnecessary coupling and allow unrelated future migrations to
+  affect this focused rehearsal. No new migration framework is required.
+implementation:
+  - >-
+    Replace the revision-focused head targets with _REVISION. Keep forward,
+    reverse, second upgrade, valid-index no-op, populated-table refusal,
+    INVALID-index refusal, exact index definitions and version assertions.
+    Correct only nearby names/docstrings that wrongly call this historical
+    revision the current head. Do not broaden cleanup or change fixtures'
+    database ownership. No production migration, guard or schema edits.
+  - >-
+    Keep complete-chain validation explicit: on an empty, owned disposable
+    database upgrade to the actual latest head and run the existing migration
+    drift check. Determine expected head from the actual Alembic script graph,
+    not a new literal 005. Reuse existing commands; do not add a wrapper or
+    synthetic migration framework just for these two assertions.
+validation:
+  - >-
+    Run the six existing audience migration tests on real isolated PostgreSQL.
+    Capture the pre-fix two failures or cite and verify 199's attribution log
+    against identical test bytes. Show all six passing after the fix, including
+    version 002->003->002->003 and unchanged refusal states. Keep index creation,
+    shape and removal assertions reached; do not xfail, skip or drop them.
+  - >-
+    Run upgrade head and alembic check on a separate owned database; record
+    resolved script head, applied database head, exit and no-drift result.
+    Run the existing relevant migration-policy/lock and retention checks as
+    appropriate to the combined candidate. Preserve newer retention migrations.
+  - >-
+    After targeted checks pass, run one complete serial covered backend gate
+    on the pinned combined candidate, with the existing coverage floor, scope
+    and resources. Use only isolated project/ports/volumes and scoped teardown;
+    do not use or reset the user's mkobi or mkobi-test databases. Record exact
+    revision, image, command, pass/failure counts, coverage, skips and exit.
+  - >-
+    Reuse 199's frontend and host results only after proving all their inputs
+    unchanged against the combined candidate. Otherwise rerun the affected
+    checks. Run lint on the edited test. Do not repeat benchmarks, the private
+    import or performance experiments; task 200 belongs to the parallel owner.
+  - >-
+    Append concise measured results to the existing review document, marking
+    earlier red results historical rather than rewriting them as green. Keep
+    raw logs ignored under .ai/tmp/201-migration-gate/. Disclose every failed
+    criterion and any newly discovered regression to Codex without scope creep.
+acceptance_criteria:
+  - Revision-specific tests no longer depend on the repository head and all six pass with their original behavioral guarantees.
+  - The separate latest-head upgrade and drift check pass against the actual combined migration graph.
+  - >-
+    A fresh combined-candidate complete backend result is recorded truthfully.
+    The two inherited failures are absent; any different failure is reported
+    for Codex disposition, never converted to skip or hidden by an older baseline.
+  - No production code, migration, dependency, resource budget or parallel plan is changed.
+  - Owned probe databases/projects are cleaned and input/candidate revisions are documented.
+ownership: >-
+  You are not alone in this workspace. Preserve all other agents' changes,
+  including plan 72, task 200 and research 197. Codex owns roadmap updates,
+  final gate acceptance and the merge verdict. This task authorizes an isolated
+  candidate only, not a merge into shared feat/react.

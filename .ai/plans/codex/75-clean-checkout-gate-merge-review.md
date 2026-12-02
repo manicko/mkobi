@@ -1,0 +1,338 @@
+# Clean-checkout gate branch review
+
+Reviewed 2026-12-02. This record concerns test infrastructure integration, not
+qualification of the parallel owner's import architecture or performance work.
+
+## Decision
+
+**Recommend merging `fix/clean-checkout-gate` into `feat/react`.** No required
+production or architectural correction was found in the branch. Do not replace
+the integration checkout with the older branch, and do not claim the old full
+suite qualifies the newer integration source. No branch was merged by this review.
+
+| Reference | Verified value |
+| --- | --- |
+| Integration HEAD | `9e4d5690d2810dc5e24483c9d6c609a0dfd35aaa` |
+| Fix HEAD | `4962bb3da70fe408cc15cdfeedd803cc90d018f5` |
+| Common ancestor | `d2de8fcc449c0bca4b9455359dec217f2521072e` |
+| Divergence | 21 integration-only commits; 4 fix-only commits |
+| Simulated merge tree | `976ca3f7e397d7bcf8e8d19cc0febcf2972e3abb`; no conflicts |
+
+The current integration branch includes bounded graph/dashboard metadata reads,
+the managed legacy-query refusal, dashboard deletion/processing-log retention
+and a newer migration head. These must remain intact. The fix changes tests,
+the API inventory generator/command and documentation; it changes no production
+service, schema, storage writer, processing policy or runtime dependency.
+
+The EOL normalization is already present on `feat/react` as `0a7b3dfa`; the two
+tips' PDF-plan test bytes compare equal. Its separate fix-branch commit therefore
+requires no second frontend edit. Normal integration preserves both histories.
+
+## Architecture and test quality
+
+- A tracked, callable inventory generator replaces an ignored manual script and
+  derives operations from the actual application. This supports API parity and
+  avoids a second application registry. The added package-catalog record is real.
+- Missing historical browser recordings are optional provenance, not evidence
+  that the current nginx policy is broken. Current template assertions and both
+  real nginx entrypoint checks survive; the branch does not change CSP itself.
+- Two non-blocking follow-ups are real: an explicitly configured invalid
+  `MKOBI_CSP_BASELINE_DIR` silently skips verification, and
+  `test_baseline_policy_has_no_image_blob` checks a fixed literal rather than a
+  load-bearing behavior. Neither changes application security enforcement.
+- No caching, higher timeout, relaxed coverage floor, index removal or business
+  behavior change is introduced. Generator typing/formatting cleanup alone does
+  not justify holding this repair or opening a broad refactor.
+
+## Independent evidence
+
+Codex generated a read-only snapshot of the simulated merged tree and used the
+existing test image `sha256:606d09e8296ac7e697c8592473eaebb430a8a7ff49d8ba5ef2320346d37f656f`.
+No database or Redis connection was required, and no existing stack was changed.
+
+| Check | Result |
+| --- | --- |
+| Agent-entry/inventory and nginx modules, isolated Linux container | 13 passed, 4 skipped: 2 absent historical recordings, 2 host-Docker live checks |
+| Entire nginx module on Windows host | 12 passed, 2 absent-provenance skips; both live entrypoint checks executed |
+| Generator CLI against merged source and inventory | `--check` exits 0 with the documented test environment |
+| Deliberately nonexistent explicit evidence directory | 2 skipped, exit 0; confirms fail-open test configuration |
+| PowerShell syntax | 0 parser errors |
+| Ruff on generator and the two affected test modules | Clean |
+| Branch diff whitespace | Clean |
+| Owned review-container inventory after execution | Empty |
+
+The independent container run mounts the merged tree read-only at `/review`,
+uses the image's Python dependencies, `HOME=/tmp`, `ENV=test`, a synthetic JWT
+secret, a temporary writable directory and no network. Pytest runs the two named
+modules with coverage disabled; this is focused integration validation, not a
+replacement for the complete covered gate. Host nginx checks use the same
+merged snapshot without the repository conftest and execute real Docker nginx.
+
+Codex also inspected the retained fix-branch logs: backend **3,592 passed,
+41 skipped, 1 deselected**, coverage **85.33%**, exit 0; frontend log coverage
+**88.23 / 82.17 / 88.79 / 90.74**, exit 0. The branch's full report at
+`4962bb3d:.ai/plans/codex/74-test-baseline-refresh.md` attributes its backend to
+`56385857` and frontend to `0aa17c69`. Those are historical candidate results;
+the 21 newer integration commits prevent carrying them to `9e4d5690` or the
+simulated merge as a fresh full-suite verdict. This review did not repeat either
+complete suite or validate the newer retention migration through this branch.
+
+Local reproduction and logs: `.ai/tmp/codex-199-merge-review.py` and
+`.ai/tmp/codex-199-merge-review/` (ignored, not portable acceptance artifacts).
+The tables above preserve the actual result; future evidence must record the
+then-current candidate rather than treating this temporary tree as a branch.
+
+## Next work and boundaries
+
+[199](../../tasks/done/199-harden-csp-provenance-and-refresh-integrated-gate_DONE.yaml)
+is ready for DeepSeek: harden explicit provenance configuration, replace the
+tautology with a falsifiable policy check, reconcile 107/108 from existing
+evidence, and record the complete gate once on an attributable candidate that
+contains both current integration and the fix. Codex owns final review.
+
+Keep the default missing historical recordings optional; do not manufacture
+browser provenance or commit private ignored files. No broad test architecture
+rewrite, worker-default change, PowerShell image installation or repeated
+benchmark is needed. The managed-interaction phase instrumentation remains an
+open investigation, not an observed failure of its 80-second test budget.
+TQ-03 still needs CI-maintainer runner/PR inputs and subsequent paired samples;
+neither merging this branch nor finishing 199 closes that hosted gate.
+
+The Theiss functional milestones remain 16/16 accepted on their recorded
+baselines. Parallel architecture/performance plans and dirty files were preserved.
+
+## Integrated-gate evidence (task 199)
+
+Final record, 2026-12-02, on candidate `5ce132aa` (branch `codex/199-integrated-gate`),
+which carries both the fix branch and the integration lineage. The backend gate was measured
+at `5ce132aa`; the migration and frontend checks were carried from `e9d534c9`, with the
+justification given in their sections. This record supersedes the earlier `e9d534c9` reading;
+every other section of this review is unchanged. Raw logs are operator-local under
+`.ai/tmp/199-integrated-gate/` in the candidate worktree (git-ignored); they are referenced
+by filename and are not portable acceptance artifacts.
+
+| Reference | Value |
+| --- | --- |
+| Integration `feat/react` | `9e4d5690d2810dc5e24483c9d6c609a0dfd35aaa` |
+| Fix branch | `4962bb3da70fe408cc15cdfeedd803cc90d018f5` |
+| Merge commit | `c6a0ea0f`; tree `976ca3f7e397d7bcf8e8d19cc0febcf2972e3abb` (equals the simulated merge; no conflicts) |
+| Final candidate under test | `5ce132aa` — `fix(tests): name the evidence path for undecodable CSP evidence` |
+
+`5ce132aa` changes only `tests/test_nginx_edge_listener.py`, in exactly two ways: the evidence
+read failure now catches `UnicodeError` alongside `OSError` (`except (OSError, UnicodeError)`)
+so undecodable evidence fails with the variable and path named, and one regression test writes
+invalid UTF-8 bytes and asserts that message. Those two deltas — the handler branch and the
+added test — are the only behavioural difference against `e9d534c9`; no production module,
+schema, frontend source or runtime dependency is touched.
+
+### Commands used
+
+Host-port environment: gate project `mkobi-199` publishes DB 25434 / Redis 26381 / app 28001;
+migration project `mkobi-199-mig` publishes DB 25436 / Redis 26383 / app 28003.
+
+Backend complete gate and migration checks:
+
+```bash
+docker compose -p mkobi-199 -f docker/docker-compose.test.yml build test-app
+docker compose -p mkobi-199 -f docker/docker-compose.test.yml up -d --wait --wait-timeout 240 test-db test-redis
+docker compose -p mkobi-199 -f docker/docker-compose.test.yml run --rm --no-deps -e COVERAGE_FILE=/tmp/.coverage test-app pytest --cov=src/mkobi --cov-report=term-missing
+
+docker compose -p mkobi-199-mig -f docker/docker-compose.test.yml run --rm test-migrate
+docker compose -p mkobi-199-mig -f docker/docker-compose.test.yml run --rm test-migrate alembic check
+```
+
+Frontend, from the repository root:
+
+```bash
+npm --prefix frontend ci --no-audit --no-fund
+npm --prefix frontend run test -- --coverage.reportsDirectory=<dir> --reporter=default --reporter=json --outputFile.json=<file>
+npm --prefix frontend run lint
+npm --prefix frontend run build -- --outDir <dir>
+```
+
+Host checks, with `UV_PROJECT_ENVIRONMENT=C:\py_dev\mkobi\.venv`:
+
+```bash
+uv run --no-sync pytest -q --no-cov tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py
+uv run --no-sync pytest -q --no-cov tests/test_nginx_edge_listener.py -rs
+```
+
+### Backend complete covered gate — failed
+
+`backend-gate.log`, serial, coverage enabled, project `mkobi-199`, measured at `5ce132aa`:
+
+| Measure | Result |
+| --- | --- |
+| Tests | 3,646 passed, 41 skipped, 1 deselected, 2 failed |
+| Coverage | 85.43% |
+| pytest time | 1628.47 s (27:08) |
+| Launcher time | 1642.6 s |
+| Exit code | 1 |
+
+Earlier reading, for comparison only: the `e9d534c9` run had the same two failures with
+3,645 passed and one fewer test.
+
+Both failures are in `tests/dashboard_packages/test_audience_index_migration.py`:
+`test_upgrade_creates_a_valid_index_and_downgrade_removes_it` (line 247) and
+`test_upgrade_is_a_no_op_when_the_valid_index_already_exists` (line 285). Each fails on
+`assert await _version(engine) == _REVISION` with `'000000000005' == '000000000003'`.
+
+Attribution (`attribution-9e4d5690-audience-migration.log`): the unmodified integration
+revision `9e4d5690` fails the same module identically, 2 failed and 4 passed in 7.19 s.
+`git diff --stat 9e4d5690..e9d534c9 -- tests/dashboard_packages/test_audience_index_migration.py alembic/`
+is empty. The test was last changed by `93914b79`; `9e4d5690` moved the head to
+`000000000005` without updating it. This is an inherited integration-branch defect, not a
+task-199 regression. The combined gate is therefore **not green**, and the failed
+criterion is recorded here exactly as observed.
+
+### Migration validation — passed, measured at `e9d534c9`
+
+`migration-check.log`, isolated project `mkobi-199-mig`: `alembic upgrade head` applied
+`000000000000 → 1 → 2 → 3 → 5`, exit 0; `alembic check` printed
+"No new upgrade operations detected.", exit 0. The log was produced at `e9d534c9`, and the
+migration inputs are identical at `5ce132aa`, whose only change is the Python nginx test
+module, so the result carries over to the final candidate. Teardown removed only this
+project's containers, volumes and network.
+
+### Frontend — passed, measured at `e9d534c9`
+
+The frontend inputs of `5ce132aa` are byte-identical to those of `e9d534c9`, because that
+commit changes only the Python nginx test module; the result below therefore carries over to
+the final candidate without a re-run.
+
+| Check | Result |
+| --- | --- |
+| Covered Vitest (`frontend-test.log`) | 94 files, 1,841 tests passed, 184.66 s, exit 0 |
+| Coverage | statements 88.23%, branches 82.17%, functions 88.79%, lines 90.74% (floors 42 / 47 / 31 / 42) |
+| ESLint (`frontend-lint.log`) | exit 0, 49.0 s |
+| Production build (`frontend-build.log`) | `tsc -b && vite build`, exit 0, 25.1 s (Vite 7.33 s) |
+| Slowest interaction | "loads candidates beyond 200 …", 27.99 s against its 80 s budget |
+
+There is no separate `typecheck` script; `tsc -b` runs inside `build`.
+
+### Focused and host validation — passed
+
+The image and host rows below were measured on `5ce132aa`; the host runs used Python 3.14.0,
+pwsh 7, `UV_PROJECT_ENVIRONMENT=C:\py_dev\mkobi\.venv` and `--no-sync`.
+
+| Check | Result |
+| --- | --- |
+| nginx and agent-entry modules in the test image (`mkobi-199u`) | 28 passed, 4 skipped, 3.95 s; the 4 skips are the two absent operator-local provenance halves and the two host-Docker live checks |
+| Host PowerShell complement, `test_makefile_dev_env_guard.py` and `test_makefile_test_shadow.py` (`host-checks.log`) | 34 passed, 96.55 s, exit 0 |
+| Host edge module `test_nginx_edge_listener.py` (`host-checks.log`) | 27 passed, 2 skipped, 5.01 s, exit 0; both live entrypoint checks executed |
+| `.\Makefile.ps1 api-inventory -Check` | exit 0, recorded on `e9d534c9`; the generator is untouched by the later test-only commit |
+
+Provenance matrix, 8 fixture cases, logs under `.ai/tmp/199-integrated-gate/logs/`:
+unset with absent evidence skips at exit 0; a valid directory yields 2 passed; an
+empty or whitespace override, nonexistent directory, file-as-directory, missing file,
+malformed JSON and wrong-content JSON each yield a nonzero pytest verdict naming the
+variable and path; the unreadable file is covered by a monkeypatched unit test.
+
+Fail-closed proof, cited from the logs under `.ai/tmp/199-integrated-gate/logs/`:
+
+| Proof | Log | Result |
+| --- | --- | --- |
+| Pre-fix module with `MKOBI_CSP_BASELINE_DIR` set to an absent directory | `proof-old-helper.log` | 2 skipped, exit 0 |
+| Same setting with the fixed module | `proof-old-helper.log` | 2 failed, exit 1; each message names `MKOBI_CSP_BASELINE_DIR` and the evidence path |
+| Checker's `img-src` branch removed | `proof-mutation.log` | 1 failed, 4 passed, 24 deselected, exit 1; `the export checker must report the removed img-src blob: allowance; got []` |
+
+Together these show that an explicit but absent evidence directory used to pass silently and
+now fails closed, and that the replacement policy test is falsifiable rather than tautological.
+
+`5ce132aa` closes the undecodable case: evidence that cannot be decoded now fails with the
+variable and the path named, and the pre-fix helper reported the raw codec error instead.
+
+`.ai/tmp/199-integrated-gate/logs/` also retains earlier standalone runs made before
+`5ce132aa`: `host-nginx-edge.log` (26 passed, 2 skipped), `host-pwsh-complement.log`
+(34 passed in 49.70 s) and `matrix-*.log` (28 collected). They are kept for audit; the
+canonical results are `host-checks.log` and `backend-gate.log` at the final candidate, and
+none of these files was removed.
+
+### Isolation and ownership
+
+| Project | Host ports (DB / Redis / app) |
+| --- | --- |
+| Gate `mkobi-199` | 25434 / 26381 / 28001 |
+| Migration `mkobi-199-mig` | 25436 / 26383 / 28003 |
+| Attribution `mkobi-199-repro` | 25435 / 26382 / 28002 |
+
+The focused image run used its own project, `mkobi-199u`. Every run tore down its own
+containers, project-scoped volumes and network; the operator's development and test
+databases were never used or migrated. Test image `mkobi-test-test-app` /
+`mkobi-199-test-app`
+`sha256:606d09e8296ac7e697c8592473eaebb430a8a7ff49d8ba5ef2320346d37f656f`.
+
+### Open items
+
+- The two inherited audience-migration failures block a green combined gate. A
+  minimal, Codex-scoped correction is to assert against the actual Alembic head
+  (`ScriptDirectory.from_config(config).get_current_head()`) or that the audience
+  revision is applied, rather than pinning `_REVISION`. Task 199 does not authorize
+  that edit.
+- The 41 skips at the final candidate are 34 pwsh-gated cases that remain host-only by
+  design, 5 Docker-gated live checks and 2 provenance halves that skip only when the
+  evidence is genuinely absent and the variable is unset.
+- `TQ-03` still needs the CI-maintainer runner/PR inputs and paired samples;
+  `FE-RECHECK-001` instrumentation is still open.
+
+This record claims no hosted or CI acceptance.
+
+## Codex acceptance of task 199 and remaining merge gate
+
+Reviewed the final delivery `55535270` on 2026-12-02. **199 accepted**, including
+the explicit failed-gate reporting branch of its acceptance criteria. **TQ-01's
+current integration qualification remains red; merge verdict: HOLD pending 201.**
+The initial recommendation above was preliminary and does not override this
+verdict. No shared branch has been merged by this review.
+
+The tracked evidence now exists in the candidate, and its integration copy
+matched SHA-256 `6ac2b79e2c3b811bd06678e2033105953d122ef127774bb701d34d8bc5925fe4`
+before this reviewer appendix. Only the nginx test changes between `e9d534c9`
+and `5ce132aa`; the two later commits add evidence only. The final UTF-8 error
+handler, falsifiable positive/negative policy checks and original exact
+provenance assertions are present. Records 107/108 add only supported status
+and historical evidence; criteria are preserved. No production or migration
+change appears in the delivery against input `9e4d5690`.
+
+Independent Codex checks on the final candidate:
+
+| Check | Result |
+| --- | --- |
+| Host PowerShell complement | 34 passed in 54.85 s |
+| Full host nginx module | 27 passed, 2 default-provenance skips in 12.51 s; both live checks executed |
+| Retained full backend log | 3,646 passed, 41 skipped, 1 deselected, 2 failed; 85.43%; exit 1, as reported |
+| Source attribution | Failing audience module and migration inputs unchanged by 199; assertions expect 003 after upgrade to current head 005 |
+| Branch state | `feat/react` is now `3859bcad`; 199 is based on `9e4d5690`, excluding task 198's source and test changes |
+| Simulated latest combination | `17e8a80bfaf3bea12d077d16aadc86b2ea597912`, no conflicts before planning updates |
+| Isolated latest-combination focused run | 28 passed, 4 declared skips in 5.86 s; inventory CLI check exits 0 |
+| Latest-combination bad explicit evidence path | Both provenance cases fail, exit 1, naming variable and path as required |
+
+The two newer integration commits introduce the scalar config-read
+consolidation and two tests. No fresh complete-gate verdict is transferred
+to that newer source. The 199 migration/frontend evidence can cover its
+test-only/doc-only successors where inputs are unchanged; it cannot qualify
+later changed backend source by assertion.
+
+**Architecture decision for [201](../../tasks/todo/201-isolate-audience-migration-revision-and-qualify-current-gate.yaml):**
+make the audience-index rehearsal target its named revision 003 from parent
+002, retaining exact version, index, rollback and refusal assertions. Do not
+merely change the expected value to the evolving head; that retains coupling
+to unrelated future migrations. Check the entire latest migration chain and
+ORM drift separately through the existing full-head validation. The official
+[Alembic upgrade API](https://alembic.sqlalchemy.org/en/latest/api/commands.html#alembic.command.upgrade)
+supports a specific revision target; its
+[script-directory API](https://alembic.sqlalchemy.org/en/latest/api/script.html)
+provides the actual current head for the separate full-chain check (retrieved
+through Context7 during this review).
+
+201 is ready for DeepSeek with 199 accepted; it must combine the latest pinned
+integration and accepted candidate without resetting shared branches. Codex
+reviews the fixed tests and complete-gate result immediately afterward and
+then gives the merge verdict. This is a concrete implementation prerequisite,
+not an external blocker or an action waiting for the user to trigger validation.
+Parallel architecture/performance task 200 remains with its existing owner.
+
+Reviewer logs are retained under `.ai/tmp/codex-201-review/` for the isolated
+latest-combination probe, and `codex-host-pwsh.log` / `codex-host-edge.log` under
+the candidate's `.ai/tmp/199-integrated-gate/`. All review containers are removed;
+the candidate worktree is preserved for its owner and the next implementation.
