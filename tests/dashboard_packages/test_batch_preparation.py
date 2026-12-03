@@ -34,7 +34,10 @@ from mkobi.models.ingestion_batch import (
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
 from mkobi.data.processing import package_batch
+from tests.dashboard_packages import test_package_lifecycle as lifecycle
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
+
+package_env = lifecycle.package_env
 
 
 def input_bytes(rows):
@@ -273,7 +276,6 @@ def test_missing_required_schema_and_unknown_version_fail_before_output(tmp_path
 @pytest.mark.parametrize(
     "budget",
     [
-        "max_members",
         "member_compressed",
         "total_compressed",
         "member_expanded",
@@ -290,9 +292,7 @@ def test_cumulative_budgets_refuse_and_preserve_originals(tmp_path, budget):
     compressed = staging.resolve(admission.members[0].original_reference).stat().st_size
     expanded = len(input_bytes([source_row()]))
     values = {"chunk_rows": 1}
-    if budget == "max_members":
-        values["max_members"] = 1
-    elif budget == "member_compressed":
+    if budget == "member_compressed":
         values["max_member_compressed_bytes"] = compressed - 1
     elif budget == "total_compressed":
         values.update(
@@ -759,3 +759,100 @@ def test_cancellation_is_raised_inside_the_member_parse(tmp_path, csv_executions
     assert boundary_batches == 0
     assert parse_batches == 1
     assert not list(inputs[2].root.rglob("*.parquet"))
+
+
+def test_preparation_reads_more_members_than_the_current_deployment_limit(tmp_path):
+    """An accepted inventory above the current count still prepares.
+
+    The admission is the persisted inventory the worker rebuilds; preparation
+    must not re-apply the live deployment count, or lowering ``max_members``
+    after acceptance would strand a batch that was already admitted.
+    """
+    inputs = batch_input(tmp_path, [[] for _ in range(65)])
+    result = prepare_batch(*inputs, ManagedBatchSettings(max_members=16))
+    assert len(result.members) == 65
+    assert result.counts.source_rows == 0
+
+
+@pytest.fixture
+async def worker_case(package_env, tmp_path, monkeypatch):
+    """A DB-backed managed batch wired to the real worker settlement path."""
+    from sqlalchemy import delete
+
+    from mkobi.config import get_config
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.services.ingestion_batch_service import IngestionBatchService
+    from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
+    maker, actor, _ = package_env
+    activated = await lifecycle.activate(package_env)
+    config = get_config().model_copy(deep=True)
+    config.upload.temp_dir = str(tmp_path)
+    service = IngestionBatchService(ManagedDashboardGuard(actor), config=config)
+
+    async def deliver(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery", deliver
+    )
+    try:
+        yield maker, service, activated, config
+    finally:
+        async with maker() as db:
+            await db.execute(
+                delete(IngestionBatch).where(
+                    IngestionBatch.context["dashboard_id"].astext
+                    == str(activated.dashboard_id)
+                )
+            )
+            await db.commit()
+
+
+@pytest.mark.parametrize("corruption", ["truncated", "gap"])
+async def test_corrupt_stored_inventory_fails_without_publication(
+    worker_case, corruption
+):
+    """A corrupt stored inventory settles ``FAILED`` and publishes nothing.
+
+    The rebuild refuses the row set as an owned processing failure, so the job
+    never reaches preparation or publication and the terminal state is the
+    worker's existing ``FAILED`` settlement -- no raw ``ValidationError`` escapes
+    and no aggregate row is written.
+    """
+    from sqlalchemy import delete, update
+
+    from mkobi.db.models.ingestion_batch import IngestionBatchMember
+    from mkobi.models.enums import IngestionBatchStatus as State
+    from tests.dashboard_packages import test_batch_publication as publication
+
+    maker, _, _, _ = worker_case
+    batch = await publication.admit(
+        worker_case, [[source_row()], [source_row(RtgPerSum="150")]]
+    )
+    assert batch.status == State.QUEUED
+    before = await publication.snapshot(worker_case)
+    async with maker() as db:
+        if corruption == "truncated":
+            await db.execute(
+                delete(IngestionBatchMember).where(
+                    IngestionBatchMember.batch_id == batch.id,
+                    IngestionBatchMember.ordinal == 1,
+                )
+            )
+        else:
+            await db.execute(
+                update(IngestionBatchMember)
+                .where(
+                    IngestionBatchMember.batch_id == batch.id,
+                    IngestionBatchMember.ordinal == 1,
+                )
+                .values(ordinal=5)
+            )
+        await db.commit()
+
+    result = await publication.run(worker_case, batch)
+
+    assert result.status == State.FAILED
+    assert result.result is None
+    assert await publication.snapshot(worker_case) == before

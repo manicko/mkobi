@@ -379,12 +379,35 @@ def test_capacity_stays_out_of_unrelated_services(tmp_path: Path) -> None:
             assert "memswap_limit" not in service, name
 
 
-def test_invalid_capacity_is_still_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The existing validator refuses bad values; nothing clamps or falls back."""
+def test_member_capacity_is_bounded_by_the_derived_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """80 is now valid; the derived 657 ceiling still refuses 658.
+
+    The former 64-member deployment cap is gone, so a count that used to be
+    refused (80) must now be accepted and only a value above the 2 MiB request
+    envelope's derived maximum is rejected. Nothing clamps or falls back.
+    """
     from pydantic import ValidationError
 
+    from mkobi.models.ingestion_admission_limits import (
+        DERIVED_MAX_DESCRIPTOR_COUNT,
+    )
+
+    assert DERIVED_MAX_DESCRIPTOR_COUNT == 657
+    accepted = _settings_from_values(
+        monkeypatch, {"MANAGED_BATCH__MAX_MEMBERS": "80"}
+    )
+    assert accepted.managed_batch.max_members == 80
     with pytest.raises(ValidationError):
-        _settings_from_values(monkeypatch, {"MANAGED_BATCH__MAX_MEMBERS": "80"})
+        _settings_from_values(
+            monkeypatch,
+            {
+                "MANAGED_BATCH__MAX_MEMBERS": str(
+                    DERIVED_MAX_DESCRIPTOR_COUNT + 1
+                )
+            },
+        )
     with pytest.raises(ValidationError):
         _settings_from_values(
             monkeypatch,

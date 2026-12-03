@@ -19,6 +19,7 @@ from mkobi.models.enums import (
     EnvironmentEnum,
     FileExtensionEnum,
 )
+from mkobi.models.ingestion_admission_limits import DERIVED_MAX_DESCRIPTOR_COUNT
 
 # Installed distribution whose metadata declares the advertised application
 # version. Named once so the resolver and its error message cannot disagree.
@@ -607,7 +608,13 @@ class UploadSettings(BaseModel):
 class ManagedBatchSettings(BaseModel):
     """Finite development refusal limits; full-export capacity is measured separately."""
 
-    max_members: int = Field(default=64, ge=1, le=64)
+    # The default stays at the conservative 64. The upper bound is the largest
+    # member count whose worst-case admission document still fits the 2 MiB
+    # request envelope (``models.ingestion_admission_limits``); it is derived,
+    # never a second hand-typed ceiling. 500 is the qualified operator value.
+    max_members: int = Field(
+        default=64, ge=1, le=DERIVED_MAX_DESCRIPTOR_COUNT
+    )
     max_member_compressed_bytes: int = Field(default=100 * 1024**2, gt=0)
     max_total_compressed_bytes: int = Field(default=512 * 1024**2, gt=0)
     max_member_expanded_bytes: int = Field(

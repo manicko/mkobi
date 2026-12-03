@@ -63,8 +63,6 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         settings: ManagedBatchSettings,
         db: AsyncSession,
     ) -> Batch:
-        if len(admission.members) > settings.max_members:
-            raise ValueError("Managed batch member limit exceeded")
         now = await db.scalar(select(func.clock_timestamp()))
         batch = Batch(
             id=admission.id,

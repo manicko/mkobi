@@ -47,6 +47,53 @@ async def api_case(managed_case):
         yield client, f"/dashboards/{activated.dashboard_id}", managed_case
 
 
+def _member_declarations(count):
+    """Short descriptors, so the count policy is what refuses, not the JSON bound."""
+    return [
+        {"filename": f"member{i:04d}.csv", "extension": "csv"}
+        for i in range(count)
+    ]
+
+
+async def _persisted_counts(maker, dashboard_id):
+    """Return ``(batches, members)`` currently stored for one dashboard."""
+    async with maker() as db:
+        batches = (
+            await db.scalars(
+                select(IngestionBatch.id).where(
+                    IngestionBatch.dashboard_id == dashboard_id
+                )
+            )
+        ).all()
+        members = (
+            await db.scalars(
+                select(IngestionBatchMember.id)
+                .join(IngestionBatch)
+                .where(IngestionBatch.dashboard_id == dashboard_id)
+            )
+        ).all()
+    return len(batches), len(members)
+
+
+async def _create_through_service(service, dashboard_id, maker, declarations):
+    """Create one batch directly through the service, outside the HTTP route."""
+    from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+    from mkobi.utils.exceptions import AppException
+
+    request = BatchCreateRequest(
+        members=tuple(
+            BatchInput(filename=item["filename"], extension=item["extension"])
+            for item in declarations
+        )
+    )
+    async with maker() as db:
+        try:
+            created = await service.create(dashboard_id, request, db)
+        except AppException as exc:
+            return exc
+    return created
+
+
 @pytest.mark.parametrize("compressed", [False, True])
 async def test_asgi_create_upload_finalize_status_cancel_clear_and_safe_payload(
     api_case, compressed
@@ -162,6 +209,132 @@ async def test_configured_member_limit_returns_problem_without_durable_admission
                 .where(IngestionBatch.dashboard_id == activated.dashboard_id)
             )
         ).all() == [UUID(value["members"][0]["id"])]
+
+
+@pytest.mark.parametrize(
+    ("configured", "requested", "accepted"),
+    [
+        (1, 1, True),
+        (None, 64, True),
+        (100, 100, True),
+        (500, 500, True),
+        (500, 501, False),
+    ],
+    ids=["one", "default", "custom", "operator-qualified", "over-limit"],
+)
+@pytest.mark.parametrize("transport", ["http", "service"])
+async def test_member_policy_bounds_are_enforced_in_both_paths(
+    api_case, transport, configured, requested, accepted
+):
+    """The configured count is the single admission policy for both paths."""
+    client, base, case = api_case
+    maker, service, activated, config = case
+    if configured is None:
+        assert config.managed_batch.max_members == 64
+    else:
+        config.managed_batch.max_members = configured
+    declarations = _member_declarations(requested)
+
+    if transport == "http":
+        response = await client.post(
+            base + "/ingestion-batches", json={"members": declarations}
+        )
+        if accepted:
+            assert response.status_code == 201, response.text
+            assert len(response.json()["members"]) == requested
+        else:
+            assert response.status_code == 422, response.text
+            assert response.headers["content-type"] == "application/problem+json"
+            assert (
+                response.json()["detail"] == "Managed batch member limit exceeded"
+            )
+    else:
+        result = await _create_through_service(
+            service, activated.dashboard_id, maker, declarations
+        )
+        if accepted:
+            assert len(result.members) == requested
+        else:
+            assert isinstance(result, Exception)
+            assert result.code == ErrorCode.VALIDATION_ERROR
+
+    assert await _persisted_counts(maker, activated.dashboard_id) == (
+        (1, requested) if accepted else (0, 0)
+    )
+
+
+@pytest.mark.parametrize("transport", ["http", "service"])
+async def test_over_limit_refusal_never_takes_the_write_lock(
+    api_case, monkeypatch, transport
+):
+    """A 501-descriptor refusal is decided before the dashboard advisory lock."""
+    client, base, case = api_case
+    maker, service, activated, config = case
+    config.managed_batch.max_members = 500
+    calls = []
+
+    async def spy(*args, **kwargs):
+        calls.append(1)
+        raise AssertionError("the write lock must not be taken for a refusal")
+
+    monkeypatch.setattr(
+        "mkobi.services.managed_dashboard_guard.acquire_dashboard_rebuild_lock", spy
+    )
+    declarations = _member_declarations(501)
+
+    if transport == "http":
+        response = await client.post(
+            base + "/ingestion-batches", json={"members": declarations}
+        )
+        assert response.status_code == 422, response.text
+        assert response.headers["content-type"] == "application/problem+json"
+        assert response.json()["detail"] == "Managed batch member limit exceeded"
+    else:
+        result = await _create_through_service(
+            service, activated.dashboard_id, maker, declarations
+        )
+        assert isinstance(result, Exception)
+        assert result.code == ErrorCode.VALIDATION_ERROR
+
+    assert calls == []
+    assert await _persisted_counts(maker, activated.dashboard_id) == (0, 0)
+
+
+async def test_unauthorized_caller_does_not_learn_the_member_limit(api_case):
+    """403 precedes the count gate, so a refusal cannot disclose the limit."""
+    client, base, case = api_case
+    maker, service, activated, config = case
+    config.managed_batch.max_members = 1
+    actor = service.guard.actor_user_id
+    async with maker() as db:
+        await db.execute(
+            update(User).where(User.id == actor).values(role=UserRole.VIEWER)
+        )
+        await db.execute(
+            update(DashboardAccess)
+            .where(DashboardAccess.user_id == actor)
+            .values(permission=DashboardPermission.VIEW)
+        )
+        await db.commit()
+
+    response = await client.post(
+        base + "/ingestion-batches", json={"members": _member_declarations(2)}
+    )
+
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == ErrorCode.PERMISSION_DENIED
+    assert await _persisted_counts(maker, activated.dashboard_id) == (0, 0)
+
+
+def test_published_batch_schema_has_no_static_member_maximum():
+    """The public create contract publishes no deployment-derived ``maxItems``."""
+    from mkobi.main import app
+
+    members = app.openapi()["components"]["schemas"]["BatchCreateRequest"][
+        "properties"
+    ]["members"]
+    assert "maxItems" not in members
+    assert members["minItems"] == 1
 
 
 @pytest.mark.parametrize(

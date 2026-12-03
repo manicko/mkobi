@@ -68,7 +68,7 @@ class BatchAdmission(BatchContract):
 
     id: UUID
     context: FrozenBatchContext
-    members: tuple[BatchMemberDeclaration, ...] = Field(min_length=1, max_length=64)
+    members: tuple[BatchMemberDeclaration, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
     def ordered_unique_members(self) -> "BatchAdmission":
@@ -462,7 +462,7 @@ class BatchInput(BatchContract):
 
 
 class BatchCreateRequest(BatchContract):
-    members: tuple[BatchInput, ...] = Field(min_length=1, max_length=64)
+    members: tuple[BatchInput, ...] = Field(min_length=1)
 
 
 class BatchLoadRequest(BatchContract):

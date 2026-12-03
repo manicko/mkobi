@@ -2660,6 +2660,38 @@ class TestManagedBatchSettings:
         with pytest.raises(ValueError):
             ManagedBatchSettings(**{field: value})
 
+    def test_max_members_bounds_follow_the_derived_descriptor_envelope(
+        self, monkeypatch
+    ):
+        """64 stays the default; the ceiling is the derived 657, not a literal."""
+        from pydantic import ValidationError
+
+        from mkobi.config import ManagedBatchSettings
+        from mkobi.models.ingestion_admission_limits import (
+            DERIVED_MAX_DESCRIPTOR_COUNT,
+        )
+
+        # The base fixture's clean_env does not cover MANAGED_BATCH__, so an
+        # ambient or developer .env value would otherwise leak into this case.
+        for name in [key for key in os.environ if key.startswith("MANAGED_BATCH__")]:
+            monkeypatch.delenv(name, raising=False)
+
+        assert DERIVED_MAX_DESCRIPTOR_COUNT == 657
+        assert ManagedBatchSettings().max_members == 64
+        assert ManagedBatchSettings(max_members=500).max_members == 500
+        assert ManagedBatchSettings(max_members=657).max_members == 657
+
+        with pytest.raises(ValidationError) as raised:
+            ManagedBatchSettings(max_members=658)
+        assert "657" in raised.value.errors()[0]["msg"]
+
+        assert Settings(_env_file=None).managed_batch.max_members == 64
+        monkeypatch.setenv("MANAGED_BATCH__MAX_MEMBERS", "500")
+        assert Settings(_env_file=None).managed_batch.max_members == 500
+        monkeypatch.setenv("MANAGED_BATCH__MAX_MEMBERS", "658")
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None)
+
     @pytest.mark.parametrize("values", [
         {"heartbeat_seconds": 120}, {"execution_lease_seconds": 86400},
         {"admission_timeout_seconds": 86401}, {"chunk_rows": 250001},

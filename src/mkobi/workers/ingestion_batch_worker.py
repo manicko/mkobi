@@ -9,6 +9,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -19,7 +20,7 @@ from mkobi.data.processing.package_batch import (
 )
 from mkobi.data.storage.manager import StorageManager
 from mkobi.db.models.aggregated_data import AggregatedData
-from mkobi.db.models.ingestion_batch import IngestionBatch
+from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_filter_values_repo import (
     DashboardFilterValuesRepository,
@@ -326,6 +327,56 @@ async def publish_prepared(
             raise
 
 
+def rebuild_admission(
+    batch: IngestionBatch,
+    context: FrozenBatchContext,
+    members: list[IngestionBatchMember],
+) -> BatchAdmission:
+    """Rebuild the accepted inventory from stored rows without a count ceiling.
+
+    Rows arrive ordered by ``ordinal``. The persisted ``expected_members`` and
+    the stored ordinals are validated before the closed admission model is
+    constructed: a truncated row set, a duplicated ordinal or a gap is genuine
+    inventory corruption, so it is raised as an owned processing failure that
+    settles through the worker's ``FAILED`` path. The type-level count ceiling is
+    gone, so an inventory accepted under a higher deployment count still prepares
+    after that count is lowered.
+
+    Raises:
+        AppException: ``PROCESSING_FAILED`` when the stored rows cannot describe
+            the accepted inventory. A ``pydantic.ValidationError`` from the model
+            is deliberately converted, so nothing untyped escapes the job.
+    """
+    corrupt = AppException(
+        ErrorCode.PROCESSING_FAILED,
+        detail="Stored managed batch inventory is corrupt",
+    )
+    if len(members) != batch.expected_members or [
+        member.ordinal for member in members
+    ] != list(range(len(members))):
+        raise corrupt
+    try:
+        return BatchAdmission(
+            id=batch.id,
+            context=context,
+            members=tuple(
+                BatchMemberDeclaration(
+                    id=member.id,
+                    ordinal=member.ordinal,
+                    filename=member.filename,
+                    extension=(
+                        FileExtensionEnum.CSV_GZ
+                        if member.original_reference.endswith(".csv.gz")
+                        else FileExtensionEnum.CSV
+                    ),
+                )
+                for member in members
+            ),
+        )
+    except ValidationError as exc:
+        raise corrupt from exc
+
+
 async def run_ingestion_batch(
     batch_id: UUID,
     generation: int,
@@ -349,21 +400,6 @@ async def run_ingestion_batch(
         assert batch is not None
         context = FrozenBatchContext.model_validate(batch.context)
         members = await repo.members(batch_id, db)
-        admission = BatchAdmission(
-            id=batch_id,
-            context=context,
-            members=tuple(
-                BatchMemberDeclaration(
-                    id=m.id,
-                    ordinal=m.ordinal,
-                    filename=m.filename,
-                    extension=FileExtensionEnum.CSV_GZ
-                    if m.original_reference.endswith(".csv.gz")
-                    else FileExtensionEnum.CSV,
-                )
-                for m in members
-            ),
-        )
         await db.commit()
     loop = asyncio.get_running_loop()
     cancelled, heartbeat_stop = threading.Event(), asyncio.Event()
@@ -372,75 +408,81 @@ async def run_ingestion_batch(
     )
     staging = BatchStaging(config.upload.temp_dir, batch_id)
     deadline = time.monotonic() + config.managed_batch.job_timeout_seconds
-
-    async def progress(member: PreparedMember | None) -> None:
-        async with maker() as db:
-            await install_timeouts(db, config)
-            service = IngestionBatchService(
-                ManagedDashboardGuard(context.uploader_id), repo, config
-            )
-            await service.managed_target(context.dashboard_id, db, frozen=context)
-            require_transition(
-                await repo.renew_execution(
-                    claim, config.managed_batch.execution_lease_seconds, db
-                )
-            )
-            index = 0
-            if member is not None:
-                require_transition(
-                    await repo.record_prepared_member(
-                        claim, member.member_id, member.preparation, db
-                    )
-                )
-                index = next(
-                    i + 1
-                    for i, m in enumerate(admission.members)
-                    if m.id == member.member_id
-                )
-            if index < len(admission.members):
-                require_transition(
-                    await repo.start_member(claim, admission.members[index].id, db)
-                )
-            await db.commit()
-
-    def bridge(operation: Coroutine[Any, Any, None]) -> None:
-        future = asyncio.run_coroutine_threadsafe(operation, loop)
-        try:
-            future.result(timeout=config.managed_batch.db_statement_timeout_seconds + 2)
-        except FutureTimeout:
-            future.cancel()
-            cancelled.set()
-            raise AppException(
-                ErrorCode.PROCESSING_FAILED,
-                detail="Managed preparation progress timed out",
-            ) from None
-
-    def check_cancelled() -> None:
-        if cancelled.is_set() or time.monotonic() >= deadline:
-            raise AppException(
-                ErrorCode.PROCESSING_FAILED,
-                detail="Managed execution stopped or timed out",
-            )
-
-    def prepare_owned() -> PreparedBatch:
-        while True:
-            check_cancelled()
-            with staging.namespace_lock() as acquired:
-                if acquired:
-                    bridge(progress(None))
-                    return prepare_batch(
-                        admission,
-                        claim,
-                        staging,
-                        config.managed_batch,
-                        on_member_prepared=lambda member: bridge(progress(member)),
-                        check_cancelled=check_cancelled,
-                    )
-            cancelled.wait(0.05)
-
     writer: asyncio.Task[PreparedBatch] | None = None
     scope: asyncio.Timeout | None = None
     try:
+        # Rebuilding the inventory can refuse a corrupt stored row set. It runs
+        # inside this try so that refusal settles through the owned failure path
+        # below instead of escaping the job as a raw pydantic.ValidationError.
+        admission = rebuild_admission(batch, context, members)
+
+        async def progress(member: PreparedMember | None) -> None:
+            async with maker() as db:
+                await install_timeouts(db, config)
+                service = IngestionBatchService(
+                    ManagedDashboardGuard(context.uploader_id), repo, config
+                )
+                await service.managed_target(context.dashboard_id, db, frozen=context)
+                require_transition(
+                    await repo.renew_execution(
+                        claim, config.managed_batch.execution_lease_seconds, db
+                    )
+                )
+                index = 0
+                if member is not None:
+                    require_transition(
+                        await repo.record_prepared_member(
+                            claim, member.member_id, member.preparation, db
+                        )
+                    )
+                    index = next(
+                        i + 1
+                        for i, m in enumerate(admission.members)
+                        if m.id == member.member_id
+                    )
+                if index < len(admission.members):
+                    require_transition(
+                        await repo.start_member(claim, admission.members[index].id, db)
+                    )
+                await db.commit()
+
+        def bridge(operation: Coroutine[Any, Any, None]) -> None:
+            future = asyncio.run_coroutine_threadsafe(operation, loop)
+            try:
+                future.result(
+                    timeout=config.managed_batch.db_statement_timeout_seconds + 2
+                )
+            except FutureTimeout:
+                future.cancel()
+                cancelled.set()
+                raise AppException(
+                    ErrorCode.PROCESSING_FAILED,
+                    detail="Managed preparation progress timed out",
+                ) from None
+
+        def check_cancelled() -> None:
+            if cancelled.is_set() or time.monotonic() >= deadline:
+                raise AppException(
+                    ErrorCode.PROCESSING_FAILED,
+                    detail="Managed execution stopped or timed out",
+                )
+
+        def prepare_owned() -> PreparedBatch:
+            while True:
+                check_cancelled()
+                with staging.namespace_lock() as acquired:
+                    if acquired:
+                        bridge(progress(None))
+                        return prepare_batch(
+                            admission,
+                            claim,
+                            staging,
+                            config.managed_batch,
+                            on_member_prepared=lambda member: bridge(progress(member)),
+                            check_cancelled=check_cancelled,
+                        )
+                cancelled.wait(0.05)
+
         # The managed deadline, deliberately not widened: the RQ ceiling is this
         # value plus ``MANAGED_DELIVERY_GRACE_SECONDS`` (``core/task_queue``), so
         # the broker fires strictly after this cancel. That grace lets the block

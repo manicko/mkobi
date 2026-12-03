@@ -335,7 +335,11 @@ class IngestionBatchService(IIngestionBatchService):
         self, dashboard_id: UUID, request: BatchCreateRequest, db: AsyncSession
     ) -> BatchStatus:
         try:
-            target = await self.managed_target(dashboard_id, db, lock=True)
+            # Authorization, existence and the managed binding are resolved
+            # without the advisory lock first. An unauthorized caller is
+            # therefore refused before the configured limit is consulted, so a
+            # 403 can never turn into a 422 that discloses that limit.
+            target = await self.managed_target(dashboard_id, db, lock=False)
             if len(request.members) > self.config.managed_batch.max_members:
                 raise AppException(
                     ErrorCode.VALIDATION_ERROR,
@@ -343,14 +347,17 @@ class IngestionBatchService(IIngestionBatchService):
                 )
             binding = package_binding(target.config)
             assert binding is not None and self.guard.actor_user_id is not None
+            # Freeze the identity and epoch observed without the lock. Only an
+            # admitted request proceeds to allocate IDs and take the lock.
+            frozen = FrozenBatchContext(
+                dashboard_id=dashboard_id,
+                uploader_id=self.guard.actor_user_id,
+                binding=binding,
+                reset_epoch=package_data_state(target.config).reset_epoch,
+            )
             admission = BatchAdmission(
                 id=uuid4(),
-                context=FrozenBatchContext(
-                    dashboard_id=dashboard_id,
-                    uploader_id=self.guard.actor_user_id,
-                    binding=binding,
-                    reset_epoch=package_data_state(target.config).reset_epoch,
-                ),
+                context=frozen,
                 members=tuple(
                     BatchMemberDeclaration(
                         id=uuid4(),
@@ -361,6 +368,10 @@ class IngestionBatchService(IIngestionBatchService):
                     for i, m in enumerate(request.members)
                 ),
             )
+            # The locked reload revalidates the identity, epoch and data state
+            # that the non-locking authorization observed before any row is
+            # written.
+            await self.managed_target(dashboard_id, db, lock=True, frozen=frozen)
             await self.repo.create_admission(admission, self.config.managed_batch, db)
             await db.commit()
         except BaseException:

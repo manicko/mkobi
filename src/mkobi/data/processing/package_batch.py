@@ -718,10 +718,6 @@ def prepare_batch(
             code=ErrorCode.VALIDATION_ERROR,
             detail="Managed preparation ownership mismatch",
         )
-    if len(admission.members) > settings.max_members:
-        raise AppException(
-            code=ErrorCode.FILE_TOO_LARGE, detail="Managed member count exceeded"
-        )
     binding = admission.context.binding
     definition = binding.snapshot
     if (
