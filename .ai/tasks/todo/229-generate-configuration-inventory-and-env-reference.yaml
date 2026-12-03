@@ -1,0 +1,38 @@
+id: '229'
+title: "Generate configuration inventory and ENV reference"
+roadmap_milestone: C01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: normal
+depends_on: ['228']
+blocked_by: ['228']
+source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
+source_section: Final architecture proposal after consolidation
+files:
+  - path: "src/mkobi/config.py"
+  - path: ".ai/tools/"
+  - path: "docs/99-reference/"
+  - path: "docs/06-backend/configuration.md"
+  - path: "tests/test_config.py"
+description: >-
+  Refresh the accepted inventory for changed live paths since the pinned audit, including the dependency tools.
+  Generate deterministic catalog and maintained ENV reference from existing settings fields/aliases/schema, secret registry and owning module/Compose/token references.
+  Attach missing typed metadata at owners with group defaults where appropriate.
+  Include ownership, type, unit, default/range, visibility, dependencies, restart and provenance.
+  Treat YAML/config profiles as intentional projections and generated output as reference.
+  Reuse the repository's deterministic inventory-check pattern.
+  Keep docs and artifacts free of live env values.
+acceptance_criteria:
+  - >-
+    Check mode fails on drift with concept evidence and does not rewrite the tree.
+    Two generations match with different ambient env.
+    Known defaults, override provenance, derived formulas and secret redaction are covered.
+  - >-
+    Each reviewed config concept is represented or has a documented reason for exclusion, including internal constants, contract values, derived settings and design tokens.
+ownership: >-
+  You are not alone in the workspace. Preserve concurrent changes and coordinate
+  shared files before editing. Run checks on owned resources. Record tested revision,
+  verification results and any unmet criterion for Codex acceptance.

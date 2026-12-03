@@ -1,0 +1,36 @@
+id: '235'
+title: Unify shared list pagination defaults and bounds
+roadmap_milestone: C01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: normal
+depends_on: ['223']
+blocked_by: ['223']
+source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
+source_section: Final architecture proposal after consolidation
+files:
+  - path: "src/mkobi/api/routes/"
+  - path: "src/mkobi/models/"
+  - path: "frontend/src/features/admin/model/useDashboardPackageCatalog.ts"
+  - path: "frontend/src/shared/api/generated/"
+  - path: "tests/test_openapi.py"
+description: >-
+  Consolidate the repeated 100 default and 1000 maximum only where routes share the same list pagination contract.
+  Use named typed API definitions and publish them through OpenAPI while preserving public parameter names and behavior.
+  Keep genuinely different route defaults and bounds local.
+  Treat the package catalog's explicit requested page size as a client preference within its server contract.
+  Replace the misleading mirror description.
+  Regenerate artifacts using 223 and coordinate shared paths.
+acceptance_criteria:
+  - >-
+    Representative routes retain accepted and rejected boundary behavior and publish consistent OpenAPI defaults/ranges.
+    A deliberately distinct route keeps its existing contract.
+  - >-
+    A backend default change does not silently rewrite the catalog's client page preference.
+    Existing search, sorting and pagination remain callable and covered.
+ownership: >-
+  You are not alone in the workspace. Preserve concurrent changes and use
+  the single writing lane for generated artifacts. Record evidence for Codex.

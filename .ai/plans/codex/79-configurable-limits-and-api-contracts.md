@@ -1,6 +1,8 @@
 # Project-wide configuration management and contract synchronization
 
-**Status: principles and expanded scope approved; DeepSeek read-only audits ready.** Baseline: `be7bb111`, planning updated 2026-12-03. Owner: Codex planning, report validation and architecture; DeepSeek performs audits 211–213 and later approved implementation. Codex does not execute these audits or launch its own substitute audit agents. Milestone: `C01`, a project-wide extension tracked alongside the historical Theiss MVP. Existing 35-member acceptance does not establish 500-member support. The consolidated findings and final architecture require a separate user approval before implementation tasks or production refactoring.
+**Status: consolidated findings and final architecture approved by the user on 2026-12-03.** Audit baseline 0182982 and Codex review d8dcfd72. Tasks 211–213 are accepted as research. Tasks 217–235 specify C01 implementation and verification. DeepSeek owns implementation and Codex owns task acceptance, local release verification and roadmap updates.
+
+[Consolidated findings and review corrections](../../research/configuration/consolidated-configuration-findings.md) · [296-concept baseline inventory](../../research/configuration/consolidated-configuration-inventory.csv). Coverage is exact at the pinned 1,284-path baseline; the review revision has 1,300 tracked paths, including parallel dependency tooling. The inventory is research evidence, not implemented current configuration enforcement.
 
 ## Approved scope and permanent standard
 
@@ -31,7 +33,7 @@ There is no OpenAPI client generation script in the current frontend manifest. S
 
 The earlier 204–206 review accepted explicit documented bounds and a real 35-member recovery. The guide disclosed the 64-member maximum. That acceptance did not establish arbitrary env configurability; the new requirement exposes a design limitation that must now be removed deliberately.
 
-## Approved direction; final architecture pending audit
+## Approved design direction
 
 Use one authoritative owner **per concept**, with explicit projections across boundaries. Do not create a global variable bag, share a Python file with JavaScript, or expose the complete Settings model.
 
@@ -81,42 +83,121 @@ Trace each user-facing policy end to end: env → settings → HTTP parsing → 
 
 | Task | Owner | State | Deliverable |
 | --- | --- | --- | --- |
-| [211](../../tasks/todo/211-audit-backend-policy-and-contract-constants.yaml) | DeepSeek | Ready; read-only | Backend/worker/DTO policy ledger and evidence |
-| [212](../../tasks/todo/212-audit-frontend-runtime-policy-duplication.yaml) | DeepSeek | Ready; read-only | Frontend/API-type/UI policy ledger and evidence |
-| [213](../../tasks/todo/213-audit-persistence-and-deployment-policy-boundaries.yaml) | DeepSeek | Ready; read-only | Schema/deployment/tooling/documentation ledger and evidence |
+| [211](../../tasks/done/211-audit-backend-policy-and-contract-constants_DONE.yaml) | DeepSeek; Codex review | Accepted at `d8dcfd72` | 342 paths / 166 concepts at the pinned baseline |
+| [212](../../tasks/done/212-audit-frontend-runtime-policy-duplication_DONE.yaml) | DeepSeek; Codex review | Accepted at `d8dcfd72` | 254 paths / 70 concepts at the pinned baseline |
+| [213](../../tasks/done/213-audit-persistence-and-deployment-policy-boundaries_DONE.yaml) | DeepSeek; Codex review | Accepted at `d8dcfd72` | 688 paths / 80 concepts at the pinned baseline |
 | Principles and scope approval | User | Approved | Project-wide classification, registry, synchronization, fail-fast and CI requirements confirmed |
-| Consolidation and architecture proposal | Codex | After DeepSeek reports | Validate evidence and coverage, reconcile concepts and propose the final architecture; do not repeat the full file audits |
-| Final findings/architecture approval | User | After consolidation | Explicit approval required before implementation task creation or production refactoring |
-| Implementation task specifications | Codex | After final approval | Issue small YAML tasks only for approved, evidence-backed changes |
-| Refactoring | DeepSeek | Not dispatched | Implement only the approved, evidence-backed task set |
+| Consolidation and architecture proposal | Codex | Complete at `d8dcfd72` | 1,284 paths verified; 296 distinct concepts reconciled; recommendations corrected; current revision delta recorded |
+| Final findings/architecture approval | User | Approved, 2026-12-03 | User accepted the findings and architecture, including the accepted-policy snapshot |
+| Implementation task specifications | Codex | Complete | Tasks 217–235 define changes, dependencies and acceptance checks |
+| Refactoring | DeepSeek | Ready by dependency | Start with 217, 218, 223 and 227. See the task register below |
 | Acceptance | Codex | After implementation | Independent boundary, migration, contract-generation and public-flow checks |
 
-## Candidate refactoring sequence after final approval
+## Final architecture proposal after consolidation
 
-1. Codex accepts the three DeepSeek reports, consolidates their inventories and proposes one owner per concept. Obtain the user's final findings/architecture approval before creating implementation tasks. Record existing supported hard bounds; no automatic mass extraction.
-2. Implement the batch-count migration and backend admission policy with compatible reads, bounds and rollback checks.
-3. Add the minimal capability DTO/read and generated contract/check; keep existing HTTP behavior.
-4. Replace browser policy mirrors with capability-driven pure validation and truthful labels/timing. Preserve authority changes, cancellation and recovery.
-5. Add generated inventory/docs, ENV parity, fail-fast/deployment and OpenAPI checks plus focused hardcoding guards. Follow the evidence-backed project-wide priorities; roll out the batch-count changes as migration → compatible backend/worker → frontend → operator env increase. Old browser bundles may remain more restrictive during the transition; do not claim their UI immediately supports 500.
-6. Codex verifies 1/default/custom/500/501 boundaries, 500-member real persistence and tiny-file completion, existing 35-member compatibility, API/worker consistency, stale/missing capability cases, no-secret exposure, deadline/restart behavior and downgrade refusal. Expensive real-data performance measurements remain separately owned.
+The user approved these architectural decisions on 2026-12-03, including the persisted accepted-policy snapshot. The consolidated review records corrections to the original recommendations.
 
-No production code, tests, migrations, live services or real env files change during this proposal/audit stage. Approved principle documentation, instructions and task specifications may change now. Refactoring tasks are authored only after the consolidated audit findings and final architecture are approved. No separate configuration service, generic registry framework, broad transport rewrite or unrelated performance/dependency implementation is authorized.
+### 1. Authoritative settings and generated inventory
+
+- Keep existing typed Settings and configuration-source precedence. Settings fields own operational defaults/ranges; module constants, domain contracts and frontend tokens retain their own authorities. Packaged `app.yaml` becomes an intentional-overrides input rather than a second hand-maintained copy of defaults. Preserve genuine overrides and verify effective-default compatibility before removing redundant entries.
+- Add small typed metadata at the owning definitions for classification, unit, disclosure, owner and restart requirements; default metadata can be inherited by a settings group with field exceptions. Use existing schema/default/alias/secret metadata where available. No registry of live values and no generic configuration service.
+- Generate a deterministic catalog and ENV reference without reading real env values or contacting services. Secret defaults/values are redacted. For non-settings constants/tokens, use owner-local metadata and explicit references; generated output never becomes another policy authority. Cross-field formulas remain executable owner logic, with named dependencies; do not duplicate them as a separate rule language.
+- Keep declared default, intentional deployment override, derived formula and measured runtime value distinct. Include restart/recreation/build/migration requirements. At implementation baseline, refresh the pinned audit inventory for added/changed paths, including 208's new scanner and tests; do not claim the current 296-concept research CSV is already exhaustive for newer tooling.
+
+### 2. Explicit deployment projection and fail-fast checks
+
+- Publish an explicit supported-ENV matrix by class/consumer; supported deployment-varying controls are forwarded to intended API/worker/infrastructure services. Add the missing supported managed controls, including admission duration, rather than copying all host ENV into containers. Internal implementation bounds remain non-configurable.
+- Generate/check documented ENV blocks from owner definitions. Validate Compose defaults/projections against those definitions with explicit intentional override entries (including historical frozen B07 artifacts). Do not build a second complete settings model in YAML or silently change source priority.
+- Settings construction rejects invalid local ranges and deterministic relationships. Cover member/total consistency, loader support, lease/heartbeat/statement safety and execution/admission windows relative to batch lifetime. Preserve current sensible defaults and current B07 approvals.
+- Provide one read-only deployment verification entry point with separate local/rendered/runtime results and non-success for required unavailable checks. Compare sanitized resolved API/worker policy and migration compatibility; inspect actual resources when deployed-runtime proof is requested. Do not publish secrets or claim a Compose render proves a running process's state.
+- Validate only defensible resource relationships: memory/swap identity and disabled-swap behavior, known request-body framing, actual temporary paths and available DB connections when process/replica counts are known. Do not derive CSV capacity from a fixed RAM ratio, cumulative intermediate bytes from tmpfs capacity, or a worker scratch bound from an unrelated upload route. Unmeasured workload envelopes remain explicitly unqualified.
+
+### 3. Batch admission, body safety and persistence
+
+- Default `max_members` stays 64; ENV=500 is supported. Remove deployment-specific count maxima from request/admission DTOs and DB CHECKs. Storage representation and the bounded JSON descriptor envelope set technical limits. The initial 2 MiB request-body ceiling budgets for worst-case escaped filenames in a 500-member declaration. A conservative per-member allowance derives the supported count from that ceiling. Task 218 owns the sizing proof and 219 enforces the derived maximum.
+- Add one forward migration numbered from the actual head. Replace the two upper-bound CHECKs with positive expected count and nonnegative ordinal rules. Preserve uniqueness, foreign keys, deadline integrity and original migrations. Downgrade refuses incompatible retained >64 records and rows with admitted policy that the older schema cannot preserve. Take the appropriate locks before checking retained rows.
+- Bound actual create-request bytes before FastAPI JSON parsing with a route-scoped receive guard, not an ordinary body dependency. Derive a documented byte budget from configured inventory capacity and bounded descriptor syntax, including Unicode/JSON escaping and supported serialization overhead. Content-Length is an early hint, not the only enforcement. Keep the edge body cap as additional protection and account for multipart framing on file routes.
+- Authenticate/authorize and reject excess member count without acquiring the dashboard's write/publication row lock. Then retain locked identity/epoch/state revalidation before valid admission. A 501-short-member request may pass the byte guard but must get semantic 422 before lock/write; an actual byte overflow gets 413 before parsing. Use call/receive instrumentation, not timing-based tests.
+- After acceptance, validate member integrity against the persisted `expected_members`; remove the worker's live new-admission count check and the capped reconstruction DTO. Lowering max-members must affect new admissions, not invalidate an accepted inventory.
+
+### 4. Small accepted-policy snapshot and timing
+
+- Keep persisted expected count, admission deadline and expiry as their existing authorities. Do not add another frozen member-count field or recompute accepted admission expiry from new ENV.
+- Add one nullable, versioned accepted-execution-policy JSON column on the existing batch, validated by one small Pydantic value model. New admissions snapshot only effective per-member/total compressed and expanded budgets, intermediate-byte/row budgets and managed execution duration. Effective compressed member capacity includes the existing legacy lower bound until that lower-bound design is deliberately changed. Store no secret or full Settings object.
+- API, worker preparation, broker delivery and observation projection use that admitted workload/timing policy for new batches; future ENV changes govern new admissions. Read current lease/heartbeat, DB timeout, cleanup and chunk-size tuning live where safe; they do not become per-batch configuration snapshots. Current implementation safety limits still apply.
+- Legacy rows with no snapshot retain explicitly tested legacy policy resolution, while count/inventory integrity uses their stored count. Drain existing active legacy batches before changing incompatible deployment policy; do not fabricate historical snapshots. The migration must not backfill invented accepted values.
+- Publish persisted admission deadline and a server-time reference in status, plus effective execution/observation timing from the admitted policy. The client uses a monotonic remaining-window calculation from that reference, with no rebasing after a read. Preserve finite per-request transport budgets and no-write-replay behavior. Clamp execution to the batch's stored absolute expiry; freeze observation recommendations consistently rather than reading a changed job timeout for an accepted new batch.
+
+The small snapshot is intentionally narrower than Settings. It prevents the same accepted-batch failure class for byte/row/time edits without a configuration framework. Backward-compatibility and restart checks are part of acceptance.
+
+### 5. Runtime capabilities and contract generation
+
+- Add one authenticated, dashboard/authority-scoped ingestion capability read using existing service patterns. Return effective member and compressed-size limits, accepted kinds and admission duration needed for draft validation. Do not expose full settings, worker topology, secret defaults or internal intermediate counters.
+- Inject capabilities into existing pure draft/controller validation. Key reads by API origin/actor/session/dashboard; invalidate on authority changes. Unknown/stale capabilities get visible read recovery, never a silent 64/unlimited fallback. An accepted batch uses its admitted status policy; a capability refresh never replays a mutation.
+- Export backend OpenAPI deterministically in an isolated non-secret environment, without running lifespan/DB work. Use one pinned schema-to-TypeScript generator in types-only mode and preserve the existing authenticated HTTP client. Begin consumer migration with ingestion, managed queries and forms with proven mismatches; progressively cover the rest without rewriting transport.
+- Generate schema constraint/vocabulary projections for browser checks that need runtime values, rather than assuming TypeScript types enforce lengths/enums. Use a small allow-list of needed schema properties; no generic schema compiler or duplicated Python validation engine. Server-only validators stay authoritative; expose explicit public password-policy metadata for constraints not represented by standard schema keywords. Keep bcrypt's byte bound internal as an implementation constant while allowing its safe validation hint to be disclosed.
+- Fix dashboard-description and password-policy disagreement and inaccurate upload error copy. Keep catalog paging as a named client preference within the generated contract if that is its intent; do not force all client UX defaults into ENV. Preserve design tokens and independent export-inspection oracles.
+
+### 6. CI and regression enforcement
+
+- One standalone `config-check` verifies generated catalog/docs, supported ENV projections and cross-layer consistency. Offline generation/hardcoding checks do not require Docker; deployment checks are separate required lanes and cannot pass merely because Docker-dependent tests skipped.
+- Add OpenAPI/types/constraint-projection regeneration checks and tests with non-default settings. Include default/1/custom/500/501 members, maximum-length Unicode declarations, missing/misleading Content-Length, chunked overflow, no lock/write on excess count, lowered settings after admission, worker restart, legacy rows, secrets, stale capability and mutation single-send cases.
+- Prove migrated constraint semantics in a real database and through new/existing database upgrades and safe downgrade refusal. `alembic check` alone does not establish CHECK parity. Keep accepted 35-file behavior and B07 artifacts; use 500 tiny files for functional acceptance, not a newly assumed large-corpus SLA.
+- Use scoped syntax/semantic checks for known policy redefinitions and generated artifacts, plus owner-reviewed exceptions for migrations/fixtures/independent oracles. Do not ban all numbers or make source equality the sole integration proof.
+- Task 210's owner wires approved configuration checks into developer/release CI after the commands exist. Preserve the deliberate current `check` composition until that owner changes it; require backend regression evidence in the release path rather than quietly reinserting the full suite here. Dependency scanning, runtime upgrades and performance qualification remain independently owned.
+
+## Implementation tasks
+
+| Task | Owner | Status | Prerequisites |
+| --- | --- | --- | --- |
+| [217](../../tasks/todo/217-migrate-managed-batch-inventory-and-policy-storage.yaml) · Add compatible managed batch storage | DeepSeek | Ready | — |
+| [218](../../tasks/todo/218-bound-managed-admission-json-before-parsing.yaml) · Bound create-batch JSON before parsing | DeepSeek | Ready | — |
+| [219](../../tasks/todo/219-admit-managed-batches-by-effective-member-policy.yaml) · Enforce configured count before locking and preserve accepted inventories | DeepSeek | Blocked | 217, 218 |
+| [220](../../tasks/todo/220-persist-and-use-accepted-batch-workload-budgets.yaml) · Freeze accepted batch workload budgets | DeepSeek | Blocked | 219 |
+| [221](../../tasks/todo/221-derive-managed-batch-timing-from-admitted-policy.yaml) · Use admitted timing for delivery, execution and status | DeepSeek | Blocked | 220 |
+| [222](../../tasks/todo/222-publish-managed-upload-runtime-capabilities.yaml) · Expose effective upload capabilities | DeepSeek | Blocked | 221 |
+| [223](../../tasks/todo/223-generate-typescript-contracts-from-backend-openapi.yaml) · Generate TypeScript API types | DeepSeek | Ready | — |
+| [224](../../tasks/todo/224-consume-managed-upload-capabilities-and-server-deadline.yaml) · Use capabilities and server timing in the upload UI | DeepSeek | Blocked | 222, 223 |
+| [225](../../tasks/todo/225-align-dashboard-and-password-form-contracts.yaml) · Align dashboard and password form validation | DeepSeek | Blocked | 223 |
+| [226](../../tasks/todo/226-validate-operational-settings-at-startup.yaml) · Reject incompatible operational settings at startup | DeepSeek | Blocked | 221 |
+| [227](../../tasks/todo/227-reconcile-packaged-setting-defaults.yaml) · Remove redundant packaged YAML defaults | DeepSeek | Ready | — |
+| [228](../../tasks/todo/228-forward-supported-environment-settings.yaml) · Forward supported ENV settings to their owning services | DeepSeek | Blocked | 226, 227 |
+| [229](../../tasks/todo/229-generate-configuration-inventory-and-env-reference.yaml) · Generate configuration inventory and ENV reference | DeepSeek | Blocked | 228 |
+| [230](../../tasks/todo/230-verify-configuration-across-deployment-layers.yaml) · Add read-only deployment configuration verification | DeepSeek | Blocked | 228, 221 |
+| [231](../../tasks/todo/231-check-configuration-and-contract-drift.yaml) · Add standalone configuration and contract checks | DeepSeek | Blocked | 224, 225, 229, 230, 232, 235 |
+| [232](../../tasks/todo/232-consume-managed-query-contract-projections.yaml) · Use generated managed-query contract projections | DeepSeek | Blocked | 223 |
+| [233](../../tasks/todo/233-verify-configurable-managed-batch-release.yaml) · Qualify configurable batch imports and configuration parity | Codex | Blocked | 231 |
+| [234](../../tasks/todo/234-qualify-hosted-configuration-checks.yaml) · Integrate configuration checks into hosted release qualification | DeepSeek | Blocked | 210, 231 |
+| [235](../../tasks/todo/235-unify-shared-list-pagination-contract.yaml) · Unify shared list pagination defaults and bounds | DeepSeek | Blocked | 223 |
+
+DeepSeek can start the four ready tasks independently. Use one writing lane for shared route, generated contract and test files. Run disposable deployment checks in a serial slot. Apply an operator override of 500 after verifying the migration, compatible API/worker and frontend together. Codex owns local functional acceptance in 233. Hosted qualification in 234 uses task 210’s workflow and external inputs. Both results contribute to C01 acceptance.
 
 ## Active dependency graph
 
+The YAML files specify exact dependencies. Completed research and approval are recorded above.
+
 ```mermaid
 flowchart TD
-    A["211 · Backend policy audit<br/>DeepSeek · Ready"]
-    B["212 · Frontend policy audit<br/>DeepSeek · Ready"]
-    C["213 · Persistence/deployment audit<br/>DeepSeek · Ready"]
-    R["Validate reports and consolidate final architecture<br/>Codex · After DeepSeek audits"]
-    U["Approve consolidated findings and final architecture<br/>User · After consolidation"]
-    T["Specify approved refactoring tasks<br/>Codex · After final approval"]
-    A --> R
-    B --> R
-    C --> R
-    R -.-> U
-    U -.-> T
+    A["217/218 · Schema and request guard<br/>DeepSeek · Ready"]
+    B["219–222 · Admission, policy and capabilities<br/>DeepSeek · Waiting for 217/218"]
+    G["223 · OpenAPI generation<br/>DeepSeek · Ready"]
+    P["224/225/232/235 · Client contracts and pagination<br/>DeepSeek · Waiting for contracts"]
+    Y["227 · Packaged defaults<br/>DeepSeek · Ready"]
+    D["226/228–230 · Validation, ENV, inventory and preflight<br/>DeepSeek · Waiting for timing and defaults"]
+    K["231 · Configuration checks<br/>DeepSeek · Waiting for client and deployment work"]
+    V["233 · Functional release verification<br/>Codex · Waiting for 231"]
+    H["210 · Hosted CI workflow<br/>CI maintainer and DeepSeek · External inputs"]
+    C["234 · Hosted configuration checks<br/>DeepSeek · Waiting for 210/231"]
+    A --> B
+    B --> P
+    G --> P
+    B --> D
+    Y --> D
+    P --> K
+    D --> K
+    K --> V
+    K --> C
+    H --> C
 ```
 
 ## Sources and architectural interpretation

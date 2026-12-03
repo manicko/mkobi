@@ -1,0 +1,35 @@
+id: '230'
+title: "Add read-only deployment configuration verification"
+roadmap_milestone: C01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: normal
+depends_on: ['228', '221']
+blocked_by: ['228', '221']
+source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
+source_section: Final architecture proposal after consolidation
+files:
+  - path: ".ai/tools/"
+  - path: "tests/test_managed_import_env.py"
+  - path: "docs/11-guides/docker-capacity.md"
+  - path: "docs/10-deployment/deployment.md"
+description: >-
+  Provide one read-only command with local, rendered and deployed-runtime modes.
+  Validate actual selected inputs, shared effective API/worker settings, expected migrations and target CHECK integrity.
+  Runtime mode inspects actual owned services/resources and PostgreSQL connection capacity where replica/process inputs are known.
+  Redact inputs and diagnostics and surface required unavailable checks as non-success.
+  Check provable framing/storage relationships using actual paths and explicit configuration, with unsupported workload capacity reported separately.
+  Preserve existing B07 rules and no writes to deployments.
+acceptance_criteria:
+  - >-
+    Use synthetic rendered overrides and an owned disposable runtime to distinguish effective agreement, deliberate role mismatch, invalid local values, stale schema, unavailable runtime and actual resource mismatch.
+  - >-
+    Rendered checks never claim deployed proof.
+    No secret, weak digest of secrets or inference of capacity from RAM ratio appears.
+ownership: >-
+  You are not alone in the workspace. Preserve concurrent changes and coordinate
+  shared files before editing. Run checks on owned resources. Record tested revision,
+  verification results and any unmet criterion for Codex acceptance.

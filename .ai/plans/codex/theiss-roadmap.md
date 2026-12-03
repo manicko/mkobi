@@ -6,7 +6,7 @@ This chat owns the Theiss dashboard's functional roadmap and acceptance records,
 
 **Admin setup: A01 accepted · 1 of 1 (100%). Acceptance applies to the recorded baselines; newer backend performance changes require the parallel owner's qualification.**
 
-**Project-wide configuration extension: C01 · 0/1 accepted.** Scope and principles approved; audits 211–213 are ready for DeepSeek to execute in parallel. Codex does not execute the audits. Consolidated findings and final architecture require user approval before implementation tasks/refactoring. The historical MVP above does not establish 500-member support. [Plan 79](79-configurable-limits-and-api-contracts.md)
+**Project-wide configuration extension C01 · 0/1 accepted.** Audits 211–213 accepted and final architecture approved on 2026-12-03. Four implementation tasks are ready. Local verification is 233 and hosted qualification is 234. [Task register](79-configurable-limits-and-api-contracts.md#implementation-tasks)
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -31,31 +31,35 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 
 ## Release dependencies
 
-Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
-
-Accepted tasks/gates are omitted from this active view; their evidence and dependencies remain above and in the task archive. Historical Theiss MVP gates are accepted; C01 is the new configurable-limits extension. Parallel performance work and repository CI are outside this chat's execution scope. The user explicitly authorized this configuration-boundary investigation; it does not take ownership of parallel optimization work.
+Arrows run from prerequisite to dependent. The C01 graph groups tasks by outcome. See the [exact task dependencies](79-configurable-limits-and-api-contracts.md#implementation-tasks). The separate TQ-03 hosted verification still requires its runner and mapped PR.
 
 ```mermaid
 flowchart TD
-    A["211 · Backend policy audit<br/>DeepSeek · Ready"]
-    B["212 · Frontend policy audit<br/>DeepSeek · Ready"]
-    C["213 · Persistence/deployment audit<br/>DeepSeek · Ready"]
-    R["Validate reports and consolidate final architecture<br/>Codex · After DeepSeek audits"]
-    U["Approve consolidated findings and final architecture<br/>User · After consolidation"]
-    T["Specify approved refactoring tasks<br/>Codex · After final approval"]
-    A --> R
-    B --> R
-    C --> R
-    R -.-> U
-    U -.-> T
-    I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
-    Q["TQ-03 · Hosted verification and paired samples<br/>Codex · After CI inputs"]
-    I -.-> Q
+    A["217/218 · Schema and request guard<br/>DeepSeek · Ready"]
+    B["219–222 · Admission, policy and capabilities<br/>DeepSeek · Waiting for 217/218"]
+    G["223 · OpenAPI generation<br/>DeepSeek · Ready"]
+    P["224/225/232/235 · Client contracts and pagination<br/>DeepSeek · Waiting for contracts"]
+    Y["227 · Packaged defaults<br/>DeepSeek · Ready"]
+    D["226/228–230 · Validation, ENV, inventory and preflight<br/>DeepSeek · Waiting for timing and defaults"]
+    K["231 · Configuration checks<br/>DeepSeek · Waiting for client and deployment work"]
+    V["233 · Functional release verification<br/>Codex · Waiting for 231"]
+    H["210 · Hosted CI workflow<br/>CI maintainer and DeepSeek · External inputs"]
+    C["234 · Hosted configuration checks<br/>DeepSeek · Waiting for 210/231"]
+    A --> B
+    B --> P
+    G --> P
+    B --> D
+    Y --> D
+    P --> K
+    D --> K
+    K --> V
+    K --> C
+    H --> C
 ```
 
 ## Current work
 
-- **C01 · Project-wide configuration management and contract synchronization** · Approved principles cover classification, ENV ownership, derived values, runtime capabilities/OpenAPI, inventory, fail-fast and CI checks. DeepSeek executes read-only audits 211–213 in parallel; Codex only specifies and validates their returned reports. After consolidation the user approves final findings/architecture, then Codex creates implementation tasks. No production refactoring yet. [Plan 79](79-configurable-limits-and-api-contracts.md), [permanent standard](../../../docs/06-backend/configuration-management-standard.md)
+- **C01 · Implementation ready** · Final findings and architecture approved. DeepSeek can start 217, 218, 223 and 227. Later tasks add configurable member counts, admitted-policy persistence, capabilities, contract synchronization and deployment checks. Codex owns verification in 233. Hosted 234 depends on 210 and its external CI inputs. [Task register](79-configurable-limits-and-api-contracts.md#implementation-tasks)
 - **Theiss incident recovery accepted** · **16/16 (100%)** historical MVP. Tasks 204–206 pass independent review; the 35-file recovery, safe limit refusal and eleven charts pass. This does not qualify the newly requested >64-member extension. The user's running dev configuration/images were not changed by acceptance. [Closing review](76-theiss-development-import-limits.md#final-review-of-204-and-206)
 - **182/183 remain accepted** · Sequential reads, retained labels and error recovery pass on their recorded baselines. This incident does not reopen those tasks. [Review 73](73-theiss-dashboard-read-acceptance.md)
 - **B06 accepted** · 181 retired settled attempt state safely; two browser publications and Reset pass. No pending B06 implementation.
@@ -73,7 +77,7 @@ Separate from the sixteen historical milestones. Progress: **0/1 accepted**. No 
 
 | Milestone | Status | Evidence or next action | Open tasks |
 | --- | --- | --- | --- |
-| `C01` · Project-wide configuration management and contract synchronization | Pending · principles approved; DeepSeek audits ready | Audit all settings/classes and cross-layer configuration; deliver per-file ledgers and inventory fragments. Codex validates/consolidates; user approves final findings/architecture before implementation tasks. [Plan 79](79-configurable-limits-and-api-contracts.md) | [211](../../tasks/todo/211-audit-backend-policy-and-contract-constants.yaml), [212](../../tasks/todo/212-audit-frontend-runtime-policy-duplication.yaml), [213](../../tasks/todo/213-audit-persistence-and-deployment-policy-boundaries.yaml) |
+| `C01` · Project-wide configuration management and contract synchronization | Pending · four tasks ready | 211–213 accepted as research at d8dcfd72. The user approved findings and final architecture on 2026-12-03. DeepSeek implements and Codex verifies. | [217–235](79-configurable-limits-and-api-contracts.md#implementation-tasks) |
 
 ## Independent maintenance
 

@@ -4,12 +4,26 @@ roadmap_milestone: C01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
+codex_review:
+  reviewed_on: '2026-12-03'
+  tested_revision: d8dcfd721f1ac4bb2e36ad9038432204078ac549
+  audit_baseline: 018298216f4f6ae0d8c04792b182c47ae0e5b5ce
+  verdict: accepted
+  evidence: .ai/research/configuration/consolidated-configuration-findings.md
+  result: >-
+    Accepted pinned research: exact 688-path ledger and 80-row inventory.
+    Independently confirmed 13 missing managed ENV projections and unchanged
+    deliberate backend-suite exclusion from check. Consolidation rejects
+    unmeasured RAM/tmpfs formulas, qualifies schema/preflight proposals and
+    corrects the 900-second lease wording. Current 1300-path revision delta is
+    recorded without claiming a new full audit; parallel tooling remains owned
+    separately. No migration, deployment or CI behavior is accepted as delivered.
 priority: high
 depends_on: []
 parallel_group: C01-read-only
-dispatch: Ready for DeepSeek; Codex prepares tasks and validates returned reports only.
+dispatch: DeepSeek audit delivered; Codex report validation and consolidation complete.
 source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
 source_section: Audit method and deliverables
 description: >-

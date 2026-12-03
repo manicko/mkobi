@@ -13,7 +13,7 @@ description: >-
   responsiveness and request timing before changing code.
 
 fixture:
-  dashboard_url: http://localhost:5173/dashboard/4387d354-1ec3-40b0-b0fc-6c1627913e26
+  dashboard_url: http://localhost:5173/dashboard/4c0685b0-59db-4e44-b196-ed8550742785
   source_directory: 'C:\py_dev\mkobi\data\tmp_uploads\theiss\data'
   historical_reference: .ai/plans/codex/73-theiss-dashboard-read-acceptance.md
 

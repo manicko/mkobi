@@ -1,0 +1,34 @@
+id: '234'
+title: "Integrate configuration checks into hosted release qualification"
+roadmap_milestone: C01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: normal
+depends_on: ['210', '231']
+blocked_by: ['210', '231']
+external_prerequisite: Confirmed hosted CI inputs and workflow ownership from task 210.
+source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
+source_section: Final architecture proposal after consolidation
+files:
+  - path: ".github/ or confirmed CI workflow directory"
+  - path: "docs/10-deployment/dependency-maintenance.md"
+  - path: ".ai/plans/codex/theiss-roadmap.md"
+description: >-
+  The owner of task 210 wires the existing standalone checks into the approved hosted workflow, using its confirmed runner, protected branch and pilot context.
+  Require drift checks for relevant changes and real override/deployment integration evidence for release qualification.
+  Preserve backend regression coverage in release qualification and the operator deployment boundary.
+  Reuse the hosted workflow instead of introducing a competing pipeline.
+acceptance_criteria:
+  - >-
+    Provide passing and deliberately failing pilot receipts with tested revision and failing/skipped/unavailable checks distinctly reported.
+    Required configuration checks fail closed.
+  - >-
+    Release evidence identifies the artifact and required gates.
+    No production rollout or credentials in PR lanes.
+ownership: >-
+  You are not alone in the workspace. Preserve concurrent changes and coordinate
+  shared files before editing. Run checks on owned resources. Record tested revision,
+  verification results and any unmet criterion for Codex acceptance.
