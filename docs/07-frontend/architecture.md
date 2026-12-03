@@ -20,7 +20,7 @@ related:
 # Frontend Architecture
 
 Configuration and client contracts follow the approved [project-wide configuration standard](../06-backend/configuration-management-standard.md).
-Its target enforcement remains subject to the configuration audit and final architecture approval.
+Its target enforcement remains subject to consolidated findings and final architecture approval.
 
 ## Overview
 
