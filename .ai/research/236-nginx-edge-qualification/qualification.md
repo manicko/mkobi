@@ -106,7 +106,8 @@ The two skips are the genuine provenance pair: the recorded CSP evidence under
 Delta keyed by `(VulnerabilityID, PkgName, InstalledVersion)`:
 
 - **fixed:** 80 (all 80 baseline rows were on package versions absent from the candidate)
-- **remaining:** 0 (no identical advisory/package/version pair survives)
+- **remaining:** 0 (no identical advisory/package/version pair survives; this is a
+  delta bucket only — it does **not** mean the candidate has zero findings)
 - **newly introduced:** 13 candidate-only rows = 9 distinct advisories; 7 already
   appeared in the baseline on older versions (libxml2, busybox), and 2
   (CVE-2026-107494, CVE-2026-124709 — OpenSSL QUIC) are advisories not in the
@@ -115,9 +116,32 @@ Delta keyed by `(VulnerabilityID, PkgName, InstalledVersion)`:
   `CVE-2026-11979`, `CVE-2026-140044`, `CVE-2026-86138`, `CVE-2026-86139`,
   `CVE-2026-86140`, `CVE-2026-86142`, `CVE-2026-86143`.
 
-The 13 "newly introduced" rows are therefore not 13 fresh vulnerabilities; they
-are the newer Alpine/OpenSSL line still awaiting upstream patches. The raw
-reports and full tables are in `summary.{json,md}` and `advisory-delta.json`.
+None of the 13 candidate rows is unfixed: `advisory-delta.json` records a
+`FixedVersion` for every one, and the pinned `nginx:1.30.8-alpine` digest
+predates the Alpine/OpenSSL rebuilds that carry those fixes. The candidate is
+ahead of the baseline on every grouped package (Alpine 3.21 → 3.24, OpenSSL
+3.3 → 3.5, libxml2 2.13.4 → 2.13.9), so these are not fresh regressions; but
+clearing them requires a newer upstream `nginx:1.30.8-alpine` digest (or a later
+stable), which is a follow-up owned by the Tech Lead/release process through the
+next dependency-maintenance cycle. The raw reports and full tables are in
+`summary.{json,md}` and `advisory-delta.json`.
+
+### Fix availability for the 13 candidate findings
+
+Every one of the 13 rows has a non-null `FixedVersion`; none is "not fixed".
+
+| Advisory | Package(s) | Installed | Fixed | Fix available |
+| --- | --- | --- | --- | --- |
+| CVE-2026-140044 | `busybox`, `busybox-binsh`, `ssl_client` | 1.37.0-r31 | 1.37.0-r32 | yes |
+| CVE-2026-11979 | `libxml2` | 2.13.9-r3 | 2.13.9-r5 | yes |
+| CVE-2026-86138, CVE-2026-86139, CVE-2026-86140, CVE-2026-86142, CVE-2026-86143 | `libxml2` | 2.13.9-r3 | 2.13.9-r4 | yes |
+| CVE-2026-124709 | `libcrypto3`, `libssl3` | 3.5.9-r1 | 3.5.9-r2 | yes |
+| CVE-2026-107494 | `libcrypto3`, `libssl3` | 3.5.9-r1 | 3.5.10-r0 | yes |
+
+The two genuinely new disclosures, `CVE-2026-107494` and `CVE-2026-124709`
+(OpenSSL QUIC), were published after the baseline image's Alpine 3.21 / OpenSSL
+3.3.3 build, so they do not appear in the baseline report at all; both also have
+fixes (`3.5.10-r0` and `3.5.9-r2` respectively) that the pinned image predates.
 
 ## Live composed smoke (gate step 12)
 
