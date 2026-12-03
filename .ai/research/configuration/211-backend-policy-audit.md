@@ -2,7 +2,7 @@
 
 **Status:** read-only audit complete. Three artifacts produced; no source, test, config, migration or lockfile was modified.
 **Evidence revision:** `018298216f4f6ae0d8c04792b182c47ae0e5b5ce` (branch `feat/react`).
-HEAD **was exactly** `0182982` when this audit started and when it finished, and `git diff --stat -- src tests` was empty at delivery, so every in-scope measurement below is against `0182982`. The **working tree** did change while I audited, by another owner: `Makefile.ps1` is modified and `.ai/tools/run_dependency_scan.py` plus `tests/test_dependency_scan.py` are untracked (the dependency batch 207–210 unblocking, which the batch triage predicted). None of those paths is tracked at `0182982` and none is under `src/`; the ledger denominator (`git ls-files src tests`) is therefore still exactly 342. If 210 commits those files, the denominator becomes 343 and the ledger must gain one row for `tests/test_dependency_scan.py` before coverage is re-accepted. [observation]
+HEAD was exactly `0182982` for the whole audit, so every in-scope measurement and every `path:line` citation below is against that revision. At delivery HEAD had advanced to `b894c5c96b0c76c2d0a81c88db88c7cc913520c8` (six commits, all documentation/tooling from the dependency batch and the sibling audits). I re-checked only my in-scope paths: `git diff --stat 0182982..HEAD -- src tests` touches exactly one path — the newly tracked `tests/test_dependency_scan.py` (+331) — and **no existing `src/` or `tests/` file changed**, so every observation here remains valid at the new HEAD. Consequence for coverage, stated plainly: `git ls-files src tests` is now **343**, while this ledger stays pinned at `0182982` with **342** rows (the correction instruction forbids ledger-row edits). One `reviewed_no_policy` row for `tests/test_dependency_scan.py` must be added by the consolidator, or by a re-issue at ≥ `b894c5c9`, before the "every tracked file accounted for" criterion is re-accepted. [observation]
 **Interpreter:** `.venv/Scripts/python.exe` (Python 3.14.0, pydantic 2.13, sqlalchemy 2.0.50, rq 2.9.1). The default `python` lacks sqlalchemy and is not usable for these probes.
 **Scope:** every tracked file under `src/` (156) and `tests/` (186) = **342** files, plus read-only cross-layer reads in `frontend/`, `alembic/`, `docker/` for tracing only (owned by 212/213).
 
@@ -18,7 +18,7 @@ Labels used below: **[observation]** = measured or read directly; **[proposal]**
 | `.ai/research/configuration/211-backend-configuration-inventory.csv` | **166** concepts | operational 52, internal_constant 39, api_contract 38, infrastructure 20, derived 7, secret 6, design_token 4 |
 | this report | — | — |
 
-Ledger denominator: `git ls-files src tests` at `0182982` returns 342 paths (src 156, tests 186); the row count equals it exactly. Every row carries `evidence_revision=018298216f4f6ae0d8c04792b182c47ae0e5b5ce`.
+Ledger denominator: `git ls-files src tests` at `0182982` returns 342 paths (src 156, tests 186); the row count equals it exactly. Every row carries `evidence_revision=018298216f4f6ae0d8c04792b182c47ae0e5b5ce`. At delivery HEAD (`b894c5c9`) the denominator is 343 because of one newly tracked dependency-scan test — see the revision note at the top; that row is deliberately not added here.
 
 Exclusions (10, all legitimate historical artifacts, **not defects**): `tests/dashboard_packages/fixtures/theiss_frozen_v1/*.json` (6) and `tests/dashboard_packages/fixtures/theiss_design_v2/*.json` (4). These are the frozen B07 acceptance baseline and the accepted v2 design snapshot. They are pinned by content, not by convenience: `tests/dashboard_packages/test_package_v2_resource.py` asserts the packaged resource equals the v2 fixture file by file and digest, and `tests/dashboard_packages/theiss_v2_package_rollback.py` holds `FROZEN_V1_FINGERPRINT` for the v1 fixture with the rollback and rehearsal suites consuming it. Rewriting either would invalidate the acceptance evidence. [observation]
 
@@ -128,9 +128,14 @@ This is the core deliverable. I traced all construction sites of the admission c
 
 ### 4.4 What has to change, in dependency order
 [proposal] (no implementation here; Codex decides)
+
+**Ownership of this half:** 211 owns the settings/DTO/service half of the change described below. The schema and migration half belongs to 213 (its D1). The two halves are one change, and the final choice between the alternatives below is Codex's consolidation ruling plus user approval — not this audit's. No second audit needs to restate this section; 213 D1 should cite it and change only the persistence side.
+
 1. Remove `le=64` from the setting and give the count a validated upper bound that is a real capacity statement (finite, positive), not a mirror of a DTO literal.
-2. Delete `max_length=64` from `BatchAdmission` and `BatchCreateRequest` *counts*, replacing it with a bound derived from the same authority, and add the DB migration that drops `BETWEEN 1 AND 64` / `BETWEEN 0 AND 63` while keeping positivity, contiguity, uniqueness and FKs (213 owns the migration text).
-3. Freeze the effective count policy at admission (persist it) or make every downstream reader compare against the persisted `expected_members` rather than the live setting. Persisting is the smaller change and is the same mechanism already used for `admission_deadline`.
+2. Remove the member-count maximum from the DTOs entirely: `BatchCreateRequest` and `BatchAdmission` carry **no** count maximum, and admission is enforced where the policy already lives — `src/mkobi/services/ingestion_batch_service.py:339` against the resolved setting, plus the repository guard at `src/mkobi/db/repositories/ingestion_batch_repo.py:66`. The DB half (dropping `BETWEEN 1 AND 64` / `ordinal BETWEEN 0 AND 63` while keeping positivity, contiguity, uniqueness and FKs) is 213's D1.
+   **Why no published count maximum:** a derived `max_length` would publish `maxItems` in OpenAPI (`models/ingestion_batch.py:459` today yields `maxItems: 64`), which F17 shows would bake a deployment policy into every generated client. A count is policy, so it must not be a schema constant. **Rejected alternative, in one line:** keeping a derived `max_length` on the DTOs would publish `maxItems`, freezing the policy in generated clients and defeating the capability channel of §5.4.
+   **The structural bound that stays:** request-body protection is a different kind of bound. A create-batch body ceiling derived from the effective member policy plus the filename ceiling (plus a fixed envelope) is a *transport/memory* limit, not a deployment mirror: it bounds one request's bytes, not how many members a deployment accepts, and it must therefore be a real limit even when `max_members` is 500 (see §6).
+3. Make preparation compare the persisted count, not the live setting: `len(admission.members)` against `expected_members` read from the same batch row the worker already loads. This is the smallest change: `expected_members` is **already** persisted at admission (`db/repositories/ingestion_batch_repo.py:74`) and `_ready()` already compares the member count against it (R8, `:124-137`), so the comparison needs no DDL and can never reject a legitimately accepted batch. Persisting a *new* frozen-count column is a demoted alternative only: it would require a migration that 213 does not schedule and would change 213's rollout order.
 4. Rebuild the admission contract in the worker without re-validating the *count* against a deployment setting — validate integrity (ordinals, uniqueness, references) and the persisted policy, not today's environment.
 
 Acceptance check (falsifiable): with `MANAGED_BATCH__MAX_MEMBERS=500`, POST 500 tiny members → 201; 501 → 422 problem+json with `VALIDATION_ERROR` and no durable row; restart the API and worker with `...=10` between finalize and preparation → the accepted 500-member batch still completes; the existing 35-member B07 path is unchanged. [proposal]
@@ -157,8 +162,8 @@ So: the server is authoritative for a *batch that already exists*; the client is
 - The default pair (110 vs 120) is coherent only by construction: 10 s of slack, undocumented except in two comments. [observation]
 
 ### 5.3 Freeze list for a new admission
-[proposal] Freeze at admission (persist), because these decide whether an accepted batch can finish:
-- effective member count (`max_members` at acceptance) — currently **not** frozen and re-read at `package_batch.py:721`;
+[proposal] Freeze at admission (persist) the values that decide whether an accepted batch can finish. One item below needs no new storage — it only needs to be *read*:
+- effective member count (`max_members` at acceptance) — the accepted count is already persisted as `expected_members` (`db/repositories/ingestion_batch_repo.py:74`); the defect is that preparation compares the live setting instead of that value (`data/processing/package_batch.py:721`). Compare against the persisted count; no new column (§4.4 step 3);
 - admission deadline — already persisted;
 - execution deadline (`job_timeout_seconds`) — **not** persisted; read live at `workers/ingestion_batch_worker.py:374` and `:453`;
 - lease/heartbeat — **not** persisted; read live at every renewal;
@@ -274,7 +279,7 @@ The registry is a genuine strength: `SECRET_FIELD_REGISTRY` derives the `*_FILE`
 - no check that the client's fixed 110 s is coherent with the server's admission timeout (there is no shared artifact to check);
 - no hosted CI: the gate is `Makefile.ps1` (already established in the batch triage; 213 owns it).
 
-[proposal] Add **one** integration test that constructs two `Settings` instances from overridden environments and asserts the cross-service relationships that matter: `api.managed_batch == worker.managed_batch` for the persisted-policy fields, `admission_timeout < lifetime`, `max(statement, heartbeat) + margin < lease < lifetime`, `job_timeout < lifetime`, and `max_members` within the DTO/DB ceilings that the ORM metadata declares (read `IngestionBatch.__table__.constraints`, do not copy the literal). Everything else stays a local validator. Do not claim cross-service agreement from source text.
+[proposal] Add **one** integration test that constructs two `Settings` instances from overridden environments and asserts the cross-service relationships that matter: `api.managed_batch == worker.managed_batch` for the persisted-policy fields, `admission_timeout < lifetime`, `max(statement, heartbeat) + margin < lease < lifetime`, `job_timeout < lifetime`, and `max_members` within any surviving DB ceiling that the ORM metadata declares (read `IngestionBatch.__table__.constraints`, do not copy the literal). Everything else stays a local validator. Do not claim cross-service agreement from source text.
 
 ---
 
@@ -347,9 +352,9 @@ Ordering is by severity of the broken configuration promise.
 - **Env / Compose path:** `MANAGED_BATCH__MAX_MEMBERS` → `docker/docker-compose.yml:196` (api) and `:310` (worker) → `docker/.env.production:61` (commented default).
 - **Min/max provenance:** `ge=1` is a domain rule (a batch with zero members is not a batch); `le=64` has **no recorded rationale** and collides with the DTO/DB literals — it is the defect.
 - **Existing tests:** `tests/test_config.py:2696` asserts `max_members == 64`; `:2656-2661` rejects non-positive/unbounded; there is **no** test for a value above 64 (it would fail).
-- **Smallest recommendation:** [proposal] replace `le=64` with a validated finite upper bound that reflects real capacity, and make the DTO/DB bounds derive from the same concept (§4.4).
+- **Smallest recommendation:** [proposal] replace `le=64` with a validated finite upper bound that reflects real capacity, and remove the count maximum from the DTOs entirely so the count stays a runtime policy (§4.4 step 2); the DB side is 213's D1.
 - **Compatibility risk:** low for reads (no schema change needed for the setting); high for the DB migration (213).
-- **Acceptance check:** probe `ManagedBatchSettings(max_members=500)` succeeds; `Settings(MANAGED_BATCH__MAX_MEMBERS=500)` succeeds; the OpenAPI no longer advertises a maximum narrower than the policy.
+- **Acceptance check:** probe `ManagedBatchSettings(max_members=500)` succeeds; `Settings(MANAGED_BATCH__MAX_MEMBERS=500)` succeeds; the OpenAPI for `BatchCreateRequest.members` carries **no** numeric maximum (so no generated client can pin the policy), while the service still refuses 501 under a 500 setting.
 
 ---
 
@@ -367,9 +372,9 @@ Ordering is by severity of the broken configuration promise.
 - **Env / Compose:** as F1.
 - **Provenance:** each literal is a deployment policy copied into a structural constraint; `ordinal 0..63` is derived from the count cap.
 - **Existing tests:** `tests/dashboard_packages/test_batch_api.py:104-131` lowers the setting and asserts a problem+json refusal with no durable row; `tests/dashboard_packages/test_batch_preparation.py:276-311` exercises every budget; none can express >64.
-- **Recommendation:** [proposal] one authority, projections generated or derived; DB keeps positivity/contiguity/uniqueness only.
+- **Recommendation:** [proposal] one authority (the setting); the DTOs carry no count maximum (policy is not schema), the service guard enforces the resolved setting, and the DB keeps positivity/contiguity/uniqueness only (213's D1). See §4.4 step 2.
 - **Compatibility risk:** existing rows are all ≤64, so relaxing is forward-compatible; downgrade must refuse retained >64 data (213).
-- **Acceptance check:** a single test that reads `IngestionBatch.__table__.constraints`, the DTO schema and the setting and asserts they cannot disagree for a value above the shipped default.
+- **Acceptance check:** a single test that reads `IngestionBatch.__table__.constraints`, the DTO schema and the setting and asserts (a) the ORM keeps only positivity/uniqueness, (b) the DTO exposes no numeric maximum, and (c) the service refuses one above the resolved setting.
 
 ---
 
@@ -404,11 +409,11 @@ Ordering is by severity of the broken configuration promise.
 - **Scope:** batch.
 - **Visibility:** user sees `FILE_TOO_LARGE` "Managed member count exceeded" for a batch that was accepted minutes earlier.
 - **Env/Compose:** `MANAGED_BATCH__MAX_MEMBERS`.
-- **Provenance:** the guard is a defensive check with no persisted policy to compare against.
+- **Provenance:** the guard is a defensive check that compares against the live setting, although the accepted count is already persisted as `expected_members` (`db/repositories/ingestion_batch_repo.py:74`) and already compared by `_ready()` (`:124-137`) — the guard simply does not use it.
 - **Existing tests:** none for a policy change between admission and preparation.
-- **Recommendation:** [proposal] freeze the accepted count (persist it) and compare against it; keep the live setting for *new* admissions only.
-- **Compatibility risk:** low; requires one nullable column or reuse of `expected_members`.
-- **Acceptance check:** accept 5 members with `max_members=5`, restart with `max_members=2`, run preparation → completes; a *new* 5-member request is refused.
+- **Recommendation:** [proposal] make preparation compare `len(admission.members)` to the persisted `expected_members` (already written at `db/repositories/ingestion_batch_repo.py:74` and already used by `_ready()`), so the live setting governs only new admissions. This is the smallest change and needs no DDL. A new persisted frozen-count column is a demoted alternative: it would need a migration 213 does not schedule and would change 213's rollout order.
+- **Compatibility risk:** low; the comparison reuses a column that already exists.
+- **Acceptance check:** accept 5 members with `max_members=5`, restart with `max_members=2`, run preparation → completes; a *new* 5-member request is refused. Then set the persisted `expected_members` and the member rows out of agreement in a test fixture → preparation refuses, proving the comparison is live.
 
 ---
 
@@ -663,6 +668,8 @@ Ordering is by severity of the broken configuration promise.
 - **212** owns: `MAX_BATCH_MEMBERS` (`managedBatchState.ts:40`), `ADMISSION_LIMITS.budgetMs` (`useManagedBatchController.ts:226`), the copy strings, and the capability consumer/read-recovery state.
 - Concept ids this audit coins and siblings **must reuse verbatim**: `ingestion.batch.max_members`, `ingestion.member.max_compressed_bytes`, `ingestion.batch.max_total_compressed_bytes`, `ingestion.member.max_expanded_bytes`, `ingestion.batch.max_total_expanded_bytes`, `ingestion.batch.max_intermediate_bytes`, `ingestion.batch.max_aggregate_rows`, `ingestion.batch.chunk_rows`, `ingestion.job.timeout_seconds`, `ingestion.admission.timeout_seconds`, `ingestion.execution.lease_seconds`, `ingestion.execution.heartbeat_seconds`, `ingestion.batch.lifetime_seconds`, `ingestion.execution.max_attempts`, `ingestion.status.observation_window_seconds`, `ingestion.member.input_kinds`, `upload.max_file_size_mb`, `upload.allowed_extensions`, `data.response.max_rows_per_graph`, `data.response.max_rows_total`, `data.filters.max_dim_values`, `data.query.timeout_seconds`, `api.pagination.max_limit`, `api.error.vocabulary`, `api.query.request.max_bytes`, `queue.name`, `queue.managed.delivery_grace_seconds`, `queue.rq.default_job_timeout_seconds`.
 
+**Relationship to 213 D1 (consolidator note):** 213's D1 and this report describe **two halves of one change**, not two proposals. The DTO/service half — remove the member-count maximum from `BatchCreateRequest` and `BatchAdmission`, enforce the resolved setting at `services/ingestion_batch_service.py:339` with the repository guard, and compare preparation against the persisted `expected_members` — belongs to **211** and is stated once in §4.4. The schema/migration half — drop `expected_members BETWEEN 1 AND 64` and `ordinal BETWEEN 0 AND 63`, keep positivity/contiguity/uniqueness, and refuse a downgrade with retained >64 data — belongs to **213**. No second audit needs to restate this report's DTO recommendation; D1 should cite §4.4 and change only the persistence side, and Codex's consolidation ruling plus user approval decides the final shape.
+
 **Namespace reconciliation with 212 (read-only cross-check at delivery):** the sibling frontend audit's inventory was present in the same directory when I finished. Most shared ids already match (`ingestion.batch.max_members`, `ingestion.batch.max_total_compressed_bytes`, `ingestion.batch.max_aggregate_rows`, `ingestion.batch.max_intermediate_bytes`, `ingestion.diagnostics.*`, `api.query.option_page.limit`). Where they differ, **this inventory is the authority for anything defined in `src/` or `tests/`**, so Codex should re-key the frontend rows rather than keep two names for one backend concept:
 
 | Backend concept (canonical, 211) | 212 currently uses |
@@ -689,7 +696,7 @@ Ordering is by severity of the broken configuration promise.
 
 **Blocked premises:** none. Every premise in plan 79's table reproduced; the two precisions from the batch triage (controller limit is a mirror; `BatchInput.extension` has no dot) were re-confirmed directly.
 
-**Concurrent-owner note (coverage caveat):** while this audit ran, the dependency batch modified `Makefile.ps1` and added untracked `.ai/tools/run_dependency_scan.py` and `tests/test_dependency_scan.py`. HEAD, the index and every tracked `src/`/`tests/` file stayed at `0182982`, so the 342-row ledger is exact for the pinned revision. If 210 commits `tests/test_dependency_scan.py`, its final ledger must add that row (343) before the coverage criterion is re-satisfied. I did not read or modify those files.
+**Concurrent-owner note (coverage caveat):** the prediction in the earlier draft has now happened. During the audit the dependency batch modified `Makefile.ps1` and added `.ai/tools/run_dependency_scan.py` and `tests/test_dependency_scan.py`; by delivery it had committed them, so HEAD is `b894c5c9` and `git ls-files src tests` is **343**. The only `src/`/`tests/` delta since `0182982` is that one new test file; no tracked source or existing test changed, so this report's facts are unaffected. The ledger deliberately remains the 342-row artifact of `0182982`; the missing row is a coverage bookkeeping item for the consolidator, not a configuration finding.
 
 **Defects noticed outside scope (not fixed, reported only):**
 1. `documentation` drift inside `src/` (F13) is technically in my scope and reported; the same drift exists in `docs/` — 213.

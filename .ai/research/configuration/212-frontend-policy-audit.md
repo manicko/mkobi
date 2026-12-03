@@ -493,7 +493,11 @@ observable instead of replayable (`managedBatchPersistence.ts`, `useManagedBatch
   Generation reads the backend OpenAPI document at build/CI time; it must not introduce a client
   library, an interceptor or a second transport.
 - **Runtime values.** [observation] Generated types describe shapes and cannot carry a deployment
-  policy: `max_members` is `integer` in the schema whether the deployment accepts 64 or 500. [proposal]
+  policy either way: there is no separate scalar `max_members` property in the schema; the published
+  request contract bounds the array instead, `members: tuple[BatchInput, ...] = Field(min_length=1,
+  max_length=64)` (`src/mkobi/models/ingestion_batch.py:459`), which surfaces as
+  `members: {maxItems: 64}`. A generated type therefore freezes today's ceiling as a static shape
+  constraint whether the deployment accepts 64 or 500 (the same surface 211 records in F17). [proposal]
   Keep runtime policy in the capability response and keep the generated module free of numbers.
 - **Response validation.** [observation] Nothing validates a success payload today (F13). [proposal] Do
   not add blanket runtime validation as part of this work; add it only where a wrong value would be
