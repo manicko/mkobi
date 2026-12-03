@@ -21,7 +21,7 @@ related:
 # Backend Architecture
 
 Configuration changes follow the approved [project-wide configuration standard](configuration-management-standard.md).
-Its target enforcement remains subject to consolidated findings and final architecture approval.
+The approved implementation tasks track delivery of enforcement.
 
 ## Overview
 

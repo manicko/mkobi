@@ -18,9 +18,8 @@ related:
 # Configuration
 
 The approved [Configuration Management Standard](configuration-management-standard.md)
-defines project-wide ownership and synchronization. Its enforcement is pending
-consolidated findings and final architecture approval; this document describes
-existing behavior.
+defines project-wide ownership and synchronization. The approved implementation
+tasks track enforcement. This document describes current loading behavior.
 
 ## Purpose
 

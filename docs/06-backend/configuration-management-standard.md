@@ -12,10 +12,11 @@ related: [configuration, backend-architecture, frontend-architecture, deployment
 Approved architectural principles, 2026-12-03. Applies to backend, frontend,
 workers, infrastructure, deployment and developer tooling. This standard is a
 required target, not a claim that inventory generation, Runtime Capabilities or
-CI enforcement already exist. DeepSeek audits 211–213 establish the gaps;
-Codex validates their reports and proposes final architecture. User approval
-of consolidated findings and final architecture precedes implementation tasks
-and production refactoring. See [plan 79](../../.ai/plans/codex/79-configurable-limits-and-api-contracts.md).
+CI enforcement already exist. DeepSeek audits 211–213 are delivered and their
+[consolidated findings](../../.ai/research/configuration/consolidated-configuration-findings.md)
+are validated at the recorded baseline. The user approved the consolidated
+findings and final architecture on 2026-12-03. Implementation and enforcement
+are tracked in [plan 79](../../.ai/plans/codex/79-configurable-limits-and-api-contracts.md).
 
 ## Classification and authority
 
