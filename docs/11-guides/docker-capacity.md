@@ -213,11 +213,11 @@ DB_CPUS=2.0
 
 - **Members are capped at 64.** Arbitrary coherent values work within the
   validation constraints; member count is not unbounded.
-- **An out-of-envelope value crash-loops the stack at startup.** For example,
+- **An out-of-envelope value crashes the stack at startup.** For example,
   `MANAGED_BATCH__MAX_MEMBERS=500` exceeds the 64 cap, so `app` and `rq-worker`
-  fail while `Settings()` is constructed and restart-loop. `.\Makefile.ps1 up`
-  now reports this as a startup crash rather than a slow start; read the cause
-  with `.\Makefile.ps1 logs rq-worker`.
+  fail while `Settings()` is constructed and restart. `.\Makefile.ps1 up` reports
+  that a service crashed at startup (non-zero exit) or is restarting, rather than
+  a slow start; read the cause with `.\Makefile.ps1 logs rq-worker`.
 - **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** The managed envelope binds
   a full import: member/batch compressed and expanded bytes, intermediate bytes,
   cumulative rows and the managed deadline. Raising the legacy upload size alone

@@ -891,18 +891,18 @@ dev tier still starts). Because the check runs first, a broken `.env` is reporte
 as the variable that is wrong instead of as a compose interpolation error followed
 by the misleading "did not become healthy within 180 seconds" message.
 
-When `up -d --wait` fails after the stack was started, the Makefile prints the
-project container status (`docker compose ps -a`) and distinguishes two states.
-A service that is `Restarting` or `Exited` with a non-zero code is crash-looping
-at startup, and raising `--wait-timeout` will not help; read the cause with
+An environment/interpolation failure is reported before the stack is started.
+Any other `up -d --wait` failure prints the project container status
+(`docker compose ps -a`) and distinguishes a startup crash from a genuinely slow
+start. A service that has `Exited` with a non-zero code or is `Restarting`
+crashed at startup, so raising `--wait-timeout` will not help; read the cause with
 `.\Makefile.ps1 logs <service>`. A stack whose containers are running but not yet
-healthy is reported as a genuinely slow start, with the timeout advice. For
-example, an out-of-range `MANAGED_BATCH__*` value such as
-`MANAGED_BATCH__MAX_MEMBERS=500` crash-loops `app` and `rq-worker` while
-`Settings()` is constructed. A compose failure that happens before the health
-phase is reported as such, so the timeout text is reserved for a stack that
-actually ran. Teardown targets (`down`, `clean`, `fullclean`) are deliberately not
-gated, so a stack can still be removed while `.env` is broken.
+healthy is reported as a genuinely slow start, with the timeout advice; if the
+status cannot be read (for example the Docker daemon is unreachable), that is
+reported instead. For example, an out-of-range `MANAGED_BATCH__*` value such as
+`MANAGED_BATCH__MAX_MEMBERS=500` crashes `app` and `rq-worker` at startup while
+`Settings()` is constructed. Teardown targets (`down`, `clean`, `fullclean`) are
+deliberately not gated, so a stack can still be removed while `.env` is broken.
 
 ## Security
 
