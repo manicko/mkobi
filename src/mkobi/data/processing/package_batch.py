@@ -50,7 +50,7 @@ from mkobi.models.ingestion_batch import (
     bounded_header,
 )
 from mkobi.utils.batch_staging import BatchStaging
-from mkobi.utils.exceptions import AppException
+from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
 
 # The eligible-fact count of a merged key, summed across the members that fed it.
 _FACTS_COLUMN = "__mkobi_eligible_facts"
@@ -628,12 +628,21 @@ def _prepare_member(
     only artifact references and counts, so no frame or lazy reference to this
     member stays reachable once the next member starts scanning.
     """
-    source, expanded = loader.checked_scan(
-        path,
-        separator=processing.delimiter,
-        encoding=processing.encoding,
-        has_header=True,
-    )
+    try:
+        source, expanded = loader.checked_scan(
+            path,
+            separator=processing.delimiter,
+            encoding=processing.encoding,
+            has_header=True,
+        )
+    except AppException as exc:
+        # ``checked_scan`` raises the size refusal with the exact effective
+        # allowance already computed (min of the per-member and remaining
+        # batch-total limits). Translate only that code; the original text stays
+        # in the private cause/log chain.
+        if exc.code is ErrorCode.FILE_TOO_LARGE:
+            raise ManagedExpandedLimitError(loader.config.max_file_size) from exc
+        raise
     raw = _materialize(source, budget)
     try:
         # The blank evidence reads every record of the source, so a record the

@@ -32,7 +32,7 @@ from mkobi.models.ingestion_batch import (
     FrozenBatchContext,
 )
 from mkobi.utils.batch_staging import BatchStaging
-from mkobi.utils.exceptions import AppException
+from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
 from mkobi.data.processing import package_batch
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
 
@@ -319,6 +319,81 @@ def test_cumulative_budgets_refuse_and_preserve_originals(tmp_path, budget):
     assert sum(p.stat().st_size for p in staging.root.rglob("*.parquet")) <= values.get(
         "max_intermediate_bytes", 128 * 1024**2
     )
+
+
+def test_expanded_limit_exact_bound_succeeds_and_one_byte_over_is_typed(tmp_path):
+    """The effective allowance is inclusive; one byte over is a reviewed refusal."""
+    rows = [source_row()]
+    expanded = len(input_bytes(rows))
+    settings = ManagedBatchSettings(
+        max_member_expanded_bytes=expanded,
+        max_total_expanded_bytes=expanded,
+    )
+    result = prepare_batch(*batch_input(tmp_path / "exact", [rows], compressed=True), settings)
+    assert result.members[0].preparation.expanded_bytes == expanded
+
+    over = batch_input(tmp_path / "over", [rows], compressed=True)
+    with pytest.raises(ManagedExpandedLimitError) as raised:
+        prepare_batch(
+            *over,
+            ManagedBatchSettings(
+                max_member_expanded_bytes=expanded - 1,
+                max_total_expanded_bytes=expanded - 1,
+            ),
+        )
+    assert raised.value.code is ErrorCode.FILE_TOO_LARGE
+    assert raised.value.limit_bytes == expanded - 1
+    assert raised.value.detail == (
+        "Expanded input exceeds the effective configured limit of "
+        f"{expanded - 1} bytes. Check the managed per-file and batch-total "
+        "expanded limits."
+    )
+    assert isinstance(raised.value.__cause__, AppException)
+
+
+def test_second_member_reports_the_remaining_batch_allowance(tmp_path):
+    """The published number is min(member allowance, remaining batch total).
+
+    Negative control for the configured member maximum: the second member sees
+    only the smaller remaining batch allowance, so substituting
+    ``max_member_expanded_bytes`` would name the wrong number.
+    """
+    rows = [source_row(), source_row()]
+    expanded = len(input_bytes([rows[0]]))
+    settings = ManagedBatchSettings(
+        max_member_expanded_bytes=expanded,
+        max_total_expanded_bytes=expanded * 2 - 1,
+    )
+    with pytest.raises(ManagedExpandedLimitError) as raised:
+        prepare_batch(
+            *batch_input(tmp_path, [[rows[0]], [rows[1]]], compressed=True), settings
+        )
+    assert raised.value.limit_bytes == expanded - 1
+    assert raised.value.limit_bytes < settings.max_member_expanded_bytes
+    assert f"limit of {expanded - 1} bytes" in raised.value.detail
+
+
+def test_exhausted_batch_total_keeps_the_untyped_generic_error(tmp_path):
+    """Documented scope: ``remaining <= 0`` is refused before the loader exists."""
+    rows = [source_row(), source_row()]
+    expanded = len(input_bytes([rows[0]]))
+    with pytest.raises(AppException) as raised:
+        prepare_batch(
+            *batch_input(tmp_path, [[rows[0]], [rows[1]]], compressed=True),
+            ManagedBatchSettings(
+                max_member_expanded_bytes=expanded,
+                max_total_expanded_bytes=expanded,
+            ),
+        )
+    assert not isinstance(raised.value, ManagedExpandedLimitError)
+    assert raised.value.code is ErrorCode.FILE_TOO_LARGE
+    assert raised.value.detail == "Managed expanded byte budget exceeded"
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_managed_expanded_limit_error_rejects_non_positive(value):
+    with pytest.raises(ValueError):
+        ManagedExpandedLimitError(value)
 
 
 def test_write_failure_closes_partial_and_preserves_other_execution(

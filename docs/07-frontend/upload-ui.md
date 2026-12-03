@@ -298,6 +298,15 @@ Behaviour that is deliberate and must not be "improved":
   own server percentage *and* its recorded transfer percentage (the progress it
   was expired at, not `0 %`), and is still not labelled "completed". A completed
   batch is the only terminal state shown at 100 % transfer.
+- **A bounded server error is echoed verbatim.** A failed managed batch shows
+  the server's reviewed detail, not a locally invented reason. An expanded-size
+  refusal names the effective byte limit — the per-file allowance or the remaining
+  batch-total allowance, whichever is smaller — as a fixed server construction.
+  The number is the configured limit, not a measurement of the file, and the text
+  never includes a path, filename or observed size. Other budget refusals
+  (compressed size, intermediate bytes, aggregate rows, member count, and an
+  exhausted batch total detected before a member is measured) keep the generic
+  *"Managed batch could not be processed"* text.
 - **Blank numeric cells raise a data-quality notice, not a failure.** When a
   member's status carries `blank_numeric_cells`, `ui/BatchProgress.tsx` renders one
   non-blocking warning per affected member naming the member file, the exact

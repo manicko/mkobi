@@ -55,7 +55,7 @@ from mkobi.services.managed_dashboard_guard import (
     package_data_state,
 )
 from mkobi.utils.batch_staging import BatchStaging
-from mkobi.utils.exceptions import AppException
+from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
 
 logger = logging.getLogger(__name__)
 
@@ -492,11 +492,18 @@ async def run_ingestion_batch(
                 and batch.generation == generation
                 and batch.execution_token == claim.token
             ):
+                # Positive allow-list: only reviewed typed details are
+                # publishable. Every other exception keeps the generic safe text,
+                # even when its code is FILE_TOO_LARGE.
                 failure = BatchFailure(
                     code=exc.code
                     if isinstance(exc, AppException)
                     else ErrorCode.PROCESSING_FAILED,
-                    detail="Managed batch could not be processed",
+                    detail=(
+                        exc.detail
+                        if isinstance(exc, ManagedExpandedLimitError)
+                        else "Managed batch could not be processed"
+                    ),
                 )
                 for member in await repo.members(batch_id, db):
                     if member.status == MemberState.PREPARING:

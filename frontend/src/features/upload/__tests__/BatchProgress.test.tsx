@@ -405,40 +405,59 @@ describe('finalization after every member is prepared', { timeout: SUITE_TIMEOUT
  * failure detail stay tied to that member's own reported state.
  */
 describe('transferred aggregate count', { timeout: SUITE_TIMEOUT_MS }, () => {
-  it('keeps 1 of 1 transferred after the only member failed, with the failure and member state intact', () => {
-    const { controller } = createControllerDouble(snapshot({
-      phase: 'idle',
-      view: view({
-        status: IngestionBatchStatus.FAILED,
-        code: 'failed',
-        server: { percent: 50, uploaded: 1, prepared: 0, total: 1 },
-        counts: { total: 1, uploaded: 1, prepared: 0, completed: 0, failed: 1 },
-        failureSource: 'member',
-        failure: { code: ErrorCode.PROCESSING_FAILED, detail: 'The date could not be parsed.' },
-        members: [{
-          ...memberView(0, 'invalid-date.csv'),
-          status: IngestionMemberStatus.FAILED,
+  it.each([
+    {
+      label: 'a processing failure',
+      code: ErrorCode.PROCESSING_FAILED,
+      detail: 'The date could not be parsed.',
+    },
+    {
+      label: 'an expanded-size refusal',
+      code: ErrorCode.FILE_TOO_LARGE,
+      detail:
+        'Expanded input exceeds the effective configured limit of 104857600 bytes. ' +
+        'Check the managed per-file and batch-total expanded limits.',
+    },
+  ])(
+    'keeps 1 of 1 transferred after the only member failed ($label), with the failure and member state intact',
+    ({ code, detail }) => {
+      const { controller } = createControllerDouble(snapshot({
+        phase: 'idle',
+        view: view({
+          status: IngestionBatchStatus.FAILED,
           code: 'failed',
-          transferred: false,
-          failure: { code: ErrorCode.PROCESSING_FAILED, detail: 'The date could not be parsed.' },
-        }],
-        result: null,
-      }),
-    }))
-    renderProgress(controller)
+          server: { percent: 50, uploaded: 1, prepared: 0, total: 1 },
+          counts: { total: 1, uploaded: 1, prepared: 0, completed: 0, failed: 1 },
+          failureSource: 'member',
+          failure: { code, detail },
+          members: [{
+            ...memberView(0, 'invalid-date.csv'),
+            status: IngestionMemberStatus.FAILED,
+            code: 'failed',
+            transferred: false,
+            failure: { code, detail },
+          }],
+          result: null,
+        }),
+      }))
+      renderProgress(controller)
 
-    const region = screen.getByRole('region', { name: /batch progress/i })
-    // The server confirmed it holds the bytes: the aggregate stays at one.
-    expect(within(region).getByText(/1 of 1 files transferred to the server/i)).toBeInTheDocument()
-    // The failure stays visible, at the batch and at the member.
-    expect(within(region).getByText(/the server reported this batch as failed/i)).toBeInTheDocument()
-    expect(within(region).getByText('The date could not be parsed.')).toBeInTheDocument()
-    expect(within(region).getByText(/^1\. invalid-date\.csv$/)).toBeInTheDocument()
-    // The held-by-server label is per-member state, so the failed member keeps it off.
-    expect(within(region).queryByText(/failed \(held by the server\)/i)).toBeNull()
-    expect(within(region).queryByText(/^failed$/i)).toBeInTheDocument()
-    expect(within(region).queryByText(/batch completed/i)).toBeNull()
-  })
+      const region = screen.getByRole('region', { name: /batch progress/i })
+      // The server confirmed it holds the bytes: the aggregate stays at one.
+      expect(within(region).getByText(/1 of 1 files transferred to the server/i)).toBeInTheDocument()
+      // The failure stays visible, at the batch and at the member.
+      expect(within(region).getByText(/the server reported this batch as failed/i)).toBeInTheDocument()
+      expect(within(region).getByText(detail)).toBeInTheDocument()
+      expect(within(region).getByText(/^1\. invalid-date\.csv$/)).toBeInTheDocument()
+      // The held-by-server label is per-member state, so the failed member keeps it off.
+      expect(within(region).queryByText(/failed \(held by the server\)/i)).toBeNull()
+      expect(within(region).queryByText(/^failed$/i)).toBeInTheDocument()
+      expect(within(region).queryByText(/batch completed/i)).toBeNull()
+      // A terminal failure offers no Load or retry affordance.
+      expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+      expect(within(region).queryByRole('button', { name: /retry/i })).toBeNull()
+    },
+  )
 
   it('renders 0 of 2 when the producer holds no uploaded members', () => {
     const { controller } = createControllerDouble(snapshot({

@@ -249,6 +249,32 @@ class FileUploadException(AppException):
         super().__init__(code=ErrorCode.FILE_UPLOAD_ERROR, detail=detail)
 
 
+class ManagedExpandedLimitError(AppException):
+    """Reviewed expanded-input refusal from managed batch preparation.
+
+    The constructor accepts only the positive effective byte limit and builds a
+    fixed client-safe sentence from it, so the detail carries no path, source
+    text or observed size and is safe to publish to a batch/member failure.
+    """
+
+    def __init__(self, limit_bytes: int) -> None:
+        if (
+            not isinstance(limit_bytes, int)
+            or isinstance(limit_bytes, bool)
+            or limit_bytes <= 0
+        ):
+            raise ValueError("limit_bytes must be a positive integer")
+        self.limit_bytes = limit_bytes
+        super().__init__(
+            code=ErrorCode.FILE_TOO_LARGE,
+            detail=(
+                "Expanded input exceeds the effective configured limit of "
+                f"{limit_bytes} bytes. Check the managed per-file and batch-total "
+                "expanded limits."
+            ),
+        )
+
+
 class AuthenticationException(AppException):
     """Exception raised for authentication failures."""
 

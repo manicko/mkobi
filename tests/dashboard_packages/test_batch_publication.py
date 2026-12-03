@@ -13,7 +13,12 @@ from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.repositories.dashboard_filter_values_repo import (
     DashboardFilterValuesRepository,
 )
-from mkobi.models.enums import ErrorCode, FileExtensionEnum, IngestionBatchStatus as State
+from mkobi.models.enums import (
+    ErrorCode,
+    FileExtensionEnum,
+    IngestionBatchStatus as State,
+    IngestionMemberStatus as MemberState,
+)
 from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.services.managed_dashboard_guard import (
@@ -1440,3 +1445,99 @@ async def test_settlement_refuses_an_expired_batch_lifetime(
 def config_of(case):
     """The managed configuration of a publication case."""
     return case[3]
+
+
+async def test_expanded_limit_refusal_publishes_the_effective_limit(managed_case):
+    """A checked_scan refusal settles with the reviewed typed detail.
+
+    Negative control for the old generic assignment: the assertions below fail
+    if the worker replaces ``ManagedExpandedLimitError.detail`` with
+    "Managed batch could not be processed".
+    """
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+
+    maker, _service, _activated, config = managed_case
+    await run(managed_case, await admit(managed_case, [[source_row()]]))
+    before = await snapshot(managed_case)
+    limit = 64
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"max_member_expanded_bytes": limit}
+    )
+    batch = await admit(managed_case, [[source_row()], [source_row()]])
+    result = await run(managed_case, batch)
+
+    expected = (
+        "Expanded input exceeds the effective configured limit of "
+        f"{limit} bytes. Check the managed per-file and batch-total "
+        "expanded limits."
+    )
+    assert result.status == State.FAILED
+    assert result.error is not None
+    assert result.error.code == ErrorCode.FILE_TOO_LARGE
+    assert result.error.detail == expected
+    assert result.result is None and result.progress < 100
+
+    failed = [m for m in result.members if m.status == MemberState.FAILED]
+    assert len(failed) == 1
+    assert failed[0].ordinal == 0
+    assert failed[0].error is not None
+    assert failed[0].error.code == ErrorCode.FILE_TOO_LARGE
+    assert failed[0].error.detail == expected
+    remaining = [m for m in result.members if m.ordinal != 0]
+    assert remaining
+    assert all(
+        m.status == MemberState.UPLOADED and m.error is None for m in remaining
+    )
+
+    assert await snapshot(managed_case) == before, "the prior publication changed"
+    async with maker() as db:
+        current = await IngestionBatchRepository().get(batch.id, db)
+    assert current.status == State.FAILED and current.result is None
+    assert current.generation == batch.generation
+    assert current.execution_token is None
+    assert current.lease_deadline is None
+
+
+async def test_unrelated_file_too_large_exception_keeps_generic_text(
+    managed_case, monkeypatch
+):
+    """Only the reviewed typed detail is publishable; a plain AppException is not."""
+    from mkobi.utils.exceptions import AppException
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    _maker, _service, _activated, _config = managed_case
+    batch = await admit(managed_case, [[source_row()]])
+
+    def refuse(*_args, **_kwargs):
+        raise AppException(
+            code=ErrorCode.FILE_TOO_LARGE, detail="/synthetic/private.csv"
+        )
+
+    monkeypatch.setattr(worker, "prepare_batch", refuse)
+    result = await run(managed_case, batch)
+    assert result.status == State.FAILED
+    assert result.error is not None
+    assert result.error.code == ErrorCode.FILE_TOO_LARGE
+    assert result.error.detail == "Managed batch could not be processed"
+
+
+async def test_unexpected_error_with_secret_keeps_generic_text(
+    managed_case, monkeypatch
+):
+    """An unexpected exception never leaks its text into the public detail."""
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    _maker, _service, _activated, _config = managed_case
+    batch = await admit(managed_case, [[source_row()]])
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("secret=/synthetic/private.csv token=abc123")
+
+    monkeypatch.setattr(worker, "prepare_batch", explode)
+    result = await run(managed_case, batch)
+    assert result.status == State.FAILED
+    assert result.error is not None
+    assert result.error.code == ErrorCode.PROCESSING_FAILED
+    assert result.error.detail == "Managed batch could not be processed"
+    assert "synthetic" not in result.error.detail
+    assert "token" not in result.error.detail

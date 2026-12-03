@@ -1,0 +1,92 @@
+id: '205'
+title: Show the effective expanded-data limit when managed preparation refuses a file
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: bugfix
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/76-theiss-development-import-limits.md
+source_section: Development decisions and ready tasks
+problem: >-
+  Batch 5f931aab-2851-4212-a35e-8c24b59cba5d failed in checked_scan because the
+  effective expanded limit was 104857600 bytes. The worker retains FILE_TOO_LARGE
+  but discards every detail, persisting only Managed batch could not be processed
+  on the batch and active member. Existing UI already renders those detail fields.
+files:
+  - path: src/mkobi/utils/exceptions.py
+    purpose: Narrow reviewed managed expanded-limit exception subtype.
+  - path: src/mkobi/data/processing/package_batch.py
+    targets: [_prepare_member]
+    purpose: Translate the checked_scan size refusal at its exact managed boundary.
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets: [run_ingestion_batch]
+    purpose: Preserve detail only for the reviewed typed failure.
+  - path: tests/dashboard_packages/test_batch_preparation.py
+  - path: tests/dashboard_packages/test_batch_publication.py
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+  - path: docs/07-frontend/upload-ui.md
+architecture:
+  - >-
+    Add a small ManagedExpandedLimitError subtype of AppException. Its
+    constructor accepts only the positive effective limit_bytes integer and
+    constructs a fixed English client-safe message and FILE_TOO_LARGE code.
+    No caller-supplied arbitrary detail, path, source value or exception string.
+    Keep the existing BatchFailure DTO/JSON shape and frontend type mirrors.
+  - >-
+    Catch AppException only around loader.checked_scan in _prepare_member.
+    Translate only FILE_TOO_LARGE to the typed subtype using
+    loader.config.max_file_size. That is the actual min(member allowance,
+    remaining total allowance), not necessarily the configured member maximum.
+    Retain the original cause in private logs; other errors propagate unchanged.
+  - >-
+    Use wording such as Expanded input exceeds the effective configured limit
+    of 104857600 bytes. Check the managed per-file and batch-total expanded
+    limits. Format only the validated integer. Do not claim the first over-limit
+    chunk count is the whole expanded file size, or mislabel it compressed size.
+  - >-
+    The worker preserves constructed detail only for ManagedExpandedLimitError.
+    Unknown exceptions and ordinary AppException details remain the existing
+    generic safe message, even if their code is FILE_TOO_LARGE. Keep code,
+    logging, leases, ownership/CAS, deadline classification and cleanup unchanged.
+  - >-
+    No filename/provider/column-specific behavior, regex parsing of exception
+    text, broad safe-error catalog, new API endpoint, schema migration, cap
+    increase, validation bypass or production frontend change is required.
+acceptance_criteria:
+  - >-
+    Use small deterministic valid gzip inputs and injected byte limits. Prove
+    exact-bound input succeeds, one-byte-over fails with the effective numeric
+    limit, and a second member exceeding the remaining batch allowance reports
+    that smaller allowance. Do not allocate 100 MiB or use private fixtures.
+  - >-
+    A real worker/repository test settles the owned batch and active member
+    with FILE_TOO_LARGE and the same safe actionable detail. Status/API projection
+    retains it; result is null, prior publication/revision and rows are unchanged,
+    remaining members are not marked as individually failed, and cleanup is owned.
+  - >-
+    Negative controls fail with the original generic-detail assignment and with
+    the configured member maximum substituted for the effective remaining limit.
+    An unrelated AppException and an unexpected error containing a synthetic
+    secret/path must still yield the generic public message without those values.
+  - >-
+    A rendered BatchProgress regression consumes the normal projected failure
+    and shows the safe batch/member text next to the filename and the truthful
+    transferred count. Do not invent transfer failures, retry the write or expose
+    a Load action on a terminal failed batch.
+  - >-
+    Run focused lazy-loader/preparation/publication and upload-progress tests,
+    applicable backend lint/typecheck and frontend checks for changed tests.
+    Explain the bounded error behavior in upload-ui docs. A whole import or
+    performance benchmark is not required from the implementor.
+handoff: >-
+  Codex verifies live safe refusal under a small controlled limit and successful
+  recovery with the env-configured approved bounds after 204. Previously stored historical
+  generic errors are not rewritten; the new behavior applies to new attempts.
+ownership: >-
+  You are not alone in the workspace. Preserve all parallel agent changes,
+  especially recent preparation/performance work; make the smallest boundary
+  edits. Task 204 owns deployment env wiring and configuration guides. Do not modify live user
+  data, retry their batch, edit performance plan 72 or take architecture tasks.
