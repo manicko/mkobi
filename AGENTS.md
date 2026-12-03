@@ -30,8 +30,8 @@ alwaysApply: true
 9. **Type Safety Everywhere**  
    Use strict TypeScript on frontend and Pydantic v2 + type hints on backend. Share types via OpenAPI. Avoid `any` completely.
 
-10. **StrEnum for All Constants**  
-   All fixed values and settings must use `Enum` or `StrEnum` instead of dicts and lists. Keep them separately in models. 
+10. **Typed Constants and Vocabulary**
+   Use Enum/StrEnum for closed vocabulary and appropriate numeric types for numeric constants. Name meaningful internal constants in their owning modules; do not extract every literal or turn deployment policy into a fixed enum.
 
 11. **Pydantic**  
     All models and validation use Pydantic v2 (DTO/validation layer at system boundaries: bot input, settings schemas, future API). Django ORM remains the persistence layer for standard CRUD operations. 
@@ -57,8 +57,8 @@ alwaysApply: true
 18. **Agent-First / API Parity Rule**
     Every user-facing action must be accessible programmatically via an API, CLI, or callable function, sharing the same business logic as the UI. All filters, sorting, pagination, and search must be testable without browser automation. 
 
-## Code navigation
+19. **Configuration Ownership and Contract Synchronization**
+    Follow [the configuration standard](docs/06-backend/configuration-management-standard.md). Give each setting one authority; classify operational, infrastructure, internal, derived, contract, design and secret values. Supported deployment-varying controls use validated ENV settings; internal bounds and design tokens stay locally owned. Derive dependent values, propagate settings explicitly, expose only needed runtime capabilities and generate client contracts from OpenAPI. Keep inventory metadata and scoped drift/override tests aligned. Never expose secrets or introduce a separate configuration service. The standard is a target; do not claim pending enforcement is implemented.
 
-- Prefer Serena for semantic code navigation, symbol lookup,
-  reference analysis, and refactoring.
+
 
