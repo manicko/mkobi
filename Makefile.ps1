@@ -210,10 +210,10 @@ function Invoke-Up {
         return
     }
 
-    # A non-zero exit is one of two failures: an interpolation/setup error (the
-    # stack never started) or a genuine health timeout (the stack started and did
-    # not become healthy within $UpTimeout). Only the second is a timeout; the
-    # first must be reported verbatim so the operator sees the real cause.
+    # A non-zero exit is one of three failures: an interpolation/setup error (the
+    # stack never started), a startup crash loop (a service exits or restarts),
+    # or a genuine health timeout (the stack started and did not become healthy
+    # within $UpTimeout). Only the last is a slow start.
     $outputText = ($upOutput | Out-String)
     $isInterpolation = $outputText -match 'interpolating|lacks a value|missing a value|is required'
     $upOutput | ForEach-Object { Write-Host $_ }
@@ -225,6 +225,25 @@ function Invoke-Up {
     }
 
     Write-Host "The dev stack did not become healthy within $UpTimeout seconds (docker compose returned $upExit)." -ForegroundColor Red
+
+    # Print the project container status, never `config` (it prints credentials)
+    # or `logs` (a traceback can echo configuration values). `ps -a` carries only
+    # names, state and ports, so it is safe to print automatically.
+    $statusOutput = docker compose @DevCompose ps -a 2>&1
+    $statusOutput | ForEach-Object { Write-Host $_ }
+    $statusText = ($statusOutput | Out-String)
+
+    # `Restarting` or a non-zero exit means a service is crash-looping at
+    # startup, which a longer wait cannot fix. `migrate` exits 0 by design, so
+    # `Exited (0)` is not a crash, and a running-but-unhealthy container is not
+    # matched either: it may still become healthy.
+    if ($statusText -match 'Restarting' -or $statusText -match 'Exited \([1-9]') {
+        Write-Host "A service is crash-looping at startup (Restarting or a non-zero exit), not starting slowly." -ForegroundColor Red
+        Write-Host "Raising --wait-timeout will not help. Read the cause with '.\Makefile.ps1 logs <service>' (e.g. app, rq-worker, db)." -ForegroundColor Red
+        $global:LASTEXITCODE = $upExit
+        return
+    }
+
     Write-Host "Docker Compose reported the failing service and reason above. Next steps:"
     Write-Host "  .\Makefile.ps1 ps            - container and health status"
     Write-Host "  .\Makefile.ps1 logs <service>  - logs for the failing service (db, app, redis, rq-worker, frontend)"
