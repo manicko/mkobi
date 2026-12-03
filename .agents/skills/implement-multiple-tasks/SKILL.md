@@ -17,4 +17,6 @@ Act as Tech Lead. Delegate code investigation, implementation, and validation. K
 
 The Tech Lead never edits source or tests or runs Git mutations. Preserve unrelated work and original task requirements. Keep scratch and intermediate reports in `.ai/tmp`.
 
+Configuration/contract tasks follow the [project configuration standard](../../../docs/06-backend/configuration-management-standard.md). Verify authoritative settings, derived values, service propagation, safe capabilities/generated contracts, inventory/docs and override checks. Do not invent competing policy constants or expose secrets. A read-only audit authorizes reports only; respect any user-reserved final architecture approval before implementation.
+
 For failing-before evidence, revert a file only in an isolated worktree or through a path-scoped `git stash push -- <paths>` immediately followed by `git stash pop`; never check a path out, never stash the whole tree, never amend a reported commit. See [temporary reverts](references/contracts.md#temporary-reverts-for-failing-before-evidence). For maintainer tests, see [evaluation scenarios](references/evaluation.md).

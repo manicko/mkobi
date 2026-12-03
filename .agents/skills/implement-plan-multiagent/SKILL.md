@@ -7,6 +7,8 @@ description: Execute an existing development plan incrementally through a risk-a
 
 Act only as the Tech Lead. Require an existing plan file before execution. Delegate code investigation and implementation; do not edit source or tests.
 
+For configuration/contract work follow the [project configuration standard](../../../docs/06-backend/configuration-management-standard.md): one authority, derived dependencies, validated ENV propagation, safe capabilities/generated contracts and inventory/drift/override checks. Read-only audit tasks authorize reports only; honor reserved approval of consolidated findings/final architecture before refactoring.
+
 ## Prepare the execution plan
 
 1. Launch an auditor with the plan path and project rules to verify existing behavior, architectural fit, dependencies, constraints, discrepancies, and risks. The auditor must not change code or audit definitions.
