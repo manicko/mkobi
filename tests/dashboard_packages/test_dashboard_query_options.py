@@ -9,14 +9,12 @@ true complete-relation total alongside a bounded sorted page.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from dataclasses import replace
 
 import pytest
-from sqlalchemy import delete, event, text
+from sqlalchemy import delete
 
 from mkobi.db.models.aggregated_data import AggregatedData
-from mkobi.db.repositories.dashboard_query_repo import _OPTION_VOCABULARY_WORK_MEM
 from mkobi.models.dashboard_query import DashboardPackageQueryRequest, QueryOptionControl
 from mkobi.models.enums import DashboardQueryRowStatus
 from tests.dashboard_packages import query_fixtures as fx
@@ -63,32 +61,6 @@ async def _assert_grouped_matches_legacy(service, result, body, options):
     for grouped, page_request in zip(response.options, options, strict=True):
         legacy = await _legacy_page(service, result, request, page_request)
         assert grouped.model_dump() == legacy.model_dump(), page_request.control_id
-
-
-@contextmanager
-def _capture_statements(maker):
-    """Record every executed statement in order, including utility statements."""
-    engine = maker.kw["bind"].sync_engine
-    statements: list[tuple[str, tuple[object, ...]]] = []
-
-    def record(_connection, _cursor, statement, parameters, _context, _executemany):
-        statements.append((statement, tuple(parameters or ())))
-
-    event.listen(engine, "after_cursor_execute", record)
-    try:
-        yield statements
-    finally:
-        event.remove(engine, "after_cursor_execute", record)
-
-
-def _statement_kind(statement: str, parameters: tuple[object, ...]) -> str:
-    if "unnest(" in statement:
-        return "option"
-    if "set_config" in statement and "work_mem" in str(parameters):
-        return "set" if _OPTION_VOCABULARY_WORK_MEM in str(parameters) else "reset"
-    if "aggregated_data" in statement and statement.lstrip().lower().startswith("select"):
-        return "data"
-    return "other"
 
 
 # --- options-only discovery -------------------------------------------------
@@ -516,40 +488,3 @@ async def test_grouped_option_pass_issues_one_statement_per_shared_context(manag
                        profile_year=2026,
                        options=_control_options("category", "entity_ids", "audience", "profile-year"))
     assert len([read for read in selected if "unnest(" in read.sql]) == 3
-
-
-async def test_option_work_mem_is_confined_to_the_vocabulary_statement(managed_query_env):
-    """The raised work_mem brackets the option statement only and is restored."""
-    maker, _, service, result = managed_query_env
-    with _capture_statements(maker) as statements:
-        await _options(service, result, options=_control_options(
-            "category", "audience", "entity_ids", "profile-year", "period"))
-    kinds = [_statement_kind(statement, parameters) for statement, parameters in statements]
-    assert kinds.count("set") == 1 and kinds.count("reset") == 1
-    option_index = kinds.index("option")
-    set_index = kinds.index("set")
-    reset_index = kinds.index("reset")
-    assert set_index < option_index < reset_index
-    # No data statement runs while the raised setting is active except the option
-    # statement; the period bounds and coverage run after the restore.
-    assert kinds[set_index + 1:reset_index] == ["option"]
-    assert "data" in kinds[reset_index:]
-
-    # The direct repository call restores the transaction's connection default.
-    definition = result.binding.snapshot
-    graph_id = result.binding.runtime_ids.graphs[definition.layout.sections[0].chart_ids[0]]
-    request = DashboardPackageQueryRequest(chart_ids=[], entity_scope=fx.entity_scope())
-    scope_base = service._base_scope(request, definition)
-    control = next(control for control in definition.filters if control.id == "entity_ids")
-    context = service._option_context(control, scope_base)
-    spec = service._option_vocabulary_request(
-        control, QueryOptionControl(control_id="entity_ids"),
-        service._data_vocabulary_key(control, request), request,
-    )
-    async with service._session_factory() as db:
-        before = await db.scalar(text("SHOW work_mem"))
-        await service.repo.option_vocabularies(
-            graph_id, result.dashboard_id, context, [spec], db, finite_date_bounds=False,
-        )
-        after = await db.scalar(text("SHOW work_mem"))
-    assert after == before

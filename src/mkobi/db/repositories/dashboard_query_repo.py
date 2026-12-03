@@ -52,7 +52,6 @@ from sqlalchemy import (
     lateral,
     literal,
     literal_column,
-    null,
     or_,
     select,
     true,
@@ -84,23 +83,6 @@ _PROFILE_SEGMENT_KEYS = frozenset(
 )
 #: The distinct-text vocabularies the grouped option pass can compute.
 _OPTION_VOCABULARY_KEYS = frozenset({_CATEGORY, _AUDIENCE, _ADVERTISER, _BRAND, "year"})
-
-#: Statement-local working memory for the grouped option-vocabulary pass.
-#:
-#: The pass reads one frozen mapped graph once and unpivots it into
-#: ``(control, value)`` rows, so the result sets are tiny (audience 7, category
-#: 6, brand 41, year 3 distinct values on the production fixture) while the
-#: deduplication state is proportional to the graph's row count. This is an
-#: internal algorithmic bound, not a deployment-varying control: it is applied
-#: statement-locally (``set_config(..., true)``) and restored immediately, so
-#: chart statements, coverage and the connection default are unaffected. The
-#: production-fixture measurement (EXPLAIN ANALYZE, BUFFERS) shows the plan
-#: deduplicating through a hash aggregate and sorting only the 57 distinct rows
-#: at 27 kB peak memory, with 4 MB and 16 MB statement times within run-to-run
-#: noise (1.29-1.43 s); the raised value is therefore bounded headroom for
-#: planner/cardinality variation, not the source of the win. Keep this the single
-#: default; it is deliberately not exposed as a setting.
-_OPTION_VOCABULARY_WORK_MEM = "16MB"
 
 
 @dataclass(frozen=True)
@@ -1214,11 +1196,10 @@ class DashboardQueryRepository:
         paginated in Python.
 
         One statement replaces a count, a page and (with a selection) a validity
-        statement per control. The larger ``work_mem`` is scoped to this
-        statement and restored immediately, so chart and coverage statements in
-        the same request transaction keep the connection default. A failed
-        statement aborts the read transaction, and its rollback discards the
-        local setting with it, so nothing can leak to later work.
+        statement per control, and it runs under the connection's default
+        ``work_mem``: the plan deduplicates through a hash aggregate and sorts
+        only the handful of distinct rows, so no statement-local tuning is
+        required.
         """
         if not requests:
             return []
@@ -1292,13 +1273,7 @@ class DashboardQueryRepository:
             .where(or_(windowed.c.rank == 1, page, *membership))
             .order_by(windowed.c.control, windowed.c.rank)
         )
-        await db.execute(select(func.set_config(
-            literal("work_mem"), literal(_OPTION_VOCABULARY_WORK_MEM), literal(True),
-        )))
         transferred = list((await db.execute(statement)).all())
-        await db.execute(select(func.set_config(
-            literal("work_mem"), cast(null(), String()), literal(True),
-        )))
         observed: list[set[str]] = [set() for _ in requests]
         pages: list[list[str]] = [[] for _ in requests]
         totals: list[int] = [0 for _ in requests]
