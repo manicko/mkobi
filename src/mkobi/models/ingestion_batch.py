@@ -21,6 +21,12 @@ from mkobi.models.enums import (
 # with a letter), so a reader that addresses measures by name never matches it.
 COVERAGE_KEY = "__mkobi_coverage"
 
+# Maximum display-name length of one declared member, in Unicode code points.
+# One bound serves both declarations -- the accepted inventory and the public
+# create request -- and the admission JSON envelope derives its per-member
+# allowance from this same published bound, so the three cannot drift apart.
+BATCH_FILENAME_MAX_CHARS = 255
+
 
 class BatchContract(BaseModel):
     """Validated immutable operation input."""
@@ -42,7 +48,7 @@ class BatchMemberDeclaration(BatchContract):
 
     id: UUID
     ordinal: int = Field(ge=0)
-    filename: str = Field(min_length=1, max_length=255)
+    filename: str = Field(min_length=1, max_length=BATCH_FILENAME_MAX_CHARS)
     extension: FileExtensionEnum
 
     @model_validator(mode="after")
@@ -441,7 +447,7 @@ class PreparedGraphChunk(BatchContract):
 class BatchInput(BatchContract):
     """A client may declare only a display name and a supported input kind."""
 
-    filename: str = Field(min_length=1, max_length=255)
+    filename: str = Field(min_length=1, max_length=BATCH_FILENAME_MAX_CHARS)
     extension: FileExtensionEnum
 
     @model_validator(mode="after")
