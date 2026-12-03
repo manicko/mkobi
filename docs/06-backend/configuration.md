@@ -17,6 +17,10 @@ related:
 
 # Configuration
 
+The approved [Configuration Management Standard](configuration-management-standard.md)
+defines project-wide ownership and synchronization. Its enforcement is pending
+audit and final architecture approval; this document describes existing behavior.
+
 ## Purpose
 
 This document describes how the application loads configuration: the multi-source

@@ -20,6 +20,9 @@ related:
 
 # Backend Architecture
 
+Configuration changes follow the approved [project-wide configuration standard](configuration-management-standard.md).
+Its target enforcement remains subject to the configuration audit and final architecture approval.
+
 ## Overview
 
 The backend follows **Clean Architecture** principles with a strict layered design. FastAPI serves as the HTTP layer, delegating all business logic to the service layer, which in turn coordinates data access through repositories.

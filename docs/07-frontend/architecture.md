@@ -19,6 +19,9 @@ related:
 
 # Frontend Architecture
 
+Configuration and client contracts follow the approved [project-wide configuration standard](../06-backend/configuration-management-standard.md).
+Its target enforcement remains subject to the configuration audit and final architecture approval.
+
 ## Overview
 
 The frontend is a React 18+ Single Page Application (SPA) built with TypeScript and Vite. It communicates with the FastAPI backend exclusively through a REST API over HTTPS/JSON.
