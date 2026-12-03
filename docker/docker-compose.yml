@@ -385,8 +385,10 @@ services:
   # This service is production-only (profiles: [production]).
   #
   # The base image is still pinned by digest (resolved from the registry on
-  # 2026-10-05 with ``docker buildx imagetools inspect nginx:1.27-alpine
-  # --format '{{.Manifest.Digest}}'``) and is the ``FROM`` of the
+  # 2026-12-03 with ``docker buildx imagetools inspect nginx:1.30.8-alpine
+  # --format '{{.Manifest.Digest}}'``, which returned
+  # sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3)
+  # and is the ``FROM`` of the
   # ``frontend-nginx`` stage; ``image:`` names the locally-built tag so a
   # rollback selects a real artefact (mkobi/nginx:<tag>) that packages both the
   # server and the bundle.

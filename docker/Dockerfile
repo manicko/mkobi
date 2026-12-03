@@ -216,7 +216,7 @@ CMD ["pytest", "tests/", "-v"]
 # The base is the edge's own image, pinned by the same digest the compose file
 # carries, so a rollback selects a real tag (mkobi/nginx:<tag>) that packages
 # both the server and the bundle it serves.
-FROM nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 AS frontend-nginx
+FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3 AS frontend-nginx
 
 # The bundle is served from the image's own document root, which is the only
 # carrier in production. The build fails loudly if the frontend never produced

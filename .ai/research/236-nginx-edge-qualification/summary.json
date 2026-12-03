@@ -1,0 +1,1306 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-03T23:03:52Z",
+  "verdict": "findings",
+  "exit_code": 1,
+  "git_revision": "592194d8",
+  "git_worktree_clean": false,
+  "daemon": {
+    "storage_driver": "overlayfs",
+    "driver_type": "io.containerd.snapshotter.v1"
+  },
+  "release_identity_note": "Locally built project images are identified by image ID plus git revision. On the containerd image store a repo digest may repeat the image ID without the image ever being pushed; that is not a registry-promoted artifact and does not by itself satisfy a release handoff based on exact qualified image digests.",
+  "scanner": {
+    "image": "ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
+    "version": "unknown"
+  },
+  "severity_threshold": [
+    "HIGH",
+    "CRITICAL"
+  ],
+  "offline": true,
+  "allow_stale_db": false,
+  "db": {
+    "status": "fresh",
+    "version": 2,
+    "updated_at": "2026-12-03T13:06:23.121645681Z",
+    "next_update": "2026-12-04T13:06:23.121645441Z",
+    "downloaded_at": "2026-12-03T14:38:32.798667337Z"
+  },
+  "targets": [
+    {
+      "target": "uv.lock",
+      "kind": "lockfile",
+      "report": "uv-lock.json",
+      "sha256": "9d77ddada3fe45a65829e05a64cfebc99feedc7962467884ae5c2162651c616b",
+      "status": "findings",
+      "error": null,
+      "findings": [
+        {
+          "severity": "CRITICAL",
+          "vulnerability_id": "CVE-2026-102268",
+          "package": "pyjwt",
+          "installed_version": "2.13.0",
+          "fixed_version": "2.14.0",
+          "title": "pyjwt: PyJWT: Authentication bypass via improper public key validation"
+        },
+        {
+          "severity": "CRITICAL",
+          "vulnerability_id": "CVE-2026-63374",
+          "package": "anyio",
+          "installed_version": "4.13.0",
+          "fixed_version": "4.14.2",
+          "title": "anyio: AnyIO: TLS certificate spoofing via improper internationalized domain name encoding"
+        },
+        {
+          "severity": "CRITICAL",
+          "vulnerability_id": "CVE-2026-85394",
+          "package": "python-jose",
+          "installed_version": "3.5.0",
+          "fixed_version": null,
+          "title": "jose: python-jose: python-jose through 3.5.0 Algorithm Confusion via DER-encoded Public Key as HMAC Secret"
+        },
+        {
+          "severity": "CRITICAL",
+          "vulnerability_id": "GHSA-6q48-6c7w-9gw2",
+          "package": "certifi",
+          "installed_version": "2026.5.20",
+          "fixed_version": "2026.10.18",
+          "title": "certifi bundles emSign root CAs with compromised intermediate CA keys"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2024-23342",
+          "package": "ecdsa",
+          "installed_version": "0.19.2",
+          "fixed_version": null,
+          "title": "python-ecdsa: vulnerable to the Minerva attack"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-102266",
+          "package": "pyjwt",
+          "installed_version": "2.13.0",
+          "fixed_version": "2.14.0",
+          "title": "pyjwt: pyjwt: Authentication bypass via empty HMAC key acceptance"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-102267",
+          "package": "pyjwt",
+          "installed_version": "2.13.0",
+          "fixed_version": "2.14.0",
+          "title": "pyjwt: pyjwt: Verification key substitution via unvalidated JWKS redirects"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-102271",
+          "package": "pyjwt",
+          "installed_version": "2.13.0",
+          "fixed_version": "2.14.0",
+          "title": "pyjwt: PyJWT: Authentication bypass via acceptance of DER public keys as HMAC secrets"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-102272",
+          "package": "pyjwt",
+          "installed_version": "2.13.0",
+          "fixed_version": "2.14.0",
+          "title": "pyjwt: pyjwt: Token forgery via improper Unicode byte-order mark handling"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-102273",
+          "package": "pyjwt",
+          "installed_version": "2.13.0",
+          "fixed_version": "2.14.0",
+          "title": "pyjwt: pyjwt: Token forgery via acceptance of public JWK containers as HMAC secrets"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-114605",
+          "package": "dnspython",
+          "installed_version": "2.8.0",
+          "fixed_version": "2.9.0",
+          "title": "dnspython: dnspython: Denial of Service via excessive DNS compression pointer traversal"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-119194",
+          "package": "pyasn1",
+          "installed_version": "0.6.3",
+          "fixed_version": "0.6.5",
+          "title": "pyasn1: pyasn1: Denial of Service via hash collisions in schemaless decoding"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-119195",
+          "package": "pyasn1",
+          "installed_version": "0.6.3",
+          "fixed_version": "0.6.5",
+          "title": "pyasn1: pyasn1: Denial of Service via quadratic processing of fragmented ASN.1 data"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-119196",
+          "package": "pyasn1",
+          "installed_version": "0.6.3",
+          "fixed_version": "0.6.5",
+          "title": "pyasn1: pyasn1: Denial of Service via constructed bit string decoding"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-119197",
+          "package": "pyasn1",
+          "installed_version": "0.6.3",
+          "fixed_version": "0.6.5",
+          "title": "pyasn1: pyasn1: Denial of Service via quadratic complexity in binary REAL decoding"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-128089",
+          "package": "dnspython",
+          "installed_version": "2.8.0",
+          "fixed_version": "2.9.2",
+          "title": "dnspython is a DNS toolkit for Python. Prior to version 2.9.2, the fro ..."
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-59884",
+          "package": "pyasn1",
+          "installed_version": "0.6.3",
+          "fixed_version": "0.6.4",
+          "title": "python-pyasn1: pyasn1: Denial of Service via crafted BER input"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-59885",
+          "package": "pyasn1",
+          "installed_version": "0.6.3",
+          "fixed_version": "0.6.4",
+          "title": "pyasn1: python-pyasn1: pyasn1: Denial of Service via crafted ASN.1 OBJECT IDENTIFIER"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-59886",
+          "package": "pyasn1",
+          "installed_version": "0.6.3",
+          "fixed_version": "0.6.4",
+          "title": "pyasn1: pyasn1: Denial of Service via crafted ASN.1 REAL values"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-97687",
+          "package": "urllib3",
+          "installed_version": "2.7.0",
+          "fixed_version": "2.8.0",
+          "title": "urllib3: urllib3: Traffic interception via HTTPS proxy TLS configuration override"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-97689",
+          "package": "urllib3",
+          "installed_version": "2.7.0",
+          "fixed_version": "2.8.0",
+          "title": "urllib3: urllib3: Denial of Service via unbounded memory allocation in chunk parser"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "GHSA-pxh4-856f-4h89",
+          "package": "pyjwt",
+          "installed_version": "2.13.0",
+          "fixed_version": "2.14.0",
+          "title": "PyJWT: HS256/384/512 verify accepts empty HMAC key via oct JWK (PyJWK/PyJWKClient) enabling token forgery"
+        }
+      ],
+      "finding_count": 22,
+      "dev_dependency": {
+        "manifest": "pyproject.toml",
+        "candidate": "mypy",
+        "detected": true,
+        "declared_count": 12
+      }
+    },
+    {
+      "target": "package-lock.json",
+      "kind": "lockfile",
+      "report": "package-lock.json",
+      "sha256": "4834790f0c73d2837067477844bdfbafc6808bd9574fb9241a12feecffc2f298",
+      "status": "findings",
+      "error": null,
+      "findings": [
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-102276",
+          "package": "brace-expansion",
+          "installed_version": "5.0.6",
+          "fixed_version": "5.0.10, 3.0.7, 2.1.5, 1.1.19",
+          "title": "brace-expansion: brace-expansion: Denial of Service via stack exhaustion from crafted brace patterns"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-102278",
+          "package": "brace-expansion",
+          "installed_version": "5.0.6",
+          "fixed_version": "5.0.11, 3.0.8, 2.1.6, 1.1.20",
+          "title": "brace-expansion: brace-expansion: Denial of Service via uncontrolled recursion in nested brace patterns"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-13149",
+          "package": "brace-expansion",
+          "installed_version": "5.0.6",
+          "fixed_version": "5.0.7, 1.1.16, 2.1.2",
+          "title": "brace-expansion: Brace-expansion: Denial of Service due to exponential-time complexity"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-14257",
+          "package": "brace-expansion",
+          "installed_version": "5.0.6",
+          "fixed_version": "5.0.8, 3.0.3, 2.1.3, 1.1.17",
+          "title": "brace-expansion: Brace-expansion: Denial of Service via memory exhaustion in expand() function"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-59869",
+          "package": "js-yaml",
+          "installed_version": "4.1.1",
+          "fixed_version": "3.15.0, 4.3.0",
+          "title": "js-yaml: js-yaml: Denial of Service via crafted YAML documents"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-69152",
+          "package": "brace-expansion",
+          "installed_version": "5.0.6",
+          "fixed_version": "1.1.18, 2.1.4, 3.0.6, 5.0.9",
+          "title": "brace-expansion: DoS via unbounded intermediate arrays, bypassing the CVE-2026-14257 mitigation"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-84375",
+          "package": "js-yaml",
+          "installed_version": "4.1.1",
+          "fixed_version": "4.3.2, 3.15.2",
+          "title": "js-yaml: js-yaml: Denial of Service vulnerability in YAML parsing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "GHSA-5p4m-2wfm-xmqj",
+          "package": "js-yaml",
+          "installed_version": "4.1.1",
+          "fixed_version": "4.3.1, 3.15.1",
+          "title": "JS-YAML: Quadratic CPU consumption in !!omap resolution (3.x and 4.x) \u2014 CVE-2026-59870 fix not backported"
+        }
+      ],
+      "finding_count": 8,
+      "dev_dependency": {
+        "manifest": "package.json",
+        "candidate": "@types/js-yaml",
+        "detected": true,
+        "declared_count": 7
+      }
+    },
+    {
+      "target": "frontend/package-lock.json",
+      "kind": "lockfile",
+      "report": "frontend-package-lock.json",
+      "sha256": "254fe00fde6851454245b98a869e47333d7739be47270f9650d8a13bb0b6296e",
+      "status": "findings",
+      "error": null,
+      "findings": [
+        {
+          "severity": "CRITICAL",
+          "vulnerability_id": "CVE-2026-137199",
+          "package": "cross-spawn",
+          "installed_version": "7.0.6",
+          "fixed_version": "7.1.0, 6.0.7",
+          "title": "cross-spawn: cross-spawn: Command injection on Windows when spawning batch files"
+        },
+        {
+          "severity": "CRITICAL",
+          "vulnerability_id": "CVE-2026-85061",
+          "package": "maplibre-gl",
+          "installed_version": "4.7.1",
+          "fixed_version": "6.4.1, 5.24.1",
+          "title": "MapLibre GL JS: XSS Sanitizer Bypass in DOM.sanitize() via Live NamedNodeMap Removal Skip"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-102276",
+          "package": "brace-expansion",
+          "installed_version": "5.0.5",
+          "fixed_version": "5.0.10, 3.0.7, 2.1.5, 1.1.19",
+          "title": "brace-expansion: brace-expansion: Denial of Service via stack exhaustion from crafted brace patterns"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-102278",
+          "package": "brace-expansion",
+          "installed_version": "5.0.5",
+          "fixed_version": "5.0.11, 3.0.8, 2.1.6, 1.1.20",
+          "title": "brace-expansion: brace-expansion: Denial of Service via uncontrolled recursion in nested brace patterns"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-104861",
+          "package": "probe-image-size",
+          "installed_version": "7.3.0",
+          "fixed_version": "7.4.0",
+          "title": "probe-image-size: probe-image-size: Denial of Service via crafted SVG input"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-109383",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "6.29.1, 7.30.1, 8.12.2",
+          "title": "undici: undici: Certificate validation bypass via dropped TLS options in Agent"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-109829",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "7.30.1, 8.12.2",
+          "title": "undici: undici: Cache poisoning and information disclosure via improper cross-origin redirect caching"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-109869",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "6.29.1, 7.30.1, 8.12.2",
+          "title": "undici: undici: Denial of Service via unhandled stream error on excessive content encodings"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-112942",
+          "package": "vite",
+          "installed_version": "8.0.10",
+          "fixed_version": "8.3.3, 8.2.4, 8.1.6, 7.3.7, 6.4.4",
+          "title": "launch-editor: launch-editor: Command injection via improper file path validation"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-12151",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "6.27.0, 7.28.0, 8.5.0",
+          "title": "undici: undici: Denial of Service due to unbounded memory growth via WebSocket frames"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-13149",
+          "package": "brace-expansion",
+          "installed_version": "5.0.5",
+          "fixed_version": "5.0.7, 1.1.16, 2.1.2",
+          "title": "brace-expansion: Brace-expansion: Denial of Service due to exponential-time complexity"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-13697",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "7.29.0, 8.9.0",
+          "title": "undici: undici: Information disclosure and Denial of Service via malformed Cache-Control directives"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-14257",
+          "package": "brace-expansion",
+          "installed_version": "5.0.5",
+          "fixed_version": "5.0.8, 3.0.3, 2.1.3, 1.1.17",
+          "title": "brace-expansion: Brace-expansion: Denial of Service via memory exhaustion in expand() function"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-19534",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "6.28.1, 7.29.1, 8.10.2",
+          "title": "undici: undici: Denial of Service via unrequested WebSocket subprotocol"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-67213",
+          "package": "nanoid",
+          "installed_version": "3.3.12",
+          "fixed_version": "3.3.18, 5.1.6",
+          "title": "nanoid: nanoid: Denial of Service via infinite loop in random ID generation"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-67214",
+          "package": "nanoid",
+          "installed_version": "3.3.12",
+          "fixed_version": "3.3.16, 5.1.16",
+          "title": "nanoid: nanoid: Denial of Service via negative size input in non-secure module functions"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-6734",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "7.28.0, 8.2.0",
+          "title": "undici: undici: Information disclosure and data integrity issues due to incorrect Socks5ProxyAgent connection routing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-69152",
+          "package": "brace-expansion",
+          "installed_version": "5.0.5",
+          "fixed_version": "1.1.18, 2.1.4, 3.0.6, 5.0.9",
+          "title": "brace-expansion: DoS via unbounded intermediate arrays, bypassing the CVE-2026-14257 mitigation"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-73088",
+          "package": "browserslist",
+          "installed_version": "4.28.2",
+          "fixed_version": "4.28.7",
+          "title": "browserslist: Browserslist: Prototype pollution leading to denial of service"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-73089",
+          "package": "browserslist",
+          "installed_version": "4.28.2",
+          "fixed_version": "4.28.7",
+          "title": "browserslist: Browserslist: Denial of Service via unbounded memory growth from distinct query results"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-73646",
+          "package": "postcss",
+          "installed_version": "8.5.14",
+          "fixed_version": "8.5.18",
+          "title": "postcss: PostCSS: Information disclosure via path traversal in source map auto-loading"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-84961",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "7.29.1, 8.10.2",
+          "title": "undici: undici: TLS certificate validation bypass in BalancedPool via dropped connect options"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-87018",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "6.29.1, 7.30.1, 8.12.2",
+          "title": "undici: undici: Denial of Service via TLS renegotiation with mismatched certificate"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-93749",
+          "package": "source-map-js",
+          "installed_version": "1.2.1",
+          "fixed_version": "1.2.2",
+          "title": "source-map-js: source-map-js: Denial of Service via malformed indexed source maps"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-9697",
+          "package": "undici",
+          "installed_version": "7.25.0",
+          "fixed_version": "7.28.0, 8.5.0",
+          "title": "undici: undici: Man-in-the-Middle attack via ignored TLS options with SOCKS5 proxy"
+        }
+      ],
+      "finding_count": 25,
+      "dev_dependency": {
+        "manifest": "frontend/package.json",
+        "candidate": "@eslint/js",
+        "detected": true,
+        "declared_count": 20
+      }
+    },
+    {
+      "target": "mkobi/nginx:edge-baseline-1.27.5",
+      "kind": "image",
+      "report": "image-mkobi-nginx-edge-baseline-1-27-5.json",
+      "identity": {
+        "requested_ref": "mkobi/nginx:edge-baseline-1.27.5",
+        "image_id": "sha256:380f11b2d33885a953c55215f14d6cb30edda2181b03718a4e459ff2fd5ef7c1",
+        "repo_digests": [
+          "mkobi/nginx@sha256:380f11b2d33885a953c55215f14d6cb30edda2181b03718a4e459ff2fd5ef7c1"
+        ],
+        "digest_pinned": false,
+        "identity_gap": "local build: the observed repo digest (when present) repeats the image ID and is not a registry-promoted manifest digest; identity is the image ID at git revision 592194d8 (worktree at scan: dirty); this does not satisfy a release handoff based on exact qualified image digests"
+      },
+      "status": "findings",
+      "error": null,
+      "findings": [
+        {
+          "severity": "CRITICAL",
+          "vulnerability_id": "CVE-2026-111497",
+          "package": "brotli-libs",
+          "installed_version": "1.1.0-r2",
+          "fixed_version": "1.1.1-r0",
+          "title": "brotli: Out-of-Bounds Write in Google Brotli Decoder"
+        },
+        {
+          "severity": "CRITICAL",
+          "vulnerability_id": "CVE-2026-31789",
+          "package": "libcrypto3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Heap buffer overflow on 32-bit systems from large X.509 certificate processing"
+        },
+        {
+          "severity": "CRITICAL",
+          "vulnerability_id": "CVE-2026-31789",
+          "package": "libssl3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Heap buffer overflow on 32-bit systems from large X.509 certificate processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-15467",
+          "package": "libcrypto3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.6-r0",
+          "title": "openssl: OpenSSL: Remote code execution or Denial of Service via oversized Initialization Vector in CMS parsing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-15467",
+          "package": "libssl3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.6-r0",
+          "title": "openssl: OpenSSL: Remote code execution or Denial of Service via oversized Initialization Vector in CMS parsing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-32414",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.4-r6",
+          "title": "libxml2: Out-of-Bounds Read in libxml2"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-32415",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.4-r6",
+          "title": "libxml2: Out-of-bounds Read in xmlSchemaIDCFillNodeTables"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-49794",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r0",
+          "title": "libxml: Heap use after free (UAF) leads to Denial of service (DoS)"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-49795",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r0",
+          "title": "libxml: Null pointer dereference leads to Denial of service (DoS)"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-49796",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r0",
+          "title": "libxml: Type confusion leads to Denial of service (DoS)"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-59375",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.7.2-r0",
+          "title": "firefox: thunderbird: expat: libexpat in Expat allows attackers to trigger large dynamic memory allocations via a small document that is submitted for parsing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-64720",
+          "package": "libpng",
+          "installed_version": "1.6.47-r0",
+          "fixed_version": "1.6.53-r0",
+          "title": "libpng: LIBPNG buffer overflow"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-65018",
+          "package": "libpng",
+          "installed_version": "1.6.47-r0",
+          "fixed_version": "1.6.53-r0",
+          "title": "libpng: LIBPNG heap buffer overflow"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-66293",
+          "package": "libpng",
+          "installed_version": "1.6.47-r0",
+          "fixed_version": "1.6.53-r0",
+          "title": "libpng: LIBPNG out-of-bounds read in png_image_read_composite"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-69421",
+          "package": "libcrypto3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.6-r0",
+          "title": "openssl: OpenSSL: Denial of Service via malformed PKCS#12 file processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2025-69421",
+          "package": "libssl3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.6-r0",
+          "title": "openssl: OpenSSL: Denial of Service via malformed PKCS#12 file processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-103111",
+          "package": "pcre2",
+          "installed_version": "10.43-r0",
+          "fixed_version": "10.43-r1",
+          "title": "pcre2: pcre2: Out-of-bounds write via crafted regular expression"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-107891",
+          "package": "musl",
+          "installed_version": "1.2.5-r9",
+          "fixed_version": "1.2.5-r12",
+          "title": "musl: musl: Arbitrary code execution via integer overflow in regcomp"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-107891",
+          "package": "musl-utils",
+          "installed_version": "1.2.5-r9",
+          "fixed_version": "1.2.5-r12",
+          "title": "musl: musl: Arbitrary code execution via integer overflow in regcomp"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-113351",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.10.0-r0",
+          "title": "expat: expat: Denial of Service via improper memory tracking in XML_ParserReset"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-115506",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.10.0-r0",
+          "title": "expat: expat: Denial of Service via delayed entity amplification detection"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-117610",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.10.0-r0",
+          "title": "expat: expat: Denial of Service via NULL pointer dereference in external entity parsing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-118370",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.10.0-r0",
+          "title": "expat: expat: Denial of Service via integer overflow during XML attribute parsing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-11979",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r2",
+          "title": "libxml2: libxml2: Arbitrary code execution in xmlcatalog utility via buffer overflow"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-125350",
+          "package": "libxslt",
+          "installed_version": "1.1.42-r2",
+          "fixed_version": "1.1.42-r3",
+          "title": "chromium-browser: Use after free in XML"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-140044",
+          "package": "busybox",
+          "installed_version": "1.37.0-r12",
+          "fixed_version": "1.37.0-r15",
+          "title": "busybox: BusyBox: Information disclosure via unconfigured HTTP daemon document root"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-140044",
+          "package": "busybox-binsh",
+          "installed_version": "1.37.0-r12",
+          "fixed_version": "1.37.0-r15",
+          "title": "busybox: BusyBox: Information disclosure via unconfigured HTTP daemon document root"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-140044",
+          "package": "ssl_client",
+          "installed_version": "1.37.0-r12",
+          "fixed_version": "1.37.0-r15",
+          "title": "busybox: BusyBox: Information disclosure via unconfigured HTTP daemon document root"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-22184",
+          "package": "zlib",
+          "installed_version": "1.3.1-r2",
+          "fixed_version": "1.3.2-r0",
+          "title": "zlib: zlib: Arbitrary code execution via buffer overflow in untgz utility"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-22695",
+          "package": "libpng",
+          "installed_version": "1.6.47-r0",
+          "fixed_version": "1.6.54-r0",
+          "title": "libpng: libpng: Denial of service and information disclosure via heap buffer over-read in png_image_finish_read"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-22801",
+          "package": "libpng",
+          "installed_version": "1.6.47-r0",
+          "fixed_version": "1.6.54-r0",
+          "title": "libpng: libpng: Information disclosure and denial of service via integer truncation in simplified write API"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-25210",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.7.4-r0",
+          "title": "libexpat: libexpat: Information disclosure and data integrity issues due to integer overflow in buffer reallocation"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-25646",
+          "package": "libpng",
+          "installed_version": "1.6.47-r0",
+          "fixed_version": "1.6.55-r0",
+          "title": "libpng: LIBPNG has a heap buffer overflow in png_set_quantize"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-27135",
+          "package": "nghttp2-libs",
+          "installed_version": "1.64.0-r0",
+          "fixed_version": "1.68.1",
+          "title": "nghttp2: nghttp2: Denial of Service via malformed HTTP/2 frames after session termination"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-28387",
+          "package": "libcrypto3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Arbitrary code execution due to use-after-free in DANE TLSA authentication"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-28387",
+          "package": "libssl3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Arbitrary code execution due to use-after-free in DANE TLSA authentication"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-28388",
+          "package": "libcrypto3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Denial of Service due to NULL pointer dereference in delta CRL processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-28388",
+          "package": "libssl3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Denial of Service due to NULL pointer dereference in delta CRL processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-28389",
+          "package": "libcrypto3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Denial of Service vulnerability in CMS processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-28389",
+          "package": "libssl3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Denial of Service vulnerability in CMS processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-28390",
+          "package": "libcrypto3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Denial of Service due to NULL pointer dereference in CMS EnvelopedData processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-28390",
+          "package": "libssl3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r0",
+          "title": "openssl: OpenSSL: Denial of Service due to NULL pointer dereference in CMS EnvelopedData processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-33630",
+          "package": "c-ares",
+          "installed_version": "1.34.5-r0",
+          "fixed_version": "1.34.8-r0",
+          "title": "c-ares: c-ares: Use-after-free / double-free in query-completion handling"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-40200",
+          "package": "musl",
+          "installed_version": "1.2.5-r9",
+          "fixed_version": "1.2.5-r11",
+          "title": "musl: musl libc: Arbitrary code execution and denial of service via stack-based memory corruption in qsort"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-40200",
+          "package": "musl-utils",
+          "installed_version": "1.2.5-r9",
+          "fixed_version": "1.2.5-r11",
+          "title": "musl: musl libc: Arbitrary code execution and denial of service via stack-based memory corruption in qsort"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-45186",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.8.1-r0",
+          "title": "libexpat: denial of service via crafted XML input"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-45447",
+          "package": "libcrypto3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r1",
+          "title": "openssl: Heap Use-After-Free in OpenSSL PKCS7_verify()"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-45447",
+          "package": "libssl3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r1",
+          "title": "openssl: Heap Use-After-Free in OpenSSL PKCS7_verify()"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-4775",
+          "package": "tiff",
+          "installed_version": "4.7.0-r0",
+          "fixed_version": "4.7.2-r0",
+          "title": "libtiff: libtiff: Arbitrary code execution or denial of service via signed integer overflow in TIFF file processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-5773",
+          "package": "curl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: libcurl: Wrong file transfer due to incorrect SMB connection reuse"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-5773",
+          "package": "libcurl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: libcurl: Wrong file transfer due to incorrect SMB connection reuse"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-6276",
+          "package": "curl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: libcurl: Information disclosure due to cookie leak when reusing connections with custom Host headers"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-6276",
+          "package": "libcurl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: libcurl: Information disclosure due to cookie leak when reusing connections with custom Host headers"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-66046",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.8.4-r0",
+          "title": "expat: Expat: Denial of Service via quadratic complexity in attribute processing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-6732",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r1",
+          "title": "libxml2: libxml2: Denial of Service via crafted XSD-validated document"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-76641",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.8.4-r0",
+          "title": "expat: Expat: Denial of Service via XML external entity parsing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-76956",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.8.4-r0",
+          "title": "libexpat: libexpat: Denial of Service via hash flooding attack with crafted XML"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-76957",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.8.4-r0",
+          "title": "libexpat: libexpat: Memory corruption vulnerability allows arbitrary code execution or denial of service"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-77214",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.9.0-r0",
+          "title": "expat: expat: Information disclosure via heap buffer over-read in XML_ParseBuffer"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-8286",
+          "package": "curl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: curl: Insecure connection establishment due to TLS configuration mismatch"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-8286",
+          "package": "libcurl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: curl: Insecure connection establishment due to TLS configuration mismatch"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-84782",
+          "package": "libcrypto3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r2",
+          "title": "openssl: compat-openssl: openssl: Information disclosure via DTLS handshake retransmission"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-84782",
+          "package": "libssl3",
+          "installed_version": "3.3.3-r0",
+          "fixed_version": "3.3.7-r2",
+          "title": "openssl: compat-openssl: openssl: Information disclosure via DTLS handshake retransmission"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-85091",
+          "package": "zlib",
+          "installed_version": "1.3.1-r2",
+          "fixed_version": "1.3.2-r1",
+          "title": "zlib: zlib: Heap buffer overflow in gz_vacate() allows arbitrary code execution"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86138",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r2",
+          "title": "libxml2: libxml2: Arbitrary code execution via heap-based buffer overflow"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86139",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r2",
+          "title": "libxml2: libxml2: Integer overflow in xmlURIEscapeStr may lead to arbitrary code execution"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86140",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r2",
+          "title": "libxml2: libxml2: Arbitrary code execution via stack-based buffer overflow in xmlSnprintfElements"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86142",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r2",
+          "title": "libxml2: libxml2: Heap-based buffer overflow in xmlXPtrEval due to xpointer length saturation"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86143",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r2",
+          "title": "libxml2: libxml2: Data integrity issues due to integer overflow in write callbacks"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86144",
+          "package": "libxml2",
+          "installed_version": "2.13.4-r5",
+          "fixed_version": "2.13.9-r2",
+          "title": "libxml2: libxml2: Information disclosure, SSRF, or denial of service due to improper parseFlags propagation."
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86145",
+          "package": "pcre2",
+          "installed_version": "10.43-r0",
+          "fixed_version": "10.43-r1",
+          "title": "pcre2: PCRE2: Out-of-bounds write allows arbitrary code execution via crafted regular expressions"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-87636",
+          "package": "libxslt",
+          "installed_version": "1.1.42-r2",
+          "fixed_version": "1.1.42-r3",
+          "title": "chromium-browser: chromium-browser: Type confusion in XML"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-89157",
+          "package": "pcre2",
+          "installed_version": "10.43-r0",
+          "fixed_version": "10.43-r1",
+          "title": "pcre2: PCRE2: Out-of-bounds write via large pattern input"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-89161",
+          "package": "pcre2",
+          "installed_version": "10.43-r0",
+          "fixed_version": "10.43-r1",
+          "title": "pcre2: PCRE2: Memory corruption vulnerability in pcre2_jit_match"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-8927",
+          "package": "curl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: Information disclosure due to uncleared proxy authentication state"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-8927",
+          "package": "libcurl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: Information disclosure due to uncleared proxy authentication state"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-92392",
+          "package": "curl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: curl: HTTP/2 upload Use-After-Free"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-92392",
+          "package": "libcurl",
+          "installed_version": "8.12.1-r1",
+          "fixed_version": "8.14.1-r3",
+          "title": "curl: curl: HTTP/2 upload Use-After-Free"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-93990",
+          "package": "libexpat",
+          "installed_version": "2.7.0-r0",
+          "fixed_version": "2.8.5-r0",
+          "title": "expat: Expat: XML Injection via Malformed UTF-16 Input"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-9947",
+          "package": "libxslt",
+          "installed_version": "1.1.42-r2",
+          "fixed_version": "1.1.42-r3",
+          "title": "chromium-browser: Use after free in XML"
+        }
+      ],
+      "finding_count": 80
+    },
+    {
+      "target": "mkobi/nginx:candidate-1.30.8",
+      "kind": "image",
+      "report": "image-mkobi-nginx-candidate-1-30-8.json",
+      "identity": {
+        "requested_ref": "mkobi/nginx:candidate-1.30.8",
+        "image_id": "sha256:adc35767432a01cfadd5d0587acb557532f0c30c90ca5a5799c693ab4c4fddc4",
+        "repo_digests": [
+          "mkobi/nginx@sha256:adc35767432a01cfadd5d0587acb557532f0c30c90ca5a5799c693ab4c4fddc4"
+        ],
+        "digest_pinned": false,
+        "identity_gap": "local build: the observed repo digest (when present) repeats the image ID and is not a registry-promoted manifest digest; identity is the image ID at git revision 592194d8 (worktree at scan: dirty); this does not satisfy a release handoff based on exact qualified image digests"
+      },
+      "status": "findings",
+      "error": null,
+      "findings": [
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-107494",
+          "package": "libcrypto3",
+          "installed_version": "3.5.9-r1",
+          "fixed_version": "3.5.10-r0",
+          "title": "openssl: OpenSSL: Denial of Service via unbounded QUIC frame queueing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-107494",
+          "package": "libssl3",
+          "installed_version": "3.5.9-r1",
+          "fixed_version": "3.5.10-r0",
+          "title": "openssl: OpenSSL: Denial of Service via unbounded QUIC frame queueing"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-11979",
+          "package": "libxml2",
+          "installed_version": "2.13.9-r3",
+          "fixed_version": "2.13.9-r5",
+          "title": "libxml2: libxml2: Arbitrary code execution in xmlcatalog utility via buffer overflow"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-124709",
+          "package": "libcrypto3",
+          "installed_version": "3.5.9-r1",
+          "fixed_version": "3.5.9-r2",
+          "title": "openssl: openssl: Denial of Service via memory leak in QUIC stream handling"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-124709",
+          "package": "libssl3",
+          "installed_version": "3.5.9-r1",
+          "fixed_version": "3.5.9-r2",
+          "title": "openssl: openssl: Denial of Service via memory leak in QUIC stream handling"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-140044",
+          "package": "busybox",
+          "installed_version": "1.37.0-r31",
+          "fixed_version": "1.37.0-r32",
+          "title": "busybox: BusyBox: Information disclosure via unconfigured HTTP daemon document root"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-140044",
+          "package": "busybox-binsh",
+          "installed_version": "1.37.0-r31",
+          "fixed_version": "1.37.0-r32",
+          "title": "busybox: BusyBox: Information disclosure via unconfigured HTTP daemon document root"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-140044",
+          "package": "ssl_client",
+          "installed_version": "1.37.0-r31",
+          "fixed_version": "1.37.0-r32",
+          "title": "busybox: BusyBox: Information disclosure via unconfigured HTTP daemon document root"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86138",
+          "package": "libxml2",
+          "installed_version": "2.13.9-r3",
+          "fixed_version": "2.13.9-r4",
+          "title": "libxml2: libxml2: Arbitrary code execution via heap-based buffer overflow"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86139",
+          "package": "libxml2",
+          "installed_version": "2.13.9-r3",
+          "fixed_version": "2.13.9-r4",
+          "title": "libxml2: libxml2: Integer overflow in xmlURIEscapeStr may lead to arbitrary code execution"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86140",
+          "package": "libxml2",
+          "installed_version": "2.13.9-r3",
+          "fixed_version": "2.13.9-r4",
+          "title": "libxml2: libxml2: Arbitrary code execution via stack-based buffer overflow in xmlSnprintfElements"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86142",
+          "package": "libxml2",
+          "installed_version": "2.13.9-r3",
+          "fixed_version": "2.13.9-r4",
+          "title": "libxml2: libxml2: Heap-based buffer overflow in xmlXPtrEval due to xpointer length saturation"
+        },
+        {
+          "severity": "HIGH",
+          "vulnerability_id": "CVE-2026-86143",
+          "package": "libxml2",
+          "installed_version": "2.13.9-r3",
+          "fixed_version": "2.13.9-r4",
+          "title": "libxml2: libxml2: Data integrity issues due to integer overflow in write callbacks"
+        }
+      ],
+      "finding_count": 13
+    }
+  ],
+  "errors": []
+}
