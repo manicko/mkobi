@@ -1988,7 +1988,11 @@ describe('ManagedDashboardView compact selection labels (task 156 recheck)', () 
 
     // Search for B, which drops A from the current page entirely.
     const searched = await searchCategory('B')
-    expect(within(searched).queryByRole('option', { name: 'Friendly category A' })).not.toBeInTheDocument()
+    // The page no longer offers A, but the panel re-merges the still-selected
+    // value by its accepted friendly label — never its raw id.
+    const retained = within(searched).getByRole('option', { name: 'Friendly category A' })
+    expect(retained).toHaveAttribute('aria-selected', 'true')
+    expect(retained.textContent).not.toContain('category-a')
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
 
@@ -3042,5 +3046,141 @@ describe('ManagedDashboardView retained result safety and recovery affordances',
     expect(managedApplyOutcomeNotice('pending_validity')).not.toBeNull()
     expect(managedApplyOutcomeNotice('missing_selection')).toBe(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
     expect(managedApplyOutcomeNotice('invalid_selection')).toBe(MANAGED_INVALID_AUDIENCE_MESSAGE)
+  })
+})
+
+/**
+ * U7: the category/entity panel is a checkbox list that stays open while the
+ * reader checks values. The backend keeps excluding a control's own selected
+ * values from its option page (`exclude_own_selection_from_options`); the panel
+ * merges the draft selection's retained labels back in, so a selected value stays
+ * listed, checked and individually deselectable. These cases drive the real host
+ * with an option page that mimics that exclusion.
+ */
+describe('ManagedDashboardView option panel stays open with deselectable selections (U7)', () => {
+  /** A response whose data-derived pages exclude the request's own selection. */
+  function exclusiveResponse(
+    dashboard: DashboardDetail,
+    request: DashboardPackageQueryRequest,
+  ): DashboardPackageQueryResponse {
+    const response = makeV2Response(request, dashboard)
+    const selected: Record<string, string[]> = {
+      audience: request.audience ? [request.audience] : [],
+      category: request.entity_scope?.category_ids ?? [],
+      entities: request.entity_scope?.entity_ids ?? [],
+      profile: request.profile_year ? [String(request.profile_year)] : [],
+    }
+    for (const page of response.options) {
+      const chosen = selected[page.control_id] ?? []
+      page.values = page.values.filter((value) => !chosen.includes(value.value))
+    }
+    return response
+  }
+
+  const chartCalls = () => post.mock.calls.filter(([, request]) => (request.chart_ids?.length ?? 0) > 0)
+
+  it('keeps the panel open across checks and unchecks a selected id from the next Apply body', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: exclusiveResponse(dashboard, request) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await screen.findByTestId('managed-chart-card-annual')
+    await screen.findByTestId('managed-chart-card-channels')
+    await expectOptionStoreSettled()
+    const settledChartCalls = chartCalls().length
+
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    let listbox = await screen.findByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('option', { name: 'Retail' })).toBeInTheDocument()
+
+    // First check: the panel stays open and the checked row stays listed.
+    await user.click(within(listbox).getByRole('option', { name: 'Retail' }))
+    await expectOptionStoreSettled()
+    listbox = screen.getByRole('listbox', { name: 'Category' })
+    expect(listbox).toBeInTheDocument()
+    expect(within(listbox).getByRole('option', { name: 'Retail' })).toHaveAttribute('aria-selected', 'true')
+
+    // Second check: still open. The replacement page excludes both selected ids,
+    // so both rows can only come from the merged draft selection.
+    await user.click(within(listbox).getByRole('option', { name: 'Unverified' }))
+    await expectOptionStoreSettled()
+    listbox = screen.getByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('option', { name: 'Retail' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(listbox).getByRole('option', { name: 'Unverified' })).toHaveAttribute('aria-selected', 'true')
+
+    // Unchecking removes exactly one id; the other keeps its checked row.
+    await user.click(within(listbox).getByRole('option', { name: 'Retail' }))
+    await expectOptionStoreSettled()
+    listbox = screen.getByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('option', { name: 'Retail' })).toHaveAttribute('aria-selected', 'false')
+    expect(within(listbox).getByRole('option', { name: 'Unverified' })).toHaveAttribute('aria-selected', 'true')
+    // Every check and uncheck was a draft edit: no chart-bearing request.
+    expect(chartCalls().length).toBe(settledChartCalls)
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    await applyFilters()
+    await waitFor(() => expect(chartCalls().some(([, request]) =>
+      request.entity_scope?.category_ids?.join(',') === 'Unverified')).toBe(true))
+    expect(chartCalls().at(-1)![1].entity_scope?.category_ids).toEqual(['Unverified'])
+  })
+
+  it('keeps the typed search text when a check changes the option context', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: exclusiveResponse(dashboard, request) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const surface = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), 'N')
+    await waitFor(() => expect(post.mock.calls.some(([, request]) =>
+      request.options?.some((option) => option.control_id === 'entities' && option.search === 'N'))).toBe(true))
+
+    // A check changes the draft option context; the typed text must survive it.
+    await user.click(within(surface).getByRole('option', { name: 'Named' }))
+    await expectOptionStoreSettled()
+    const stillOpen = screen.getByRole('listbox', { name: 'Entities' })
+    expect(within(stillOpen).getByRole('textbox', { name: 'Entities search' })).toHaveValue('N')
+    // The checked value is listed and checked from the merged draft selection.
+    expect(within(stillOpen).getByRole('option', { name: 'Named' })).toHaveAttribute('aria-selected', 'true')
+    expect(chartCalls()).toHaveLength(0)
+  }, 30_000)
+
+  it('keeps the search text and a visible pending state while an option search is in flight', async () => {
+    const dashboard = makeV2Dashboard()
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    const isSearch = (request: DashboardPackageQueryRequest) =>
+      request.options?.some((option) => option.search != null) ?? false
+    post.mockImplementation((_url, request) => isSearch(request)
+      ? held.promise
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const surface = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), 'N')
+    await waitFor(() => expect(post.mock.calls.some(([, request]) =>
+      request.options?.some((option) => option.search === 'N'))).toBe(true))
+
+    // The reader's text stays in the open surface and the pending state is shown.
+    expect(within(surface).getByRole('textbox', { name: 'Entities search' })).toHaveValue('N')
+    expect(within(surface).getByText('Loading options…')).toBeInTheDocument()
+    // A search is an options-only read: no chart-bearing request leaves the host.
+    expect(chartCalls()).toHaveLength(0)
+
+    const request = post.mock.calls.find(([, body]) => isSearch(body))![1]
+    await act(async () => { held.resolve({ data: makeV2Response(request, dashboard) }); await held.promise })
+    await waitFor(() => expect(screen.queryByText('Loading options…')).not.toBeInTheDocument())
+    expect(screen.getByRole('listbox', { name: 'Entities' })).toBeInTheDocument()
   })
 })

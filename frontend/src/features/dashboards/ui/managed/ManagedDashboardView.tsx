@@ -948,6 +948,16 @@ function ManagedV2DashboardView({
     setOptionCache({ context: optionStoreId, results: {} })
   }
   const optionResults = optionCache.results
+  /**
+   * The reader's active search text per control.
+   *
+   * A draft edit changes the option context and clears the cached page results,
+   * but a check or uncheck must not discard what the reader typed. Keeping the
+   * text in its own store lets the open panel keep the input across a selection
+   * change while the new context's pages load; typing again re-issues the search
+   * in that context. Presentation-only: no request field changes.
+   */
+  const [optionSearchText, setOptionSearchText] = useState<Record<string, string>>({})
 
   const stopOption = useCallback((cancelQuery = true) => {
     const pending = operation.current
@@ -1344,9 +1354,13 @@ function ManagedV2DashboardView({
   const selectedLabels = retainedLabels.scope === labelScope ? retainedLabels.labels : {}
   const optionActions: ManagedOptionActions = {
     entityScopeV2: true,
-    optionSearch: Object.fromEntries(Object.entries(overlays).map(([id, result]) => [id, result.search])),
+    // The typed search text survives a draft-context change that clears the
+    // cached page results, so a check never discards the reader's input.
+    optionSearch: optionSearchText,
     onSearchOptions: (id, search) => {
-      if (Array.from(search).length <= MAX_VALUE_LENGTH && search !== (overlays[id]?.search ?? '')) fetchOptions(id, 0, search)
+      if (Array.from(search).length > MAX_VALUE_LENGTH) return
+      setOptionSearchText((previous) => previous[id] === search ? previous : { ...previous, [id]: search })
+      if (search !== (overlays[id]?.search ?? '')) fetchOptions(id, 0, search)
     },
     onLoadMore: (id) => {
       const page = pages[id]
