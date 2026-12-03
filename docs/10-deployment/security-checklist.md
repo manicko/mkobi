@@ -176,3 +176,4 @@ docker compose -f docker/docker-compose.test.yml exec test-app /app/.venv/bin/py
 - [Deployment](deployment.md) — Production deployment procedures
 - [Security Overview](../08-security/security-overview.md) — Rate limiting implementation details
 - [Configuration](../06-backend/configuration.md) — Environment variables reference
+- [Dependency Maintenance](dependency-maintenance.md) — Vulnerability scanning of lockfiles and release images, and the update-proposal policy

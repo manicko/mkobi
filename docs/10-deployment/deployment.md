@@ -972,3 +972,4 @@ Use Strategy 1 for complex, stable charts that rarely change. Use Strategy 2 for
 - [Health API](../05-health/health-api.md) — Health check endpoints for load balancers and Kubernetes
 - [Task Queue](../03-processing/task-queue.md) — Redis/RQ migration for production background processing
 - [Logging](../06-backend/logging.md) — Structured JSON logging in production
+- [Dependency Maintenance](dependency-maintenance.md) — Vulnerability scanning of locks and release images, the scan exit contract, and Renovate update proposals

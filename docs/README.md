@@ -39,6 +39,7 @@ This directory contains the full project documentation for the mkobi BI Dashboar
 | [`task-queue-migration.md`](./11-guides/task-queue-migration.md) | Task queue migration guide |
 | [`api-capability-inventory.md`](./99-reference/api-capability-inventory.md) | Complete API capability inventory: endpoints, gates, response models, and browserless test coverage |
 | [`agent-verification-playbook.md`](./99-reference/agent-verification-playbook.md) | End-to-end agent verification recipes with twin pytest modules |
+| [`dependency-maintenance.md`](./10-deployment/dependency-maintenance.md) | Dependency and release-image vulnerability scanning, plus Renovate update proposals |
 
 ---
 
