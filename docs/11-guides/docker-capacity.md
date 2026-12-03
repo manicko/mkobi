@@ -58,7 +58,7 @@ Byte counts are raw integers; there is no `MiB`/`GB` suffix. Defaults mirror
 | `MANAGED_BATCH__CHUNK_ROWS` | `chunk_rows` | 2000 | Reader chunk rows (must not exceed the row ceiling) |
 | `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | `job_timeout_seconds` | 900 | Managed deadline in seconds |
 
-The approved full-import example below is the operational numeric reference; the
+The approved full-import example below is the copyable operational block; the
 B07 numeric table itself stays in
 [Deployment → B07 managed-import profile](../10-deployment/deployment.md#b07-managed-import-profile)
 and is not copied here.
@@ -162,11 +162,14 @@ docker system df
 
 ## Approved Full-Import Example
 
-Same values as plan 76 and
-`.ai/plans/codex/29-theiss-b07-approved-bounds.json`; the tracked templates carry
+The values follow plan 76 and the frozen B07 overlay; the tracked templates carry
 this block between stable markers, and a test parses it so documentation and
-configuration cannot drift. `CHUNK_ROWS=2000` equals the shipped default: it
-exercises the key path and changes nothing.
+configuration cannot drift. The sizing manifest
+(`.ai/plans/codex/29-theiss-b07-approved-bounds.json`) records the same managed
+bounds except the deadline: it keeps `job_timeout_seconds` at 1800 s, derived
+from preparation time alone, while plan 76 and the overlay approve 2400 s for the
+full import. `CHUNK_ROWS=2000` equals the shipped default: it exercises the key
+path and changes nothing.
 
 ```dotenv
 MANAGED_BATCH__MAX_MEMBERS=35

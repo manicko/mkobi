@@ -33,6 +33,7 @@ This directory contains the full project documentation for the mkobi BI Dashboar
 | [`SPEC.md`](./SPEC.md) | Full project specification (technology stack, architecture, data flow) |
 | [`run-guide.md`](./99-reference/run-guide.md) | Application setup and launch instructions |
 | [`docker.md`](./11-guides/docker.md) | Docker-specific documentation |
+| [`docker-capacity.md`](./11-guides/docker-capacity.md) | Managed-import admission capacity and container-resource configuration |
 | [`swagger.md`](./99-reference/swagger.md) | Swagger/OpenAPI documentation guide |
 | [`task-queue-migration.md`](./11-guides/task-queue-migration.md) | Task queue migration guide |
 | [`api-capability-inventory.md`](./99-reference/api-capability-inventory.md) | Complete API capability inventory: endpoints, gates, response models, and browserless test coverage |

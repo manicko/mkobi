@@ -11,6 +11,7 @@ related:
   - task-queue-migration
   - file-cleanup
   - processing-api
+  - docker-capacity
 ---
 
 # Docker Guide for mkobi BI Dashboard System

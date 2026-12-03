@@ -15,6 +15,7 @@ related:
   - docker
   - extend-graphs
   - extend-filters
+  - docker-capacity
 ---
 
 ## Purpose
@@ -331,10 +332,10 @@ the equivalent endpoint below.
 - Maximum file size enforced on the backend (including during streaming writes), measured on the **decompressed** stream for `.csv.gz`
 - Rate limiting enforced on the upload endpoint
 
-For a managed package batch, the binding bound is the `MANAGED_BATCH__*`
-admission envelope, not the legacy `UPLOAD__MAX_FILE_SIZE_MB`. Units, defaults,
-the approved full-import example, verification and recovery are in
-[Import capacity and container resources](docker-capacity.md).
+For a managed package batch, the `MANAGED_BATCH__*` admission envelope also
+applies, and raising only the legacy `UPLOAD__MAX_FILE_SIZE_MB` does not widen a
+full import. Units, defaults, the approved full-import example, verification and
+recovery are in [Import capacity and container resources](docker-capacity.md).
 
 **Upload modes:**
 
