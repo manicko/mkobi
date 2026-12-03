@@ -250,6 +250,27 @@ describe('managed v2 draft and applied selections', () => {
     expect(writes).toEqual([])
   })
 
+  it('refuses a restore whose recorded draft no longer matches or validates', () => {
+    const diverged = memoryStorage(savedRecord({ audience: 'Adults 18+' }))
+    const first = mount(diverged.storage)
+    act(() => { first.result.current.applyValidity([page('audience', ['Adults 18+'])], accept) })
+    // The draft changed after the snapshot was recorded, so the recorded
+    // acceptance no longer describes the draft being promoted.
+    act(() => { first.result.current.setSelection('category', ['Retail']) })
+    act(() => { first.result.current.settleRestore(true) })
+    expect(first.result.current.applied.audience).toBeNull()
+    expect(diverged.writes).toEqual([])
+
+    const invalid = memoryStorage(savedRecord({ audience: 'Adults 18+' }))
+    const second = mount(invalid.storage)
+    // The authoritative snapshot refuses the saved audience; a caller that
+    // still asked to accept must not be trusted.
+    act(() => { second.result.current.applyValidity([page('audience', [], ['Adults 18+'])], accept) })
+    act(() => { second.result.current.settleRestore(true) })
+    expect(second.result.current.applied.audience).toBeNull()
+    expect(invalid.writes).toEqual([])
+  })
+
   it('resets both selections on a reset epoch change without restoring the old record', () => {
     const { storage, writes } = memoryStorage(savedRecord({ audience: 'Adults 18+' }))
     const { result, rerender } = renderHook(

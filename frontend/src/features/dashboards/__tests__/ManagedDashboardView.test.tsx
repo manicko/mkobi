@@ -56,6 +56,7 @@ import {
 import {
   buildExpectedGeneration,
   buildManagedGeneration,
+  MANAGED_APPLY_FAILED_MESSAGE,
   MANAGED_AUDIENCE_REQUIRED_MESSAGE,
   MANAGED_DATA_INCOMPATIBLE_MESSAGE,
   MANAGED_EMPTY_DATA_MESSAGE,
@@ -68,6 +69,7 @@ import {
   MANAGED_QUERY_FAILED_MESSAGE,
   MANAGED_VALIDITY_PENDING_MESSAGE,
   UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE,
+  managedApplyOutcomeNotice,
   type ManagedHeaderActions,
 } from '../ui/managed/managedDashboardViewState'
 import { MANAGED_SELECT_ALL_FAILED_MESSAGE } from '../ui/managed/ManagedDashboardFilters'
@@ -306,10 +308,24 @@ const smallBrandCandidates = ['brand-000', 'brand-001', '__select_all__', '__cle
  * Measured standalone on this host: 7.0-10.0 s. The same cases measured in the
  * full 73-file gate (15 forked workers): 26 553 / 30 062 / 30 614 ms, and
  * 55 120 ms in a gate run that shared the host with a concurrent coverage
- * audit. The budget is the observed maximum plus 50% headroom, so a hang on a
- * real defect still fails; only a contended-but-correct run survives.
+ * audit. The full 11-chart resource-order render below is also CPU-bound and
+ * measured ~5 s standalone but over the default budget in that gate. The budget
+ * is the observed maximum plus 50% headroom, so a hang on a real defect still
+ * fails; only a contended-but-correct run survives.
  */
 const CONTENDED_INTERACTION_TIMEOUT_MS = 80_000
+
+/**
+ * Budget for the Apply case that drives four MUI menus (including the 100-option
+ * entity list) before one two-scope Apply.
+ *
+ * Measured 5.2-6.3 s on this host at both the `a2c3e6a5` baseline (5.27 s for
+ * this case) and this change, so the default 5 s budget is a host-speed
+ * artifact rather than an assertion. The assertions themselves are unchanged
+ * and still fail on a hang, because the budget stays far below a real
+ * regression's cost.
+ */
+const APPLY_INTERACTION_TIMEOUT_MS = 20_000
 
 function makeBrandsDashboard(): DashboardDetail {
   const dashboard = makeDashboard()
@@ -1168,7 +1184,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(screen.getAllByRole('button', { name: 'Dashboard action' })).toHaveLength(1)
     expect(action.isConnected).toBe(false)
     expect(screen.queryByText(allCategoriesSummary)).not.toBeInTheDocument()
-  })
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
   it('leads with the filter panel, keeps ancillary actions compact on its row and follows with the analytical content', async () => {
     const dashboard = makeV2Dashboard()
@@ -1589,8 +1605,12 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(url).toBe('/dashboards/managed-1')
     expect(signal).toBeInstanceOf(AbortSignal)
     expect(refresh).toEqual({ skipErrorToast: true, authSessionRevision: authority.sessionRevision, skipAuthRefresh: true })
+    // Exactly the baseline's three exact-key cancellations of the detail query:
+    // the recovery barrier, the validated-fetch pre-cancel, and the extra cancel
+    // that stops a retryer created while the barrier settled. Restoring the exact
+    // count keeps the invariant discriminating instead of merely ≥2.
     expect(cancelled.mock.calls.filter(([filters]) => filters?.exact &&
-      JSON.stringify(filters.queryKey) === JSON.stringify(detailKey)).length).toBeGreaterThanOrEqual(2)
+      JSON.stringify(filters.queryKey) === JSON.stringify(detailKey))).toHaveLength(3)
     const request = { measure: 'rating', audience: 'Adults 25+', date_interval: null,
       entity_scope: { dimension_mode: 'brand', category_ids: [], entity_ids: [] },
       expected_generation: { published_revision: 4, reset_epoch: 2, definition_revision: 8, fingerprint: 'fp-rebound' } }
@@ -2129,7 +2149,7 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
     expect(screen.getAllByTestId('plotly-values').length).toBeGreaterThan(0)
   }
 
-  it('keeps the selected audience label and the exact request value when the replacement read fails', async () => {
+  it('keeps the retained charts and names their applied selection when the replacement read fails', async () => {
     const dashboard = makeV2Dashboard()
     // The chart scopes fail; the option store for the same draft still answers,
     // so the label is the only thing under test here.
@@ -2148,21 +2168,24 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
     // The Select text is the discriminating proof: the accepted page that named
     // "Adults 25+" was replaced by the new draft context, so without the
     // pre-change capture MUI finds no matching MenuItem and renders it blank.
-    // The summary heading is NOT discriminating — `labelFor` falls back to the
-    // raw request value, which is already a human string for this fixture — but
-    // it pins that the fix does not break the heading.
+    // The caption is also discriminating now: it names the retained applied
+    // selection (Adults 18+), never the draft whose read failed.
     expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
-    expect(screen.getByText(/All categories · Rating · Adults 25\+/)).toBeInTheDocument()
+    expect(screen.getByText(/All categories · Rating · Adults 18\+/)).toBeInTheDocument()
+    // Retention invariant: the accepted charts stay until their replacement is
+    // accepted, so a failed Apply never empties the dashboard.
+    expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
+    // The failure is attributable to this Apply and offers its own recovery.
+    expect(screen.getByText(MANAGED_APPLY_FAILED_MESSAGE)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
 
-    // Both scoped reads carry the exact selected value, and no chart of the
-    // previous selection stays on screen.
+    // Both scoped reads carry the exact selected value.
     const bodies = scopedBodies('Adults 25+')
     expect(bodies.some((request) => request.chart_ids?.includes('annual'))).toBe(true)
     expect(bodies.some((request) => request.chart_ids?.includes('channels'))).toBe(true)
-    expect(screen.queryByTestId('plotly-values')).not.toBeInTheDocument()
   })
 
-  it('keeps the captured label while the replacement read is in flight and shows no chart for it', async () => {
+  it('keeps the retained charts while the replacement read is in flight and names the pending selection', async () => {
     const dashboard = makeV2Dashboard()
     const heldMarket = hold<{ data: DashboardPackageQueryResponse }>()
     const heldStructure = hold<{ data: DashboardPackageQueryResponse }>()
@@ -2188,7 +2211,13 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
     await applyFilters()
     expect(await screen.findByText(MANAGED_LOADING_MESSAGE)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
-    expect(screen.queryByTestId('plotly-values')).not.toBeInTheDocument()
+    // The retained charts stay, and the caption names their own applied
+    // selection while the indicator names the selection being produced.
+    expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
+    expect(screen.getByText(/All categories · Rating · Adults 18\+/)).toBeInTheDocument()
+    expect(screen.getByTestId('managed-charts-updating')).toHaveTextContent('Adults 25+')
+    // A chart fetch is not a validity check: the Apply row must not claim one.
+    expect(screen.queryByTestId('managed-apply-pending')).not.toBeInTheDocument()
 
     // Same-scope reads are admitted one at a time, so the structure read is
     // dispatched only after the held market read has settled.
@@ -2202,14 +2231,17 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
       await heldStructure.promise
     })
     await expectV2Chart()
+    expect(screen.getByText(/All categories · Rating · Adults 25\+/)).toBeInTheDocument()
+    expect(screen.queryByTestId('managed-charts-updating')).not.toBeInTheDocument()
   })
 
-  it('re-issues and restores the charts and the selected label on a later selection change', async () => {
+  it('recovers a failed two-scope Apply through one Retry action', async () => {
     const dashboard = makeV2Dashboard()
     let failing = true
     post.mockImplementation((_url, request) => failing && request.audience === 'Adults 25+' && (request.chart_ids?.length ?? 0) > 0
       ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
       : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
     renderView(dashboard)
     await choose('Audience', 'Adults 18+')
     await applyFilters()
@@ -2218,16 +2250,22 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
     await applyFilters()
     expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
+    expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
+    const failed = scopedBodies('Adults 25+').map((request) => request.chart_ids)
+    expect(failed).toEqual([['annual'], ['channels']])
 
-    // AC-2's "successful retry" is a later selection change: choosing again and
-    // applying re-issues the read and restores the accepted charts and label.
+    // One retry re-runs exactly the scope set that failed (both scopes here)
+    // and the accepted replacement ends the retained window.
     failing = false
-    await choose('Audience', 'Adults 18+')
-    await applyFilters()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(scopedBodies('Adults 25+')).toHaveLength(4))
     await expectV2Chart()
-    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 18+')
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
+    expect(screen.getByText(/All categories · Rating · Adults 25\+/)).toBeInTheDocument()
     expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
-    expect(scopedBodies('Adults 25+').length).toBeGreaterThan(0)
+    expect(scopedBodies('Adults 25+').map((request) => request.chart_ids)).toEqual([
+      ['annual'], ['channels'], ['annual'], ['channels'],
+    ])
   })
 
   it('leaves an unknown value unresolved and never promotes an opaque parameter id', async () => {
@@ -2659,30 +2697,6 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     return post.mock.calls.map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) === 0)
   }
 
-  it('sends no chart-bearing request for four draft edits across category, entity and year', async () => {
-    const dashboard = makeV2Dashboard()
-    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
-    const user = userEvent.setup()
-    renderView(dashboard)
-    await expectOptionStoreSettled()
-
-    await user.click(screen.getByRole('combobox', { name: 'Category' }))
-    const category = await screen.findByRole('listbox', { name: 'Category' })
-    await user.click(within(category).getByRole('option', { name: 'Retail' }))
-    await user.click(within(category).getByRole('option', { name: 'Unverified' }))
-    await user.keyboard('{Escape}')
-    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
-    const entities = await screen.findByRole('listbox', { name: 'Entities' })
-    await user.click(within(entities).getByRole('option', { name: 'Named' }))
-    await user.keyboard('{Escape}')
-    await user.click(await screen.findByRole('button', { name: '2025' }))
-
-    // Four edits, zero chart-bearing requests: only option pages refreshed.
-    expect(chartBodies()).toEqual([])
-    expect(optionBodies().length).toBeGreaterThan(1)
-    expect(screen.getByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
-  })
-
   it('sends both selected category ids and the selected entity id in every scoped body on Apply', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
@@ -2700,7 +2714,11 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     await user.click(within(entities).getByRole('option', { name: 'Named' }))
     await user.keyboard('{Escape}')
     await choose('Audience', 'Adults 18+')
+    // Four draft edits, zero chart-bearing requests: only option pages refreshed.
+    // The zero-dispatch guarantee is asserted on a route that can actually
+    // dispatch (an audience is chosen), so it fails on the pre-Apply code.
     expect(chartBodies()).toEqual([])
+    expect(optionBodies().length).toBeGreaterThan(1)
     await applyFilters()
     await waitFor(() => expect(chartBodies()).toHaveLength(2))
 
@@ -2712,7 +2730,7 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
       expect(body.audience).toBe('Adults 18+')
       expect(body.options).toEqual([])
     }
-  })
+  }, APPLY_INTERACTION_TIMEOUT_MS)
 
   it('re-reads exactly one structure body and no market body for a year-only Apply', async () => {
     const dashboard = makeV2Dashboard()
@@ -2888,5 +2906,141 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     expect(await screen.findByText(MANAGED_OPTIONS_FAILED_MESSAGE)).toBeInTheDocument()
     expect(screen.queryByText(MANAGED_NO_PUBLISHED_DATA_MESSAGE)).not.toBeInTheDocument()
     expect(chartBodies()).toEqual([])
+  })
+})
+
+describe('ManagedDashboardView retained result safety and recovery affordances', () => {
+  /** Every chart-bearing request body, in dispatch order. */
+  function chartBodies() {
+    return post.mock.calls.map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) > 0)
+  }
+
+  it('retries only the structure scope after a year-only Apply fails', async () => {
+    const dashboard = makeV2Dashboard()
+    let failStructure = false
+    post.mockImplementation((_url, request) => failStructure &&
+      request.profile_year === 2025 && request.chart_ids?.includes('channels')
+      ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+    const marketReads = () => chartBodies().filter((body) => body.chart_ids?.includes('annual')).length
+    expect(marketReads()).toBe(1)
+
+    failStructure = true
+    await user.click(await screen.findByRole('button', { name: '2025' }))
+    await applyFilters()
+    expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
+    // The structure replacement failed, so its previous accepted result stays.
+    expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
+    expect(screen.getByText(/All categories · Rating · Adults 18\+/)).toBeInTheDocument()
+
+    failStructure = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(chartBodies()
+      .filter((body) => body.profile_year === 2025 && body.chart_ids?.includes('channels'))).toHaveLength(2))
+    // The failed scope set was the structure scope only: market was never retried.
+    expect(marketReads()).toBe(1)
+    expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
+  })
+
+  it('never promotes a superseded response that settles after a newer Apply', async () => {
+    const dashboard = makeV2Dashboard()
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    let heldRequest: DashboardPackageQueryRequest | undefined
+    post.mockImplementation((_url, request) => request.audience === 'Adults 25+' && request.chart_ids?.includes('annual')
+      ? (heldRequest = request, held.promise)
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+
+    await choose('Audience', 'Adults 25+')
+    await applyFilters()
+    await waitFor(() => expect(heldRequest).toBeDefined())
+    // Apply the previous selection again before the stale read settles.
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 18+'))
+
+    await act(async () => {
+      held.resolve({ data: makeV2Response(heldRequest!, dashboard) })
+      await held.promise
+    })
+    // The superseded response is refused at its cache boundary: it cannot
+    // replace the accepted charts or the caption.
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 18+')
+    expect(screen.queryByText(/All categories · Rating · Adults 25\+/)).not.toBeInTheDocument()
+    expect(screen.getAllByText(/All categories · Rating · Adults 18\+/).length).toBeGreaterThan(0)
+    // The superseded scope never issued its structure read.
+    expect(chartBodies().filter((body) => body.audience === 'Adults 25+')).toHaveLength(1)
+  })
+
+  it('does not resurrect a retained result after a replacement publication', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const view = renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+    // Both accepted responses of the visible charts are exportable.
+    expect(screen.getByTestId('managed-dashboard-pdf-action')).toBeInTheDocument()
+
+    const next = makeV2Dashboard()
+    next.config.package_binding!.fingerprint = 'fp-next'
+    next.config.package_binding!.definition_revision = 8
+    next.config.package_data_state!.published_revision = 4
+    const heldMarket = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => (request.chart_ids?.length ?? 0) === 0
+      ? Promise.resolve({ data: makeV2Response(request, next) })
+      : heldMarket.promise)
+    view.rerenderDashboard(next)
+
+    // A retained result from the previous generation is never shown or
+    // exportable while the replacement generation loads.
+    await waitFor(() => expect(screen.queryByText('Annual volume')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('managed-dashboard-pdf-action')).not.toBeInTheDocument()
+  })
+
+  it('withholds retained charts once the session authority is gone', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const view = renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+
+    revokeLocalAuthenticatedSession()
+    act(() => { view.rerenderDashboard(makeV2Dashboard()) })
+    expect(await screen.findByText(MANAGED_ACCESS_DENIED_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText('Annual volume')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('plotly-values')).not.toBeInTheDocument()
+  })
+
+  it('recovers from an options failure through one retry action', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementationOnce(() => Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR)))
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    expect(await screen.findByText(MANAGED_OPTIONS_FAILED_MESSAGE)).toBeInTheDocument()
+    const calls = post.mock.calls.length
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(post.mock.calls.length).toBeGreaterThan(calls))
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_OPTIONS_FAILED_MESSAGE)).not.toBeInTheDocument()
+  })
+
+  it('surfaces every refused Apply outcome and stays quiet on acceptance', () => {
+    expect(managedApplyOutcomeNotice('applied')).toBeNull()
+    expect(managedApplyOutcomeNotice('unchanged')).toBeNull()
+    expect(managedApplyOutcomeNotice('pending_validity')).not.toBeNull()
+    expect(managedApplyOutcomeNotice('missing_selection')).toBe(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    expect(managedApplyOutcomeNotice('invalid_selection')).toBe(MANAGED_INVALID_AUDIENCE_MESSAGE)
   })
 })

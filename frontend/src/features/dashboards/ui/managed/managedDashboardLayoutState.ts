@@ -54,24 +54,32 @@ export function resolveFigureCaptions(packageKey: string): ManagedFigureCaptions
   return { x: copy.scatterWeeks, unit: copy.scatterUnit, separator: copy.scatterUnitSeparator }
 }
 
-/** Resolve display copy using the committed request and its accepted option pages. */
-export function resolveV2DashboardPresentation({
-  packageKey, filters, optionPages, request, measureCatalog, selectedMeasureLabel,
-}: {
+/** The inputs both the presentation and the applied-result summary resolve from. */
+export interface ManagedV2SelectionSummaryInput {
   packageKey: string
   filters: PackageFilterDefinition[]
   optionPages: Record<string, OptionPage>
   request: Pick<ManagedV2QueryRequest, 'entity_scope' | 'measure' | 'audience'>
   measureCatalog: MeasureOption[]
   selectedMeasureLabel?: string | null
-}): { filters: PackageFilterDefinition[]; optionPages: Record<string, OptionPage>; summary: string } {
+}
+
+/**
+ * The analytical summary of one accepted selection.
+ *
+ * It is deliberately a pure function over the exact request the visible charts
+ * were accepted for, so the caption can name the retained applied selection
+ * while a replacement read is pending and can name the new applied selection
+ * once its response is accepted.
+ */
+export function v2SelectionSummary({
+  packageKey, filters, optionPages, request, measureCatalog, selectedMeasureLabel,
+}: ManagedV2SelectionSummaryInput): string {
   const { dimension_mode: mode, category_ids: categories, entity_ids: entities } = request.entity_scope
   const copy = packageKey === 'theiss' ? theissV2Presentation : null
   const modeCopy = copy?.modes[mode]
   const controlId = (slot: ManagedRequestSlot) => filters.find((filter) => resolveRequestSlot(filter, true) === slot)?.id
   const modeId = controlId(ManagedRequestSlot.DIMENSION_MODE)
-  const modePage = modeId ? optionPages[modeId] : undefined
-  const entityId = controlId(ManagedRequestSlot.ENTITY_IDS)
   const labelFor = (id: string | undefined, value: string) =>
     (id ? optionPages[id]?.values.find((option) => option.value === value)?.label : undefined) ?? value
 
@@ -84,6 +92,23 @@ export function resolveV2DashboardPresentation({
     : copy?.chooseAudience ?? 'Choose an audience'
   const measureLabel = selectedMeasureLabel
     ?? measureCatalog.find((measure) => measure.id === request.measure)?.label ?? request.measure
+
+  return [modeCopy ? (entities.length > 0 ? modeCopy.plural : modeCopy.all) : labelFor(modeId, mode),
+    categoryLabel, measureLabel, audienceLabel].filter(Boolean).join(' · ')
+}
+
+/** Resolve display copy using the committed request and its accepted option pages. */
+export function resolveV2DashboardPresentation({
+  packageKey, filters, optionPages, request, measureCatalog, selectedMeasureLabel,
+}: ManagedV2SelectionSummaryInput): { filters: PackageFilterDefinition[]; optionPages: Record<string, OptionPage>; summary: string } {
+  const { dimension_mode: mode } = request.entity_scope
+  const copy = packageKey === 'theiss' ? theissV2Presentation : null
+  const modeCopy = copy?.modes[mode]
+  const controlId = (slot: ManagedRequestSlot) => filters.find((filter) => resolveRequestSlot(filter, true) === slot)?.id
+  const modeId = controlId(ManagedRequestSlot.DIMENSION_MODE)
+  const modePage = modeId ? optionPages[modeId] : undefined
+  const entityId = controlId(ManagedRequestSlot.ENTITY_IDS)
+  const categoryId = controlId(ManagedRequestSlot.CATEGORY)
 
   return {
     filters: copy && modeCopy
@@ -102,8 +127,7 @@ export function resolveV2DashboardPresentation({
           : option),
       },
     } : optionPages,
-    summary: [modeCopy ? (entities.length > 0 ? modeCopy.plural : modeCopy.all) : labelFor(modeId, mode),
-      categoryLabel, measureLabel, audienceLabel].filter(Boolean).join(' · '),
+    summary: v2SelectionSummary({ packageKey, filters, optionPages, request, measureCatalog, selectedMeasureLabel }),
   }
 }
 

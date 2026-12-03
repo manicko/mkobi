@@ -94,6 +94,8 @@ export interface ManagedApplyAction {
   dirty: boolean
   disabled: boolean
   pending: boolean
+  /** The surfaced outcome of a refused Apply; absent for an accepted one. */
+  notice?: string | null
   onApply: () => void
   onDiscard: () => void
 }
@@ -251,7 +253,12 @@ export function ManagedDashboardFilters({
               {MANAGED_APPLY_PENDING_LABEL}
             </Typography>
           )}
-          {!apply.pending && apply.dirty && (
+          {!apply.pending && apply.notice && (
+            <Typography variant="caption" color="error" data-testid="managed-apply-notice">
+              {apply.notice}
+            </Typography>
+          )}
+          {!apply.pending && !apply.notice && apply.dirty && (
             <Typography variant="caption" color="text.secondary">Unapplied changes</Typography>
           )}
         </Stack>

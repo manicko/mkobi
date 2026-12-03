@@ -26,6 +26,7 @@ import type {
   ManagedDashboardQueryState,
 } from '../../api/managedDashboardApi'
 import type { DashboardDetailAuthority } from '../../api/dashboardApi'
+import type { ManagedV2ApplyOutcome } from '../../model/managedDashboardState'
 import type { ManagedBatchController } from '../../../upload/model/useManagedBatchController'
 import type { BatchWriteIntentResolution } from '../../../upload/model/managedBatchPersistence'
 
@@ -62,9 +63,37 @@ export const MANAGED_AUDIENCE_REQUIRED_MESSAGE =
 export const MANAGED_INVALID_AUDIENCE_MESSAGE =
   'The saved audience is no longer available. Choose an audience and apply to continue.'
 
-/** Shown while the saved selection is being checked against the published data. */
+/** Shown when the saved selection is being checked against the published data. */
 export const MANAGED_VALIDITY_PENDING_MESSAGE =
   'Checking the saved selection against the published data…'
+
+/** Shown when an Apply is refused because its validity check is still running. */
+export const MANAGED_APPLY_CHECKING_MESSAGE =
+  'The selection is still being checked. Try applying again in a moment.'
+
+/** Shown when a chart update fails while the previous accepted charts stay visible. */
+export const MANAGED_APPLY_FAILED_MESSAGE =
+  'Could not apply the selection. The previous charts remain shown.'
+
+/** Shown next to the Apply control when it refuses the draft for a known reason. */
+export function managedApplyOutcomeNotice(outcome: ManagedV2ApplyOutcome): string | null {
+  switch (outcome) {
+    case 'applied':
+    case 'unchanged':
+      return null
+    case 'pending_validity':
+      return MANAGED_APPLY_CHECKING_MESSAGE
+    case 'missing_selection':
+      return MANAGED_AUDIENCE_REQUIRED_MESSAGE
+    case 'invalid_selection':
+      return MANAGED_INVALID_AUDIENCE_MESSAGE
+  }
+}
+
+/** The caption of the "charts are updating" indicator, naming the applied selection. */
+export function managedChartsUpdatingMessage(selection: string): string {
+  return `Updating charts for ${selection}…`
+}
 
 /** Shown when the filter options could not be loaded. */
 export const MANAGED_OPTIONS_FAILED_MESSAGE =

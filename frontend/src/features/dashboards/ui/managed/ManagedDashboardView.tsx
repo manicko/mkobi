@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Alert, Box, CircularProgress, FormControl, InputLabel, MenuItem, Paper, Select, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, CircularProgress, FormControl, InputLabel, MenuItem, Paper, Select, Stack, Typography } from '@mui/material'
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import type { DashboardDetail } from '../../../../shared/types/api.types'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
@@ -72,7 +72,7 @@ import {
 import { ManagedChartCard } from './ManagedChartCard'
 import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
-import { resolveFigureCaptions, resolveV2DashboardPresentation, acceptedSelectionLabels, captureSelectedLabels } from './managedDashboardLayoutState'
+import { resolveFigureCaptions, resolveV2DashboardPresentation, v2SelectionSummary, acceptedSelectionLabels, captureSelectedLabels } from './managedDashboardLayoutState'
 import { pairFramesFor, pairMemberRailText } from './managedDashboardPairFrames'
 import { drawsDurationRail } from '../charts/managedChartV2Figure'
 import type { PairFrame } from '../charts/managedChartPairFrame'
@@ -87,6 +87,7 @@ import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
 import theissV2Presentation from './theissV2Presentation.json'
 import {
   MANAGED_ACCESS_DENIED_MESSAGE,
+  MANAGED_APPLY_FAILED_MESSAGE,
   MANAGED_AUDIENCE_REQUIRED_MESSAGE,
   MANAGED_DATA_INCOMPATIBLE_MESSAGE,
   MANAGED_EMPTY_DATA_MESSAGE,
@@ -102,6 +103,8 @@ import {
   buildExpectedGeneration,
   buildManagedGeneration,
   isBlankFingerprint,
+  managedApplyOutcomeNotice,
+  managedChartsUpdatingMessage,
   type ManagedDashboardQueryResult,
   type ManagedDashboardViewProps,
   type ManagedDataWriteFence,
@@ -186,6 +189,26 @@ function effectivePeriodFromScope(scope: ChartResult['scope']): string | null {
     return `${scope.date_start ?? '—'} to ${scope.date_end ?? '—'}`
   }
   return null
+}
+
+/**
+ * Whether two accepted scope requests describe one applied selection.
+ *
+ * `profile_year` is deliberately excluded: the market scope never carries it and
+ * the structure scope does, so the shared selection is everything else. Used to
+ * gate export on a coherent pair rather than a half-updated retained one.
+ */
+function sameChartSelection(market: ManagedV2QueryRequest, structure: ManagedV2QueryRequest): boolean {
+  const shared = (request: ManagedV2QueryRequest) => JSON.stringify({
+    measure: request.measure,
+    audience: request.audience,
+    date_interval: request.date_interval
+      ? { start: request.date_interval.start, end: request.date_interval.end } : null,
+    dimension_mode: request.entity_scope.dimension_mode,
+    category_ids: [...request.entity_scope.category_ids].sort(),
+    entity_ids: [...request.entity_scope.entity_ids].sort(),
+  })
+  return shared(market) === shared(structure)
 }
 
 /**
@@ -712,6 +735,29 @@ function v2Terminal(error: unknown, failure: ManagedQueryFailure): boolean {
 }
 
 /**
+ * One accepted scope result with the exact request, response and generation it
+ * belongs to (plan 81 M10).
+ *
+ * The tuple is written only from a query response that already passed the
+ * existing read fence, generation admission and authority checks, so a retained
+ * chart can never resurrect a superseded generation or an unauthorized result.
+ */
+interface RetainedScopeResult {
+  /** Identity of the scoped query key the response was accepted for. */
+  keyId: string
+  /** The exact scoped request the response answers. */
+  request: ManagedV2QueryRequest
+  response: DashboardPackageQueryResponse
+}
+
+/** The last accepted chart results, tied to the data generation they belong to. */
+interface RetainedCharts {
+  generationId: string
+  market: RetainedScopeResult | null
+  structure: RetainedScopeResult | null
+}
+
+/**
  * The accepted page labels the view retains for a control's selected values.
  *
  * A search replaces a control's page, so a selected value's real label can leave
@@ -821,6 +867,22 @@ function ManagedV2DashboardView({
     binding, savedScope, dashboard.config.package_data_state, sessionStorage,
   )
   const { draft, applied, restorePending, applyValidity } = controls
+  /**
+   * The last accepted chart results, keyed to the generation they belong to.
+   *
+   * They stay visible while their replacements for the current applied selection
+   * are pending, so an Apply never empties the dashboard. A generation change
+   * reads as absent instead of resurrecting a stale result, and the retained
+   * slot is written only from an accepted query response (see the effect below).
+   *
+   * A ref is the storage, not state: a newly accepted response is already the
+   * render's data, so recording it must not schedule a second render. The only
+   * render that reads the ref is one where the current query has no accepted
+   * data, which is itself a state change.
+   */
+  const retainedRef = useRef<RetainedCharts>({ generationId, market: null, structure: null })
+  /** The surfaced outcome of an Apply the model refused, cleared on the next edit. */
+  const [applyNotice, setApplyNotice] = useState<string | null>(null)
   const filters = binding.snapshot.filters
   const audienceControl = filters.find((control) => resolveRequestSlot(control, true) === ManagedRequestSlot.AUDIENCE) ?? null
   const yearControl = filters.find((control) => resolveRequestSlot(control, true) === ManagedRequestSlot.PROFILE_YEAR)
@@ -1039,15 +1101,70 @@ function ManagedV2DashboardView({
   const structureQuery = useQuery({ ...MANAGED_V2_QUERY_POLICY, queryKey: structureKey,
     enabled: chartReadable && !!marketRequest.audience,
     queryFn: ({ signal }) => execute(structureRequest, structureKey, signal) })
-  const market = !blocked && !marketQuery.error ? marketQuery.data : undefined
+  /** A current-key response admitted for this very data generation, or nothing. */
+  const acceptedForGeneration = (data: DashboardPackageQueryResponse | undefined) =>
+    data && managedGenerationSignature(data.generation) === generationId ? data : null
+  const acceptedMarket = !fenced.current.has(generationId) ? acceptedForGeneration(marketQuery.data) : null
+  const acceptedStructure = !fenced.current.has(generationId) && marketRequest.audience
+    ? acceptedForGeneration(structureQuery.data) : null
+  // The retained slot keeps the very request a response was accepted for. The
+  // refs let the write effect depend on the stable key ids rather than the
+  // per-render request objects.
+  const marketRequestRef = useRef(marketRequest)
+  marketRequestRef.current = marketRequest
+  const structureRequestRef = useRef(structureRequest)
+  structureRequestRef.current = structureRequest
+  useEffect(() => {
+    // The only write path into the retained slot: an accepted current-key
+    // response under the live generation, with an intact authority and no
+    // fence/problem. A superseded response never reaches `data`, and a fenced
+    // or blocked render refuses to record one.
+    if (blocked || metadataError || currentProblem || fenced.current.has(generationId) ||
+        !ownsDashboardAuthority(queryClient, authority)) return
+    if (!acceptedMarket && !acceptedStructure) return
+    const previous = retainedRef.current
+    const base: RetainedCharts = previous.generationId === generationId
+      ? previous : { generationId, market: null, structure: null }
+    const market = acceptedMarket && (base.market?.keyId !== marketId || base.market.response !== acceptedMarket)
+      ? { keyId: marketId, request: marketRequestRef.current, response: acceptedMarket } : base.market
+    const structure = acceptedStructure && (base.structure?.keyId !== structureId || base.structure.response !== acceptedStructure)
+      ? { keyId: structureId, request: structureRequestRef.current, response: acceptedStructure } : base.structure
+    // Never store a half-updated pair as a coherent selection: while only one
+    // scope has accepted the new selection, the previous pair stays whole. A
+    // single scope with no counterpart (the first load) is still retained.
+    if (market && structure && !sameChartSelection(market.request, structure.request)) return
+    if (base === previous && market === previous.market && structure === previous.structure) return
+    retainedRef.current = { generationId, market, structure }
+  }, [acceptedMarket, acceptedStructure, blocked, metadataError, currentProblem, generationId, marketId, structureId,
+    queryClient, authority])
+  /** The retained charts, only while they belong to the live generation. */
+  const retained = retainedRef.current
+  const retainedCharts = retained.generationId === generationId && !fenced.current.has(generationId) ? retained : null
+  /**
+   * The charts the reader sees. A complete accepted pair for the current applied
+   * selection wins; otherwise the last complete accepted pair stays on screen as
+   * one coherent selection until its replacement pair is accepted. Only when no
+   * complete pair has ever been accepted (the first load, where the structure
+   * scope is allowed to fail independently) is a single accepted scope shown.
+   */
+  const currentMarketView: RetainedScopeResult | null = acceptedMarket
+    ? { keyId: marketId, request: marketRequest, response: acceptedMarket } : null
+  const currentStructureView: RetainedScopeResult | null = acceptedStructure
+    ? { keyId: structureId, request: structureRequest, response: acceptedStructure } : null
+  const currentPair = currentMarketView && currentStructureView
+    ? { market: currentMarketView, structure: currentStructureView } : null
+  const retainedPair = retainedCharts?.market && retainedCharts.structure ? retainedCharts : null
+  const marketView: RetainedScopeResult | null =
+    currentPair?.market ?? retainedPair?.market ?? currentMarketView
+  const structureView: RetainedScopeResult | null =
+    currentPair?.structure ?? retainedPair?.structure ?? currentStructureView
   // The selected measure's display label names the plotted unit (G11's Y
   // caption); it is presentation-only and never part of the query identity.
-  const measureLabel = market?.context.measures.selected_label ?? null
+  const measureLabel = marketView?.response.context.measures.selected_label ?? null
   // The product caption copy comes from the presentation resource, never a literal.
   const captions = resolveFigureCaptions(binding.package_key)
   const figureInput = useMemo(() => ({ paletteId, dimensionMode, measureLabel, captions }), [paletteId, dimensionMode, measureLabel, captions])
-  const structure = !blocked && !structureQuery.error && marketRequest.audience ? structureQuery.data : undefined
-  const resolvedYear = structure?.charts.find((chart) => chart.scope.profile_year != null)?.scope.profile_year
+  const resolvedYear = structureView?.response.charts.find((chart) => chart.scope.profile_year != null)?.scope.profile_year
 
   useEffect(() => {
     const current = operation.current
@@ -1179,6 +1296,7 @@ function ManagedV2DashboardView({
     if (audienceControl && id === audienceControl.id) setAudienceRejected(false)
     // Editing only mutates the draft; it never dispatches a chart read.
     if (operation.current) stopOption()
+    setApplyNotice(null)
     controls.setSelection(id, value)
   }
   const hasMoreOptions: Record<string, boolean> = {}
@@ -1268,11 +1386,11 @@ function ManagedV2DashboardView({
     ? classifyManagedQueryError(marketQuery.error ?? structureQuery.error) : null)
   const loading = currentProblem?.recovering || marketQuery.isLoading || (!!marketRequest.audience && structureQuery.isLoading)
   const result: ManagedDashboardQueryResult = {
-    generation: market?.generation ?? structure?.generation ?? null,
-    coverage: market?.coverage ?? structure?.coverage ?? null,
+    generation: marketView?.response.generation ?? structureView?.response.generation ?? null,
+    coverage: marketView?.response.coverage ?? structureView?.response.coverage ?? null,
     status: currentProblem?.recovering ? ManagedDashboardQueryLifecycle.LOADING : blocked || failed
       ? ManagedDashboardQueryLifecycle.ERROR : loading ? ManagedDashboardQueryLifecycle.LOADING
-        : market && structure ? ManagedDashboardQueryLifecycle.READY : ManagedDashboardQueryLifecycle.EMPTY,
+        : marketView && structureView ? ManagedDashboardQueryLifecycle.READY : ManagedDashboardQueryLifecycle.EMPTY,
     failureKind: failed,
   }
   const dataStatus = dashboard.config.package_data_state?.status ?? null
@@ -1295,7 +1413,7 @@ function ManagedV2DashboardView({
   const actions = typeof headerActions === 'function' ? headerActions({
     dashboard, query: result, dataStatus, fence: dataWriteFence, dataActions,
   }) : headerActions
-  const displayYear = structure ? resolvedYear : null
+  const displayYear = structureView ? resolvedYear : null
   const displaySelections = yearControl && draft[yearControl.id] == null && displayYear != null
     ? { ...draft, [yearControl.id]: displayYear } : draft
   const dataPublished = dashboard.config.package_data_state != null &&
@@ -1303,58 +1421,100 @@ function ManagedV2DashboardView({
   const draftAudience = normalizeManagedV2Context(binding, draft).audience
   const audienceSelected = !audienceControl ||
     (typeof draftAudience === 'string' && draftAudience.length > 0)
+  /** The retained charts are what the reader still sees while a replacement loads. */
+  const retainedVisible = !!marketView || !!structureView
+  /** An accepted replacement for the current applied selection is still loading. */
+  const chartsUpdating = chartReadable && !failed &&
+    (marketQuery.isFetching || (!!marketRequest.audience && structureQuery.isFetching))
+  /**
+   * Retry exactly the scopes whose current-key read failed.
+   *
+   * The scope set is read from the failed queries themselves, so a year-only
+   * failure retries the structure scope only and a two-scope failure retries the
+   * pair, without guessing from the draft.
+   */
+  const retryFailedApply = () => {
+    const failedKeys: QueryKey[] = []
+    if (marketQuery.error) failedKeys.push(marketKey)
+    if (marketRequest.audience && structureQuery.error) failedKeys.push(structureKey)
+    for (const queryKey of failedKeys) void queryClient.refetchQueries({ queryKey, exact: true })
+  }
   /**
    * The single Apply affordance for the whole filter panel.
    *
    * It is disabled until the option snapshot for the very draft context is
-   * accepted (pending validity) and a required audience is present. The
-   * selection it promotes is what requests, storage and presentation read.
+   * accepted (pending validity) and a required audience is present. `pending`
+   * names the validity check only; a chart update never claims to be checking
+   * filters. A refusal is surfaced instead of silently doing nothing.
    */
   const applyAction: ManagedApplyAction = {
     dirty: controls.dirty,
     disabled: !optionStoreCurrent || !audienceSelected,
-    pending: !optionStoreCurrent || marketQuery.isFetching || structureQuery.isFetching,
-    onApply: () => { controls.apply() },
-    onDiscard: controls.discard,
+    pending: !optionStoreCurrent,
+    notice: applyNotice,
+    onApply: () => {
+      const outcome = controls.apply()
+      setApplyNotice(managedApplyOutcomeNotice(outcome))
+    },
+    onDiscard: () => {
+      setApplyNotice(null)
+      controls.discard()
+    },
   }
+  const visibleGeneration = marketView && structureView &&
+    managedGenerationSignature(marketView.response.generation) === generationId &&
+    managedGenerationSignature(structureView.response.generation) === generationId
+    ? marketView.response.generation : null
   /**
-   * The accepted capture source for the chart PNG action.
+   * The accepted capture source for the chart PNG/PDF actions.
    *
-   * Only a coherent, current, authorized pair of accepted responses yields one:
-   * both scoped requests that produced `market`/`structure` are the committed
-   * selection, and the generation is the one the responses returned. A missing
-   * side (no audience yet, a transient failure, a stale generation) leaves it
-   * `null`, so no card offers an export it could not honestly capture.
+   * It is derived from the exact `{request, response, generation}` tuples the
+   * visible charts belong to, so a retained pair exports the retained selection
+   * and a generation change leaves nothing to capture. Both accepted responses
+   * must belong to the live generation.
    */
-  const exportCapture: ManagedExportCaptureInput | null = blocked || failed || currentProblem || metadataError ||
-    !market || !structure || !marketRequest.audience || !ownsDashboardAuthority(queryClient, authority)
+  const exportCapture: ManagedExportCaptureInput | null = blocked || currentProblem || metadataError ||
+    !visibleGeneration || !marketView || !structureView || !marketView.request.audience ||
+    !sameChartSelection(marketView.request, structureView.request) ||
+    !ownsDashboardAuthority(queryClient, authority)
     ? null
     : {
         actorId: authority.actorId,
         sessionRevision: authority.sessionRevision,
         dashboardId,
         binding,
-        generation: market.generation,
-        market: marketRequest,
-        structure: structureRequest,
-        marketResponse: market,
-        structureResponse: structure,
+        generation: visibleGeneration,
+        market: marketView.request,
+        structure: structureView.request,
+        marketResponse: marketView.response,
+        structureResponse: structureView.response,
         paletteId,
       }
-  const measureCatalog = market?.context.measures.catalog ?? binding.snapshot.metrics.measures
+  const measureCatalog = marketView?.response.context.measures.catalog ?? binding.snapshot.metrics.measures
   const pdf = useManagedDashboardPdfAction({ binding, capture: exportCapture })
+  // The caption names the applied selection the visible charts were accepted
+  // for, never the draft. Once the replacement is accepted it names the new one.
+  const captionRequest = marketView?.request ?? marketRequest
   const presentation = resolveV2DashboardPresentation({
     packageKey: binding.package_key,
     filters,
     optionPages: pages,
-    request: marketRequest,
+    request: captionRequest,
     measureCatalog,
-    selectedMeasureLabel: market?.context.measures.selected_label,
+    selectedMeasureLabel: marketView?.response.context.measures.selected_label,
+  })
+  /** The applied selection a pending chart update is producing, for the indicator. */
+  const appliedSummary = v2SelectionSummary({
+    packageKey: binding.package_key,
+    filters,
+    optionPages: pages,
+    request: marketRequest,
+    measureCatalog: binding.snapshot.metrics.measures,
   })
   const filterProps = {
     filters: presentation.filters, selections: displaySelections, onChange: handleChange, optionPages: presentation.optionPages,
     invalidByControl: {}, measureCatalog,
-    observedRange: observedRangeFrom(market), selectedLabels, acceptedValidValues, apply: applyAction, ...optionActions,
+    observedRange: observedRangeFrom(marketView?.response), selectedLabels, acceptedValidValues, apply: applyAction, ...optionActions,
   }
   const paletteLabel = binding.package_key === 'theiss' ? theissV2Presentation.chartPalette : 'Chart palette'
   const paletteControl = (
@@ -1377,12 +1537,13 @@ function ManagedV2DashboardView({
       </Select>
     </FormControl>
   )
-  const results = new Map([...(market?.charts ?? []).map((chart) => [chart.chart_id, { chart, response: market! }] as const),
-    ...(structure?.charts ?? []).map((chart) => [chart.chart_id, { chart, response: structure! }] as const)])
+  const results = new Map([
+    ...(marketView?.response.charts ?? []).map((chart) => [chart.chart_id, { chart, response: marketView!.response }] as const),
+    ...(structureView?.response.charts ?? []).map((chart) => [chart.chart_id, { chart, response: structureView!.response }] as const)])
   // Task 160 repair: one shared frame per paired section so the group gutters,
   // reserved top band and row pitch align across the two figures.
   const chartDefinitions = new Map(binding.snapshot.charts.map((definition) => [definition.id, definition] as const))
-  const segments = new Map([...(market?.charts ?? []), ...(structure?.charts ?? [])]
+  const segments = new Map([...(marketView?.response.charts ?? []), ...(structureView?.response.charts ?? [])]
     .map((chart) => [chart.chart_id, chart.segment_order ?? []] as const))
   const pairSources = new Map([...results].map(([id, row]) => [id, {
     result: {
@@ -1425,12 +1586,34 @@ function ManagedV2DashboardView({
   else if (dataIncompatible || failed?.kind === 'data_incompatible') state = <Alert severity="error">{MANAGED_DATA_INCOMPATIBLE_MESSAGE}</Alert>
   else if (failed?.kind === 'forbidden' || failed?.status === 401) state = <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
   else if (currentProblem?.failure.kind === 'generation_conflict') state = <Alert severity="warning">{MANAGED_GENERATION_CONFLICT_MESSAGE}</Alert>
-  else if (failed) state = <Alert severity="error">{MANAGED_QUERY_FAILED_MESSAGE}</Alert>
+  else if (failed) state = (
+    <Alert
+      severity="error"
+      data-testid="managed-apply-error"
+      action={!currentProblem && !metadataError &&
+        (marketQuery.error || (!!marketRequest.audience && structureQuery.error))
+        ? <Button color="inherit" size="small" onClick={retryFailedApply}>Retry</Button>
+        : undefined}
+    >
+      {retainedVisible && (
+        <Typography variant="body2" component="span" sx={{ display: 'block' }}>{MANAGED_APPLY_FAILED_MESSAGE}</Typography>
+      )}
+      <Typography variant="body2" component="span">{MANAGED_QUERY_FAILED_MESSAGE}</Typography>
+    </Alert>
+  )
   // The four distinct pre-chart states, in the order a user meets them: no
   // published data, no option authority because the option read failed, no
   // choice, then a validity check still in flight.
   else if (!dataPublished) state = <Alert severity="info">{MANAGED_NO_PUBLISHED_DATA_MESSAGE}</Alert>
-  else if (optionStoreFailed && !optionStoreCurrent) state = <Alert severity="error">{MANAGED_OPTIONS_FAILED_MESSAGE}</Alert>
+  else if (optionStoreFailed && !optionStoreCurrent) state = (
+    <Alert
+      severity="error"
+      data-testid="managed-options-error"
+      action={<Button color="inherit" size="small" onClick={() => { void optionStoreQuery.refetch() }}>Retry</Button>}
+    >
+      {MANAGED_OPTIONS_FAILED_MESSAGE}
+    </Alert>
+  )
   else if (audienceRejected) state = <Alert severity="warning">{MANAGED_INVALID_AUDIENCE_MESSAGE}</Alert>
   else if (!audienceSelected) state = <Alert severity="info">{MANAGED_AUDIENCE_REQUIRED_MESSAGE}</Alert>
   else if (loading) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
@@ -1463,6 +1646,11 @@ function ManagedV2DashboardView({
     {!blocked && <Typography component="p" title={presentation.summary} sx={{ fontSize: { xs: 20, xl: 24 }, fontWeight: 700, overflowWrap: 'anywhere' }}>
       {presentation.summary}
     </Typography>}
+    {!blocked && retainedVisible && chartsUpdating && (
+      <Alert severity="info" data-testid="managed-charts-updating">
+        {managedChartsUpdatingMessage(appliedSummary)}
+      </Alert>
+    )}
     {state}
     {!blocked && <ManagedDashboardLayout {...filterProps} layout={binding.snapshot.layout} charts={binding.snapshot.charts}
       renderChart={(definition) => {

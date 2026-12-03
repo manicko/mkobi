@@ -1298,6 +1298,18 @@ export function useManagedV2DashboardControls(
     }
     const recorded = validityRef.current
     if (!recorded) return
+    // Restore acceptance carries the same guards as an explicit Apply: the
+    // recorded snapshot must describe the exact draft being promoted, and that
+    // draft must still pass the authoritative audience and value checks. The
+    // model, not only its caller, owns the "audience only via acceptance" rule.
+    if (!sameSelections(recorded.draft, current.draft)) return
+    const audience = findAudienceControl(filters)
+    if (audience) {
+      const value = recorded.draft[audience.id]
+      if (typeof value !== 'string' || value.length === 0) return
+      if (audienceSelectionValidity(filters, recorded.draft, recorded.pages) !== true) return
+    }
+    if (invalidSelectionValues(filters, recorded.draft, recorded.pages).length > 0) return
     writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, recorded.draft))
     update({ draft: recorded.draft, applied: recorded.draft, pendingRestore: false })
   }, [filters, savedScope, storage, update])
