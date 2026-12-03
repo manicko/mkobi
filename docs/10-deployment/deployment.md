@@ -266,13 +266,13 @@ docker/.env.production` instead.
 | `dev` | base | All (incl. dev) | 1 (--reload) | Local dev |
 | `test` | base | All (incl. dev) + git (test-only) | 1 (pytest) | CI/CD |
 | `prod` | prod-base | Production only | 4 | Production |
-| `frontend-nginx` | nginx:1.27-alpine | The built SPA only | — | Production edge (see [The client bundle ships inside the edge image](#the-client-bundle-ships-inside-the-edge-image)) |
+| `frontend-nginx` | nginx:1.30.8-alpine | The built SPA only | — | Production edge (see [The client bundle ships inside the edge image](#the-client-bundle-ships-inside-the-edge-image)) |
 
 ### The client bundle ships inside the edge image
 
 The production edge serves its client bundle **from the image, not from the
 host**. `docker/Dockerfile`'s `frontend-nginx` stage is `FROM` the same pinned
-`nginx:1.27-alpine` digest the compose file used and copies the SPA out of the
+`nginx:1.30.8-alpine` digest the compose file used and copies the SPA out of the
 `frontend-builder` stage into `/usr/share/nginx/html`; the `nginx` service builds
 that stage and declares `image: mkobi/nginx:${IMAGE_TAG:-local}`. The host
 `../frontend/dist` bind mount is **gone**: that directory is git-ignored twice

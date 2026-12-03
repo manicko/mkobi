@@ -65,6 +65,17 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _TEMPLATE = _REPO_ROOT / "docker" / "nginx" / "nginx.conf.template"
 _ENTRYPOINT_TEMPLATE = _REPO_ROOT / "docker" / "nginx" / "entrypoint-render.sh"
 _COMPOSE = _REPO_ROOT / "docker" / "docker-compose.yml"
+_DOCKERFILE = _REPO_ROOT / "docker" / "Dockerfile"
+
+# The production edge stage and the base image its single ``FROM`` pins. The
+# literal is the qualification record: a revert, a silent re-pin or a dropped
+# digest must fail the provenance test below, not drift unnoticed.
+_EDGE_STAGE = "frontend-nginx"
+_EDGE_FROM = re.compile(rf"^FROM\s+(?P<ref>\S+)\s+AS\s+{_EDGE_STAGE}\s*$", re.MULTILINE)
+_EXPECTED_EDGE_BASE = (
+    "nginx:1.30.8-alpine@"
+    "sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3"
+)
 
 _HTTP_LISTEN_IPV4 = "listen 80;"
 _HTTP_LISTEN_IPV6 = "listen [::]:80;"
@@ -112,9 +123,6 @@ _UNBROADENED_DIRECTIVES = ("default-src", "script-src", "connect-src")
 # The embedder refusal is a separate invariant, pinned by its own value.
 _FRAME_ANCESTORS = ["'none'"]
 
-# The upstream base image of the production ``frontend-nginx`` build stage.
-_EDGE_BASE_IMAGE = os.environ.get("MKOBI_EDGE_BASE_IMAGE", "nginx:1.27-alpine")
-
 # The server name the edge is configured for; nginx treats a Host it does not
 # list as its own default server, so the live request must carry it.
 _EDGE_HOST_HEADER = "localhost"
@@ -122,6 +130,25 @@ _EDGE_HOST_HEADER = "localhost"
 _LIVE_TIMEOUT_SECONDS = 60.0
 _LIVE_PORT_ATTEMPTS = 20
 _LIVE_POLL_SECONDS = 0.5
+
+
+def _dockerfile_edge_base() -> str:
+    """Return the single base reference of the ``frontend-nginx`` stage.
+
+    Parsed lazily, per call, so a malformed Dockerfile fails the live tier and
+    the provenance test instead of breaking collection of the whole module.
+    """
+    matches = list(_EDGE_FROM.finditer(_DOCKERFILE.read_text(encoding="utf-8")))
+    assert len(matches) == 1, (
+        f"expected exactly one 'FROM ... AS {_EDGE_STAGE}' line in {_DOCKERFILE}, "
+        f"found {len(matches)}"
+    )
+    return matches[0].group("ref")
+
+
+def _edge_base_image() -> str:
+    """The base image the live tier starts: an override, else the Dockerfile pin."""
+    return os.environ.get("MKOBI_EDGE_BASE_IMAGE") or _dockerfile_edge_base()
 
 
 def _active_lines(path: Path) -> list[str]:
@@ -429,7 +456,7 @@ def _live_edge_headers(template_text: str) -> Iterator[list[tuple[str, str]]]:
             f"{template_copy}:/etc/nginx/nginx.conf.template:ro",
             "-v",
             f"{_ENTRYPOINT_TEMPLATE}:/etc/nginx/entrypoint-render.sh:ro",
-            _EDGE_BASE_IMAGE,
+            _edge_base_image(),
             "nginx",
             "-c",
             "/tmp/nginx.conf",
@@ -487,6 +514,34 @@ def test_healthcheck_probes_the_ipv4_literal() -> None:
     compose = _COMPOSE.read_text(encoding="utf-8")
     assert _NGINX_HEALTHCHECK_TARGET in compose
     assert '"http://localhost/"' not in compose
+
+
+def test_edge_base_image_matches_the_qualified_pin() -> None:
+    """The ``frontend-nginx`` FROM must stay the qualified, digest-pinned base.
+
+    This is the provenance half of the qualification: the live tier now derives
+    its base from this line, so a revert, a drift to another tag, a silent
+    re-pin or a dropped digest must fail here with both values in the message.
+    """
+    references = [
+        match.group("ref")
+        for match in _EDGE_FROM.finditer(_DOCKERFILE.read_text(encoding="utf-8"))
+    ]
+    assert len(references) == 1, (
+        f"expected exactly one 'FROM ... AS {_EDGE_STAGE}' line in {_DOCKERFILE}, "
+        f"found {len(references)}: {references}"
+    )
+    reference = references[0]
+    assert "@sha256:" in reference, (
+        f"the edge base must stay digest-pinned; got {reference!r}"
+    )
+    assert "stable-alpine" not in reference, (
+        f"the floating 'stable-alpine' alias is not a pin; got {reference!r}"
+    )
+    assert reference == _EXPECTED_EDGE_BASE, (
+        f"the edge base changed: qualified {_EXPECTED_EDGE_BASE!r}, "
+        f"Dockerfile has {reference!r}"
+    )
 
 
 def test_rendered_policy_allows_export_blobs() -> None:

@@ -87,7 +87,7 @@ exits 0. `app` depends on it with `condition: service_completed_successfully`.
 | `rq-worker` | `docker/Dockerfile` (`prod`) | Background processing: uploads, aggregation | — |
 | `frontend` | `docker/Dockerfile.frontend.dev` | Vite dev server with HMR | — (override only) |
 | `tools` | `docker/Dockerfile` (`dev`) | Credential-free lint / format / typecheck runner | `ci` |
-| `nginx` | `nginx:1.27-alpine` | Production reverse proxy | `production` |
+| `nginx` | `nginx:1.30.8-alpine` | Production reverse proxy | `production` |
 
 The test project mirrors this with a `test-` prefix: `test-db`, `test-redis`,
 `test-migrate`, `test-app`.
@@ -1039,7 +1039,7 @@ cleanup architecture.
 |---------|-------|---------|
 | db / test-db | postgres | 18-bookworm |
 | redis / test-redis | redis | 7.4-alpine |
-| nginx | nginx | 1.27-alpine |
+| nginx | nginx | 1.30-alpine |
 | frontend-builder / frontend | node | 20-alpine |
 
 To update image versions, check Docker Hub for the latest tags and change them
