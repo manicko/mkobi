@@ -219,7 +219,7 @@ Properties: it never deletes, truncates or rewrites a row; it fails before any D
 
 [proposal] Order: **migration → compatible backend/worker → frontend → operator env value.**
 
-1. **Migration first is safe.** Old API/worker only ever write ≤64 and read ≤64; dropping an upper bound changes nothing for them. (Same reasoning as 211 §4.4 step 2.)
+1. **Migration first is safe.** Old API/worker only ever write ≤64 and read ≤64; dropping an upper bound changes nothing for them. (Same reasoning as 211 F2: the request DTO is a projection of the policy and must not carry a policy constant.)
 2. **Then the backend/worker image** that removes the DTO/settings/ORM/DTO-read caps. With the env value still 64, no >64 batch can be created, so mixed old/new readers are harmless.
 3. **Then the capability projection and the frontend** (211 §5.4, 212). Old browser bundles stay more restrictive; that is accepted, but must not be described as "the UI supports 500".
 4. **Then raise the operator value** (`MANAGED_BATCH__MAX_MEMBERS`, ≤ a newly justified finite upper bound). Only after this step can a >64 row exist.
@@ -232,7 +232,7 @@ Properties: it never deletes, truncates or rewrites a row; it fails before any D
 | --- | --- | --- |
 | Settings ranges and cross-field coherence | **Yes** — `coherent_limits` (`config.py:635-652`) already runs | — |
 | Configured `max_members` is representable by this database | **Yes, locally, if added**: after `alembic upgrade head`, read `pg_get_constraintdef` / `pg_constraint` for the two member constraints and refuse if the ceiling is narrower than the configured policy | none |
-| Configured policy is representable by the shipped DTO | Yes in a test (`model_json_schema()` maxItems), not useful at runtime because DTO and policy ship together | CI check |
+| Deployed `MANAGED_BATCH__MAX_MEMBERS` is accepted and is the admission authority | **Yes** — construction validates it (`config.py:610`); that admission reads the resolved setting is a test assertion (`services/ingestion_batch_service.py:339`), and the request DTO declares no member-count maximum | none; request-shape agreement with an arbitrary client cannot be proven from source text |
 | API and worker resolved the same policy | **No** — two processes, possibly two hosts | rendered Compose diff, or a runtime read of `Settings().managed_batch` in both containers (`docs/11-guides/docker-capacity.md:160-166`), or a policy fingerprint in `/health/detailed` |
 | API and worker run the same artefact | **No** | the role-evidence harness (`deployment.md:736-746`), operator-run |
 | PostgreSQL `max_connections` covers the pool arithmetic | **No** from Compose; yes from the DB (`SHOW max_connections`) | a preflight query |
@@ -629,7 +629,7 @@ Severity order. Each finding states concept/units, exact location, default, effe
 2. **ENV parity** — render base, base+dev, base+test and base+B07 with synthetic required variables (`test_managed_import_env.py:174-209` already does this) and assert, for every non-secret ENV-capable field: both service blocks carry it, the default equals the owner default, or the field is in the "not forwarded" register with a reason.
 3. **Cross-service agreement** — for the policy fields, assert `app == rq-worker` in every render; this is the only local proof that the API and the worker read the same values.
 4. **Resource consistency** — for `db`/`rq-worker`: `mem_limit == deploy.resources.limits.memory`, `memswap >= mem`, reservation ≤ limit; for `app`/`redis`/`nginx`, assert the fixed literals are unchanged and reservations ≤ limits (extends the existing `test_managed_import_env.py` resource case to the services that its invariant deliberately excluded).
-5. **Schema/policy compatibility** — after `alembic upgrade head`, read `pg_get_constraintdef` for the two member constraints and compare with the effective `max_members` and with the DTO schema maximum. This is the check that would have caught D1/D5 before shipping.
+5. **Schema/policy compatibility** — after `alembic upgrade head`, read `pg_get_constraintdef` for the two member constraints and compare with the resolved `max_members` and with the persisted `expected_members` integrity rule (positivity today; no upper bound after §4). Take the expected value from the resolved setting (`ManagedBatchSettings.max_members`), not from a DTO constant: request DTOs carry no member-count maximum, and admission is enforced at `services/ingestion_batch_service.py:339` against the resolved setting. This is the check that would have caught D1/D5 before shipping. What it does not prove is request-shape agreement with a client, which source text cannot establish.
 6. **Edge and worker derived bounds** — D8/D9/D10 relations from §5.2.
 7. **Timeout/lease relations** — evaluate the `coherent_limits` relations plus `job_timeout < lifetime` and the advertised window (`job_timeout + 300`, `OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS`) from the effective settings, not from prose.
 
