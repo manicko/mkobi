@@ -4,8 +4,20 @@ roadmap_milestone: M02
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
+codex_review:
+  reviewed_on: '2026-12-03'
+  reviewed_revision: 70325a9d
+  verdict: accepted
+  evidence: .ai/research/207-dependency-and-toolchain-compatibility.md
+  result: >-
+    Accepted the 99-row compatibility matrix, scoped probes and separately
+    estimated upgrade groups. Verified the original byte-identical archive
+    move and the committed evidence correction. TypeScript 7 requires a
+    compatibility path for the current lint tooling. Polars 2.2 still fails
+    one focused test and its real ingestion comparison was gated off. This
+    acceptance covers the investigation and documented limits.
 priority: high
 depends_on: []
 

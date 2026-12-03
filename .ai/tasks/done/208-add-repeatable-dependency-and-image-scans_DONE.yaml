@@ -4,8 +4,18 @@ roadmap_milestone: M03
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
+codex_review:
+  reviewed_on: '2026-12-03'
+  reviewed_revision: 70325a9d
+  verdict: accepted
+  evidence: .ai/research/208-scan-baseline/summary.json
+  result: >-
+    Reran all ten host scanner tests and scoped Ruff checks. Reconciled the
+    eight reported scopes with the committed baseline, including the three
+    lockfiles and five images. Accepted the distinct findings and unavailable
+    outcomes. The online baseline is recorded evidence from the delivery run.
 priority: high
 depends_on: []
 

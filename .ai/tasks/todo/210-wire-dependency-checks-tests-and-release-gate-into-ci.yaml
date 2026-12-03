@@ -8,16 +8,26 @@ status: blocked
 validate_gate: pending
 priority: high
 depends_on: ['208', '209']
-blocked_by: ['208', '209']
+blocked_by: []
 blockers:
   - id: hosted_ci_inputs
     owner: CI maintainer
     state: open
     reason: >-
-      Confirm the CI provider, approved runner, protected target branch,
-      registry access and test PR or equivalent pilot context. Reuse the
-      hosted access work tracked under TQ-03. Its performance samples are
-      independent of this rollout.
+      Confirm the CI provider, a runner with Docker Compose and test
+      PostgreSQL/Redis access, protected target branch, registry access
+      including immutable release tags, and mapped test PR or equivalent
+      pilot context. Reuse the hosted access work tracked under TQ-03.
+      Its performance samples are independent of this rollout.
+
+release_identity: >-
+  Keep IMAGE_TAG as the operator's release selector. Each release uses its
+  own registry-immutable tag. Record the registry digest for each qualified
+  image and verify that the pulled images match the recorded digests before
+  migration or service recreation. Preserve the prior qualified digest set
+  for rollback. Block promotion if the registry cannot enforce immutability
+  or any digest is missing or mismatched. For a disposable first-release
+  pilot, qualify a separate baseline as its rollback target.
 
 source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
 source_section: M03 dependency maintenance and CI/CD rollout
@@ -35,7 +45,8 @@ execution:
     verify matching manifests and lockfiles, use deterministic installs,
     and run the existing relevant backend and frontend checks. Include
     frontend build, lint and tests, and backend lint, typecheck and tests as
-    applicable. Use the full existing gate for release candidates and
+    applicable. Run test-all against the isolated Compose test stack for
+    the full backend gate. Use the full existing gate for release candidates and
     runtime, critical dependency and test-gate changes. Include Alembic drift
     checks for persistence changes and the bounded two-member import for
     Polars or import-runtime changes. Reuse production entry points and

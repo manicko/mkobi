@@ -1,0 +1,61 @@
+id: '236'
+title: Qualify a maintained nginx stable image for the existing edge
+roadmap_milestone: M04
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['207', '208']
+
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: M04 first controlled upgrade
+evidence_reference: .ai/research/207-dependency-and-toolchain-compatibility.md
+
+description: >-
+  Qualify the supported nginx stable Alpine base for the current edge image.
+  Start from task 207 group G4's nginx 1.30.8 candidate and confirm the
+  supported patch and official image digest at execution time. Keep the
+  deployment topology and frontend asset build intact.
+
+execution:
+  - >-
+    One DeepSeek implementor independently confirms the registry tag, digest,
+    platform and current vendor advisories. Update only the frontend-nginx
+    base reference in docker/Dockerfile. Reuse the same frontend lock and
+    builder for the baseline and candidate and verify actual nginx versions.
+    Qualify on owned resources with no production deployment.
+  - >-
+    The implementor runs the existing nginx edge tests and a live candidate
+    smoke check for configuration load, health, static asset serving, API
+    proxying and current CSP export policy. Scan both built images with
+    task 208 against the same advisory database and record the advisory delta.
+    Keep the previous qualified image reference as the rollback point.
+  - >-
+    One Codex reviewer can inspect the advisory and image provenance in
+    parallel. After the serial verification run, the reviewer checks scope,
+    image identity, regression results and rollback.
+
+time_budget: >-
+  Six elapsed hours including verification. Use one shared build/test slot.
+  Report an unavailable registry or owned Docker test environment as a
+  blocker.
+
+constraints:
+  - Keep Node, npm, package manifests and locks at their existing versions.
+  - Keep the nginx configuration, CSP, proxy and release topology.
+  - Preserve the Renovate image hold during this manual qualification.
+  - Use disposable resources. Production rollout remains a separate operator action.
+
+acceptance_criteria:
+  - >-
+    The approved digest resolves to the expected official image for the target
+    platform and a built candidate reports the expected nginx version.
+  - >-
+    Existing edge tests and a live candidate check preserve the health, proxy,
+    assets and CSP contracts. Record genuine skips and any untested boundary.
+  - >-
+    Baseline and candidate reports identify versions, digests and advisory
+    database. Show which affected findings are addressed and which remain.
+    Record the previous image and rollback path.

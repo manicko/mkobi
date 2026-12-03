@@ -11,10 +11,10 @@ before staging, and record the revision it actually built and scanned.
 
 | Task | Wave | Status | Declared deps | Real deps added here | Exit gate |
 | --- | --- | --- | --- | --- | --- |
-| 207 research | W1 (∥ 208) | 2026-12-03: matrices + validator review done; runtime probes running; deliverable pending | none | none | Codex review of `.ai/research/207-…md` |
+| 207 research | W1 (∥ 208) | **done** — `def36818` (deliverable + 37 evidence files); three review fixes rounds applied | none | none | Codex review of `.ai/research/207-…md` |
 | 208 scan command | W1 | **done** — `45b4f314` + refactor `b894c5c9`; move verified; `check` green | none | Docker daemon (present, §3.2); nginx built | baseline (exit 1) + negative run (exit 2) + `check` |
-| 209 Renovate config | W2 | pending | none | registry network (§3.4); doc section after 208's file exists (D7) | validator + extraction receipts |
-| 210 CI wiring | W3 | **blocked — unchanged** | 208, 209 | hosted inputs + release-identity decision (§5) | none; no code, no files |
+| 209 Renovate config | W2 | **done** — `ae8a0979`, security-path fix `55ed2709`; move verified | none | registry network (§3.4); doc section after 208's file exists (D7) | validator + extraction receipts |
+| 210 CI wiring | W3 | **blocked on hosted inputs** | 208, 209 accepted | approved runner, branch, pilot PR and registry (§5) | hosted pilot and release verification |
 
 Validation note (2026-12-03): `.ai/tmp/207-evidence/validator-review.md` confirms the three research slices and
 refutes two premises this plan and the audit inherited — project images carry `RepoDigests` here (see D1
@@ -174,15 +174,14 @@ validator pass + extraction receipt + one recorded diff; only `renovate.json` an
 
 ## 5. Task 210 — remains blocked
 
-No CI exists anywhere: no directory, `total_count: 0` workflows on the public default set, zero tags, no `gh`
-(§3.1, §4.2, §4.7). Every acceptance criterion is hosted evidence, so the batch makes **no code or file
-change** for 210 and does not relax its status. Start conditions (all required):
+The inspected repository had no workflow files and the queried GitHub workflow list returned
+`total_count: 0` (§3.1, §4.2, §4.7). Task 210 remains blocked pending hosted evidence. Start conditions:
 
 1. confirmed provider + workflow permissions + approved runner; `hosted_ci_inputs` closed by the CI maintainer;
 2. a runner that can run Docker Compose **and** reach PostgreSQL + Redis (§4.4, §4.5 — backend tests are excluded from `check` by `VAL-08-007`, so CI must call `test-all` against the compose test stack; `testcontainers` is declared but unused);
 3. protected target branch with required checks and a mapped pilot PR (task 202's accepted workflow, 78:71);
-4. registry access plus a resolved **release-identity decision** — tag-based `IMAGE_TAG` promotion (§4.3) vs "exact qualified image digests"; until then the release-handoff criterion is unimplementable (Tech Lead call; belongs in 210's blocker or acceptance text, not in code);
-5. an accepted meaning of "previous release digests" with zero tags (§4.7).
+4. registry access with immutable release tags and digest verification before migration or recreation;
+5. a prior qualified digest set for rollback. Qualify a separate baseline for an isolated first-release pilot.
 
 Recorded, not edited here: roadmap line 13's stale Docker claim is now false (§4.1) — another owner's
 untracked document.
@@ -237,13 +236,32 @@ commits that tree (§4.8) — report the move, do not stage it.
 
 ## 9. Open decisions for the Tech Lead
 
-1. Release promotion model — tags vs digests (§4.3). Blocks 210 and shapes 208's recorded identity; not resolvable from evidence.
-   **Decided 2026-12-03:** promotion stays tag-based (`IMAGE_TAG`); 208 records image ID + observed `RepoDigests`
-   + git revision and documents that this is not a registry-promoted digest; 210 stays blocked until the CI
-   maintainer's inputs and a promotion decision exist. No deployment change in this batch.
+1. Release promotion model (§4.3). **Decided 2026-12-03:** use the existing `IMAGE_TAG` selector with
+   registry-immutable tags and verify every pulled digest against the qualification record before applying
+   the release. Task 208's local image ID and observed `RepoDigests` establish the scope of its scan.
+   Task 210 still needs the CI maintainer's runner, branch, pilot and registry inputs.
 2. Whether `scan` ever joins the aggregate `check` gate (settled "no" here; 210 owns CI wiring).
    **Decided:** no. Contributors' `check` stays free of a Docker socket.
 3. Whether `.ai/tools` joins lint/typecheck scope (deliberately out of scope here).
    **Decided:** out of scope; the wrapper and its test are ruff-checked by explicit command.
 4. Whether `docs/10-deployment/security-checklist.md` gains a cross-link line (optional).
    **Decided:** no edit in this batch; the docs pass adds the linkage from `deployment.md` only, in its own commit.
+
+## 10. Batch close (2026-12-03)
+
+| Task | Commits | Status |
+| --- | --- | --- |
+| 208 | `45b4f314`, `b894c5c9` | code + tests + `Scanning` doc; task moved `R100` |
+| 209 | `ae8a0979`, `db45dfec` (concurrent session), `55ed2709` | config + `Update proposals` doc; security path proven from resolved branch config; task moved `R100` |
+| 207 | `def36818`, `70325a9d` | deliverable + 38 evidence files; original task move verified `R100` |
+| docs pass | `8b2fcdc7` | three link lines |
+| validation follow-ups | `df8f0ccb` | committed 208/209 receipts; containment wording corrected |
+| 210 | none | **blocked**, `hosted_ci_inputs` open |
+
+Decisions recorded at close:
+- **Evidence in Git.** Plan §2/§7 said the 207 deliverable would be the only committed file. The independent review found every evidence anchor pointed into gitignored `.ai/tmp`, leaving the committed research unfalsifiable (acceptance criterion 1 requires links). The Tech Lead accepted committing the 207 evidence set, then the 208 baseline summary and 209 receipts. Raw Trivy reports and multi-MB Renovate trace logs stay out of Git by design. This is a deliberate deviation from the earlier plan text, not drift.
+- **Task records.** Codex verified the original byte-identical moves and stamped `status: done` and `validate_gate: passed` on the three archive records. The ten host scanner tests and Ruff passed in the review. The Renovate validation is accepted on saved dry-run receipts. The independent offline CLI re-run could not install the validator from its local npm cache.
+- **Containment.** Keep the image and toolchain holds. Task 236 qualifies the nginx stable base manually before considering a narrow Renovate rule. Node 24 is the next toolchain candidate.
+- **Release promotion.** The tag selector and digest verification decision is recorded in §9 and task 210. Hosted inputs remain open with the CI maintainer.
+- **Environment leftovers not created by this batch** (left untouched, reported only): the `mkobi-test` compose stack running from worktree `shiny-harbor`, the foreign `oc-probe` container, and the foreign `qdrant`/`buildx` containers on the shared daemon.
+- **Pre-existing hygiene, out of scope:** `docs/STRUCT.md` is a tracked 101k-line raw `tree` dump that includes `.env` and `$null` entries.

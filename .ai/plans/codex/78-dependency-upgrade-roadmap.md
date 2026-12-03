@@ -19,7 +19,7 @@ The tracked manifests declare 82 direct runtime and development dependencies acr
 
 ## M02 compatibility and adoption decisions
 
-[Task 207](../../tasks/todo/207-audit-dependency-and-toolchain-upgrades.yaml) is ready for DeepSeek V4.1 Flash with Codex verification. The public release check below identifies candidates. Project compatibility and migration costs are the research task's deliverable.
+[Task 207](../../tasks/done/207-audit-dependency-and-toolchain-upgrades_DONE.yaml) is accepted. The delivered 99-row matrix records compatibility evidence and the estimated cost of each independently releasable group. The initial public release check below is the planning baseline. Use the delivered matrix and recheck versions before changing a pin. [Research and decisions](../../research/207-dependency-and-toolchain-compatibility.md)
 
 | Priority | Newer releases and project-specific question |
 | --- | --- |
@@ -58,17 +58,23 @@ Block a dependency PR that introduces an applicable high-risk vulnerability, a f
 
 ### First rollout
 
-The CI maintainer confirms a runner, the protected target branch, registry access and ownership of scheduled checks. While the hosted inputs remain open under TQ-03, the Tech Lead can review one baseline scan and one dry-run on an approved isolated machine. The pilot succeeds when it inventories all three locks and deployed digests, proposes one bounded update, runs the existing relevant checks and demonstrably reports a failed scan instead of marking it green. The CI maintainer then schedules daily scans and weekly proposals. No scheduling or repository automation is enabled by this proposal. [Existing CI dependency](theiss-roadmap.md#repository-test-workflow) · [Qualified checks](75-clean-checkout-gate-merge-review.md)
+The CI maintainer confirms a runner, the protected target branch, registry access and ownership of scheduled checks. The local scan baseline and Renovate dry run are accepted. The hosted pilot must still run the existing relevant checks and demonstrate visible failure outcomes. Daily scans and weekly proposals remain pending hosted validation. [Existing CI dependency](theiss-roadmap.md#repository-test-workflow) · [Qualified checks](75-clean-checkout-gate-merge-review.md)
 
 ## M03 dependency maintenance and CI/CD rollout
 
 | Task | Status and owner | Outcome |
 | --- | --- | --- |
-| [208](../../tasks/todo/208-add-repeatable-dependency-and-image-scans.yaml) | Ready for DeepSeek. Codex verifies. | A reusable Trivy check, a baseline for all three locks and the image set, and a recorded failure-path check. |
-| [209](../../tasks/todo/209-configure-renovate-update-proposals.yaml) | Ready for DeepSeek. Codex verifies. | A validated Renovate policy and a dry-run proposal with reviewed scope and manual merge. |
-| [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Waiting for 208, 209 and the CI maintainer's hosted inputs. DeepSeek implements and Codex verifies. | The existing test checks on PRs, daily scans, weekly update proposals and a release handoff using the exact qualified image digests. |
+| [208](../../tasks/done/208-add-repeatable-dependency-and-image-scans_DONE.yaml) | Accepted through `b894c5c9`. | The local Trivy command covers three locks and five images. The baseline reports findings and the empty-cache offline run reports unavailable. [Baseline](../../research/208-scan-baseline/summary.md) |
+| [209](../../tasks/done/209-configure-renovate-update-proposals_DONE.yaml) | Accepted through `55ed2709`. | Local policy and discovery are verified. Security proposals bypass the routine window and age floor. [Receipt](../../research/209-renovate-policy/extract-receipt.md) |
+| [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Blocked on the CI maintainer's hosted inputs. DeepSeek implements and Codex verifies. | Existing PR checks, daily scans, weekly proposals and release qualification. Run the full backend gate with `test-all` on the approved Compose runner. |
 
-Task 207 supplies upgrade decisions and is independent of the maintenance tooling. Tasks 208 and 209 can proceed in parallel with one slot for builds, tests and other load-generating runs. Task 210 uses task 202's accepted test workflow. Start with the relevant existing checks for ordinary PRs and the full qualified suite for critical dependency, runtime and release candidates. Keep production promotion within the existing operator approval path.
+Keep `IMAGE_TAG` as the operational selector. The registry must enforce tag immutability. Release qualification records each registry digest and verifies the pulled images against that record before migration or service recreation. Keep the previous qualified digest set for rollback. The isolated pilot qualifies a separate baseline if there is no prior release. Task 210 must prove the protected-branch and registry prerequisites. Task 234 consumes its hosted workflow for configuration checks.
+
+## M04 first controlled upgrade
+
+[Task 236](../../tasks/todo/236-qualify-maintained-nginx-edge-image.yaml) is ready for DeepSeek with Codex verification. Start with G4's nginx 1.30.8 stable candidate and confirm the applicable patch and digest at execution time. The scope is the nginx base reference, with edge regression checks, a baseline/candidate scan and a rollback reference. Keep Renovate's broad image and toolchain holds during this manual qualification. Consider allowing a narrow nginx patch and digest rule after 236 passes and 210 can require the edge checks. Node 24 is the next toolchain candidate. Polars 2.2 and TypeScript 7 retain their documented compatibility gates.
+
+Use the task 208 baseline as the security triage backlog. The Tech Lead owns applicability and remediation decisions for the Python and frontend findings independently of nginx. Prioritize supported fixes according to affected functionality and deployed exposure.
 
 ## Direct dependency inventory
 
