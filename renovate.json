@@ -48,9 +48,9 @@
   },
   "packageRules": [
     {
-      "description": "Vulnerability-driven proposals are created before routine proposals. They also hold their own PR budget, so the two-open-proposal limit never delays a security fix.",
+      "description": "Vulnerability-driven proposals are created before routine proposals. They are also counted in their own PR budget, so the two-open routine limit does not block a security fix.",
       "matchJsonata": [
-        "$exists(vulnerabilityFixVersion)"
+        "isVulnerabilityAlert = true"
       ],
       "prPriority": 10
     },

@@ -192,7 +192,7 @@ The version is a validated toolchain version, not a lockfile pin. Nothing in the
 | --- | --- | --- |
 | `extends` | `config:recommended` | Upstream baseline rules; every project decision below overrides it. |
 | `timezone` | `UTC` | The schedule is read in UTC. |
-| `schedule` | `* 6-8 * * 1` | One weekly window, Monday 06:00-08:59 UTC. No proposals outside it. |
+| `schedule` | `* 6-8 * * 1` | One weekly window, Monday 06:00-08:59 UTC. No routine proposal outside it; the security path overrides this. |
 | `prConcurrentLimit` | `2` | At most two open routine proposals. |
 | `prHourlyLimit` | `1` | At most one routine proposal per hour. |
 | `automerge` | `false` | Every proposal needs a human merge. |
@@ -208,17 +208,20 @@ The version is a validated toolchain version, not a lockfile pin. Nothing in the
 
 ### Security path
 
-Vulnerability-driven updates are configured separately and are exempt from the age floor:
+Vulnerability-driven updates are configured separately and are exempt from the age floor and from the routine window:
 
 | Setting | Value | Effect |
 | --- | --- | --- |
 | `osvVulnerabilityAlerts` | `true` | Advisory fixes are detected from OSV for direct npm and PyPI dependencies without a platform token. |
 | `vulnerabilityAlerts.enabled` | `true` | Platform alerts are accepted too. |
-| `vulnerabilityAlerts.minimumReleaseAge` | `null` | A fix is proposed as soon as it exists, regardless of the three-day floor. |
+| `vulnerabilityAlerts.minimumReleaseAge` | `null` | A fix is not held by the three-day floor. |
+| `vulnerabilityAlerts.schedule` | `["at any time"]` | A fix is not held by the weekly routine window: it is proposed on the next run, whatever the day. |
 | `vulnerabilityAlerts.labels` | `dependencies`, `security` | Security proposals are identifiable in review queues. |
-| `prPriority` via `matchJsonata: ["$exists(vulnerabilityFixVersion)"]` | `10` | Security proposals are ordered ahead of routine ones; `prPriority` cannot be set inside `vulnerabilityAlerts` itself, so it is a package rule on the same condition. |
+| `prPriority` via a package rule with `matchJsonata: ["isVulnerabilityAlert = true"]` | `10` | Security proposals are ordered ahead of routine ones. `prPriority` cannot be set inside `vulnerabilityAlerts`, so it is a package rule on the resolved vulnerability flag. |
 
-Security proposals hold their own PR budget: `vulnerabilityAlerts.prConcurrentLimit` defaults to `0`, meaning no cap, so the two-proposal routine limit never delays a fix. That is deliberate - the bound on security work is human triage, not a queue.
+These are resolved values, not only configured ones. In the pinned CLI's trace output for a generated branch (`LOG_LEVEL=trace … --platform=local --dry-run=lookup`, entry `generateBranchConfig`), `renovate/pypi-pyjwt-vulnerability` and `renovate/npm-js-yaml-vulnerability` both resolve `isVulnerabilityAlert: true`, `minimumReleaseAge: null`, `schedule: ["at any time"]`, `labels: ["dependencies", "security"]`, `prPriority: 10` and `prConcurrentLimit: 0`, while the routine branch `renovate/axios-1.x-lockfile` resolves `minimumReleaseAge: "3 days"`, `schedule: ["* 6-8 * * 1"]` and `prConcurrentLimit: 2`. The extracted lines are in `.ai/tmp/209-evidence/security-precedence.log`.
+
+Security proposals also do not consume the routine budget. The pinned CLI counts them in a separate bucket (`VulnerabilityConcurrentPRs` instead of `PullRequests`) and reads the limit from the vulnerability configuration, whose default is `prConcurrentLimit: 0` - no cap. The two-open routine limit therefore cannot block a fix. Upstream statement: [Renovate configuration options - `vulnerabilityAlerts`](https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts), "Vulnerability fixes get their own budget, they do not take a share of the repository-wide one". The bound on security work is human triage, not a queue.
 
 Owner and path: the Tech Lead/CI maintainer role triages `security`-labelled proposals on the same working day, confirms the advisory reference and the fixed version, and merges through the ordinary review path. That role is the named owner; no individual is named here.
 
@@ -326,6 +329,6 @@ Transitive closure can widen a proposal. The same workspace's `tsx` `4.21.0` -> 
 | Scheduling, PR and branch creation | Not exercisable locally; the `local` platform cannot create branches or pull requests. | CI maintainer (210) |
 | Token scope and branch protection | No token exists and no protection rules are configured; interaction with required checks is untested. | CI maintainer (210) |
 | Per-proposal label and priority application | The configuration resolves correctly, but label application happens at PR creation and is not observable locally. | CI maintainer (210) |
-| Age-floor exemption for a fresh advisory | Configured, but no current advisory fix is inside the three-day floor, so the bypass itself was not observed. | CI maintainer (210) |
+| Age-floor exemption for a fix released inside the window | The precedence is proven from the resolved branch configuration (`minimumReleaseAge: null` on security branches), but no current advisory fix is new enough to observe the timing itself: the newest fix in the receipt is weeks old. | CI maintainer (210) |
 
 This policy changes no dependency version, no lockfile, no image digest, no CI provider setting and no deployment. The evidence for the receipts above is `.ai/tmp/209-evidence/`, which is not committed.
