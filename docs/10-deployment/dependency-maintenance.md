@@ -239,7 +239,7 @@ The dry run produces these as `renovate/typescript-toolchain` and `renovate/mui-
 
 ### Containment
 
-Task 207 owns the runtime and toolchain compatibility decision, and its matrix is accepted; the evidence is `.ai/research/207-dependency-and-toolchain-compatibility.md`. The holds below remain on the current tree: no upgrade has been implemented and none is in scope here. Only a Tech Lead-approved upgrade task changes them, and the Tech Lead owns that decision:
+Task 207 owns the runtime and toolchain compatibility decision, and its matrix is accepted (a Tech Lead decision, subject to the Codex verification gate); the evidence is `.ai/research/207-dependency-and-toolchain-compatibility.md`. The holds below remain on the current tree: no upgrade has been implemented and none is in scope here. Only a Tech Lead-approved upgrade task changes them, and the Tech Lead owns that decision:
 
 | Held | Rule | Until |
 | --- | --- | --- |
@@ -331,4 +331,4 @@ Transitive closure can widen a proposal. The same workspace's `tsx` `4.21.0` -> 
 | Per-proposal label and priority application | The configuration resolves correctly, but label application happens at PR creation and is not observable locally. | CI maintainer (210) |
 | Age-floor exemption for a fix released inside the window | The precedence is proven from the resolved branch configuration (`minimumReleaseAge: null` on security branches), but no current advisory fix is new enough to observe the timing itself: the newest fix in the receipt is weeks old. | CI maintainer (210) |
 
-This policy changes no dependency version, no lockfile, no image digest, no CI provider setting and no deployment. The receipts for the numbers above are committed under `.ai/research/209-renovate-policy/`: `validator.txt`, `validator-strict.txt`, `validator-repoconfig.txt`, `security-precedence.log` and `extract-receipt.md`. Raw Trivy reports and the multi-megabyte Renovate trace logs stay uncommitted by design.
+This policy changes no dependency version, no lockfile, no image digest, no CI provider setting and no deployment. The receipts for the numbers above are committed under `.ai/research/209-renovate-policy/`: `validator.txt`, `validator-strict.txt`, `validator-repoconfig.txt`, `security-precedence.log` and `extract-receipt.md`. Raw Trivy reports (the multi-megabyte artefacts) and the large Renovate trace logs stay uncommitted by design.

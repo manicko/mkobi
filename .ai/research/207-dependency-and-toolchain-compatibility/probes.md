@@ -209,6 +209,10 @@ docker compose -p mkobi-207-probe -f docker/docker-compose.test.yml up -d test-d
 → postgres 18.6 (Debian 18.6-1.pgdg12+2), redis-server v=7.4.11, both healthy
 ```
 
+Receipt for both versions: `probe-server-versions.log` — the same digest pins from `docker/docker-compose.yml`
+run directly with `postgres --version` and `redis-server --version` (resolved from the local store, no pull,
+shared stacks untouched).
+
 Fixture gap recorded and worked around, not hidden: the host has **no `libmagic`**, so
 `import magic` fails (`ImportError: failed to find libmagic`) and two modules could not even collect.
 A probe-local copy was used without installing into the project venv:
