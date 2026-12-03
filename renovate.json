@@ -35,9 +35,12 @@
   },
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
-    "description": "Security path: vulnerability-driven updates bypass the three-day age floor, are labelled security, and are ordered ahead of routine proposals. Triage owner and same-day path are documented in docs/10-deployment/dependency-maintenance.md.",
+    "description": "Security path: vulnerability-driven updates bypass the three-day age floor and the weekly routine window, are labelled security, and are ordered ahead of routine proposals. A fix must not wait for the next Monday run. Triage owner and same-day path are documented in docs/10-deployment/dependency-maintenance.md.",
     "enabled": true,
     "minimumReleaseAge": null,
+    "schedule": [
+      "at any time"
+    ],
     "labels": [
       "dependencies",
       "security"
