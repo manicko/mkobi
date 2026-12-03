@@ -1,0 +1,90 @@
+id: '210'
+title: Wire dependency checks, tests and release qualification into CI
+roadmap_milestone: M03
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['208', '209']
+blocked_by: ['208', '209']
+blockers:
+  - id: hosted_ci_inputs
+    owner: CI maintainer
+    state: open
+    reason: >-
+      Confirm the CI provider, approved runner, protected target branch,
+      registry access and test PR or equivalent pilot context. Reuse the
+      hosted access work tracked under TQ-03. Its performance samples are
+      independent of this rollout.
+
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: M03 dependency maintenance and CI/CD rollout
+
+description: >-
+  Use the existing test suite and validation entry points in a hosted CI
+  workflow for application and dependency changes. Integrate scans and
+  update proposals and qualify a single immutable release artifact for the
+  existing operator-controlled deployment path.
+
+execution:
+  - >-
+    One DeepSeek implementor maps the task 202 qualified commands onto the
+    confirmed CI platform. For applicable application and dependency PRs,
+    verify matching manifests and lockfiles, use deterministic installs,
+    and run the existing relevant backend and frontend checks. Include
+    frontend build, lint and tests, and backend lint, typecheck and tests as
+    applicable. Use the full existing gate for release candidates and
+    runtime, critical dependency and test-gate changes. Include Alembic drift
+    checks for persistence changes and the bounded two-member import for
+    Polars or import-runtime changes. Reuse production entry points and
+    existing fixtures.
+  - >-
+    The implementor connects 208 to dependency PR checks and the daily
+    scheduled scan. Compare candidate and base findings using the same
+    advisory database. An applicable newly introduced high-risk issue or
+    an incomplete scan blocks approval. Leave existing findings visible
+    for owned triage. Connect 209 for the weekly proposals. Run one
+    approved disposable PR or equivalent hosted pilot. Demonstrate a
+    passing path, a failed existing test that blocks qualification, and a
+    scanner failure that cannot be interpreted as a clean report.
+  - >-
+    For release qualification build the candidate once, scan and smoke-test
+    the resulting images, and record exact digests and previous release
+    digests. Prepare a release handoff that promotes the tested artifact
+    through the current operator-approved deployment and rollback path.
+    Keep deployment credentials separate from PR checks. Exercise the
+    release and rollback checks only in an owned isolated environment.
+  - >-
+    One Codex reviewer can inspect workflow and security boundaries in
+    parallel and independently recheck the hosted receipts after the pilot.
+    Confirm which checks executed, their tested revision, the artifact
+    digest and the cases that blocked qualification.
+
+time_budget: >-
+  Up to eight elapsed hours once prerequisites are available, including
+  tests and review. Use one serial slot for ingestion and other
+  load-generating runs. Reuse the qualified existing suite and keep to one
+  bounded pilot. Report blocked prerequisites or checks.
+
+constraints:
+  - Keep automerge disabled. Do not deploy to production or grant new access as part of the pilot.
+  - Keep current application and release topology, test assertions, and B07 contracts.
+  - Add only workflow tests needed to prove a concrete failure path that existing tests cannot demonstrate.
+
+acceptance_criteria:
+  - >-
+    The hosted pilot records the tested commit, lock consistency and the
+    reused test checks. A failed relevant test and an unsuccessful scan
+    are both visible and stop qualification. The daily and weekly schedule
+    settings and their owners are documented, verified on the approved
+    platform, and distinguish an unavailable check from an empty result.
+  - >-
+    The release handoff names the tested image digests and a verified
+    rollback point. Qualification uses the built artifacts. The production
+    rollout retains the current approval boundary and runs separately.
+  - >-
+    Evidence links the pilot, required checks, scanner output and release
+    artifacts. If a hosted step is blocked, identify the exact missing
+    capability or approval and leave that step unaccepted.

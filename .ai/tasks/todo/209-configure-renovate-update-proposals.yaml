@@ -1,0 +1,60 @@
+id: '209'
+title: Configure bounded Renovate dependency proposals
+roadmap_milestone: M03
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: M03 dependency maintenance and CI/CD rollout
+
+description: >-
+  Add the repository policy that proposes small dependency, toolchain and
+  image updates for manual review. Verify the policy locally before hosted
+  activation.
+
+execution:
+  - >-
+    One DeepSeek implementor adds and validates a minimal Renovate
+    configuration with a pinned tool version. Dry-run extraction for the
+    Python manifest and uv.lock, both npm workspaces, relevant Dockerfiles
+    including Dockerfile.frontend.dev, and active Compose files. Use one
+    weekly routine window, modest PR limits, and a three-day age floor on
+    routine npm and PyPI updates where timestamps are supported.
+  - >-
+    Group only packages that must move together. Keep normal major
+    updates, runtime and toolchain changes, and deployment image changes
+    under explicit review. Record how a reviewed security proposal can
+    bypass the normal timing rules. Keep the existing uv installer and
+    checksum as a paired manual item unless the updater can prove both
+    change together.
+  - >-
+    One Codex reviewer reads the policy in parallel and, after the dry run,
+    verifies discovery, grouping, labels, limits, digest handling, manual
+    merge behavior and the absence of broad unrelated lock churn.
+
+time_budget: >-
+  Three elapsed hours including local validation and review. Record any
+  provider or registry capability that cannot be validated locally.
+
+constraints:
+  - Keep automerge and deployment disabled. Do not add credentials to the repository.
+  - Keep actual dependency versions fixed. Generate at most one proposal diff for demonstration in an owned scratch checkout.
+  - Use the existing package managers and pinned image integrity policy.
+
+acceptance_criteria:
+  - >-
+    The config passes the applicable validator and dry-run discovery shows
+    all named active manifests and image references. Explain any manual
+    update or unsupported package manager behavior.
+  - >-
+    Show one small supported update with its manifest/lock or image digest
+    diff and identify the group, required checks and review path. A detected
+    security fix has an owner and a path to immediate review.
+  - >-
+    Provide the tested configuration, exact tool version and dry-run
+    receipts to task 210. Hosted scheduling is outside this task.

@@ -1,10 +1,12 @@
 # Theiss dashboard roadmap
 
-This chat owns the Theiss dashboard's functional roadmap and acceptance records. Architecture and import-performance development belong to the parallel agent; their plans and task statuses are reference material, not work to execute or plan here. Historical shared records remain linked below.
+This chat owns the Theiss dashboard's functional roadmap and acceptance records, plus the explicitly approved C01 project-wide configuration/contract planning extension. DeepSeek owns C01 audits and implementation; Codex specifies tasks, validates returned evidence and maintains architecture/roadmap. Other architecture and import-performance development belong to the parallel agent; their plans and task statuses are reference material, not work to execute or plan here. Historical shared records remain linked below.
 
-**Theiss functional MVP: 16 of 16 milestones accepted (100%) · 182/183 and B07 read follow-up accepted · Reviewed 2026-12-01**
+**Theiss functional MVP: 16 of 16 milestones accepted (100%) · B07 capacity and recovery corrections accepted · Reviewed 2026-12-03**
 
 **Admin setup: A01 accepted · 1 of 1 (100%). Acceptance applies to the recorded baselines; newer backend performance changes require the parallel owner's qualification.**
+
+**Project-wide configuration extension: C01 · 0/1 accepted.** Scope and principles approved; audits 211–213 are ready for DeepSeek to execute in parallel. Codex does not execute the audits. Consolidated findings and final architecture require user approval before implementation tasks/refactoring. The historical MVP above does not establish 500-member support. [Plan 79](79-configurable-limits-and-api-contracts.md)
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -24,17 +26,28 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 | `DV2-4` · PNG and full-dashboard PDF | Accepted | 164: ordinary and wide/missing boundary PNGs/full PDFs pass independent exact checks and raster review in both typography profiles. `G-EXPORT`. [Review 70](70-theiss-final-acceptance.md) | — |
 | `B06` · Batch upload and reset | Accepted | 181 independently accepted at `dfd9e67a`: two live imports on the same mounted dashboard, explicit overlap Load, revisions 1→2, Hide/reopen without replay and confirmed Reset. [Review](72-managed-import-performance.md#batch-180181-independent-acceptance) | — |
 | `DV2-5` · Integrated candidate and rollback | Accepted | Codex reconciled the accepted browser and batch evidence with the export retest and a rollback replay on the pinned `d28dc1a3` production image. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
-| `B07` · Installed candidate, sizing and real-data release | Accepted | 182/183 accepted on frontend `1e8ec62f` against retained full-data backend `dfd9e67a`: eight real sequential reads, eleven charts, profile-year/filter/option changes and injected-503 recovery pass. Historical installed/sizing/publication evidence retained. [Review 73](73-theiss-dashboard-read-acceptance.md) | — |
+| `B07` · Installed candidate, sizing and real-data release | Accepted | 204–206 independently accepted at `be7bb111`; 35-file recovery at `af1691ae`: 7,112,420 stored rows and eleven charts. Env/resources, safe refusal, corrected guide and startup guard pass. [Closing review](76-theiss-development-import-limits.md#final-review-of-204-and-206) | — |
 | `D01/V01` · Release documentation and final acceptance | Accepted | V2 API/scatter docs, geometry and verification recipe synchronized; specification trace and dependency review complete. `G-DOCS` / `G-FINAL`. [Review 70](70-theiss-final-acceptance.md) | — |
 
 ## Release dependencies
 
 Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
 
-Accepted tasks/gates are omitted from this active view; their evidence and dependencies remain above and in the task archive. No open functional Theiss gate remains. Parallel performance work and repository CI are outside this chat's execution scope.
+Accepted tasks/gates are omitted from this active view; their evidence and dependencies remain above and in the task archive. Historical Theiss MVP gates are accepted; C01 is the new configurable-limits extension. Parallel performance work and repository CI are outside this chat's execution scope. The user explicitly authorized this configuration-boundary investigation; it does not take ownership of parallel optimization work.
 
 ```mermaid
 flowchart TD
+    A["211 · Backend policy audit<br/>DeepSeek · Ready"]
+    B["212 · Frontend policy audit<br/>DeepSeek · Ready"]
+    C["213 · Persistence/deployment audit<br/>DeepSeek · Ready"]
+    R["Validate reports and consolidate final architecture<br/>Codex · After DeepSeek audits"]
+    U["Approve consolidated findings and final architecture<br/>User · After consolidation"]
+    T["Specify approved refactoring tasks<br/>Codex · After final approval"]
+    A --> R
+    B --> R
+    C --> R
+    R -.-> U
+    U -.-> T
     I["Confirmed runner and mapped PR<br/>CI maintainer · Missing input"]
     Q["TQ-03 · Hosted verification and paired samples<br/>Codex · After CI inputs"]
     I -.-> Q
@@ -42,7 +55,9 @@ flowchart TD
 
 ## Current work
 
-- **Theiss functional follow-up complete** · **16/16 (100%)** accepted on recorded baselines. 182/183 close the B07 read regression; no additional Theiss implementation task is justified. [Review 73](73-theiss-dashboard-read-acceptance.md)
+- **C01 · Project-wide configuration management and contract synchronization** · Approved principles cover classification, ENV ownership, derived values, runtime capabilities/OpenAPI, inventory, fail-fast and CI checks. DeepSeek executes read-only audits 211–213 in parallel; Codex only specifies and validates their returned reports. After consolidation the user approves final findings/architecture, then Codex creates implementation tasks. No production refactoring yet. [Plan 79](79-configurable-limits-and-api-contracts.md), [permanent standard](../../../docs/06-backend/configuration-management-standard.md)
+- **Theiss incident recovery accepted** · **16/16 (100%)** historical MVP. Tasks 204–206 pass independent review; the 35-file recovery, safe limit refusal and eleven charts pass. This does not qualify the newly requested >64-member extension. The user's running dev configuration/images were not changed by acceptance. [Closing review](76-theiss-development-import-limits.md#final-review-of-204-and-206)
+- **182/183 remain accepted** · Sequential reads, retained labels and error recovery pass on their recorded baselines. This incident does not reopen those tasks. [Review 73](73-theiss-dashboard-read-acceptance.md)
 - **B06 accepted** · 181 retired settled attempt state safely; two browser publications and Reset pass. No pending B06 implementation.
 - **M01 complete** · 169 independently accepted at `87cb3dcd`: clean install/lock verification, 1683 tests, lint/build, production audit and ten PNG/two PDF replay checks pass. [Acceptance](70-theiss-final-acceptance.md#task-169-acceptance)
 - **A01 accepted** · 170–174 and `G-ADMIN-CREATE` accepted at `4cfcd3cc`: Blank stays in Admin; Package creates/navigates with keyboard selection, 390px form, retained selection after a no-match search, single apply and enabled empty Upload dialog. [Plan 71](71-admin-package-creation.md#batch-62-acceptance-at-4cfcd3cc)
@@ -51,6 +66,14 @@ flowchart TD
 - **Outside this chat** · Architecture/performance execution and qualification continue with the parallel agent. TQ-03's CI-maintainer runner/PR inputs remain independent of Theiss acceptance. No ETA is asserted for either branch here.
 - **199/201 accepted; integrated at `0a995c93`, 2026-12-02** · [201](../../tasks/done/201-isolate-audience-migration-revision-and-qualify-current-gate_DONE.yaml) qualifies source `97ddbede`: 3,650 backend passes, zero failures, 85.45% coverage; Codex independently reran 23 PostgreSQL checks. Delivery `3bbe1f75` contains the accepted 199 fixes and task 198's newer source. Two documentation conflicts against the advanced target `3982a275` were resolved by keeping the reconciled target content. [Final review](75-clean-checkout-gate-merge-review.md#codex-acceptance-of-task-201-and-final-merge-verdict), [integration record](75-clean-checkout-gate-merge-review.md#integration-record-task-202)
 - **Qualified branch merged** · [202](../../tasks/done/202-merge-qualified-test-gate-into-feat-react_DONE.yaml) completed the local merge of `codex/201-qualified-gate` into `feat/react` as `0a995c93`. The merged verification inputs equal `97ddbede`, so the qualified gate carries over; focused merged-tree checks report 34 passed and 4 declared skips, and the API inventory check is current. Nothing was pushed or deleted and no history was rewritten.
+
+## Configuration extension
+
+Separate from the sixteen historical milestones. Progress: **0/1 accepted**. No production refactoring is authorized by the audit tasks.
+
+| Milestone | Status | Evidence or next action | Open tasks |
+| --- | --- | --- | --- |
+| `C01` · Project-wide configuration management and contract synchronization | Pending · principles approved; DeepSeek audits ready | Audit all settings/classes and cross-layer configuration; deliver per-file ledgers and inventory fragments. Codex validates/consolidates; user approves final findings/architecture before implementation tasks. [Plan 79](79-configurable-limits-and-api-contracts.md) | [211](../../tasks/todo/211-audit-backend-policy-and-contract-constants.yaml), [212](../../tasks/todo/212-audit-frontend-runtime-policy-duplication.yaml), [213](../../tasks/todo/213-audit-persistence-and-deployment-policy-boundaries.yaml) |
 
 ## Independent maintenance
 

@@ -1,0 +1,160 @@
+# Dependency and toolchain upgrades
+
+Inventory captured on 2026-12-03 at `be7bb1119a5422afcc8b8596589bc7d415ecfbc2`. Compare supported releases with the actual Python, Node and container environments. Prefer upgrades that fit the current application structure, can be verified using existing checks, and can be rolled back independently.
+
+## Verified baseline
+
+The tracked manifests declare 82 direct runtime and development dependencies across Python, the root npm tools and the frontend, plus two Python build requirements. The Python lock has 78 package records including mkobi. The npm locks have 64 root and 658 frontend dependency entries, including transitive and optional platform variants. A dependency requirement and its selected lock version can differ.
+
+| Surface | Repository or measured local installation |
+| --- | --- |
+| Backend, worker, migration and test images | Digest-pinned Python 3.12 slim Bookworm base. Project requirement `>=3.12`. The Windows virtual environment reports Python 3.14.0. |
+| Frontend build and dev server | Node 20 Alpine in both Dockerfiles. The production asset builder pins the image digest. The frontend dev Dockerfile uses the floating `node:20-alpine` tag. |
+| npm | Windows host reports Node 24.15.0 with npm 11.12.1. The Dockerfiles use the npm bundled with the selected image. The Docker daemon rejected the base image inspection in this session, so the exact image npm version remains unverified. Neither manifest declares `engines` or `packageManager`. The root lock uses format 3 and the frontend lock uses format 2. |
+| TypeScript | Both local installs and both locks resolve 6.0.3. Root and frontend have separate compiler constraints. Root `@types/node` resolves 25.7.0 and frontend resolves 24.12.2. Docker still builds on Node 20. |
+| Python package tooling | Docker pins uv 0.11.16 and the installer checksum. The Windows binary reports uv 0.11.28. The isolated setuptools and wheel build requirements have ranges and no resolved entry in `uv.lock`. |
+| Database and broker | Default and test Compose pin PostgreSQL 18 Bookworm and Redis 7.4 Alpine by digest. The same PostgreSQL digest reported 18.6 during task 200. Verify the Redis patch and selected deployment image separately. |
+| Edge | Production frontend assets are served by digest-pinned nginx 1.27 Alpine. |
+| OS and host tooling | Debian packages explicitly installed in the Dockerfile are `build-essential`, `libpq-dev`, `libpq5`, `libmagic1`, `curl` and test-only `git`. The apt commands do not pin those package versions. The host reports Docker CLI 29.9.2, Compose 5.6.1 and PowerShell 7.6.9. |
+
+## M02 compatibility and adoption decisions
+
+[Task 207](../../tasks/todo/207-audit-dependency-and-toolchain-upgrades.yaml) is ready for DeepSeek V4.1 Flash with Codex verification. The public release check below identifies candidates. Project compatibility and migration costs are the research task's deliverable.
+
+| Priority | Newer releases and project-specific question |
+| --- | --- |
+| Node and npm support | Node 20 is EOL. Node 24 and 26 are supported LTS lines. Screen the newer supported builder with its bundled npm first, including the frontend dev path. Node 26.14.0 ships with npm 11.21.3. npm 12.2.3 is a separate candidate. Check engines, clean installs and whether the format-2 frontend lock changes. [Node support](https://nodejs.org/en/about/previous-releases) · [Node 26.14.0](https://nodejs.org/en/download/archive/v26.14.0) · [npm releases](https://docs.npmjs.com/cli/using-npm/changelog/) |
+| Polars 2 | PyPI lists 2.2.0 after 2.1.0. The 2.0 migration guide changes the default LazyFrame engine, the implementation of `read_csv`, and strict concat behavior. Check the gzip reader, diagnostic counts, streaming preparation and persisted results using production entry points. Compare the 1.44.2 line as a fallback only if the 2.x findings justify it. [PyPI](https://pypi.org/project/polars/#history) · [Polars upgrade guide](https://docs.pola.rs/releases/upgrade/2/) |
+| TypeScript and frontend tools | TypeScript 7.0.2 is available. The installed `typescript-eslint` 8.59.2 peer requires TypeScript below 6.1. TypeScript 7.0 lacks the JavaScript compiler API and Microsoft documents keeping compiler 6 and 7 side by side for tooling that needs it. Test an isolated 7.x compiler candidate before any shared compiler change. Check the root `ts-morph` and `ts-node` usage and the frontend lint and types paths. Vite 8.4.1 is available within the existing major. [TypeScript registry](https://www.npmjs.com/package/typescript) · [TypeScript upgrade notes](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/) · [Vite registry](https://www.npmjs.com/package/vite) |
+| Python libraries and runtime | Example candidates include FastAPI 0.165.0, Pydantic 2.14.4 and SQLAlchemy 2.1.9. Map their compatibility with Starlette, Pydantic Core/settings, Alembic and asyncpg. Python 3.12 is in security support and 3.14 and 3.15 are in bugfix support. Verify wheels for the runtime candidate on the selected platform and include uv compatibility with the existing lock. [FastAPI](https://pypi.org/project/fastapi/) · [Pydantic](https://pypi.org/project/pydantic/) · [SQLAlchemy](https://pypi.org/project/SQLAlchemy/) · [Python support](https://devguide.python.org/versions/) · [uv releases](https://github.com/astral-sh/uv/releases) |
+| Infrastructure | PostgreSQL 18.7 and 19.0 are supported. Assess the 18.x image refresh separately from a PostgreSQL major data migration. Redis 7.4 remains in extended support, with newer 8.x releases available. Check RQ and persistence semantics and the Redis license before choosing an upgrade. nginx 1.30.8 is listed as stable. Verify the image digest and existing proxy, static asset and CSP behavior. [PostgreSQL support](https://www.postgresql.org/support/versioning/) · [Redis support](https://redis.io/docs/latest/operate/oss_and_stack/install/version-mgmt/) · [nginx releases](https://nginx.org/en/download.html) |
+
+Recommend a small set of independent batches. Each recommendation needs tested versions or a named blocker, a person-hour range, a compatibility check, and rollout and rollback steps. A standard rebuild of existing images fits the scope. A major database upgrade needs its own data migration decision. Keep the existing import performance acceptance and build/test gate active. [Previous selective client update](../../tasks/done/169-refresh-compatible-client-dependencies_DONE.yaml)
+
+## Proposed recurring maintenance
+
+Use **Renovate for update proposals** and **Trivy for vulnerability reports** on the existing test runner. Renovate covers the PEP 621 manifest and uv lock maintenance, both npm workspaces, Dockerfiles and Compose images. Use the supported integration for the actual Git provider. Verify its dry-run shows both npm workspaces, `uv.lock` and the deployed image references. Keep custom version declarations such as the uv installer/checksum in the existing maintenance inventory until a joint update can be verified. [Renovate managers for PEP 621](https://docs.renovatebot.com/modules/manager/pep621/) · [npm](https://docs.renovatebot.com/modules/manager/npm/) · [Dockerfiles](https://docs.renovatebot.com/modules/manager/dockerfile/) · [Compose](https://docs.renovatebot.com/modules/manager/docker-compose/) · [platforms](https://docs.renovatebot.com/modules/platform/)
+
+| When | Action |
+| --- | --- |
+| Daily | Rescan the accepted branch's three lockfiles and the deployed image digests with a current vulnerability database. Include development and build tools in the report and label their exposure separately. During rollout, verify dev-dependency coverage in the selected scanner release using known entries from each lock. On a scan failure, report the check as unavailable. [Trivy Python coverage](https://trivy.dev/docs/latest/coverage/language/python/) · [Trivy npm coverage](https://trivy.dev/docs/latest/coverage/language/nodejs/) |
+| Weekly | Open small PRs for compatible patch and minor releases, grouped only where packages have to move together. Start with one or two PRs per cycle and a three-day age floor for routine npm and PyPI releases with reliable timestamps. Verify what changed in transitive resolutions. Review end-of-support versions and larger upgrades monthly using task 207's matrix. [Renovate release age](https://docs.renovatebot.com/configuration-options/#minimumreleaseage) |
+| On a dependency PR | Check matching manifests and locks with `uv lock --check` or `uv sync --locked` and `npm ci` in both npm workspaces. Scan the new lock entries and rebuild and scan affected images. Compare findings with the base revision and retain the exact package versions, image digests and reports. [uv lock validation](https://docs.astral.sh/uv/concepts/projects/sync/#checking-the-lockfile) |
+| On an urgent advisory | The Tech Lead triages applicability to the deployed version and exposure the same working day for known exploited or critical reachable issues. Use an individual fix PR outside the routine update window with the applicable test gate. If a fix is unavailable, record mitigation, owner and review deadline. Keep existing findings visible, including those without vendor fixes. [Trivy advisory handling](https://trivy.dev/docs/latest/guide/scanner/vulnerability/) |
+
+Scan both the locks and actual release images. The frontend npm tree is present during build, and the nginx image contains compiled assets. Scanning the nginx image alone misses that source dependency inventory. Conversely, lockfile scanning misses OS libraries in the final app and nginx images and packages in the PostgreSQL and Redis images. At release, save the scan result for the exact digest promoted to production. [Trivy artifact coverage](https://trivy.dev/docs/dev/coverage/language/)
+
+### Merge checks
+
+| Change | Required evidence after reproducible installation and scanning |
+| --- | --- |
+| Routine patch or minor with limited scope | Relevant existing checks from `Makefile.ps1`. A frontend dependency must pass lint, typecheck/build and the relevant frontend tests. A backend dependency must pass lint/typecheck and tests at the boundary it affects. |
+| Polars, Python, Node/npm, TypeScript, authentication or database client | One dependency family per PR. Run the relevant full existing gate for shared changes and the targeted end-to-end smoke test. For Polars, use exact row, key, coverage and diagnostic checks plus the existing numeric tolerance with the bounded two-member import. Run that workload serially. |
+| Base image, PostgreSQL or Redis | Build the affected image, run startup and integration checks, and verify the deployed configuration. Compare digests and keep the previous release available. A stateful major upgrade needs a separate migration and tested recovery plan against a disposable copy. |
+
+Start with human merge approval for every update. Allow automatic merge later only for an explicit list of low-impact patches after several clean cycles, a protected branch with required checks, and a green report against the final PR revision. Keep major upgrades, behavior-critical packages, toolchain changes and image updates under review. Treat 0.x minor changes as potentially breaking and assess actual compatibility. The bot opens PRs and has no production credentials or deployment authority.
+
+Block a dependency PR that introduces an applicable high-risk vulnerability, a failing required check or an unreviewed compatibility change. Triage the initial baseline separately so unrelated PRs can still move. Record any temporary exception with the advisory, affected version and exposure, mitigation, named owner and expiration date. Use one backlog list for findings and EOL dates. A vulnerability-free report covers known findings in the scanned scope and database version.
+
+### First rollout
+
+The CI maintainer confirms a runner, the protected target branch, registry access and ownership of scheduled checks. While the hosted inputs remain open under TQ-03, the Tech Lead can review one baseline scan and one dry-run on an approved isolated machine. The pilot succeeds when it inventories all three locks and deployed digests, proposes one bounded update, runs the existing relevant checks and demonstrably reports a failed scan instead of marking it green. The CI maintainer then schedules daily scans and weekly proposals. No scheduling or repository automation is enabled by this proposal. [Existing CI dependency](theiss-roadmap.md#repository-test-workflow) · [Qualified checks](75-clean-checkout-gate-merge-review.md)
+
+## M03 dependency maintenance and CI/CD rollout
+
+| Task | Status and owner | Outcome |
+| --- | --- | --- |
+| [208](../../tasks/todo/208-add-repeatable-dependency-and-image-scans.yaml) | Ready for DeepSeek. Codex verifies. | A reusable Trivy check, a baseline for all three locks and the image set, and a recorded failure-path check. |
+| [209](../../tasks/todo/209-configure-renovate-update-proposals.yaml) | Ready for DeepSeek. Codex verifies. | A validated Renovate policy and a dry-run proposal with reviewed scope and manual merge. |
+| [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Waiting for 208, 209 and the CI maintainer's hosted inputs. DeepSeek implements and Codex verifies. | The existing test checks on PRs, daily scans, weekly update proposals and a release handoff using the exact qualified image digests. |
+
+Task 207 supplies upgrade decisions and is independent of the maintenance tooling. Tasks 208 and 209 can proceed in parallel with one slot for builds, tests and other load-generating runs. Task 210 uses task 202's accepted test workflow. Start with the relevant existing checks for ordinary PRs and the full qualified suite for critical dependency, runtime and release candidates. Keep production promotion within the existing operator approval path.
+
+## Direct dependency inventory
+
+| Scope | Declared requirement | Resolved version |
+| --- | --- | --- |
+| Python runtime | `aiofiles>=25.1.0` | `25.1.0` |
+| Python runtime | `alembic>=1.18.4` | `1.18.4` |
+| Python runtime | `asgiref>=3.11.1` | `3.11.1` |
+| Python runtime | `asyncpg>=0.30.0` | `0.31.0` |
+| Python runtime | `bcrypt>=5.0.0` | `5.0.0` |
+| Python runtime | `email-validator>=2.3.0` | `2.3.0` |
+| Python runtime | `fastapi>=0.110.0` | `0.136.3` |
+| Python runtime | `httpx>=0.28.1` | `0.28.1` |
+| Python runtime | `platformdirs>=4.0.0` | `4.10.0` |
+| Python runtime | `plotly>=5.20.0` | `6.8.0` |
+| Python runtime | `polars>=0.20.16` | `1.41.2` |
+| Python runtime | `pydantic-settings[yaml]>=2.2.1` | `2.14.1` |
+| Python runtime | `pydantic>=2.6.4` | `2.13.4` |
+| Python runtime | `pyjwt>=2.12.1` | `2.13.0` |
+| Python runtime | `python-jose>=3.3.0` | `3.5.0` |
+| Python runtime | `python-magic>=0.4.27` | `0.4.27` |
+| Python runtime | `python-multipart>=0.0.26` | `0.0.32` |
+| Python runtime | `redis>=7.4.0` | `8.0.0` |
+| Python runtime | `requests>=2.33.1` | `2.34.2` |
+| Python runtime | `rq>=2.8.0` | `2.9.1` |
+| Python runtime | `sqlalchemy>=2.0.29` | `2.0.50` |
+| Python runtime | `tenacity>=9.1.4` | `9.1.4` |
+| Python runtime | `uvicorn>=0.29.0` | `0.49.0` |
+| Python dev/test | `mypy>=1.10.0` | `2.1.0` |
+| Python dev/test | `pytest-asyncio>=1.3.0` | `1.4.0` |
+| Python dev/test | `pytest-cov>=5.0.0` | `7.1.0` |
+| Python dev/test | `pytest-mock>=3.15.1` | `3.15.1` |
+| Python dev/test | `pytest-xdist>=3.0.0` | `3.8.0` |
+| Python dev/test | `pytest>=9.0.0` | `9.1.0` |
+| Python dev/test | `ruff>=0.15.1` | `0.15.17` |
+| Python dev/test | `testcontainers[postgres,redis]>=4.0.0` | `4.14.2` |
+| Python dev/test | `types-aiofiles>=25.1.0.20260508` | `25.1.0.20260518` |
+| Python dev/test | `types-pyyaml>=6.0.12.20260408` | `6.0.12.20260518` |
+| Python dev/test | `types-requests>=2.33.0.20260408` | `2.33.0.20260518` |
+| Python dev/test | `watchfiles>=1.0.0` | `1.2.0` |
+| Python build | `setuptools>=61.0` | Build isolation |
+| Python build | `wheel>=0.37.1` | Build isolation |
+| Root tools | `@types/js-yaml ^4.0.9` | `4.0.9` |
+| Root tools | `@types/node ^25.7.0` | `25.7.0` |
+| Root tools | `js-yaml ^4.1.1` | `4.1.1` |
+| Root tools | `ts-morph ^28.0.0` | `28.0.0` |
+| Root tools | `ts-node ^10.9.2` | `10.9.2` |
+| Root tools | `tsx ^4.21.0` | `4.21.0` |
+| Root tools | `typescript ^6.0.3` | `6.0.3` |
+| Frontend runtime | `@emotion/react ^11.14.0` | `11.14.0` |
+| Frontend runtime | `@emotion/styled ^11.14.1` | `11.14.1` |
+| Frontend runtime | `@hookform/resolvers ^5.2.2` | `5.2.2` |
+| Frontend runtime | `@mui/icons-material ^9.0.0` | `9.0.0` |
+| Frontend runtime | `@mui/material ^9.0.0` | `9.0.0` |
+| Frontend runtime | `@mui/x-data-grid ^9.0.4` | `9.0.4` |
+| Frontend runtime | `@mui/x-date-pickers ^9.0.4` | `9.0.4` |
+| Frontend runtime | `@tanstack/react-query ^5.100.9` | `5.101.0` |
+| Frontend runtime | `axios ^1.20.0` | `1.21.1` |
+| Frontend runtime | `date-fns ^4.1.0` | `4.1.0` |
+| Frontend runtime | `pdfmake 0.3.13` | `0.3.13` |
+| Frontend runtime | `plotly.js-dist-min ^3.5.1` | `3.5.1` |
+| Frontend runtime | `react ^19.2.5` | `19.2.5` |
+| Frontend runtime | `react-dom ^19.2.5` | `19.2.5` |
+| Frontend runtime | `react-dropzone ^15.0.0` | `15.0.0` |
+| Frontend runtime | `react-hook-form ^7.75.0` | `7.75.0` |
+| Frontend runtime | `react-hot-toast ^2.6.0` | `2.6.0` |
+| Frontend runtime | `react-plotly.js ^2.6.0` | `2.6.0` |
+| Frontend runtime | `react-router-dom ^7.18.2` | `7.18.7` |
+| Frontend runtime | `zod ^4.6.6` | `4.6.7` |
+| Frontend dev | `@eslint/js ^10.0.1` | `10.0.1` |
+| Frontend dev | `@tanstack/react-query-devtools ^5.100.9` | `5.101.0` |
+| Frontend dev | `@testing-library/jest-dom ^6.9.1` | `6.9.1` |
+| Frontend dev | `@testing-library/react ^16.3.2` | `16.3.2` |
+| Frontend dev | `@testing-library/user-event ^14.6.1` | `14.6.1` |
+| Frontend dev | `@types/node ^24.12.2` | `24.12.2` |
+| Frontend dev | `@types/plotly.js ^3.0.10` | `3.0.10` |
+| Frontend dev | `@types/react ^19.2.14` | `19.2.14` |
+| Frontend dev | `@types/react-dom ^19.2.3` | `19.2.3` |
+| Frontend dev | `@vitejs/plugin-react ^6.0.1` | `6.0.1` |
+| Frontend dev | `@vitest/coverage-v8 ^4.1.7` | `4.1.7` |
+| Frontend dev | `eslint ^10.2.1` | `10.3.0` |
+| Frontend dev | `eslint-plugin-react-hooks ^7.1.1` | `7.1.1` |
+| Frontend dev | `eslint-plugin-react-refresh ^0.5.2` | `0.5.2` |
+| Frontend dev | `globals ^17.5.0` | `17.6.0` |
+| Frontend dev | `jsdom ^29.1.1` | `29.1.1` |
+| Frontend dev | `typescript ~6.0.2` | `6.0.3` |
+| Frontend dev | `typescript-eslint ^8.58.2` | `8.59.2` |
+| Frontend dev | `vite ^8.0.10` | `8.0.10` |
+| Frontend dev | `vitest ^4.1.6` | `4.1.7` |

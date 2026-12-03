@@ -1,0 +1,65 @@
+id: '208'
+title: Add a repeatable Trivy scan for dependencies and images
+roadmap_milestone: M03
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: M03 dependency maintenance and CI/CD rollout
+
+description: >-
+  Build the reusable security check for local runs and CI. Use a pinned
+  Trivy release, the three tracked lockfiles, and the exact release image
+  references supplied by the caller. Keep version upgrades outside this task.
+
+execution:
+  - >-
+    One DeepSeek implementor adds the smallest repo-native command or wrapper
+    needed to produce machine-readable and readable reports. Scan uv.lock,
+    root package-lock.json, and frontend/package-lock.json with development
+    dependencies in scope. Scan the app/worker and nginx release images plus
+    the referenced PostgreSQL and Redis images. Use pinned digests or exact
+    local image IDs and record identities, scanner version and advisory
+    database freshness so reports are attributable.
+  - >-
+    The implementor runs one baseline on an owned disposable environment and
+    proves artifact coverage by inspecting the scanner inventory, including
+    one actual dev dependency in each lock. Show a controlled failed scan
+    reported as unavailable with a non-success exit. Record advisory,
+    affected version, fix availability and exposure for relevant findings.
+    Preserve visibility of unfixed findings and label outstanding risks.
+  - >-
+    One Codex reviewer can check documentation and artifact coverage in
+    parallel. After the run, the reviewer verifies completeness, exit
+    semantics and the pinned tool identity from the saved output.
+
+time_budget: >-
+  Four elapsed hours including setup, checks and reporting. Stop environment
+  setup after one hour if the scanner, advisory database or exact images are
+  unavailable. Complete the independent lockfile work and record the blocker.
+  Coordinate local builds and load-generating checks in one serial slot.
+
+constraints:
+  - Keep tracked package versions, locks, application code and release images unchanged.
+  - Use owned resources and existing authenticated access where approved. Do not connect to production.
+  - Keep raw reports out of Git unless a small sanitized example is required for a targeted test.
+
+acceptance_criteria:
+  - >-
+    One documented command produces a report for all three locks and a scan
+    of each supplied image, with tested runtime and dev dependency coverage.
+    Missing input or scanner failure cannot appear as a clean result.
+  - >-
+    The baseline describes current findings and available fixes without
+    requiring the repository to clear historical findings before adopting
+    the scanner. The documented scan result lets CI distinguish operational
+    failure from a completed scan with findings.
+  - >-
+    The command, coverage evidence, baseline summary and failed-scan
+    evidence are available for task 210. Report any untested scope and its
+    specific owner or blocker.

@@ -1,0 +1,108 @@
+id: '212'
+title: Audit project-wide frontend settings, design tokens and contract synchronization
+roadmap_milestone: C01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+parallel_group: C01-read-only
+dispatch: Ready for DeepSeek; Codex prepares tasks and validates returned reports only.
+source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
+source_section: Audit method and deliverables
+description: >-
+  Read-only audit of tracked frontend files for server policy copied into
+  validators, controllers, labels and manually maintained API models. Map a
+  minimal path to runtime capabilities and OpenAPI-derived types. Do not
+  replace libraries, implement generation or choose architecture on Codex's behalf.
+files:
+  - path: .ai/research/configuration/212-frontend-policy-audit.md
+  - path: .ai/research/configuration/212-frontend-file-ledger.csv
+  - path: .ai/research/configuration/212-frontend-configuration-inventory.csv
+approved_scope:
+  standard: docs/06-backend/configuration-management-standard.md
+  categories: [operational, infrastructure, internal_constant, derived, api_contract, design_token, secret]
+  requirements:
+    - >-
+      Audit all frontend features and shared layers, not just upload: auth and
+      token handling, request/retry/timeout behavior, pagination, filters,
+      charts/export, design tokens, build settings and direct API consumers.
+      Distinguish intentional design values and stable protocol rules from
+      duplicated server policy. Review frontend env exposure for private values.
+    - >-
+      Deliver an inventory CSV with concept_id, classification, owner,
+      authoritative_source, type, default, unit, valid_range, visibility,
+      dependencies, restart_requirement, env_key, consumers and provenance.
+      Record build/redeploy versus runtime refresh requirements. No actual
+      secrets, raw real env values or invented effective deployment values.
+    - >-
+      Identify candidate extraction from existing named tokens, TypeScript
+      definitions and schema generation. Recommend the smallest supplementary
+      metadata needed; do not create another runtime configuration source.
+      Derived labels/limits should reference authoritative inputs rather than
+      independently copied values. One setting's authority may be backend or
+      frontend depending on its classification.
+    - >-
+      Evaluate runtime capabilities, generated OpenAPI types, response validation
+      and drift detection as distinct concerns. Preserve the existing HTTP
+      authentication and no-write-replay behavior. Recommend missing/stale
+      capability handling and targeted CI guards against policy copies, not a
+      blanket numeric-literal ban or replacement of all client transport.
+    - >-
+      Specify realistic override-based integration checks that would catch
+      mismatched displayed/accepted limits, enum/type drift and derived timeout
+      inconsistencies. No browser or backend refactoring is authorized. Separate
+      findings needing operator ENV from internal constants and design tokens.
+    - >-
+      Only DeepSeek executes this audit. Codex validates and consolidates reports.
+      User approval of consolidated findings/final architecture is required
+      before implementation task creation or any production refactoring.
+scope:
+  - All tracked frontend/ files including source, scripts, manifests, config and tests.
+  - Record generated, lockfile, vendored and binary exclusions explicitly; inspect manifest/generation entry points.
+execution:
+  - >-
+    Record revision and dirty paths, enumerate tracked scope and inspect each
+    relevant file. Produce the per-file ledger and per-concept evidence defined
+    by plan 79. Search seeds are not an audit result. Legitimate chart/design
+    constants and fixed test expectations must not become automatic env findings.
+  - >-
+    Trace MAX_BATCH_MEMBERS through selection, pure draft validation,
+    controller admission, copy and error recovery. Trace the 110-second whole
+    admission window and distinct per-request/observation budgets. Identify
+    additional copied limits, enum/API models, pagination defaults and units.
+    Check direct callable/API parity rather than relying on screenshots.
+  - >-
+    Identify safe integration points for dashboard/authority-scoped capability
+    loading and injection into pure functions. Assess missing/stale capabilities,
+    dashboard or account changes, lowered limits and already accepted batches.
+    Preserve mutation single-send and no-replay semantics. Do not recommend
+    rebuilding frontend assets for each backend policy or silently assuming 64
+    when the server's effective capability is unknown.
+  - >-
+    Inventory existing manual API types, runtime decoders and any actual schema
+    generation commands. Propose the smallest generated-type boundary that
+    retains current authentication/error transport. Explain static OpenAPI
+    types versus runtime values; do not claim generated TypeScript validates
+    received JSON automatically or shares operator env values.
+  - >-
+    Read-only probes may use tiny synthetic inputs and existing focused tests.
+    Report exact reproductions, necessary coverage and compatibility/rollout
+    risks. No production edits, mass token extraction, new dependencies or
+    unrelated visual/performance changes. Cross-link 211/213 concepts if present.
+acceptance_criteria:
+  - Every tracked in-scope file is accounted for with exact evidence revision.
+  - Policy copies are traced to call sites and user behavior, not just declaration locations.
+  - Generated/type/runtime/public-secret boundaries are clearly distinguished.
+  - Recommendations preserve read-only recovery and no automatic mutation replay.
+  - Reports contain a minimal proposed change/test per finding plus inventory metadata, generation opportunities and CI enforcement gaps; no source edits.
+handoff: >-
+  Codex reviews with 211/213 and requests user approval of consolidated findings
+  and final architecture before issuing implementation tasks. DeepSeek may
+  start now, in parallel with 211/213; no backend modification is required.
+ownership: >-
+  You are not alone in the codebase. Own only the three report/inventory files. Do not
+  stage/revert others' work or update frontend code, dependency locks or shared
+  roadmaps. Tasks 207-210 and performance development are separately owned.

@@ -1,0 +1,95 @@
+id: '207'
+title: Evaluate newer dependencies and toolchains across mkobi
+roadmap_milestone: M02
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: M02 compatibility and adoption decisions
+evidence_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+
+description: >-
+  Identify the newest stable versions mkobi can adopt with bounded changes.
+  Cover backend, worker, frontend, repository tools, and dev/test/production
+  images. Start with the manifest, lockfile and toolchain inventory and check
+  the exact version that builds and runs in each environment.
+
+execution:
+  - >-
+    DeepSeek coordinates three parallel read-only reviews, one agent each
+    for Python packages and native dependencies, JavaScript and TypeScript,
+    and runtimes and containers. Each checks all direct dependencies in its
+    area against official registries, release notes and support policies.
+    Include Python build/test groups, both npm manifests, TypeScript, npm,
+    Node.js, Python, uv, PostgreSQL, Redis, nginx, Docker/Compose, system
+    packages declared in images and any pinned tooling in build scripts.
+    Record resolved transitive changes that affect compatibility, deployment
+    or support. Verify platform wheels, npm engines and peers, image tags
+    and digests. Label installed, pinned, candidate and runtime versions
+    accurately and record any registry or environment access gap.
+  - >-
+    One DeepSeek tester uses an owned disposable checkout and runs probes
+    sequentially. First check a supported Node LTS with the bundled npm and
+    the unchanged dependency graph. Compare a separate npm 12 candidate only
+    where the Node range supports it. Check clean and repeatable npm ci for
+    both manifests, root tooling, frontend build, lint and focused tests,
+    including any lockfile format change. Evaluate TypeScript 7 separately
+    from Node/npm and from Vite/Vitest, including the compiler API and peer
+    requirements of typescript-eslint, ts-morph and ts-node. Verify which
+    tools are actually used. Test the upstream dual-compiler arrangement
+    only if it keeps the existing checks simple.
+  - >-
+    The same tester checks Polars 2.2 or its latest stable successor against
+    the stock baseline. Compare it separately from a Python runtime upgrade.
+    Inspect changes to CSV/gzip scan, count, streaming, map_batches, concat
+    and Parquet code in use. Reuse the existing ingestion checks and at most
+    one sequential baseline/candidate pair on _18 and _19 if the candidate
+    clears them. Keep tested float tolerances, exact keys, coverage, source
+    counts, blank diagnostics, error handling, cancellation, atomic
+    publication and B07 resource limits. Check whether the new reader has
+    a documented expanded-byte limit before proposing any validation change.
+  - >-
+    One Codex reviewer checks evidence and selects a small upgrade sequence.
+    For other package families and infrastructure record required checks
+    and rollout/rollback work. For PostgreSQL or Redis major upgrades, assess
+    client compatibility, persistence and the upgrade of existing data in
+    separately owned resources before recommending rollout. Prioritize
+    supported versions and straightforward updates with isolated rollback.
+
+time_budget: >-
+  Eight elapsed hours for the research round including setup, checks and
+  reporting. Stop setup attempts after 60 minutes if registries or the
+  isolated test environment cannot be used. Complete the independent
+  inventory and report blocked checks with the specific missing access.
+  Run all builds and load-generating probes serially, particularly ingestion.
+
+constraints:
+  - Research only. Candidate edits and installs are confined to disposable resources. Keep shared manifests, lockfiles, source and data unchanged.
+  - Preserve current deployment topology, build and test coverage, data and API contracts, and package integrity checks.
+  - Use existing smoke tests and fixtures. No full 35-file replay or broad dependency rewrite.
+
+deliverables:
+  - .ai/research/207-dependency-and-toolchain-compatibility.md
+
+acceptance_criteria:
+  - >-
+    A complete direct-dependency and toolchain matrix has the current version,
+    latest stable supported line, exact candidate, links and verification
+    date, status, compatibility constraints and evidence or blocker.
+    Highlight version differences between host and images and between the
+    two TypeScript/npm workspaces. Separate transitive blockers from direct
+    upgrades.
+  - >-
+    Report every probe with tested revision, exact versions, commands,
+    results and skipped checks. For each recommended group, estimate
+    implementation and verification effort in person-hours, explain what
+    changes and give rollback and downtime expectations where relevant.
+  - >-
+    Recommend grouped upgrades that are compatible now, identify targeted
+    code or configuration changes that are worth doing, and park candidates
+    that require architectural rework or lack sufficient evidence.
