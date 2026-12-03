@@ -30,6 +30,7 @@ from mkobi.models.ingestion_batch import (
     BLANK_COLUMNS_MAX,
     BLANK_SAMPLES_MAX,
     COVERAGE_KEY,
+    AcceptedExecutionPolicy,
     AggregateCoverage,
     BatchAdmission,
     BatchCounts,
@@ -48,6 +49,8 @@ from mkobi.models.ingestion_batch import (
     PreparedGraphPart,
     PreparedMember,
     bounded_header,
+    effective_chunk_rows,
+    effective_member_compressed_bytes,
 )
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
@@ -67,12 +70,22 @@ _BLANK_LABELS_COLUMN = "__mkobi_blank_labels"
 
 
 class _Budget:
-    """Cumulative emitted rows/bytes; deletion never refunds this execution."""
+    """Cumulative emitted rows/bytes; deletion never refunds this execution.
+
+    The row and byte ceilings come from the batch's admitted workload snapshot,
+    never from the live settings, so a deployment change cannot alter an accepted
+    batch. ``chunk_rows`` stays live tuning, already capped by the admitted row
+    budget.
+    """
 
     def __init__(
-        self, settings: ManagedBatchSettings, check_cancelled: Callable[[], None] | None
+        self,
+        policy: AcceptedExecutionPolicy,
+        chunk_rows: int,
+        check_cancelled: Callable[[], None] | None,
     ) -> None:
-        self.settings = settings
+        self.policy = policy
+        self.chunk_rows = chunk_rows
         self.check_cancelled = check_cancelled
         self.rows = 0
         self.bytes = 0
@@ -84,7 +97,7 @@ class _Budget:
 
     def charge_rows(self, count: int) -> None:
         self.check()
-        if self.rows + count > self.settings.max_aggregate_rows:
+        if self.rows + count > self.policy.max_aggregate_rows:
             raise AppException(
                 code=ErrorCode.FILE_TOO_LARGE,
                 detail="Managed aggregate row budget exceeded",
@@ -92,7 +105,7 @@ class _Budget:
         self.rows += count
 
     def charge_bytes(self, count: int) -> None:
-        if self.bytes + count > self.settings.max_intermediate_bytes:
+        if self.bytes + count > self.policy.max_intermediate_bytes:
             self.failure = AppException(
                 code=ErrorCode.FILE_TOO_LARGE,
                 detail="Managed intermediate byte budget exceeded",
@@ -145,7 +158,7 @@ def _materialize(source: pl.LazyFrame, budget: _Budget) -> pl.DataFrame:
     the columns a zero-row read would have produced.
     """
     frames: list[pl.DataFrame] = []
-    iterator = CSVLoader.checked_batches(source, budget.settings.chunk_rows)
+    iterator = CSVLoader.checked_batches(source, budget.chunk_rows)
     try:
         for frame in iterator:
             budget.check()
@@ -511,10 +524,10 @@ def _write_parts(
     dates: set[date] | None = None,
 ) -> PreparedGraph:
     parts: list[PreparedGraphPart] = []
-    iterator = CSVLoader.checked_batches(source, budget.settings.chunk_rows)
+    iterator = CSVLoader.checked_batches(source, budget.chunk_rows)
     try:
         for output in iterator:
-            for frame in output.iter_slices(budget.settings.chunk_rows):
+            for frame in output.iter_slices(budget.chunk_rows):
                 if frame.is_empty():
                     continue
                 budget.charge_rows(frame.height)
@@ -654,7 +667,7 @@ def _prepare_member(
         ) from exc
     # The metadata-only length plan is independent of the materialized parse, so
     # this compares two different executions of the same reader.
-    source_rows = _count(source, budget.settings.chunk_rows)
+    source_rows = _count(source, budget.chunk_rows)
     if len(evidence) != source_rows:
         raise AppException(
             code=ErrorCode.VALIDATION_ERROR,
@@ -667,7 +680,7 @@ def _prepare_member(
         raise AppException(
             code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source schema"
         ) from exc
-    eligible_rows = _count(canonical, budget.settings.chunk_rows)
+    eligible_rows = _count(canonical, budget.chunk_rows)
     before_rows, before_bytes = budget.rows, budget.bytes
     graphs = tuple(
         _write_parts(
@@ -707,10 +720,19 @@ def prepare_batch(
     staging: BatchStaging,
     settings: ManagedBatchSettings,
     *,
+    max_file_size: int | None = None,
     on_member_prepared: Callable[[PreparedMember], None] | None = None,
     check_cancelled: Callable[[], None] | None = None,
 ) -> PreparedBatch:
-    """Prepare every required member, then globally reduce exact graph/dims keys."""
+    """Prepare every required member, then globally reduce exact graph/dims keys.
+
+    ``settings`` supplies live tuning only: the reader chunk size, itself capped by
+    the admitted aggregate row budget. Every workload ceiling comes from the
+    admission's frozen policy, so an accepted batch keeps the bounds it was
+    admitted under. ``max_file_size`` is the deployment-wide upload cap, applied as
+    the same per-member compressed minimum the upload path uses; a caller with no
+    upload context states ``None``.
+    """
     if claim.batch_id != admission.id or staging.root != staging.base / str(
         admission.id
     ):
@@ -749,7 +771,11 @@ def prepare_batch(
         )
         for chart in definition.charts
     )
-    budget = _Budget(settings, check_cancelled)
+    policy = admission.policy
+    member_compressed_limit = effective_member_compressed_bytes(policy, max_file_size)
+    budget = _Budget(
+        policy, effective_chunk_rows(policy, settings.chunk_rows), check_cancelled
+    )
     members: list[PreparedMember] = []
     compressed_total = expanded_total = source_total = eligible_total = 0
     incoming_dates: set[date] = set()
@@ -759,14 +785,14 @@ def prepare_batch(
         compressed = path.stat().st_size
         compressed_total += compressed
         if (
-            compressed > settings.max_member_compressed_bytes
-            or compressed_total > settings.max_total_compressed_bytes
+            compressed > member_compressed_limit
+            or compressed_total > policy.max_total_compressed_bytes
         ):
             raise AppException(
                 code=ErrorCode.FILE_TOO_LARGE,
                 detail="Managed compressed byte budget exceeded",
             )
-        remaining = settings.max_total_expanded_bytes - expanded_total
+        remaining = policy.max_total_expanded_bytes - expanded_total
         if remaining <= 0:
             raise AppException(
                 code=ErrorCode.FILE_TOO_LARGE,
@@ -774,7 +800,7 @@ def prepare_batch(
             )
         loader = CSVLoader(
             LoaderConfig(
-                max_file_size=min(settings.max_member_expanded_bytes, remaining),
+                max_file_size=min(policy.max_member_expanded_bytes, remaining),
                 required_columns=[
                     field.source
                     for field in definition.processing.fields

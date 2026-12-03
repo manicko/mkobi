@@ -46,12 +46,14 @@ from mkobi.models.dashboard_package import (
 )
 from mkobi.models.enums import ErrorCode, FileExtensionEnum
 from mkobi.models.ingestion_batch import (
+    AcceptedExecutionPolicy,
     BatchAdmission,
     BatchMemberDeclaration,
     ExecutionClaim,
     FrozenBatchContext,
     PreparedBatch,
     PreparedMember,
+    execution_policy_snapshot,
 )
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
@@ -270,13 +272,16 @@ def serialize_report(report: Mapping[str, object]) -> str:
 
 
 def disposable_context(
-    count: int, *, dashboard: str = DEFAULT_DASHBOARD
+    count: int,
+    *,
+    dashboard: str = DEFAULT_DASHBOARD,
+    policy: AcceptedExecutionPolicy | None = None,
 ) -> tuple[BatchAdmission, ExecutionClaim]:
     """Mint an admission and claim from the installed definition; nothing persists.
 
     This mirrors ``test_batch_preparation.py``: the binding, runtime graph ids,
-    context and members are all in-memory values. The batch id is fresh, so two
-    runs can never share a staging root.
+    context, members and the admitted workload snapshot are all in-memory values.
+    The batch id is fresh, so two runs can never share a staging root.
     """
     definition = load_dashboard_package(dashboard)
     full, data = definition_fingerprints(definition)
@@ -312,6 +317,7 @@ def disposable_context(
             )
             for index in range(count)
         ),
+        policy=policy or execution_policy_snapshot(ManagedBatchSettings()),
     )
     claim = ExecutionClaim(batch_id=admission.id, generation=GENERATION, token=uuid4())
     return admission, claim
@@ -549,7 +555,11 @@ def prepare_capacity(
     try:
         # Everything after the allocation is inside the cleanup lifetime: a
         # failure here still runs the removal in the ``finally`` below.
-        admission, claim = disposable_context(len(inventory), dashboard=dashboard)
+        admission, claim = disposable_context(
+            len(inventory),
+            dashboard=dashboard,
+            policy=execution_policy_snapshot(settings),
+        )
         staging = BatchStaging(scratch, admission.id)
         try:
             staged = _stage(inventory, staging, admission, settings, expected, check_cancelled)

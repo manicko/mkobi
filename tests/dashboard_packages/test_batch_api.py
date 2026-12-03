@@ -13,7 +13,12 @@ from mkobi.api.routes.ingestion_batches import router
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.db.models.user import User
-from mkobi.models.enums import DashboardPermission, UserRole, ErrorCode
+from mkobi.models.enums import (
+    DashboardPermission,
+    ErrorCode,
+    IngestionBatchStatus as State,
+    UserRole,
+)
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException, add_exception_handlers
@@ -507,14 +512,14 @@ async def test_actual_admission_limits_mime_and_rate_policy(
     api_case, monkeypatch, kind
 ):
     client, base, case = api_case
+    if kind == "overflow":
+        case[3].managed_batch.max_member_compressed_bytes = 5
     created = (
         await client.post(
             base + "/ingestion-batches",
             json={"members": [{"filename": "x.csv", "extension": "csv"}]},
         )
     ).json()
-    if kind == "overflow":
-        case[3].managed_batch.max_member_compressed_bytes = 5
     if kind == "rate":
 
         async def limited(*args, **kwargs):
@@ -693,3 +698,236 @@ def test_openapi_exposes_the_observation_window_on_batch_status():
     status_schema = schema["components"]["schemas"]["BatchStatus"]
     assert "observation_window_seconds" in status_schema["properties"]
     assert "observation_window_seconds" not in status_schema.get("required", [])
+
+
+async def _stored_policy(maker, batch_id):
+    """The persisted ``accepted_execution_policy`` object of one batch."""
+    async with maker() as db:
+        batch = await db.get(IngestionBatch, batch_id)
+        assert batch is not None
+        return batch.accepted_execution_policy
+
+
+async def _create_one_member(client, base):
+    created = await client.post(
+        base + "/ingestion-batches",
+        json={"members": [{"filename": "small.csv", "extension": "csv"}]},
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+async def test_accepted_execution_policy_round_trips_the_admitted_bounds(api_case):
+    """A new row stores exactly the admitted workload bounds, version first."""
+    client, base, case = api_case
+    maker, _, _, config = case
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 4096,
+            "max_total_compressed_bytes": 8192,
+            "max_member_expanded_bytes": 4096,
+            "max_total_expanded_bytes": 4096,
+            "max_intermediate_bytes": 4096,
+            "max_aggregate_rows": 5000,
+            "job_timeout_seconds": 600,
+        }
+    )
+
+    value = await _create_one_member(client, base)
+
+    assert await _stored_policy(maker, UUID(value["id"])) == {
+        "version": 1,
+        "max_member_compressed_bytes": 4096,
+        "max_total_compressed_bytes": 8192,
+        "max_member_expanded_bytes": 4096,
+        "max_total_expanded_bytes": 4096,
+        "max_intermediate_bytes": 4096,
+        "max_aggregate_rows": 5000,
+        "execution_duration_seconds": 600,
+    }
+
+
+def test_accepted_execution_policy_is_a_closed_versioned_value():
+    """The stored snapshot is version-first and refuses anything it cannot trust."""
+    from mkobi.models.ingestion_batch import (
+        AcceptedExecutionPolicy,
+        AcceptedExecutionPolicyError,
+        accepted_execution_policy_of,
+    )
+
+    bounds = {
+        "max_member_compressed_bytes": 1,
+        "max_total_compressed_bytes": 2,
+        "max_member_expanded_bytes": 3,
+        "max_total_expanded_bytes": 4,
+        "max_intermediate_bytes": 5,
+        "max_aggregate_rows": 6,
+        "execution_duration_seconds": 7,
+    }
+    policy = AcceptedExecutionPolicy(version=1, **bounds)
+    assert list(AcceptedExecutionPolicy.model_fields) == ["version", *bounds]
+    assert accepted_execution_policy_of(None) is None
+    assert accepted_execution_policy_of(policy.model_dump()) == policy
+    for corrupt in (
+        {**policy.model_dump(), "version": 2},
+        {**policy.model_dump(), "max_members": 64},
+        {key: item for key, item in policy.model_dump().items() if key != "version"},
+    ):
+        with pytest.raises(AcceptedExecutionPolicyError):
+            accepted_execution_policy_of(corrupt)
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        AcceptedExecutionPolicy(version=1, **{**bounds, "max_aggregate_rows": 0})
+
+
+@pytest.mark.parametrize("admitted", ["wider", "narrower"])
+async def test_upload_compressed_bound_is_the_admitted_snapshot(api_case, admitted):
+    """A live change after acceptance never alters the accepted compressed bound."""
+    client, base, case = api_case
+    maker, _, _, config = case
+    payload = input_bytes([source_row()])
+    admitted_bytes = 1_000_000 if admitted == "wider" else len(payload) - 1
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": admitted_bytes,
+            "max_total_compressed_bytes": admitted_bytes,
+        }
+    )
+    value = await _create_one_member(client, base)
+
+    # The operator overrides the deployment value after acceptance, in the
+    # direction that would flip the outcome if the bound were still live.
+    live_bytes = len(payload) - 1 if admitted == "wider" else 10_000_000
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": live_bytes,
+            "max_total_compressed_bytes": live_bytes,
+        }
+    )
+    member = (
+        base + "/ingestion-batches/" + value["id"] + "/members/"
+        + value["members"][0]["id"]
+    )
+    response = await client.put(
+        member, files={"file": ("small.csv", payload, "text/csv")}
+    )
+
+    if admitted == "wider":
+        assert response.status_code == 200, response.text
+        assert response.json()["uploaded_members"] == 1
+    else:
+        assert response.status_code == 413, response.text
+        assert response.json()["code"] == ErrorCode.FILE_TOO_LARGE
+        assert response.json()["detail"] == (
+            "Managed batch compressed input limit exceeded"
+        )
+    assert (
+        await _stored_policy(maker, UUID(value["id"]))
+    )["max_member_compressed_bytes"] == admitted_bytes
+
+
+@pytest.mark.parametrize("live", ["narrowed", "widened"])
+async def test_legacy_null_policy_follows_the_live_resolution(api_case, live):
+    """A row without a snapshot resolves through the explicit legacy path."""
+    client, base, case = api_case
+    maker, _, _, config = case
+    payload = input_bytes([source_row()])
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 1_000_000,
+            "max_total_compressed_bytes": 1_000_000,
+        }
+    )
+    value = await _create_one_member(client, base)
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == UUID(value["id"]))
+            .values(accepted_execution_policy=None)
+        )
+        await db.commit()
+    assert await _stored_policy(maker, UUID(value["id"])) is None
+
+    live_bytes = len(payload) - 1 if live == "narrowed" else 10_000_000
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": live_bytes,
+            "max_total_compressed_bytes": live_bytes,
+        }
+    )
+    member = (
+        base + "/ingestion-batches/" + value["id"] + "/members/"
+        + value["members"][0]["id"]
+    )
+    response = await client.put(
+        member, files={"file": ("small.csv", payload, "text/csv")}
+    )
+
+    if live == "narrowed":
+        assert response.status_code == 413, response.text
+        assert response.json()["code"] == ErrorCode.FILE_TOO_LARGE
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()["uploaded_members"] == 1
+
+
+async def test_unreadable_stored_policy_is_refused_without_coercion(api_case):
+    """An unknown stored version is corrupt inventory, never silently upgraded."""
+    client, base, case = api_case
+    maker, _, _, _ = case
+    value = await _create_one_member(client, base)
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == UUID(value["id"]))
+            .values(
+                accepted_execution_policy={
+                    "version": 2,
+                    "max_member_compressed_bytes": 1,
+                }
+            )
+        )
+        await db.commit()
+
+    member = (
+        base + "/ingestion-batches/" + value["id"] + "/members/"
+        + value["members"][0]["id"]
+    )
+    refused = await client.put(
+        member, files={"file": ("small.csv", input_bytes([source_row()]), "text/csv")}
+    )
+
+    assert refused.status_code == 500, refused.text
+    assert refused.headers["content-type"] == "application/problem+json"
+    assert refused.json()["code"] == ErrorCode.PROCESSING_FAILED
+    assert refused.json()["detail"] == (
+        "Stored managed batch workload policy is corrupt"
+    )
+
+
+async def test_worker_pass_under_a_changed_deployment_uses_the_admitted_budget(
+    api_case,
+):
+    """An accepted batch prepares after budgets change and the worker restarts."""
+    client, base, case = api_case
+    _, _, _, config = case
+    admitted = await publication.admit(case, [[source_row()]])
+    assert admitted.status == State.QUEUED
+
+    # Every admitted workload budget is lowered far below the prepared input.
+    # A preparation that still read live settings would refuse this batch.
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 1,
+            "max_total_compressed_bytes": 1,
+            "max_member_expanded_bytes": 1,
+            "max_total_expanded_bytes": 1,
+            "max_intermediate_bytes": 1,
+            "max_aggregate_rows": 1,
+        }
+    )
+    result = await publication.run(case, admitted)
+
+    assert result.status == State.COMPLETED, result.error
+    assert result.result is not None and result.result.counts.source_rows == 1

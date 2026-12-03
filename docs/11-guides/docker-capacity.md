@@ -62,6 +62,32 @@ Byte counts are raw integers; there is no `MiB`/`GB` suffix. Defaults mirror
 The 1 GiB ceiling applies **per file only**. `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES`
 is not capped by it, so the approved 5 GiB batch total remains valid.
 
+## Frozen Per Batch vs Live
+
+An accepted batch freezes its workload budget in the
+`ingestion_batches.accepted_execution_policy` JSONB column: a versioned, closed
+snapshot written in the same transaction as the admission deadlines. Upload,
+preparation, publication and the worker read those bounds from the snapshot, so
+changing a key only affects batches accepted afterwards. A row accepted before
+the snapshot (column `NULL`) follows the explicit legacy path and keeps tracking
+the live values for its remaining lifetime.
+
+| Key | Per batch | Read by |
+| --- | --- | --- |
+| `MAX_MEMBER_COMPRESSED_BYTES` | snapshotted | upload and preparation, applied as `min(UPLOAD__MAX_FILE_SIZE_MB, admitted)` |
+| `MAX_TOTAL_COMPRESSED_BYTES` | snapshotted | upload and preparation |
+| `MAX_MEMBER_EXPANDED_BYTES` | snapshotted | preparation |
+| `MAX_TOTAL_EXPANDED_BYTES` | snapshotted | preparation |
+| `MAX_INTERMEDIATE_BYTES` | snapshotted | preparation |
+| `MAX_AGGREGATE_ROWS` | snapshotted | preparation row budget and the publication chunk cap |
+| `JOB_TIMEOUT_SECONDS` | snapshotted as the execution duration | worker execution bound and the status observation hint |
+| `MAX_MEMBERS` | applied once at admission, not stored | admission gate |
+| `CHUNK_ROWS` | live, capped by the admitted row budget | preparation and publication |
+| `ADMISSION_TIMEOUT_SECONDS`, `LIFETIME_SECONDS`, `MAX_ATTEMPTS`, `EXECUTION_LEASE_SECONDS`, `HEARTBEAT_SECONDS`, `LEASE_SAFETY_MARGIN_SECONDS`, `DB_STATEMENT_TIMEOUT_SECONDS`, `DB_LOCK_TIMEOUT_SECONDS` | live | admission, worker and database waits |
+
+`UPLOAD__MAX_FILE_SIZE_MB` is not a managed-batch key: it stays live and is the
+global upload cap the effective per-member compressed minimum is derived from.
+
 The approved full-import example below is the copyable operational block; the
 B07 numeric table itself stays in
 [Deployment → B07 managed-import profile](../10-deployment/deployment.md#b07-managed-import-profile)

@@ -34,6 +34,7 @@ from mkobi.models.enums import (
     PackageDataStatus,
 )
 from mkobi.models.ingestion_batch import (
+    AcceptedExecutionPolicy,
     BatchAdmission,
     BatchFailure,
     BatchMemberDeclaration,
@@ -42,10 +43,12 @@ from mkobi.models.ingestion_batch import (
     FrozenBatchContext,
     PreparedBatch,
     PreparedMember,
+    effective_chunk_rows,
 )
 from mkobi.models.enums import FileExtensionEnum
 from mkobi.services.ingestion_batch_service import (
     IngestionBatchService,
+    admitted_execution_policy,
     install_timeouts,
     observation,
     require_transition,
@@ -290,7 +293,17 @@ async def publish_prepared(
             require_transition(await repo.enter_publication(claim, db))
             revision = state.published_revision
             if prepared.counts.eligible_rows:
-                await store_prepared(prepared, staging, target.id, claim, db, config)
+                await store_prepared(
+                    prepared,
+                    staging,
+                    target.id,
+                    claim,
+                    db,
+                    config,
+                    effective_chunk_rows(
+                        admission.policy, config.managed_batch.chunk_rows
+                    ),
+                )
                 await rebuild_options(admission, claim, db, config)
                 revision = (revision or 0) + 1
                 target.config = {
@@ -331,6 +344,7 @@ def rebuild_admission(
     batch: IngestionBatch,
     context: FrozenBatchContext,
     members: list[IngestionBatchMember],
+    policy: AcceptedExecutionPolicy,
 ) -> BatchAdmission:
     """Rebuild the accepted inventory from stored rows without a count ceiling.
 
@@ -340,7 +354,9 @@ def rebuild_admission(
     inventory corruption, so it is raised as an owned processing failure that
     settles through the worker's ``FAILED`` path. The type-level count ceiling is
     gone, so an inventory accepted under a higher deployment count still prepares
-    after that count is lowered.
+    after that count is lowered. ``policy`` is the batch's admitted workload
+    snapshot, already resolved through the legacy NULL path, and it is carried on
+    the rebuild so preparation reads exactly the bounds the admission froze.
 
     Raises:
         AppException: ``PROCESSING_FAILED`` when the stored rows cannot describe
@@ -372,6 +388,7 @@ def rebuild_admission(
                 )
                 for member in members
             ),
+            policy=policy,
         )
     except ValidationError as exc:
         raise corrupt from exc
@@ -407,14 +424,20 @@ async def run_ingestion_batch(
         execution_heartbeat(claim, maker, config, heartbeat_stop, cancelled)
     )
     staging = BatchStaging(config.upload.temp_dir, batch_id)
-    deadline = time.monotonic() + config.managed_batch.job_timeout_seconds
+    deadline: float | None = None
     writer: asyncio.Task[PreparedBatch] | None = None
     scope: asyncio.Timeout | None = None
     try:
+        # The batch's admitted workload policy is loaded with the inventory. A
+        # NULL column follows the one legacy resolution path and an unreadable
+        # snapshot is refused, both inside this try so the outcome settles through
+        # the owned failure path below instead of escaping the job.
+        policy = admitted_execution_policy(batch, config.managed_batch)
+        deadline = time.monotonic() + policy.execution_duration_seconds
         # Rebuilding the inventory can refuse a corrupt stored row set. It runs
         # inside this try so that refusal settles through the owned failure path
         # below instead of escaping the job as a raw pydantic.ValidationError.
-        admission = rebuild_admission(batch, context, members)
+        admission = rebuild_admission(batch, context, members, policy)
 
         async def progress(member: PreparedMember | None) -> None:
             async with maker() as db:
@@ -461,7 +484,9 @@ async def run_ingestion_batch(
                 ) from None
 
         def check_cancelled() -> None:
-            if cancelled.is_set() or time.monotonic() >= deadline:
+            if cancelled.is_set() or (
+                deadline is not None and time.monotonic() >= deadline
+            ):
                 raise AppException(
                     ErrorCode.PROCESSING_FAILED,
                     detail="Managed execution stopped or timed out",
@@ -478,21 +503,23 @@ async def run_ingestion_batch(
                             claim,
                             staging,
                             config.managed_batch,
+                            max_file_size=config.max_file_size,
                             on_member_prepared=lambda member: bridge(progress(member)),
                             check_cancelled=check_cancelled,
                         )
                 cancelled.wait(0.05)
 
-        # The managed deadline, deliberately not widened: the RQ ceiling is this
-        # value plus ``MANAGED_DELIVERY_GRACE_SECONDS`` (``core/task_queue``), so
-        # the broker fires strictly after this cancel. That grace lets the block
-        # below roll publication back and commit a terminal failure for the
-        # still-owned generation instead of being SIGKILLed mid-commit.
+        # The admitted execution duration, deliberately not widened: the RQ
+        # ceiling is this value plus ``MANAGED_DELIVERY_GRACE_SECONDS``
+        # (``core/task_queue``), so the broker fires strictly after this cancel.
+        # That grace lets the block below roll publication back and commit a
+        # terminal failure for the still-owned generation instead of being
+        # SIGKILLed mid-commit.
         #
         # The scope object is kept so the failure handler can tell this worker's
         # own deadline apart from any other ``TimeoutError``: only a scope that
         # actually expired is a managed deadline.
-        async with (scope := asyncio.timeout(config.managed_batch.job_timeout_seconds)):
+        async with (scope := asyncio.timeout(policy.execution_duration_seconds)):
             writer = asyncio.create_task(asyncio.to_thread(prepare_owned))
             prepared = await drain_thread(writer, cancelled)
             await publish_prepared(
@@ -522,7 +549,7 @@ async def run_ingestion_batch(
         # the live-lease failure and the reconciler redelivery fallback.
         deadline_expired = (
             scope is not None and scope.expired() and isinstance(exc, TimeoutError)
-        ) or time.monotonic() >= deadline
+        ) or (deadline is not None and time.monotonic() >= deadline)
         external_cancel = isinstance(exc, asyncio.CancelledError) and not (
             scope is not None and scope.expired()
         )
@@ -595,8 +622,13 @@ async def store_prepared(
     claim: ExecutionClaim,
     db: AsyncSession,
     config: Settings,
+    chunk_rows: int,
 ) -> None:
     """Persist the prepared graph chunks in bounded, single-graph writes.
+
+    ``chunk_rows`` is the live reader chunk size already capped by the batch's
+    admitted aggregate row budget, so publication reads at most the admitted
+    budget per chunk whatever the deployment currently configures.
 
     Consecutive chunks of one graph fill one buffer up to
     :data:`PUBLICATION_ROWS_PER_WRITE`. A chunk is fed into the buffer's
@@ -614,9 +646,7 @@ async def store_prepared(
     and any failure rolls back and drains an overdue native reader before
     re-raising.
     """
-    iterator = iter_prepared_graph_chunks(
-        prepared, staging, config.managed_batch.chunk_rows
-    )
+    iterator = iter_prepared_graph_chunks(prepared, staging, chunk_rows)
     ceiling = PUBLICATION_ROWS_PER_WRITE
     reader = None
     buffered_graph: UUID | None = None

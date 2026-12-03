@@ -1,10 +1,10 @@
 """Closed public and internal contracts for durable managed ingestion."""
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
 from mkobi.models.enums import (
@@ -32,6 +32,118 @@ class BatchContract(BaseModel):
     """Validated immutable operation input."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class AcceptedExecutionPolicy(BatchContract):
+    """The workload budget one admission freezes for its whole lifetime.
+
+    A stored snapshot is a closed value: ``version`` states its shape before any
+    bound is read, and the inherited ``extra="forbid"`` / ``frozen=True`` contract
+    refuses an unknown field instead of smuggling it into trusted policy. Only the
+    admitted workload bounds are frozen. Deployment tuning that must keep moving
+    -- the execution lease, heartbeat, database timeouts and cleanup pacing -- is
+    deliberately absent, and the live global upload size cap is applied where the
+    per-member compressed bound is used, never stored.
+    """
+
+    version: Literal[1]
+    max_member_compressed_bytes: int = Field(gt=0)
+    max_total_compressed_bytes: int = Field(gt=0)
+    max_member_expanded_bytes: int = Field(gt=0)
+    max_total_expanded_bytes: int = Field(gt=0)
+    max_intermediate_bytes: int = Field(gt=0)
+    max_aggregate_rows: int = Field(gt=0)
+    execution_duration_seconds: int = Field(gt=0)
+
+
+class WorkloadBudgetSource(Protocol):
+    """The live managed bounds a snapshot freezes, as the settings expose them."""
+
+    max_member_compressed_bytes: int
+    max_total_compressed_bytes: int
+    max_member_expanded_bytes: int
+    max_total_expanded_bytes: int
+    max_intermediate_bytes: int
+    max_aggregate_rows: int
+    job_timeout_seconds: int
+
+
+class AcceptedExecutionPolicyError(ValueError):
+    """A stored accepted workload policy is not a shape this build trusts.
+
+    Raised instead of a raw pydantic error so ingestion paths convert it to their
+    owned failure. An unknown or future version, a missing bound or an extra field
+    is corrupt inventory: it is never coerced, defaulted or silently upgraded. The
+    message never repeats the stored payload.
+    """
+
+
+def accepted_execution_policy_of(
+    payload: dict[str, Any] | None,
+) -> AcceptedExecutionPolicy | None:
+    """Return the stored workload policy of one batch, or ``None`` when legacy.
+
+    A NULL column predates the snapshot and stays ``None``, so the caller resolves
+    it through the one explicit legacy path. Anything stored is validated strictly.
+    """
+    if payload is None:
+        return None
+    try:
+        stored: AcceptedExecutionPolicy = AcceptedExecutionPolicy.model_validate(
+            payload
+        )
+    except ValidationError as exc:
+        raise AcceptedExecutionPolicyError(
+            "Stored managed batch workload policy is not readable"
+        ) from exc
+    return stored
+
+
+def execution_policy_snapshot(limits: WorkloadBudgetSource) -> AcceptedExecutionPolicy:
+    """The workload snapshot a new admission freezes from the live managed bounds.
+
+    The very same derivation resolves a stored NULL policy, which predates the
+    snapshot and follows the live bounds exactly as a new admission does. That is
+    the one legacy path: no historical value is fabricated and no row is backfilled.
+    """
+    return AcceptedExecutionPolicy(
+        version=1,
+        max_member_compressed_bytes=limits.max_member_compressed_bytes,
+        max_total_compressed_bytes=limits.max_total_compressed_bytes,
+        max_member_expanded_bytes=limits.max_member_expanded_bytes,
+        max_total_expanded_bytes=limits.max_total_expanded_bytes,
+        max_intermediate_bytes=limits.max_intermediate_bytes,
+        max_aggregate_rows=limits.max_aggregate_rows,
+        execution_duration_seconds=limits.job_timeout_seconds,
+    )
+
+
+def execution_policy_of(
+    payload: dict[str, Any] | None, limits: WorkloadBudgetSource
+) -> AcceptedExecutionPolicy:
+    """The admitted workload policy of one batch, resolving a legacy NULL row."""
+    stored = accepted_execution_policy_of(payload)
+    return stored if stored is not None else execution_policy_snapshot(limits)
+
+
+def effective_member_compressed_bytes(
+    policy: AcceptedExecutionPolicy, live_max_file_size_bytes: int | None = None
+) -> int:
+    """The one per-member compressed bound: the admitted limit under the live cap.
+
+    The admitted limit is the frozen managed budget; ``upload.max_file_size`` is
+    the deployment-wide upload cap, applied as the same minimum by the upload path
+    and by preparation. A caller with no upload context states ``None`` and keeps
+    the admitted bound alone.
+    """
+    if live_max_file_size_bytes is None:
+        return policy.max_member_compressed_bytes
+    return min(live_max_file_size_bytes, policy.max_member_compressed_bytes)
+
+
+def effective_chunk_rows(policy: AcceptedExecutionPolicy, live_chunk_rows: int) -> int:
+    """The live reader chunk size, capped by the admitted aggregate row budget."""
+    return min(live_chunk_rows, policy.max_aggregate_rows)
 
 
 class FrozenBatchContext(BatchContract):
@@ -64,11 +176,18 @@ class BatchMemberDeclaration(BatchContract):
 
 
 class BatchAdmission(BatchContract):
-    """Fixed complete inventory, declared before any file write."""
+    """Fixed complete inventory and workload policy, declared before any file write.
+
+    ``policy`` is the admitted workload snapshot: the accepted request freezes its
+    bounds once, so a later deployment change cannot alter this batch. Only a
+    stored legacy row has no snapshot; it resolves through
+    :func:`execution_policy_of` before it becomes an admission again.
+    """
 
     id: UUID
     context: FrozenBatchContext
     members: tuple[BatchMemberDeclaration, ...] = Field(min_length=1)
+    policy: AcceptedExecutionPolicy
 
     @model_validator(mode="after")
     def ordered_unique_members(self) -> "BatchAdmission":
@@ -114,10 +233,11 @@ BLANK_HEADER_MAX_LENGTH = 120
 #: Seconds a client should keep observing a managed batch beyond the managed
 #: execution allowance, covering queue wait and deadline settlement.
 #:
-#: ``BatchStatus.observation_window_seconds`` is ``job_timeout_seconds`` plus this
-#: allowance, so the approved 2400-second B07 deployment advertises a 2700-second
-#: client window. That window deliberately outlives the broker: delivery asks RQ
-#: for ``job_timeout_seconds + 60`` (``MANAGED_DELIVERY_GRACE_SECONDS``) = 2460,
+#: ``BatchStatus.observation_window_seconds`` is the batch's admitted execution
+#: duration plus this allowance, so the approved 2400-second B07 deployment
+#: advertises a 2700-second client window. That window deliberately outlives the
+#: broker: delivery asks RQ for ``job_timeout_seconds + 60``
+#: (``MANAGED_DELIVERY_GRACE_SECONDS``) = 2460,
 #: and RQ's monitor force-kills the work horse 60 seconds after that, so the
 #: effective kill under B07 is 2400 + 60 + 60 = 2520. The extra ~180 seconds are
 #: intentional, not a mistake and not an instruction for the client to stop at

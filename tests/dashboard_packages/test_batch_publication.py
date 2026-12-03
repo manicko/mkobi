@@ -851,6 +851,7 @@ async def test_publication_splits_writes_at_the_ceiling_within_one_graph(
         await worker.store_prepared(
             prepared=None, staging=None, dashboard_id=uuid4(),
             claim=None, db=db, config=config,
+            chunk_rows=config.managed_batch.chunk_rows,
         )
 
     assert max(count for count, _graph in calls) <= ceiling
@@ -994,6 +995,7 @@ async def _drive_store_prepared(managed_case, monkeypatch, parts):
         await worker.store_prepared(
             prepared=None, staging=None, dashboard_id=uuid4(),
             claim=None, db=db, config=config,
+            chunk_rows=config.managed_batch.chunk_rows,
         )
     return calls, written
 

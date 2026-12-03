@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import raiseload
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.config import Settings, get_config
+from mkobi.config import ManagedBatchSettings, Settings, get_config
 from mkobi.core import redis_client
 from mkobi.core.security import AsyncRateLimiter
 from mkobi.core.task_queue import ensure_batch_delivery
@@ -43,6 +43,8 @@ from mkobi.models.enums import (
 )
 from mkobi.models.ingestion_batch import (
     OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS,
+    AcceptedExecutionPolicy,
+    AcceptedExecutionPolicyError,
     BatchAdmission,
     BatchClearResult,
     BatchCreateRequest,
@@ -55,6 +57,9 @@ from mkobi.models.ingestion_batch import (
     FrozenBatchContext,
     RecoveryObservation,
     blank_diagnostics_of,
+    effective_member_compressed_bytes,
+    execution_policy_of,
+    execution_policy_snapshot,
     member_counts_of,
 )
 from mkobi.services.dashboard_package_service import (
@@ -92,6 +97,25 @@ def require_transition(won: bool) -> None:
             ErrorCode.INVALID_TRANSITION,
             detail="Batch state changed or its deadline elapsed",
         )
+
+
+def admitted_execution_policy(
+    batch: IngestionBatch, settings: ManagedBatchSettings
+) -> AcceptedExecutionPolicy:
+    """The stored workload snapshot of one batch, resolving its legacy NULL row.
+
+    A stored snapshot is validated strictly, so a later deployment change cannot
+    alter an accepted batch. An unreadable snapshot is server-side corruption: it
+    is refused as an owned failure rather than coerced into live settings, and a
+    NULL column follows the one explicit legacy path.
+    """
+    try:
+        return execution_policy_of(batch.accepted_execution_policy, settings)
+    except AcceptedExecutionPolicyError as exc:
+        raise AppException(
+            ErrorCode.PROCESSING_FAILED,
+            detail="Stored managed batch workload policy is corrupt",
+        ) from exc
 
 
 async def install_timeouts(db: AsyncSession, config: Settings) -> None:
@@ -280,6 +304,7 @@ class IngestionBatchService(IIngestionBatchService):
         self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
     ) -> BatchStatus:
         batch = await self._batch(dashboard_id, batch_id, db, DashboardPermission.VIEW)
+        policy = admitted_execution_policy(batch, self.config.managed_batch)
         members = await self.repo.members(batch_id, db)
         uploaded = sum(m.status != MemberState.DECLARED for m in members)
         prepared = sum(
@@ -320,11 +345,11 @@ class IngestionBatchService(IIngestionBatchService):
             result=BatchPublicationResult.model_validate(batch.result)
             if batch.result
             else None,
-            # The managed deadline plus the named settlement allowance, so an
-            # observer keeps watching through queue wait and a timeout
-            # settlement. A recommendation only: no timer starts here.
+            # The admitted execution duration plus the named settlement
+            # allowance, so an observer keeps watching through queue wait and a
+            # timeout settlement. A recommendation only: no timer starts here.
             observation_window_seconds=(
-                self.config.managed_batch.job_timeout_seconds
+                policy.execution_duration_seconds
                 + OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS
             ),
         )
@@ -367,6 +392,9 @@ class IngestionBatchService(IIngestionBatchService):
                     )
                     for i, m in enumerate(request.members)
                 ),
+                # The workload bounds this deployment admits are frozen with the
+                # inventory, so an accepted batch keeps them for its lifetime.
+                policy=execution_policy_snapshot(self.config.managed_batch),
             )
             # The locked reload revalidates the identity, epoch and data state
             # that the non-locking authorization observed before any row is
@@ -389,6 +417,10 @@ class IngestionBatchService(IIngestionBatchService):
         db: AsyncSession,
     ) -> BatchStatus:
         batch = await self._batch(dashboard_id, batch_id, db)
+        policy = admitted_execution_policy(batch, self.config.managed_batch)
+        member_compressed_limit = effective_member_compressed_bytes(
+            policy, self.config.max_file_size
+        )
         members = await self.repo.members(batch_id, db)
         member = next((m for m in members if m.id == member_id), None)
         if member is None:
@@ -440,13 +472,9 @@ class IngestionBatchService(IIngestionBatchService):
                                         )
                                     size += len(chunk)
                                     if (
-                                        size
-                                        > min(
-                                            self.config.max_file_size,
-                                            self.config.managed_batch.max_member_compressed_bytes,
-                                        )
+                                        size > member_compressed_limit
                                         or total + size
-                                        > self.config.managed_batch.max_total_compressed_bytes
+                                        > policy.max_total_compressed_bytes
                                     ):
                                         raise AppException(
                                             ErrorCode.FILE_TOO_LARGE,
@@ -458,7 +486,7 @@ class IngestionBatchService(IIngestionBatchService):
                                 path,
                                 filename,
                                 content_type,
-                                self.config.managed_batch.max_member_compressed_bytes,
+                                member_compressed_limit,
                                 csv_separator=separator,
                             )
                         except ValueError as exc:
