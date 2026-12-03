@@ -52,7 +52,7 @@ Byte counts are raw integers; there is no `MiB`/`GB` suffix. Defaults mirror
 | `MANAGED_BATCH__MAX_MEMBERS` | `max_members` | 64 | Members per batch. Hard application cap: **64** |
 | `MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES` | `max_member_compressed_bytes` | 104857600 | Compressed bytes per member (100 MiB) |
 | `MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES` | `max_total_compressed_bytes` | 536870912 | Compressed bytes per batch (512 MiB) |
-| `MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES` | `max_member_expanded_bytes` | 104857600 | Expanded bytes per member (100 MiB). The CSV loader supports at most **1073741824 bytes (1 GiB)** per file; larger per-member allowances are unsupported, and task 206 adds a settings-construction refusal |
+| `MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES` | `max_member_expanded_bytes` | 104857600 | Expanded bytes per member (100 MiB). The existing CSV loader enforces the **1073741824 bytes (1 GiB)** per-file ceiling, and both the API and the worker refuse a larger per-member value when settings are constructed at startup, before any job is admitted |
 | `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` | `max_total_expanded_bytes` | 104857600 | Expanded bytes per batch (100 MiB) |
 | `MANAGED_BATCH__MAX_INTERMEDIATE_BYTES` | `max_intermediate_bytes` | 134217728 | Cumulative intermediate bytes (128 MiB) |
 | `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | `max_aggregate_rows` | 250000 | Cumulative aggregate rows |
