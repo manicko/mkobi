@@ -39,6 +39,9 @@ class IngestionBatch(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     context: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    accepted_execution_policy: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True
+    )
     expected_members: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[IngestionBatchStatus] = mapped_column(
         Enum(
@@ -84,9 +87,7 @@ class IngestionBatch(Base):
     cleanup_error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     __table_args__ = (
-        CheckConstraint(
-            "expected_members BETWEEN 1 AND 64", name="ck_ingestion_members_count"
-        ),
+        CheckConstraint("expected_members >= 1", name="ck_ingestion_members_count"),
         CheckConstraint(
             "generation >= 1 AND attempts >= 0", name="ck_ingestion_generation_attempts"
         ),
@@ -150,7 +151,7 @@ class IngestionBatchMember(Base):
         UniqueConstraint(
             "batch_id", "original_reference", name="uq_ingestion_member_original"
         ),
-        CheckConstraint("ordinal BETWEEN 0 AND 63", name="ck_ingestion_member_ordinal"),
+        CheckConstraint("ordinal >= 0", name="ck_ingestion_member_ordinal"),
         CheckConstraint(
             "compressed_bytes IS NULL OR compressed_bytes >= 0",
             name="ck_ingestion_compressed_bytes",
