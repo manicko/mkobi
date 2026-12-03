@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from uuid import UUID
 
-from mkobi.models.enums import ErrorCode, FileExtensionEnum, GraphType, BarmodeEnum, OrientationEnum, ProcessingStatus
+from mkobi.models.enums import CsvLoaderLimit, ErrorCode, FileExtensionEnum, GraphType, BarmodeEnum, OrientationEnum, ProcessingStatus
 from mkobi.models.transformation_configs import (
     AggregationConfig,
     CustomMetricConfig,
@@ -348,7 +348,7 @@ class LoaderConfig(BaseModel):
         default=100 * 1024 * 1024,
         description="Maximum file size in bytes",
         ge=1,
-        le=1024 * 1024 * 1024,  # 1GB max
+        le=CsvLoaderLimit.MAX_FILE_BYTES,
     )
     allowed_file_types: list[FileExtensionEnum] = Field(
         default_factory=lambda: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],

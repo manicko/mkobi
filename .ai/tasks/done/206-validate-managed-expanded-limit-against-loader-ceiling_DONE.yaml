@@ -1,0 +1,74 @@
+id: '206'
+title: Reject managed per-file expanded limits above the existing loader ceiling at startup
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: bugfix
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/codex/76-theiss-development-import-limits.md
+source_section: Unsupported expanded-limit configuration
+problem: >-
+  The newly exposed env setting accepts a 2147483648-byte per-member expanded
+  limit with a coherent 3221225472-byte total, but prepare_batch then constructs
+  LoaderConfig(max_file_size=2147483648), which refuses anything above
+  1073741824 bytes. The worker can therefore accept a configuration that cannot
+  start preparation and later emit a generic processing failure. Reproduced
+  without files or data allocation on af1691ae. The existing approved 256 MiB
+  member / 5 GiB total configuration is unaffected.
+files:
+  - path: src/mkobi/models/enums.py
+    purpose: One shared numeric loader ceiling, following the project's enum convention.
+  - path: src/mkobi/models/data.py
+    targets: [LoaderConfig.max_file_size]
+  - path: src/mkobi/config.py
+    targets: [ManagedBatchSettings.max_member_expanded_bytes]
+  - path: tests/test_config.py
+  - path: tests/test_managed_import_env.py
+    optional: true
+    purpose: Reuse the existing settings/env helper for the unsupported-value case.
+architecture:
+  - >-
+    Preserve the loader's current maximum of 1073741824 bytes (1 GiB). Share
+    it as CsvLoaderLimit.MAX_FILE_BYTES in a small IntEnum in models/enums.py
+    and use the same value in both Pydantic Field(le=...) constraints. Do not
+    import LoaderConfig into config.py or inspect Pydantic metadata at runtime.
+    No duplicate numeric policy, validation service or new settings model.
+  - >-
+    Validate the per-member expanded setting at Settings construction, before
+    any job is admitted. Retain positive-value and member<=total validation.
+    Do not cap max_total_expanded_bytes at 1 GiB: a batch may contain many
+    individually supported members and the approved total remains 5 GiB.
+  - >-
+    Do not widen the loader, clamp values, change deployment defaults, adjust
+    resources, alter the approved manifest or change data contracts/processors.
+    This is fail-fast configuration coherence, not a new data-size approval.
+acceptance_criteria:
+  - >-
+    At the exact 1 GiB per-member boundary both models accept. At 1 GiB+1
+    LoaderConfig and ManagedBatchSettings both refuse; prove Settings reads
+    the env value and refuses it at construction with _env_file=None and a
+    valid isolated test environment. No real large file or database is needed.
+  - >-
+    Approved 256 MiB member / 5 GiB total and ordinary defaults remain valid;
+    the total is not constrained to 1 GiB. Source-level constructor tests use
+    validated models, not model_construct or unchecked model_copy updates.
+  - >-
+    Negative control removing the new managed upper bound makes the env
+    regression fail. Existing LoaderConfig schema constraints stay unchanged
+    numerically. Run focused configuration/loader tests and Ruff/typecheck.
+  - >-
+    Keep the change small. No new full-data replay, capacity benchmark, broad
+    field validation refactor or operator resource-policy framework.
+handoff: >-
+  Codex reviews the shared bound and the real Settings/env refusal. The current
+  full-inventory run at 256 MiB is compatible evidence; no second import is
+  required for this startup-only guard. Task 204 documents the existing loader
+  maximum in its guide revision independently.
+ownership: >-
+  You are not alone in the workspace. Own only the listed model/configuration
+  coherence and focused tests. Task 204 owns guide corrections; coordinate any
+  shared test edits and preserve its accepted Compose implementation. Do not
+  touch live containers, user .env/data or parallel performance work.

@@ -423,3 +423,51 @@ def test_templates_keep_capacity_entries_commented() -> None:
         for line in path.read_text(encoding="utf-8").splitlines():
             if any(name in line for name in _ALL_ENV_NAMES):
                 assert line.lstrip().startswith("#"), (path.name, line)
+
+
+@_requires_repo_root_files
+def test_shipped_capacity_values_fit_the_loader_ceiling() -> None:
+    """Every shipped per-member value is supported; the batch total stays uncapped."""
+    from mkobi.config import ManagedBatchSettings
+    from mkobi.models.enums import CsvLoaderLimit
+
+    ceiling = CsvLoaderLimit.MAX_FILE_BYTES
+    member_values: list[int] = []
+    total_values: list[int] = []
+    for path in (_ENV_TEMPLATE, _PRODUCTION_TEMPLATE):
+        text = path.read_text(encoding="utf-8")
+        member_values += [
+            int(value)
+            for value in re.findall(
+                r"MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES\s*=\s*(\d+)", text
+            )
+        ]
+        total_values += [
+            int(value)
+            for value in re.findall(
+                r"MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES\s*=\s*(\d+)", text
+            )
+        ]
+
+    compose = _BASE_COMPOSE.read_text(encoding="utf-8")
+    member_values += [
+        int(value)
+        for value in re.findall(
+            r"MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES:-(\d+)", compose
+        )
+    ]
+    total_values += [
+        int(value)
+        for value in re.findall(
+            r"MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES:-(\d+)", compose
+        )
+    ]
+
+    assert member_values and total_values
+    assert max(member_values) <= ceiling
+    # The approved 5 GiB total proves the total is not implicitly capped at 1 GiB.
+    assert max(total_values) > ceiling
+    ManagedBatchSettings(
+        max_member_expanded_bytes=ceiling,
+        max_total_expanded_bytes=max(total_values),
+    )

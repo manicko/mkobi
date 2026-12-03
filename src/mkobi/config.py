@@ -15,6 +15,7 @@ from platformdirs import user_data_dir
 
 from mkobi.models.enums import (
     CorsOriginsPlaceholder,
+    CsvLoaderLimit,
     EnvironmentEnum,
     FileExtensionEnum,
 )
@@ -609,7 +610,9 @@ class ManagedBatchSettings(BaseModel):
     max_members: int = Field(default=64, ge=1, le=64)
     max_member_compressed_bytes: int = Field(default=100 * 1024**2, gt=0)
     max_total_compressed_bytes: int = Field(default=512 * 1024**2, gt=0)
-    max_member_expanded_bytes: int = Field(default=100 * 1024**2, gt=0)
+    max_member_expanded_bytes: int = Field(
+        default=100 * 1024**2, gt=0, le=CsvLoaderLimit.MAX_FILE_BYTES
+    )
     max_total_expanded_bytes: int = Field(default=100 * 1024**2, gt=0)
     max_intermediate_bytes: int = Field(default=128 * 1024**2, gt=0)
     max_aggregate_rows: int = Field(default=250_000, gt=0)

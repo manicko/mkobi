@@ -1,9 +1,11 @@
 """Enumerations for application components.
 
-Uses StrEnum for type safety and easy serialization.
+Uses StrEnum for the application vocabulary and its serialization. The single
+explicit exception is :class:`CsvLoaderLimit`, an IntEnum for a shared numeric
+loader bound that Pydantic field constraints compare directly.
 """
 
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 
 
 class UserRole(StrEnum):
@@ -194,6 +196,17 @@ class FileExtensionEnum(StrEnum):
     def allowed_values(cls) -> list[str]:
         """Returns list of allowed file extensions."""
         return [member.value for member in cls]
+
+
+class CsvLoaderLimit(IntEnum):
+    """Numeric bounds shared by the CSV loader and configuration validation.
+
+    ``IntEnum`` is a deliberate exception to the module's StrEnum vocabulary:
+    Pydantic ``Field(le=...)`` compares the member numerically, so the loader
+    ceiling stays one executable value instead of a duplicated literal.
+    """
+
+    MAX_FILE_BYTES = 1073741824
 
 
 # Additional enums used in dashboards

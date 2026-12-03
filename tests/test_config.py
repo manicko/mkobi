@@ -2696,6 +2696,95 @@ class TestManagedBatchSettings:
         assert settings.managed_batch.max_members == 64
         assert settings.managed_batch.max_total_expanded_bytes == 100 * 1024**2
 
+    def test_expanded_boundary_matches_the_shared_loader_ceiling(self):
+        """The managed member bound is the loader's inclusive 1 GiB value."""
+        from mkobi.config import ManagedBatchSettings
+        from mkobi.models.data import LoaderConfig
+        from mkobi.models.enums import CsvLoaderLimit
+
+        ceiling = CsvLoaderLimit.MAX_FILE_BYTES
+        assert ceiling == 1073741824
+        batch = ManagedBatchSettings(
+            max_member_expanded_bytes=ceiling,
+            max_total_expanded_bytes=5 * 1024**3,
+        )
+        loader = LoaderConfig(max_file_size=ceiling)
+        effective = LoaderConfig(
+            max_file_size=min(
+                batch.max_member_expanded_bytes, batch.max_total_expanded_bytes
+            )
+        )
+        assert batch.max_member_expanded_bytes == loader.max_file_size
+        assert effective.max_file_size == ceiling
+
+    def test_one_byte_over_the_shared_ceiling_is_refused_by_both_models(self):
+        from mkobi.config import ManagedBatchSettings
+        from mkobi.models.data import LoaderConfig
+        from mkobi.models.enums import CsvLoaderLimit
+        from pydantic import ValidationError
+
+        over = CsvLoaderLimit.MAX_FILE_BYTES + 1
+        with pytest.raises(ValidationError) as loader_error:
+            LoaderConfig(max_file_size=over)
+        assert loader_error.value.errors()[0]["type"] == "less_than_equal"
+
+        with pytest.raises(ValidationError) as managed_error:
+            ManagedBatchSettings(
+                max_member_expanded_bytes=over,
+                max_total_expanded_bytes=5 * 1024**3,
+            )
+        error = managed_error.value.errors()[0]
+        assert error["type"] == "less_than_equal"
+        # Directly constructing the nested model has no parent path prefix;
+        # the Settings-level test below pins ("managed_batch", ...).
+        assert error["loc"] == ("max_member_expanded_bytes",)
+
+    def test_settings_refuses_env_member_expanded_above_the_loader_ceiling(
+        self, monkeypatch
+    ):
+        """A coherent total is mandatory: the upper bound, not coherence, refuses."""
+        from mkobi.config import Settings
+        from mkobi.models.enums import CsvLoaderLimit
+        from pydantic import ValidationError
+
+        for key in (
+            "MANAGED_BATCH__MAX_MEMBERS",
+            "MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES",
+            "MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES",
+            "MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES",
+            "MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES",
+            "MANAGED_BATCH__MAX_INTERMEDIATE_BYTES",
+            "MANAGED_BATCH__MAX_AGGREGATE_ROWS",
+            "MANAGED_BATCH__CHUNK_ROWS",
+            "MANAGED_BATCH__JOB_TIMEOUT_SECONDS",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv(
+            "MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES",
+            str(CsvLoaderLimit.MAX_FILE_BYTES + 1),
+        )
+        monkeypatch.setenv("MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES", str(5 * 1024**3))
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+        error = raised.value.errors()[0]
+        assert error["type"] == "less_than_equal"
+        assert error["loc"] == ("managed_batch", "max_member_expanded_bytes")
+
+    def test_approved_and_default_envelopes_fit_the_loader_ceiling(self):
+        from mkobi.config import ManagedBatchSettings
+        from mkobi.models.enums import CsvLoaderLimit
+
+        approved = ManagedBatchSettings(
+            max_member_expanded_bytes=256 * 1024**2,
+            max_total_expanded_bytes=5 * 1024**3,
+        )
+        defaults = ManagedBatchSettings()
+        assert approved.max_member_expanded_bytes == 268435456
+        assert defaults.max_member_expanded_bytes == 100 * 1024**2
+        # Only the per-member field is bounded; the approved total is larger.
+        assert approved.max_total_expanded_bytes > CsvLoaderLimit.MAX_FILE_BYTES
+
     def test_resolved_defaults_are_positive_and_cross_field_coherent(self):
         """The shipped refusal limits are the table production actually runs.
 
