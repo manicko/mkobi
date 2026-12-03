@@ -83,6 +83,21 @@ export interface ManagedOptionActions {
   onSearchOptions?: (controlId: string, search: string) => void
 }
 
+/**
+ * The single Apply action the whole filter panel shares.
+ *
+ * `dirty` states that the draft differs from the applied selection; `disabled`
+ * also covers a pending validity check or a missing required choice, and
+ * `pending` names a check or read still in flight without blocking edits.
+ */
+export interface ManagedApplyAction {
+  dirty: boolean
+  disabled: boolean
+  pending: boolean
+  onApply: () => void
+  onDiscard: () => void
+}
+
 interface ManagedDashboardFiltersProps extends ManagedOptionActions {
   filters: PackageFilterDefinition[]
   topFilterIds: string[]
@@ -93,6 +108,8 @@ interface ManagedDashboardFiltersProps extends ManagedOptionActions {
   measureCatalog: MeasureOption[]
   observedRange: ManagedObservedRange
   headerExtra?: ReactNode
+  /** The shared Apply affordance; absent renders no Apply row. */
+  apply?: ManagedApplyAction
   /**
    * Accepted proof resolved for selected values, keyed by control id then value.
    * It covers options that left the current page under the current authority.
@@ -101,6 +118,9 @@ interface ManagedDashboardFiltersProps extends ManagedOptionActions {
   /** The accepted relation's eligible values per control (`validity.valid`). */
   acceptedValidValues?: Record<string, readonly string[]>
 }
+
+/** Shown on the Apply row while the draft's validity is still being checked. */
+export const MANAGED_APPLY_PENDING_LABEL = 'Checking filters…'
 
 /** The declared filters named by the layout's top_filter_ids, in declared order. */
 // eslint-disable-next-line react-refresh/only-export-components -- shared pure helper exported with its controls
@@ -149,6 +169,7 @@ export function ManagedDashboardFilters({
   onSearchOptions,
   selectedLabels,
   acceptedValidValues,
+  apply,
   headerExtra,
 }: ManagedDashboardFiltersProps) {
   const controls = topControls(filters, topFilterIds)
@@ -217,6 +238,24 @@ export function ManagedDashboardFilters({
           </Box>
         ))}
       </Stack>
+      {apply && (
+        <Stack direction="row" spacing={1} sx={{ mt: 1.5, alignItems: 'center' }}>
+          <Button variant="contained" size="small" data-testid="managed-apply" onClick={apply.onApply} disabled={apply.disabled}>
+            Apply
+          </Button>
+          <Button size="small" onClick={apply.onDiscard} disabled={!apply.dirty}>
+            Discard
+          </Button>
+          {apply.pending && (
+            <Typography variant="caption" color="text.secondary" data-testid="managed-apply-pending">
+              {MANAGED_APPLY_PENDING_LABEL}
+            </Typography>
+          )}
+          {!apply.pending && apply.dirty && (
+            <Typography variant="caption" color="text.secondary">Unapplied changes</Typography>
+          )}
+        </Stack>
+      )}
       {entityScopeV2 && headerExtra && <Box sx={{ mt: 1, width: '100%' }}>{headerExtra}</Box>}
     </Paper>
   )
@@ -301,7 +340,8 @@ export function ManagedFilterControl({
             ? measureCatalog.map((measure) => ({ value: measure.id, label: measure.label }))
             : options}
           invalidValues={invalidValues}
-          allowEmpty={slot !== ManagedRequestSlot.DIMENSION_MODE}
+          allowEmpty={slot !== ManagedRequestSlot.DIMENSION_MODE &&
+            !(entityScopeV2 && filter.required === true)}
           selectedLabels={selectedLabels}
           rowOptionControl={isRowOptionControl(filter)}
           acceptedValidValues={acceptedValidValues}

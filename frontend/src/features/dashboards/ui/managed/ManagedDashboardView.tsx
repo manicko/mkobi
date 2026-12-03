@@ -48,6 +48,9 @@ import {
   declaredControls,
   isSupportedControl,
   isManagedV2,
+  audienceSelectionValidity,
+  invalidSelectionValues,
+  normalizeManagedV2Context,
   ManagedRequestSlot,
   observedRangeFrom,
   resolveRequestSlot,
@@ -59,6 +62,7 @@ import {
 import {
   MANAGED_SELECT_ALL_FAILED_MESSAGE,
   ManagedDashboardFilters,
+  type ManagedApplyAction,
   type ManagedOptionActions,
 } from './ManagedDashboardFilters'
 import {
@@ -87,8 +91,12 @@ import {
   MANAGED_DATA_INCOMPATIBLE_MESSAGE,
   MANAGED_EMPTY_DATA_MESSAGE,
   MANAGED_GENERATION_CONFLICT_MESSAGE,
+  MANAGED_INVALID_AUDIENCE_MESSAGE,
   MANAGED_LOADING_MESSAGE,
+  MANAGED_NO_PUBLISHED_DATA_MESSAGE,
+  MANAGED_OPTIONS_FAILED_MESSAGE,
   MANAGED_QUERY_FAILED_MESSAGE,
+  MANAGED_VALIDITY_PENDING_MESSAGE,
   UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE,
   ManagedDashboardQueryLifecycle,
   buildExpectedGeneration,
@@ -683,7 +691,7 @@ function ManagedV1DashboardView({
 
 interface V2OptionOperation {
   controlId: string
-  scope: ManagedV2Scope
+  /** The option-store context the page belongs to. */
   context: string
   search: string
   offset: number
@@ -809,20 +817,36 @@ function ManagedV2DashboardView({
   const scopedAuthority = { ...authority, generation }
   const expectedGeneration = buildExpectedGeneration(binding, dashboard.config.package_data_state)
   const savedScope = { actorId: authority.actorId, sessionRevision: authority.sessionRevision, dashboardId }
-  const { selections, setSelection, applyValidity } = useManagedV2DashboardControls(
+  const controls = useManagedV2DashboardControls(
     binding, savedScope, dashboard.config.package_data_state, sessionStorage,
   )
+  const { draft, applied, restorePending, applyValidity } = controls
   const filters = binding.snapshot.filters
+  const audienceControl = filters.find((control) => resolveRequestSlot(control, true) === ManagedRequestSlot.AUDIENCE) ?? null
   const yearControl = filters.find((control) => resolveRequestSlot(control, true) === ManagedRequestSlot.PROFILE_YEAR)
   const option = (control_id: string): QueryOptionControl => ({ control_id, offset: 0, limit: DEFAULT_OPTION_PAGE_LIMIT })
-  const globalOptions = filters.filter((control) => control.scope === 'global' && isSupportedControl(control, true))
+  /**
+   * Every declared, supported option control in one options-only request.
+   *
+   * The option store is the single source of option pages, labels and
+   * authoritative validity: chart reads no longer carry an option block, so the
+   * panel keeps offering values while no chart read is possible at all.
+   */
+  const optionStoreControls = filters
+    .filter((control) => isSupportedControl(control, true) && control.kind !== 'number')
     .map((control) => option(control.id))
-  const chartRequest = (scope: ManagedV2Scope, values: ManagedControlSelections) => buildManagedV2ChartRequest({
-    binding, selections: values, scope, expectedGeneration,
-    options: scope === 'market' ? globalOptions : yearControl ? [option(yearControl.id)] : [],
+  /** Chart bodies derive from `applied` only and never carry an option block. */
+  const chartRequest = (scope: ManagedV2Scope) => buildManagedV2ChartRequest({
+    binding, selections: applied, scope, expectedGeneration, options: [],
   })
-  const marketRequest = chartRequest('market', selections)
-  const structureRequest = chartRequest('structure', selections)
+  /** Option bodies derive from `draft`, so values narrow while the user edits. */
+  const optionRequest = (values: ManagedControlSelections, optionControls: readonly QueryOptionControl[]) =>
+    buildManagedV2OptionsRequest({ binding, selections: values, scope: 'structure', expectedGeneration, options: optionControls })
+  const marketRequest = chartRequest('market')
+  const structureRequest = chartRequest('structure')
+  const optionStoreRequest = optionRequest(draft, optionStoreControls)
+  const optionStoreKey = managedV2OptionPageQueryKey(dashboardId, scopedAuthority, optionStoreRequest)
+  const optionStoreId = JSON.stringify(optionStoreKey)
   const dimensionMode = marketRequest.entity_scope.dimension_mode
   const marketKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, marketRequest)
   const structureKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, structureRequest)
@@ -836,7 +860,7 @@ function ManagedV2DashboardView({
   const terminalMetadata = !!detailFailure && v2Terminal(metadataError, detailFailure)
   if (terminalMetadata && !currentProblem) setProblem({ generation: generationId, failure: detailFailure, recovering: false })
   const blocked = !owned || blank || dataIncompatible || !!metadataError || !!currentProblem
-  const frame = { generationId, marketId, structureId, marketKey, structureKey, blocked }
+  const frame = { generationId, marketId, structureId, optionStoreId, marketKey, structureKey, blocked }
   const frameRef = useRef(frame)
   frameRef.current = frame
   const fenced = useRef(new Set<string>())
@@ -845,13 +869,21 @@ function ManagedV2DashboardView({
   const operation = useRef<V2OptionOperation | null>(null)
   const inFlight = useRef(new Map<string, { generation: string; key: QueryKey; controller: AbortController }>())
   const [activeOperation, setActiveOperation] = useState<V2OptionOperation | null>(null)
-  const [optionCache, setOptionCache] = useState<{ marketId: string; structureId: string; results: Record<string, V2OptionResult> }>(
-    () => ({ marketId, structureId, results: {} }),
+  /**
+   * The accepted option-store snapshot, with the exact context it belongs to.
+   *
+   * Only a snapshot whose key is the current draft's option context is an
+   * authority for validity; a snapshot for another context is retained for its
+   * labels and pages while the new one loads, never for validity.
+   */
+  const [optionSnapshot, setOptionSnapshot] = useState<{ key: string; pages: Record<string, OptionPage> } | null>(null)
+  /** Whether the last settled restore rejected the saved audience value. */
+  const [audienceRejected, setAudienceRejected] = useState(false)
+  const [optionCache, setOptionCache] = useState<{ context: string; results: Record<string, V2OptionResult> }>(
+    () => ({ context: optionStoreId, results: {} }),
   )
-  const contextFor = (id: string) => id === yearControl?.id ? structureId : marketId
-  if (optionCache.marketId !== marketId || optionCache.structureId !== structureId) {
-    const results = Object.fromEntries(Object.entries(optionCache.results).filter(([id, result]) => result.context === contextFor(id)))
-    setOptionCache({ marketId, structureId, results })
+  if (optionCache.context !== optionStoreId) {
+    setOptionCache({ context: optionStoreId, results: {} })
   }
   const optionResults = optionCache.results
 
@@ -957,8 +989,8 @@ function ManagedV2DashboardView({
       const live = frameRef.current
       return !live.blocked && live.generationId === generationId && !fenced.current.has(generationId) &&
         ownsDashboardAuthority(queryClient, authority) && (paging
-          ? operation.current === paging && paging.context === (paging.scope === 'market' ? live.marketId : live.structureId)
-          : id === live.marketId || id === live.structureId)
+          ? operation.current === paging && paging.context === live.optionStoreId
+          : id === live.marketId || id === live.structureId || id === live.optionStoreId)
     }
     const controller = new AbortController()
     const combined = AbortSignal.any([signal, controller.signal, ...(paging ? [paging.controller.signal] : [])])
@@ -985,10 +1017,27 @@ function ManagedV2DashboardView({
     }
   }
 
-  const marketQuery = useQuery({ ...MANAGED_V2_QUERY_POLICY, queryKey: marketKey, enabled: !blocked,
+  /**
+   * The draft-context option store.
+   *
+   * It is a read of its own, keyed by the exact option body (context + control
+   * pages), so no chart request carries an option block and no chart read can
+   * empty the panel. A changed draft context, generation or authority yields a
+   * different key and the previous snapshot stops being a validity authority.
+   */
+  const optionStoreQuery = useQuery({ ...MANAGED_V2_QUERY_POLICY, queryKey: optionStoreKey,
+    enabled: !blocked && optionStoreControls.length > 0,
+    queryFn: ({ signal }) => execute(optionStoreRequest, optionStoreKey, signal) })
+  const appliedAudience = normalizeManagedV2Context(binding, applied).audience
+  // The structural guard for the options-first restore: `applied.audience` is
+  // written only on acceptance, so the chart queries stay disabled until one
+  // has happened.
+  const chartReadable = !blocked &&
+    (!audienceControl || (typeof appliedAudience === 'string' && appliedAudience.length > 0))
+  const marketQuery = useQuery({ ...MANAGED_V2_QUERY_POLICY, queryKey: marketKey, enabled: chartReadable,
     queryFn: ({ signal }) => execute(marketRequest, marketKey, signal) })
   const structureQuery = useQuery({ ...MANAGED_V2_QUERY_POLICY, queryKey: structureKey,
-    enabled: !blocked && !!marketRequest.audience,
+    enabled: chartReadable && !!marketRequest.audience,
     queryFn: ({ signal }) => execute(structureRequest, structureKey, signal) })
   const market = !blocked && !marketQuery.error ? marketQuery.data : undefined
   // The selected measure's display label names the plotted unit (G11's Y
@@ -998,19 +1047,12 @@ function ManagedV2DashboardView({
   const captions = resolveFigureCaptions(binding.package_key)
   const figureInput = useMemo(() => ({ paletteId, dimensionMode, measureLabel, captions }), [paletteId, dimensionMode, measureLabel, captions])
   const structure = !blocked && !structureQuery.error && marketRequest.audience ? structureQuery.data : undefined
-  const yearPage = structure?.options.find((page) => page.control_id === yearControl?.id)
   const resolvedYear = structure?.charts.find((chart) => chart.scope.profile_year != null)?.scope.profile_year
-  const [retainedYear, setRetainedYear] = useState<{ marketId: string; page: OptionPage; year?: number | null } | null>(null)
-  if (retainedYear && retainedYear.marketId !== marketId) setRetainedYear(null)
-  useEffect(() => {
-    if (yearPage) setRetainedYear({ marketId, page: { ...yearPage, validity: null }, year: resolvedYear })
-  }, [yearPage, marketId, resolvedYear])
-  const pendingYear = !structure && structureQuery.isFetching && retainedYear?.marketId === marketId ? retainedYear : null
 
   useEffect(() => {
     const current = operation.current
-    if (current && (blocked || current.context !== (current.scope === 'market' ? marketId : structureId))) stopOption()
-  }, [blocked, marketId, structureId, stopOption])
+    if (current && (blocked || current.context !== optionStoreId)) stopOption()
+  }, [blocked, optionStoreId, stopOption])
 
   useEffect(() => {
     if (!metadataError) return
@@ -1022,10 +1064,17 @@ function ManagedV2DashboardView({
     }
   }, [metadataError, terminalMetadata, generationId, queryClient])
 
-  const basePages = Object.fromEntries([...(market?.options ?? []), ...(structure?.options ?? [])]
-    .map((page) => [page.control_id, page]))
-  if (yearControl && pendingYear) basePages[yearControl.id] = pendingYear.page
-  const overlays = Object.fromEntries(Object.entries(optionResults).filter(([id, result]) => result.context === contextFor(id)))
+  /**
+   * The retained option pages: the last accepted option-store snapshot.
+   *
+   * A snapshot for another context keeps supplying values and labels while the
+   * replacement loads, exactly as the accepted pages did before, but only a
+   * snapshot whose key is the current draft context is a validity authority.
+   */
+  const basePages = optionSnapshot?.pages ?? {}
+  const optionStoreCurrent = optionSnapshot !== null && optionSnapshot.key === optionStoreId
+  const optionStoreFailed = !!optionStoreQuery.error
+  const overlays = optionResults
   const pages: Record<string, OptionPage> = { ...basePages }
   for (const [id, overlay] of Object.entries(overlays)) {
     if (overlay.page) pages[id] = overlay.page
@@ -1033,33 +1082,57 @@ function ManagedV2DashboardView({
   }
 
   useEffect(() => {
-    if (!market || !ownsDashboardAuthority(queryClient, authority)) return
-    const category = filters.find((control) => resolveRequestSlot(control, true) === ManagedRequestSlot.CATEGORY)
-    const categoryPage = market.options.find((page) => page.control_id === category?.id)
-    const reported = new Set([...(categoryPage?.validity?.valid ?? []), ...(categoryPage?.validity?.invalid ?? [])])
-    if (reported.size !== marketRequest.entity_scope.category_ids.length ||
-        marketRequest.entity_scope.category_ids.some((id) => !reported.has(id))) return
-    const liveOptions = Object.values(optionResults).filter((result) => result.context === marketId || result.context === structureId)
-      .flatMap((result) => result.page ? [result.page] : [])
-    applyValidity([...market.options, ...(structure?.options ?? []), ...liveOptions, ...(categoryPage ? [categoryPage] : [])], (current) => {
-      const live = frameRef.current
-      return !live.blocked && live.marketId === marketId && live.structureId === structureId &&
-        JSON.stringify(managedV2DashboardQueryKey(dashboardId, scopedAuthority, chartRequest('market', current))) === marketId &&
-        JSON.stringify(managedV2DashboardQueryKey(dashboardId, scopedAuthority, chartRequest('structure', current))) === structureId
+    if (!optionStoreQuery.data || optionStoreQuery.error) return
+    setOptionSnapshot({
+      key: optionStoreId,
+      pages: Object.fromEntries(optionStoreQuery.data.options.map((page) => [page.control_id, page])),
     })
-  // Key IDs cover the captured builders and authority; the response refs change only on accepted cache writes.
+  }, [optionStoreQuery.data, optionStoreQuery.error, optionStoreId])
+
+  // Only the snapshot for the current draft context may prune the draft or settle
+  // a restore. A superseded snapshot never drops a value that is still valid.
+  useEffect(() => {
+    if (!optionStoreCurrent || !optionSnapshot || !ownsDashboardAuthority(queryClient, authority)) return
+    const acceptedPages = Object.values(optionSnapshot.pages)
+    applyValidity(acceptedPages, (current) => JSON.stringify(managedV2OptionPageQueryKey(
+      dashboardId, scopedAuthority, optionRequest(current, optionStoreControls),
+    )) === optionStoreId)
+  // The key id and the snapshot cover the captured builders and authority.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [market, structure, marketId, structureId, optionResults, applyValidity])
+  }, [optionStoreCurrent, optionSnapshot, optionStoreId, applyValidity])
+
+  // Options-first restore: the saved audience reaches `applied` only after the
+  // authoritative snapshot accepts it. A missing or invalid one clears the
+  // selector and waits for an explicit choice and Apply.
+  useEffect(() => {
+    if (!restorePending || !optionStoreCurrent || !optionSnapshot) return
+    const acceptedPages = Object.values(optionSnapshot.pages)
+    const validity = audienceSelectionValidity(filters, draft, acceptedPages)
+    if (validity === null) return
+    if (!validity) {
+      setAudienceRejected(true)
+      controls.settleRestore(false)
+      return
+    }
+    // A value the snapshot still reports invalid is never admitted: the pruned
+    // context is revalidated first, and the restore settles on its snapshot.
+    if (invalidSelectionValues(filters, draft, acceptedPages).length > 0) return
+    setAudienceRejected(false)
+    controls.settleRestore(true)
+  // `settleRestore` is stable; the snapshot and the draft are the transitions.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restorePending, optionStoreCurrent, optionSnapshot, filters, draft])
 
   function fetchOptions(controlId: string, offset: number, search: string) {
-    if (!market || blocked || fenced.current.has(generationId) || !ownsDashboardAuthority(queryClient, authority)) return
+    // Option paging and search are their own reads: they do not depend on any
+    // chart response, so the panel stays usable before, during and after a
+    // chart read or an Apply.
+    if (blocked || fenced.current.has(generationId) || !ownsDashboardAuthority(queryClient, authority)) return
     stopOption()
-    const scope = controlId === yearControl?.id ? 'structure' : 'market'
-    const context = contextFor(controlId)
-    const request = buildManagedV2OptionsRequest({ binding, selections, scope, expectedGeneration,
-      options: [{ ...option(controlId), offset, ...(search ? { search } : {}) }] })
+    const context = optionStoreId
+    const request = optionRequest(draft, [{ ...option(controlId), offset, ...(search ? { search } : {}) }])
     const key = managedV2OptionPageQueryKey(dashboardId, scopedAuthority, request)
-    const pending = { controlId, scope, context, search, offset, key, controller: new AbortController() } as const
+    const pending: V2OptionOperation = { controlId, context, search, offset, key, controller: new AbortController() }
     operation.current = pending
     setActiveOperation(pending)
     const prior = offset > 0 ? pages[controlId] : undefined
@@ -1069,7 +1142,7 @@ function ManagedV2DashboardView({
     const admitted = () => {
       const live = frameRef.current
       return operation.current === pending && !pending.controller.signal.aborted && !live.blocked &&
-        pending.context === (scope === 'market' ? live.marketId : live.structureId) && ownsDashboardAuthority(queryClient, authority)
+        pending.context === live.optionStoreId && ownsDashboardAuthority(queryClient, authority)
     }
     void queryClient.fetchQuery({ queryKey: key, staleTime: 0, retry: false,
       queryFn: ({ signal }) => execute(request, key, signal, pending),
@@ -1091,24 +1164,28 @@ function ManagedV2DashboardView({
 
   const handleChange = (id: string, value: ManagedControlValue) => {
     // Capture the newly selected value's accepted label before the selection
-    // replaces the query key. In the same commit the new key has no accepted
-    // data, so `basePages` is empty and the retention effect below could never
-    // offer this value a label — exactly the blank control when the replacement
-    // read fails or is still in flight. The capture reads the same accepted
-    // pages and selection shape the effect uses and writes presentation labels
-    // only, into the same scope-keyed container the effect prunes.
-    const captured = captureSelectedLabels(acceptedPages, filters, { ...selections, [id]: value })
+    // replace the option context. In the same commit the new context has no
+    // accepted snapshot, so `basePages` can only carry the retained pages and
+    // the retention effect below could never offer this value a label — exactly
+    // the blank control when the replacement read fails or is still in flight.
+    // The capture reads the same accepted pages and selection shape the effect
+    // uses and writes presentation labels only, into the same scope-keyed
+    // container the effect prunes.
+    const captured = captureSelectedLabels(acceptedPages, filters, { ...draft, [id]: value })
     if (Object.keys(captured).length > 0) {
       setRetainedLabels((previous) => retainSelectionLabels(previous, labelScope, captured))
     }
-    if (operation.current && (id !== yearControl?.id || operation.current.scope === 'structure')) stopOption()
-    setSelection(id, value)
+    // An explicit audience choice replaces any rejected saved value.
+    if (audienceControl && id === audienceControl.id) setAudienceRejected(false)
+    // Editing only mutates the draft; it never dispatches a chart read.
+    if (operation.current) stopOption()
+    controls.setSelection(id, value)
   }
   const hasMoreOptions: Record<string, boolean> = {}
   for (const page of Object.values(pages)) {
     hasMoreOptions[page.control_id] = page.offset + page.limit < page.total_count
   }
-  const acceptedPages = Object.values({ ...basePages, ...pages })
+  const acceptedPages = Object.values(pages)
   const acceptedValidValues: Record<string, string[]> = Object.fromEntries(
     acceptedPages
       .filter((page) => (page.validity?.valid.length ?? 0) > 0)
@@ -1121,14 +1198,14 @@ function ManagedV2DashboardView({
    */
   const currentSelectionLabels = useMemo<Record<string, Record<string, string>>>(
     () => Object.fromEntries(
-      Object.entries(selections).flatMap(([controlId, value]) => {
+      Object.entries(draft).flatMap(([controlId, value]) => {
         const values = Array.isArray(value) ? value
           : typeof value === 'string' || typeof value === 'number' ? [String(value)] : []
         const labels = acceptedSelectionLabels(filters, controlId, acceptedPages, values)
         return Object.keys(labels).length > 0 ? [[controlId, labels] as const] : []
       }),
     ),
-    [filters, acceptedPages, selections],
+    [filters, acceptedPages, draft],
   )
   const labelScope = selectionLabelScope(authority, dashboardId, generationId)
   const [retainedLabels, setRetainedLabels] = useState<ManagedRetainedSelectionLabels>(
@@ -1139,11 +1216,11 @@ function ManagedV2DashboardView({
   useEffect(() => {
     setRetainedLabels((previous) => {
       const merged = retainSelectionLabels(previous, labelScope, currentSelectionLabels)
-      const labels = pruneSelectionLabels(merged.labels, selections)
+      const labels = pruneSelectionLabels(merged.labels, draft)
       if (merged.scope === previous.scope && sameSelectionLabels(labels, previous.labels)) return previous
       return { scope: merged.scope, labels }
     })
-  }, [labelScope, currentSelectionLabels, selections])
+  }, [labelScope, currentSelectionLabels, draft])
   // Retained labels are read only under the scope that produced them, so an actor,
   // dashboard or data-generation change never carries a presentation label.
   const selectedLabels = retainedLabels.scope === labelScope ? retainedLabels.labels : {}
@@ -1161,11 +1238,11 @@ function ManagedV2DashboardView({
       const overlay = overlays[id]
       if (overlay?.failedOffset !== undefined) fetchOptions(id, overlay.failedOffset, overlay.search)
     },
-    busyControlId: activeOperation && activeOperation.context === contextFor(activeOperation.controlId) ? activeOperation.controlId : null,
+    busyControlId: activeOperation && activeOperation.context === optionStoreId ? activeOperation.controlId : null,
     optionErrors: Object.fromEntries(Object.entries(overlays).filter(([, result]) => result.failedOffset !== undefined)
       .map(([id]) => [id, 'Could not load options. Try again.'])),
     hasMoreOptions,
-    optionActionsDisabled: !market,
+    optionActionsDisabled: blocked,
   }
 
   /**
@@ -1218,9 +1295,28 @@ function ManagedV2DashboardView({
   const actions = typeof headerActions === 'function' ? headerActions({
     dashboard, query: result, dataStatus, fence: dataWriteFence, dataActions,
   }) : headerActions
-  const displayYear = structure ? resolvedYear : pendingYear?.year
-  const displaySelections = yearControl && selections[yearControl.id] == null && displayYear != null
-    ? { ...selections, [yearControl.id]: displayYear } : selections
+  const displayYear = structure ? resolvedYear : null
+  const displaySelections = yearControl && draft[yearControl.id] == null && displayYear != null
+    ? { ...draft, [yearControl.id]: displayYear } : draft
+  const dataPublished = dashboard.config.package_data_state != null &&
+    dashboard.config.package_data_state.published_revision != null
+  const draftAudience = normalizeManagedV2Context(binding, draft).audience
+  const audienceSelected = !audienceControl ||
+    (typeof draftAudience === 'string' && draftAudience.length > 0)
+  /**
+   * The single Apply affordance for the whole filter panel.
+   *
+   * It is disabled until the option snapshot for the very draft context is
+   * accepted (pending validity) and a required audience is present. The
+   * selection it promotes is what requests, storage and presentation read.
+   */
+  const applyAction: ManagedApplyAction = {
+    dirty: controls.dirty,
+    disabled: !optionStoreCurrent || !audienceSelected,
+    pending: !optionStoreCurrent || marketQuery.isFetching || structureQuery.isFetching,
+    onApply: () => { controls.apply() },
+    onDiscard: controls.discard,
+  }
   /**
    * The accepted capture source for the chart PNG action.
    *
@@ -1258,7 +1354,7 @@ function ManagedV2DashboardView({
   const filterProps = {
     filters: presentation.filters, selections: displaySelections, onChange: handleChange, optionPages: presentation.optionPages,
     invalidByControl: {}, measureCatalog,
-    observedRange: observedRangeFrom(market), selectedLabels, acceptedValidValues, ...optionActions,
+    observedRange: observedRangeFrom(market), selectedLabels, acceptedValidValues, apply: applyAction, ...optionActions,
   }
   const paletteLabel = binding.package_key === 'theiss' ? theissV2Presentation.chartPalette : 'Chart palette'
   const paletteControl = (
@@ -1330,8 +1426,15 @@ function ManagedV2DashboardView({
   else if (failed?.kind === 'forbidden' || failed?.status === 401) state = <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
   else if (currentProblem?.failure.kind === 'generation_conflict') state = <Alert severity="warning">{MANAGED_GENERATION_CONFLICT_MESSAGE}</Alert>
   else if (failed) state = <Alert severity="error">{MANAGED_QUERY_FAILED_MESSAGE}</Alert>
+  // The four distinct pre-chart states, in the order a user meets them: no
+  // published data, no option authority because the option read failed, no
+  // choice, then a validity check still in flight.
+  else if (!dataPublished) state = <Alert severity="info">{MANAGED_NO_PUBLISHED_DATA_MESSAGE}</Alert>
+  else if (optionStoreFailed && !optionStoreCurrent) state = <Alert severity="error">{MANAGED_OPTIONS_FAILED_MESSAGE}</Alert>
+  else if (audienceRejected) state = <Alert severity="warning">{MANAGED_INVALID_AUDIENCE_MESSAGE}</Alert>
+  else if (!audienceSelected) state = <Alert severity="info">{MANAGED_AUDIENCE_REQUIRED_MESSAGE}</Alert>
   else if (loading) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
-  else if (!marketRequest.audience) state = <Alert severity="info">{MANAGED_AUDIENCE_REQUIRED_MESSAGE}</Alert>
+  else if (!optionStoreCurrent) state = <Alert severity="info">{MANAGED_VALIDITY_PENDING_MESSAGE}</Alert>
 
   if (!owned) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
   // Filter-first analytical content: the filter panel leads, the ancillary

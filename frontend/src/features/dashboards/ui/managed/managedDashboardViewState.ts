@@ -58,6 +58,22 @@ export const MANAGED_EMPTY_DATA_MESSAGE =
 export const MANAGED_AUDIENCE_REQUIRED_MESSAGE =
   'Choose an audience to display this dashboard.'
 
+/** Shown when a restored audience is no longer valid for the published data. */
+export const MANAGED_INVALID_AUDIENCE_MESSAGE =
+  'The saved audience is no longer available. Choose an audience and apply to continue.'
+
+/** Shown while the saved selection is being checked against the published data. */
+export const MANAGED_VALIDITY_PENDING_MESSAGE =
+  'Checking the saved selection against the published data…'
+
+/** Shown when the filter options could not be loaded. */
+export const MANAGED_OPTIONS_FAILED_MESSAGE =
+  'Could not load the filter options. Try again.'
+
+/** Shown when the dashboard has no published data at all. */
+export const MANAGED_NO_PUBLISHED_DATA_MESSAGE =
+  'No data has been published for this dashboard yet.'
+
 /** The coarse lifecycle the seam can branch on. */
 export const ManagedDashboardQueryLifecycle = {
   IDLE: 'idle',

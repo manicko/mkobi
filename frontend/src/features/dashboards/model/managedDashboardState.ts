@@ -286,6 +286,18 @@ function asStringArray(value: ManagedControlValue): string[] {
   return Array.isArray(value) ? [...value] : []
 }
 
+/** The declared value of one control, or its frozen default when it is absent. */
+function selectionValue(
+  selections: ManagedControlSelections,
+  filter: PackageFilterDefinition,
+): ManagedControlValue {
+  // A present `null` is the control's own "unset" value and must never fall back
+  // to a declared default: a cleared audience stays cleared.
+  return Object.prototype.hasOwnProperty.call(selections, filter.id)
+    ? selections[filter.id]
+    : defaultControlValue(filter)
+}
+
 /**
  * Normalize the typed selections into the accepted request context.
  *
@@ -317,7 +329,7 @@ export function normalizeManagedContext(
       continue
     }
     const slot = resolveRequestSlot(filter)
-    const value = selections[filter.id] ?? defaultControlValue(filter)
+    const value = selectionValue(selections, filter)
     switch (slot) {
       case ManagedRequestSlot.MEASURE:
         context.measure = typeof value === 'string' ? value : context.measure ?? null
@@ -390,7 +402,7 @@ export function normalizeManagedV2Context(
   const dimensionMode = isDimensionMode(selectedMode) ? selectedMode : defaultMode
   const selectedIds = (slot: ManagedRequestSlot) => {
     const control = filters.find((filter) => resolveRequestSlot(filter, true) === slot)
-    const values = control ? selections[control.id] ?? defaultControlValue(control) : null
+    const values = control ? selectionValue(selections, control) : null
     return normalizeManagedV2Ids(asStringArray(values))
   }
   const { measure, audience, date_interval, profile_year } = normalizeManagedContext(
@@ -1050,23 +1062,168 @@ export interface ManagedV2SavedControlsScope {
   dashboardId: string
 }
 
+/** The outcome of an explicit Apply of the draft selection. */
+export type ManagedV2ApplyOutcome =
+  | 'applied'
+  | 'unchanged'
+  | 'pending_validity'
+  | 'missing_selection'
+  | 'invalid_selection'
+
 /** The controlled surface {@link useManagedV2DashboardControls} returns. */
 export interface ManagedV2DashboardControls {
-  selections: ManagedControlSelections
+  /** What the controls render and edit; never an input to a chart request. */
+  draft: ManagedControlSelections
+  /** What requests, persistence and presentation use; changes only on acceptance. */
+  applied: ManagedControlSelections
+  /** Whether the draft differs from the applied selection. */
+  dirty: boolean
+  /** Whether an initial audience is still awaiting authoritative validity. */
+  restorePending: boolean
+  /**
+   * Edit one control in the draft.
+   *
+   * Editing never writes the saved record and never promotes the value into
+   * `applied`, so an intermediate edit cannot dispatch a chart read.
+   */
   setSelection: (controlId: string, value: ManagedControlValue) => void
+  /**
+   * Promote the draft into `applied` once its own option context has been
+   * authoritatively accepted. Refuses without that acceptance.
+   */
+  apply: () => ManagedV2ApplyOutcome
+  /**
+   * Settle a pending initial restore. `accepted` must come from the
+   * authoritative validity of the restored audience, never from a page.
+   */
+  settleRestore: (accepted: boolean) => void
+  /** Abandon draft edits, returning the controls to the applied selection. */
+  discard: () => void
+  /**
+   * Record the authoritative validity of the draft's option context and prune
+   * only the draft values it reports invalid. Never promotes and never writes.
+   */
   applyValidity: (pages: readonly OptionPage[], accepts: (selections: ManagedControlSelections) => boolean) => void
   resetAll: () => void
+}
+
+/** Whether two selections name exactly the same declared values. */
+function sameSelections(left: ManagedControlSelections, right: ManagedControlSelections): boolean {
+  const ids = new Set([...Object.keys(left), ...Object.keys(right)])
+  for (const id of ids) {
+    if (!sameSelectionValue(left[id], right[id])) return false
+  }
+  return true
+}
+
+function sameSelectionValue(
+  left: ManagedControlValue | undefined,
+  right: ManagedControlValue | undefined,
+): boolean {
+  if (left === right) return true
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((value, index) => value === right[index])
+  }
+  if (typeof left === 'object' && left !== null && typeof right === 'object' && right !== null &&
+      !Array.isArray(left) && !Array.isArray(right)) {
+    return left.start === right.start && left.end === right.end
+  }
+  return false
+}
+
+/**
+ * The authoritative validity of the required audience in one option-page set.
+ *
+ * `true`/`false` only when a page reports the audience's complete-relation
+ * validity, `null` when no page covers it: a pending check is never a rejection.
+ * A missing audience choice is reported as invalid.
+ */
+export function audienceSelectionValidity(
+  filters: readonly PackageFilterDefinition[],
+  selections: ManagedControlSelections,
+  pages: readonly OptionPage[],
+): boolean | null {
+  const audience = findAudienceControl(filters)
+  if (!audience) return true
+  const value = selections[audience.id]
+  if (typeof value !== 'string' || value.length === 0) return false
+  const page = pages.find((candidate) => candidate.control_id === audience.id)
+  if (!page || page.validity === null) return null
+  const reported = new Set([...page.validity.valid, ...page.validity.invalid])
+  if (!reported.has(value)) return null
+  return page.validity.valid.includes(value)
+}
+
+/** The selections with the required audience cleared: the structural default. */
+function withoutAudience(
+  filters: readonly PackageFilterDefinition[],
+  selections: ManagedControlSelections,
+): ManagedControlSelections {
+  const audience = findAudienceControl(filters)
+  return audience ? { ...selections, [audience.id]: null } : selections
+}
+
+/** The selected values of one control as strings, for validity comparison. */
+function selectedStrings(filter: PackageFilterDefinition, value: ManagedControlValue | undefined): string[] {
+  if (filter.kind === PackageControlKind.MULTISELECT) return asStringArray(value ?? null)
+  return typeof value === 'string' || typeof value === 'number' ? [String(value)] : []
+}
+
+/**
+ * Selected values a snapshot explicitly reports invalid for their own control.
+ *
+ * A category prune defers entity and year validity to the next snapshot, so a
+ * caller that is about to dispatch a request must first prove this is empty:
+ * one known-invalid value is never admitted into a chart request.
+ */
+export function invalidSelectionValues(
+  filters: readonly PackageFilterDefinition[],
+  selections: ManagedControlSelections,
+  pages: readonly OptionPage[],
+): string[] {
+  const invalid: string[] = []
+  for (const page of pages) {
+    if (!page.validity || page.validity.invalid.length === 0) continue
+    const filter = filters.find((candidate) => candidate.id === page.control_id)
+    if (!filter) continue
+    const rejected = new Set(page.validity.invalid)
+    invalid.push(...selectedStrings(filter, selections[filter.id]).filter((value) => rejected.has(value)))
+  }
+  return invalid
+}
+
+/** One mounted V2 host's draft/applied pair and its pending-restore flag. */
+interface ManagedV2ControlSnapshot {
+  draft: ManagedControlSelections
+  applied: ManagedControlSelections
+  pendingRestore: boolean
+}
+
+/** The pages a draft selection was authoritatively accepted against. */
+interface ManagedV2RecordedValidity {
+  draft: ManagedControlSelections
+  pages: readonly OptionPage[]
 }
 
 /**
  * Own the typed V2 control state for one actor and dashboard.
  *
- * The initial state restores only a record that proves this actor, definition
- * and reset epoch. A reset epoch change rebuilds the declared defaults and
- * never re-requests with a value made against the previous data, and the stored
- * record it replaced is removed so a later return cannot resurrect it. Every
- * commit is written through the injected port and is refused once the
- * committing session is no longer live.
+ * The mounted host holds two selections. `draft` is what the controls render
+ * and edit; `applied` is the only input to a chart request, to persistence and
+ * to the analytical presentation. A draft edit therefore cannot dispatch a
+ * chart read: the query keys are derived from `applied`, which moves only when
+ * an Apply (or an accepted initial restore) succeeds.
+ *
+ * `applied.audience` is written only by {@link ManagedV2DashboardControls.apply}
+ * and {@link ManagedV2DashboardControls.settleRestore}, both of which require an
+ * authoritative validity snapshot for the very draft being promoted. The
+ * initial `applied` selection clears the required audience, so a saved or
+ * declared audience never reaches a request before its validity is known.
+ *
+ * A reset epoch change rebuilds the declared defaults and never re-requests with
+ * a value made against the previous data, and the stored record it replaced is
+ * removed so a later return cannot resurrect it. The stored record is written
+ * only when an Apply or an accepted restore is committed, never on an edit.
  */
 export function useManagedV2DashboardControls(
   binding: DashboardPackageBinding,
@@ -1076,46 +1233,101 @@ export function useManagedV2DashboardControls(
 ): ManagedV2DashboardControls {
   const { actorId, dashboardId, sessionRevision } = scope
   const resetEpoch = dataState?.reset_epoch ?? 0
+  const filters = binding.snapshot.filters
   const epochRef = useRef(resetEpoch)
   const savedScope = useMemo<ManagedV2SavedControlScope>(
     () => ({ actorId, sessionRevision, dashboardId, fingerprint: binding.fingerprint, resetEpoch }),
     [actorId, sessionRevision, dashboardId, binding.fingerprint, resetEpoch],
   )
-  const [selections, setSelections] = useState<ManagedControlSelections>(
-    () => restoreManagedV2Selections(storage, binding, dataState, savedScope, {}, sessionRevision).selections,
-  )
-  const selectionsRef = useRef(selections)
+  const [state, setState] = useState<ManagedV2ControlSnapshot>(() => {
+    const restored = restoreManagedV2Selections(storage, binding, dataState, savedScope, {}, sessionRevision).selections
+    return {
+      draft: restored,
+      applied: withoutAudience(filters, restored),
+      pendingRestore: audienceChosen(filters, restored),
+    }
+  })
+  const stateRef = useRef(state)
   /* eslint-disable-next-line react-hooks/refs -- latest-value ref mirrors the rendered state */
-  selectionsRef.current = selections
+  stateRef.current = state
+  const validityRef = useRef<ManagedV2RecordedValidity | null>(null)
 
-  const commit = useCallback((controlId: string, value: ManagedControlValue) => {
-    const next = transitionManagedV2Selection(binding, selectionsRef.current, controlId, value)
-    if (next === selectionsRef.current) return
-    selectionsRef.current = next
-    writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(binding.snapshot.filters, next))
-    setSelections(next)
-  }, [binding, savedScope, storage])
+  const update = useCallback((next: ManagedV2ControlSnapshot) => {
+    stateRef.current = next
+    setState(next)
+  }, [])
 
   const setSelection = useCallback((controlId: string, value: ManagedControlValue) => {
-    commit(controlId, value)
-  }, [commit])
+    const current = stateRef.current
+    const draft = transitionManagedV2Selection(binding, current.draft, controlId, value)
+    if (draft === current.draft) return
+    // An explicit audience choice takes over from a pending restore; it still
+    // reaches `applied` only through Apply.
+    const audience = findAudienceControl(filters)
+    const pendingRestore = audience && audience.id === controlId ? false : current.pendingRestore
+    update({ draft, applied: current.applied, pendingRestore: !!pendingRestore })
+  }, [binding, filters, update])
 
-  const applyValidity = useCallback((pages: readonly OptionPage[], accepts: (selections: ManagedControlSelections) => boolean) => {
-    const current = selectionsRef.current
-    if (!accepts(current)) return
-    const next = revalidateSelections(binding.snapshot.filters, current, pages, true)
+  const apply = useCallback((): ManagedV2ApplyOutcome => {
+    const current = stateRef.current
+    if (sameSelections(current.draft, current.applied)) return 'unchanged'
+    const recorded = validityRef.current
+    if (!recorded || !sameSelections(recorded.draft, current.draft)) return 'pending_validity'
+    const audience = findAudienceControl(filters)
+    if (audience) {
+      const value = recorded.draft[audience.id]
+      if (typeof value !== 'string' || value.length === 0) return 'missing_selection'
+      const validity = audienceSelectionValidity(filters, recorded.draft, recorded.pages)
+      if (validity === null) return 'pending_validity'
+      if (!validity) return 'invalid_selection'
+    }
+    // A value the snapshot still reports invalid is never dispatched: the caller
+    // waits for the revalidation of the pruned context instead.
+    if (invalidSelectionValues(filters, recorded.draft, recorded.pages).length > 0) return 'invalid_selection'
+    writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, recorded.draft))
+    update({ draft: recorded.draft, applied: recorded.draft, pendingRestore: false })
+    return 'applied'
+  }, [filters, savedScope, storage, update])
+
+  const settleRestore = useCallback((accepted: boolean) => {
+    const current = stateRef.current
+    if (!current.pendingRestore) return
+    if (!accepted) {
+      update({ draft: withoutAudience(filters, current.draft), applied: current.applied, pendingRestore: false })
+      return
+    }
+    const recorded = validityRef.current
+    if (!recorded) return
+    writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, recorded.draft))
+    update({ draft: recorded.draft, applied: recorded.draft, pendingRestore: false })
+  }, [filters, savedScope, storage, update])
+
+  const discard = useCallback(() => {
+    const current = stateRef.current
+    validityRef.current = null
+    update({ draft: current.applied, applied: current.applied, pendingRestore: false })
+  }, [update])
+
+  const applyValidity = useCallback((
+    pages: readonly OptionPage[],
+    accepts: (selections: ManagedControlSelections) => boolean,
+  ) => {
+    const current = stateRef.current
+    if (!accepts(current.draft)) return
+    const next = revalidateSelections(filters, current.draft, pages, true)
+    validityRef.current = { draft: next.selections, pages }
     if (!Object.keys(next.removed).length) return
-    selectionsRef.current = next.selections
-    writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(binding.snapshot.filters, next.selections))
-    setSelections(next.selections)
-  }, [binding, savedScope, storage])
+    // Only the draft is pruned: an invalid value never becomes a request value,
+    // and the stored record keeps whatever the last accepted Apply committed.
+    update({ draft: next.selections, applied: current.applied, pendingRestore: current.pendingRestore })
+  }, [filters, update])
 
   const resetAll = useCallback(() => {
     clearManagedV2Selections(storage, actorId, dashboardId)
-    const defaults = buildInitialSelections(binding.snapshot.filters, true)
-    selectionsRef.current = defaults
-    setSelections(defaults)
-  }, [storage, actorId, dashboardId, binding])
+    validityRef.current = null
+    const defaults = buildInitialSelections(filters, true)
+    update({ draft: defaults, applied: withoutAudience(filters, defaults), pendingRestore: false })
+  }, [storage, actorId, dashboardId, filters, update])
 
   // A changed reset epoch or definition identity starts from declared defaults:
   // stale values, validity and the saved record from the previous scope are
@@ -1127,14 +1339,20 @@ export function useManagedV2DashboardControls(
     // `clearManagedV2Selections` removes the exact key; a logout also clears
     // the whole authenticated namespace.
     clearManagedV2Selections(storage, actorId, dashboardId)
-    const defaults = buildInitialSelections(binding.snapshot.filters, true)
-    selectionsRef.current = defaults
-    setSelections(defaults)
-  }, [resetEpoch, storage, actorId, dashboardId, binding])
+    validityRef.current = null
+    const defaults = buildInitialSelections(filters, true)
+    update({ draft: defaults, applied: withoutAudience(filters, defaults), pendingRestore: false })
+  }, [resetEpoch, storage, actorId, dashboardId, filters, update])
 
   return {
-    selections,
+    draft: state.draft,
+    applied: state.applied,
+    dirty: !sameSelections(state.draft, state.applied),
+    restorePending: state.pendingRestore,
     setSelection,
+    apply,
+    settleRestore,
+    discard,
     applyValidity,
     resetAll,
   }
