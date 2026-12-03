@@ -13,7 +13,7 @@ related:
 
 ## Purpose
 
-This document is the home for repeatable dependency and release-image maintenance. It records how to reproduce a vulnerability scan, what the reports contain, and how to read the result without confusing a completed scan with an operational failure. Update proposals and CI qualification are separate sections of this document; the `Scanning` section owns scanning only.
+This document is the home for repeatable dependency and release-image maintenance. It records how to reproduce a vulnerability scan, what the reports contain, and how to read the result without confusing a completed scan with an operational failure. Update proposals are a separate section of this document; the `Scanning` section owns scanning only. Qualifying either path in CI is task 210 and belongs to the CI maintainer, not to this document.
 
 Related documentation:
 
@@ -152,7 +152,7 @@ Representative findings, showing advisory, affected version and fix availability
 | `redis@sha256:858f...b3499` | HIGH | CVE-2026-107891 | `musl` | 1.2.5-r11 | 1.2.5-r12 |
 | `mkobi/nginx:local` | CRITICAL | CVE-2026-31789 | `libcrypto3` | 3.3.3-r0 | 3.3.7-r0 |
 
-Counts are a point-in-time snapshot; rerun the command to refresh them. The evidence directory for this baseline is `.ai/tmp/208-evidence/`, which is not committed.
+Counts are a point-in-time snapshot; rerun the command to refresh them. The attribution records for this baseline are committed as `.ai/research/208-scan-baseline/summary.md` and `summary.json`.
 
 A controlled unavailable run is reproducible by clearing the cache and running `.\Makefile.ps1 scan -Offline`: it exits `2` with `verdict: unavailable` and `db.status: offline_unavailable` before any scanner invocation.
 
@@ -182,7 +182,7 @@ npx --yes --package renovate@45.13.1 renovate --platform=local --dry-run=extract
 npx --yes --package renovate@45.13.1 renovate --platform=local --dry-run=lookup
 ```
 
-Renovate `45.13.1` declares `engines.node` `^24.22.3 || ^26.13.1`. Host Node `24.15.0` runs the validator (npm prints `EBADENGINE`) but fails an extraction run: the process exits `1` with `ERROR: Unsupported node environment detected. Please update your node version.` after still extracting. The receipts below were produced with Node `24.23.0`. A hosted runner must satisfy the declared range.
+Renovate `45.13.1` declares `engines.node` `^24.22.3 || ^26.13.1`. On host Node `24.15.0` the validator passes, while an extraction run exits `1` with `ERROR: Unsupported node environment detected. Please update your node version.` The receipts below were produced with Node `24.23.0`. A hosted runner must satisfy the declared range.
 
 The version is a validated toolchain version, not a lockfile pin. Nothing in the repository resolves it.
 
@@ -219,7 +219,7 @@ Vulnerability-driven updates are configured separately and are exempt from the a
 | `vulnerabilityAlerts.labels` | `dependencies`, `security` | Security proposals are identifiable in review queues. |
 | `prPriority` via a package rule with `matchJsonata: ["isVulnerabilityAlert = true"]` | `10` | Security proposals are ordered ahead of routine ones. `prPriority` cannot be set inside `vulnerabilityAlerts`, so it is a package rule on the resolved vulnerability flag. |
 
-These are resolved values, not only configured ones. In the pinned CLI's trace output for a generated branch (`LOG_LEVEL=trace … --platform=local --dry-run=lookup`, entry `generateBranchConfig`), `renovate/pypi-pyjwt-vulnerability` and `renovate/npm-js-yaml-vulnerability` both resolve `isVulnerabilityAlert: true`, `minimumReleaseAge: null`, `schedule: ["at any time"]`, `labels: ["dependencies", "security"]`, `prPriority: 10` and `prConcurrentLimit: 0`, while the routine branch `renovate/axios-1.x-lockfile` resolves `minimumReleaseAge: "3 days"`, `schedule: ["* 6-8 * * 1"]` and `prConcurrentLimit: 2`. The extracted lines are in `.ai/tmp/209-evidence/security-precedence.log`.
+These are resolved values, not only configured ones. In the pinned CLI's trace output for a generated branch (`LOG_LEVEL=trace npx --yes --package renovate@45.13.1 renovate --platform=local --dry-run=lookup`, entry `generateBranchConfig`), `renovate/pypi-pyjwt-vulnerability` and `renovate/npm-js-yaml-vulnerability` both resolve `isVulnerabilityAlert: true`, `minimumReleaseAge: null`, `schedule: ["at any time"]`, `labels: ["dependencies", "security"]`, `prPriority: 10` and `prConcurrentLimit: 0`, while the routine branch `renovate/axios-1.x-lockfile` resolves `minimumReleaseAge: "3 days"`, `schedule: ["* 6-8 * * 1"]` and `prConcurrentLimit: 2`. The extracted lines are committed as `.ai/research/209-renovate-policy/security-precedence.log`.
 
 Security proposals also do not consume the routine budget. The pinned CLI counts them in a separate bucket (`VulnerabilityConcurrentPRs` instead of `PullRequests`) and reads the limit from the vulnerability configuration, whose default is `prConcurrentLimit: 0` - no cap. The two-open routine limit therefore cannot block a fix. Upstream statement: [Renovate configuration options - `vulnerabilityAlerts`](https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts), "Vulnerability fixes get their own budget, they do not take a share of the repository-wide one". The bound on security work is human triage, not a queue.
 
@@ -239,12 +239,12 @@ The dry run produces these as `renovate/typescript-toolchain` and `renovate/mui-
 
 ### Containment
 
-Task 207 owns the runtime and toolchain compatibility decision. Until its matrix is accepted, this policy holds those updates rather than pre-empting it:
+Task 207 owns the runtime and toolchain compatibility decision, and its matrix is accepted; the evidence is `.ai/research/207-dependency-and-toolchain-compatibility.md`. The holds below remain on the current tree: no upgrade has been implemented and none is in scope here. Only a Tech Lead-approved upgrade task changes them, and the Tech Lead owns that decision:
 
 | Held | Rule | Until |
 | --- | --- | --- |
-| `node`, `python`, `postgres`, `redis`, `nginx` image tags (`matchDatasources: [ "docker" ]`) | `enabled: false` | Task 207's runtime matrix is accepted. |
-| Major `typescript`, `vite` and `npm` updates (`matchDatasources: [ "npm" ]`, `matchUpdateTypes: [ "major" ]`) | `enabled: false` | Task 207's toolchain matrix is accepted. |
+| `node`, `python`, `postgres`, `redis`, `nginx` image tags (`matchDatasources: [ "docker" ]`) | `enabled: false` | A Tech Lead-approved upgrade task changes the runtime decision; owner: Tech Lead. |
+| Major `typescript`, `vite` and `npm` updates (`matchDatasources: [ "npm" ]`, `matchUpdateTypes: [ "major" ]`) | `enabled: false` | A Tech Lead-approved upgrade task changes the toolchain decision; owner: Tech Lead. |
 
 Disabling is applied before the registry lookup: the lookup receipt shows `skipReason: disabled` for every held dependency, its lookup statistics contain no `docker` datasource entries because those lookups never ran, and exactly the two `typescript` major updates are removed while minor and patch updates continue through the rules above.
 
@@ -331,4 +331,4 @@ Transitive closure can widen a proposal. The same workspace's `tsx` `4.21.0` -> 
 | Per-proposal label and priority application | The configuration resolves correctly, but label application happens at PR creation and is not observable locally. | CI maintainer (210) |
 | Age-floor exemption for a fix released inside the window | The precedence is proven from the resolved branch configuration (`minimumReleaseAge: null` on security branches), but no current advisory fix is new enough to observe the timing itself: the newest fix in the receipt is weeks old. | CI maintainer (210) |
 
-This policy changes no dependency version, no lockfile, no image digest, no CI provider setting and no deployment. The evidence for the receipts above is `.ai/tmp/209-evidence/`, which is not committed.
+This policy changes no dependency version, no lockfile, no image digest, no CI provider setting and no deployment. The receipts for the numbers above are committed under `.ai/research/209-renovate-policy/`: `validator.txt`, `validator-strict.txt`, `validator-repoconfig.txt`, `security-precedence.log` and `extract-receipt.md`. Raw Trivy reports and the multi-megabyte Renovate trace logs stay uncommitted by design.

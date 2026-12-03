@@ -1,0 +1,82 @@
+Task 209 - resolved configuration for vulnerability branches (pinned CLI)
+
+Command: LOG_LEVEL=trace npx --yes --package renovate@45.13.1 renovate \
+         --platform=local --dry-run=lookup
+Node: v24.23.0   Renovate: 45.13.1   Exit: 0
+Source log: .ai/tmp/209-evidence/lookup-trace.log (gitignored)
+
+Each block below is copied from the TRACE entry 'generateBranchConfig',
+which dumps the resolved configuration of one generated branch.
+
+==============================================================================
+TRACE: generateBranchConfig (repository=local, branch=renovate/pypi-pyjwt-vulnerability)
+           "isVulnerabilityAlert": true,
+           "minimumReleaseAge": null,
+           "prConcurrentLimit": 0,
+           "schedule": ["at any time"],
+           "labels": ["dependencies", "security"],
+           "prPriority": 10,
+           "commitMessageSuffix": "[SECURITY]",
+
+==============================================================================
+TRACE: generateBranchConfig (repository=local, branch=renovate/npm-js-yaml-vulnerability)
+           "isVulnerabilityAlert": true,
+           "minimumReleaseAge": null,
+           "prConcurrentLimit": 0,
+           "schedule": ["at any time"],
+           "labels": ["dependencies", "security"],
+           "prPriority": 10,
+           "commitMessageSuffix": "[SECURITY]",
+
+==============================================================================
+TRACE: generateBranchConfig (repository=local, branch=renovate/axios-1.x-lockfile)
+    "isVulnerabilityAlert": <absent>
+           "minimumReleaseAge": "3 days",
+           "prConcurrentLimit": 2,
+           "schedule": ["* 6-8 * * 1"],
+           "labels": ["dependencies"],
+    "prPriority": <absent>
+           "commitMessageSuffix": null,
+
+==============================================================================
+Pinned CLI implementation of the limit separation (verbatim excerpts)
+C:\Users\Om\AppData\Local\npm-cache\_npx\7048a3eedeec48cd\node_modules\renovate\dist\workers\global\limits.js
+
+/**
+* Vulnerability alerts are counted separately from other updates, so that a
+* limit set under `vulnerabilityAlerts` is a budget of its own rather than a
+* share of the repository-wide one.
+*/
+function vulnerabilityCountName(key) {
+	return key === "Branches" ? "VulnerabilityBranches" : "VulnerabilityConcurrentPRs";
+...
+	const limitKey = key === "Branches" ? "branchConcurrentLimit" : "prConcurrentLimit";
+	const limitValue = calcLimit(config.upgrades, limitKey);
+	const countName = config.isVulnerabilityAlert ? vulnerabilityCountName(key) : key;
+	const currentCount = getCount(countName);
+...
+	if (!config.isVulnerabilityAlert) {
+		const hourlyPrLimit = calcLimit(config.upgrades, "prHourlyLimit");
+		const hourlyPrCount = getCount("HourlyPRs");
+		if (hourlyPrLimit && hourlyPrCount >= hourlyPrLimit) {
+			logger.debug({
+				hourlyPrCount,
+
+Upstream statement:
+https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts
+  "Vulnerability fixes get their own budget, they do not take a share of the
+   repository-wide one" and the default object sets prConcurrentLimit: 0.
+
+
+==============================================================================
+Schedule bypass for vulnerability branches (verbatim excerpt)
+C:\Users\Om\AppData\Local\npm-cache\_npx\7048a3eedeec48cd\node_modules\renovate\dist\workers\repository\update\branch\schedule.js
+
+	let configSchedule = config[scheduleKey];
+	if (!configSchedule || configSchedule.length === 0 || configSchedule[0] === "" || configSchedule[0] === "at any time") {
+		logger.debug("No schedule defined");
+		return true;
+	}
+
+Interpretation: a branch whose resolved `schedule` is ["at any time"] is always
+considered scheduled, so the repository-wide weekly window does not apply to it.

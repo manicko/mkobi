@@ -1,0 +1,2 @@
+ INFO: Validating renovate.json as global config
+ INFO: Config validated successfully against 1 file(s)
