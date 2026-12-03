@@ -9,10 +9,14 @@ true complete-relation total alongside a bounded sorted page.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from dataclasses import replace
+
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, event, text
 
 from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.repositories.dashboard_query_repo import _OPTION_VOCABULARY_WORK_MEM
 from mkobi.models.dashboard_query import DashboardPackageQueryRequest, QueryOptionControl
 from mkobi.models.enums import DashboardQueryRowStatus
 from tests.dashboard_packages import query_fixtures as fx
@@ -36,6 +40,55 @@ async def _options(service, result, **kwargs):
 
 def _page(response, control_id):
     return next(p for p in response.options if p.control_id == control_id)
+
+
+async def _legacy_page(service, result, request, page_request):
+    """The preserved per-control path: the pre-change oracle for one control."""
+    definition = result.binding.snapshot
+    control = next(control for control in definition.filters if control.id == page_request.control_id)
+    graph_id = result.binding.runtime_ids.graphs[definition.layout.sections[0].chart_ids[0]]
+    scope_base = service._base_scope(request, definition)
+    async with service._session_factory() as db:
+        return await service._option_page(
+            control, graph_id, result.dashboard_id, scope_base, request, page_request, db,
+        )
+
+
+async def _assert_grouped_matches_legacy(service, result, body, options):
+    """Every grouped page must equal the preserved per-control page exactly."""
+    body = {"entity_scope": fx.entity_scope(), **body}
+    request = DashboardPackageQueryRequest(chart_ids=[], options=options, **body)
+    response = await service.query(result.dashboard_id, request)
+    assert len(response.options) == len(options)
+    for grouped, page_request in zip(response.options, options, strict=True):
+        legacy = await _legacy_page(service, result, request, page_request)
+        assert grouped.model_dump() == legacy.model_dump(), page_request.control_id
+
+
+@contextmanager
+def _capture_statements(maker):
+    """Record every executed statement in order, including utility statements."""
+    engine = maker.kw["bind"].sync_engine
+    statements: list[tuple[str, tuple[object, ...]]] = []
+
+    def record(_connection, _cursor, statement, parameters, _context, _executemany):
+        statements.append((statement, tuple(parameters or ())))
+
+    event.listen(engine, "after_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "after_cursor_execute", record)
+
+
+def _statement_kind(statement: str, parameters: tuple[object, ...]) -> str:
+    if "unnest(" in statement:
+        return "option"
+    if "set_config" in statement and "work_mem" in str(parameters):
+        return "set" if _OPTION_VOCABULARY_WORK_MEM in str(parameters) else "reset"
+    if "aggregated_data" in statement and statement.lstrip().lower().startswith("select"):
+        return "data"
+    return "other"
 
 
 # --- options-only discovery -------------------------------------------------
@@ -239,6 +292,16 @@ async def test_audience_alternatives_keep_other_row_context_and_selected_validit
 
 
 async def test_sql_option_page_counts_all_candidates_and_bounds_membership_transfer(managed_query_env):
+    """One grouped vocabulary statement counts all candidates, bounds the page
+    transfer, and keeps off-page selected membership valid.
+
+    Re-specified for the grouped option pass (task 215 U1): the count, page and
+    validity used to be three separate statements over the same relation. They
+    are now one statement whose ``count(*) FILTER``/``row_number()`` windows
+    produce ``total_count`` and the page bounds in SQL, while only the page rows
+    and the selected values cross the wire. The behavioural assertions (total,
+    page contents, validity) are unchanged; only the statement shape is new.
+    """
     from dataclasses import replace
 
     maker, _, service, result = managed_query_env
@@ -256,10 +319,39 @@ async def test_sql_option_page_counts_all_candidates_and_bounds_membership_trans
     assert page.total_count == 621
     assert [v.value for v in page.values] == ["B498", "B499", "B500", "B501", "B502", "B503", "B504"]
     assert page.validity.valid == ["B610"] and page.validity.invalid == ["Missing"]
-    assert [r.transferred_rows for r in reads] == [1, 7, 1, 1]
-    assert reads[0].sql.lower().startswith("select count(*)") and reads[0].limit() is None
-    assert reads[1].limit() == 7 and "ORDER BY" in reads[1].sql and "OFFSET" in reads[1].sql
-    assert reads[2].limit() == 2 and "= ANY (" in reads[2].sql
+    # One vocabulary statement plus the coverage statement; the per-control
+    # count/page/validity statements are gone.
+    assert len(reads) == 2
+    option_statement = reads[0]
+    assert "unnest(" in option_statement.sql
+    assert "row_number()" in option_statement.sql and "count(*) FILTER" in option_statement.sql
+    assert not option_statement.sql.lower().lstrip().startswith("select count(*)")
+    # Bounded transfer: the 7-row page plus one rank-1 carrier and the selected
+    # value, never the 621-row candidate set.
+    assert option_statement.transferred_rows == 9
+    assert option_statement.transferred_rows < page.total_count
+
+
+async def test_option_vocabulary_statement_is_bounded_to_the_option_graph(managed_query_env):
+    """The grouped statement scans exactly the one option graph, never a dashboard-wide set."""
+    maker, _, service, result = managed_query_env
+    graph_id = result.binding.runtime_ids.graphs[
+        result.binding.snapshot.layout.sections[0].chart_ids[0]
+    ]
+    with fx.capture_query_reads(maker) as reads:
+        await _options(service, result, options=_control_options(
+            "category", "audience", "entity_ids", "profile-year"))
+    statements = [read for read in reads if "unnest(" in read.sql]
+    assert len(statements) == 1
+    statement = statements[0]
+    # The base relation is the frozen graph predicate, not the dashboard.
+    assert statement.sql.count("FROM aggregated_data") == 1
+    assert "aggregated_data.dashboard_id" in statement.sql
+    assert "aggregated_data.graph_id" in statement.sql
+    bound = {str(parameter) for parameter in statement.parameters}
+    assert str(result.dashboard_id) in bound
+    assert str(graph_id) in bound
+
 
 
 async def test_audience_option_page_is_unchanged_by_the_literal_key(managed_query_env):
@@ -326,3 +418,138 @@ async def test_later_option_page_rejects_same_fingerprint_generation_changes(man
     assert error.value.code == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
     assert error.value.details["actual"]["fingerprint"] == expected.fingerprint
     assert reads == []
+
+
+# --- grouped option pass parity and statement shape (task 215 U1) -----------
+
+#: Extra rows add a second/third category, Cyrillic and case-only-distinct values,
+#: and a value that exercises escaped LIKE metacharacters.
+_GROUPED_PARITY_ROWS = (
+    replace(fx.CURRENT_ROWS[0], category="Кат А", brand="Бренд Один"),
+    replace(fx.CURRENT_ROWS[0], category="Кат Б", brand="Бренд Два"),
+    replace(fx.CURRENT_ROWS[0], category="Cat", brand="Brand Mixed"),
+    replace(fx.CURRENT_ROWS[0], category="cat", brand="literal 100%_\\Value"),
+)
+
+_ALL_CONTROLS = [
+    QueryOptionControl(control_id=control_id)
+    for control_id in ("category", "audience", "entity_ids", "profile-year", "period",
+                       "dimension_mode", "rating")
+]
+
+
+def _grouped_parity_scenarios():
+    brand_scope = {"dimension_mode": "brand", "category_ids": [], "entity_ids": []}
+    return [
+        ("no_selection", {}, _ALL_CONTROLS),
+        ("one_category", {"entity_scope": {**brand_scope, "category_ids": ["Cat"]}},
+         _control_options("category", "entity_ids", "audience", "profile-year")),
+        ("two_categories", {"entity_scope": {**brand_scope, "category_ids": ["Cat", "Кат Б"]}},
+         _control_options("category", "entity_ids", "audience", "profile-year", "period")),
+        ("brand_selected", {"entity_scope": {
+            **brand_scope, "entity_ids": ["Бренд Один", "Brand Mixed"],
+        }}, _control_options("category", "entity_ids", "audience", "profile-year")),
+        ("audience_selected", {"audience": fx.AUDIENCE, "entity_scope": brand_scope},
+         _control_options("category", "entity_ids", "audience", "profile-year", "period")),
+        ("cyrillic_search", {"entity_scope": brand_scope}, [
+            QueryOptionControl(control_id="category", search="кат", limit=5),
+            QueryOptionControl(control_id="entity_ids", search="БРЕНД", limit=2),
+        ]),
+        ("mixed_case_search", {"entity_scope": brand_scope}, [
+            QueryOptionControl(control_id="category", search="CAT", limit=5),
+            QueryOptionControl(control_id="entity_ids", search="bRaNd", limit=5),
+        ]),
+        ("escaped_like_search", {"entity_scope": brand_scope}, [
+            QueryOptionControl(control_id="entity_ids", search="100%_\\", limit=3),
+            QueryOptionControl(control_id="category", search="%_\\", limit=3),
+        ]),
+        ("offset_pages", {"entity_scope": brand_scope}, [
+            QueryOptionControl(control_id="category", offset=1, limit=1),
+            QueryOptionControl(control_id="entity_ids", offset=2, limit=1),
+            QueryOptionControl(control_id="profile-year", offset=1, limit=1),
+        ]),
+        ("selected_validity", {"entity_scope": {
+            **brand_scope,
+            "category_ids": ["Кат Б", "MissingCategory"],
+            "entity_ids": ["Бренд Два", "MissingBrand"],
+        }}, _control_options("category", "entity_ids", "audience", "profile-year")),
+    ]
+
+
+_GROUPED_PARITY_SCENARIOS = _grouped_parity_scenarios()
+
+
+@pytest.mark.parametrize(
+    ("label", "body", "options"),
+    _GROUPED_PARITY_SCENARIOS,
+    ids=[scenario[0] for scenario in _GROUPED_PARITY_SCENARIOS],
+)
+async def test_grouped_option_pass_matches_each_legacy_page(managed_query_env, label, body, options):
+    """The grouped pass is page-for-page identical to the preserved per-control path.
+
+    Covers no selection, one and two categories, a brand selection, an audience
+    selection, Cyrillic and case-only-distinct ordering, escaped ``LIKE``
+    metacharacters, off-page windows and selected-value validity.
+    """
+    maker, _, service, result = managed_query_env
+    await fx.seed_bases(maker, result, _GROUPED_PARITY_ROWS)
+    await _assert_grouped_matches_legacy(service, result, body, options)
+
+
+async def test_grouped_option_pass_issues_one_statement_per_shared_context(managed_query_env):
+    """Four vocabularies with one row context cost one statement, not four."""
+    maker, _, service, result = managed_query_env
+    with fx.capture_query_reads(maker) as reads:
+        await _options(service, result, options=_control_options(
+            "category", "audience", "entity_ids", "profile-year", "period",
+            "dimension_mode", "rating"))
+    vocabulary = [read for read in reads if "unnest(" in read.sql]
+    assert len(vocabulary) == 1
+    # The period bounds and coverage keep their own statements.
+    assert len([read for read in reads if "unnest(" not in read.sql]) == 2
+
+    # A selection clears a different own field per control, so each distinct
+    # context gets one pass: category, audience, and the shared entity/year one.
+    scope = {"dimension_mode": "brand", "category_ids": [fx.CATEGORY], "entity_ids": ["A"]}
+    with fx.capture_query_reads(maker) as selected:
+        await _options(service, result, audience=fx.AUDIENCE, entity_scope=scope,
+                       profile_year=2026,
+                       options=_control_options("category", "entity_ids", "audience", "profile-year"))
+    assert len([read for read in selected if "unnest(" in read.sql]) == 3
+
+
+async def test_option_work_mem_is_confined_to_the_vocabulary_statement(managed_query_env):
+    """The raised work_mem brackets the option statement only and is restored."""
+    maker, _, service, result = managed_query_env
+    with _capture_statements(maker) as statements:
+        await _options(service, result, options=_control_options(
+            "category", "audience", "entity_ids", "profile-year", "period"))
+    kinds = [_statement_kind(statement, parameters) for statement, parameters in statements]
+    assert kinds.count("set") == 1 and kinds.count("reset") == 1
+    option_index = kinds.index("option")
+    set_index = kinds.index("set")
+    reset_index = kinds.index("reset")
+    assert set_index < option_index < reset_index
+    # No data statement runs while the raised setting is active except the option
+    # statement; the period bounds and coverage run after the restore.
+    assert kinds[set_index + 1:reset_index] == ["option"]
+    assert "data" in kinds[reset_index:]
+
+    # The direct repository call restores the transaction's connection default.
+    definition = result.binding.snapshot
+    graph_id = result.binding.runtime_ids.graphs[definition.layout.sections[0].chart_ids[0]]
+    request = DashboardPackageQueryRequest(chart_ids=[], entity_scope=fx.entity_scope())
+    scope_base = service._base_scope(request, definition)
+    control = next(control for control in definition.filters if control.id == "entity_ids")
+    context = service._option_context(control, scope_base)
+    spec = service._option_vocabulary_request(
+        control, QueryOptionControl(control_id="entity_ids"),
+        service._data_vocabulary_key(control, request), request,
+    )
+    async with service._session_factory() as db:
+        before = await db.scalar(text("SHOW work_mem"))
+        await service.repo.option_vocabularies(
+            graph_id, result.dashboard_id, context, [spec], db, finite_date_bounds=False,
+        )
+        after = await db.scalar(text("SHOW work_mem"))
+    assert after == before

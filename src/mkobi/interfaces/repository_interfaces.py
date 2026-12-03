@@ -5,6 +5,7 @@ Used for dependency injection and breaking cyclic imports.
 """
 
 import abc
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
@@ -16,7 +17,8 @@ from mkobi.models.processing_logs import ProcessingLogFilter, ProcessingLogRead
 
 if TYPE_CHECKING:
     from mkobi.db.repositories.dashboard_query_repo import (
-        AnnualShare, AnnualTotal, FamilyRatio, RowScope, SegmentShare, WeeklyTotal,
+        AnnualShare, AnnualTotal, FamilyRatio, OptionVocabularyRequest, RowScope,
+        SegmentShare, WeeklyTotal,
     )
     from mkobi.config import ManagedBatchSettings
     from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
@@ -636,6 +638,12 @@ class IDashboardQueryRepository(Protocol):
         exclude_values: tuple[str, ...], selected_values: tuple[str, ...],
         offset: int, limit: int, db: AsyncSession, *, search: str | None = None,
     ) -> tuple[int, list[str], list[str]]: ...
+
+    async def option_vocabularies(
+        self, graph_id: UUID, dashboard_id: UUID, context: "RowScope",
+        requests: Sequence["OptionVocabularyRequest"], db: AsyncSession, *,
+        finite_date_bounds: bool,
+    ) -> list[tuple[int, list[str], list[str]]]: ...
 
     async def scatter_group_count(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",

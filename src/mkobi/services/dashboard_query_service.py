@@ -44,6 +44,7 @@ from mkobi.db.repositories.dashboard_query_repo import (
     FamilyRatio,
     ObservedBucket,
     ObservedMeasure,
+    OptionVocabularyRequest,
     RowScope,
     SegmentShare,
 )
@@ -1751,17 +1752,60 @@ class DashboardQueryService:
             return []
         controls = {control.id: control for control in definition.filters}
         common_graph_id = graphs[definition.layout.sections[0].chart_ids[0]]
-        pages: list[OptionPage] = []
+        resolved: list[tuple[PackageFilterDefinition, QueryOptionControl, str | None]] = []
         for page_request in request.options:
             await _assembly_checkpoint()
             control = controls.get(page_request.control_id)
             if control is None:
                 raise AppException(ErrorCode.VALIDATION_ERROR, detail="Unknown option control")
-            pages.append(
-                await self._option_page(
-                    control, common_graph_id, dashboard_id, scope_base, request, page_request, db,
+            resolved.append((control, page_request, self._data_vocabulary_key(control, request)))
+        # Controls whose own field is cleared share an identical row context; one
+        # statement serves each such context group, and a control whose context
+        # differs (because a different own dimension is dropped) gets its own.
+        group_contexts: dict[tuple[object, ...], tuple[RowScope, bool]] = {}
+        grouped: dict[tuple[object, ...], list[int]] = {}
+        for index, (control, _, dim_key) in enumerate(resolved):
+            if dim_key is None or dim_key == "date":
+                continue
+            context = self._option_context(control, scope_base)
+            finite = (
+                dim_key == "year" and context.entity_scope is not None
+                and (
+                    context.date_start in (date.min, date.max)
+                    or context.date_end in (date.min, date.max)
                 )
             )
+            key = self._option_context_key(context, finite)
+            group_contexts.setdefault(key, (context, finite))
+            grouped.setdefault(key, []).append(index)
+        batched: dict[int, tuple[int, list[str], list[str]]] = {}
+        for key, indexes in grouped.items():
+            context, finite = group_contexts[key]
+            specs: list[OptionVocabularyRequest] = []
+            for index in indexes:
+                control, page_request, dim_key = resolved[index]
+                assert dim_key is not None
+                specs.append(
+                    self._option_vocabulary_request(control, page_request, dim_key, request)
+                )
+            results = await self.repo.option_vocabularies(
+                common_graph_id, dashboard_id, context, specs, db,
+                finite_date_bounds=finite,
+            )
+            batched.update(zip(indexes, results, strict=True))
+        pages: list[OptionPage] = []
+        for index, (control, page_request, _) in enumerate(resolved):
+            values = batched.get(index)
+            if values is not None:
+                count, page, complete = values
+                pages.append(self._assemble_option_page(
+                    control, page_request, count, page, complete,
+                    self._own_selections(control, request),
+                ))
+                continue
+            pages.append(await self._option_page(
+                control, common_graph_id, dashboard_id, scope_base, request, page_request, db,
+            ))
         return pages
 
     async def _option_page(
@@ -1769,28 +1813,81 @@ class DashboardQueryService:
         request: DashboardPackageQueryRequest, page_request: QueryOptionControl, db: AsyncSession,
     ) -> OptionPage:
         """Page alternative candidates and validate selections against the full context."""
-        context = self._option_context(control, scope_base)
         selected = self._own_selections(control, request)
-        offset, limit = page_request.offset, page_request.limit
-        if request.entity_scope is not None and control.parameter == "dimension_mode":
-            complete = [mode.value for mode in DashboardQueryDimensionMode]
-            count = len(complete)
-            page = complete[offset:offset + limit]
-        elif control.parameter == "measure" or control.options_from_data is False:
-            values = self._static_option_values(control)
-            complete = self._static_complete_values(control)
+        dim_key = self._data_vocabulary_key(control, request)
+        if dim_key is None:
+            if request.entity_scope is not None and control.parameter == "dimension_mode":
+                values = [mode.value for mode in DashboardQueryDimensionMode]
+                complete = values
+            else:
+                values = self._static_option_values(control)
+                complete = self._static_complete_values(control)
             count = len(values)
-            page = values[offset:offset + limit]
+            page = values[page_request.offset:page_request.offset + page_request.limit]
         else:
-            dim_key = self._option_dim_key(control, request)
+            context = self._option_context(control, scope_base)
             excluded = () if request.entity_scope is not None and dim_key == "year" else selected
             count, page, complete = await self.repo.option_page(
                 graph_id, dashboard_id, dim_key, context,
-                excluded, selected, offset, limit, db, search=page_request.search,
+                excluded, selected, page_request.offset, page_request.limit, db,
+                search=page_request.search,
             )
+        return self._assemble_option_page(control, page_request, count, page, complete, selected)
+
+    def _option_vocabulary_request(
+        self, control: PackageFilterDefinition, page_request: QueryOptionControl, dim_key: str,
+        request: DashboardPackageQueryRequest,
+    ) -> OptionVocabularyRequest:
+        """One data-derived vocabulary spec for its context group's statement."""
+        selected = self._own_selections(control, request)
+        excluded = () if request.entity_scope is not None and dim_key == "year" else selected
+        return OptionVocabularyRequest(
+            dim_key=dim_key,
+            offset=page_request.offset,
+            limit=page_request.limit,
+            exclude_values=excluded,
+            selected_values=selected,
+            search=page_request.search,
+        )
+
+    @staticmethod
+    def _option_context_key(context: RowScope, finite_date_bounds: bool) -> tuple[object, ...]:
+        """The exact row-predicate identity of one option context.
+
+        Two controls may share a statement only when every field
+        ``row_conditions`` reads is equal. ``finite_date_bounds`` is part of the
+        identity only when it changes the rendered statement: at an infinite
+        endpoint the year control binds a typed literal instead of relying on
+        the driver's infinity mapping, which still matches the same rows as the
+        other controls, so the caller normalizes the flag before keying.
+        """
+        entity_scope = context.entity_scope
+        return (
+            context.audience,
+            context.category,
+            tuple(context.advertisers),
+            context.date_start,
+            context.date_end,
+            context.profile_year,
+            tuple(context.display_brands),
+            None if entity_scope is None else (
+                entity_scope.dimension_mode.value,
+                tuple(entity_scope.category_ids),
+                tuple(entity_scope.entity_ids),
+            ),
+            finite_date_bounds,
+        )
+
+    @staticmethod
+    def _assemble_option_page(
+        control: PackageFilterDefinition, page_request: QueryOptionControl,
+        count: int, page: Sequence[str], complete: Sequence[str], selected: Sequence[str],
+    ) -> OptionPage:
+        """One bounded page with validity computed against the complete relation."""
         valid_values = set(complete)
         return OptionPage(
-            control_id=control.id, total_count=count, offset=offset, limit=limit,
+            control_id=control.id, total_count=count,
+            offset=page_request.offset, limit=page_request.limit,
             values=[OptionValue(value=value, label=value) for value in page],
             validity=SelectedValueValidity(
                 control_id=control.id,
@@ -1798,6 +1895,21 @@ class DashboardQueryService:
                 invalid=[value for value in selected if value not in valid_values],
             ),
         )
+
+    def _data_vocabulary_key(
+        self, control: PackageFilterDefinition, request: DashboardPackageQueryRequest,
+    ) -> str | None:
+        """The data-derived option key of a control, or ``None`` for a static one.
+
+        ``rating``/measure controls enumerate frozen resource values, and the
+        dimension-mode control enumerates its enum under a marked scope; neither
+        runs SQL. Every other control selects an observed data vocabulary.
+        """
+        if request.entity_scope is not None and control.parameter == "dimension_mode":
+            return None
+        if control.parameter == "measure" or control.options_from_data is False:
+            return None
+        return self._option_dim_key(control, request)
 
     @staticmethod
     def _static_option_values(control: PackageFilterDefinition) -> list[str]:
