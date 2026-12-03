@@ -1,0 +1,111 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Bounded dependency update proposals for mkobi.",
+    "Policy: one weekly routine window, at most two open proposals and one per hour, no automerge.",
+    "Routine npm and PyPI releases wait three days. Vulnerability-driven updates bypass that floor.",
+    "Base runtime images and major toolchain upgrades stay disabled until task 207's matrix is accepted.",
+    "Archived benchmark artefacts under .ai/ are not deployable inputs and are excluded from discovery.",
+    "Configuration owner: the Tech Lead/CI maintainer role named in docs/10-deployment/dependency-maintenance.md."
+  ],
+  "ignorePaths": [
+    "**/.ai/**"
+  ],
+  "extends": [
+    "config:recommended"
+  ],
+  "timezone": "UTC",
+  "schedule": [
+    "* 6-8 * * 1"
+  ],
+  "prConcurrentLimit": 2,
+  "prHourlyLimit": 1,
+  "automerge": false,
+  "dependencyDashboard": {
+    "description": "The dependency dashboard stays enabled so held and disabled updates remain visible when no proposal is opened for them.",
+    "enabled": true
+  },
+  "labels": [
+    "dependencies"
+  ],
+  "pinDigests": false,
+  "lockFileMaintenance": {
+    "description": "Lockfile maintenance is the largest source of unrelated churn, especially the frontend lock (lockfileVersion 2). It stays off; lock-only changes come from ordinary update proposals.",
+    "enabled": false
+  },
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "description": "Security path: vulnerability-driven updates bypass the three-day age floor, are labelled security, and are ordered ahead of routine proposals. Triage owner and same-day path are documented in docs/10-deployment/dependency-maintenance.md.",
+    "enabled": true,
+    "minimumReleaseAge": null,
+    "labels": [
+      "dependencies",
+      "security"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "Vulnerability-driven proposals are created before routine proposals. They also hold their own PR budget, so the two-open-proposal limit never delays a security fix.",
+      "matchJsonata": [
+        "$exists(vulnerabilityFixVersion)"
+      ],
+      "prPriority": 10
+    },
+    {
+      "description": "Routine npm and PyPI releases wait three days so a bad publish is not proposed immediately. Container images are not covered here.",
+      "matchDatasources": [
+        "npm",
+        "pypi"
+      ],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "TypeScript and its ESLint parser must move together: typescript-eslint peer-depends on typescript <6.1.0, so split proposals can produce an unsatisfiable peer range.",
+      "groupName": "typescript toolchain",
+      "matchPackageNames": [
+        "typescript",
+        "typescript-eslint"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ]
+    },
+    {
+      "description": "MUI runtime family moves together: the MUI packages and MUI X peer-depend on the same @mui/material major.",
+      "groupName": "mui runtime",
+      "matchPackageNames": [
+        "@mui/*"
+      ]
+    },
+    {
+      "description": "Base runtime and deployment image tags are disabled until task 207's runtime matrix decides their cadence. Their digests are already pinned in the Dockerfiles and Compose files; 209 does not pre-empt 207.",
+      "enabled": false,
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "node",
+        "python",
+        "postgres",
+        "redis",
+        "nginx"
+      ]
+    },
+    {
+      "description": "Major toolchain upgrades are disabled until task 207's compatibility matrix is accepted. Minor and patch updates still flow through the rules above.",
+      "enabled": false,
+      "matchDatasources": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "matchPackageNames": [
+        "typescript",
+        "vite",
+        "npm"
+      ]
+    }
+  ]
+}

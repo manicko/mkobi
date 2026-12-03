@@ -13,7 +13,7 @@ related:
 
 ## Purpose
 
-This document is the home for repeatable dependency and release-image maintenance. It records how to reproduce a vulnerability scan, what the reports contain, and how to read the result without confusing a completed scan with an operational failure. Update proposals and CI qualification are separate sections added by later tasks; this section owns scanning only.
+This document is the home for repeatable dependency and release-image maintenance. It records how to reproduce a vulnerability scan, what the reports contain, and how to read the result without confusing a completed scan with an operational failure. Update proposals and CI qualification are separate sections of this document; the `Scanning` section owns scanning only.
 
 Related documentation:
 
@@ -167,3 +167,165 @@ uv run --no-sync pytest -q --no-cov tests/test_dependency_scan.py
 ```
 
 The ten cases assert the exit code and, for scan outcomes, the `summary.json` verdict for clean, findings and unavailable paths; the final case proves the usage-error process contract. One case covers a scanner that returns success without writing a report.
+
+## Update proposals
+
+Renovate proposes dependency, toolchain and image updates as pull requests for manual review. It never merges, never deploys and never receives a repository token from this configuration. The policy lives in `renovate.json` at the repository root, which is the only file this section describes.
+
+### Toolchain version and invocation
+
+The tool is not a project dependency: there is no Renovate entry in `package.json` and no change to either lockfile. Adding one would pull the root lock into churn for a tool that runs outside the application. The pin is the validated CLI version `45.13.1`, used literally:
+
+```powershell
+npx --yes --package renovate@45.13.1 renovate-config-validator
+npx --yes --package renovate@45.13.1 renovate --platform=local --dry-run=extract
+npx --yes --package renovate@45.13.1 renovate --platform=local --dry-run=lookup
+```
+
+Renovate `45.13.1` declares `engines.node` `^24.22.3 || ^26.13.1`. Host Node `24.15.0` runs the validator (npm prints `EBADENGINE`) but fails an extraction run: the process exits `1` with `ERROR: Unsupported node environment detected. Please update your node version.` after still extracting. The receipts below were produced with Node `24.23.0`. A hosted runner must satisfy the declared range.
+
+The version is a validated toolchain version, not a lockfile pin. Nothing in the repository resolves it.
+
+### Routine window and limits
+
+| Option | Value | Effect |
+| --- | --- | --- |
+| `extends` | `config:recommended` | Upstream baseline rules; every project decision below overrides it. |
+| `timezone` | `UTC` | The schedule is read in UTC. |
+| `schedule` | `* 6-8 * * 1` | One weekly window, Monday 06:00-08:59 UTC. No proposals outside it. |
+| `prConcurrentLimit` | `2` | At most two open routine proposals. |
+| `prHourlyLimit` | `1` | At most one routine proposal per hour. |
+| `automerge` | `false` | Every proposal needs a human merge. |
+| `dependencyDashboard` | `{ "enabled": true }` | Held and disabled updates stay visible instead of disappearing. Written in the object form because the validator migrates the legacy boolean form to it. |
+| `labels` | `dependencies` | Routine proposals carry one label. |
+| `lockFileMaintenance` | `false` | Lockfile maintenance is the largest source of unrelated churn and is not a dependency update. |
+| `pinDigests` | `false` | Base images are already digest-pinned; project images are not registry-promoted (see `Scanning`), so adding digests would create churn without a promotion path. |
+| `ignorePaths` | `**/.ai/**` | Archived benchmark artefacts under `.ai/` match the Dockerfile and Compose managers but are not deployable inputs; without this they produce failing lookups for a private image. |
+
+### Age floor
+
+`minimumReleaseAge: "3 days"` applies through a package rule scoped with `matchDatasources: [ "npm", "pypi" ]`. A release published less than three days ago is not proposed; Renovate marks the held version with a `renovate/stability-days` pending status until it passes. The floor needs a release timestamp, which npm and PyPI publish. Container images and other datasources are not covered by it.
+
+### Security path
+
+Vulnerability-driven updates are configured separately and are exempt from the age floor:
+
+| Setting | Value | Effect |
+| --- | --- | --- |
+| `osvVulnerabilityAlerts` | `true` | Advisory fixes are detected from OSV for direct npm and PyPI dependencies without a platform token. |
+| `vulnerabilityAlerts.enabled` | `true` | Platform alerts are accepted too. |
+| `vulnerabilityAlerts.minimumReleaseAge` | `null` | A fix is proposed as soon as it exists, regardless of the three-day floor. |
+| `vulnerabilityAlerts.labels` | `dependencies`, `security` | Security proposals are identifiable in review queues. |
+| `prPriority` via `matchJsonata: ["$exists(vulnerabilityFixVersion)"]` | `10` | Security proposals are ordered ahead of routine ones; `prPriority` cannot be set inside `vulnerabilityAlerts` itself, so it is a package rule on the same condition. |
+
+Security proposals hold their own PR budget: `vulnerabilityAlerts.prConcurrentLimit` defaults to `0`, meaning no cap, so the two-proposal routine limit never delays a fix. That is deliberate - the bound on security work is human triage, not a queue.
+
+Owner and path: the Tech Lead/CI maintainer role triages `security`-labelled proposals on the same working day, confirms the advisory reference and the fixed version, and merges through the ordinary review path. That role is the named owner; no individual is named here.
+
+### Grouping
+
+Only packages that must move together share a proposal. Everything else is proposed individually.
+
+| Group | Members | Why they must move together |
+| --- | --- | --- |
+| `typescript toolchain` | `typescript`, `typescript-eslint` (minor and patch) | `typescript-eslint` declares a peer range of `typescript <6.1.0`; split proposals can produce an unsatisfiable peer range. |
+| `mui runtime` | `@mui/*` | The MUI packages and MUI X peer-depend on the same `@mui/material` major. |
+| everything else | - | Ungrouped, one proposal per package. |
+
+The dry run produces these as `renovate/typescript-toolchain` and `renovate/mui-runtime`.
+
+### Containment
+
+Task 207 owns the runtime and toolchain compatibility decision. Until its matrix is accepted, this policy holds those updates rather than pre-empting it:
+
+| Held | Rule | Until |
+| --- | --- | --- |
+| `node`, `python`, `postgres`, `redis`, `nginx` image tags (`matchDatasources: [ "docker" ]`) | `enabled: false` | Task 207's runtime matrix is accepted. |
+| Major `typescript`, `vite` and `npm` updates (`matchDatasources: [ "npm" ]`, `matchUpdateTypes: [ "major" ]`) | `enabled: false` | Task 207's toolchain matrix is accepted. |
+
+Disabling is applied before the registry lookup: the lookup receipt shows `skipReason: disabled` for every held dependency, its lookup statistics contain no `docker` datasource entries because those lookups never ran, and exactly the two `typescript` major updates are removed while minor and patch updates continue through the rules above.
+
+The uv installer pair stays a manual maintenance item. `ARG UV_VERSION` and `ARG UV_INSTALLER_SHA256` in `docker/Dockerfile` are two independent values that must change together, and the checksum is computed for the specific release: no updater here can prove both move in step, so no custom manager is configured. Bumping uv means choosing the version, obtaining its release checksum, and editing both arguments in one commit.
+
+### Verified discovery
+
+Validation is local only. Renovate's `local` platform reads the current directory as the repository and lists files through git, so an uncommitted `renovate.json` is invisible: without it in the index the run reports the repository as not onboarded and ignores the configuration. Place the file in the index before running these commands.
+
+| Command | Result |
+| --- | --- |
+| `… renovate-config-validator` | `INFO: Validating renovate.json` and `INFO: Config validated successfully against 1 file(s)`, exit `0`. `--strict` and the explicit-filename form (reported as global config) also pass. |
+| `… renovate --platform=local --dry-run=extract` | Exit `0`; 9 package files and 144 dependencies from four managers. |
+| `… renovate --platform=local --dry-run=lookup` | Exit `0`; `Filtered out 2 disabled update(s). 49 update(s) remaining.` and `Returning 40 branch(es)`. |
+
+Discovery covers exactly the expected inputs:
+
+| Manager | Package files | Dependencies |
+| --- | --- | --- |
+| `docker-compose` | `docker/docker-compose.yml`, `docker/docker-compose.test.yml`, `docker/docker-compose.override.yml`, `docker/docker-compose.b07.override.yml` | 4 |
+| `dockerfile` | `docker/Dockerfile`, `docker/Dockerfile.frontend.dev` | 13 |
+| `npm` | `package.json` with `package-lock.json`, `frontend/package.json` with `frontend/package-lock.json` | 47 |
+| `pep621` | `pyproject.toml` with `uv.lock` | 80 |
+
+`uv.lock` is not a separate manager: the `pep621` manager reports each dependency with `depType: uv.lock`, so the locked version is the one that moves. The npm manager logs the lockfile it pairs with each manifest, which is why the two workspaces stay separate.
+
+Digest handling is extracted, not inferred. Every digest-pinned reference carries `currentDigest` and a `replaceString` that preserves the tag and digest form:
+
+| File | Reference | `currentDigest` |
+| --- | --- | --- |
+| `docker/docker-compose.yml` | `postgres:18-bookworm` | `sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650` |
+| `docker/docker-compose.yml` | `redis:7.4-alpine` | `sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499` |
+| `docker/Dockerfile` | `node:20-alpine` | `sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293` |
+| `docker/Dockerfile` | `python:3.12-slim-bookworm` | `sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3` |
+| `docker/Dockerfile` | `nginx:1.27-alpine` | `sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10` |
+
+`docker/Dockerfile.frontend.dev` uses the floating `node:20-alpine` tag; it is extracted with `currentValue: 20-alpine` and no digest, and is disabled by the same rule.
+
+### Demonstrated proposal
+
+One update was reproduced end to end in a disposable copy of the root workspace outside the repository. The frontend workspace and its `lockfileVersion: 2` lock were not copied, so they cannot be regenerated by this demonstration.
+
+Root devDependency `js-yaml` moves from `4.1.1` to `4.3.2`. The branch is `renovate/npm-js-yaml-vulnerability`: this is the security path, not a version group, so it is a single ungrouped proposal. Four advisories affect `4.1.1` (`GHSA-2883-xcg3-v3hh`, `GHSA-52cp-r559-cp3m`, `GHSA-5p4m-2wfm-xmqj`, `GHSA-h67p-54hq-rp68`); the highest fixed version is `4.3.2`.
+
+```diff
+     "node_modules/js-yaml": {
+-      "version": "4.1.1",
+-      "resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-4.1.1.tgz",
+-      "integrity": "sha512-qQKT4zQxXl8lLwBtHMWwaTcGfFOZviOJet3Oy/xmGk2gZH677CJM9EvtfdSkgWcATZhj/55JZ0rmy3myCT5lsA==",
+-      "dev": true,
++      "version": "4.3.2",
++      "resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-4.3.2.tgz",
++      "integrity": "sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/puzrin"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/nodeca"
++        }
++      ],
+       "license": "MIT",
+       "dependencies": {
+         "argparse": "^2.0.1"
+```
+
+The diff is 14 insertions and 4 deletions in `package-lock.json` only; `package.json` is byte-identical because the range `^4.1.1` already allows `4.3.2`. It was produced with `npm update js-yaml --package-lock-only --ignore-scripts`. Required checks: `npm ci --ignore-scripts` on the root workspace, which installed 38 packages and resolved `js-yaml` `4.3.2`. The repository gate does not execute the root workspace, so `.\Makefile.ps1 check` is unaffected, and the frontend lock is untouched. No tracked source imports `js-yaml`; it is declared for root-level tooling. Review path: `security`-labelled proposal, same-day triage by the Tech Lead/CI maintainer, ordinary review, merge.
+
+Transitive closure can widen a proposal. The same workspace's `tsx` `4.21.0` -> `4.23.15` update also moves `esbuild` `0.27.7` -> `0.28.2` across its platform-specific packages and drops two helpers: 112 insertions. Reviewers should expect the dependency's own requirement change inside a lockfile proposal and not read it as unrelated churn.
+
+### Gaps and unverified behaviour
+
+| Item | State | Owner |
+| --- | --- | --- |
+| Node range for the CLI | `45.13.1` needs `^24.22.3 || ^26.13.1`; this host has `24.15.0`, so extraction exits `1` until a supported Node is used. | Tech Lead/CI maintainer, with task 207's runtime decision |
+| apt packages in `docker/Dockerfile` | Nine packages are extracted with `skipReason: unspecified-version`; the Dockerfile pins no version, so no proposal is possible. Base-image and OS patching stay with task 207. | Tech Lead (207) |
+| uv installer pair | No manager; manual, as described under `Containment`. | Tech Lead (manual maintenance) |
+| `github` platform discovery | Needs a token; the unauthenticated GitHub API returned a rate-limit warning during the lookup run. | CI maintainer (task 210) |
+| Scheduling, PR and branch creation | Not exercisable locally; the `local` platform cannot create branches or pull requests. | CI maintainer (210) |
+| Token scope and branch protection | No token exists and no protection rules are configured; interaction with required checks is untested. | CI maintainer (210) |
+| Per-proposal label and priority application | The configuration resolves correctly, but label application happens at PR creation and is not observable locally. | CI maintainer (210) |
+| Age-floor exemption for a fresh advisory | Configured, but no current advisory fix is inside the three-day floor, so the bypass itself was not observed. | CI maintainer (210) |
+
+This policy changes no dependency version, no lockfile, no image digest, no CI provider setting and no deployment. The evidence for the receipts above is `.ai/tmp/209-evidence/`, which is not committed.
