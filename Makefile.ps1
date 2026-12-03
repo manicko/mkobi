@@ -156,6 +156,10 @@ function Show-Help {
     Write-Host "                 Requires the test stack (migration-check runs against mkobi-test); start it with 'test-up'."
     Write-Host "  api-inventory  Regenerate .ai/context/api-inventory.json inside the test image"
     Write-Host "                 Add -Check to verify the committed inventory without writing"
+    Write-Host "  scan           Scan the three lockfiles and supplied images with pinned Trivy"
+    Write-Host "                 -Images <ref>[,<ref>...] -Severity HIGH,CRITICAL -Output <dir>"
+    Write-Host "                 [-Offline] [-AllowStaleDb]; exit 0 clean, 1 findings, 2 unavailable, 3 usage"
+    Write-Host "                 Reports default under .ai/tmp/scan and never enter Git"
     Write-Host ""
     Write-Host "Database:" -ForegroundColor Yellow
     Write-Host "  migrate        Run alembic upgrade head (one-shot migrate service)"
@@ -373,6 +377,23 @@ function Invoke-ApiInventory {
         $environmentArguments += @('-e', "SOURCE_DATE_EPOCH=$($env:SOURCE_DATE_EPOCH)")
     }
     docker compose @TestCompose run --rm --no-deps @environmentArguments -v "${contextDirectory}:/app/.ai/context" test-app @generatorArguments
+}
+
+# Repeatable dependency and image scan (task 208). This target is deliberately
+# thin: the product -- exit codes, report parsing and database freshness -- lives
+# in the host Python wrapper so it is unit-testable without Docker. Reports are
+# written under .ai/tmp by default and never enter Git. `scan` is NOT part of
+# `check`: CI wiring is task 210's decision, not a contributor gate.
+function Invoke-Scan {
+    param([string[]] $Argv)
+    $scriptPath = Join-Path $PSScriptRoot '.ai/tools/run_dependency_scan.py'
+    Push-Location -LiteralPath $PSScriptRoot
+    try {
+        uv run --no-sync python $scriptPath @Argv
+    }
+    finally {
+        Pop-Location
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -1969,6 +1990,7 @@ switch ($TargetKey) {
     'test-shadow'      { Invoke-TestShadow }
     'test-shell'       { Invoke-TestShell }
     'api-inventory'    { Invoke-ApiInventory -Argv $Rest }
+    'scan'             { Invoke-Scan -Argv $Rest }
     'lint'             { Invoke-Lint }
     'format'           { Invoke-Format }
     'typecheck'        { Invoke-Typecheck }
