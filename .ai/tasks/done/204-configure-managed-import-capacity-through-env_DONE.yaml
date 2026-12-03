@@ -6,6 +6,51 @@ verification_owner: Codex
 type: bugfix
 status: pending
 validate_gate: pending
+codex_review:
+  reviewed_on: '2026-12-03'
+  tested_revision: af1691ae
+  verdict: revision_required_docs_only
+  functional_verdict: >-
+    Compose env/resource implementation and independent render, settings,
+    preparation, publication and UI checks pass. Live low-limit refusal and
+    full-inventory recovery pass: 35 members, 7112420 stored rows and eleven
+    rendered charts. No capacity code rework is requested. Only the documented
+    guide revision remains in this task.
+  evidence: .ai/plans/codex/76-theiss-development-import-limits.md
+revision_instructions:
+  scope: Documentation only; preserve the accepted Compose/settings implementation.
+  required:
+    - >-
+      Correct every powershell-fenced command in docker-capacity.md that uses
+      Bash backslash continuation. Prefer complete one-line Docker commands;
+      retain valid PowerShell pipeline formatting. The documented production
+      invocation currently sends a literal backslash to docker, then fails
+      because -f is treated as a command. Reproduced with a fake docker function;
+      no real deployment was touched.
+    - >-
+      Make the ordinary production example include --profile production for the
+      edge, consistent with the main deployment entry point, and use the explicit
+      production env file. Explain a deliberate API-only variant separately if
+      retained. Keep capacity-only changes separate from image deployment.
+    - >-
+      Check the guide's distinction between changing env on an existing image
+      and delivering the new 205 code. Env-only changes do not require rebuilding;
+      an old worker image still needs the new application image to show the new
+      detail. Do not imply env recreation upgrades old code.
+    - >-
+      Document the existing CSV loader's 1073741824-byte (1 GiB) per-file
+      supported ceiling in the expanded-member row. Do not describe arbitrary
+      positive expanded limits as supported. Task 206 adds the corresponding
+      startup guard; the current downstream loader ceiling already exists.
+  validation: >-
+    Exercise corrected command blocks with PowerShell and a controlled docker
+    stub or owned read-only Compose renders. Prove --env-file, -f and all other
+    arguments belong to one invocation and no literal backslash is forwarded.
+    Verify local Markdown links. Do not add a new test framework or rerun a full
+    backend suite, 35-file import or benchmark for this prose-only revision.
+  ownership: >-
+    Update this existing 204 task; do not create another capacity task. Codex
+    owns live acceptance. Do not edit the user's .env or running containers.
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/76-theiss-development-import-limits.md
@@ -45,6 +90,8 @@ files:
     optional: true
     purpose: Retire or adapt only the superseded 204 launcher tests; no duplicate test suite.
   - path: docs/11-guides/docker.md
+  - path: docs/11-guides/docker-capacity.md
+    purpose: Correct the shipped operational commands and deployment distinction.
   - path: docs/11-guides/create-dashboard.md
 read_only_references:
   - src/mkobi/config.py
