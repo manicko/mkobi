@@ -1,0 +1,42 @@
+id: '216'
+title: Verify Theiss filter behavior and compare dashboard read timings
+executor: Codex
+verification_owner: Codex
+type: verification
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['214', '215']
+blocked_by: ['214', '215']
+verifies: ['215']
+evidence_reference: .ai/research/214-theiss-dashboard-read-and-filter-baseline.md
+
+verification_steps:
+  - >-
+    One Codex verifier runs the focused frontend tests, build and lint, plus
+    relevant backend tests if the query path changed. Verify request counts,
+    both selected IDs, relevant scope changes, rapid edits and repeated Apply,
+    slow or failed responses, retries and rejection of stale responses. Use the
+    callable selection and query paths for deterministic assertions.
+  - >-
+    In the browser, confirm that categories and brands support multiple
+    checked options with stable labels and useful search and paging. Confirm
+    that a fresh or invalid audience selection waits for explicit choice and
+    Apply, an available saved selection opens automatically, and empty data
+    has its own state. Include a fixture with only one available audience and
+    no saved selection. Check filter responsiveness while requests are active.
+  - >-
+    Rerun the task 214 load scenarios in sequence on the same fixture and
+    runtime with comparable cache conditions. Compare at least three samples
+    per reported scenario and report median and range, request counts, first
+    chart and full dashboard time. Check all expected charts, their values
+    and coverage, and the consistency of summaries and exports.
+
+deliverables:
+  - .ai/research/216-theiss-dashboard-read-and-filter-verification.md
+
+pass_criteria:
+  - All task 215 behavior is verified through tests and the populated browser fixture. Report any blocked scenario explicitly.
+  - The before-and-after evidence shows fewer chart requests for multiple edits and quantifies the effect of the measured performance fix. Report any remaining latency or regression with the affected stage and scenario.
+
+failure_action: Return task 215 to rework with the failing scenario and evidence.

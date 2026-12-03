@@ -1,0 +1,66 @@
+id: '215'
+title: Apply Theiss filters together and restore valid saved selections
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['214']
+blocked_by: ['214']
+evidence_reference: .ai/research/214-theiss-dashboard-read-and-filter-baseline.md
+
+description: >-
+  Implement the approved filter workflow for the Theiss dashboard and make
+  the smallest performance fix supported by the baseline. Raise any change
+  that needs a broader architecture or analytics decision for separate review.
+
+execution:
+  - >-
+    One frontend implementor owns the selection, query and controls changes.
+    Keep draft and applied selections separate. Include the global and local
+    chart filters in the same Apply action. Edits do not dispatch chart
+    requests. Apply updates only affected scopes. A year-only change updates
+    the structure block. Applying an unchanged selection does not duplicate a
+    request. Options-only search and paging remain available during editing.
+  - >-
+    Keep filters responsive while charts update. Keep the last successful
+    charts in the same authorized data generation visibly associated with
+    their applied selection until their replacements are ready. Display
+    pending and error states, preserve draft edits, and allow retry of a
+    failed Apply. Fence superseded responses, authority changes, resets and
+    replacement publications using the existing safeguards. Keep summaries
+    and exports tied to coherent authorized results.
+  - >-
+    Show a checkbox list for categories and a searchable checkbox panel
+    for brands or the active entity dimension. Keep the panel open while
+    checking values and preserve selections and labels across searches and
+    pages. Keep existing empty selection semantics and API array fields.
+    Preserve single selection for audience, measure and grouping mode.
+  - >-
+    On open, automatically apply the saved selection only if its saved
+    audience is still valid for the active published data and existing storage
+    scope. Use authoritative option validity that does not depend on the
+    current page. Reuse existing non-audience validity rules. For an absent or
+    invalid saved audience, keep the required audience field empty, show a
+    clear prompt and wait for the user to choose and click Apply. This also
+    applies when there is only one available audience. Preserve the package's
+    require_choice policy. Never set All 18+ or any other audience as a
+    default. Distinguish no published data from a missing selection, a pending
+    validity check and an options request failure.
+  - >-
+    If task 214 supports a bounded backend fix, one backend implementor
+    handles it and checks result parity. Frontend and backend edits may run
+    in parallel only when they touch independent files and keep the API
+    contract intact. Run load-generating checks and any imports sequentially.
+
+constraints:
+  - Reuse existing request, selection storage and validity boundaries. Save applied selections within the current actor, session and dashboard scope.
+  - Preserve API parity, managed read admission, data-generation checks, and current metric and coverage definitions. Keep resource and timeout limits unless a separate decision authorizes a change.
+  - Keep changes scoped to the approved behavior and the measured performance cause. Follow the repository configuration standard for any affected settings.
+
+acceptance_criteria:
+  - Multiple draft edits produce zero chart requests. Apply sends both selected category or entity IDs in the relevant scoped requests. An unrelated scope is not queried.
+  - Filter edits remain usable during loading. Selected checkbox values survive option paging, search and slow or failed chart responses.
+  - A valid saved selection loads charts automatically. Missing or invalid saved audience requires explicit choice, including with a single available option. No chart query precedes accepted audience validity on restore.
+  - Existing callable query and selection paths cover the behavior without browser automation. Add focused regression coverage where existing tests cannot exercise it.
