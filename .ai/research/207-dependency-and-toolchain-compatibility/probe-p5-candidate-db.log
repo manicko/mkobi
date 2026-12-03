@@ -1,0 +1,46 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.14, pytest-9.1.0, pluggy-1.6.0
+rootdir: C:\Users\Om\AppData\Local\Temp\opencode\mkobi-207-probe
+configfile: pyproject.toml
+plugins: anyio-4.13.0, asyncio-1.4.0, cov-7.1.0, mock-3.15.1, xdist-3.8.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 443 items
+
+tests\test_data_csv_loader.py ..................F.........................................
+tests\test_data_validator.py ..............................................
+tests\test_data_transformations.py ..................................................................................................................
+tests\test_aggregation_service.py ........................................
+tests\dashboard_packages\test_batch_preparation.py ..................................
+tests\dashboard_packages\test_batch_blank_diagnostics.py ....................
+tests\dashboard_packages\test_batch_null_aggregates.py ........................
+tests\dashboard_packages\test_batch_lazy_loader.py ............
+tests\dashboard_packages\test_theiss_preprocessing.py ..........................
+tests\dashboard_packages\test_theiss_numeric_input.py ...................................................................
+
+================================== FAILURES ===================================
+____ TestCSVLoaderTypeTransformations.test_apply_type_transformations_date ____
+
+self = <tests.test_data_csv_loader.TestCSVLoaderTypeTransformations object at 0x00000191DBA6B100>
+
+    def test_apply_type_transformations_date(self):
+        """Test date type transformation."""
+        df = pl.DataFrame({"date": ["2023-01-01", "2023-01-02"]})
+        config = LoaderConfig(column_types={"date": "date"})
+        loader = CSVLoader(config=config)
+    
+        result = loader._apply_type_transformations(df)
+>       assert result["date"].dtype == pl.Date
+E       assert String == Date
+E        +  where String = shape: (2,)\nSeries: 'date' [str]\n[\n	"2023-01-01"\n	"2023-01-02"\n].dtype
+E        +  and   Date = pl.Date
+
+tests\test_data_csv_loader.py:196: AssertionError
+------------------------------ Captured log call ------------------------------
+WARNING  mkobi.data.loaders.loader:loader.py:590 Failed to transform column 'date' to type 'date': casting from string to date is not supported.
+It was removed in Polars 2.0. Use `str.to_date()` instead.
+
+This error occurred in the following expression:
+	col("date").strict_cast(Date)
+=========================== short test summary info ===========================
+FAILED tests/test_data_csv_loader.py::TestCSVLoaderTypeTransformations::test_apply_type_transformations_date
+================== 1 failed, 442 passed in 88.43s (0:01:28) ===================

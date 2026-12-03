@@ -1,0 +1,4 @@
+command: inject src/__probe_typecheck.ts (export const probeValue: number = 'not a number';) then npx tsc -b --force
+src/__probe_typecheck.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.
+exit=1
+after removing the injected file, npx tsc -b --force exit=0

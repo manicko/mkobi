@@ -1,0 +1,2 @@
+command: npx tsc -b --force  (typescript alias 6.0.2 API, @typescript/native 7.0.2, tsc6 6.0.3)
+exit=0

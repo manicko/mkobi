@@ -1,0 +1,20 @@
+
+> frontend@0.0.0 lint
+> eslint .
+
+
+Oops! Something went wrong! :(
+
+ESLint: 10.3.0
+
+TypeError: Cannot read properties of undefined (reading 'Cjs')
+    at Object.<anonymous> (C:\Users\Om\AppData\Local\Temp\opencode\mkobi-207-probe\frontend\node_modules\typescript-eslint\node_modules\@typescript-eslint\typescript-estree\dist\create-program\shared.js:59:18)
+    at Module._compile (node:internal/modules/cjs/loader:1830:14)
+    at Object..js (node:internal/modules/cjs/loader:1961:10)
+    at Module.load (node:internal/modules/cjs/loader:1553:32)
+    at Module._load (node:internal/modules/cjs/loader:1355:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.require (node:internal/modules/cjs/loader:1576:12)
+    at require (node:internal/modules/helpers:153:16)
+    at Object.<anonymous> (C:\Users\Om\AppData\Local\Temp\opencode\mkobi-207-probe\frontend\node_modules\typescript-eslint\node_modules\@typescript-eslint\typescript-estree\dist\create-program\getWatchProgramsForProjects.js:45:18)
+    at Module._compile (node:internal/modules/cjs/loader:1830:14)

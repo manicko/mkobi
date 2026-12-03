@@ -1,0 +1,7 @@
+dtype after: String
+Failed to transform column 'dt' to type 'datetime': casting from string to datetime is not supported.
+It was removed in Polars 2.0. Use `str.to_datetime()` instead.
+
+This error occurred in the following expression:
+	col("dt").strict_cast(Datetime('\u03bcs'))
+

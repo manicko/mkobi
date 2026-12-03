@@ -1,0 +1,10 @@
+Resolved 2 packages in 768ms
+Downloading polars-runtime-32 (48.9MiB)
+ Downloaded polars-runtime-32
+Prepared 2 packages in 6.96s
+Uninstalled 2 packages in 190ms
+Installed 2 packages in 357ms
+ - polars==1.41.2
+ + polars==2.2.0
+ - polars-runtime-32==1.41.2
+ + polars-runtime-32==2.2.0

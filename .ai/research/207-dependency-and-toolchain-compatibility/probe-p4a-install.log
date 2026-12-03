@@ -1,0 +1,33 @@
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: frontend@0.0.0
+npm warn Found: typescript@6.0.3
+npm warn node_modules/typescript
+npm warn   peer typescript@">=4.8.4 <6.1.0" from @typescript-eslint/eslint-plugin@8.59.2
+npm warn   node_modules/@typescript-eslint/eslint-plugin
+npm warn     @typescript-eslint/eslint-plugin@"8.59.2" from typescript-eslint@8.59.2
+npm warn     node_modules/typescript-eslint
+npm warn   9 more (@typescript-eslint/parser, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer typescript@">=4.8.4 <6.1.0" from typescript-eslint@8.59.2
+npm warn node_modules/typescript-eslint
+npm warn   dev typescript-eslint@"^8.58.2" from the root project
+npm warn ERESOLVE overriding peer dependency
+npm warn ERESOLVE overriding peer dependency
+npm warn ERESOLVE overriding peer dependency
+npm warn ERESOLVE overriding peer dependency
+npm warn ERESOLVE overriding peer dependency
+npm warn ERESOLVE overriding peer dependency
+npm warn ERESOLVE overriding peer dependency
+
+added 10 packages, removed 9 packages, changed 1 package, and audited 630 packages in 8s
+
+108 packages are looking for funding
+  run `npm fund` for details
+
+25 vulnerabilities (1 low, 13 moderate, 8 high, 3 critical)
+
+To address all issues, run:
+  npm audit fix
+
+Run `npm audit` for details.

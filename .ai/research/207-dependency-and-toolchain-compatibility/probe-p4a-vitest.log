@@ -1,0 +1,9 @@
+
+ RUN  v4.1.7 C:/Users/Om/AppData/Local/Temp/opencode/mkobi-207-probe/frontend
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  17:00:16
+   Duration  4.46s (transform 106ms, setup 390ms, import 80ms, tests 5ms, environment 3.68s)
+

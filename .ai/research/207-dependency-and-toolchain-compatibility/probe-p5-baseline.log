@@ -1,0 +1,54 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.14, pytest-9.1.0, pluggy-1.6.0
+rootdir: C:\Users\Om\AppData\Local\Temp\opencode\mkobi-207-probe
+configfile: pyproject.toml
+plugins: anyio-4.13.0, asyncio-1.4.0, cov-7.1.0, mock-3.15.1, xdist-3.8.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 399 items / 2 errors
+
+=================================== ERRORS ====================================
+__ ERROR collecting tests/dashboard_packages/test_batch_blank_diagnostics.py __
+ImportError while importing test module 'C:\Users\Om\AppData\Local\Temp\opencode\mkobi-207-probe\tests\dashboard_packages\test_batch_blank_diagnostics.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+tests\dashboard_packages\test_batch_blank_diagnostics.py:20: in <module>
+    from mkobi.api.deps import get_db_dependency, get_ingestion_batch_service
+src\mkobi\api\__init__.py:3: in <module>
+    from mkobi.api import routes
+src\mkobi\api\routes\__init__.py:3: in <module>
+    from mkobi.api.routes import (
+src\mkobi\api\routes\ingestion_batches.py:9: in <module>
+    from mkobi.api.deps import get_db_dependency, get_ingestion_batch_service
+src\mkobi\api\deps.py:19: in <module>
+    from mkobi.services.ingestion_batch_service import IngestionBatchService
+src\mkobi\services\ingestion_batch_service.py:65: in <module>
+    from mkobi.services.file_processing import validate_file
+src\mkobi\services\file_processing.py:11: in <module>
+    import magic
+.venv\Lib\site-packages\magic\__init__.py:209: in <module>
+    libmagic = loader.load_lib()
+               ^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\magic\loader.py:49: in load_lib
+    raise ImportError('failed to find libmagic.  Check your installation')
+E   ImportError: failed to find libmagic.  Check your installation
+___ ERROR collecting tests/dashboard_packages/test_batch_null_aggregates.py ___
+ImportError while importing test module 'C:\Users\Om\AppData\Local\Temp\opencode\mkobi-207-probe\tests\dashboard_packages\test_batch_null_aggregates.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+tests\dashboard_packages\test_batch_null_aggregates.py:48: in <module>
+    from mkobi.services.ingestion_batch_service import IngestionBatchService
+src\mkobi\services\ingestion_batch_service.py:65: in <module>
+    from mkobi.services.file_processing import validate_file
+src\mkobi\services\file_processing.py:11: in <module>
+    import magic
+.venv\Lib\site-packages\magic\__init__.py:209: in <module>
+    libmagic = loader.load_lib()
+               ^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\magic\loader.py:49: in load_lib
+    raise ImportError('failed to find libmagic.  Check your installation')
+E   ImportError: failed to find libmagic.  Check your installation
+=========================== short test summary info ===========================
+ERROR tests/dashboard_packages/test_batch_blank_diagnostics.py
+ERROR tests/dashboard_packages/test_batch_null_aggregates.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 2 errors during collection !!!!!!!!!!!!!!!!!!!
+============================== 2 errors in 3.47s ==============================
