@@ -239,7 +239,7 @@ The dry run produces these as `renovate/typescript-toolchain` and `renovate/mui-
 
 ### Containment
 
-Task 207 owns the runtime and toolchain compatibility decision, and its matrix is accepted (a Tech Lead decision, subject to the Codex verification gate); the evidence is `.ai/research/207-dependency-and-toolchain-compatibility.md`. The holds below remain for the other images and toolchain majors; the nginx edge base was manually qualified and adopted by task 236, with the evidence in `.ai/research/236-nginx-edge-qualification/qualification.md`. Renovate keeps `nginx` disabled, so the next nginx refresh is a manual decision. Only a Tech Lead-approved upgrade task changes the remaining holds, and the Tech Lead owns that decision:
+Task 207 owns the runtime and toolchain compatibility decision, and its matrix is accepted (a Tech Lead decision, subject to the Codex verification gate); the evidence is `.ai/research/207-dependency-and-toolchain-compatibility.md`. The holds below remain in place for `node`, `python`, `postgres`, `redis` and `nginx`, and for the toolchain majors; the nginx **base image** was manually qualified and adopted by task 236 (evidence: `.ai/research/236-nginx-edge-qualification/qualification.md`), which means the next nginx refresh is a deliberate manual decision, not that the hold was lifted. Only a Tech Lead-approved upgrade task changes the holds, and the Tech Lead owns that decision:
 
 | Held | Rule | Until |
 | --- | --- | --- |
@@ -271,7 +271,7 @@ Discovery covers exactly the expected inputs:
 
 `uv.lock` is not a separate manager: the `pep621` manager reports each dependency with `depType: uv.lock`, so the locked version is the one that moves. The npm manager logs the lockfile it pairs with each manifest, which is why the two workspaces stay separate.
 
-Digest handling is extracted, not inferred. Every digest-pinned reference carries `currentDigest` and a `replaceString` that preserves the tag and digest form. The table is anchored to revision `55ed2709`, where the extraction ran: it records what that revision pinned and is not the current pin, and the `nginx:1.27-alpine` row predates task 236's adoption of `nginx:1.30.8-alpine`.
+Digest handling is extracted, not inferred. Every digest-pinned reference carries `currentDigest` and a `replaceString` that preserves the tag and digest form. The table is anchored as accepted at `55ed2709` (the acceptance point): it records what the extraction found and is not the current pin, and the `nginx:1.27-alpine` row predates task 236's adoption of `nginx:1.30.8-alpine`.
 
 | File | Reference | `currentDigest` |
 | --- | --- | --- |

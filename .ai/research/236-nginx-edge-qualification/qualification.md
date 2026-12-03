@@ -144,7 +144,7 @@ The two genuinely new disclosures, `CVE-2026-107494` and `CVE-2026-124709`
 3.3.3 build, so they do not appear in the baseline report at all; both also have
 fixes (`3.5.10-r0` and `3.5.9-r2` respectively) that the pinned image predates.
 
-The 13 remaining HIGH rows (9 distinct advisories) therefore have upstream fixes
+The 13 open candidate rows (9 distinct advisories) therefore have upstream fixes
 but no automatic path back to this image: Renovate keeps `nginx` disabled in
 `renovate.json` and that hold is deliberate, so the next nginx refresh is a
 manual Tech Lead/release decision that re-resolves the digest at that time.
