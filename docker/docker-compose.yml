@@ -41,11 +41,16 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+    # Operator-configurable container limits. memory-swap is the combined
+    # memory+swap ceiling: set memory and swap together and keep
+    # memory-swap >= memory. UNSET reproduces the previous implicit values.
+    mem_limit: ${DB_MEMORY_BYTES:-1073741824}
+    memswap_limit: ${DB_MEMORY_SWAP_BYTES:-2147483648}
     deploy:
       resources:
         limits:
-          memory: 1G
-          cpus: '1.0'
+          memory: "${DB_MEMORY_BYTES:-1073741824}"
+          cpus: "${DB_CPUS:-1.0}"
         reservations:
           memory: 512M
 
@@ -185,6 +190,18 @@ services:
       RATE_LIMITER_FAIL_CLOSED: ${RATE_LIMITER_FAIL_CLOSED:-true}
       UPLOAD__MAX_FILE_SIZE_MB: ${UPLOAD__MAX_FILE_SIZE_MB:-100}
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
+      # Managed batch admission capacity, shared by the API and the worker.
+      # UNSET keeps the conservative application defaults; set a key in the
+      # project --env-file to override it. Byte counts are raw integers.
+      MANAGED_BATCH__MAX_MEMBERS: "${MANAGED_BATCH__MAX_MEMBERS:-64}"
+      MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES: "${MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES:-104857600}"
+      MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES: "${MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES:-536870912}"
+      MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES: "${MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES:-104857600}"
+      MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES: "${MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES:-104857600}"
+      MANAGED_BATCH__MAX_INTERMEDIATE_BYTES: "${MANAGED_BATCH__MAX_INTERMEDIATE_BYTES:-134217728}"
+      MANAGED_BATCH__MAX_AGGREGATE_ROWS: "${MANAGED_BATCH__MAX_AGGREGATE_ROWS:-250000}"
+      MANAGED_BATCH__CHUNK_ROWS: "${MANAGED_BATCH__CHUNK_ROWS:-2000}"
+      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "${MANAGED_BATCH__JOB_TIMEOUT_SECONDS:-900}"
       # AUTO_MIGRATE removed - migrations handled by dedicated migrate service
     volumes:
       - app_data:/app/data
@@ -287,6 +304,18 @@ services:
       UPLOAD__MAX_FILE_SIZE_MB: ${UPLOAD__MAX_FILE_SIZE_MB:-100}
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
       AUTO_MIGRATE: "false"
+      # Managed batch admission capacity, shared by the API and the worker.
+      # UNSET keeps the conservative application defaults; set a key in the
+      # project --env-file to override it. Byte counts are raw integers.
+      MANAGED_BATCH__MAX_MEMBERS: "${MANAGED_BATCH__MAX_MEMBERS:-64}"
+      MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES: "${MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES:-104857600}"
+      MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES: "${MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES:-536870912}"
+      MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES: "${MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES:-104857600}"
+      MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES: "${MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES:-104857600}"
+      MANAGED_BATCH__MAX_INTERMEDIATE_BYTES: "${MANAGED_BATCH__MAX_INTERMEDIATE_BYTES:-134217728}"
+      MANAGED_BATCH__MAX_AGGREGATE_ROWS: "${MANAGED_BATCH__MAX_AGGREGATE_ROWS:-250000}"
+      MANAGED_BATCH__CHUNK_ROWS: "${MANAGED_BATCH__CHUNK_ROWS:-2000}"
+      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "${MANAGED_BATCH__JOB_TIMEOUT_SECONDS:-900}"
     volumes:
       - app_data:/app/data
       - ../alembic:/app/alembic:ro
@@ -334,11 +363,16 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+    # Operator-configurable container limits. memory-swap is the combined
+    # memory+swap ceiling: set memory and swap together and keep
+    # memory-swap >= memory. UNSET reproduces the previous implicit values.
+    mem_limit: ${WORKER_MEMORY_BYTES:-536870912}
+    memswap_limit: ${WORKER_MEMORY_SWAP_BYTES:-1073741824}
     deploy:
       resources:
         limits:
-          memory: 512M
-          cpus: '0.5'
+          memory: "${WORKER_MEMORY_BYTES:-536870912}"
+          cpus: "${WORKER_CPUS:-0.5}"
         reservations:
           memory: 256M
 

@@ -506,6 +506,10 @@ See [Deployment](../10-deployment/deployment.md) for the nginx configuration.
 
 ## Environment Configuration
 
+Managed-import admission capacity (`MANAGED_BATCH__*`) and the `rq-worker`/`db`
+resource variables (`WORKER_*`, `DB_*`) are optional and documented in
+[Import capacity and container resources](docker-capacity.md).
+
 ### Which .env File to Use
 
 | File | Purpose | Values |
@@ -596,6 +600,7 @@ are allowed.
 | `APP_HOST_PORT` | Host port for the dev `app` (default `8010`); read by the development compose via `${APP_HOST_PORT:-8010}` |
 | `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT`, `TEST_APP_HOST_PORT` | Host ports for the test stack (defaults `15434`, `6381`, `8001`). Read only by `docker/docker-compose.test.yml`, which runs without `--env-file`, so they are supplied by shell export, not from `.env`. See [Published Host Ports](#published-host-ports) |
 | `CORS_ORIGINS` | Allowed origins. Defaults to `["http://localhost:5173"]` in the base file, `["http://localhost:3000"]` in the dev override. No YAML layer supplies origins; the base default is a placeholder the production and staging tiers refuse — see [Required Variables](#cors_origins-is-required-in-practice) |
+| `MANAGED_BATCH__*`, `WORKER_*`, `DB_*` | Optional managed-import capacity and container resources with conservative defaults; see [Import capacity and container resources](docker-capacity.md) |
 
 > **`RECREATE_TEST_DB=true` now fails in the production-pinned base stack.** Since
 > the least-privilege change, `app` and `rq-worker` run as `mkobi_app` and no longer

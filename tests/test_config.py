@@ -2672,8 +2672,25 @@ class TestManagedBatchSettings:
 
     def test_nested_environment_override_preserves_legacy_settings(self, monkeypatch):
         from mkobi.config import Settings
+
+        # The capacity workflow documents these names in a developer .env, so
+        # isolate the case from ambient capacity: only the deadline is pinned.
+        # Without this, a configured shell or a padded .env makes the legacy
+        # default assertions below fail on the developer's machine.
+        for key in (
+            "MANAGED_BATCH__MAX_MEMBERS",
+            "MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES",
+            "MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES",
+            "MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES",
+            "MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES",
+            "MANAGED_BATCH__MAX_INTERMEDIATE_BYTES",
+            "MANAGED_BATCH__MAX_AGGREGATE_ROWS",
+            "MANAGED_BATCH__CHUNK_ROWS",
+        ):
+            monkeypatch.delenv(key, raising=False)
         monkeypatch.setenv("MANAGED_BATCH__JOB_TIMEOUT_SECONDS", "600")
-        settings = Settings()
+        # _env_file=None keeps a repository .env out of the test as well.
+        settings = Settings(_env_file=None)
         assert settings.managed_batch.job_timeout_seconds == 600
         assert settings.upload.max_file_size_mb == 100
         assert settings.managed_batch.max_members == 64

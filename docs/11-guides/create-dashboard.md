@@ -331,6 +331,11 @@ the equivalent endpoint below.
 - Maximum file size enforced on the backend (including during streaming writes), measured on the **decompressed** stream for `.csv.gz`
 - Rate limiting enforced on the upload endpoint
 
+For a managed package batch, the binding bound is the `MANAGED_BATCH__*`
+admission envelope, not the legacy `UPLOAD__MAX_FILE_SIZE_MB`. Units, defaults,
+the approved full-import example, verification and recovery are in
+[Import capacity and container resources](docker-capacity.md).
+
 **Upload modes:**
 
 - **overwrite** — Clears all existing aggregated data for the dashboard, then stores new aggregates
@@ -465,6 +470,8 @@ Common issues and their resolutions:
 - Check that the file content matches allowed MIME types (server-side detection)
 - Ensure file size is within backend limits
 - Confirm you have Editor+ role on the dashboard
+- For a managed batch, check the [import capacity](docker-capacity.md) envelope;
+  raising only `UPLOAD__MAX_FILE_SIZE_MB` does not enable a full import
 
 **Processing stuck in `processing` state:**
 
