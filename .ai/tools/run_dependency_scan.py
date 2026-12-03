@@ -922,6 +922,46 @@ def _write_summary(out_dir: Path, summary: dict[str, Any]) -> None:
     )
 
 
+def _build_summary(
+    *,
+    verdict: str,
+    exit_code: int,
+    now: datetime,
+    revision: str,
+    worktree_clean: bool | None,
+    daemon: dict[str, str],
+    scanner: dict[str, str],
+    options: argparse.Namespace,
+    db: dict[str, Any],
+    targets: Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    """Build the summary document shared by every exit path.
+
+    Key order is part of the artifact contract: the offline-unavailable path and
+    the completed-scan path must serialize the same document shape, so a future
+    field is added here exactly once.
+    """
+    return {
+        "schema_version": 1,
+        "generated_at": _utc_stamp(now),
+        "verdict": verdict,
+        "exit_code": exit_code,
+        "git_revision": revision,
+        "git_worktree_clean": worktree_clean,
+        "daemon": daemon,
+        "release_identity_note": _RELEASE_IDENTITY_NOTE,
+        "scanner": scanner,
+        "severity_threshold": [
+            severity for severity in _SEVERITY_ORDER if severity in options.severity_set
+        ],
+        "offline": options.offline,
+        "allow_stale_db": options.allow_stale_db,
+        "db": db,
+        "targets": list(targets),
+        "errors": _collect_errors(targets, db),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
@@ -944,90 +984,78 @@ def _validate_lockfiles(repo_root: Path) -> list[Path]:
     return [Path(relative) for relative in DEFAULT_LOCKFILES]
 
 
-def _run(
-    options: argparse.Namespace,
-    runner: ProcessRunner,
-    repo_root: Path,
-    cache_dir: Path,
-) -> int:
-    """Execute one scan run and return the process exit code."""
-    now = datetime.now(UTC)
-    out_dir = (
-        Path(options.output).expanduser().resolve()
-        if options.output
-        else _default_output_dir(repo_root, now)
-    )
-    lockfiles = _validate_lockfiles(repo_root)
-    revision = _git_revision(runner, repo_root)
-    worktree_clean = _git_worktree_clean(runner, repo_root)
-    daemon = _daemon_snapshot(runner)
+def _resolve_output_dir(
+    options: argparse.Namespace, repo_root: Path, now: datetime
+) -> Path:
+    """Return the requested report directory or the timestamped default."""
+    if options.output:
+        return Path(options.output).expanduser().resolve()
+    return _default_output_dir(repo_root, now)
 
-    scanner = {
-        "image": options.trivy_image,
-        "version": _scanner_version(options.trivy_image),
+
+def _offline_unavailable_db() -> dict[str, Any]:
+    """Return the database block for a cache-missing offline run."""
+    return {
+        "status": "offline_unavailable",
+        "version": None,
+        "updated_at": None,
+        "next_update": None,
+        "downloaded_at": None,
     }
 
-    if options.offline and not _cache_warm(cache_dir):
-        db = {
-            "status": "offline_unavailable",
-            "version": None,
-            "updated_at": None,
-            "next_update": None,
-            "downloaded_at": None,
-        }
-        targets = [
-            {
-                "target": relative.as_posix(),
-                "kind": "lockfile",
-                "report": f"{_lock_report_slug(relative)}.json",
-                "sha256": _sha256(repo_root / relative),
-                "status": "unavailable",
-                "error": "db_unavailable_offline",
-                "findings": [],
-                "finding_count": 0,
-            }
-            for relative in lockfiles
-        ]
-        targets += [
-            {
-                "target": reference,
-                "kind": "image",
-                "report": f"{_image_report_slug(reference)}.json",
-                "status": "unavailable",
-                "error": "db_unavailable_offline",
-                "findings": [],
-                "finding_count": 0,
-            }
-            for reference in options.image_refs
-        ]
-        summary = {
-            "schema_version": 1,
-            "generated_at": _utc_stamp(now),
-            "verdict": "unavailable",
-            "exit_code": EXIT_UNAVAILABLE,
-            "git_revision": revision,
-            "git_worktree_clean": worktree_clean,
-            "daemon": daemon,
-            "release_identity_note": _RELEASE_IDENTITY_NOTE,
-            "scanner": scanner,
-            "severity_threshold": [
-                severity for severity in _SEVERITY_ORDER if severity in options.severity_set
-            ],
-            "offline": options.offline,
-            "allow_stale_db": options.allow_stale_db,
-            "db": db,
-            "targets": targets,
-            "errors": _collect_errors(targets, db),
-        }
-        _write_summary(out_dir, summary)
-        logger.error("Offline scan requested with an empty Trivy cache")
-        return EXIT_UNAVAILABLE
 
-    identities: list[tuple[str, dict[str, Any] | None]] = [
-        (reference, _resolve_image(reference, runner))
-        for reference in options.image_refs
+def _offline_unavailable_targets(
+    lockfiles: Sequence[Path], image_refs: Sequence[str], repo_root: Path
+) -> list[dict[str, Any]]:
+    """Return the unscanned target records for a cache-missing offline run."""
+    targets = [
+        {
+            "target": relative.as_posix(),
+            "kind": "lockfile",
+            "report": f"{_lock_report_slug(relative)}.json",
+            "sha256": _sha256(repo_root / relative),
+            "status": "unavailable",
+            "error": "db_unavailable_offline",
+            "findings": [],
+            "finding_count": 0,
+        }
+        for relative in lockfiles
     ]
+    targets += [
+        {
+            "target": reference,
+            "kind": "image",
+            "report": f"{_image_report_slug(reference)}.json",
+            "status": "unavailable",
+            "error": "db_unavailable_offline",
+            "findings": [],
+            "finding_count": 0,
+        }
+        for reference in image_refs
+    ]
+    return targets
 
+
+def _resolve_identities(
+    references: Sequence[str], runner: ProcessRunner
+) -> list[tuple[str, dict[str, Any] | None]]:
+    """Resolve every image reference to its recorded identity, or ``None``."""
+    return [(reference, _resolve_image(reference, runner)) for reference in references]
+
+
+def _run_targets(
+    lockfiles: Sequence[Path],
+    identities: Sequence[tuple[str, dict[str, Any] | None]],
+    *,
+    repo_root: Path,
+    cache_dir: Path,
+    out_dir: Path,
+    options: argparse.Namespace,
+    runner: ProcessRunner,
+    revision: str,
+    worktree_clean: bool | None,
+) -> list[dict[str, Any]]:
+    """Scan every lockfile and resolved image, preserving target order."""
     targets: list[dict[str, Any]] = []
     for relative in lockfiles:
         targets.append(
@@ -1067,30 +1095,76 @@ def _run(
                 worktree_clean=worktree_clean,
             )
         )
+    return targets
 
+
+def _run(
+    options: argparse.Namespace,
+    runner: ProcessRunner,
+    repo_root: Path,
+    cache_dir: Path,
+) -> int:
+    """Execute one scan run and return the process exit code."""
+    now = datetime.now(UTC)
+    out_dir = _resolve_output_dir(options, repo_root, now)
+    lockfiles = _validate_lockfiles(repo_root)
+    revision = _git_revision(runner, repo_root)
+    worktree_clean = _git_worktree_clean(runner, repo_root)
+    daemon = _daemon_snapshot(runner)
+    scanner = {
+        "image": options.trivy_image,
+        "version": _scanner_version(options.trivy_image),
+    }
+
+    if options.offline and not _cache_warm(cache_dir):
+        targets = _offline_unavailable_targets(
+            lockfiles, options.image_refs, repo_root
+        )
+        db = _offline_unavailable_db()
+        summary = _build_summary(
+            verdict="unavailable",
+            exit_code=EXIT_UNAVAILABLE,
+            now=now,
+            revision=revision,
+            worktree_clean=worktree_clean,
+            daemon=daemon,
+            scanner=scanner,
+            options=options,
+            db=db,
+            targets=targets,
+        )
+        _write_summary(out_dir, summary)
+        logger.error("Offline scan requested with an empty Trivy cache")
+        return EXIT_UNAVAILABLE
+
+    identities = _resolve_identities(options.image_refs, runner)
+    targets = _run_targets(
+        lockfiles,
+        identities,
+        repo_root=repo_root,
+        cache_dir=cache_dir,
+        out_dir=out_dir,
+        options=options,
+        runner=runner,
+        revision=revision,
+        worktree_clean=worktree_clean,
+    )
     db = _db_snapshot(
         _read_db_metadata(cache_dir), allow_stale=options.allow_stale_db, now=now
     )
     verdict, exit_code = _verdict_for(targets, db)
-    summary = {
-        "schema_version": 1,
-        "generated_at": _utc_stamp(now),
-        "verdict": verdict,
-        "exit_code": exit_code,
-        "git_revision": revision,
-        "git_worktree_clean": worktree_clean,
-        "daemon": daemon,
-        "release_identity_note": _RELEASE_IDENTITY_NOTE,
-        "scanner": scanner,
-        "severity_threshold": [
-            severity for severity in _SEVERITY_ORDER if severity in options.severity_set
-        ],
-        "offline": options.offline,
-        "allow_stale_db": options.allow_stale_db,
-        "db": db,
-        "targets": targets,
-        "errors": _collect_errors(targets, db),
-    }
+    summary = _build_summary(
+        verdict=verdict,
+        exit_code=exit_code,
+        now=now,
+        revision=revision,
+        worktree_clean=worktree_clean,
+        daemon=daemon,
+        scanner=scanner,
+        options=options,
+        db=db,
+        targets=targets,
+    )
     _write_summary(out_dir, summary)
     logger.info("Scan verdict: %s (exit %d); reports in %s", verdict, exit_code, out_dir)
     return exit_code
