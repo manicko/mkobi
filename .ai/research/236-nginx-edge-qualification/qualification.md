@@ -16,16 +16,17 @@
 | Tag | `nginx:1.30.8-alpine` |
 | Index digest (OCI image index) | `sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3` |
 | amd64 manifest digest | `sha256:0616b208d25086f7a903e993626c56193787307fec4423bf7d3ce77194d2b1c5` |
-| Source | `docker buildx imagetools inspect nginx:1.30.8-alpine --format '{{.Manifest.Digest}}'` and `docker manifest inspect --verbose nginx:1.30.8-alpine` on 2026-12-03 |
+| Source | Index digest from `docker buildx imagetools inspect nginx:1.30.8-alpine --format '{{.Manifest.Digest}}'`; the amd64 descriptor from a `docker manifest inspect --verbose nginx:1.30.8-alpine` read on 2026-12-03 taken before the rate limit. A later platform-list `docker manifest inspect` re-query returned `429 Too Many Requests` (kept in `02-manifest.err`); no data is used from that failed call. |
 | Newer 1.30.x? | No — nginx.org/en/download.html listed stable **1.30.8** (mainline 1.31.10) on 2026-12-03 |
 | `stable-alpine` | Not used; it is a floating alias that resolves to the same index digest today |
 
 Docker Hub answered `429 Too Many Requests` to the anonymous pull during this
-qualification (registry rate limit, not a missing image). The identical index
-digest was pulled from `mirror.gcr.io/library/nginx` (reported digest
-`sha256:8eb04fe3…`) and tagged locally as `nginx:1.30.8-alpine`; the Dockerfile
-pin and every recorded digest are the official `docker.io` values from the
-registry metadata above. No digest was hand-edited or invented.
+qualification (registry rate limit, not a missing image), and to later
+`docker manifest inspect` re-queries. The identical index digest was pulled from
+`mirror.gcr.io/library/nginx` (reported digest `sha256:8eb04fe3…`) and tagged
+locally as `nginx:1.30.8-alpine`; the Dockerfile pin and every recorded digest
+are the official `docker.io` values from the registry metadata above. No digest
+was hand-edited or invented.
 
 ## Image identity (gate step 8)
 
@@ -143,6 +144,11 @@ The two genuinely new disclosures, `CVE-2026-107494` and `CVE-2026-124709`
 3.3.3 build, so they do not appear in the baseline report at all; both also have
 fixes (`3.5.10-r0` and `3.5.9-r2` respectively) that the pinned image predates.
 
+The 13 remaining HIGH rows (9 distinct advisories) therefore have upstream fixes
+but no automatic path back to this image: Renovate keeps `nginx` disabled in
+`renovate.json` and that hold is deliberate, so the next nginx refresh is a
+manual Tech Lead/release decision that re-resolves the digest at that time.
+
 ## Live composed smoke (gate step 12)
 
 `docker compose -p mkobi --env-file C:\py_dev\mkobi\.env -f docker/docker-compose.yml --profile production up -d --no-deps --force-recreate nginx`
@@ -153,7 +159,7 @@ fixes (`3.5.10-r0` and `3.5.9-r2` respectively) that the pinned image predates.
 | Request (Host: localhost, `http://127.0.0.1`) | Observed |
 | --- | --- |
 | `/` | `200 OK`, `Content-Type: text/html`, body contains `<div id="root"></div>` and `/assets/index-Ciwajx1W.js`; exactly one CSP header equal to the expected policy; `Server: nginx/1.30.8` |
-| `/assets/index-Ciwajx1W.js` | `200 OK`, `Content-Type: application/javascript`, 24,466 bytes, body ≠ index body |
+| `/assets/index-Ciwajx1W.js` | `200 OK`, `Content-Type: application/javascript`, `Content-Length: 24468` (24,468-byte body; 24,466 characters after UTF-8 decoding), body ≠ index body |
 | `/assets/absent-b6128b60-d67b-4968-a78b-2f9740a393c5.js` | `200 OK`, `text/html`, body **equal to** the index body (SPA fallback) — the falsifiable negative control |
 | `/health` | `200 OK`, `Content-Type: application/json`, `{"status":"healthy","database":"connected"}` |
 | `/api/v1/auth/me` | `401 Unauthorized`, `Content-Type: application/problem+json`, `{"type":"https://api.mkobi.com/errors/authentication_failed",…,"code":"AUTHENTICATION_FAILED"}` — the app's RFC 9457 JSON, not nginx HTML |

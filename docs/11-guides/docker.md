@@ -1039,7 +1039,7 @@ cleanup architecture.
 |---------|-------|---------|
 | db / test-db | postgres | 18-bookworm |
 | redis / test-redis | redis | 7.4-alpine |
-| nginx | nginx | 1.30-alpine |
+| nginx | nginx | 1.30.8-alpine |
 | frontend-builder / frontend | node | 20-alpine |
 
 To update image versions, check Docker Hub for the latest tags and change them
