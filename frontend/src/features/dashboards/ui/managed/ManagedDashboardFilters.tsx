@@ -547,19 +547,25 @@ function SelectControl({
 }: SelectControlProps) {
   const labelId = useId()
   const invalid = invalidValues.length > 0
-  const selectable = value !== null && (allowEmpty || options.some((option) => option.value === value))
-  // An accepted off-page value keeps its label as a read-only display row; it is
-  // never a selectable option and the request value is unchanged.
-  const offPageLabel = selectable && !options.some((option) => option.value === value)
+  const onPage = value !== null && options.some((option) => option.value === value)
+  // A required single select has no empty item, and the API excludes a control's
+  // own selected values from its page (`exclude_own_selection_from_options`), so
+  // the current value is routinely absent from `options`. It is still displayable
+  // when `offPageOptionLabel` can prove a label: a page label, a retained
+  // presentation label, or — for a row option control only — the value the
+  // accepted relation evidences. An opaque parameter id resolves to nothing, so
+  // this never invents a label for one.
+  const offPageLabel = value !== null && !onPage
     ? offPageOptionLabel(value, options, rowOptionControl, acceptedValidValues, selectedLabels)
     : undefined
+  const displayable = value !== null && (allowEmpty || onPage || offPageLabel !== undefined)
   return (
     <FormControl fullWidth size="small" error={invalid}>
       <InputLabel id={labelId} shrink>{label}</InputLabel>
       <Select
         labelId={labelId}
         label={label}
-        value={selectable ? value : ''}
+        value={displayable ? value : ''}
         displayEmpty
         onChange={(event: SelectChangeEvent<string>) => {
           const next = event.target.value
@@ -572,7 +578,7 @@ function SelectControl({
             {option.label}
           </MenuItem>
         ))}
-        {selectable && offPageLabel !== undefined && (
+        {value !== null && offPageLabel !== undefined && (
           <MenuItem
             value={value}
             disabled

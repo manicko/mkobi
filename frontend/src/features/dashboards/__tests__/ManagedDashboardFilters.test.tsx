@@ -536,6 +536,18 @@ const v2Audience = makeFilter({
   field: 'audience',
   default: 'Adults 18+',
 })
+/**
+ * The shipped Theiss audience shape: `required: true`, so the field renders no
+ * empty item and `allowEmpty` is false in the V2 entity scope.
+ */
+const v2RequiredAudience = makeFilter({
+  id: 'audience',
+  label: 'Audience',
+  kind: PackageControlKind.SELECT,
+  binding: 'row',
+  field: 'audience',
+  required: true,
+})
 
 /** The two localized (label != raw ID) option pages shared by the V2 cases. */
 const v2OptionPages: Record<string, OptionPage> = {
@@ -1032,6 +1044,64 @@ describe('ManagedDashboardFilters V2 accepted selected labels (task 156 7dd97ca0
     const audience = screen.getByRole('combobox', { name: 'Audience' })
     expect(audience).toHaveTextContent('Adults 18+')
     expect(audience).not.toHaveTextContent(MANAGED_ALL_SELECTION_LABEL)
+  })
+
+  it('names a required audience the accepted relation proves even though its page excludes it', () => {
+    // Theiss's audience is `required: true`, so the field renders no empty item.
+    // The API also excludes a control's own selected value from its own page
+    // (`exclude_own_selection_from_options`), which used to leave this field blank
+    // while the accepted page proved the value valid — indistinguishable from the
+    // missing/invalid state the acceptance criterion reserves for an empty field.
+    const excludedPage: OptionPage = {
+      control_id: 'audience', total_count: 6, offset: 0, limit: 100,
+      values: [{ value: 'Adults 25+', label: 'Adults 25+' }],
+      validity: { control_id: 'audience', valid: ['Adults 18+'], invalid: [] },
+    }
+    render(
+      <ManagedDashboardFilters
+        filters={[v2RequiredAudience]}
+        topFilterIds={['audience']}
+        selections={{ audience: 'Adults 18+' }}
+        onChange={vi.fn()}
+        optionPages={{ audience: excludedPage }}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+      />,
+    )
+    const audience = screen.getByRole('combobox', { name: 'Audience' })
+    expect(audience).toHaveTextContent('Adults 18+')
+    expect(audience).not.toHaveTextContent(MANAGED_ALL_SELECTION_LABEL)
+    // The proving row is display-only: the value is not offered as a pickable option.
+    expect(screen.queryByRole('option', { name: 'Adults 18+' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a required audience blank when no accepted value proves the saved one', () => {
+    // The discriminating counterpart: an unlisted saved audience has no page label,
+    // no retained label and is absent from `validity.valid`, so the required field
+    // stays empty and only the invalid-selection message explains the state.
+    const rejectedPage: OptionPage = {
+      control_id: 'audience', total_count: 7, offset: 0, limit: 100,
+      values: [{ value: 'Adults 25+', label: 'Adults 25+' }],
+      validity: { control_id: 'audience', valid: [], invalid: ['W 99+'] },
+    }
+    render(
+      <ManagedDashboardFilters
+        filters={[v2RequiredAudience]}
+        topFilterIds={['audience']}
+        selections={{ audience: 'W 99+' }}
+        onChange={vi.fn()}
+        optionPages={{ audience: rejectedPage }}
+        invalidByControl={{ audience: ['W 99+'] }}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+      />,
+    )
+    const audience = screen.getByRole('combobox', { name: 'Audience' })
+    expect(audience).not.toHaveTextContent('W 99+')
+    expect(screen.getByText(MANAGED_INVALID_SELECTION_MESSAGE)).toBeInTheDocument()
   })
 
   it('keeps a parameter-bound single select unresolved even when validity.valid names it', () => {
