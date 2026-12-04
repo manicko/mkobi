@@ -1,0 +1,52 @@
+id: '241'
+title: Qualify RQ 3 with the current Redis server
+roadmap_milestone: M06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['207']
+
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: M06 development database, broker and frontend upgrades
+
+description: >-
+  Adopt the stable RQ 3.x line, starting with the 207 candidate 3.0.1.
+  Qualify new jobs and a matched producer and worker against the current
+  Redis server with a clean test queue.
+
+execution:
+  - >-
+    One DeepSeek implementor verifies the selected RQ release and resolves
+    the smallest required lock changes. Audit the actual enqueue, worker
+    registration, heartbeat and managed job recovery code for changed RQ
+    interfaces. Limit code changes to verified incompatibilities.
+  - >-
+    Run the existing task queue and managed recovery suites on an owned
+    Redis 7.4 and PostgreSQL test fixture. Exercise a real RQ producer and
+    worker from the same candidate revision. Verify health, new job
+    delivery, duplicate protection, job timeout and restart recovery with
+    jobs created by the candidate.
+  - >-
+    One Codex reviewer may review the delta in parallel and verifies the
+    serial run, resolved lock and live job evidence before acceptance.
+
+time_budget: >-
+  Six elapsed hours including setup and tests. Use the shared serial run
+  slot. Report any unverified worker or broker check.
+
+constraints:
+  - Keep the Redis server version and unrelated dependencies fixed for the comparison.
+  - Start with an empty queue for the dev RQ version switch. Old jobs and mixed-version workers are outside scope.
+  - Keep publication atomicity, leases, error semantics and existing tests.
+
+acceptance_criteria:
+  - >-
+    The new version resolves with a coherent minimal lock and the existing
+    queue and recovery checks pass. Real broker receipts show worker
+    registration, successful delivery, timeout and restart behavior.
+  - >-
+    Record exact versions, tested revision, owned fixture and outcome.
+    Document how to switch both dev app and worker back on a clean queue.

@@ -1,0 +1,61 @@
+id: '240'
+title: Adopt PostgreSQL 19 on a fresh development database
+roadmap_milestone: M06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['207']
+
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: M06 development database, broker and frontend upgrades
+
+description: >-
+  Move the development stack to PostgreSQL 19 with a fresh cluster. The
+  user approved starting without retained dev data. Qualify application
+  connectivity and fresh schema setup on the supported asyncpg line.
+
+execution:
+  - >-
+    One DeepSeek implementor verifies the stable PostgreSQL 19 image tag,
+    official platform digest and supported asyncpg version. Qualify the
+    asyncpg change on the current database separately where the existing
+    baseline remains supported. Pin the candidate for development and use
+    the same version in the isolated test run. Keep other dependencies
+    fixed and scope server selection to dev and its qualification stack.
+  - >-
+    On a fresh owned volume, prove role bootstrap, application and worker
+    connections, and Alembic upgrade from an empty cluster to the current
+    head. Run the existing migration drift and database/application
+    integration checks. Run one bounded managed import and query on the
+    new cluster with stock Polars so results isolate the database change.
+  - >-
+    Bring up the selected dev stack on fresh PostgreSQL 19 storage and
+    seed only the necessary test data after qualification. Verify the
+    active dev endpoint and server version. Coordinate the shared dev
+    restart and keep the PostgreSQL 18 production server selection.
+  - >-
+    One Codex reviewer may verify image and configuration scope in
+    parallel, then verifies the serial run and the active dev endpoint.
+
+time_budget: >-
+  Eight elapsed hours including setup and qualification. Share one serial
+  Docker and ingestion slot. Report missing registry or owned runtime
+  access and any checks that could not run.
+
+constraints:
+  - Use a new empty dev cluster. Existing dev storage is not a migration input.
+  - Apply the dev target only. Preserve the production PostgreSQL configuration.
+  - Preserve the current application schema, role grants and import/query behavior.
+
+acceptance_criteria:
+  - >-
+    Record the PostgreSQL and asyncpg versions, image digest and tested
+    revision. Verify a fresh migration to head, role/bootstrap behavior,
+    Alembic drift check and the selected DB-dependent tests.
+  - >-
+    The dev stack on PostgreSQL 19 starts and serves the expected result
+    from a new bounded import. Retain the prior configuration as a
+    version rollback option for a fresh dev cluster.

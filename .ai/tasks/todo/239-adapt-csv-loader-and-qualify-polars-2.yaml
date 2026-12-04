@@ -1,0 +1,76 @@
+id: '239'
+title: Preserve CSV temporal conversions and qualify Polars 2.2
+roadmap_milestone: M05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['207']
+
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: M05 Polars compatibility and deferred upgrade review
+evidence_reference: .ai/research/207-dependency-and-toolchain-compatibility/probes.md
+
+description: >-
+  Fix the legacy CSVLoader path for configured string-to-Date and
+  string-to-Datetime conversions. Qualify Polars 2.2 in a disposable
+  candidate with the existing managed and non-managed contracts.
+
+execution:
+  - >-
+    One DeepSeek implementor reproduces the 207 failure for Date and the
+    direct Datetime probe. Handle strings with Polars' temporal parsers.
+    Keep the cast for already typed and other supported inputs. Preserve
+    the baseline format, datetime unit and timezone semantics, nulls,
+    and the existing warn-and-keep-column behavior for invalid input.
+    Include a timestamp with an offset. The stock cast turns
+    2023-01-02T09:15:00+02:00 into a naive 09:15, while the explicit parser
+    produces 07:15 UTC. Preserve the existing wall time and dtype for
+    supported inputs and record any unresolved format difference.
+    Do not change the legacy worker's separate date-format path.
+  - >-
+    Verify both supported temporal conversions through CSVLoader.load_csv
+    with small real CSV fixtures and compare actual values and dtypes.
+    Check valid and invalid inputs, nulls and the behavior of already
+    typed values as appropriate to the changed seam. Confirm the new
+    regression fails on the unpatched Polars 2.2 candidate.
+  - >-
+    One DeepSeek tester, which may be the implementor, runs the existing
+    relevant 207 regression set on 1.41.2 and a disposable 2.2 install.
+    After both pass, run one sequential baseline/candidate managed import
+    pair with _18 and _19 on the same inputs and B07 limits. Compare source
+    and eligible counts, exact keys, coverage counts and diagnostics,
+    existing float tolerances, publication state and measured worker peak.
+    Record wall time and temporary I/O or memory-spill observations where
+    available. Keep the existing gzip safety and independent row-count checks.
+  - >-
+    One Codex reviewer can read the relevant Polars migration notes and
+    check the source scope in parallel, then reviews actual test and
+    import receipts after the serial runs. Record whether Polars 2.2
+    can be pinned, or the exact blocker and smallest reproduction.
+
+time_budget: >-
+  Eight elapsed hours including setup, checks and review. Stop after one
+  hour of blocked registry or disposable environment setup. Run imports
+  and load-generating checks in one serial slot. No 35-member replay.
+
+constraints:
+  - Keep the fix local to the loader's temporal conversion and focused regressions.
+  - Qualify the candidate in scratch. Keep the shared lock at the stock version during this task.
+  - Keep all import branches, limits, output, cancellation, rollback and production topology.
+
+acceptance_criteria:
+  - >-
+    The old and candidate environments agree on the covered CSVLoader
+    contract through the public entry point, and the focused regressions
+    distinguish the Polars 2.2 failure before the fix.
+  - >-
+    The candidate passes the relevant regression gate and bounded managed
+    import comparison before recommending adoption. Report comparative
+    evidence, limits and skipped cases, or an exact reason for holding the
+    pin.
+  - >-
+    Record the tested source revision, exact library versions, fixture
+    identity and rollback to the stock version.
