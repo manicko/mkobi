@@ -123,7 +123,7 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
 | Stage | Description |
 | ----- | ----------- |
 | **1. Upload** | File streamed to per-user temp tree under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` (the admission temp dir; see [Docker Guide](../11-guides/docker.md#application-data-directories) for mounted paths). MIME type and size validated; the stored extension is derived from the detector's verdict, not the caller's filename (see [What a stored artefact is called](#what-a-stored-artefact-is-called)). |
-| **2. Parse** | File read using Polars; CSV parsing config (separator, encoding, column_types) applied from `processing_config` |
+| **2. Parse** | File read using Polars; CSV parsing config (separator, encoding) applied from `processing_config`. The generic loader reads and validates the frame only — `column_types` is not a parse setting, and its casts belong to stage 3. |
 | **3. Cast and rename** | `column_types` casts applied per column, then `renames` applied. A `column_types` key naming an absent column is logged and skipped; a `date` declared without a `date_format` is not parsed, and the validator reports the uncast dtype as a warning. |
 | **4. Validate** | `DataValidator.validate(df)` runs **after** the casts and the renames, so it inspects the namespace the frame actually has. `required_columns` naming a post-rename name resolves; a `column_types` check inspects the post-cast dtype. Failures fail the run with `VALIDATION_ERROR`; warnings are carried into the completion message. |
 | **5. Transform** | Row `filters` applied, then base `groupby`, then `computed_fields` |

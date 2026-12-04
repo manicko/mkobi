@@ -4,7 +4,6 @@ This module provides a class for loading and reading CSV files,
 including support for compressed .csv.gz files.
 """
 
-import asyncio
 import gzip
 import logging
 import zlib
@@ -46,27 +45,6 @@ _MALFORMED_ARCHIVE_ERRORS: tuple[type[Exception], ...] = (
 )
 
 
-async def load_csv(filepath: Path, config: dict[str, Any] | None = None) -> pl.DataFrame:
-    """Load CSV file asynchronously.
-
-    Wrapper around synchronous CSVLoader for use in async code.
-    Supports .csv and .csv.gz files with UTF-8 encoding.
-
-    Args:
-        filepath: Path to CSV file.
-        config: Optional configuration for reading (separator, has_header, etc.).
-
-    Returns:
-        pl.DataFrame: Loaded data.
-
-    Raises:
-        FileNotFoundError: If file does not exist.
-        ValueError: If file cannot be read.
-    """
-    loader = CSVLoader(config=LoaderConfig(**config) if config else None)
-    return await asyncio.to_thread(loader.load_csv, filepath, config)
-
-
 def detect_file_type(filename: str) -> FileExtensionEnum:
     """Detect file type from filename extension.
 
@@ -101,11 +79,14 @@ def detect_file_type(filename: str) -> FileExtensionEnum:
 class CSVLoader:
     """CSV file loader.
 
-    Responsible for reading CSV files (including compressed .csv.gz),
-    validating data structure and transforming types.
-    ``lazy_threshold_mb`` chooses how the frame is built (Polars'
-    lazy query engine versus ``read_csv``), not whether the result is
-    materialised -- every path returns a ``pl.DataFrame``.
+    Responsible for reading CSV files (including compressed .csv.gz) and
+    validating the data structure (file size and required columns).
+    Column-type expectations are not applied here: ``LoaderConfig.column_types``
+    is the expected-type contract that ``DataValidator`` checks, while the
+    worker and the packaged preprocessors own the casts they declare.
+    ``lazy_threshold_mb`` chooses how the frame is built (Polars' lazy query
+    engine versus ``read_csv``), not whether the result is materialised --
+    every path returns a ``pl.DataFrame``.
 
     Attributes:
         config: Loader configuration.
@@ -192,10 +173,6 @@ class CSVLoader:
                 df.shape[0],
                 df.shape[1],
             )
-
-            # Apply type transformations
-            if self.config.column_types:
-                df = self._apply_type_transformations(df)
 
             # Check required columns
             if self.config.required_columns:
@@ -296,8 +273,7 @@ class CSVLoader:
     def load(self, file_path: Path) -> pl.DataFrame:
         """Load CSV file and return DataFrame.
 
-        Reads CSV file (supports .csv.gz), applies
-        data type transformations according to configuration.
+        Reads CSV file (supports .csv.gz).
 
         Args:
             file_path: Path to CSV file.
@@ -546,60 +522,6 @@ class CSVLoader:
         except Exception as e:
             logger.error("Error reading CSV file %s: %s", file_path, e)
             raise
-
-    def _apply_type_transformations(self, df: pl.DataFrame) -> pl.DataFrame:
-        """Apply column type transformations.
-
-        Args:
-            df: Source DataFrame.
-
-        Returns:
-            pl.DataFrame: DataFrame with transformed types.
-        """
-        logger.debug("Applying type transformations")
-
-        for column_name, target_type in self.config.column_types.items():
-            if column_name in df.columns:
-                try:
-                    if target_type == "int":
-                        df = df.with_columns(pl.col(column_name).cast(pl.Int64))
-                    elif target_type == "float":
-                        df = df.with_columns(pl.col(column_name).cast(pl.Float64))
-                    elif target_type == "str":
-                        df = df.with_columns(pl.col(column_name).cast(pl.Utf8))
-                    elif target_type == "date":
-                        df = df.with_columns(pl.col(column_name).cast(pl.Date))
-                    elif target_type == "datetime":
-                        df = df.with_columns(pl.col(column_name).cast(pl.Datetime))
-                    elif target_type == "bool":
-                        df = df.with_columns(pl.col(column_name).cast(pl.Boolean))
-                    else:
-                        logger.warning(
-                            "Unknown data type '%s' for column '%s'",
-                            target_type,
-                            column_name,
-                        )
-                        continue
-
-                    logger.debug(
-                        "Column '%s' transformed to type '%s'",
-                        column_name,
-                        target_type,
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "Failed to transform column '%s' to type '%s': %s",
-                        column_name,
-                        target_type,
-                        e,
-                    )
-            else:
-                logger.warning(
-                    "Column '%s' not found in data, skipping transformation",
-                    column_name,
-                )
-
-        return df
 
     def _validate_required_columns(self, df: pl.DataFrame) -> None:
         """Validate presence of required columns.
