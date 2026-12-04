@@ -418,6 +418,10 @@ def _batch_status(
         "warning_revision": warning_revision, "incoming_dates": [],
         "cleanup_status": "completed", "cleanup_error": None, "error": None,
         "result": result, "delivery_uncertain": False,
+        # The timing pair is part of the public contract; a real origin answers
+        # the persisted deadline and the database instant that observed it.
+        "admission_deadline": "2026-12-03T00:02:00+00:00",
+        "server_time": "2026-12-03T00:00:00+00:00",
     }
 
 

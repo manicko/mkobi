@@ -8,14 +8,14 @@ from datetime import date
 from uuid import UUID, uuid4
 from typing import cast
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import raiseload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.config import ManagedBatchSettings, Settings, get_config
 from mkobi.core import redis_client
 from mkobi.core.security import AsyncRateLimiter
-from mkobi.core.task_queue import ensure_batch_delivery
+from mkobi.core.task_queue import effective_deadline, ensure_batch_delivery
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.filters import Filter, dashboard_filters
@@ -306,6 +306,10 @@ class IngestionBatchService(IIngestionBatchService):
         batch = await self._batch(dashboard_id, batch_id, db, DashboardPermission.VIEW)
         policy = admitted_execution_policy(batch, self.config.managed_batch)
         members = await self.repo.members(batch_id, db)
+        # One database-clock read in this same transaction fixes the observation
+        # instant for the persisted deadline. It is the only clock basis used:
+        # neither ``server_time`` nor the deadline comes from ``datetime.now``.
+        now = await db.scalar(select(func.clock_timestamp()))
         uploaded = sum(m.status != MemberState.DECLARED for m in members)
         prepared = sum(
             m.status in (MemberState.PREPARED, MemberState.COMPLETED) for m in members
@@ -345,6 +349,11 @@ class IngestionBatchService(IIngestionBatchService):
             result=BatchPublicationResult.model_validate(batch.result)
             if batch.result
             else None,
+            # The persisted deadline and the database instant that observed it
+            # are projected together, so a client derives one coherent remaining
+            # window and never rebases it onto its own clock.
+            admission_deadline=batch.admission_deadline,
+            server_time=now,
             # The admitted execution duration plus the named settlement
             # allowance, so an observer keeps watching through queue wait and a
             # timeout settlement. A recommendation only: no timer starts here.
@@ -531,11 +540,28 @@ class IngestionBatchService(IIngestionBatchService):
         try:
             from mkobi.models.ingestion_batch import batch_job_id
 
+            # Delivery derives its broker timeout from the admitted execution
+            # duration, clamped to the remaining persisted lifetime by the one
+            # shared deadline helper. Live ``job_timeout_seconds`` can change
+            # after admission without altering this batch.
+            batch = await self.repo.get(batch_id, db)
+            if batch is None:
+                raise AppException(
+                    ErrorCode.NOT_FOUND, detail="Ingestion batch not found"
+                )
+            policy = admitted_execution_policy(batch, self.config.managed_batch)
+            now = await db.scalar(select(func.clock_timestamp()))
+            now_mono = time.monotonic()
+            deadline = effective_deadline(
+                batch.expires_at, now, now_mono, policy.execution_duration_seconds
+            )
+            timeout_seconds = int(deadline - now_mono)
+            await db.commit()
             await ensure_batch_delivery(
                 batch_id,
                 payload.generation,
                 batch_job_id(batch_id, payload.generation),
-                self.config.managed_batch.job_timeout_seconds,
+                timeout_seconds,
             )
         except AppException:
             logger.warning(

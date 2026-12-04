@@ -9,6 +9,7 @@ import asyncio
 import functools
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -66,6 +67,32 @@ MANAGED_DELIVERY_GRACE_SECONDS = 60
 def managed_delivery_timeout(managed_deadline_seconds: int) -> int:
     """RQ ``job_timeout`` for a managed batch: the managed deadline plus the grace."""
     return managed_deadline_seconds + MANAGED_DELIVERY_GRACE_SECONDS
+
+
+def effective_deadline(
+    persisted_deadline: datetime,
+    now_db: datetime,
+    now_monotonic: float,
+    admitted_seconds: int,
+) -> float:
+    """The one monotonic instant at which a managed execution must stop.
+
+    The admitted execution duration is a budget; the batch lifetime is an
+    absolute timestamp on the PostgreSQL clock. This is the single place the two
+    are related. The remaining persisted lifetime is computed only from database
+    values (``persisted_deadline - now_db``), never from a Python wall clock,
+    and is then placed on the caller's monotonic clock. The result is the
+    earlier of the admitted budget and that remaining lifetime, never before
+    ``now_monotonic`` -- so managed work can never run past ``persisted_deadline``.
+
+    Delivery converts the result back to a duration for RQ's ``job_timeout``
+    (``effective_deadline(...) - now_monotonic``); the worker uses the returned
+    instant directly for both its cancellation check and its preparation scope.
+    Sharing this function keeps the broker timeout and the worker deadline on
+    exactly the same clamp.
+    """
+    remaining = (persisted_deadline - now_db).total_seconds()
+    return now_monotonic + max(0.0, min(float(admitted_seconds), remaining))
 
 
 def _inspect_batch_delivery(batch_id: UUID, generation: int, job_id: str) -> DeliveryObservation:

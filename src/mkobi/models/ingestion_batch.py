@@ -236,8 +236,9 @@ BLANK_HEADER_MAX_LENGTH = 120
 #: ``BatchStatus.observation_window_seconds`` is the batch's admitted execution
 #: duration plus this allowance, so the approved 2400-second B07 deployment
 #: advertises a 2700-second client window. That window deliberately outlives the
-#: broker: delivery asks RQ for ``job_timeout_seconds + 60``
-#: (``MANAGED_DELIVERY_GRACE_SECONDS``) = 2460,
+#: broker: delivery asks RQ for the admitted duration plus 60
+#: (``MANAGED_DELIVERY_GRACE_SECONDS``) = 2460, clamped to the remaining batch
+#: lifetime,
 #: and RQ's monitor force-kills the work horse 60 seconds after that, so the
 #: effective kill under B07 is 2400 + 60 + 60 = 2520. The extra ~180 seconds are
 #: intentional, not a mistake and not an instruction for the client to stop at
@@ -604,6 +605,20 @@ class BatchMemberStatus(BatchContract):
 
 
 class BatchStatus(BatchContract):
+    """Public progress of one managed batch with its database-clock timing.
+
+    ``admission_deadline`` is the absolute instant the admission window closes,
+    persisted when the batch was admitted. ``server_time`` is the database
+    instant, read with ``clock_timestamp()`` in the same status transaction, at
+    which that persisted deadline was observed. Both therefore share the
+    PostgreSQL clock basis; neither comes from the API process clock.
+
+    A client derives its remaining admission window from the pair
+    (``admission_deadline - server_time``), accounting for its own transport
+    latency, and never rebases that window onto its local clock: the persisted
+    deadline is the authority for every later read.
+    """
+
     id: UUID
     dashboard_id: UUID
     generation: int
@@ -619,10 +634,18 @@ class BatchStatus(BatchContract):
     error: BatchFailure | None = None
     result: BatchPublicationResult | None = None
     delivery_uncertain: bool | None = None
-    #: Recommended seconds to keep observing this batch: the managed execution
-    #: deadline plus :data:`OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS`. A hint for
-    #: the client only -- it starts no server timer and is not a completion
-    #: promise. Optional so an older or partial projection stays valid.
+    #: Absolute admission cutoff persisted at admission, on the database clock.
+    #: A client subtracts :attr:`server_time` from it to obtain the remaining
+    #: window and never rebases that window onto its own clock.
+    admission_deadline: datetime | None = None
+    #: The database clock instant that observed :attr:`admission_deadline`,
+    #: read with ``clock_timestamp()`` inside the status transaction. A client
+    #: uses it only as the origin of the remaining window.
+    server_time: datetime
+    #: Recommended seconds to keep observing this batch: the admitted managed
+    #: execution duration plus :data:`OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS`.
+    #: A hint for the client only -- it starts no server timer and is not a
+    #: completion promise. Optional so an older or partial projection stays valid.
     observation_window_seconds: int | None = Field(default=None, gt=0)
 
 

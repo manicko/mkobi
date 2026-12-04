@@ -1,12 +1,13 @@
 """ASGI admission and safe managed lifecycle response contracts."""
 
 import gzip
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from mkobi.api.deps import get_db_dependency, get_ingestion_batch_service
 from mkobi.api.routes.ingestion_batches import router
@@ -664,6 +665,56 @@ async def test_status_advertises_the_observation_window(
     assert fetched.status_code == 200 and cancelled.status_code == 200
 
 
+async def test_status_projects_the_persisted_deadline_and_database_server_time(
+    api_case,
+):
+    """Status pairs the persisted deadline with the database instant that saw it.
+
+    The admitted execution duration stays authoritative after a live setting
+    change, and ``server_time`` is the PostgreSQL clock, not the process clock.
+    """
+    from mkobi.models.ingestion_batch import OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS
+
+    client, base, case = api_case
+    maker, _, _, config = case
+    admitted_seconds = 2400
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": admitted_seconds}
+    )
+    created = await _create_one_member(client, base)
+    batch_id = UUID(created["id"])
+
+    # The live value changes after acceptance; the admitted advice and the
+    # persisted deadline must not move with it.
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 5}
+    )
+    async with maker() as db:
+        persisted = await db.get(IngestionBatch, batch_id)
+        observed_at = await db.scalar(select(func.clock_timestamp()))
+    assert persisted is not None
+
+    response = await client.get(base + "/ingestion-batches/" + str(batch_id))
+    assert response.status_code == 200, response.text
+    value = response.json()
+    deadline = datetime.fromisoformat(value["admission_deadline"])
+    server_time = datetime.fromisoformat(value["server_time"])
+
+    assert abs((deadline - persisted.admission_deadline).total_seconds()) < 0.001
+    assert abs((server_time - observed_at).total_seconds()) < 5
+    # One coherent pair: the client-derived remaining window matches the
+    # persisted relation within this test's read latency, never a process clock.
+    assert abs(
+        (
+            (deadline - server_time)
+            - (persisted.admission_deadline - observed_at)
+        ).total_seconds()
+    ) < 5
+    assert value["observation_window_seconds"] == (
+        admitted_seconds + OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS
+    )
+
+
 def test_observation_window_is_optional_and_positive():
     """The field is optional and rejects a non-positive window."""
     from pydantic import ValidationError
@@ -681,6 +732,7 @@ def test_observation_window_is_optional_and_positive():
         "id": uuid4(), "dashboard_id": uuid4(), "generation": 0,
         "status": "queued", "members": (), "uploaded_members": 0,
         "prepared_members": 0, "progress": 0, "cleanup_status": "pending",
+        "server_time": datetime.now(UTC),
     }
     assert BatchStatus(**base).observation_window_seconds is None
     accepted = BatchStatus(**base, observation_window_seconds=2700)
@@ -698,6 +750,12 @@ def test_openapi_exposes_the_observation_window_on_batch_status():
     status_schema = schema["components"]["schemas"]["BatchStatus"]
     assert "observation_window_seconds" in status_schema["properties"]
     assert "observation_window_seconds" not in status_schema.get("required", [])
+    # The timing pair is part of the published contract too: the instant and the
+    # database clock origin it was observed with.
+    assert "admission_deadline" in status_schema["properties"]
+    assert "admission_deadline" not in status_schema.get("required", [])
+    assert "server_time" in status_schema["properties"]
+    assert "server_time" in status_schema.get("required", [])
 
 
 async def _stored_policy(maker, batch_id):

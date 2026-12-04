@@ -325,6 +325,8 @@ def _batch_status(*, status: str) -> Any:
         "prepared_members": 0,
         "progress": 0,
         "cleanup_status": "pending",
+        "admission_deadline": "2026-12-03T00:02:00+00:00",
+        "server_time": "2026-12-03T00:00:00+00:00",
     })
 
 

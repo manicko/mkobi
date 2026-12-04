@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.config import Settings, get_config
+from mkobi.core.task_queue import effective_deadline
 from mkobi.data.processing.package_batch import (
     prepare_batch,
     iter_prepared_graph_chunks,
@@ -417,6 +418,10 @@ async def run_ingestion_batch(
         assert batch is not None
         context = FrozenBatchContext.model_validate(batch.context)
         members = await repo.members(batch_id, db)
+        # The database's own ``now`` is captured with the claim's transaction,
+        # so the persisted lifetime can be converted to a monotonic budget
+        # without ever comparing it to a Python wall clock.
+        now_db = await db.scalar(select(func.clock_timestamp()))
         await db.commit()
     loop = asyncio.get_running_loop()
     cancelled, heartbeat_stop = threading.Event(), asyncio.Event()
@@ -433,7 +438,17 @@ async def run_ingestion_batch(
         # snapshot is refused, both inside this try so the outcome settles through
         # the owned failure path below instead of escaping the job.
         policy = admitted_execution_policy(batch, config.managed_batch)
-        deadline = time.monotonic() + policy.execution_duration_seconds
+        # One effective deadline: the admitted execution budget placed on the
+        # monotonic clock and clamped to the remaining persisted lifetime by the
+        # shared helper. It bounds both the settlement discrimination and the
+        # preparation scope below, so no second clock basis decides either.
+        now_monotonic = time.monotonic()
+        deadline = effective_deadline(
+            batch.expires_at,
+            now_db,
+            now_monotonic,
+            policy.execution_duration_seconds,
+        )
         # Rebuilding the inventory can refuse a corrupt stored row set. It runs
         # inside this try so that refusal settles through the owned failure path
         # below instead of escaping the job as a raw pydantic.ValidationError.
@@ -509,17 +524,20 @@ async def run_ingestion_batch(
                         )
                 cancelled.wait(0.05)
 
-        # The admitted execution duration, deliberately not widened: the RQ
-        # ceiling is this value plus ``MANAGED_DELIVERY_GRACE_SECONDS``
+        # The one effective deadline above, deliberately not widened: the RQ
+        # ceiling is its duration plus ``MANAGED_DELIVERY_GRACE_SECONDS``
         # (``core/task_queue``), so the broker fires strictly after this cancel.
         # That grace lets the block below roll publication back and commit a
         # terminal failure for the still-owned generation instead of being
-        # SIGKILLed mid-commit.
+        # SIGKILLed mid-commit. Preparation gets exactly the time left until that
+        # same instant, so it cannot outlive the settlement discriminator.
         #
         # The scope object is kept so the failure handler can tell this worker's
         # own deadline apart from any other ``TimeoutError``: only a scope that
         # actually expired is a managed deadline.
-        async with (scope := asyncio.timeout(policy.execution_duration_seconds)):
+        async with (
+            scope := asyncio.timeout(max(0.0, deadline - time.monotonic()))
+        ):
             writer = asyncio.create_task(asyncio.to_thread(prepare_owned))
             prepared = await drain_thread(writer, cancelled)
             await publish_prepared(
