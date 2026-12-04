@@ -8,14 +8,14 @@ from datetime import date
 from uuid import UUID, uuid4
 from typing import cast
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import raiseload
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.config import Settings, get_config
+from mkobi.config import ManagedBatchSettings, Settings, get_config
 from mkobi.core import redis_client
 from mkobi.core.security import AsyncRateLimiter
-from mkobi.core.task_queue import ensure_batch_delivery
+from mkobi.core.task_queue import effective_deadline, ensure_batch_delivery
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.filters import Filter, dashboard_filters
@@ -43,7 +43,10 @@ from mkobi.models.enums import (
 )
 from mkobi.models.ingestion_batch import (
     OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS,
+    AcceptedExecutionPolicy,
+    AcceptedExecutionPolicyError,
     BatchAdmission,
+    BatchCapabilities,
     BatchClearResult,
     BatchCreateRequest,
     BatchFailure,
@@ -53,8 +56,12 @@ from mkobi.models.ingestion_batch import (
     BatchPublicationResult,
     BatchStatus,
     FrozenBatchContext,
+    MANAGED_BATCH_EXTENSIONS,
     RecoveryObservation,
     blank_diagnostics_of,
+    effective_member_compressed_bytes,
+    execution_policy_of,
+    execution_policy_snapshot,
     member_counts_of,
 )
 from mkobi.services.dashboard_package_service import (
@@ -94,6 +101,25 @@ def require_transition(won: bool) -> None:
         )
 
 
+def admitted_execution_policy(
+    batch: IngestionBatch, settings: ManagedBatchSettings
+) -> AcceptedExecutionPolicy:
+    """The stored workload snapshot of one batch, resolving its legacy NULL row.
+
+    A stored snapshot is validated strictly, so a later deployment change cannot
+    alter an accepted batch. An unreadable snapshot is server-side corruption: it
+    is refused as an owned failure rather than coerced into live settings, and a
+    NULL column follows the one explicit legacy path.
+    """
+    try:
+        return execution_policy_of(batch.accepted_execution_policy, settings)
+    except AcceptedExecutionPolicyError as exc:
+        raise AppException(
+            ErrorCode.PROCESSING_FAILED,
+            detail="Stored managed batch workload policy is corrupt",
+        ) from exc
+
+
 async def install_timeouts(db: AsyncSession, config: Settings) -> None:
     """Bound every managed transaction, including waits before dashboard coordination."""
     for name, value in (
@@ -118,6 +144,15 @@ class IngestionBatchService(IIngestionBatchService):
         self.guard = guard
         self.repo = repository or IngestionBatchRepository()
         self.config = config or get_config()
+
+    def effective_execution_policy(self) -> AcceptedExecutionPolicy:
+        """The workload policy this deployment would freeze for a new admission.
+
+        Create snapshots exactly this value and the capabilities read publishes
+        the same bounds, so one derivation resolves both and a client never
+        validates a draft against a second, drifting copy.
+        """
+        return execution_policy_snapshot(self.config.managed_batch)
 
     async def managed_target(
         self,
@@ -280,7 +315,12 @@ class IngestionBatchService(IIngestionBatchService):
         self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
     ) -> BatchStatus:
         batch = await self._batch(dashboard_id, batch_id, db, DashboardPermission.VIEW)
+        policy = admitted_execution_policy(batch, self.config.managed_batch)
         members = await self.repo.members(batch_id, db)
+        # One database-clock read in this same transaction fixes the observation
+        # instant for the persisted deadline. It is the only clock basis used:
+        # neither ``server_time`` nor the deadline comes from ``datetime.now``.
+        now = await db.scalar(select(func.clock_timestamp()))
         uploaded = sum(m.status != MemberState.DECLARED for m in members)
         prepared = sum(
             m.status in (MemberState.PREPARED, MemberState.COMPLETED) for m in members
@@ -320,22 +360,58 @@ class IngestionBatchService(IIngestionBatchService):
             result=BatchPublicationResult.model_validate(batch.result)
             if batch.result
             else None,
-            # The managed deadline plus the named settlement allowance, so an
-            # observer keeps watching through queue wait and a timeout
-            # settlement. A recommendation only: no timer starts here.
+            # The persisted deadline and the database instant that observed it
+            # are projected together, so a client derives one coherent remaining
+            # window and never rebases it onto its own clock.
+            admission_deadline=batch.admission_deadline,
+            server_time=now,
+            # The admitted execution duration plus the named settlement
+            # allowance, so an observer keeps watching through queue wait and a
+            # timeout settlement. A recommendation only: no timer starts here.
             observation_window_seconds=(
-                self.config.managed_batch.job_timeout_seconds
+                policy.execution_duration_seconds
                 + OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS
             ),
         )
         await db.commit()
         return payload
 
+    async def capabilities(
+        self, dashboard_id: UUID, db: AsyncSession
+    ) -> BatchCapabilities:
+        """Publish the effective upload policy of one managed dashboard.
+
+        Read through the non-locking managed-target path: authorization, the
+        managed binding and the runtime definition are revalidated exactly as an
+        admission would, but no advisory lock is taken and nothing is written.
+        The bounds come from the same effective-policy derivation create freezes,
+        with the live upload cap applied to the member bound as the one legacy
+        minimum, so the advertised policy cannot drift from what an admission
+        accepts.
+        """
+        await self.managed_target(dashboard_id, db, lock=False)
+        policy = self.effective_execution_policy()
+        return BatchCapabilities(
+            max_members=self.config.managed_batch.max_members,
+            max_member_compressed_bytes=effective_member_compressed_bytes(
+                policy, self.config.max_file_size
+            ),
+            max_total_compressed_bytes=policy.max_total_compressed_bytes,
+            accepted_extensions=MANAGED_BATCH_EXTENSIONS,
+            admission_timeout_seconds=(
+                self.config.managed_batch.admission_timeout_seconds
+            ),
+        )
+
     async def create(
         self, dashboard_id: UUID, request: BatchCreateRequest, db: AsyncSession
     ) -> BatchStatus:
         try:
-            target = await self.managed_target(dashboard_id, db, lock=True)
+            # Authorization, existence and the managed binding are resolved
+            # without the advisory lock first. An unauthorized caller is
+            # therefore refused before the configured limit is consulted, so a
+            # 403 can never turn into a 422 that discloses that limit.
+            target = await self.managed_target(dashboard_id, db, lock=False)
             if len(request.members) > self.config.managed_batch.max_members:
                 raise AppException(
                     ErrorCode.VALIDATION_ERROR,
@@ -343,14 +419,17 @@ class IngestionBatchService(IIngestionBatchService):
                 )
             binding = package_binding(target.config)
             assert binding is not None and self.guard.actor_user_id is not None
+            # Freeze the identity and epoch observed without the lock. Only an
+            # admitted request proceeds to allocate IDs and take the lock.
+            frozen = FrozenBatchContext(
+                dashboard_id=dashboard_id,
+                uploader_id=self.guard.actor_user_id,
+                binding=binding,
+                reset_epoch=package_data_state(target.config).reset_epoch,
+            )
             admission = BatchAdmission(
                 id=uuid4(),
-                context=FrozenBatchContext(
-                    dashboard_id=dashboard_id,
-                    uploader_id=self.guard.actor_user_id,
-                    binding=binding,
-                    reset_epoch=package_data_state(target.config).reset_epoch,
-                ),
+                context=frozen,
                 members=tuple(
                     BatchMemberDeclaration(
                         id=uuid4(),
@@ -360,7 +439,14 @@ class IngestionBatchService(IIngestionBatchService):
                     )
                     for i, m in enumerate(request.members)
                 ),
+                # The workload bounds this deployment admits are frozen with the
+                # inventory, so an accepted batch keeps them for its lifetime.
+                policy=self.effective_execution_policy(),
             )
+            # The locked reload revalidates the identity, epoch and data state
+            # that the non-locking authorization observed before any row is
+            # written.
+            await self.managed_target(dashboard_id, db, lock=True, frozen=frozen)
             await self.repo.create_admission(admission, self.config.managed_batch, db)
             await db.commit()
         except BaseException:
@@ -378,6 +464,10 @@ class IngestionBatchService(IIngestionBatchService):
         db: AsyncSession,
     ) -> BatchStatus:
         batch = await self._batch(dashboard_id, batch_id, db)
+        policy = admitted_execution_policy(batch, self.config.managed_batch)
+        member_compressed_limit = effective_member_compressed_bytes(
+            policy, self.config.max_file_size
+        )
         members = await self.repo.members(batch_id, db)
         member = next((m for m in members if m.id == member_id), None)
         if member is None:
@@ -429,13 +519,9 @@ class IngestionBatchService(IIngestionBatchService):
                                         )
                                     size += len(chunk)
                                     if (
-                                        size
-                                        > min(
-                                            self.config.max_file_size,
-                                            self.config.managed_batch.max_member_compressed_bytes,
-                                        )
+                                        size > member_compressed_limit
                                         or total + size
-                                        > self.config.managed_batch.max_total_compressed_bytes
+                                        > policy.max_total_compressed_bytes
                                     ):
                                         raise AppException(
                                             ErrorCode.FILE_TOO_LARGE,
@@ -447,7 +533,7 @@ class IngestionBatchService(IIngestionBatchService):
                                 path,
                                 filename,
                                 content_type,
-                                self.config.managed_batch.max_member_compressed_bytes,
+                                member_compressed_limit,
                                 csv_separator=separator,
                             )
                         except ValueError as exc:
@@ -492,11 +578,28 @@ class IngestionBatchService(IIngestionBatchService):
         try:
             from mkobi.models.ingestion_batch import batch_job_id
 
+            # Delivery derives its broker timeout from the admitted execution
+            # duration, clamped to the remaining persisted lifetime by the one
+            # shared deadline helper. Live ``job_timeout_seconds`` can change
+            # after admission without altering this batch.
+            batch = await self.repo.get(batch_id, db)
+            if batch is None:
+                raise AppException(
+                    ErrorCode.NOT_FOUND, detail="Ingestion batch not found"
+                )
+            policy = admitted_execution_policy(batch, self.config.managed_batch)
+            now = await db.scalar(select(func.clock_timestamp()))
+            now_mono = time.monotonic()
+            deadline = effective_deadline(
+                batch.expires_at, now, now_mono, policy.execution_duration_seconds
+            )
+            timeout_seconds = int(deadline - now_mono)
+            await db.commit()
             await ensure_batch_delivery(
                 batch_id,
                 payload.generation,
                 batch_job_id(batch_id, payload.generation),
-                self.config.managed_batch.job_timeout_seconds,
+                timeout_seconds,
             )
         except AppException:
             logger.warning(

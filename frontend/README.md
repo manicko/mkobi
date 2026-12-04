@@ -1,73 +1,46 @@
-# React + TypeScript + Vite
+# Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React + TypeScript single-page application. It is built with Vite and served by
+the FastAPI host; all data and business logic come from the REST API, so the
+frontend owns presentation and client-side state only.
 
-Currently, two official plugins are available:
+Source layout follows Feature-Sliced Design: `src/app` composes providers and
+routing, `src/features` holds business features, and `src/shared` holds the API
+client, shared components and contract-derived types.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Commands
 
-## React Compiler
+Run these from `frontend/`, or with `npm --prefix frontend run <command>` from the
+repository root.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| Command | Purpose |
+| --- | --- |
+| `npm install` | Install the dependencies pinned by `package-lock.json` |
+| `npm run dev` | Vite development server on port 5173; proxies `/api` to the backend |
+| `npm run build` | Typecheck (`tsc -b`) and produce the production bundle |
+| `npm run lint` | ESLint over the frontend tree |
+| `npm run test` | Vitest with the coverage thresholds in `vite.config.ts` |
+| `npm run generate` | Regenerate the OpenAPI-derived client types and constraint projections from the committed schema |
+| `npm run check` | Verify those generated modules are current; writes nothing and exits non-zero on drift |
 
-## Expanding the ESLint configuration
+`npm run generate` and `npm run check` read the committed OpenAPI document. They
+do not contact a running server; the backend export is a separate, pinned step
+described in [Configuration](../docs/06-backend/configuration.md).
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Documentation
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+Maintained frontend documentation lives under [`docs/07-frontend/`](../docs/07-frontend/):
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+- [Frontend Architecture](../docs/07-frontend/architecture.md) — layering, HTTP
+  client, TanStack Query and the managed V2 surface.
+- [FSD Structure](../docs/07-frontend/fsd-structure.md) — the folder tree and
+  import boundaries.
+- [Pages](../docs/07-frontend/pages.md) — routes and page composition.
+- [Auth Flow](../docs/07-frontend/auth-flow.md) — token storage, refresh and
+  role-based access.
+- [Upload UI](../docs/07-frontend/upload-ui.md) — the legacy upload modal and the
+  managed batch dialog.
+- [Frontend Security](../docs/07-frontend/frontend-security.md) — CORS, upload
+  validation and content security.
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
-
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+The project-wide documentation index is [`docs/README.md`](../docs/README.md).

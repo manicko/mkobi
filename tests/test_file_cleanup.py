@@ -24,6 +24,9 @@ def setup_temp_dir_fixture(monkeypatch):
     
     class MockDatabase:
         lock_timeout_ms = 5000
+        # Task 226: the aggregate rebuild refuses an unbounded (0) lock wait, so
+        # the double answers the same question ``DatabaseSettings`` answers.
+        has_finite_lock_wait = lock_timeout_ms > 0
 
     class MockConfig:
         upload_temp_dir = temp_dir

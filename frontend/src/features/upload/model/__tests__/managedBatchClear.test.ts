@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   ErrorCode,
+  FileExtensionEnum,
   PackageDataStatus,
 } from '../../../../shared/types/enums'
 import type { BatchClearResult } from '../../../../shared/types/ingestionBatch.types'
@@ -9,6 +10,7 @@ import {
   getAuthenticatedSessionAuthority,
 } from '../../../../shared/auth/tokenStore'
 import type { BatchWriteIntentStorage } from '../managedBatchPersistence'
+import type { ManagedBatchUploadPolicy } from '../managedBatchState'
 import {
   resolveBatchWriteIntent,
 } from '../managedBatchPersistence'
@@ -48,6 +50,15 @@ import {
 
 const DASHBOARD_ID = 'dash-clr'
 const ACTOR_ID = 'actor-clr'
+
+/** The advertised policy these cases admit against. */
+const POLICY: ManagedBatchUploadPolicy = Object.freeze({
+  maxMembers: 50,
+  maxMemberCompressedBytes: 10 * 1024 * 1024,
+  maxTotalCompressedBytes: 100 * 1024 * 1024,
+  acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+  admissionTimeoutMs: 120_000,
+})
 
 function createStorage() {
   const store = new Map<string, string>()
@@ -187,6 +198,7 @@ function createLane(overrides: {
     ...(overrides.host ?? {}),
   })
   if (!controller.ok) throw new Error('expected an owned lane')
+  controller.applyCapability({ status: 'ready', policy: POLICY })
   live.push(controller)
   return { lane: controller, api, clock }
 }

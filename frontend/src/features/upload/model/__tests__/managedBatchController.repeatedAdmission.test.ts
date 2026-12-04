@@ -24,14 +24,24 @@ import {
   type BatchWriteIntentStorage,
 } from '../managedBatchPersistence'
 import {
-  ADMISSION_LIMITS,
   activeManagedBatchLaneCount,
+  admissionBudgetMs,
   createManagedBatchController,
   type ManagedBatchApiPort,
   type ManagedBatchCommandResult,
   type ManagedBatchController,
   type ManagedBatchControllerIdentity,
 } from '../useManagedBatchController'
+import type { ManagedBatchUploadPolicy } from '../managedBatchState'
+
+/** The advertised policy these cases admit against. */
+const POLICY: ManagedBatchUploadPolicy = Object.freeze({
+  maxMembers: 50,
+  maxMemberCompressedBytes: 10 * 1024 * 1024,
+  maxTotalCompressedBytes: 100 * 1024 * 1024,
+  acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+  admissionTimeoutMs: 120_000,
+})
 
 // ---------------------------------------------------------------------------
 // 181 · a fresh managed admission after a terminal batch.
@@ -112,6 +122,7 @@ function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
     cleanup_error: null,
     error: null,
     result: null,
+    server_time: '2026-01-01T00:00:00.000Z',
     delivery_uncertain: null,
     ...overrides,
   }
@@ -352,6 +363,7 @@ function createLane(overrides: {
     clearTimeout: timers.clearTimeout,
   })
   if (!controller.ok) throw new Error('expected an owned lane')
+  controller.applyCapability({ status: 'ready', policy: POLICY })
   live.push(controller)
   return { lane: controller, api, clock, timers }
 }
@@ -785,7 +797,7 @@ describe('case 5: B opens its own admission window', () => {
     const { lane, api } = createLane({ clock })
     await completeA(lane, api, IngestionBatchStatus.COMPLETED)
     // A's window is long gone before B is chosen.
-    clock.advance(ADMISSION_LIMITS.budgetMs * 3)
+    clock.advance(admissionBudgetMs(POLICY.admissionTimeoutMs) * 3)
     expect(lane.setFiles([csv('b.csv')]).ok).toBe(true)
 
     const createsBefore = api.creates.length

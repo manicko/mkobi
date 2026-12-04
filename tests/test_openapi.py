@@ -3,6 +3,7 @@
 Verifies that error response schemas are properly documented in the OpenAPI spec.
 """
 
+import os
 from typing import Any
 
 from mkobi.models.error_response import ErrorResponse
@@ -457,3 +458,188 @@ class TestGeneratedErrorResponsesDeclareProblemJson:
             "a success response must still declare application/json; "
             "the media-type hook must not touch 2xx responses"
         )
+
+
+class TestOpenAPIContractGeneration:
+    """The client contract renderer is deterministic and its check is read-only.
+
+    The TypeScript contract pipeline (task 223) consumes one canonical OpenAPI
+    document. This pins the behaviour it depends on: two clean renders are
+    byte-identical, no environment value or secret enters the artifact, and the
+    ``--check`` comparison reports drift without writing to the tree.
+    """
+
+    def test_render_is_deterministic_and_check_never_writes(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """Two renders match; the read-only check leaves files untouched."""
+        from mkobi.api.openapi_document import (
+            check_openapi_document,
+            render_openapi_text,
+        )
+        from mkobi.main import app
+
+        # Force a genuine re-render between calls instead of reusing the
+        # FastAPI document cache, so this compares two independent renders.
+        app.openapi_schema = None
+        first = render_openapi_text()
+        app.openapi_schema = None
+        second = render_openapi_text()
+        assert first == second, "two renders of the same image must be byte-identical"
+
+        # A pinned reproducible-build epoch is accepted and does not alter the
+        # timestamp-free output.
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        assert render_openapi_text() == first
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+
+        # No environment value or secret may leak into the artifact.
+        for name in ("JWT__SECRET_KEY", "ADMIN_PASSWORD", "DATABASE__PASSWORD"):
+            value = os.environ.get(name)
+            assert not value or value not in first, (
+                f"{name} must not appear in the generated OpenAPI artifact"
+            )
+
+        # A current document passes the check and is left untouched.
+        current = tmp_path / "openapi.json"
+        current.write_text(first, encoding="utf-8", newline="\n")
+        current_before = current.read_bytes()
+        assert check_openapi_document(current) == 0
+        assert current.read_bytes() == current_before
+
+        # A stale document fails the check and is still left untouched.
+        stale = tmp_path / "stale.json"
+        stale.write_text(
+            '{"openapi": "3.1.0", "stale": true}\n', encoding="utf-8", newline="\n"
+        )
+        stale_before = stale.read_bytes()
+        assert check_openapi_document(stale) == 1
+        assert stale.read_bytes() == stale_before
+
+
+class TestSharedListPaginationContractOpenAPI:
+    """The published document carries the one shared list-pagination contract.
+
+    ``DEFAULT_LIST_LIMIT``/``MAX_LIST_LIMIT``/``DEFAULT_LIST_SKIP`` are the single
+    authority for the twelve list endpoints. Two representative operations must
+    publish exactly those values, and the deliberately distinct package catalog
+    must not be folded into the shared contract.
+    """
+
+    def _parameters(self, path: str) -> dict[str, dict[str, Any]]:
+        from mkobi.main import app
+
+        schema = app.openapi()
+        return {
+            parameter["name"]: parameter
+            for parameter in schema["paths"][path]["get"]["parameters"]
+        }
+
+    def test_representative_routes_publish_the_shared_defaults_and_range(self) -> None:
+        """Both representative routes publish 0/100 defaults and the 1000 maximum."""
+        from mkobi.app import API_PREFIX
+        from mkobi.models.list_pagination import (
+            DEFAULT_LIST_LIMIT,
+            DEFAULT_LIST_SKIP,
+            LIST_LIMIT_DESCRIPTION,
+            MAX_LIST_LIMIT,
+        )
+
+        for path in (
+            f"{API_PREFIX}/admin/users",
+            f"{API_PREFIX}/admin/logs/",
+        ):
+            parameters = self._parameters(path)
+            skip = parameters["skip"]["schema"]
+            limit = parameters["limit"]["schema"]
+
+            assert skip["default"] == DEFAULT_LIST_SKIP
+            assert skip["minimum"] == 0
+            assert limit["default"] == DEFAULT_LIST_LIMIT
+            assert limit["minimum"] == 1
+            assert limit["maximum"] == MAX_LIST_LIMIT
+            assert limit["description"] == LIST_LIMIT_DESCRIPTION
+
+    def test_distinct_catalogue_contract_is_not_folded_into_the_shared_defaults(
+        self,
+    ) -> None:
+        """The package catalog publishes its own offset/20/100 contract."""
+        from mkobi.app import API_PREFIX
+        from mkobi.models.list_pagination import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
+
+        parameters = self._parameters(f"{API_PREFIX}/dashboards/packages")
+        assert "skip" not in parameters
+
+        offset = parameters["offset"]["schema"]
+        limit = parameters["limit"]["schema"]
+        assert offset["default"] == 0
+        assert limit["default"] == 20
+        assert limit["maximum"] == 100
+        assert limit["default"] != DEFAULT_LIST_LIMIT
+        assert limit["maximum"] != MAX_LIST_LIMIT
+
+
+class TestFormContractConstraintProjectionOpenAPI:
+    """Task 225: the form-contract projection is published and server-owned.
+
+    The dashboard description bound is one named constant shared by the create
+    and update DTOs, and the password policy is published as explicit field
+    metadata because JSON Schema keywords cannot express it. Both are the exact
+    source the TypeScript contract generator projects, so this pins them in the
+    published document rather than trusting the Python declaration alone.
+    """
+
+    def test_dashboard_description_maximum_is_shared_and_published(self) -> None:
+        """Both DTOs publish one description ``maxLength``, 200."""
+        from mkobi.main import app
+        from mkobi.models.dashboard import DASHBOARD_DESCRIPTION_MAX_LENGTH
+
+        assert DASHBOARD_DESCRIPTION_MAX_LENGTH == 200
+
+        schema = app.openapi()
+        schemas = schema["components"]["schemas"]
+        for name in ("DashboardCreate", "DashboardUpdate"):
+            description = schemas[name]["properties"]["description"]
+            string_branch = next(
+                branch
+                for branch in description["anyOf"]
+                if branch.get("type") == "string"
+            )
+            assert string_branch["maxLength"] == DASHBOARD_DESCRIPTION_MAX_LENGTH
+
+    def test_password_policy_metadata_is_published_by_the_server_validator(
+        self,
+    ) -> None:
+        """Every password field publishes the validator-owned policy metadata."""
+        from mkobi.core.security import MAX_PASSWORD_LENGTH
+        from mkobi.main import app
+        from mkobi.utils.validators import (
+            PASSWORD_MIN_LENGTH,
+            PASSWORD_REQUIRES_ASCII_LETTER,
+            PASSWORD_REQUIRES_DECIMAL_DIGIT,
+        )
+
+        expected = {
+            "minLength": PASSWORD_MIN_LENGTH,
+            "maxBytes": MAX_PASSWORD_LENGTH,
+            "requiresAsciiLetter": PASSWORD_REQUIRES_ASCII_LETTER,
+            "requiresDecimalDigit": PASSWORD_REQUIRES_DECIMAL_DIGIT,
+        }
+        # Pin the literal published values as well, so a silent change to the
+        # constants behind the metadata still fails here.
+        assert expected == {
+            "minLength": 8,
+            "maxBytes": 72,
+            "requiresAsciiLetter": True,
+            "requiresDecimalDigit": True,
+        }
+
+        schema = app.openapi()
+        schemas = schema["components"]["schemas"]
+        for name, field in (
+            ("RegisterRequest", "password"),
+            ("ChangePasswordRequest", "new_password"),
+            ("UserCreateRequest", "password"),
+        ):
+            policy = schemas[name]["properties"][field]["x-password-policy"]
+            assert policy == expected

@@ -20,7 +20,7 @@ import mkobi.config
 import mkobi.main
 import mkobi.startup
 from mkobi.config import Settings, UploadSettings, clear_config_cache, get_config
-from mkobi.models.enums import MimeTypeEnum
+from mkobi.models.enums import FileExtensionEnum, MimeTypeEnum
 from mkobi.services import file_processing
 
 
@@ -54,12 +54,29 @@ class TestSingleDeclarationSite:
         assert not hasattr(Settings(), "allowed_mime_types")
         assert "allowed_mime_types" not in UploadSettings.model_fields
 
-    def test_key_absent_from_shipped_yaml(self) -> None:
+    def test_effective_extension_default_comes_from_settings(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The extension default is code-owned; the stale YAML copy is gone.
+
+        The packaged document is comment-only, so indexing ``parsed["upload"]``
+        would raise. The admission-relevant value is the effective settings
+        value, so assert it through ``Settings``. The obsolete
+        ``allowed_mime_types`` key must still be absent from both the settings
+        surface and any shipped ``upload`` mapping.
+        """
         import yaml
 
+        monkeypatch.delenv("UPLOAD__ALLOWED_EXTENSIONS", raising=False)
+        settings = Settings(_env_file=None)
+        assert settings.upload.allowed_extensions == [
+            FileExtensionEnum.CSV_GZ,
+            FileExtensionEnum.CSV,
+        ]
+
         yaml_path = Path(mkobi.config.__file__).parent / "settings" / "app.yaml"
-        parsed = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-        assert "allowed_mime_types" not in parsed["upload"]
+        parsed = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
+        assert "allowed_mime_types" not in (parsed.get("upload") or {})
 
 
 class TestInertEnvironmentVariable:

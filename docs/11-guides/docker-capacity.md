@@ -28,14 +28,14 @@ invocation remain the entry points.
 
 ## Main Concepts
 
-- **Two separate control planes.** The nine `MANAGED_BATCH__*` keys are
+- **Two separate control planes.** The seventeen `MANAGED_BATCH__*` keys are
   application admission limits validated by `Settings().managed_batch`. The six
   resource variables are Compose container limits. They are independent operator
   settings, not a bytes-to-RAM formula.
 - **`--env-file` is interpolation, not injection.** A value reaches a container
   only through an explicit `${KEY:-default}` entry. The base file declares the
-  same nine entries for `app` and `rq-worker`; the development override inherits
-  them by key merge and does not mask them.
+  same seventeen entries for `app` and `rq-worker`; the development override
+  inherits them by key merge and does not mask them.
 - **Unset is conservative.** With no variables set, the Compose defaults equal
   the application defaults and the previously implicit container limits.
 - **Application validation is final.** Invalid or incoherent values raise a
@@ -49,7 +49,7 @@ Byte counts are raw integers; there is no `MiB`/`GB` suffix. Defaults mirror
 
 | Variable | Field | Default | Meaning |
 | --- | --- | ---: | --- |
-| `MANAGED_BATCH__MAX_MEMBERS` | `max_members` | 64 | Members per batch. Hard application cap: **64** |
+| `MANAGED_BATCH__MAX_MEMBERS` | `max_members` | 64 | Members per batch. Default **64**; up to **657** supported, derived from the 2 MiB admission request envelope; **500** is the qualified operator value |
 | `MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES` | `max_member_compressed_bytes` | 104857600 | Compressed bytes per member (100 MiB) |
 | `MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES` | `max_total_compressed_bytes` | 536870912 | Compressed bytes per batch (512 MiB) |
 | `MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES` | `max_member_expanded_bytes` | 104857600 | Expanded bytes per member (100 MiB). The existing CSV loader enforces the **1073741824 bytes (1 GiB)** per-file ceiling, and both the API and the worker refuse a larger per-member value when settings are constructed at startup, before any job is admitted |
@@ -57,10 +57,86 @@ Byte counts are raw integers; there is no `MiB`/`GB` suffix. Defaults mirror
 | `MANAGED_BATCH__MAX_INTERMEDIATE_BYTES` | `max_intermediate_bytes` | 134217728 | Cumulative intermediate bytes (128 MiB) |
 | `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | `max_aggregate_rows` | 250000 | Cumulative aggregate rows |
 | `MANAGED_BATCH__CHUNK_ROWS` | `chunk_rows` | 2000 | Reader chunk rows (must not exceed the row ceiling) |
-| `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | `job_timeout_seconds` | 900 | Managed deadline in seconds |
+| `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | `job_timeout_seconds` | 900 | Managed deadline in seconds. Must stay below `LIFETIME_SECONDS` |
+| `MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS` | `admission_timeout_seconds` | 120 | Admission window; must not exceed the batch lifetime |
+| `MANAGED_BATCH__EXECUTION_LEASE_SECONDS` | `execution_lease_seconds` | 120 | Execution lease renewed by the worker heartbeat and the cleaner |
+| `MANAGED_BATCH__HEARTBEAT_SECONDS` | `heartbeat_seconds` | 20 | Worker heartbeat interval; shorter than the execution lease |
+| `MANAGED_BATCH__LIFETIME_SECONDS` | `lifetime_seconds` | 86400 | Batch expiry horizon; longer than the lease and the job timeout |
+| `MANAGED_BATCH__MAX_ATTEMPTS` | `max_attempts` | 3 | Recovery redeliveries before the batch is settled as terminal |
+| `MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS` | `db_statement_timeout_seconds` | 30 | Per-transaction PostgreSQL `statement_timeout` |
+| `MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS` | `db_lock_timeout_seconds` | 5 | Per-transaction PostgreSQL `lock_timeout`; no larger than the statement timeout |
+| `MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS` | `lease_safety_margin_seconds` | 10 | Margin by which a statement plus heartbeat wait must fit inside the lease |
+
+The eight operational timing keys are one shared policy, forwarded verbatim to
+both `app` and `rq-worker`. `Settings().managed_batch` rejects an incoherent
+combination at startup in either process: heartbeat must be shorter than the
+execution lease, the lease shorter than the lifetime, the job timeout shorter
+than the lifetime, the lock wait no larger than the statement wait, and the
+statement/heartbeat waits plus the safety margin must fit inside the lease.
+These values are read at runtime by the worker heartbeat, the admission and
+recovery path, the cleaner and the transaction timeout installer; changing one
+requires recreating the service (below), not a restart.
+
+The five reconciliation and cleanup knobs
+(`reconciliation_page_size`, `recovery_candidates_per_tick`,
+`cleanup_candidates_per_tick`, `cleanup_entries_per_pass`,
+`cleanup_pass_seconds`) stay internal: they are loop-tuning bounds of the
+built-in cleaner, not operator capacity controls, and are not forwarded.
 
 The 1 GiB ceiling applies **per file only**. `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES`
 is not capped by it, so the approved 5 GiB batch total remains valid.
+
+## Frozen Per Batch vs Live
+
+An accepted batch freezes its workload budget in the
+`ingestion_batches.accepted_execution_policy` JSONB column: a versioned, closed
+snapshot written in the same transaction as the admission deadlines. Upload,
+preparation, publication and the worker read those bounds from the snapshot, so
+changing a key only affects batches accepted afterwards. A row accepted before
+the snapshot (column `NULL`) follows the explicit legacy path and keeps tracking
+the live values for its remaining lifetime.
+
+| Key | Per batch | Read by |
+| --- | --- | --- |
+| `MAX_MEMBER_COMPRESSED_BYTES` | snapshotted | upload and preparation, applied as `min(UPLOAD__MAX_FILE_SIZE_MB, admitted)` |
+| `MAX_TOTAL_COMPRESSED_BYTES` | snapshotted | upload and preparation |
+| `MAX_MEMBER_EXPANDED_BYTES` | snapshotted | preparation |
+| `MAX_TOTAL_EXPANDED_BYTES` | snapshotted | preparation |
+| `MAX_INTERMEDIATE_BYTES` | snapshotted | preparation |
+| `MAX_AGGREGATE_ROWS` | snapshotted | preparation row budget and the publication chunk cap |
+| `JOB_TIMEOUT_SECONDS` | snapshotted as the execution duration | worker execution bound and the status observation hint |
+| `MAX_MEMBERS` | applied once at admission, not stored | admission gate |
+| `CHUNK_ROWS` | live, capped by the admitted row budget | preparation and publication |
+| `ADMISSION_TIMEOUT_SECONDS`, `LIFETIME_SECONDS`, `MAX_ATTEMPTS`, `EXECUTION_LEASE_SECONDS`, `HEARTBEAT_SECONDS`, `LEASE_SAFETY_MARGIN_SECONDS`, `DB_STATEMENT_TIMEOUT_SECONDS`, `DB_LOCK_TIMEOUT_SECONDS` | live | admission, worker and database waits |
+
+`UPLOAD__MAX_FILE_SIZE_MB` is not a managed-batch key: it stays live and is the
+global upload cap the effective per-member compressed minimum is derived from.
+
+## Database and Read-Side Controls
+
+These supported controls are forwarded to their real consumers with defaults
+equal to `src/mkobi/config.py`. They are process-creation settings: changing one
+requires recreating the service, not restarting or rebuilding it.
+
+| Variable | Field | Default | Forwarded to | Read by |
+| --- | --- | ---: | --- | --- |
+| `DATABASE__LOCK_TIMEOUT_MS` | `database.lock_timeout_ms` | 180000 | `app`, `rq-worker` | `db/advisory_lock.py` rebuild lock wait (`0` means unbounded and is refused on the aggregate-rebuild path) |
+| `DATABASE__POOL_SIZE` | `database.pool_size` | 10 | `app`, `rq-worker` | `db/session.py` engine pool |
+| `DATABASE__MAX_OVERFLOW` | `database.max_overflow` | 20 | `app`, `rq-worker` | `db/session.py` engine pool |
+| `DATABASE__POOL_TIMEOUT` | `database.pool_timeout` | 30 | `app`, `rq-worker` | `db/session.py` engine pool |
+| `DATABASE__POOL_RECYCLE` | `database.pool_recycle` | -1 | `app`, `rq-worker` | `db/session.py` engine pool |
+| `DATABASE__APPLICATION_NAME` | `database.application_name` | mkobi-app | `app`, `rq-worker` | `db/session.py` PostgreSQL `application_name` |
+| `DATA__MAX_ROWS_PER_GRAPH` | `data.max_rows_per_graph` | 2000 | `app` | managed-query response budget |
+| `DATA__MAX_ROWS_TOTAL` | `data.max_rows_total` | 20000 | `app` | managed-query response budget |
+| `DATA__MAX_FILTER_DIM_VALUES` | `data.max_filter_dim_values` | 10000 | `rq-worker` | worker aggregate rebuild and managed preparation |
+| `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | `data.managed_query_timeout_seconds` | 30 | `app` | managed-query work budget and `statement_timeout` |
+| `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | 3.0 | `app` | managed-query teardown grace |
+| `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | `app` | legacy upload admission |
+| `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | 10.0 | `rq-worker` | CSV loader builder selection |
+
+No service receives all host environment variables: a value crosses the boundary
+only through these explicit `${KEY:-default}` entries. The `migrate` service keeps
+its own `NullPool` engine and is not forwarded the application pool controls.
 
 The approved full-import example below is the copyable operational block; the
 B07 numeric table itself stays in
@@ -97,9 +173,12 @@ limits are unchanged.
 | Production | `docker/.env.production` | `docker compose --env-file docker/.env.production -f docker/docker-compose.yml ...` |
 
 A variable exported in the invoking shell takes precedence over the env file for
-interpolation. Both tracked templates carry the capacity/resource names as
-**commented** documentation, plus one delimited approved full-import example, so
-"unset" continues to use the single conservative defaults.
+interpolation. All four tracked templates (`.env.example`,
+`docker/.env.example`, `docker/.env.development`, `docker/.env.production`) carry
+the supported capacity, timing and connection names as **commented**
+documentation, plus one delimited approved full-import example in the two
+deployment templates, so "unset" continues to use the single conservative
+defaults.
 
 **Frozen B07 overlay.** `docker/docker-compose.b07.override.yml` remains an
 acceptance fixture. If an operator explicitly adds it as the **last** `-f` file,
@@ -147,6 +226,10 @@ require a capacity edit.
 Never dump the full resolved configuration: `docker compose config` prints
 interpolated credentials. Filter to the capacity names only.
 
+For a repeatable, mode-based check use
+[Verify Configuration Across Deployment Layers](#verify-configuration-across-deployment-layers-read-only)
+below, which parses the render and never prints it.
+
 ```powershell
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml config --format json |
   ConvertFrom-Json |
@@ -164,6 +247,43 @@ docker inspect mkobi-rq-worker-1 --format 'Memory={{.HostConfig.Memory}} MemoryS
 # Effective application settings (no credentials are printed).
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec app /app/.venv/bin/python -c "from mkobi.config import Settings; print(Settings().managed_batch.model_dump())"
 ```
+
+## Verify Configuration Across Deployment Layers (Read-Only)
+
+`.ai/tools/verify_deployment_config.py` is the single verification entry point.
+It has three modes, one exit contract and no write path: a render is parsed and
+discarded, and runtime mode only reads container metadata and one
+`SHOW max_connections`. It never mutates Compose state.
+
+| Mode | Runs on | Inspects |
+| --- | --- | --- |
+| `local` | host (or any Python env where `mkobi` is importable) | the selected `MANAGED_BATCH__*`/`DATABASE__*`/`DATA__*`/`UPLOAD__*` values from the process environment and `.env`, the pinned migration head, the migration-vs-ORM CHECK targets, and the broker delivery-grace relation |
+| `rendered` | host with the Docker Compose CLI (no daemon) | the base, base+dev and base+production renders with synthetic interpolation values and an empty `--env-file`: API/worker policy agreement, the derived member envelope, container resource bindings and the same schema targets |
+| `runtime` | **host only**, against one owned disposable project | that project's actual containers: resource limits, projected policy, and PostgreSQL connection capacity when replica/pool inputs are supplied |
+
+```powershell
+uv run --no-sync python .ai/tools/verify_deployment_config.py local
+uv run --no-sync python .ai/tools/verify_deployment_config.py rendered
+uv run --no-sync python .ai/tools/verify_deployment_config.py runtime `
+  -Project mkobi-config-verify -Service rq-worker `
+  -ExpectedMemoryBytes 536870912 -ExpectedMemorySwapBytes 1073741824 -ExpectedCpus 0.5
+```
+
+Exit codes are the scan contract: `0` every requested check passed, `1` at least
+one finding, `2` unavailable (a required check could not run, so the result is
+never clean), `3` usage. A skipped check is never a pass: an unrendered form or a
+project with no containers is `2`.
+
+Rendering is **not** deployed proof — the rendered report says so, and only
+`runtime` mode inspects a real deployment. Runtime mode refuses the shared
+`mkobi` and `mkobi-test` projects, never runs inside the credential-free `tools`
+container (it has `network_mode: none` and no Docker socket), and compares the
+containers against expectations you supply (the rendered report's sanitized
+policy, the B07 table, or `-ExpectedEnv KEY=VALUE`).
+
+Redaction: only `MANAGED_BATCH__*`, `DATA__*` and the six `DATABASE__` connection
+controls are compared or reported. No secret, no digest of a secret, no rendered
+document body and no capacity derived from a RAM ratio is recorded.
 
 ## Free-Space Preflight
 
@@ -208,8 +328,10 @@ DB_CPUS=2.0
 
 ## Limits and Recovery
 
-- **Members are capped at 64.** Arbitrary coherent values work within the
-  validation constraints; member count is not unbounded.
+- **Members default to 64 and can be raised up to 657.** The ceiling is derived
+  from the 2 MiB admission request envelope; **500** is the qualified operator
+  value. Arbitrary coherent values work within the validation constraints;
+  member count is not unbounded.
 - **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** The managed envelope binds
   a full import: member/batch compressed and expanded bytes, intermediate bytes,
   cumulative rows and the managed deadline. Raising the legacy upload size alone

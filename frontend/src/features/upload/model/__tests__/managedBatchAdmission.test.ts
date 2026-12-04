@@ -19,6 +19,7 @@ import {
 import {
   ADMISSION_LIMITS,
   activeManagedBatchLaneCount,
+  admissionBudgetMs,
   createManagedBatchController,
   type ManagedBatchApiPort,
   type ManagedBatchCommandResult,
@@ -26,6 +27,7 @@ import {
   type ManagedBatchControllerIdentity,
   type ManagedBatchMemberTransfer,
 } from '../useManagedBatchController'
+import type { ManagedBatchUploadPolicy } from '../managedBatchState'
 
 // ---------------------------------------------------------------------------
 // 017 · send one batch inventory.
@@ -41,8 +43,9 @@ import {
 //   * a 422 on create/finalize retains the draft and surfaces the typed failure;
 //   * a lost create / PUT / finalize is an UNCERTAIN write: the sentinel stays,
 //     the reconciliation budget is armed and the request is NEVER resent;
-//   * the 110-second admission deadline refuses BEFORE the first dispatch, and
-//     byte 100 alone never authorizes finalize;
+//   * the local admission window is DERIVED from the advertised duration (and
+//     from the producer's own anchored deadline), so it refuses BEFORE the first
+//     dispatch once spent, and byte 100 alone never authorizes finalize;
 //   * a known-id persistence failure keeps only in-memory observation and stops
 //     every further write.
 //
@@ -52,6 +55,15 @@ import {
 const DASHBOARD_ID = 'dash-1'
 const ACTOR_ID = 'actor-1'
 const BATCH_ID = 'batch-1'
+
+/** The advertised policy these cases admit against. */
+const POLICY: ManagedBatchUploadPolicy = Object.freeze({
+  maxMembers: 50,
+  maxMemberCompressedBytes: 10 * 1024 * 1024,
+  maxTotalCompressedBytes: 100 * 1024 * 1024,
+  acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+  admissionTimeoutMs: 120_000,
+})
 
 function csv(name: string, contents = 'a,b\n1,2\n'): File {
   return new File([contents], name, { type: 'text/csv' })
@@ -86,6 +98,7 @@ function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
     cleanup_error: null,
     error: null,
     result: null,
+    server_time: '2026-01-01T00:00:00.000Z',
     delivery_uncertain: null,
     ...overrides,
   }
@@ -240,6 +253,8 @@ function createLane(overrides: {
   api?: ApiDouble
   clock?: ReturnType<typeof createClock>
   storage?: BatchWriteIntentStorage
+  monotonic?: () => number
+  policy?: ManagedBatchUploadPolicy | null
 } = {}) {
   const api = overrides.api ?? createApiPort()
   const clock = overrides.clock ?? createClock()
@@ -248,8 +263,11 @@ function createLane(overrides: {
     storage: overrides.storage ?? storage,
     identity: () => currentIdentity(),
     clock: clock.now,
+    ...(overrides.monotonic === undefined ? {} : { monotonic: overrides.monotonic }),
   })
   if (!controller.ok) throw new Error('expected an owned lane')
+  const policy = overrides.policy === undefined ? POLICY : overrides.policy
+  if (policy !== null) controller.applyCapability({ status: 'ready', policy })
   live.push(controller)
   return { lane: controller, api, clock }
 }
@@ -594,7 +612,12 @@ describe('lost dispatched writes are uncertain, never replayed', () => {
 })
 
 describe('admission budget', () => {
-  it('never begins a member PUT when the window expires after the create', async () => {
+  /** One ISO instant `seconds` after a fixed base, so no wall clock is read. */
+  function isoAfter(base: number, seconds: number): string {
+    return new Date(base + seconds * 1000).toISOString()
+  }
+
+  it('never begins a member PUT when the derived window expires after the create', async () => {
     const clock = createClock(0)
     const { lane, api } = createLane({ clock })
     lane.setFiles([csv('a.csv')])
@@ -602,7 +625,7 @@ describe('admission budget', () => {
 
     await flush()
     // The create is accepted, but the create alone consumed the window.
-    clock.advance(ADMISSION_LIMITS.budgetMs)
+    clock.advance(admissionBudgetMs(POLICY.admissionTimeoutMs))
     api.creates[0].answer(admitted(api.creates[0].inputs))
 
     const result = expectFailure(await command)
@@ -622,7 +645,7 @@ describe('admission budget', () => {
     await flush()
     api.creates[0].answer(admitted(api.creates[0].inputs))
     await flush()
-    clock.advance(ADMISSION_LIMITS.budgetMs)
+    clock.advance(admissionBudgetMs(POLICY.admissionTimeoutMs))
     api.uploads[0].answer(admitted(api.creates[0].inputs, 1))
 
     const result = expectFailure(await command)
@@ -634,6 +657,92 @@ describe('admission budget', () => {
     ])
     expect(api.calls.map((call) => call.op)).toEqual(['create', 'upload'])
     expect(api.calls.filter((call) => call.op === 'finalize')).toHaveLength(0)
+  })
+
+  it('keeps a long admission running past the window a fixed client bound would have closed', async () => {
+    const clock = createClock(0)
+    const { lane, api } = createLane({
+      clock,
+      policy: { ...POLICY, admissionTimeoutMs: 300_000 },
+    })
+    lane.setFiles([csv('a.csv')])
+    const command = lane.start(REVISION())
+
+    await flush()
+    api.creates[0].answer(admitted(api.creates[0].inputs))
+    await flush()
+    // Well past any former fixed client window, and still inside the advertised
+    // one: the transfer must continue.
+    clock.advance(200_000)
+    expect(api.calls.map((call) => call.op)).toEqual(['create', 'upload'])
+
+    api.uploads[0].answer(admitted(api.creates[0].inputs, 1))
+    await flush()
+    expect(api.calls.map((call) => call.op)).toEqual(['create', 'upload', 'finalize'])
+    api.finalizes[0].answer(admitted(api.creates[0].inputs, 1, {
+      status: IngestionBatchStatus.QUEUED,
+    }))
+    await expect(command).resolves.toMatchObject({ ok: true, batchId: BATCH_ID })
+  })
+
+  it('refuses the next request once the producer-anchored deadline has passed', async () => {
+    const clock = createClock(0)
+    let monotonic = 5_000
+    const { lane, api } = createLane({ clock, monotonic: () => monotonic })
+    lane.setFiles([csv('a.csv'), csv('b.csv')])
+    const command = lane.start(REVISION())
+
+    await flush()
+    // The producer's own pair says 30 seconds remain at the instant it read
+    // them, so the locally anchored window closes 20 seconds from arrival.
+    api.creates[0].answer(admitted(api.creates[0].inputs, 0, {
+      server_time: isoAfter(Date.UTC(2026, 0, 1), 0),
+      admission_deadline: isoAfter(Date.UTC(2026, 0, 1), 30),
+    }))
+    await flush()
+    monotonic += 20_001
+    api.uploads[0].answer(admitted(api.creates[0].inputs, 1))
+
+    const result = expectFailure(await command)
+    expect(result.reason).toBe('budget')
+    expect(api.calls.map((call) => call.op)).toEqual(['create', 'upload'])
+    expect(transfers(lane).map((entry) => [entry.ordinal, entry.state])).toEqual([
+      [0, 'transferred'],
+      [1, 'not_sent'],
+    ])
+  })
+
+  it('never rebases the anchored deadline from a later accepted answer', async () => {
+    const clock = createClock(0)
+    let monotonic = 5_000
+    const { lane, api } = createLane({ clock, monotonic: () => monotonic })
+    lane.setFiles([csv('a.csv'), csv('b.csv')])
+    const command = lane.start(REVISION())
+
+    await flush()
+    const base = Date.UTC(2026, 0, 1)
+    api.creates[0].answer(admitted(api.creates[0].inputs, 0, {
+      server_time: isoAfter(base, 0),
+      admission_deadline: isoAfter(base, 30),
+    }))
+    await flush()
+    // The window is spent before the first member's answer arrives ...
+    monotonic += 20_001
+    // ... and that answer carries a far-future pair. It must be ignored: the
+    // window was anchored once, at the create.
+    api.uploads[0].answer(admitted(api.creates[0].inputs, 1, {
+      server_time: isoAfter(base, 1),
+      admission_deadline: isoAfter(base, 600),
+    }))
+
+    const result = expectFailure(await command)
+    expect(result.reason).toBe('budget')
+    // No rebase and no replay: one create, one PUT, nothing else ever sent.
+    expect(api.calls.map((call) => call.op)).toEqual(['create', 'upload'])
+    expect(transfers(lane).map((entry) => [entry.ordinal, entry.state])).toEqual([
+      [0, 'transferred'],
+      [1, 'not_sent'],
+    ])
   })
 
   it('never finalizes on a byte-100 transfer that the server has not acknowledged', async () => {

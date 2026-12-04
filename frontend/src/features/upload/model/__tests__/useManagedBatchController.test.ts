@@ -24,6 +24,16 @@ import {
   type ManagedBatchController,
   type ManagedBatchControllerIdentity,
 } from '../useManagedBatchController'
+import type { ManagedBatchUploadPolicy } from '../managedBatchState'
+
+/** The advertised policy these cases admit against. */
+const POLICY: ManagedBatchUploadPolicy = Object.freeze({
+  maxMembers: 50,
+  maxMemberCompressedBytes: 10 * 1024 * 1024,
+  maxTotalCompressedBytes: 100 * 1024 * 1024,
+  acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+  admissionTimeoutMs: 120_000,
+})
 
 // ---------------------------------------------------------------------------
 // The managed batch controller is the ONE lane that owns a dashboard's batch
@@ -81,6 +91,7 @@ function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
     cleanup_error: null,
     error: null,
     result: null,
+    server_time: '2026-01-01T00:00:00.000Z',
     delivery_uncertain: null,
     ...overrides,
   }
@@ -237,8 +248,15 @@ function createLane(options: {
   return { controller, api, clock, identity }
 }
 
+/**
+ * Narrow a creation to its owned lane and announce the advertised policy.
+ *
+ * The lane refuses every Start without an effective policy (224), so every case
+ * that starts a batch gets the same announced policy here.
+ */
 function mustOwn(result: ReturnType<typeof createManagedBatchController>): ManagedBatchController {
   if (result.ok !== true || result.status !== 'owned') throw new Error(`expected an owned lane, got ${result.status}`)
+  result.applyCapability({ status: 'ready', policy: POLICY })
   return result
 }
 

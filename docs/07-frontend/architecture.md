@@ -267,7 +267,8 @@ managed flow is separate and lives in `features/upload/`:
 | Layer | Module | Responsibility |
 | --- | --- | --- |
 | API client | `api/ingestionBatchApi.ts` | One typed callable per ingestion-batch route; captures the session revision before dispatch, never retries, never replays |
-| Pure model | `model/managedBatchState.ts` | Draft admission (≤64 members, `.csv`/`.csv.gz`), status decoding, byte-100 ≠ completion, typed refusals |
+| Capability client | `api/batchCapabilitiesApi.ts` | Typed, runtime-validated read of the effective upload policy, cached per `(API origin, actor, session revision, dashboard)` and invalidated on any authority change; a failed or invalid read yields no policy, never a default |
+| Pure model | `model/managedBatchState.ts` | Draft admission against the advertised capability (member ceiling and accepted extensions from `GET .../ingestion-batches/capabilities`, never a client default), status decoding, byte-100 ≠ completion, typed refusals |
 | Write-intent persistence | `model/managedBatchPersistence.ts` | Versioned known-batch / pending-write record and separate unknown-create / unknown-clear sentinels in authenticated session storage |
 | Single-owner controller | `model/useManagedBatchController.ts` | `createManagedBatchController` — one lane per actor/dashboard/revision; observation with bounded polling, admission, single-send Load/Cancel, confirmed clear, reconciliation (including the snapshot's `readReconciliationAvailable` for a read-only Refresh), and the attempt-lifetime boundary that retires a settled terminal attempt before a new draft or admission |
 | UI | `ui/ManagedBatchUploadModal.tsx`, `ui/BatchProgress.tsx`, `ui/BatchFileDropzone.tsx` | Dialog, and a progress/recovery region that renders only authoritative server state (no locally derived percentages) |

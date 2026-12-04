@@ -8,7 +8,7 @@ Delete and list all users operations are admin-only.
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
@@ -28,6 +28,7 @@ from mkobi.api.schemas.responses import (
     error_500,
 )
 from mkobi.models.enums import ErrorCode, UserRole
+from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.user import UserCreateRequest, UserRead, UserUpdateRequest
 from mkobi.services.user_service import UserService
 from mkobi.utils.exceptions import AppException
@@ -102,13 +103,8 @@ async def get_users_endpoint(
     admin_user: AdminUser,
     user_service: UserService = Depends(get_user_service),
     db: AsyncSession = Depends(get_db_dependency),
-    skip: int = Query(0, ge=0, description="Number of records to skip for pagination"),
-    limit: int = Query(
-        100,
-        ge=1,
-        le=1000,
-        description="Maximum number of records (max. 1000)",
-    ),
+    skip: int = list_skip_query(),
+    limit: int = list_limit_query(),
 ) -> list[UserRead]:
     """Get list of all users in the system.
 

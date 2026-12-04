@@ -160,6 +160,10 @@ function Show-Help {
     Write-Host "                 -Images <ref>[,<ref>...] -Severity HIGH,CRITICAL -Output <dir>"
     Write-Host "                 [-Offline] [-AllowStaleDb]; exit 0 clean, 1 findings, 2 unavailable, 3 usage"
     Write-Host "                 Reports default under .ai/tmp/scan and never enter Git"
+    Write-Host "  config-check   Standalone configuration/contract drift checks (not part of 'check')"
+    Write-Host "                 --offline    catalog/ENV reference, OpenAPI artifact and policy guards (no Docker)"
+    Write-Host "                 --contracts  OpenAPI->TypeScript drift (pinned test-app image + host Node)"
+    Write-Host "                 exit 0 clean, 1 drift, 2 unavailable, 3 usage"
     Write-Host ""
     Write-Host "Database:" -ForegroundColor Yellow
     Write-Host "  migrate        Run alembic upgrade head (one-shot migrate service)"
@@ -387,6 +391,25 @@ function Invoke-ApiInventory {
 function Invoke-Scan {
     param([string[]] $Argv)
     $scriptPath = Join-Path $PSScriptRoot '.ai/tools/run_dependency_scan.py'
+    Push-Location -LiteralPath $PSScriptRoot
+    try {
+        uv run --no-sync python $scriptPath @Argv
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+# Standalone configuration and contract drift checks (task 231). This target is
+# deliberately not part of `check`: the two lanes have different prerequisites
+# (`--offline` is host-only and needs no Docker; `--contracts` needs the Docker
+# engine and the host Node toolchain), and CI wiring is task 210's decision. The
+# product -- lane semantics, guard inventory and the exit contract -- lives in
+# the host Python wrapper so it is unit-testable without Docker. Exit codes are
+# the shared contract: 0 clean, 1 drift, 2 unavailable, 3 usage.
+function Invoke-ConfigCheck {
+    param([string[]] $Argv)
+    $scriptPath = Join-Path $PSScriptRoot '.ai/tools/config_check.py'
     Push-Location -LiteralPath $PSScriptRoot
     try {
         uv run --no-sync python $scriptPath @Argv
@@ -1991,6 +2014,7 @@ switch ($TargetKey) {
     'test-shell'       { Invoke-TestShell }
     'api-inventory'    { Invoke-ApiInventory -Argv $Rest }
     'scan'             { Invoke-Scan -Argv $Rest }
+    'config-check'     { Invoke-ConfigCheck -Argv $Rest }
     'lint'             { Invoke-Lint }
     'format'           { Invoke-Format }
     'typecheck'        { Invoke-Typecheck }

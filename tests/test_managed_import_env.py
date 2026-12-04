@@ -2,10 +2,11 @@ r"""Env-driven managed-import capacity and container resource wiring.
 
 Compose is the delivery path for operators: a project ``--env-file`` supplies
 interpolation inputs, and only explicit ``${KEY:-default}`` entries reach a
-container. The application already validates the nine ``MANAGED_BATCH__*`` keys
+container. The application already validates the ``MANAGED_BATCH__*`` keys
 through ``Settings().managed_batch``; this module proves the Compose side
-forwards them unchanged to both the API and the worker, and that the six
-container resource variables bind ``mem_limit``/``memswap_limit``/CPU identically.
+forwards each supported key only to the services that read it, that the shared
+API/worker policy is byte-identical, and that the six container resource
+variables bind ``mem_limit``/``memswap_limit``/CPU identically.
 
 The render tests invoke the real Docker CLI (``config --format json``; nothing is
 started) and are skipped where the CLI is absent — notably ``test-app``, whose
@@ -21,11 +22,15 @@ environment variables, so it would silently assert defaults forever.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
+import types
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +45,15 @@ _TEST_COMPOSE = _DOCKER_DIR / "docker-compose.test.yml"
 _B07_OVERLAY = _DOCKER_DIR / "docker-compose.b07.override.yml"
 _APPROVED_MANIFEST = _REPO_ROOT / ".ai/plans/codex/29-theiss-b07-approved-bounds.json"
 _ENV_TEMPLATE = _REPO_ROOT / ".env.example"
+_DOCKER_ENV_EXAMPLE = _DOCKER_DIR / ".env.example"
+_DEVELOPMENT_TEMPLATE = _DOCKER_DIR / ".env.development"
 _PRODUCTION_TEMPLATE = _DOCKER_DIR / ".env.production"
+_TEMPLATES = (
+    _ENV_TEMPLATE,
+    _DOCKER_ENV_EXAMPLE,
+    _DEVELOPMENT_TEMPLATE,
+    _PRODUCTION_TEMPLATE,
+)
 
 # Frozen acceptance fixtures: an edit to either invalidates the baseline.
 _OVERLAY_SHA256 = "998a8cd90bcc69ac5cd0ba40409250758902dbebaada9901a011556895bccd7f"
@@ -61,6 +74,51 @@ _CAPACITY_FIELDS = {
     "MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "job_timeout_seconds",
 }
 
+# Operational timing/retry controls. They form one coherent policy: the worker
+# reads the lease/heartbeat/statement/lock values at runtime, the API reads the
+# admission/recovery/lifetime values, and coherent_limits validates the whole
+# relation at startup in both processes. They are therefore forwarded verbatim to
+# app and rq-worker.
+_OPERATIONAL_FIELDS = {
+    "MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS": "admission_timeout_seconds",
+    "MANAGED_BATCH__EXECUTION_LEASE_SECONDS": "execution_lease_seconds",
+    "MANAGED_BATCH__HEARTBEAT_SECONDS": "heartbeat_seconds",
+    "MANAGED_BATCH__LIFETIME_SECONDS": "lifetime_seconds",
+    "MANAGED_BATCH__MAX_ATTEMPTS": "max_attempts",
+    "MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS": "db_statement_timeout_seconds",
+    "MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS": "db_lock_timeout_seconds",
+    "MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS": "lease_safety_margin_seconds",
+}
+
+# Connection controls read by db/session.py (engine pool and application_name) and
+# db/advisory_lock.py (rebuild lock wait) in every process that builds the engine.
+_DATABASE_FIELDS = {
+    "DATABASE__LOCK_TIMEOUT_MS": "lock_timeout_ms",
+    "DATABASE__POOL_SIZE": "pool_size",
+    "DATABASE__MAX_OVERFLOW": "max_overflow",
+    "DATABASE__POOL_TIMEOUT": "pool_timeout",
+    "DATABASE__POOL_RECYCLE": "pool_recycle",
+    "DATABASE__APPLICATION_NAME": "application_name",
+}
+
+# Read-side controls. The API reads the query-budget/teardown keys;
+# DATA__MAX_FILTER_DIM_VALUES is read by the worker's aggregate rebuild and
+# managed preparation.
+_DATA_FIELDS = {
+    "DATA__MAX_ROWS_PER_GRAPH": "max_rows_per_graph",
+    "DATA__MAX_ROWS_TOTAL": "max_rows_total",
+    "DATA__MAX_FILTER_DIM_VALUES": "max_filter_dim_values",
+    "DATA__MANAGED_QUERY_TIMEOUT_SECONDS": "managed_query_timeout_seconds",
+    "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS": "managed_query_teardown_grace_seconds",
+}
+
+# Legacy upload admission controls. The API reads the extension list; the worker
+# reads the loader threshold when it materialises a CSV.
+_UPLOAD_FIELDS = {
+    "UPLOAD__ALLOWED_EXTENSIONS": "allowed_extensions",
+    "UPLOAD__LAZY_THRESHOLD_MB": "lazy_threshold_mb",
+}
+
 _RESOURCE_NAMES = (
     "WORKER_MEMORY_BYTES",
     "WORKER_MEMORY_SWAP_BYTES",
@@ -70,7 +128,38 @@ _RESOURCE_NAMES = (
     "DB_CPUS",
 )
 
-_ALL_ENV_NAMES = (*_CAPACITY_FIELDS, *_RESOURCE_NAMES)
+_NEW_ENV_NAMES = (
+    *_OPERATIONAL_FIELDS,
+    *_DATABASE_FIELDS,
+    *_DATA_FIELDS,
+    *_UPLOAD_FIELDS,
+)
+
+# Keys whose runtime reader exists in each service. Everything else must be
+# absent from that service's environment (the negative half of the projection).
+_SERVICE_NEW_KEYS = {
+    "app": frozenset(_OPERATIONAL_FIELDS)
+    | frozenset(_DATABASE_FIELDS)
+    | frozenset(
+        {
+            "DATA__MAX_ROWS_PER_GRAPH",
+            "DATA__MAX_ROWS_TOTAL",
+            "DATA__MANAGED_QUERY_TIMEOUT_SECONDS",
+            "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS",
+            "UPLOAD__ALLOWED_EXTENSIONS",
+        }
+    ),
+    "rq-worker": frozenset(_OPERATIONAL_FIELDS)
+    | frozenset(_DATABASE_FIELDS)
+    | frozenset(
+        {
+            "DATA__MAX_FILTER_DIM_VALUES",
+            "UPLOAD__LAZY_THRESHOLD_MB",
+        }
+    ),
+}
+
+_ALL_ENV_NAMES = (*_CAPACITY_FIELDS, *_RESOURCE_NAMES, *_NEW_ENV_NAMES)
 
 _DEFAULTS = {
     "MANAGED_BATCH__MAX_MEMBERS": "64",
@@ -129,6 +218,59 @@ _APPROVED = {
     "DB_CPUS": "2.0",
 }
 
+# Shipped defaults of the newly forwarded controls, mirrored by the Compose
+# `${KEY:-default}` text and the commented template entries.
+_NEW_DEFAULTS = {
+    "MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS": "120",
+    "MANAGED_BATCH__EXECUTION_LEASE_SECONDS": "120",
+    "MANAGED_BATCH__HEARTBEAT_SECONDS": "20",
+    "MANAGED_BATCH__LIFETIME_SECONDS": "86400",
+    "MANAGED_BATCH__MAX_ATTEMPTS": "3",
+    "MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS": "30",
+    "MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS": "5",
+    "MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS": "10",
+    "DATABASE__LOCK_TIMEOUT_MS": "180000",
+    "DATABASE__POOL_SIZE": "10",
+    "DATABASE__MAX_OVERFLOW": "20",
+    "DATABASE__POOL_TIMEOUT": "30",
+    "DATABASE__POOL_RECYCLE": "-1",
+    "DATABASE__APPLICATION_NAME": "mkobi-app",
+    "DATA__MAX_ROWS_PER_GRAPH": "2000",
+    "DATA__MAX_ROWS_TOTAL": "20000",
+    "DATA__MAX_FILTER_DIM_VALUES": "10000",
+    "DATA__MANAGED_QUERY_TIMEOUT_SECONDS": "30",
+    "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS": "3.0",
+    "UPLOAD__ALLOWED_EXTENSIONS": '["csv.gz", "csv"]',
+    "UPLOAD__LAZY_THRESHOLD_MB": "10.0",
+}
+
+# Coherent non-default values for the newly forwarded controls. Kept within the
+# startup validator's relations (heartbeat < lease < lifetime, job < lifetime,
+# lock <= statement, statement/heartbeat + margin < lease).
+_CUSTOM_NEW = {
+    "MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS": "90",
+    "MANAGED_BATCH__EXECUTION_LEASE_SECONDS": "300",
+    "MANAGED_BATCH__HEARTBEAT_SECONDS": "15",
+    "MANAGED_BATCH__LIFETIME_SECONDS": "7200",
+    "MANAGED_BATCH__MAX_ATTEMPTS": "5",
+    "MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS": "40",
+    "MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS": "4",
+    "MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS": "12",
+    "DATABASE__LOCK_TIMEOUT_MS": "240000",
+    "DATABASE__POOL_SIZE": "15",
+    "DATABASE__MAX_OVERFLOW": "30",
+    "DATABASE__POOL_TIMEOUT": "45",
+    "DATABASE__POOL_RECYCLE": "600",
+    "DATABASE__APPLICATION_NAME": "mkobi-probe",
+    "DATA__MAX_ROWS_PER_GRAPH": "3000",
+    "DATA__MAX_ROWS_TOTAL": "30000",
+    "DATA__MAX_FILTER_DIM_VALUES": "15000",
+    "DATA__MANAGED_QUERY_TIMEOUT_SECONDS": "45",
+    "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS": "4.0",
+    "UPLOAD__ALLOWED_EXTENSIONS": '["csv"]',
+    "UPLOAD__LAZY_THRESHOLD_MB": "7.5",
+}
+
 # Synthetic, non-secret interpolation inputs. The base file requires the five
 # `${VAR:?}` credentials; the dev override also needs DATABASE__ADMIN_PASSWORD.
 _SYNTHETIC_CREDENTIALS = {
@@ -158,12 +300,14 @@ def _render(
     """Render one Compose form with a synthetic env file; start nothing.
 
     ``base`` is the production form (``--profile production``), ``dev`` is
-    base+development override, and ``dev-ci`` adds the ``ci`` profile so the
-    ``tools`` service is present for the isolation assertion. Capacity and
-    resource variables are scrubbed from the process environment so a developer
-    shell cannot pollute a case; all values arrive through ``--env-file``.
+    base+development override, ``dev-ci`` adds the ``ci`` profile so the
+    ``tools`` service is present for the isolation assertion, and ``b07`` applies
+    the frozen B07 overlay as the **last** ``-f`` file to prove precedence.
+    Capacity/resource/timing variables are scrubbed from the process environment
+    so a developer shell cannot pollute a case; all values arrive through
+    ``--env-file``.
     """
-    assert form in {"base", "dev", "dev-ci"}, form
+    assert form in {"base", "dev", "dev-ci", "b07"}, form
     pairs = dict(_SYNTHETIC_CREDENTIALS)
     pairs.update({key: str(value) for key, value in (overrides or {}).items()})
     env_file = tmp_path / f"{form}.env"
@@ -182,12 +326,16 @@ def _render(
     ]
     if form in {"dev", "dev-ci"}:
         argv.extend(["-f", str(_DEV_OVERRIDE)])
-    if form == "base":
+    if form == "b07":
+        # The overlay is deliberately last: its literals must beat base entries.
+        argv.extend(["-f", str(_B07_OVERLAY)])
+    if form in {"base", "b07"}:
         argv.extend(["--profile", "production"])
     if form == "dev-ci":
         argv.extend(["--profile", "ci"])
     argv.extend(["config", "--format", "json"])
-    assert str(_B07_OVERLAY) not in argv, "the env workflow must not use the overlay"
+    if form != "b07":
+        assert str(_B07_OVERLAY) not in argv, "the env workflow must not use the overlay"
 
     env = {
         key: value
@@ -216,8 +364,20 @@ def _managed(rendered: dict[str, Any], service: str) -> dict[str, str]:
     return {name: str(environment[name]) for name in _CAPACITY_FIELDS}
 
 
+def _environment(rendered: dict[str, Any], service: str) -> dict[str, str]:
+    """Return one service's rendered environment as strings (empty if absent)."""
+    environment = rendered["services"].get(service, {}).get("environment") or {}
+    return {str(name): str(value) for name, value in environment.items()}
+
+
+def _new_projection(rendered: dict[str, Any], service: str) -> dict[str, str]:
+    """Return the newly forwarded controls present on one rendered service."""
+    environment = _environment(rendered, service)
+    return {name: environment[name] for name in _NEW_ENV_NAMES if name in environment}
+
+
 def _settings_from_values(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]):
-    """Build ``Settings`` from explicit values, isolated from ambient capacity."""
+    """Build ``Settings`` from explicit values, isolated from ambient controls."""
     for name in _ALL_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
     for name, value in values.items():
@@ -362,9 +522,101 @@ def test_base_production_and_dev_render_the_same_capacity(tmp_path: Path) -> Non
 
 
 @_requires_docker
+def test_new_controls_render_only_to_their_consumers(tmp_path: Path) -> None:
+    """Each forwarded key reaches its real service and nobody else."""
+    base, _ = _render(tmp_path, "base", _CUSTOM_NEW)
+    services = base["services"]
+
+    for service, expected in _SERVICE_NEW_KEYS.items():
+        environment = _environment(base, service)
+        missing = sorted(key for key in expected if key not in environment)
+        assert missing == [], (service, missing)
+        unexpected = sorted(
+            key for key in _NEW_ENV_NAMES if key not in expected and key in environment
+        )
+        assert unexpected == [], (service, unexpected)
+
+    # Shared admission/timing policy is byte-identical in the API and the worker.
+    for key in _OPERATIONAL_FIELDS:
+        assert _environment(base, "app")[key] == _CUSTOM_NEW[key], key
+        assert _environment(base, "rq-worker")[key] == _CUSTOM_NEW[key], key
+
+    # Explicit negative: read-side and upload keys are not sprayed everywhere.
+    worker = _environment(base, "rq-worker")
+    assert "DATA__MAX_ROWS_TOTAL" not in worker
+    assert "DATA__MANAGED_QUERY_TIMEOUT_SECONDS" not in worker
+    assert "UPLOAD__ALLOWED_EXTENSIONS" not in worker
+    app = _environment(base, "app")
+    assert "DATA__MAX_FILTER_DIM_VALUES" not in app
+    assert "UPLOAD__LAZY_THRESHOLD_MB" not in app
+
+    for service in set(services) - {"app", "rq-worker"}:
+        leaked = sorted(key for key in _NEW_ENV_NAMES if key in _environment(base, service))
+        assert leaked == [], (service, leaked)
+
+
+@_requires_docker
+def test_new_controls_preserve_python_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unset Compose entries equal the owning settings defaults exactly."""
+    settings = _settings_from_values(monkeypatch, {})
+    batch = settings.managed_batch
+    database = settings.database
+    data = settings.data
+    upload = settings.upload
+
+    for key, field in _OPERATIONAL_FIELDS.items():
+        assert _NEW_DEFAULTS[key] == str(getattr(batch, field)), key
+    for key, field in _DATABASE_FIELDS.items():
+        assert _NEW_DEFAULTS[key] == str(getattr(database, field)), key
+    for key, field in _DATA_FIELDS.items():
+        assert _NEW_DEFAULTS[key] == str(getattr(data, field)), key
+    assert json.loads(_NEW_DEFAULTS["UPLOAD__ALLOWED_EXTENSIONS"]) == [
+        extension.value for extension in upload.allowed_extensions
+    ]
+    assert float(_NEW_DEFAULTS["UPLOAD__LAZY_THRESHOLD_MB"]) == upload.lazy_threshold_mb
+
+    for form in ("base", "dev"):
+        rendered, _ = _render(tmp_path, form)
+        for service, expected in _SERVICE_NEW_KEYS.items():
+            environment = _environment(rendered, service)
+            for key in expected:
+                if key == "UPLOAD__ALLOWED_EXTENSIONS":
+                    assert json.loads(environment[key]) == json.loads(
+                        _NEW_DEFAULTS[key]
+                    ), (form, service, key)
+                elif key in {
+                    "UPLOAD__LAZY_THRESHOLD_MB",
+                    "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS",
+                }:
+                    assert float(environment[key]) == float(_NEW_DEFAULTS[key]), (
+                        form,
+                        service,
+                        key,
+                    )
+                else:
+                    assert environment[key] == _NEW_DEFAULTS[key], (form, service, key)
+
+
+@_requires_docker
+def test_b07_overlay_still_wins_when_applied_last(tmp_path: Path) -> None:
+    """The frozen overlay beats env defaults and leaves timing keys configurable."""
+    rendered, argv = _render(tmp_path, "b07", _CUSTOM_NEW)
+    assert str(_B07_OVERLAY) in argv
+
+    for service in ("app", "rq-worker"):
+        environment = _environment(rendered, service)
+        assert environment["MANAGED_BATCH__MAX_MEMBERS"] == "35", service
+        assert environment["MANAGED_BATCH__JOB_TIMEOUT_SECONDS"] == "2400", service
+        for key in _OPERATIONAL_FIELDS:
+            assert environment[key] == _CUSTOM_NEW[key], (service, key)
+
+
+@_requires_docker
 def test_capacity_stays_out_of_unrelated_services(tmp_path: Path) -> None:
-    """No managed/resource key leaks, and no service opts into an env_file."""
-    rendered, _ = _render(tmp_path, "dev-ci")
+    """No supported key leaks, and no service opts into an env_file."""
+    rendered, _ = _render(tmp_path, "dev-ci", _CUSTOM_NEW)
     services = rendered["services"]
     assert {"tools", "frontend", "migrate", "redis", "app", "rq-worker"} <= set(services)
 
@@ -372,19 +624,49 @@ def test_capacity_stays_out_of_unrelated_services(tmp_path: Path) -> None:
         assert "env_file" not in service, name
         if name not in {"app", "rq-worker"}:
             environment = service.get("environment") or {}
-            leaked = [key for key in _CAPACITY_FIELDS if key in environment]
+            leaked = [key for key in (*_CAPACITY_FIELDS, *_NEW_ENV_NAMES) if key in environment]
             assert leaked == [], (name, leaked)
         if name not in {"rq-worker", "db"}:
             assert "mem_limit" not in service, name
             assert "memswap_limit" not in service, name
 
+    for service, expected in _SERVICE_NEW_KEYS.items():
+        environment = _environment(rendered, service)
+        assert sorted(key for key in expected if key in environment) == sorted(expected)
+        assert sorted(
+            key for key in _NEW_ENV_NAMES if key not in expected and key in environment
+        ) == []
 
-def test_invalid_capacity_is_still_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The existing validator refuses bad values; nothing clamps or falls back."""
+
+def test_member_capacity_is_bounded_by_the_derived_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """80 is now valid; the derived 657 ceiling still refuses 658.
+
+    The former 64-member deployment cap is gone, so a count that used to be
+    refused (80) must now be accepted and only a value above the 2 MiB request
+    envelope's derived maximum is rejected. Nothing clamps or falls back.
+    """
     from pydantic import ValidationError
 
+    from mkobi.models.ingestion_admission_limits import (
+        DERIVED_MAX_DESCRIPTOR_COUNT,
+    )
+
+    assert DERIVED_MAX_DESCRIPTOR_COUNT == 657
+    accepted = _settings_from_values(
+        monkeypatch, {"MANAGED_BATCH__MAX_MEMBERS": "80"}
+    )
+    assert accepted.managed_batch.max_members == 80
     with pytest.raises(ValidationError):
-        _settings_from_values(monkeypatch, {"MANAGED_BATCH__MAX_MEMBERS": "80"})
+        _settings_from_values(
+            monkeypatch,
+            {
+                "MANAGED_BATCH__MAX_MEMBERS": str(
+                    DERIVED_MAX_DESCRIPTOR_COUNT + 1
+                )
+            },
+        )
     with pytest.raises(ValidationError):
         _settings_from_values(
             monkeypatch,
@@ -418,11 +700,52 @@ def test_hermetic_test_stack_declares_no_capacity() -> None:
 
 @_requires_repo_root_files
 def test_templates_keep_capacity_entries_commented() -> None:
-    """Every capacity/resource line in both templates is documentation, not a default."""
-    for path in (_ENV_TEMPLATE, _PRODUCTION_TEMPLATE):
+    """Every supported capacity/resource/timing line is documentation, not a default."""
+    for path in _TEMPLATES:
         for line in path.read_text(encoding="utf-8").splitlines():
             if any(name in line for name in _ALL_ENV_NAMES):
                 assert line.lstrip().startswith("#"), (path.name, line)
+
+
+@_requires_repo_root_files
+def test_templates_document_every_new_control() -> None:
+    """Each template names every newly forwarded key, commented with its default."""
+    for path in _TEMPLATES:
+        text = path.read_text(encoding="utf-8")
+        for key, default in _NEW_DEFAULTS.items():
+            matching = [
+                line
+                for line in text.splitlines()
+                if line.lstrip().startswith("#") and f"{key}=" in line
+            ]
+            assert matching, (path.name, key)
+            rendered_default = matching[0].split("=", 1)[1].strip()
+            assert rendered_default.strip("'\"") == default.strip("'\""), (
+                path.name,
+                key,
+            )
+
+
+@_requires_repo_root_files
+def test_templates_are_valid_dotenv_and_hold_no_secret_value() -> None:
+    """All four templates parse as dotenv and carry only placeholder secrets."""
+    from dotenv import dotenv_values
+
+    secret_names = {
+        "DATABASE__PASSWORD",
+        "DATABASE__ADMIN_PASSWORD",
+        "JWT__SECRET_KEY",
+        "ADMIN_PASSWORD",
+        "MKOBI_APP_PASSWORD",
+    }
+    for path in _TEMPLATES:
+        values = dotenv_values(path)
+        assert values is not None, path.name
+        for name in secret_names & set(values):
+            value = values[name] or ""
+            assert value == "" or value.startswith("CHANGE_ME"), (path.name, name)
+        for key in _NEW_ENV_NAMES:
+            assert key not in values, (path.name, key)
 
 
 @_requires_repo_root_files
@@ -471,3 +794,562 @@ def test_shipped_capacity_values_fit_the_loader_ceiling() -> None:
         max_member_expanded_bytes=ceiling,
         max_total_expanded_bytes=max(total_values),
     )
+
+# --- deployment configuration verification (task 230) -----------------------
+#
+# ``.ai/tools/verify_deployment_config.py`` has three modes whose exit codes are
+# the product. The offline cases below inject one process seam (the same
+# ``(argv, env=..., cwd=...) -> (code, stdout, stderr)`` shape the scan wrapper
+# uses), so rendering and runtime inspection are distinguished without a Docker
+# daemon. The one real-CLI case is skipped where ``docker`` is absent, and a skip
+# is never counted as a pass.
+
+_VERIFIER_PATH = _REPO_ROOT / ".ai" / "tools" / "verify_deployment_config.py"
+
+
+def _load_verifier() -> types.ModuleType:
+    """Load the tracked deployment verifier from ``.ai/tools`` in-process."""
+    spec = importlib.util.spec_from_file_location(
+        "verify_deployment_config", _VERIFIER_PATH
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the deployment verifier at {_VERIFIER_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture()
+def verifier() -> types.ModuleType:
+    """Return the loaded verifier module."""
+    return _load_verifier()
+
+
+def _clear_policy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove ambient capacity/timing controls so a case is reproducible."""
+    for name in _ALL_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def _policy_environment(**overrides: str) -> dict[str, str]:
+    """Return the default shared policy an owned render would project."""
+    values = {name: _DEFAULTS[name] for name in _CAPACITY_FIELDS}
+    values.update(_NEW_DEFAULTS)
+    values.update(overrides)
+    return values
+
+
+def _rendered_document(
+    *,
+    worker_overrides: dict[str, str] | None = None,
+    app_overrides: dict[str, str] | None = None,
+    worker_memory: int = 536870912,
+) -> dict[str, Any]:
+    """Return a synthetic parsed Compose document with the real service names."""
+    app = _policy_environment(**(app_overrides or {}))
+    worker = dict(app)
+    worker.update(worker_overrides or {})
+    db_memory = 1073741824
+    return {
+        "services": {
+            "app": {"environment": dict(app)},
+            "rq-worker": {
+                "environment": worker,
+                "mem_limit": str(worker_memory),
+                "memswap_limit": str(worker_memory * 2),
+                "deploy": {
+                    "resources": {
+                        "limits": {"memory": str(worker_memory), "cpus": "0.5"}
+                    }
+                },
+            },
+            "db": {
+                "environment": {},
+                "mem_limit": str(db_memory),
+                "memswap_limit": str(db_memory * 2),
+                "deploy": {
+                    "resources": {"limits": {"memory": str(db_memory), "cpus": "1.0"}}
+                },
+            },
+            "nginx": {"environment": {}},
+        }
+    }
+
+
+class _RenderRunner:
+    """Answer Compose renders and ``git rev-parse`` from a fixed mapping."""
+
+    def __init__(self, documents: dict[str, dict[str, Any]]) -> None:
+        self.documents = documents
+        self.calls: list[list[str]] = []
+        self.environments: list[dict[str, str]] = []
+
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+    ) -> tuple[int, str, str]:
+        arguments = list(argv)
+        self.calls.append(arguments)
+        self.environments.append(dict(env or {}))
+        if arguments[0] == "git":
+            return 0, "test-revision\n", ""
+        form = "base"
+        if str(_DEV_OVERRIDE) in arguments:
+            form = "base+dev"
+        elif "--profile" in arguments:
+            form = "base+production"
+        document = self.documents.get(form, self.documents["base"])
+        return 0, json.dumps(document), ""
+
+
+def _git_runner(
+    argv: Sequence[str],
+    *,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
+) -> tuple[int, str, str]:
+    """Answer ``git rev-parse`` only; any other call is unexpected."""
+    if list(argv)[0] == "git":
+        return 0, "test-revision\n", ""
+    raise AssertionError(f"unexpected command: {argv}")
+
+
+def _container_record(
+    service: str,
+    *,
+    memory: int,
+    swap: int,
+    cpus: float,
+    image: str = "postgres:18-bookworm",
+    environment: dict[str, str] | None = None,
+    status: str = "running",
+) -> dict[str, Any]:
+    """Return one ``docker inspect`` record for an owned disposable container."""
+    return {
+        "Id": f"probe-{service}",
+        "Name": f"/mkobi-config-verify-probe-{service}-1",
+        "State": {"Status": status},
+        "Config": {
+            "Image": image,
+            "Env": [f"{name}={value}" for name, value in (environment or {}).items()],
+            "Labels": {
+                "com.docker.compose.project": "mkobi-config-verify-probe",
+                "com.docker.compose.service": service,
+            },
+        },
+        "HostConfig": {
+            "Memory": memory,
+            "MemorySwap": swap,
+            "NanoCpus": int(cpus * 1_000_000_000),
+        },
+    }
+
+
+def _runtime_runner(
+    records: list[dict[str, Any]], *, max_connections: str = "100"
+):
+    """Answer the read-only Docker commands runtime mode issues."""
+
+    def run(
+        argv: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+    ) -> tuple[int, str, str]:
+        arguments = list(argv)
+        if arguments[0] == "git":
+            return 0, "test-revision\n", ""
+        if arguments[:2] == ["docker", "version"]:
+            return 0, "29.9.2\n", ""
+        if arguments[:2] == ["docker", "ps"]:
+            lines = "\n".join(json.dumps({"ID": record["Id"]}) for record in records)
+            return 0, (lines + "\n") if lines else "", ""
+        if arguments[:2] == ["docker", "inspect"]:
+            return 0, json.dumps(records), ""
+        if arguments[:2] == ["docker", "exec"]:
+            return 0, max_connections + "\n", ""
+        return 1, "", f"unexpected command: {arguments}"
+
+    return run
+
+
+def _report(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
+    """Return the sanitized JSON report printed by one run."""
+    return json.loads(capsys.readouterr().out)
+
+
+def _statuses(report: dict[str, Any]) -> dict[str, str]:
+    """Return ``check id -> status`` for one report."""
+    return {check["id"]: check["status"] for check in report["checks"]}
+
+
+def test_verifier_rendered_reports_effective_agreement_without_deployed_claims(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Agreement across roles and forms is clean, and no render is deployed proof."""
+    documents = {"base": _rendered_document()}
+    documents["base+dev"] = _rendered_document()
+    documents["base+production"] = _rendered_document()
+    runner = _RenderRunner(documents)
+
+    assert verifier.main(["rendered"], process_runner=runner, repo_root=_REPO_ROOT) == 0
+
+    report = _report(capsys)
+    statuses = _statuses(report)
+    assert report["verdict"] == "clean"
+    assert statuses["rendered.policy.roles.base"] == "pass"
+    assert statuses["rendered.policy.forms"] == "pass"
+    assert statuses["rendered.member_envelope"] == "pass"
+    assert statuses["rendered.migration_head"] == "pass"
+    assert statuses["rendered.check_integrity"] == "pass"
+    assert "is not evidence of what a deployment is running" in report["scope"]
+    assert report["evidence"]["forms"] == ["base", "base+dev", "base+production"]
+    # The render body is never recorded: only the sanitized policy is.
+    assert "environment" not in report["evidence"]
+    assert set(report["evidence"]["shared_policy"]) == {"app", "rq-worker"}
+
+
+def test_verifier_rendered_detects_a_deliberate_role_mismatch(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A policy that differs between the API and the worker is a finding."""
+    documents = {
+        form: _rendered_document(
+            worker_overrides={"MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS": "40"}
+        )
+        for form in ("base", "base+dev", "base+production")
+    }
+    runner = _RenderRunner(documents)
+
+    assert verifier.main(["rendered"], process_runner=runner, repo_root=_REPO_ROOT) == 1
+
+    report = _report(capsys)
+    statuses = _statuses(report)
+    assert report["verdict"] == "findings"
+    assert statuses["rendered.policy.roles.base"] == "fail"
+    mismatch = next(
+        check
+        for check in report["checks"]
+        if check["id"] == "rendered.policy.roles.base"
+    )
+    assert "role mismatch" in mismatch["detail"]
+    assert "MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS" in mismatch["detail"]
+
+
+def test_verifier_rendered_detects_a_member_count_above_the_envelope(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A member count past the derived ceiling is a finding, not a clamp."""
+    documents = {
+        form: _rendered_document(
+            app_overrides={"MANAGED_BATCH__MAX_MEMBERS": "658"},
+        )
+        for form in ("base", "base+dev", "base+production")
+    }
+    runner = _RenderRunner(documents)
+
+    assert verifier.main(["rendered"], process_runner=runner, repo_root=_REPO_ROOT) == 1
+    report = _report(capsys)
+    assert _statuses(report)["rendered.member_envelope"] == "fail"
+
+
+def test_verifier_rendered_scrubs_secrets_from_the_render_environment(
+    verifier: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No caller secret reaches the child process or the report."""
+    monkeypatch.setenv("DATABASE__PASSWORD", "caller-db-secret-value")
+    monkeypatch.setenv("JWT__SECRET_KEY", "caller-jwt-secret-value")
+    documents = {
+        form: _rendered_document()
+        for form in ("base", "base+dev", "base+production")
+    }
+    runner = _RenderRunner(documents)
+
+    assert verifier.main(["rendered"], process_runner=runner, repo_root=_REPO_ROOT) == 0
+
+    printed = capsys.readouterr().out
+    assert "caller-db-secret-value" not in printed
+    assert "caller-jwt-secret-value" not in printed
+    for arguments, environment in zip(
+        runner.calls, runner.environments, strict=True
+    ):
+        if arguments[:2] != ["docker", "compose"]:
+            continue
+        assert environment["DATABASE__PASSWORD"] == "config-verify-placeholder"
+        assert environment["JWT__SECRET_KEY"] != "caller-jwt-secret-value"
+    assert "DATABASE__PASSWORD" not in printed
+    sanitized = verifier._sanitize_environment(
+        {"DATABASE__PASSWORD": "x", "MANAGED_BATCH__MAX_MEMBERS": "64"}
+    )
+    assert sanitized == {"MANAGED_BATCH__MAX_MEMBERS": "64"}
+
+
+def test_verifier_local_reports_invalid_selected_values_as_findings(
+    verifier: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An incoherent selected policy is a finding, not a crash or a pass."""
+    _clear_policy_environment(monkeypatch)
+    monkeypatch.setenv("MANAGED_BATCH__CHUNK_ROWS", "3000")
+    monkeypatch.setenv("MANAGED_BATCH__MAX_AGGREGATE_ROWS", "1000")
+
+    exit_code = verifier.main(
+        ["local"], process_runner=_git_runner, repo_root=_REPO_ROOT
+    )
+
+    report = _report(capsys)
+    assert exit_code == 1
+    assert _statuses(report)["local.settings.managed_batch"] == "fail"
+    assert _statuses(report)["local.migration_head"] == "pass"
+
+
+def test_verifier_local_detects_a_stale_schema_target(
+    verifier: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A head that no longer matches the pinned release target is a finding."""
+    _clear_policy_environment(monkeypatch)
+    root = tmp_path / "repo"
+    (root / "alembic" / "versions").mkdir(parents=True)
+    (root / "src" / "mkobi" / "db" / "models").mkdir(parents=True)
+    (root / "tests" / "dashboard_packages").mkdir(parents=True)
+    shutil.copy(
+        _REPO_ROOT
+        / "alembic/versions/000000000006_relax_managed_batch_inventory_constraints.py",
+        root / "alembic" / "versions"
+        / "000000000006_relax_managed_batch_inventory_constraints.py",
+    )
+    shutil.copy(
+        _REPO_ROOT / "src/mkobi/db/models/ingestion_batch.py",
+        root / "src" / "mkobi" / "db" / "models" / "ingestion_batch.py",
+    )
+    (root / "tests" / "dashboard_packages" / "theiss_installed_release_check.py").write_text(
+        'PINNED_MIGRATION_HEAD = "000000000005"\n', encoding="utf-8"
+    )
+
+    exit_code = verifier.main(["local"], process_runner=_git_runner, repo_root=root)
+
+    report = _report(capsys)
+    assert exit_code == 1
+    statuses = _statuses(report)
+    assert statuses["local.migration_head"] == "fail"
+    assert statuses["local.check_integrity"] == "pass"
+    stale = next(
+        check for check in report["checks"] if check["id"] == "local.migration_head"
+    )
+    assert "stale schema target" in stale["detail"]
+
+
+def _trust_host_runtime(verifier: types.ModuleType) -> None:
+    """Treat the injecting test process as the host, not the tools container.
+
+    The real guard refuses runtime mode inside a container without a Docker
+    socket, which is exactly where the container lane runs. The seam under test
+    is the Docker process runner, so the environment guard is bypassed here and
+    covered by its own predicate test.
+    """
+    verifier._host_runtime_guard = lambda: None
+
+
+def test_verifier_refuses_runtime_inside_the_credential_free_container(
+    verifier: types.ModuleType,
+) -> None:
+    """The host-only rule is enforced by a pure predicate over the environment."""
+    refuses = verifier._refuses_as_tools_container
+    assert refuses(in_container=True, socket_present=False, docker_host=None) is True
+    assert refuses(in_container=True, socket_present=True, docker_host=None) is False
+    assert (
+        refuses(in_container=True, socket_present=False, docker_host="tcp://host:2375")
+        is False
+    )
+    assert refuses(in_container=False, socket_present=False, docker_host=None) is False
+
+
+def test_verifier_runtime_unavailable_is_never_clean(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An owned project with no containers is unavailable, never a pass."""
+    _trust_host_runtime(verifier)
+    runner = _runtime_runner([])
+
+    exit_code = verifier.main(
+        ["runtime", "-Project", "mkobi-config-verify-probe", "-ExpectedMemoryBytes", "1"],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+
+    report = _report(capsys)
+    assert exit_code == 2
+    assert report["verdict"] == "unavailable"
+    assert _statuses(report)["runtime.project"] == "unavailable"
+
+
+def test_verifier_runtime_distinguishes_mismatch_from_agreement(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The same owned probe is a finding when it drifts and clean when it agrees."""
+    _trust_host_runtime(verifier)
+    records = [
+        _container_record("db", memory=536870912, swap=1073741824, cpus=0.5)
+    ]
+    runner = _runtime_runner(records)
+
+    mismatched = verifier.main(
+        [
+            "runtime",
+            "-Project",
+            "mkobi-config-verify-probe",
+            "-ExpectedMemoryBytes",
+            "268435456",
+        ],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+    mismatch_report = _report(capsys)
+    assert mismatched == 1
+    assert _statuses(mismatch_report)["runtime.resources"] == "fail"
+    detail = next(
+        check
+        for check in mismatch_report["checks"]
+        if check["id"] == "runtime.resources"
+    )["detail"]
+    assert "268435456" in detail and "536870912" in detail
+
+    agreeing = verifier.main(
+        [
+            "runtime",
+            "-Project",
+            "mkobi-config-verify-probe",
+            "-ExpectedMemoryBytes",
+            "536870912",
+            "-ExpectedMemorySwapBytes",
+            "1073741824",
+            "-ExpectedCpus",
+            "0.5",
+        ],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+    agreement_report = _report(capsys)
+    assert agreeing == 0
+    assert _statuses(agreement_report)["runtime.resources"] == "pass"
+    assert agreement_report["verdict"] == "clean"
+
+
+def test_verifier_runtime_relates_replica_pool_to_store_capacity(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Known replica/process inputs either fit the store or are a finding."""
+    _trust_host_runtime(verifier)
+    records = [
+        _container_record(
+            "db",
+            memory=536870912,
+            swap=1073741824,
+            cpus=0.5,
+            environment={"DATABASE__POOL_SIZE": "10", "DATABASE__MAX_OVERFLOW": "20"},
+        )
+    ]
+    runner = _runtime_runner(records, max_connections="100")
+
+    fitting = verifier.main(
+        [
+            "runtime",
+            "-Project",
+            "mkobi-config-verify-probe",
+            "-AppReplicas",
+            "1",
+            "-WorkerReplicas",
+            "1",
+            "-PoolSize",
+            "10",
+            "-MaxOverflow",
+            "20",
+        ],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+    fitting_report = _report(capsys)
+    assert fitting == 0
+    assert _statuses(fitting_report)["runtime.postgres_capacity"] == "pass"
+
+    oversubscribed = verifier.main(
+        [
+            "runtime",
+            "-Project",
+            "mkobi-config-verify-probe",
+            "-AppReplicas",
+            "4",
+            "-WorkerReplicas",
+            "4",
+            "-PoolSize",
+            "10",
+            "-MaxOverflow",
+            "20",
+        ],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+    oversubscribed_report = _report(capsys)
+    assert oversubscribed == 1
+    assert _statuses(oversubscribed_report)["runtime.postgres_capacity"] == "fail"
+
+
+def test_verifier_rejects_the_shared_projects_and_unspecified_expectations(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Reserved project names and empty runtime expectations are usage errors."""
+    called: list[Sequence[str]] = []
+
+    def runner(
+        argv: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+    ) -> tuple[int, str, str]:
+        called.append(argv)
+        return 0, "", ""
+
+    for project in ("mkobi", "mkobi-test"):
+        assert (
+            verifier.main(
+                ["runtime", "-Project", project, "-ExpectedMemoryBytes", "1"],
+                process_runner=runner,
+                repo_root=_REPO_ROOT,
+            )
+            == 3
+        )
+    assert (
+        verifier.main(
+            ["runtime", "-Project", "mkobi-config-verify-probe"],
+            process_runner=runner,
+            repo_root=_REPO_ROOT,
+        )
+        == 3
+    )
+    assert called == []
+    assert capsys.readouterr().out == ""
+
+
+@_requires_docker
+def test_verifier_rendered_uses_the_real_compose_cli() -> None:
+    """The real CLI renders every form without a daemon and reports clean."""
+    verifier = _load_verifier()
+
+    assert verifier.main(["rendered"], repo_root=_REPO_ROOT) == 0

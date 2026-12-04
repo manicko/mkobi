@@ -8,7 +8,7 @@ Create, update, and delete operations are admin-only.
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +35,7 @@ from mkobi.models.graph import (
     GraphUpdate,
 )
 from mkobi.models.enums import DashboardPermission, ErrorCode
+from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException
 
@@ -161,13 +162,8 @@ async def get_graphs_endpoint(
     accessible_dashboards: list[UUID] | None = Depends(
         get_accessible_dashboard_ids
     ),
-    skip: int = Query(0, ge=0, description="Number of records to skip for pagination"),
-    limit: int = Query(
-        100,
-        ge=1,
-        le=1000,
-        description="Maximum number of records (max. 1000)",
-    ),
+    skip: int = list_skip_query(),
+    limit: int = list_limit_query(),
 ) -> list[GraphRead]:
     """Get graphs accessible to current user.
 

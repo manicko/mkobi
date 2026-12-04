@@ -29,6 +29,7 @@ import {
   type BatchDraftMember,
   type BatchViewResult,
   type BatchViewSuccess,
+  type ManagedBatchUploadPolicy,
 } from '../model/managedBatchState'
 import type {
   ManagedBatchApiPort,
@@ -53,6 +54,15 @@ const SUITE_TIMEOUT_MS = 8_000
 // ---------------------------------------------------------------------------
 
 const DASHBOARD_ID = 'dash-1'
+
+/** The advertised policy the dialog fixture renders against. */
+const POLICY: ManagedBatchUploadPolicy = Object.freeze({
+  maxMembers: 5,
+  maxMemberCompressedBytes: 10 * 1024 * 1024,
+  maxTotalCompressedBytes: 40 * 1024 * 1024,
+  acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+  admissionTimeoutMs: 120_000,
+})
 
 function csv(name: string): File {
   return new File(['a,b\n1,2\n'], name, { type: 'text/csv' })
@@ -129,6 +139,7 @@ function snapshot(overrides: Partial<ManagedBatchSnapshot> = {}): ManagedBatchSn
     readReconciliationAvailable: overrides.readReconciliationAvailable ??
       (overrides.batchId != null && overrides.visible !== false),
     overlap: null,
+    capability: { status: 'ready', policy: POLICY, failure: null },
     disposed: false,
     revoked: false,
     ...overrides,
@@ -191,6 +202,7 @@ function createControllerDouble(initial: ManagedBatchSnapshot) {
     clearData: asyncCommand('clearData'),
     // -- controller surface the dialog actually uses -------------------------
     statusKey: () => null,
+    applyCapability: (announcement) => { calls.push(`applyCapability(${announcement.status})`) },
     getSnapshot: (): ManagedBatchSnapshot => current,
     subscribe: (listener: () => void): (() => void) => {
       listeners.add(listener)
@@ -766,6 +778,7 @@ describe('a normal Start observes the queued batch without a Refresh', { timeout
       cleanup_error: null,
       error: null,
       result: null,
+      server_time: '2026-01-01T00:00:00.000Z',
       delivery_uncertain: null,
     })
     const completed = (): BatchStatus => ({
@@ -838,6 +851,7 @@ describe('a normal Start observes the queued batch without a Refresh', { timeout
     })
     if (created.ok !== true) throw new Error('expected an owned lane')
     try {
+      created.applyCapability({ status: 'ready', policy: POLICY })
       created.setFiles([new File(['a,b\n1,2\n'], 'part.csv', { type: 'text/csv' })])
       render(<ManagedBatchUploadModal open controller={created} onClose={vi.fn()} />)
       await user.click(screen.getByRole('button', { name: /start the batch/i }))
@@ -864,5 +878,92 @@ describe('a normal Start observes the queued batch without a Refresh', { timeout
     } finally {
       created.dispose()
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The effective upload policy (224). Every limit the dialog states comes from
+// the advertised capability; a missing or invalid one disables Start with a
+// visible recovery state and keeps the draft.
+// ---------------------------------------------------------------------------
+
+describe('effective upload policy', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('states the advertised member ceiling instead of a fixed default', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'draft',
+      capability: { status: 'ready', policy: POLICY, failure: null },
+    }))
+    renderModal(controller)
+
+    expect(screen.getByText('No files selected yet. Choose 1-5 files.')).toBeInTheDocument()
+    const summary = screen.getByTestId('managed-batch-capability-policy')
+    expect(summary.textContent).toContain('up to 5 files')
+    expect(summary.textContent).toContain('10.0 MiB')
+    expect(screen.getByText(/one to 5 \.csv or \.csv\.gz files/i)).toBeInTheDocument()
+    // The fabricated size claim is gone for good.
+    expect(document.body.textContent).not.toMatch(/100\s*MB/i)
+  })
+
+  it('disables Start with a recovery action when no capability is available, and keeps the draft', async () => {
+    const user = userEvent.setup()
+    const onReload = vi.fn()
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'part.csv'), draftMember(1, 'other.csv')],
+      capability: {
+        status: 'unavailable',
+        policy: null,
+        failure: {
+          kind: 'unknown',
+          status: 500,
+          message: 'The upload policy could not be read.',
+          cause: null,
+        },
+      },
+    }))
+    render(
+      <ManagedBatchUploadModal
+        open
+        controller={controller}
+        onClose={vi.fn()}
+        onReloadCapabilities={onReload}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: /start the batch/i })).toBeDisabled()
+    const recovery = screen.getByTestId('managed-batch-capability-recovery')
+    expect(recovery.textContent).toContain('The upload policy could not be read.')
+    // The draft is preserved, not discarded by the failed read.
+    expect(within(screen.getByRole('list', { name: /selected files/i })).getAllByRole('listitem')).toHaveLength(2)
+
+    await user.click(within(recovery).getByRole('button', { name: /retry/i }))
+    expect(onReload).toHaveBeenCalledTimes(1)
+  })
+
+  it('withholds Start for a draft larger than a lowered policy and keeps every row', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'a.csv'), draftMember(1, 'b.csv'), draftMember(2, 'c.csv')],
+      capability: { status: 'ready', policy: { ...POLICY, maxMembers: 2 }, failure: null },
+    }))
+    renderModal(controller)
+
+    expect(screen.getByRole('button', { name: /start the batch/i })).toBeDisabled()
+    expect(screen.getByTestId('managed-batch-draft-over-limit').textContent).toContain(
+      'This draft has 3 files, but the server accepts at most 2. Remove 1 file before starting.',
+    )
+    expect(within(screen.getByRole('list', { name: /selected files/i })).getAllByRole('listitem')).toHaveLength(3)
+  })
+
+  it('shows a reading state and withholds Start while the capability is loading', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'a.csv')],
+      capability: { status: 'loading', policy: null, failure: null },
+    }))
+    renderModal(controller)
+
+    expect(screen.getByTestId('managed-batch-capability-loading').textContent).toMatch(/reading the server.s upload limits/i)
+    expect(screen.getByRole('button', { name: /start the batch/i })).toBeDisabled()
   })
 })

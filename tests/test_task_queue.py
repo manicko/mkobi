@@ -227,6 +227,44 @@ class TestServicesDoNotImportRq:
 
 
 
+class TestDeliveryGraceCoversStatementTimeout:
+    """The delivery grace must cover the failure path's bounded waits.
+
+    ``MANAGED_DELIVERY_GRACE_SECONDS`` is a module constant, not a setting, so
+    nothing enforced the relation its own comment promises. ``delivery_grace_covers``
+    is the pure owner of that relation: it must not read settings (``config`` must
+    not import this module) and it must stay single-sourced on the constant.
+    """
+
+    def test_shipped_defaults_sit_exactly_on_the_boundary(self):
+        """60 s covers two 30 s sessions, and nothing larger does."""
+        assert task_queue.MANAGED_DELIVERY_GRACE_SECONDS == 60
+        assert task_queue.MANAGED_DELIVERY_FAILURE_PATH_SESSIONS == 2
+        assert task_queue.delivery_grace_covers(30) is True
+        assert task_queue.delivery_grace_covers(31) is False
+
+    @pytest.mark.parametrize("statement_timeout", [1, 15, 29, 30])
+    def test_statement_timeouts_inside_the_grace_are_covered(
+        self, statement_timeout: int
+    ):
+        assert task_queue.delivery_grace_covers(statement_timeout) is True
+
+    @pytest.mark.parametrize("statement_timeout", [31, 60, 300])
+    def test_consuming_statement_timeouts_are_not_covered(
+        self, statement_timeout: int
+    ):
+        """A high statement timeout needs a raised grace, not a silent gap."""
+        assert task_queue.delivery_grace_covers(statement_timeout) is False
+
+    def test_predicate_reads_no_settings(self, monkeypatch):
+        """It is pure: no settings, no environment, no config module import."""
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("the grace predicate must not read settings")
+
+        monkeypatch.setattr(task_queue, "get_config", refuse)
+        assert task_queue.delivery_grace_covers(30) is True
+
+
 class TestEnqueueFailureSurface:
     """SECB-6: an enqueue failure must not return the store endpoint.
 

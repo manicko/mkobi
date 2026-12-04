@@ -30,11 +30,15 @@ from mkobi.models.ingestion_batch import (
     BatchMemberDeclaration,
     ExecutionClaim,
     FrozenBatchContext,
+    execution_policy_snapshot,
 )
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
 from mkobi.data.processing import package_batch
+from tests.dashboard_packages import test_package_lifecycle as lifecycle
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
+
+package_env = lifecycle.package_env
 
 
 def input_bytes(rows):
@@ -48,7 +52,7 @@ def input_bytes(rows):
     return text.getvalue().encode("utf-8")
 
 
-def batch_input(tmp_path, member_rows, compressed=False):
+def batch_input(tmp_path, member_rows, compressed=False, *, policy=None):
     definition = load_dashboard_package("theiss")
     full, data = definition_fingerprints(definition)
     m = definition.manifest
@@ -82,6 +86,7 @@ def batch_input(tmp_path, member_rows, compressed=False):
             )
             for i in range(len(member_rows))
         ),
+        policy=policy or execution_policy_snapshot(ManagedBatchSettings()),
     )
     claim = ExecutionClaim(batch_id=admission.id, generation=1, token=uuid4())
     staging = BatchStaging(tmp_path, admission.id)
@@ -91,6 +96,22 @@ def batch_input(tmp_path, member_rows, compressed=False):
             gzip.compress(payload) if compressed else payload
         )
     return admission, claim, staging
+
+
+def frozen(inputs, settings):
+    """The same prepared inputs with an admission frozen to ``settings``.
+
+    Preparation reads its ceilings from the admission, so a test that states a
+    budget states it as the accepted snapshot, exactly as admission does.
+    """
+    admission, claim, staging = inputs
+    return (
+        admission.model_copy(
+            update={"policy": execution_policy_snapshot(settings)}
+        ),
+        claim,
+        staging,
+    )
 
 
 def test_actual_polars_subtotal_global_merge_parquet_round_trip(tmp_path):
@@ -273,7 +294,6 @@ def test_missing_required_schema_and_unknown_version_fail_before_output(tmp_path
 @pytest.mark.parametrize(
     "budget",
     [
-        "max_members",
         "member_compressed",
         "total_compressed",
         "member_expanded",
@@ -290,9 +310,7 @@ def test_cumulative_budgets_refuse_and_preserve_originals(tmp_path, budget):
     compressed = staging.resolve(admission.members[0].original_reference).stat().st_size
     expanded = len(input_bytes([source_row()]))
     values = {"chunk_rows": 1}
-    if budget == "max_members":
-        values["max_members"] = 1
-    elif budget == "member_compressed":
+    if budget == "member_compressed":
         values["max_member_compressed_bytes"] = compressed - 1
     elif budget == "total_compressed":
         values.update(
@@ -309,8 +327,9 @@ def test_cumulative_budgets_refuse_and_preserve_originals(tmp_path, budget):
         values["max_aggregate_rows"] = 22
     else:
         values["max_intermediate_bytes"] = 10
+    settings = ManagedBatchSettings(**values)
     with pytest.raises(AppException) as raised:
-        prepare_batch(*inputs, ManagedBatchSettings(**values))
+        prepare_batch(*frozen(inputs, settings), settings)
     assert raised.value.code == ErrorCode.FILE_TOO_LARGE
     assert all(
         staging.resolve(m.original_reference).exists() for m in admission.members
@@ -321,6 +340,117 @@ def test_cumulative_budgets_refuse_and_preserve_originals(tmp_path, budget):
     )
 
 
+def test_preparation_reads_compressed_bounds_from_the_admitted_policy(tmp_path):
+    """An accepted compressed bound wins over the live managed setting, both ways."""
+    rows = [source_row()]
+    admission, claim, staging = batch_input(
+        tmp_path / "accepted", [rows], compressed=True
+    )
+    compressed = staging.resolve(
+        admission.members[0].original_reference
+    ).stat().st_size
+    narrow = ManagedBatchSettings(
+        max_member_compressed_bytes=compressed - 1,
+        max_total_compressed_bytes=compressed - 1,
+    )
+    # The batch was admitted wider than the deployment now says: it still prepares.
+    result = prepare_batch(admission, claim, staging, narrow)
+    assert result.members[0].preparation.expanded_bytes > 0
+
+    # The batch was admitted narrower than the deployment now says: it is refused.
+    wider = ManagedBatchSettings()
+    with pytest.raises(AppException) as raised:
+        prepare_batch(
+            *frozen(
+                batch_input(tmp_path / "refused", [rows], compressed=True), narrow
+            ),
+            wider,
+        )
+    assert raised.value.code is ErrorCode.FILE_TOO_LARGE
+    assert raised.value.detail == "Managed compressed byte budget exceeded"
+
+
+def test_preparation_applies_the_live_upload_cap_to_the_admitted_bound(tmp_path):
+    """Preparation applies the same ``min(upload cap, admitted bound)`` as upload."""
+    rows = [source_row()]
+    admission, claim, staging = batch_input(tmp_path, [rows], compressed=True)
+    compressed = staging.resolve(
+        admission.members[0].original_reference
+    ).stat().st_size
+    settings = ManagedBatchSettings()
+    with pytest.raises(AppException) as raised:
+        prepare_batch(
+            admission, claim, staging, settings, max_file_size=compressed - 1
+        )
+    assert raised.value.code is ErrorCode.FILE_TOO_LARGE
+    assert raised.value.detail == "Managed compressed byte budget exceeded"
+    result = prepare_batch(admission, claim, staging, settings, max_file_size=compressed)
+    assert result.members[0].preparation.expanded_bytes > 0
+
+
+def test_rebuilt_admission_carries_the_admitted_budget_through_a_restart(tmp_path):
+    """A fresh worker pass rebuilds the snapshot, not the changed live settings."""
+    from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
+    from mkobi.models.ingestion_batch import execution_policy_of
+    from mkobi.workers.ingestion_batch_worker import rebuild_admission
+
+    rows = [source_row()]
+    admission, claim, staging = batch_input(tmp_path, [rows], compressed=True)
+    batch = IngestionBatch(
+        id=admission.id,
+        context=admission.context.model_dump(mode="json"),
+        expected_members=1,
+        accepted_execution_policy=admission.policy.model_dump(mode="json"),
+    )
+    members = [
+        IngestionBatchMember(
+            id=member.id,
+            batch_id=admission.id,
+            ordinal=member.ordinal,
+            filename=member.filename,
+            original_reference=member.original_reference,
+        )
+        for member in admission.members
+    ]
+    live = ManagedBatchSettings(
+        chunk_rows=1,
+        max_member_compressed_bytes=1,
+        max_total_compressed_bytes=1,
+        max_member_expanded_bytes=1,
+        max_total_expanded_bytes=1,
+        max_intermediate_bytes=1,
+        max_aggregate_rows=1,
+    )
+    policy = execution_policy_of(batch.accepted_execution_policy, live)
+    rebuilt = rebuild_admission(batch, admission.context, members, policy)
+
+    result = prepare_batch(rebuilt, claim, staging, live)
+
+    assert rebuilt.policy == admission.policy
+    assert result.counts.source_rows == 1
+    assert result.counts.aggregate_rows == 11
+
+
+def test_live_chunk_rows_are_capped_by_the_admitted_row_budget(tmp_path):
+    """Live reader tuning cannot exceed the admitted aggregate row budget."""
+    from mkobi.models.ingestion_batch import effective_chunk_rows
+
+    policy = execution_policy_snapshot(
+        ManagedBatchSettings(chunk_rows=10, max_aggregate_rows=10)
+    )
+    assert effective_chunk_rows(policy, 2_000) == 10
+    inputs = batch_input(tmp_path, [[source_row()]])
+    with pytest.raises(AppException) as raised:
+        prepare_batch(
+            inputs[0].model_copy(update={"policy": policy}),
+            inputs[1],
+            inputs[2],
+            ManagedBatchSettings(chunk_rows=2_000),
+        )
+    assert raised.value.code is ErrorCode.FILE_TOO_LARGE
+    assert raised.value.detail == "Managed aggregate row budget exceeded"
+
+
 def test_expanded_limit_exact_bound_succeeds_and_one_byte_over_is_typed(tmp_path):
     """The effective allowance is inclusive; one byte over is a reviewed refusal."""
     rows = [source_row()]
@@ -329,18 +459,19 @@ def test_expanded_limit_exact_bound_succeeds_and_one_byte_over_is_typed(tmp_path
         max_member_expanded_bytes=expanded,
         max_total_expanded_bytes=expanded,
     )
-    result = prepare_batch(*batch_input(tmp_path / "exact", [rows], compressed=True), settings)
+    result = prepare_batch(
+        *frozen(batch_input(tmp_path / "exact", [rows], compressed=True), settings),
+        settings,
+    )
     assert result.members[0].preparation.expanded_bytes == expanded
 
     over = batch_input(tmp_path / "over", [rows], compressed=True)
+    over_settings = ManagedBatchSettings(
+        max_member_expanded_bytes=expanded - 1,
+        max_total_expanded_bytes=expanded - 1,
+    )
     with pytest.raises(ManagedExpandedLimitError) as raised:
-        prepare_batch(
-            *over,
-            ManagedBatchSettings(
-                max_member_expanded_bytes=expanded - 1,
-                max_total_expanded_bytes=expanded - 1,
-            ),
-        )
+        prepare_batch(*frozen(over, over_settings), over_settings)
     assert raised.value.code is ErrorCode.FILE_TOO_LARGE
     assert raised.value.limit_bytes == expanded - 1
     assert raised.value.detail == (
@@ -366,7 +497,11 @@ def test_second_member_reports_the_remaining_batch_allowance(tmp_path):
     )
     with pytest.raises(ManagedExpandedLimitError) as raised:
         prepare_batch(
-            *batch_input(tmp_path, [[rows[0]], [rows[1]]], compressed=True), settings
+            *frozen(
+                batch_input(tmp_path, [[rows[0]], [rows[1]]], compressed=True),
+                settings,
+            ),
+            settings,
         )
     assert raised.value.limit_bytes == expanded - 1
     assert raised.value.limit_bytes < settings.max_member_expanded_bytes
@@ -377,13 +512,17 @@ def test_exhausted_batch_total_keeps_the_untyped_generic_error(tmp_path):
     """Documented scope: ``remaining <= 0`` is refused before the loader exists."""
     rows = [source_row(), source_row()]
     expanded = len(input_bytes([rows[0]]))
+    settings = ManagedBatchSettings(
+        max_member_expanded_bytes=expanded,
+        max_total_expanded_bytes=expanded,
+    )
     with pytest.raises(AppException) as raised:
         prepare_batch(
-            *batch_input(tmp_path, [[rows[0]], [rows[1]]], compressed=True),
-            ManagedBatchSettings(
-                max_member_expanded_bytes=expanded,
-                max_total_expanded_bytes=expanded,
+            *frozen(
+                batch_input(tmp_path, [[rows[0]], [rows[1]]], compressed=True),
+                settings,
             ),
+            settings,
         )
     assert not isinstance(raised.value, ManagedExpandedLimitError)
     assert raised.value.code is ErrorCode.FILE_TOO_LARGE
@@ -417,9 +556,10 @@ def test_write_failure_closes_partial_and_preserves_other_execution(
 
 
 def test_byte_accounting_includes_partial_attempts_without_refund():
-    budget = package_batch._Budget(
-        ManagedBatchSettings(max_intermediate_bytes=10), None
+    policy = execution_policy_snapshot(
+        ManagedBatchSettings(max_intermediate_bytes=10)
     )
+    budget = package_batch._Budget(policy, 2_000, None)
     stream = io.BytesIO()
     writer = package_batch._BoundedWriter(stream, budget)
     writer.write(b"123456")
@@ -476,11 +616,11 @@ def test_intermediate_bytes_include_subtotals_and_global_merge(tmp_path):
     limited = batch_input(
         tmp_path / "limited", [[source_row()], [source_row(RtgPerSum="150")]]
     )
+    limited_settings = ManagedBatchSettings(
+        chunk_rows=1, max_intermediate_bytes=expected - 1
+    )
     with pytest.raises(AppException) as raised:
-        prepare_batch(
-            *limited,
-            ManagedBatchSettings(chunk_rows=1, max_intermediate_bytes=expected - 1),
-        )
+        prepare_batch(*frozen(limited, limited_settings), limited_settings)
     assert raised.value.code == ErrorCode.FILE_TOO_LARGE
     assert (
         sum(p.stat().st_size for p in limited[2].root.rglob("*.parquet"))
@@ -759,3 +899,100 @@ def test_cancellation_is_raised_inside_the_member_parse(tmp_path, csv_executions
     assert boundary_batches == 0
     assert parse_batches == 1
     assert not list(inputs[2].root.rglob("*.parquet"))
+
+
+def test_preparation_reads_more_members_than_the_current_deployment_limit(tmp_path):
+    """An accepted inventory above the current count still prepares.
+
+    The admission is the persisted inventory the worker rebuilds; preparation
+    must not re-apply the live deployment count, or lowering ``max_members``
+    after acceptance would strand a batch that was already admitted.
+    """
+    inputs = batch_input(tmp_path, [[] for _ in range(65)])
+    result = prepare_batch(*inputs, ManagedBatchSettings(max_members=16))
+    assert len(result.members) == 65
+    assert result.counts.source_rows == 0
+
+
+@pytest.fixture
+async def worker_case(package_env, tmp_path, monkeypatch):
+    """A DB-backed managed batch wired to the real worker settlement path."""
+    from sqlalchemy import delete
+
+    from mkobi.config import get_config
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.services.ingestion_batch_service import IngestionBatchService
+    from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
+    maker, actor, _ = package_env
+    activated = await lifecycle.activate(package_env)
+    config = get_config().model_copy(deep=True)
+    config.upload.temp_dir = str(tmp_path)
+    service = IngestionBatchService(ManagedDashboardGuard(actor), config=config)
+
+    async def deliver(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery", deliver
+    )
+    try:
+        yield maker, service, activated, config
+    finally:
+        async with maker() as db:
+            await db.execute(
+                delete(IngestionBatch).where(
+                    IngestionBatch.context["dashboard_id"].astext
+                    == str(activated.dashboard_id)
+                )
+            )
+            await db.commit()
+
+
+@pytest.mark.parametrize("corruption", ["truncated", "gap"])
+async def test_corrupt_stored_inventory_fails_without_publication(
+    worker_case, corruption
+):
+    """A corrupt stored inventory settles ``FAILED`` and publishes nothing.
+
+    The rebuild refuses the row set as an owned processing failure, so the job
+    never reaches preparation or publication and the terminal state is the
+    worker's existing ``FAILED`` settlement -- no raw ``ValidationError`` escapes
+    and no aggregate row is written.
+    """
+    from sqlalchemy import delete, update
+
+    from mkobi.db.models.ingestion_batch import IngestionBatchMember
+    from mkobi.models.enums import IngestionBatchStatus as State
+    from tests.dashboard_packages import test_batch_publication as publication
+
+    maker, _, _, _ = worker_case
+    batch = await publication.admit(
+        worker_case, [[source_row()], [source_row(RtgPerSum="150")]]
+    )
+    assert batch.status == State.QUEUED
+    before = await publication.snapshot(worker_case)
+    async with maker() as db:
+        if corruption == "truncated":
+            await db.execute(
+                delete(IngestionBatchMember).where(
+                    IngestionBatchMember.batch_id == batch.id,
+                    IngestionBatchMember.ordinal == 1,
+                )
+            )
+        else:
+            await db.execute(
+                update(IngestionBatchMember)
+                .where(
+                    IngestionBatchMember.batch_id == batch.id,
+                    IngestionBatchMember.ordinal == 1,
+                )
+                .values(ordinal=5)
+            )
+        await db.commit()
+
+    result = await publication.run(worker_case, batch)
+
+    assert result.status == State.FAILED
+    assert result.result is None
+    assert await publication.snapshot(worker_case) == before

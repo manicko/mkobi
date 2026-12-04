@@ -193,6 +193,7 @@ function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
     cleanup_error: null,
     error: null,
     result: null,
+    server_time: '2026-01-01T00:00:00.000Z',
     delivery_uncertain: null,
     ...overrides,
   }
@@ -368,6 +369,17 @@ function mountLane(): ManagedBatchController {
     clearTimeout: scheduler.clearTimeout,
   })
   if (!created.ok) throw new Error('expected an owned lane')
+  // The lane validates the draft against the producer's advertised policy (224).
+  created.applyCapability({
+    status: 'ready',
+    policy: {
+      maxMembers: 50,
+      maxMemberCompressedBytes: 10 * 1024 * 1024,
+      maxTotalCompressedBytes: 100 * 1024 * 1024,
+      acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+      admissionTimeoutMs: 120_000,
+    },
+  })
   mounted.controller = created
   return created
 }

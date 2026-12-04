@@ -294,7 +294,7 @@ The `ChangePasswordPage` reads the `?force=true` query parameter:
 
 - [Frontend Security](frontend-security.md) — JWT security, CORS, file upload security
 - [Pages](pages.md) — Page-level access control details
-- [Authentication API](../../01-auth/auth-api.md) — Backend auth endpoint specifications
+- [Authentication API](../01-auth/auth-api.md) — Backend auth endpoint specifications
 - [Frontend Architecture](architecture.md) — HTTP client interceptor details
-- [Access Control](../../08-security/access-control.md) — Route guards and permission model
-- [Admin API](../../04-admin/admin-api.md) — Registration approval flow
+- [Access Control](../08-security/access-control.md) — Route guards and permission model
+- [Admin API](../04-admin/admin-api.md) — Registration approval flow

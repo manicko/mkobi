@@ -84,6 +84,12 @@ export interface ManagedDashboardActionsProps {
    * claiming a batch exists.
    */
   readWriteIntent?: () => BatchWriteIntentResolution
+  /**
+   * Read the effective upload policy (224) for this lane. Called when the upload
+   * dialog opens and when the user retries a failed read; the host owns the
+   * read, so the surface never talks to the capability route itself.
+   */
+  onReloadCapabilities?: () => void | Promise<void>
 }
 
 /** The confirmation one dialog opening obtains. Single-use; minted per opening. */
@@ -118,6 +124,7 @@ export function ManagedDashboardActions({
   dataStatus = null,
   storage,
   readWriteIntent,
+  onReloadCapabilities,
 }: ManagedDashboardActionsProps): ReactNode {
   const [uploadOpen, setUploadOpen] = useState(false)
   const [clearOpen, setClearOpen] = useState(false)
@@ -219,6 +226,10 @@ export function ManagedDashboardActions({
 
   const openUpload = () => {
     setUploadOpen(true)
+    // The dialog validates against the producer's effective policy, so opening
+    // it asks the host to (re)read it. A cached policy answers without a
+    // request; a failed read leaves Start withheld and the draft intact.
+    void onReloadCapabilities?.()
   }
 
   const closeUpload = () => {
@@ -368,6 +379,9 @@ export function ManagedDashboardActions({
         readWriteIntent={readWriteIntent}
         startAvailability={() => startBlockedReason(controller.getSnapshot(), status)}
         dataKnown={isKnownDataStatus(status)}
+        onReloadCapabilities={onReloadCapabilities === undefined
+          ? undefined
+          : () => { void onReloadCapabilities() }}
       />
       <ClearDashboardDataDialog
         open={clearOpen}

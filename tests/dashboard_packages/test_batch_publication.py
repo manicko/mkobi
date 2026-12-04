@@ -851,6 +851,7 @@ async def test_publication_splits_writes_at_the_ceiling_within_one_graph(
         await worker.store_prepared(
             prepared=None, staging=None, dashboard_id=uuid4(),
             claim=None, db=db, config=config,
+            chunk_rows=config.managed_batch.chunk_rows,
         )
 
     assert max(count for count, _graph in calls) <= ceiling
@@ -994,6 +995,7 @@ async def _drive_store_prepared(managed_case, monkeypatch, parts):
         await worker.store_prepared(
             prepared=None, staging=None, dashboard_id=uuid4(),
             claim=None, db=db, config=config,
+            chunk_rows=config.managed_batch.chunk_rows,
         )
     return calls, written
 
@@ -1541,3 +1543,53 @@ async def test_unexpected_error_with_secret_keeps_generic_text(
     assert result.error.detail == "Managed batch could not be processed"
     assert "synthetic" not in result.error.detail
     assert "token" not in result.error.detail
+
+
+async def test_cancelled_execution_never_commits_partial_publication(
+    managed_case, monkeypatch
+):
+    """A batch cancelled mid-preparation leaves the prior publication untouched.
+
+    The publication transaction only starts after preparation and the owned
+    generation revalidation, so a cancellation that clears the execution fence
+    makes publication refuse. The retained aggregate rows, filter options and
+    revision are exactly the pre-cancellation snapshot.
+    """
+    import asyncio
+    import threading
+
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, service, activated, config = managed_case
+    await run(managed_case, await admit(managed_case, [[source_row()]]))
+    before = await snapshot(managed_case)
+    batch = await admit(managed_case, [[source_row(researchDate="2025-01-01")]])
+
+    entered, release = threading.Event(), threading.Event()
+    original = worker.prepare_batch
+
+    def paused(*args, **kwargs):
+        entered.set()
+        while not release.wait(0.02):
+            pass
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "prepare_batch", paused)
+    execution = asyncio.create_task(
+        worker.run_ingestion_batch(
+            batch.id, batch.generation, maker=maker, config=config
+        )
+    )
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        async with maker() as db:
+            cancelled = await service.cancel(activated.dashboard_id, batch.id, db)
+        assert cancelled.status == State.CANCELLED
+    finally:
+        release.set()
+    await asyncio.wait_for(execution, timeout=30)
+
+    result = await status_of(managed_case, batch.id)
+    assert result.status == State.CANCELLED
+    assert result.result is None and result.progress < 100
+    assert await snapshot(managed_case) == before

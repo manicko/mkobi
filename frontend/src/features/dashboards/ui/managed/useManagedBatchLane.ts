@@ -11,6 +11,10 @@
  * - the lane itself is `createManagedBatchController` (015-019), with the
  *   production API port and the browser's session storage as its write-intent
  *   port;
+ * - the effective upload policy comes from the capability read (224): the host
+ *   performs the typed, cached read and announces its outcome to the lane, so
+ *   the UI and a programmatic caller validate against the SAME server value —
+ *   there is no mirrored deployment default and no "unlimited" mode;
  * - the stored write-intent read is 014's `resolveBatchWriteIntent`, exposed so
  *   the 021 progress region can name an unacknowledged create;
  * - `dispose` on unmount releases the lane without sending anything.
@@ -18,10 +22,12 @@
  * A result that arrives after the lane is disposed is dropped by the lane
  * itself, and the action surface additionally fences its own late results, so
  * neither a stale publication nor a stale reset can fence a dashboard the user
- * has already left.
+ * has already left. The capability read is fenced the same way: an announcement
+ * for a previous acquisition is discarded.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { batchCapabilitiesApi } from '../../../upload/api/batchCapabilitiesApi'
 import {
   createManagedBatchController,
   type ManagedBatchClearEvent,
@@ -45,6 +51,16 @@ export interface ManagedBatchLane {
   controller: ManagedBatchController | null
   /** The stored write-intent resolution under this lane's identity (014). */
   readWriteIntent: () => BatchWriteIntentResolution
+  /**
+   * Read the dashboard's effective upload policy and announce it on the lane.
+   *
+   * The host calls this when it needs a policy — opening the dialog, or the
+   * user retrying a failed read. A cached policy for this
+   * `(origin, actor, session, dashboard)` answers without a request; a failed or
+   * invalid response leaves the lane without a policy (Start stays withheld) and
+   * the draft untouched. Nothing here ever substitutes a default.
+   */
+  reloadCapabilities: () => Promise<void>
 }
 
 export interface UseManagedBatchLaneParams {
@@ -84,6 +100,11 @@ export function useManagedBatchLane({
     acquisition: typeof acquisition
     controller: ManagedBatchController | null
   } | null>(null)
+  // The live lane of THIS acquisition, so a late capability answer is announced
+  // to the lane that asked for it and never to a disposed or replaced one.
+  const laneRef = useRef<{ acquisition: typeof acquisition; controller: ManagedBatchController } | null>(null)
+  // One counter per acquisition: only the latest read may announce its outcome.
+  const capabilityRunRef = useRef(0)
 
   useEffect(() => {
     const created = createManagedBatchController({
@@ -94,9 +115,12 @@ export function useManagedBatchLane({
       ...(acquisition.onClearFailed === undefined ? {} : { onClearFailed: acquisition.onClearFailed }),
     })
     const controller = created.ok ? created : null
+    laneRef.current = controller === null ? null : { acquisition, controller }
+    capabilityRunRef.current = 0
     // eslint-disable-next-line react-hooks/set-state-in-effect -- publish the resource acquired by this effect, never during render
     setOwned({ acquisition, controller })
     return () => {
+      laneRef.current = null
       controller?.dispose()
     }
   }, [acquisition])
@@ -108,7 +132,26 @@ export function useManagedBatchLane({
     [actorId, sessionRevision, dashboardId],
   )
 
+  const reloadCapabilities = useCallback(async (): Promise<void> => {
+    const lane = laneRef.current
+    if (lane === null || lane.acquisition !== acquisition) return
+    const run = capabilityRunRef.current + 1
+    capabilityRunRef.current = run
+    const { identity } = lane.acquisition
+    lane.controller.applyCapability({ status: 'loading' })
+    const read = await batchCapabilitiesApi.read(identity.dashboardId, {
+      actorId: identity.actorId,
+      sessionRevision: identity.sessionRevision,
+    })
+    // A newer read (or a replaced/disposed lane) owns the answer now.
+    if (capabilityRunRef.current !== run || laneRef.current?.controller !== lane.controller) return
+    lane.controller.applyCapability(read.ok
+      ? { status: 'ready', policy: read.policy }
+      : { status: 'unavailable', failure: read.failure })
+  }, [acquisition])
+
   // The read is bound to this mount's identity, so the progress region can
   // never read another actor's or another dashboard's intent record.
-  return { controller: owned?.acquisition === acquisition ? owned.controller : null, readWriteIntent }
+  const controller = owned?.acquisition === acquisition ? owned.controller : null
+  return { controller, readWriteIntent, reloadCapabilities }
 }

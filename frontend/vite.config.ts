@@ -67,6 +67,10 @@ export default defineConfig({
         'src/**/*.test.{ts,tsx}',
         'src/**/__tests__/**',
         'src/test/**',
+        // Generated API contract types: produced by
+        // frontend/scripts/generate-api-types.mjs, never hand-edited, and
+        // type-only so they must not be part of the coverage measure.
+        'src/shared/api/generated/**',
         // Declaration-only file with no executable statement; without excluding
         // it, the full-tree measure reports it as uncovered source.
         'src/react-plotly.d.ts',

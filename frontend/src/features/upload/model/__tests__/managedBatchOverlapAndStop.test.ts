@@ -12,6 +12,7 @@ import {
   getAuthenticatedSessionAuthority,
 } from '../../../../shared/auth/tokenStore'
 import { resolveBatchWriteIntent, type BatchWriteIntentStorage } from '../managedBatchPersistence'
+import type { ManagedBatchUploadPolicy } from '../managedBatchState'
 import {
   activeManagedBatchLaneCount,
   createManagedBatchController,
@@ -48,6 +49,15 @@ import {
 
 const DASHBOARD_ID = 'dash-ovl'
 const ACTOR_ID = 'actor-ovl'
+
+/** The advertised policy these cases admit against. */
+const POLICY: ManagedBatchUploadPolicy = Object.freeze({
+  maxMembers: 50,
+  maxMemberCompressedBytes: 10 * 1024 * 1024,
+  maxTotalCompressedBytes: 100 * 1024 * 1024,
+  acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+  admissionTimeoutMs: 120_000,
+})
 const BATCH_ID = 'batch-ovl'
 
 const INCOMING = ['2026-01-05', '2026-01-12'] as const
@@ -92,6 +102,7 @@ function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
     cleanup_error: null,
     error: null,
     result: null,
+    server_time: '2026-01-01T00:00:00.000Z',
     delivery_uncertain: null,
     ...overrides,
   }
@@ -309,6 +320,7 @@ function createLane(overrides: {
     clearTimeout: (handle: number) => clearTimeout(handle),
   })
   if (!controller.ok) throw new Error('expected an owned lane')
+  controller.applyCapability({ status: 'ready', policy: POLICY })
   live.push(controller)
   return { lane: controller, api, clock }
 }

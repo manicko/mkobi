@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from datetime import datetime
 from uuid import UUID
 
@@ -9,7 +10,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.config import Settings, get_config
-from mkobi.core.task_queue import ensure_batch_delivery, inspect_batch_delivery
+from mkobi.core.task_queue import (
+    effective_deadline,
+    ensure_batch_delivery,
+    inspect_batch_delivery,
+)
 from mkobi.db.models.ingestion_batch import IngestionBatch
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
 from mkobi.db.session import get_async_sessionlocal
@@ -19,7 +24,11 @@ from mkobi.models.enums import (
     IngestionDeliveryStatus as Delivery,
 )
 from mkobi.models.ingestion_batch import BatchFailure, CleanupClaim, RecoveryObservation
-from mkobi.services.ingestion_batch_service import install_timeouts, observation
+from mkobi.services.ingestion_batch_service import (
+    admitted_execution_policy,
+    install_timeouts,
+    observation,
+)
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
 
@@ -43,9 +52,19 @@ class IngestionBatchReconciler:
             batch = await self.repo.get(batch_id, db)
             if batch is None or batch.status != State.QUEUED:
                 return
+            # Recovery delivery derives its broker timeout from the accepted
+            # snapshot, exactly like the initial delivery, and clamps it to the
+            # remaining persisted lifetime through the shared deadline helper.
+            policy = admitted_execution_policy(batch, self.config.managed_batch)
+            now = await db.scalar(select(func.clock_timestamp()))
+            now_mono = time.monotonic()
+            deadline = effective_deadline(
+                batch.expires_at, now, now_mono, policy.execution_duration_seconds
+            )
+            timeout_seconds = int(deadline - now_mono)
             generation, job_id = batch.generation, batch.job_id
         await ensure_batch_delivery(
-            batch_id, generation, job_id, self.config.managed_batch.job_timeout_seconds
+            batch_id, generation, job_id, timeout_seconds
         )
 
     async def recover(

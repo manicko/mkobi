@@ -36,20 +36,43 @@ import type {
   BlankNumericCellDiagnostics,
 } from '../../../shared/types/ingestionBatch.types'
 
-/** Server-enforced inventory bounds (``src/mkobi/models/ingestion_batch.py``). */
-export const MAX_BATCH_MEMBERS = 64
+/**
+ * The effective upload policy one managed dashboard advertises.
+ *
+ * This is the capability payload the producer publishes, mapped to the units
+ * the client uses: the member ceiling, the compressed bounds and the admission
+ * window in milliseconds. The client never mirrors a deployment default of its
+ * own — every consumer validates against this value or refuses to admit.
+ */
+export interface ManagedBatchUploadPolicy {
+  /** The effective number of members one batch may declare. */
+  readonly maxMembers: number
+  /** The compressed byte bound of one member. */
+  readonly maxMemberCompressedBytes: number
+  /** The compressed byte bound of the whole inventory. */
+  readonly maxTotalCompressedBytes: number
+  /** The one input extension kinds the producer accepts, as it published them. */
+  readonly acceptedExtensions: readonly FileExtensionEnum[]
+  /** The producer's admission window, in milliseconds. */
+  readonly admissionTimeoutMs: number
+}
 
 /** Server-enforced filename bound (``BatchInput.filename``). */
 export const MAX_BATCH_FILENAME_LENGTH = 255
 
-/** The exact suffixes the producer accepts, longest first. */
-const ACCEPTED_EXTENSIONS: readonly FileExtensionEnum[] = [
+/**
+ * The exact suffixes this client can declare, longest first.
+ *
+ * This is the lexical recogniser, not the policy: the effective set of input
+ * kinds is whatever the advertised capability published.
+ */
+const RECOGNISED_EXTENSIONS: readonly FileExtensionEnum[] = [
   FileExtensionEnum.CSV_GZ,
   FileExtensionEnum.CSV,
 ]
 
 export function isFileExtension(value: string): value is FileExtensionEnum {
-  return (ACCEPTED_EXTENSIONS as readonly string[]).includes(value)
+  return (RECOGNISED_EXTENSIONS as readonly string[]).includes(value)
 }
 
 /** One file the user declared, keyed by a stable local identity. */
@@ -98,22 +121,38 @@ export interface BatchClock {
   now: () => number
 }
 
-const DRAFT_MESSAGES: Readonly<Record<BatchDraftRefusalReason, string>> = Object.freeze({
-  count: `Choose between 1 and ${MAX_BATCH_MEMBERS} files.`,
+const DRAFT_MESSAGES: Readonly<Record<Exclude<BatchDraftRefusalReason, 'count'>, string>> = Object.freeze({
   name: `Every file needs a name of 1-${MAX_BATCH_FILENAME_LENGTH} characters without a folder path.`,
   extension: 'Only .csv and .csv.gz files are supported.',
 })
 
-function refuseDraft(
+/** The refusal sentence that names the effective member ceiling. */
+function countMessage(maxMembers: number): string {
+  return `Choose between 1 and ${maxMembers} files.`
+}
+
+function freezeRefusal(
   reason: BatchDraftRefusalReason,
-  entries: readonly number[] = [],
+  entries: readonly number[],
+  message: string,
 ): BatchDraftRefusal {
   return Object.freeze({
     ok: false as const,
     reason,
     entries: Object.freeze([...entries].sort((left, right) => left - right)),
-    message: DRAFT_MESSAGES[reason],
+    message,
   })
+}
+
+function refuseDraft(
+  reason: Exclude<BatchDraftRefusalReason, 'count'>,
+  entries: readonly number[] = [],
+): BatchDraftRefusal {
+  return freezeRefusal(reason, entries, DRAFT_MESSAGES[reason])
+}
+
+function refuseCount(maxMembers: number): BatchDraftRefusal {
+  return freezeRefusal('count', [], countMessage(maxMembers))
 }
 
 function escapeRegExp(value: string): string {
@@ -122,7 +161,7 @@ function escapeRegExp(value: string): string {
 
 /** The supported extension whose suffix closes the name, if any. */
 function declaredExtension(filename: string): FileExtensionEnum | null {
-  for (const extension of ACCEPTED_EXTENSIONS) {
+  for (const extension of RECOGNISED_EXTENSIONS) {
     if (new RegExp(`\\.${escapeRegExp(extension)}$`, 'i').test(filename)) return extension
   }
   return null
@@ -151,6 +190,7 @@ function admitOne(
   file: File,
   index: number,
   clock: BatchClock,
+  policy: ManagedBatchUploadPolicy | null,
 ): BatchDraftMemberResult {
   void clock
   const filename = file.name
@@ -159,6 +199,11 @@ function admitOne(
   }
   const extension = declaredExtension(filename)
   if (extension === null) return refuseDraft('extension', [index + 1])
+  // A published policy is the authority for the input kinds; without one the
+  // lexical recognition above is all this client can honestly claim.
+  if (policy !== null && !policy.acceptedExtensions.includes(extension)) {
+    return refuseDraft('extension', [index + 1])
+  }
   return {
     ok: true as const,
     member: Object.freeze({
@@ -171,14 +216,15 @@ function admitOne(
   }
 }
 
-/** Admit exactly one file as draft position `index`. */
+/** Admit exactly one file as draft position `index`, under the effective policy. */
 export function draftFileMember(
   dashboardId: string,
   file: File,
   index: number,
   clock: BatchClock,
+  policy: ManagedBatchUploadPolicy | null,
 ): BatchDraftMemberResult {
-  return admitOne(dashboardId, file, index, clock)
+  return admitOne(dashboardId, file, index, clock, policy)
 }
 
 /**
@@ -187,26 +233,31 @@ export function draftFileMember(
  * Duplicates are separate ordinal entries by design: the producer keeps one
  * slot per declared position, so two files with the same basename are two
  * uploads, not an error.
+ *
+ * The member count is validated against the advertised policy, never against a
+ * deployment default of this client's own. `null` means no capability is
+ * available yet: the files are still admitted by name and input kind, and Start
+ * stays unavailable until the policy arrives.
  */
 export function draftMembersFromFiles(
   dashboardId: string,
   files: readonly File[],
   clock: BatchClock,
+  policy: ManagedBatchUploadPolicy | null,
 ): BatchDraftResult {
-  if (files.length < 1 || files.length > MAX_BATCH_MEMBERS) {
-    return refuseDraft('count')
-  }
+  if (files.length < 1) return refuseCount(policy?.maxMembers ?? 0)
+  if (policy !== null && files.length > policy.maxMembers) return refuseCount(policy.maxMembers)
   const members: BatchDraftMember[] = []
   const offending: number[] = []
-  let reason: BatchDraftRefusalReason | null = null
+  let reason: Exclude<BatchDraftRefusalReason, 'count'> | null = null
   files.forEach((file, index) => {
-    const admitted = admitOne(dashboardId, file, index, clock)
+    const admitted = admitOne(dashboardId, file, index, clock, policy)
     if (admitted.ok) {
       members.push(admitted.member)
       return
     }
     offending.push(...admitted.entries)
-    if (reason === null) reason = admitted.reason
+    if (reason === null && admitted.reason !== 'count') reason = admitted.reason
   })
   if (reason !== null) return refuseDraft(reason, offending)
   return Object.freeze({ ok: true as const, members: Object.freeze(members) })
@@ -217,9 +268,18 @@ export function batchInputs(members: readonly BatchDraftMember[]): BatchInput[] 
   return members.map(({ filename, extension }) => ({ filename, extension }))
 }
 
-/** Start is enabled for a non-empty, in-bounds draft. */
-export function isDraftReadyToStart(members: readonly BatchDraftMember[]): boolean {
-  return members.length >= 1 && members.length <= MAX_BATCH_MEMBERS
+/**
+ * Start is enabled for a non-empty draft inside the advertised member ceiling.
+ *
+ * `null` is "no policy is available", never "no limit": a lane that has not
+ * received a capability cannot start anything.
+ */
+export function isDraftReadyToStart(
+  members: readonly BatchDraftMember[],
+  policy: ManagedBatchUploadPolicy | null,
+): boolean {
+  if (policy === null) return false
+  return members.length >= 1 && members.length <= policy.maxMembers
 }
 
 /** One server slot bound to its draft entry. */

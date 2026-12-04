@@ -1,0 +1,3365 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-04T02:46:50Z",
+  "generator": ".ai/tools/generate_config_catalog.py",
+  "source": "src/mkobi/config.py",
+  "compose_files": [
+    "docker/docker-compose.yml",
+    "docker/docker-compose.override.yml",
+    "docker/docker-compose.b07.override.yml",
+    "docker/docker-compose.test.yml"
+  ],
+  "groups": [
+    {
+      "group": "app",
+      "owner": "mkobi.config.AppSettings",
+      "classification": "operational",
+      "unit": "text",
+      "visibility": "public",
+      "restart": "process",
+      "consumers": [
+        "app.py"
+      ],
+      "dependencies": []
+    },
+    {
+      "group": "charts",
+      "owner": "mkobi.config.ChartsSettings",
+      "classification": "design",
+      "unit": "text",
+      "visibility": "internal",
+      "restart": "process",
+      "consumers": [],
+      "dependencies": []
+    },
+    {
+      "group": "charts.layout",
+      "owner": "mkobi.config.ChartsSettings.LayoutSettings",
+      "classification": "design",
+      "unit": "text",
+      "visibility": "internal",
+      "restart": "process",
+      "consumers": [],
+      "dependencies": []
+    },
+    {
+      "group": "charts.yoy",
+      "owner": "mkobi.config.ChartsSettings.YOYSettings",
+      "classification": "design",
+      "unit": "text",
+      "visibility": "internal",
+      "restart": "process",
+      "consumers": [],
+      "dependencies": []
+    },
+    {
+      "group": "charts.yoy.current_year_style",
+      "owner": "mkobi.config.ChartsSettings.YOYSettings.CurrentYearStyle",
+      "classification": "design",
+      "unit": "text",
+      "visibility": "internal",
+      "restart": "process",
+      "consumers": [],
+      "dependencies": []
+    },
+    {
+      "group": "charts.yoy.previous_year_style",
+      "owner": "mkobi.config.ChartsSettings.YOYSettings.PreviousYearStyle",
+      "classification": "design",
+      "unit": "text",
+      "visibility": "internal",
+      "restart": "process",
+      "consumers": [],
+      "dependencies": []
+    },
+    {
+      "group": "data",
+      "owner": "mkobi.config.DataSettings",
+      "classification": "operational",
+      "unit": "rows",
+      "visibility": "operator",
+      "restart": "service",
+      "consumers": [
+        "services/dashboard_query_service.py"
+      ],
+      "dependencies": []
+    },
+    {
+      "group": "database",
+      "owner": "mkobi.config.DatabaseSettings",
+      "classification": "infrastructure",
+      "unit": "text",
+      "visibility": "operator",
+      "restart": "service",
+      "consumers": [
+        "db/session.py"
+      ],
+      "dependencies": []
+    },
+    {
+      "group": "email",
+      "owner": "mkobi.config.EmailSettings",
+      "classification": "operational",
+      "unit": "domain",
+      "visibility": "internal",
+      "restart": "process",
+      "consumers": [],
+      "dependencies": []
+    },
+    {
+      "group": "frontend",
+      "owner": "mkobi.config.FrontendSettings",
+      "classification": "infrastructure",
+      "unit": "path",
+      "visibility": "operator",
+      "restart": "process",
+      "consumers": [],
+      "dependencies": []
+    },
+    {
+      "group": "jwt",
+      "owner": "mkobi.config.JWTSettings",
+      "classification": "operational",
+      "unit": "text",
+      "visibility": "operator",
+      "restart": "process",
+      "consumers": [
+        "core/security.py"
+      ],
+      "dependencies": []
+    },
+    {
+      "group": "logging",
+      "owner": "mkobi.config.LoggingSettings",
+      "classification": "operational",
+      "unit": "text",
+      "visibility": "operator",
+      "restart": "service",
+      "consumers": [
+        "app.py",
+        "core/logging_config.py",
+        "rq_worker_wrapper.py"
+      ],
+      "dependencies": []
+    },
+    {
+      "group": "managed_batch",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "classification": "operational",
+      "unit": "count",
+      "visibility": "operator",
+      "restart": "service",
+      "consumers": [
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "dependencies": []
+    },
+    {
+      "group": "redis",
+      "owner": "mkobi.config.RedisSettings",
+      "classification": "infrastructure",
+      "unit": "text",
+      "visibility": "operator",
+      "restart": "process",
+      "consumers": [
+        "core/redis_client.py",
+        "core/task_queue.py"
+      ],
+      "dependencies": []
+    },
+    {
+      "group": "upload",
+      "owner": "mkobi.config.UploadSettings",
+      "classification": "operational",
+      "unit": "text",
+      "visibility": "operator",
+      "restart": "service",
+      "consumers": [],
+      "dependencies": []
+    }
+  ],
+  "settings": [
+    {
+      "concept": "admin_password",
+      "env": "ADMIN_PASSWORD",
+      "classification": "secret",
+      "type": "string",
+      "unit": "secret",
+      "default": "[redacted]",
+      "default_kind": "redacted",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "secret",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.admin_password",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "admin_username",
+      "env": "ADMIN_USERNAME",
+      "classification": "secret",
+      "type": "string",
+      "unit": "identity",
+      "default": "[redacted]",
+      "default_kind": "redacted",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "secret",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.admin_username",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "alembic_ini_path",
+      "env": "ALEMBIC_INI_PATH",
+      "classification": "internal",
+      "type": "string",
+      "unit": "path",
+      "default": "alembic.ini",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "internal",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.alembic_ini_path",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "app.cookie_secure",
+      "env": "APP__COOKIE_SECURE",
+      "classification": "operational",
+      "type": "boolean",
+      "unit": "boolean",
+      "default": true,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "public",
+      "owner": "mkobi.config.AppSettings",
+      "source": "src/mkobi/config.py#AppSettings.cookie_secure",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/security.py"
+      ],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml"
+        ]
+      }
+    },
+    {
+      "concept": "app.name",
+      "env": "APP__NAME",
+      "classification": "operational",
+      "type": "string",
+      "unit": "text",
+      "default": "mkobi",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "public",
+      "owner": "mkobi.config.AppSettings",
+      "source": "src/mkobi/config.py#AppSettings.name",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "app.version",
+      "env": "APP__VERSION",
+      "classification": "operational",
+      "type": "string",
+      "unit": "semver",
+      "default": null,
+      "default_kind": "derived",
+      "default_expression": "distribution_version()",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "public",
+      "owner": "mkobi.config.AppSettings",
+      "source": "src/mkobi/config.py#AppSettings.version",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "auto_migrate",
+      "env": "AUTO_MIGRATE",
+      "classification": "operational",
+      "type": "boolean",
+      "unit": "boolean",
+      "default": false,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.auto_migrate",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py",
+        "db/starter.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "charts.default_colors",
+      "env": "CHARTS__DEFAULT_COLORS",
+      "classification": "design",
+      "type": "array<string>",
+      "unit": "hex color",
+      "default": [
+        "#1f77b4",
+        "#ff7f0e",
+        "#2ca02c",
+        "#d62728",
+        "#9467bd",
+        "#8c564b",
+        "#e377c2",
+        "#7f7f7f"
+      ],
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "internal",
+      "owner": "mkobi.config.ChartsSettings",
+      "source": "src/mkobi/config.py#ChartsSettings.default_colors",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "charts.layout.margin",
+      "env": "CHARTS__LAYOUT__MARGIN",
+      "classification": "design",
+      "type": "object",
+      "unit": "text",
+      "default": {
+        "l": 50,
+        "r": 50,
+        "t": 50,
+        "b": 50
+      },
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "internal",
+      "owner": "mkobi.config.ChartsSettings.LayoutSettings",
+      "source": "src/mkobi/config.py#ChartsSettings.LayoutSettings.margin",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "charts.layout.template",
+      "env": "CHARTS__LAYOUT__TEMPLATE",
+      "classification": "design",
+      "type": "string",
+      "unit": "text",
+      "default": "plotly_white",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "internal",
+      "owner": "mkobi.config.ChartsSettings.LayoutSettings",
+      "source": "src/mkobi/config.py#ChartsSettings.LayoutSettings.template",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "charts.yoy.current_year_style.line",
+      "env": "CHARTS__YOY__CURRENT_YEAR_STYLE__LINE",
+      "classification": "design",
+      "type": "object",
+      "unit": "text",
+      "default": {
+        "dash": "solid",
+        "width": 3
+      },
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "internal",
+      "owner": "mkobi.config.ChartsSettings.YOYSettings.CurrentYearStyle",
+      "source": "src/mkobi/config.py#ChartsSettings.YOYSettings.CurrentYearStyle.line",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "charts.yoy.previous_year_style.line",
+      "env": "CHARTS__YOY__PREVIOUS_YEAR_STYLE__LINE",
+      "classification": "design",
+      "type": "object",
+      "unit": "text",
+      "default": {
+        "dash": "dash",
+        "width": 2
+      },
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "internal",
+      "owner": "mkobi.config.ChartsSettings.YOYSettings.PreviousYearStyle",
+      "source": "src/mkobi/config.py#ChartsSettings.YOYSettings.PreviousYearStyle.line",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "cors_origins",
+      "env": "CORS_ORIGINS",
+      "classification": "operational",
+      "type": "array<string>",
+      "unit": "origin",
+      "default": [],
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "public",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.cors_origins",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "data.managed_query_teardown_grace_seconds",
+      "env": "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS",
+      "classification": "operational",
+      "type": "number",
+      "unit": "seconds",
+      "default": 3.0,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 2,
+        "le": 30
+      },
+      "valid_range": "> 2, <= 30",
+      "visibility": "operator",
+      "owner": "mkobi.config.DataSettings",
+      "source": "src/mkobi/config.py#DataSettings.managed_query_teardown_grace_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "data.managed_query_timeout_seconds"
+      ],
+      "consumers": [
+        "services/dashboard_query_service.py"
+      ],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "data.managed_query_timeout_seconds",
+      "env": "DATA__MANAGED_QUERY_TIMEOUT_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 30,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.DataSettings",
+      "source": "src/mkobi/config.py#DataSettings.managed_query_timeout_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/dashboard_query_service.py"
+      ],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "data.max_filter_dim_values",
+      "env": "DATA__MAX_FILTER_DIM_VALUES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "values",
+      "default": 10000,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 1
+      },
+      "valid_range": ">= 1",
+      "visibility": "operator",
+      "owner": "mkobi.config.DataSettings",
+      "source": "src/mkobi/config.py#DataSettings.max_filter_dim_values",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "workers/data_worker.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "data.max_rows_per_graph",
+      "env": "DATA__MAX_ROWS_PER_GRAPH",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "rows",
+      "default": 2000,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 0
+      },
+      "valid_range": ">= 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.DataSettings",
+      "source": "src/mkobi/config.py#DataSettings.max_rows_per_graph",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/dashboard_query_service.py"
+      ],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "data.max_rows_total",
+      "env": "DATA__MAX_ROWS_TOTAL",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "rows",
+      "default": 20000,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 0
+      },
+      "valid_range": ">= 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.DataSettings",
+      "source": "src/mkobi/config.py#DataSettings.max_rows_total",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "data.max_rows_per_graph"
+      ],
+      "consumers": [
+        "services/dashboard_query_service.py"
+      ],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.admin_password",
+      "env": "DATABASE__ADMIN_PASSWORD",
+      "classification": "secret",
+      "type": "string (optional)",
+      "unit": "secret",
+      "default": "[redacted]",
+      "default_kind": "redacted",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "secret",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.admin_password",
+      "restart": "service",
+      "sources": [
+        "environment",
+        "docker_secret_file",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/starter.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.admin_user",
+      "env": "DATABASE__ADMIN_USER",
+      "classification": "secret",
+      "type": "string",
+      "unit": "role",
+      "default": "[redacted]",
+      "default_kind": "redacted",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "secret",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.admin_user",
+      "restart": "service",
+      "sources": [
+        "environment",
+        "docker_secret_file",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/starter.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.application_name",
+      "env": "DATABASE__APPLICATION_NAME",
+      "classification": "infrastructure",
+      "type": "string",
+      "unit": "label",
+      "default": "mkobi-app",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.application_name",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.dbname",
+      "env": "DATABASE__DBNAME",
+      "classification": "infrastructure",
+      "type": "string",
+      "unit": "identifier",
+      "default": "bidb",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.dbname",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.host",
+      "env": "DATABASE__HOST",
+      "classification": "infrastructure",
+      "type": "string",
+      "unit": "host",
+      "default": "localhost",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.host",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.lock_timeout_ms",
+      "env": "DATABASE__LOCK_TIMEOUT_MS",
+      "classification": "infrastructure",
+      "type": "integer",
+      "unit": "milliseconds",
+      "default": 180000,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 0
+      },
+      "valid_range": ">= 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.lock_timeout_ms",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "stale_processing_timeout_minutes"
+      ],
+      "consumers": [
+        "db/advisory_lock.py",
+        "workers/data_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.max_overflow",
+      "env": "DATABASE__MAX_OVERFLOW",
+      "classification": "infrastructure",
+      "type": "integer",
+      "unit": "connections",
+      "default": 20,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 0,
+        "le": 500
+      },
+      "valid_range": "0..500",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.max_overflow",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.password",
+      "env": "DATABASE__PASSWORD",
+      "classification": "secret",
+      "type": "string (optional)",
+      "unit": "secret",
+      "default": "[redacted]",
+      "default_kind": "redacted",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "secret",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.password",
+      "restart": "service",
+      "sources": [
+        "environment",
+        "docker_secret_file",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.pool_recycle",
+      "env": "DATABASE__POOL_RECYCLE",
+      "classification": "infrastructure",
+      "type": "integer",
+      "unit": "seconds",
+      "default": -1,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": -1,
+        "le": 86400
+      },
+      "valid_range": "-1..86400",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.pool_recycle",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.pool_size",
+      "env": "DATABASE__POOL_SIZE",
+      "classification": "infrastructure",
+      "type": "integer",
+      "unit": "connections",
+      "default": 10,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "le": 500
+      },
+      "valid_range": "1..500; 0 is refused by validate_pool_size_not_unbounded",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.pool_size",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "database.max_overflow"
+      ],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.pool_timeout",
+      "env": "DATABASE__POOL_TIMEOUT",
+      "classification": "infrastructure",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 30,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 1,
+        "le": 300
+      },
+      "valid_range": "1..300",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.pool_timeout",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.port",
+      "env": "DATABASE__PORT",
+      "classification": "infrastructure",
+      "type": "integer",
+      "unit": "port",
+      "default": 5432,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.port",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.test_dbname",
+      "env": "DATABASE__TEST_DBNAME",
+      "classification": "infrastructure",
+      "type": "string",
+      "unit": "identifier",
+      "default": "bidb_test",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "internal",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.test_dbname",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/starter.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "database.user",
+      "env": "DATABASE__USER",
+      "classification": "infrastructure",
+      "type": "string",
+      "unit": "role",
+      "default": "mkobi_app",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.DatabaseSettings",
+      "source": "src/mkobi/config.py#DatabaseSettings.user",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/session.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "debug",
+      "env": "DEBUG",
+      "classification": "operational",
+      "type": "boolean",
+      "unit": "boolean",
+      "default": false,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.debug",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "email.blocked_domains",
+      "env": "EMAIL__BLOCKED_DOMAINS",
+      "classification": "operational",
+      "type": "array<string>",
+      "unit": "domain",
+      "default": [
+        "tempmail.com",
+        "throwaway.email"
+      ],
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "internal",
+      "owner": "mkobi.config.EmailSettings",
+      "source": "src/mkobi/config.py#EmailSettings.blocked_domains",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/auth_service.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "environment",
+      "env": "ENV",
+      "classification": "operational",
+      "type": "enum",
+      "unit": "tier",
+      "default": "development",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.environment",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate",
+          "tools"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "frontend.dist_dir",
+      "env": "FRONTEND__DIST_DIR",
+      "classification": "infrastructure",
+      "type": "string",
+      "unit": "path",
+      "default": "frontend/dist",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.FrontendSettings",
+      "source": "src/mkobi/config.py#FrontendSettings.dist_dir",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "jwt.access_token_expire_minutes",
+      "env": "JWT__ACCESS_TOKEN_EXPIRE_MINUTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "minutes",
+      "default": 15,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.JWTSettings",
+      "source": "src/mkobi/config.py#JWTSettings.access_token_expire_minutes",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/security.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "jwt.algorithm",
+      "env": "JWT__ALGORITHM",
+      "classification": "operational",
+      "type": "string",
+      "unit": "algorithm",
+      "default": "HS256",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.JWTSettings",
+      "source": "src/mkobi/config.py#JWTSettings.algorithm",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/security.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "jwt.refresh_token_expire_minutes",
+      "env": "JWT__REFRESH_TOKEN_EXPIRE_MINUTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "minutes",
+      "default": 10080,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.JWTSettings",
+      "source": "src/mkobi/config.py#JWTSettings.refresh_token_expire_minutes",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/security.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "jwt.secret_key",
+      "env": "JWT__SECRET_KEY",
+      "classification": "secret",
+      "type": "string (optional)",
+      "unit": "secret",
+      "default": "[redacted]",
+      "default_kind": "redacted",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "secret",
+      "owner": "mkobi.config.JWTSettings",
+      "source": "src/mkobi/config.py#JWTSettings.secret_key",
+      "restart": "service",
+      "sources": [
+        "environment",
+        "docker_secret_file",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/security.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "logging.json_logging",
+      "env": "LOGGING__JSON_LOGGING",
+      "classification": "operational",
+      "type": "boolean",
+      "unit": "boolean",
+      "default": true,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.LoggingSettings",
+      "source": "src/mkobi/config.py#LoggingSettings.json_logging",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/logging_config.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "logging.level",
+      "env": "LOGGING__LEVEL",
+      "classification": "operational",
+      "type": "string",
+      "unit": "level",
+      "default": "INFO",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.LoggingSettings",
+      "source": "src/mkobi/config.py#LoggingSettings.level",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/logging_config.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker",
+          "test-app"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "logging.log_file",
+      "env": "LOGGING__LOG_FILE",
+      "classification": "operational",
+      "type": "string (optional)",
+      "unit": "path",
+      "default": null,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.LoggingSettings",
+      "source": "src/mkobi/config.py#LoggingSettings.log_file",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/logging_config.py"
+      ],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml"
+        ]
+      }
+    },
+    {
+      "concept": "logs_retention_days",
+      "env": "LOGS_RETENTION_DAYS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "days",
+      "default": 90,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.logs_retention_days",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py",
+        "db/starter.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "managed_batch.admission_timeout_seconds",
+      "env": "MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 120,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "public",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.admission_timeout_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.lifetime_seconds"
+      ],
+      "consumers": [
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.chunk_rows",
+      "env": "MANAGED_BATCH__CHUNK_ROWS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "rows",
+      "default": 2000,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.chunk_rows",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.cleanup_candidates_per_tick",
+      "env": "MANAGED_BATCH__CLEANUP_CANDIDATES_PER_TICK",
+      "classification": "internal",
+      "type": "integer",
+      "unit": "count",
+      "default": 100,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "internal",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.cleanup_candidates_per_tick",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/ingestion_batch_reconciliation.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "managed_batch.cleanup_entries_per_pass",
+      "env": "MANAGED_BATCH__CLEANUP_ENTRIES_PER_PASS",
+      "classification": "internal",
+      "type": "integer",
+      "unit": "count",
+      "default": 200,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "internal",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.cleanup_entries_per_pass",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/ingestion_batch_reconciliation.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "managed_batch.cleanup_pass_seconds",
+      "env": "MANAGED_BATCH__CLEANUP_PASS_SECONDS",
+      "classification": "internal",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 5,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "internal",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.cleanup_pass_seconds",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/ingestion_batch_reconciliation.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "managed_batch.db_lock_timeout_seconds",
+      "env": "MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 5,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.db_lock_timeout_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.db_statement_timeout_seconds"
+      ],
+      "consumers": [
+        "services/ingestion_batch_service.py",
+        "workers/data_worker.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.db_statement_timeout_seconds",
+      "env": "MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 30,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.db_statement_timeout_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.execution_lease_seconds"
+      ],
+      "consumers": [
+        "services/ingestion_batch_reconciliation.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.execution_lease_seconds",
+      "env": "MANAGED_BATCH__EXECUTION_LEASE_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 120,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.execution_lease_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.heartbeat_seconds",
+        "managed_batch.lifetime_seconds"
+      ],
+      "consumers": [
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.heartbeat_seconds",
+      "env": "MANAGED_BATCH__HEARTBEAT_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 20,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.heartbeat_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.execution_lease_seconds",
+        "managed_batch.lifetime_seconds"
+      ],
+      "consumers": [
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.job_timeout_seconds",
+      "env": "MANAGED_BATCH__JOB_TIMEOUT_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 900,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.job_timeout_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.lifetime_seconds"
+      ],
+      "consumers": [
+        "core/task_queue.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.lease_safety_margin_seconds",
+      "env": "MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 10,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.lease_safety_margin_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.execution_lease_seconds"
+      ],
+      "consumers": [
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.lifetime_seconds",
+      "env": "MANAGED_BATCH__LIFETIME_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 86400,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.lifetime_seconds",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/repositories/ingestion_batch_repo.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.max_aggregate_rows",
+      "env": "MANAGED_BATCH__MAX_AGGREGATE_ROWS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "rows",
+      "default": 250000,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.max_aggregate_rows",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.chunk_rows"
+      ],
+      "consumers": [
+        "data/processing/package_batch.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.max_attempts",
+      "env": "MANAGED_BATCH__MAX_ATTEMPTS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "attempts",
+      "default": 3,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.max_attempts",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/repositories/ingestion_batch_repo.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.max_intermediate_bytes",
+      "env": "MANAGED_BATCH__MAX_INTERMEDIATE_BYTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "bytes",
+      "default": 134217728,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.max_intermediate_bytes",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "data/processing/package_batch.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.max_member_compressed_bytes",
+      "env": "MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "bytes",
+      "default": 104857600,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "public",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.max_member_compressed_bytes",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.max_total_compressed_bytes",
+        "upload.max_file_size_mb"
+      ],
+      "consumers": [
+        "data/processing/package_batch.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.max_member_expanded_bytes",
+      "env": "MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "bytes",
+      "default": 104857600,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0,
+        "le": 1073741824
+      },
+      "valid_range": "> 0, <= 1073741824",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.max_member_expanded_bytes",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "managed_batch.max_total_expanded_bytes",
+        "models.enums.CsvLoaderLimit.MAX_FILE_BYTES"
+      ],
+      "consumers": [
+        "data/processing/package_batch.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.max_members",
+      "env": "MANAGED_BATCH__MAX_MEMBERS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "count",
+      "default": 64,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 1,
+        "le": 657
+      },
+      "valid_range": "1..657",
+      "visibility": "public",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.max_members",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "models.ingestion_admission_limits.DERIVED_MAX_DESCRIPTOR_COUNT"
+      ],
+      "consumers": [
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.max_total_compressed_bytes",
+      "env": "MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "bytes",
+      "default": 536870912,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "public",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.max_total_compressed_bytes",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "data/processing/package_batch.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.max_total_expanded_bytes",
+      "env": "MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "bytes",
+      "default": 104857600,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "operator",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.max_total_expanded_bytes",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "data/processing/package_batch.py",
+        "services/ingestion_batch_service.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "managed_batch.reconciliation_page_size",
+      "env": "MANAGED_BATCH__RECONCILIATION_PAGE_SIZE",
+      "classification": "internal",
+      "type": "integer",
+      "unit": "count",
+      "default": 50,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "internal",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.reconciliation_page_size",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/ingestion_batch_reconciliation.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "managed_batch.recovery_candidates_per_tick",
+      "env": "MANAGED_BATCH__RECOVERY_CANDIDATES_PER_TICK",
+      "classification": "internal",
+      "type": "integer",
+      "unit": "count",
+      "default": 100,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": "> 0",
+      "visibility": "internal",
+      "owner": "mkobi.config.ManagedBatchSettings",
+      "source": "src/mkobi/config.py#ManagedBatchSettings.recovery_candidates_per_tick",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/ingestion_batch_reconciliation.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "rate_limiter_fail_closed",
+      "env": "RATE_LIMITER_FAIL_CLOSED",
+      "classification": "operational",
+      "type": "boolean",
+      "unit": "boolean",
+      "default": true,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.rate_limiter_fail_closed",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "api/routes/auth.py",
+        "api/routes/client_errors.py",
+        "api/routes/upload.py",
+        "services/ingestion_batch_service.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "recreate_test_db",
+      "env": "RECREATE_TEST_DB",
+      "classification": "internal",
+      "type": "boolean",
+      "unit": "boolean",
+      "default": false,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "internal",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.recreate_test_db",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "db/starter.py"
+      ],
+      "compose": {
+        "services": [
+          "test-app"
+        ],
+        "files": [
+          "docker/docker-compose.test.yml"
+        ]
+      }
+    },
+    {
+      "concept": "redis.db",
+      "env": "REDIS__DB",
+      "classification": "infrastructure",
+      "type": "integer",
+      "unit": "index",
+      "default": 0,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.RedisSettings",
+      "source": "src/mkobi/config.py#RedisSettings.db",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/redis_client.py",
+        "core/task_queue.py"
+      ],
+      "compose": {
+        "services": [
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "redis.host",
+      "env": "REDIS__HOST",
+      "classification": "infrastructure",
+      "type": "string",
+      "unit": "host",
+      "default": "localhost",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.RedisSettings",
+      "source": "src/mkobi/config.py#RedisSettings.host",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/redis_client.py",
+        "core/task_queue.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "redis.password",
+      "env": "REDIS__PASSWORD",
+      "classification": "secret",
+      "type": "string (optional)",
+      "unit": "secret",
+      "default": "[redacted]",
+      "default_kind": "redacted",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "secret",
+      "owner": "mkobi.config.RedisSettings",
+      "source": "src/mkobi/config.py#RedisSettings.password",
+      "restart": "process",
+      "sources": [
+        "environment",
+        "docker_secret_file",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/redis_client.py",
+        "core/task_queue.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "redis.port",
+      "env": "REDIS__PORT",
+      "classification": "infrastructure",
+      "type": "integer",
+      "unit": "port",
+      "default": 6379,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.RedisSettings",
+      "source": "src/mkobi/config.py#RedisSettings.port",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/redis_client.py",
+        "core/task_queue.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker",
+          "test-app",
+          "test-migrate"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "redis.socket_connect_timeout_seconds",
+      "env": "REDIS__SOCKET_CONNECT_TIMEOUT_SECONDS",
+      "classification": "infrastructure",
+      "type": "number",
+      "unit": "seconds",
+      "default": 1.0,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0,
+        "le": 60
+      },
+      "valid_range": "> 0, <= 60",
+      "visibility": "operator",
+      "owner": "mkobi.config.RedisSettings",
+      "source": "src/mkobi/config.py#RedisSettings.socket_connect_timeout_seconds",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "core/redis_client.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "redis.socket_timeout_seconds",
+      "env": "REDIS__SOCKET_TIMEOUT_SECONDS",
+      "classification": "infrastructure",
+      "type": "number",
+      "unit": "seconds",
+      "default": 1.0,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0,
+        "le": 60
+      },
+      "valid_range": "> 0, <= 60",
+      "visibility": "operator",
+      "owner": "mkobi.config.RedisSettings",
+      "source": "src/mkobi/config.py#RedisSettings.socket_timeout_seconds",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "redis.socket_connect_timeout_seconds"
+      ],
+      "consumers": [
+        "core/redis_client.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "stale_file_threshold_hours",
+      "env": "STALE_FILE_THRESHOLD_HOURS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "hours",
+      "default": 24,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.stale_file_threshold_hours",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/file_cleanup.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "stale_processing_cleanup_interval_seconds",
+      "env": "STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 300,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.stale_processing_cleanup_interval_seconds",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "stale_processing_timeout_minutes",
+      "env": "STALE_PROCESSING_TIMEOUT_MINUTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "minutes",
+      "default": 30,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.stale_processing_timeout_minutes",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py",
+        "workers/data_worker.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "temp_password_ttl_seconds",
+      "env": "TEMP_PASSWORD_TTL_SECONDS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "seconds",
+      "default": 86400,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "60..unbounded; the lower bound is enforced by validate_temp_password_ttl",
+      "visibility": "operator",
+      "owner": "mkobi.config.Settings",
+      "source": "src/mkobi/config.py#Settings.temp_password_ttl_seconds",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "api/deps.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
+      }
+    },
+    {
+      "concept": "upload.allowed_extensions",
+      "env": "UPLOAD__ALLOWED_EXTENSIONS",
+      "classification": "operational",
+      "type": "array<enum>",
+      "unit": "extension",
+      "default": [
+        "csv.gz",
+        "csv"
+      ],
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "public",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.allowed_extensions",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "Settings.allowed_file_types"
+      ],
+      "consumers": [
+        "services/file_processing.py",
+        "utils/file_utils.py"
+      ],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "upload.lazy_threshold_mb",
+      "env": "UPLOAD__LAZY_THRESHOLD_MB",
+      "classification": "operational",
+      "type": "number",
+      "unit": "MiB",
+      "default": 10.0,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.lazy_threshold_mb",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "data/loaders/loader.py"
+      ],
+      "compose": {
+        "services": [
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "upload.max_file_size_mb",
+      "env": "UPLOAD__MAX_FILE_SIZE_MB",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "MiB",
+      "default": 100,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "1..MAX_UPLOAD_SIZE_MB MiB (derived from CsvLoaderLimit.MAX_FILE_BYTES); enforced by validate_max_file_size_mb",
+      "visibility": "operator",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.max_file_size_mb",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "Settings.max_file_size"
+      ],
+      "consumers": [
+        "services/data_service.py",
+        "workers/data_worker.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "upload.temp_dir",
+      "env": "UPLOAD__TEMP_DIR",
+      "classification": "infrastructure",
+      "type": "string",
+      "unit": "path",
+      "default": null,
+      "default_kind": "derived",
+      "default_expression": "platformdirs.user_data_dir('mkobi', 'ZOO')/tmp_uploads",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.temp_dir",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "services/file_cleanup.py",
+        "workers/ingestion_batch_worker.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "migrate",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    }
+  ],
+  "derived": [
+    {
+      "concept": "Settings.DATABASE_URL",
+      "formula": "postgresql+asyncpg://database.user:database.password@database.host:database.port/database.dbname; refused without a password in production and staging",
+      "unit": "dsn",
+      "classification": "secret",
+      "visibility": "secret",
+      "source_property": "DATABASE_URL"
+    },
+    {
+      "concept": "Settings.TEST_ADMIN_DATABASE_URL",
+      "formula": "postgresql+asyncpg://database.admin_user:database.admin_password@database.host:database.port/postgres",
+      "unit": "dsn",
+      "classification": "secret",
+      "visibility": "secret",
+      "source_property": "TEST_ADMIN_DATABASE_URL"
+    },
+    {
+      "concept": "Settings.TEST_DATABASE_URL",
+      "formula": "postgresql+asyncpg://database.user:database.password@database.host:database.port/database.test_dbname",
+      "unit": "dsn",
+      "classification": "secret",
+      "visibility": "secret",
+      "source_property": "TEST_DATABASE_URL"
+    },
+    {
+      "concept": "Settings.allowed_file_types",
+      "formula": "[extension.value for extension in upload.allowed_extensions]",
+      "unit": "extension",
+      "classification": "derived",
+      "visibility": "public",
+      "source_property": "allowed_file_types"
+    },
+    {
+      "concept": "Settings.max_file_size",
+      "formula": "upload.max_file_size_mb * 1024 * 1024",
+      "unit": "bytes",
+      "classification": "derived",
+      "visibility": "operator",
+      "source_property": "max_file_size"
+    }
+  ],
+  "exclusions": [
+    {
+      "concept": "Compose container resources (WORKER_MEMORY_BYTES, DB_CPUS, ...)",
+      "classification": "infrastructure",
+      "owner": "docker/docker-compose.yml",
+      "source": "docker/docker-compose.yml",
+      "symbol": "WORKER_MEMORY_BYTES",
+      "reason": "Container limits are deployment definitions, documented in docs/11-guides/docker-capacity.md; Settings never reads them."
+    },
+    {
+      "concept": "Container-only variables (POSTGRES_*, MKOBI_APP_PASSWORD, NGINX_CLIENT_MAX_BODY_SIZE, UV_CACHE_DIR, MYPY_CACHE_DIR, RUFF_CACHE_DIR, WATCHFILES_*, CHOKIDAR_USEPOLLING, WATCHPACK_POLLING, TMPDIR, FORWARDED_ALLOW_IPS)",
+      "classification": "infrastructure",
+      "owner": "docker/docker-compose.yml",
+      "source": "docker/docker-compose.yml",
+      "symbol": "POSTGRES_PASSWORD",
+      "reason": "Consumed by PostgreSQL, nginx, the test harness or tooling; no Settings field addresses them."
+    },
+    {
+      "concept": "Settings DSN aliases (test_database_url, test_admin_database_url)",
+      "classification": "derived",
+      "owner": "mkobi.config",
+      "source": "src/mkobi/config.py",
+      "symbol": "test_database_url",
+      "reason": "Lowercase aliases of TEST_DATABASE_URL / TEST_ADMIN_DATABASE_URL."
+    },
+    {
+      "concept": "Settings field aliases (upload_temp_dir, lazy_threshold_mb, log_level, log_file)",
+      "classification": "derived",
+      "owner": "mkobi.config",
+      "source": "src/mkobi/config.py",
+      "symbol": "upload_temp_dir",
+      "reason": "Read-only aliases of upload.temp_dir, upload.lazy_threshold_mb and logging.level / logging.log_file; the field record is authoritative."
+    },
+    {
+      "concept": "Settings internal predicates (has_finite_lock_wait, _requires_production_guards)",
+      "classification": "internal",
+      "owner": "mkobi.config",
+      "source": "src/mkobi/config.py",
+      "symbol": "has_finite_lock_wait",
+      "reason": "Internal predicates over settings, not configuration concepts."
+    },
+    {
+      "concept": "alembic.ini script_location",
+      "classification": "infrastructure",
+      "owner": "alembic.ini",
+      "source": "alembic.ini",
+      "symbol": "script_location",
+      "reason": "The migration tree location is resolved from the ini file; no setting carries it."
+    },
+    {
+      "concept": "api contract bounds (pagination, request bodies)",
+      "classification": "contract",
+      "owner": "mkobi.models.dashboard_package_catalog",
+      "source": "src/mkobi/models/dashboard_package_catalog.py",
+      "symbol": "DashboardPackageCatalogQuery",
+      "reason": "API contract values ship in the DTOs and OpenAPI and have no ENV switch; the configuration standard classifies them as contracts."
+    },
+    {
+      "concept": "config credential validation vocabulary",
+      "classification": "internal",
+      "owner": "mkobi.config",
+      "source": "src/mkobi/config.py",
+      "symbol": "WEAK_PASSWORDS",
+      "reason": "WEAK_PASSWORDS, WEAK_USERNAMES, PLACEHOLDER_CREDENTIAL_PREFIX, ADMIN_PASSWORD_MIN_LENGTH and JWTSettings.WEAK_SECRETS are validation thresholds, not deployment controls."
+    },
+    {
+      "concept": "config.DISTRIBUTION_NAME",
+      "classification": "internal",
+      "owner": "mkobi.config",
+      "source": "src/mkobi/config.py",
+      "symbol": "DISTRIBUTION_NAME",
+      "reason": "Names the installed distribution that supplies app.version."
+    },
+    {
+      "concept": "config.LOGS_RETENTION_DAYS_DEFAULT",
+      "classification": "internal",
+      "owner": "mkobi.config",
+      "source": "src/mkobi/config.py",
+      "symbol": "LOGS_RETENTION_DAYS_DEFAULT",
+      "reason": "Code default of logs_retention_days; the setting record is the authority."
+    },
+    {
+      "concept": "config.MAX_UPLOAD_SIZE_MB",
+      "classification": "derived",
+      "owner": "mkobi.config",
+      "source": "src/mkobi/config.py",
+      "symbol": "MAX_UPLOAD_SIZE_MB",
+      "reason": "MAX_FILE_BYTES // (1024 * 1024); it bounds upload.max_file_size_mb."
+    },
+    {
+      "concept": "config.SECRET_FIELD_REGISTRY",
+      "classification": "internal",
+      "owner": "mkobi.config",
+      "source": "src/mkobi/config.py",
+      "symbol": "SECRET_FIELD_REGISTRY",
+      "reason": "Derivation registry behind the *_FILE allow-list."
+    },
+    {
+      "concept": "core.task_queue.MANAGED_DELIVERY_GRACE_SECONDS",
+      "classification": "internal",
+      "owner": "mkobi.core.task_queue",
+      "source": "src/mkobi/core/task_queue.py",
+      "symbol": "MANAGED_DELIVERY_GRACE_SECONDS",
+      "reason": "Broker delivery grace. config.py cannot import task_queue (import cycle), so the bound is a constant, not a setting."
+    },
+    {
+      "concept": "frontend chart palettes and design tokens",
+      "classification": "design",
+      "owner": "frontend chart palette module",
+      "source": "frontend/src/features/dashboards/ui/charts/managedChartPalette.ts",
+      "symbol": "CHART_PALETTES",
+      "reason": "Presentation tokens owned by the frontend theme; the backend charts.default_colors is the only server-side chart setting."
+    },
+    {
+      "concept": "models.enums.CsvLoaderLimit.MAX_FILE_BYTES",
+      "classification": "internal",
+      "owner": "mkobi.models.enums",
+      "source": "src/mkobi/models/enums.py",
+      "symbol": "MAX_FILE_BYTES",
+      "reason": "Internal loader safety bound with no ENV override; upload.max_file_size_mb is validated against it."
+    },
+    {
+      "concept": "models.ingestion_admission_limits.ADMISSION_JSON_CEILING_BYTES",
+      "classification": "internal",
+      "owner": "mkobi.models.ingestion_admission_limits",
+      "source": "src/mkobi/models/ingestion_admission_limits.py",
+      "symbol": "ADMISSION_JSON_CEILING_BYTES",
+      "reason": "Admission request-envelope arithmetic for the transport guard."
+    },
+    {
+      "concept": "models.ingestion_admission_limits.DERIVED_MAX_DESCRIPTOR_COUNT",
+      "classification": "derived",
+      "owner": "mkobi.models.ingestion_admission_limits",
+      "source": "src/mkobi/models/ingestion_admission_limits.py",
+      "symbol": "DERIVED_MAX_DESCRIPTOR_COUNT",
+      "reason": "Computed from the envelope; it bounds managed_batch.max_members and is recorded in that record's dependencies instead of a setting."
+    },
+    {
+      "concept": "models.ingestion_batch.OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS",
+      "classification": "internal",
+      "owner": "mkobi.models.ingestion_batch",
+      "source": "src/mkobi/models/ingestion_batch.py",
+      "symbol": "OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS",
+      "reason": "Observation timing constant owned by the batch contract; deliberately not related to worker or broker timing."
+    }
+  ]
+}

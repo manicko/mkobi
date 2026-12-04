@@ -63,14 +63,17 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         settings: ManagedBatchSettings,
         db: AsyncSession,
     ) -> Batch:
-        if len(admission.members) > settings.max_members:
-            raise ValueError("Managed batch member limit exceeded")
         now = await db.scalar(select(func.clock_timestamp()))
         batch = Batch(
             id=admission.id,
             dashboard_id=admission.context.dashboard_id,
             uploader_id=admission.context.uploader_id,
             context=admission.context.model_dump(mode="json"),
+            # The admitted workload snapshot is written inside this admission
+            # transaction, beside the delivery deadlines, so no reader can ever
+            # observe a batch whose budgets and deadlines come from different
+            # transactions. The payload is the closed value model, never settings.
+            accepted_execution_policy=admission.policy.model_dump(mode="json"),
             expected_members=len(admission.members),
             status=State.ADMITTING,
             created_at=now,

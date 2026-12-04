@@ -203,7 +203,7 @@ underscore: `redis` is a nested model, so the single-underscore `REDIS_PASSWORD_
 addresses no field.
 
 - Nested variables use double underscore format: `DATABASE__HOST`, `DATABASE__PORT`, `JWT__SECRET_KEY`
-- `app.yaml` contains **only non-sensitive** settings (hosts, ports, paths)
+- The YAML source is for non-sensitive overrides only; the packaged `app.yaml` is comment-only and currently declares none.
 
 See [Configuration](../06-backend/configuration.md#docker-secrets-support) for the full
 behaviour and the change that introduced the allow-list.
@@ -214,10 +214,10 @@ behaviour and the change that introduced the allow-list.
 
 Registration requests are checked against a configurable email domain blocklist:
 
-- Configured in `app.yaml` (backend)
+- Owned by `EmailSettings.blocked_domains` in `src/mkobi/config.py`; override with `EMAIL__BLOCKED_DOMAINS`
 - Validated on the backend via Pydantic (security boundary)
 - Also validated on the frontend via Zod (UX convenience)
-- Example blocked domains: `tempmail.com`, `throwawaymail.com`
+- Example blocked domains: `tempmail.com`, `throwaway.email`
 
 ---
 

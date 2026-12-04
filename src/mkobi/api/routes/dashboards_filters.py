@@ -10,7 +10,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
@@ -30,6 +30,7 @@ from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.models.auth import SuccessResponse
 from mkobi.models.enums import ErrorCode
 from mkobi.models.filters import DashboardFilterBindResponse
+from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.user import UserRead
 from mkobi.utils.exceptions import AppException
 
@@ -199,13 +200,8 @@ async def get_dashboard_filters_endpoint(
     current_user: UserRead = Depends(require_dashboard_read_access),
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
-    skip: int = Query(0, ge=0, description="Number of records to skip for pagination"),
-    limit: int = Query(
-        100,
-        ge=1,
-        le=1000,
-        description="Maximum number of records (max. 1000)",
-    ),
+    skip: int = list_skip_query(),
+    limit: int = list_limit_query(),
 ) -> list[dict[str, Any]]:
     """Get all filters bound to a dashboard."""
     logger.info("Getting filters for dashboard: dashboard_id=%s", dashboard_id)

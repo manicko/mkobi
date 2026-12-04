@@ -26,7 +26,7 @@ There are **two** upload paths, and they do not share code:
 | Path | Entry point | Transport | Status source |
 | --- | --- | --- | --- |
 | Legacy | "Upload Data" on `DashboardView` → `UploadModal` | `POST /api/v1/upload/{dashboard_id}` | polled `GET /api/v1/upload/status/{task_id}` |
-| Managed (packaged dashboards) | `ManagedDashboardActions` in the V2 host → `ManagedBatchUploadModal` | the seven [ingestion-batch operations](../99-reference/api-capability-inventory.md#ingestion-batches-managed-seven-operations) | the authoritative `BatchStatus` the server returns |
+| Managed (packaged dashboards) | `ManagedDashboardActions` in the V2 host → `ManagedBatchUploadModal` | the managed [ingestion-batch operations](../99-reference/api-capability-inventory.md#ingestion-batches-managed-eight-operations) (the host performs the capability read; the dialog issues no request) | the authoritative `BatchStatus` the server returns |
 
 The rest of this page documents the **legacy** path. The managed path is
 documented in [Managed batch dialog](#managed-batch-dialog) below.
@@ -232,10 +232,36 @@ mounted by `features/dashboards/ui/managed/ManagedDashboardActions.tsx` in the V
 host. It renders only the controller's snapshot; it creates no controller and
 issues no request of its own.
 
+### Effective upload policy
+
+The client holds no member ceiling or size constant of its own. The host hook
+`useManagedBatchLane` reads
+`GET /dashboards/{dashboard_id}/ingestion-batches/capabilities` through
+`batchCapabilitiesApi.read` and announces the five-field payload to the
+controller: `max_members`, `max_member_compressed_bytes`,
+`max_total_compressed_bytes`, `accepted_extensions` and
+`admission_timeout_seconds`.
+
+The server's effective policy is the authority. Its default is 64 members, 500 is
+the qualified operator value, and 657 is the ceiling derived from the 2 MiB
+admission request envelope; the browser never mirrors any of them. A draft is
+validated against the advertised member ceiling and accepted input kinds, and the
+advertised compressed bounds are shown beside the picker.
+
+When the read cannot answer, the dialog states that the server's upload limits
+could not be read, offers **Retry**, keeps the files already selected and
+withholds Start. A missing, invalid or unavailable capability is never replaced
+by a default policy.
+
+A create's local admission budget derives from the advertised
+`admission_timeout_seconds`. The server's `(server_time, admission_deadline)`
+pair is anchored once on the client's monotonic clock from the first accepted
+status that carries it; a later read never rebases it.
+
 | Module | Role |
 | --- | --- |
 | `api/ingestionBatchApi.ts` | Typed callable per route: create, upload member, finalize, status, load, cancel, clear (`DELETE /data`). Captures the session revision before dispatch; no retry, no replay. |
-| `model/managedBatchState.ts` | Pure draft and status rules. At most **64** members; basenames 1–255 characters; extensions `.csv` and `.csv.gz`. `byte 100` of a local transfer is **not** completion. |
+| `model/managedBatchState.ts` | Pure draft and status rules. Member count is validated against the advertised capability ([Effective upload policy](#effective-upload-policy)), never a client constant; basenames 1–255 characters; extensions `.csv` and `.csv.gz`. `byte 100` of a local transfer is **not** completion. |
 | `model/managedBatchPersistence.ts` | Write-intent record in authenticated session storage, plus separate unknown-create and unknown-clear sentinels so a lost response is reconciled, never re-sent. |
 | `model/useManagedBatchController.ts` | `createManagedBatchController` — the single owner of one actor/dashboard/revision lane. Observation with bounded polling and backoff; admission, one create + sequential member uploads + one finalize; single-send Load and Cancel; confirmed clear. |
 | `ui/BatchProgress.tsx` | Progress and recovery region. Renders the model's progress presentation: `view.progressLabel` normally, and the transfer-only finalization line once every member is prepared (`resolveFinalizationPresentation`). Never derives a percentage locally, and renders the aggregate transfer count from the server's own counts (`view.counts.uploaded` / `view.counts.total`), never by counting member rows. |
@@ -320,7 +346,7 @@ Behaviour that is deliberate and must not be "improved":
   bounds the details (50 columns, 3 records); the client echoes the server's own
   bounded labels rather than re-cutting them, and the exact totals stay exact even
   when the details are truncated. See
-  [API capability inventory → Member blank-cell diagnostics](../99-reference/api-capability-inventory.md#ingestion-batches-managed-seven-operations).
+  [API capability inventory → Member blank-cell diagnostics](../99-reference/api-capability-inventory.md#ingestion-batches-managed-eight-operations).
 - **No implicit writes.** Hiding or navigating away never issues Load or Cancel.
   Clear requires an explicit confirmation in `ClearDashboardDataDialog.tsx` and
   is gated to dashboard permissions EDIT or ADMIN (`canMutateDashboardData` in

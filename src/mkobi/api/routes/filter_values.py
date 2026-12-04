@@ -25,6 +25,7 @@ from mkobi.api.schemas.responses import (
 )
 from mkobi.models.data import FilterValuesResponse
 from mkobi.models.enums import ErrorCode
+from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.user import UserRead
 from mkobi.services.filter_values_service import FilterValuesService
 from mkobi.utils.exceptions import AppException
@@ -55,13 +56,8 @@ async def get_filter_values_endpoint(
     current_user: UserRead = Depends(require_dashboard_read_access),
     db: AsyncSession = Depends(get_db_dependency),
     filter_values_service: FilterValuesService = Depends(get_filter_values_service),
-    skip: int = Query(0, ge=0, description="Number of records to skip for pagination"),
-    limit: int = Query(
-        100,
-        ge=1,
-        le=1000,
-        description="Maximum number of records (max. 1000)",
-    ),
+    skip: int = list_skip_query(),
+    limit: int = list_limit_query(),
 ) -> FilterValuesResponse:
     """Get filter values for a dashboard.
 

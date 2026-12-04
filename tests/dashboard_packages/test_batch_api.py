@@ -1,19 +1,32 @@
 """ASGI admission and safe managed lifecycle response contracts."""
 
 import gzip
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.api.deps import get_db_dependency, get_ingestion_batch_service
+from mkobi.api.deps import (
+    get_current_user_dependency,
+    get_db_dependency,
+    get_ingestion_batch_service,
+)
 from mkobi.api.routes.ingestion_batches import router
 from mkobi.db.models.access import DashboardAccess
+from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.db.models.user import User
-from mkobi.models.enums import DashboardPermission, UserRole, ErrorCode
+from mkobi.models.enums import (
+    DashboardPermission,
+    ErrorCode,
+    IngestionBatchStatus as State,
+    UserRole,
+)
+from mkobi.models.user import UserRead
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException, add_exception_handlers
@@ -39,12 +52,70 @@ async def api_case(managed_case):
             )
             yield db
 
+    actor = service.guard.actor_user_id
     app.dependency_overrides[get_db_dependency] = database
     app.dependency_overrides[get_ingestion_batch_service] = lambda: service
+    # The capabilities route resolves the shared write-access gate, whose first
+    # step is the authenticated actor. The managed fixture's actor is an admin;
+    # individual tests demote it to drive the refusing side.
+    app.dependency_overrides[get_current_user_dependency] = lambda: UserRead(
+        id=actor,
+        email=f"{actor}@package.example.com",
+        role=UserRole.ADMIN,
+        is_active=True,
+        created_at=datetime.now(tz=UTC),
+    )
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
         yield client, f"/dashboards/{activated.dashboard_id}", managed_case
+
+
+def _member_declarations(count):
+    """Short descriptors, so the count policy is what refuses, not the JSON bound."""
+    return [
+        {"filename": f"member{i:04d}.csv", "extension": "csv"}
+        for i in range(count)
+    ]
+
+
+async def _persisted_counts(maker, dashboard_id):
+    """Return ``(batches, members)`` currently stored for one dashboard."""
+    async with maker() as db:
+        batches = (
+            await db.scalars(
+                select(IngestionBatch.id).where(
+                    IngestionBatch.dashboard_id == dashboard_id
+                )
+            )
+        ).all()
+        members = (
+            await db.scalars(
+                select(IngestionBatchMember.id)
+                .join(IngestionBatch)
+                .where(IngestionBatch.dashboard_id == dashboard_id)
+            )
+        ).all()
+    return len(batches), len(members)
+
+
+async def _create_through_service(service, dashboard_id, maker, declarations):
+    """Create one batch directly through the service, outside the HTTP route."""
+    from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+    from mkobi.utils.exceptions import AppException
+
+    request = BatchCreateRequest(
+        members=tuple(
+            BatchInput(filename=item["filename"], extension=item["extension"])
+            for item in declarations
+        )
+    )
+    async with maker() as db:
+        try:
+            created = await service.create(dashboard_id, request, db)
+        except AppException as exc:
+            return exc
+    return created
 
 
 @pytest.mark.parametrize("compressed", [False, True])
@@ -162,6 +233,132 @@ async def test_configured_member_limit_returns_problem_without_durable_admission
                 .where(IngestionBatch.dashboard_id == activated.dashboard_id)
             )
         ).all() == [UUID(value["members"][0]["id"])]
+
+
+@pytest.mark.parametrize(
+    ("configured", "requested", "accepted"),
+    [
+        (1, 1, True),
+        (None, 64, True),
+        (100, 100, True),
+        (500, 500, True),
+        (500, 501, False),
+    ],
+    ids=["one", "default", "custom", "operator-qualified", "over-limit"],
+)
+@pytest.mark.parametrize("transport", ["http", "service"])
+async def test_member_policy_bounds_are_enforced_in_both_paths(
+    api_case, transport, configured, requested, accepted
+):
+    """The configured count is the single admission policy for both paths."""
+    client, base, case = api_case
+    maker, service, activated, config = case
+    if configured is None:
+        assert config.managed_batch.max_members == 64
+    else:
+        config.managed_batch.max_members = configured
+    declarations = _member_declarations(requested)
+
+    if transport == "http":
+        response = await client.post(
+            base + "/ingestion-batches", json={"members": declarations}
+        )
+        if accepted:
+            assert response.status_code == 201, response.text
+            assert len(response.json()["members"]) == requested
+        else:
+            assert response.status_code == 422, response.text
+            assert response.headers["content-type"] == "application/problem+json"
+            assert (
+                response.json()["detail"] == "Managed batch member limit exceeded"
+            )
+    else:
+        result = await _create_through_service(
+            service, activated.dashboard_id, maker, declarations
+        )
+        if accepted:
+            assert len(result.members) == requested
+        else:
+            assert isinstance(result, Exception)
+            assert result.code == ErrorCode.VALIDATION_ERROR
+
+    assert await _persisted_counts(maker, activated.dashboard_id) == (
+        (1, requested) if accepted else (0, 0)
+    )
+
+
+@pytest.mark.parametrize("transport", ["http", "service"])
+async def test_over_limit_refusal_never_takes_the_write_lock(
+    api_case, monkeypatch, transport
+):
+    """A 501-descriptor refusal is decided before the dashboard advisory lock."""
+    client, base, case = api_case
+    maker, service, activated, config = case
+    config.managed_batch.max_members = 500
+    calls = []
+
+    async def spy(*args, **kwargs):
+        calls.append(1)
+        raise AssertionError("the write lock must not be taken for a refusal")
+
+    monkeypatch.setattr(
+        "mkobi.services.managed_dashboard_guard.acquire_dashboard_rebuild_lock", spy
+    )
+    declarations = _member_declarations(501)
+
+    if transport == "http":
+        response = await client.post(
+            base + "/ingestion-batches", json={"members": declarations}
+        )
+        assert response.status_code == 422, response.text
+        assert response.headers["content-type"] == "application/problem+json"
+        assert response.json()["detail"] == "Managed batch member limit exceeded"
+    else:
+        result = await _create_through_service(
+            service, activated.dashboard_id, maker, declarations
+        )
+        assert isinstance(result, Exception)
+        assert result.code == ErrorCode.VALIDATION_ERROR
+
+    assert calls == []
+    assert await _persisted_counts(maker, activated.dashboard_id) == (0, 0)
+
+
+async def test_unauthorized_caller_does_not_learn_the_member_limit(api_case):
+    """403 precedes the count gate, so a refusal cannot disclose the limit."""
+    client, base, case = api_case
+    maker, service, activated, config = case
+    config.managed_batch.max_members = 1
+    actor = service.guard.actor_user_id
+    async with maker() as db:
+        await db.execute(
+            update(User).where(User.id == actor).values(role=UserRole.VIEWER)
+        )
+        await db.execute(
+            update(DashboardAccess)
+            .where(DashboardAccess.user_id == actor)
+            .values(permission=DashboardPermission.VIEW)
+        )
+        await db.commit()
+
+    response = await client.post(
+        base + "/ingestion-batches", json={"members": _member_declarations(2)}
+    )
+
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == ErrorCode.PERMISSION_DENIED
+    assert await _persisted_counts(maker, activated.dashboard_id) == (0, 0)
+
+
+def test_published_batch_schema_has_no_static_member_maximum():
+    """The public create contract publishes no deployment-derived ``maxItems``."""
+    from mkobi.main import app
+
+    members = app.openapi()["components"]["schemas"]["BatchCreateRequest"][
+        "properties"
+    ]["members"]
+    assert "maxItems" not in members
+    assert members["minItems"] == 1
 
 
 @pytest.mark.parametrize(
@@ -334,14 +531,14 @@ async def test_actual_admission_limits_mime_and_rate_policy(
     api_case, monkeypatch, kind
 ):
     client, base, case = api_case
+    if kind == "overflow":
+        case[3].managed_batch.max_member_compressed_bytes = 5
     created = (
         await client.post(
             base + "/ingestion-batches",
             json={"members": [{"filename": "x.csv", "extension": "csv"}]},
         )
     ).json()
-    if kind == "overflow":
-        case[3].managed_batch.max_member_compressed_bytes = 5
     if kind == "rate":
 
         async def limited(*args, **kwargs):
@@ -486,6 +683,56 @@ async def test_status_advertises_the_observation_window(
     assert fetched.status_code == 200 and cancelled.status_code == 200
 
 
+async def test_status_projects_the_persisted_deadline_and_database_server_time(
+    api_case,
+):
+    """Status pairs the persisted deadline with the database instant that saw it.
+
+    The admitted execution duration stays authoritative after a live setting
+    change, and ``server_time`` is the PostgreSQL clock, not the process clock.
+    """
+    from mkobi.models.ingestion_batch import OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS
+
+    client, base, case = api_case
+    maker, _, _, config = case
+    admitted_seconds = 2400
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": admitted_seconds}
+    )
+    created = await _create_one_member(client, base)
+    batch_id = UUID(created["id"])
+
+    # The live value changes after acceptance; the admitted advice and the
+    # persisted deadline must not move with it.
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 5}
+    )
+    async with maker() as db:
+        persisted = await db.get(IngestionBatch, batch_id)
+        observed_at = await db.scalar(select(func.clock_timestamp()))
+    assert persisted is not None
+
+    response = await client.get(base + "/ingestion-batches/" + str(batch_id))
+    assert response.status_code == 200, response.text
+    value = response.json()
+    deadline = datetime.fromisoformat(value["admission_deadline"])
+    server_time = datetime.fromisoformat(value["server_time"])
+
+    assert abs((deadline - persisted.admission_deadline).total_seconds()) < 0.001
+    assert abs((server_time - observed_at).total_seconds()) < 5
+    # One coherent pair: the client-derived remaining window matches the
+    # persisted relation within this test's read latency, never a process clock.
+    assert abs(
+        (
+            (deadline - server_time)
+            - (persisted.admission_deadline - observed_at)
+        ).total_seconds()
+    ) < 5
+    assert value["observation_window_seconds"] == (
+        admitted_seconds + OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS
+    )
+
+
 def test_observation_window_is_optional_and_positive():
     """The field is optional and rejects a non-positive window."""
     from pydantic import ValidationError
@@ -503,6 +750,7 @@ def test_observation_window_is_optional_and_positive():
         "id": uuid4(), "dashboard_id": uuid4(), "generation": 0,
         "status": "queued", "members": (), "uploaded_members": 0,
         "prepared_members": 0, "progress": 0, "cleanup_status": "pending",
+        "server_time": datetime.now(UTC),
     }
     assert BatchStatus(**base).observation_window_seconds is None
     accepted = BatchStatus(**base, observation_window_seconds=2700)
@@ -520,3 +768,389 @@ def test_openapi_exposes_the_observation_window_on_batch_status():
     status_schema = schema["components"]["schemas"]["BatchStatus"]
     assert "observation_window_seconds" in status_schema["properties"]
     assert "observation_window_seconds" not in status_schema.get("required", [])
+    # The timing pair is part of the published contract too: the instant and the
+    # database clock origin it was observed with.
+    assert "admission_deadline" in status_schema["properties"]
+    assert "admission_deadline" not in status_schema.get("required", [])
+    assert "server_time" in status_schema["properties"]
+    assert "server_time" in status_schema.get("required", [])
+
+
+async def _stored_policy(maker, batch_id):
+    """The persisted ``accepted_execution_policy`` object of one batch."""
+    async with maker() as db:
+        batch = await db.get(IngestionBatch, batch_id)
+        assert batch is not None
+        return batch.accepted_execution_policy
+
+
+async def _create_one_member(client, base):
+    created = await client.post(
+        base + "/ingestion-batches",
+        json={"members": [{"filename": "small.csv", "extension": "csv"}]},
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+async def test_accepted_execution_policy_round_trips_the_admitted_bounds(api_case):
+    """A new row stores exactly the admitted workload bounds, version first."""
+    client, base, case = api_case
+    maker, _, _, config = case
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 4096,
+            "max_total_compressed_bytes": 8192,
+            "max_member_expanded_bytes": 4096,
+            "max_total_expanded_bytes": 4096,
+            "max_intermediate_bytes": 4096,
+            "max_aggregate_rows": 5000,
+            "job_timeout_seconds": 600,
+        }
+    )
+
+    value = await _create_one_member(client, base)
+
+    assert await _stored_policy(maker, UUID(value["id"])) == {
+        "version": 1,
+        "max_member_compressed_bytes": 4096,
+        "max_total_compressed_bytes": 8192,
+        "max_member_expanded_bytes": 4096,
+        "max_total_expanded_bytes": 4096,
+        "max_intermediate_bytes": 4096,
+        "max_aggregate_rows": 5000,
+        "execution_duration_seconds": 600,
+    }
+
+
+def test_accepted_execution_policy_is_a_closed_versioned_value():
+    """The stored snapshot is version-first and refuses anything it cannot trust."""
+    from mkobi.models.ingestion_batch import (
+        AcceptedExecutionPolicy,
+        AcceptedExecutionPolicyError,
+        accepted_execution_policy_of,
+    )
+
+    bounds = {
+        "max_member_compressed_bytes": 1,
+        "max_total_compressed_bytes": 2,
+        "max_member_expanded_bytes": 3,
+        "max_total_expanded_bytes": 4,
+        "max_intermediate_bytes": 5,
+        "max_aggregate_rows": 6,
+        "execution_duration_seconds": 7,
+    }
+    policy = AcceptedExecutionPolicy(version=1, **bounds)
+    assert list(AcceptedExecutionPolicy.model_fields) == ["version", *bounds]
+    assert accepted_execution_policy_of(None) is None
+    assert accepted_execution_policy_of(policy.model_dump()) == policy
+    for corrupt in (
+        {**policy.model_dump(), "version": 2},
+        {**policy.model_dump(), "max_members": 64},
+        {key: item for key, item in policy.model_dump().items() if key != "version"},
+    ):
+        with pytest.raises(AcceptedExecutionPolicyError):
+            accepted_execution_policy_of(corrupt)
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        AcceptedExecutionPolicy(version=1, **{**bounds, "max_aggregate_rows": 0})
+
+
+@pytest.mark.parametrize("admitted", ["wider", "narrower"])
+async def test_upload_compressed_bound_is_the_admitted_snapshot(api_case, admitted):
+    """A live change after acceptance never alters the accepted compressed bound."""
+    client, base, case = api_case
+    maker, _, _, config = case
+    payload = input_bytes([source_row()])
+    admitted_bytes = 1_000_000 if admitted == "wider" else len(payload) - 1
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": admitted_bytes,
+            "max_total_compressed_bytes": admitted_bytes,
+        }
+    )
+    value = await _create_one_member(client, base)
+
+    # The operator overrides the deployment value after acceptance, in the
+    # direction that would flip the outcome if the bound were still live.
+    live_bytes = len(payload) - 1 if admitted == "wider" else 10_000_000
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": live_bytes,
+            "max_total_compressed_bytes": live_bytes,
+        }
+    )
+    member = (
+        base + "/ingestion-batches/" + value["id"] + "/members/"
+        + value["members"][0]["id"]
+    )
+    response = await client.put(
+        member, files={"file": ("small.csv", payload, "text/csv")}
+    )
+
+    if admitted == "wider":
+        assert response.status_code == 200, response.text
+        assert response.json()["uploaded_members"] == 1
+    else:
+        assert response.status_code == 413, response.text
+        assert response.json()["code"] == ErrorCode.FILE_TOO_LARGE
+        assert response.json()["detail"] == (
+            "Managed batch compressed input limit exceeded"
+        )
+    assert (
+        await _stored_policy(maker, UUID(value["id"]))
+    )["max_member_compressed_bytes"] == admitted_bytes
+
+
+@pytest.mark.parametrize("live", ["narrowed", "widened"])
+async def test_legacy_null_policy_follows_the_live_resolution(api_case, live):
+    """A row without a snapshot resolves through the explicit legacy path."""
+    client, base, case = api_case
+    maker, _, _, config = case
+    payload = input_bytes([source_row()])
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 1_000_000,
+            "max_total_compressed_bytes": 1_000_000,
+        }
+    )
+    value = await _create_one_member(client, base)
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == UUID(value["id"]))
+            .values(accepted_execution_policy=None)
+        )
+        await db.commit()
+    assert await _stored_policy(maker, UUID(value["id"])) is None
+
+    live_bytes = len(payload) - 1 if live == "narrowed" else 10_000_000
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": live_bytes,
+            "max_total_compressed_bytes": live_bytes,
+        }
+    )
+    member = (
+        base + "/ingestion-batches/" + value["id"] + "/members/"
+        + value["members"][0]["id"]
+    )
+    response = await client.put(
+        member, files={"file": ("small.csv", payload, "text/csv")}
+    )
+
+    if live == "narrowed":
+        assert response.status_code == 413, response.text
+        assert response.json()["code"] == ErrorCode.FILE_TOO_LARGE
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()["uploaded_members"] == 1
+
+
+async def test_unreadable_stored_policy_is_refused_without_coercion(api_case):
+    """An unknown stored version is corrupt inventory, never silently upgraded."""
+    client, base, case = api_case
+    maker, _, _, _ = case
+    value = await _create_one_member(client, base)
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == UUID(value["id"]))
+            .values(
+                accepted_execution_policy={
+                    "version": 2,
+                    "max_member_compressed_bytes": 1,
+                }
+            )
+        )
+        await db.commit()
+
+    member = (
+        base + "/ingestion-batches/" + value["id"] + "/members/"
+        + value["members"][0]["id"]
+    )
+    refused = await client.put(
+        member, files={"file": ("small.csv", input_bytes([source_row()]), "text/csv")}
+    )
+
+    assert refused.status_code == 500, refused.text
+    assert refused.headers["content-type"] == "application/problem+json"
+    assert refused.json()["code"] == ErrorCode.PROCESSING_FAILED
+    assert refused.json()["detail"] == (
+        "Stored managed batch workload policy is corrupt"
+    )
+
+
+async def test_worker_pass_under_a_changed_deployment_uses_the_admitted_budget(
+    api_case,
+):
+    """An accepted batch prepares after budgets change and the worker restarts."""
+    client, base, case = api_case
+    _, _, _, config = case
+    admitted = await publication.admit(case, [[source_row()]])
+    assert admitted.status == State.QUEUED
+
+    # Every admitted workload budget is lowered far below the prepared input.
+    # A preparation that still read live settings would refuse this batch.
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 1,
+            "max_total_compressed_bytes": 1,
+            "max_member_expanded_bytes": 1,
+            "max_total_expanded_bytes": 1,
+            "max_intermediate_bytes": 1,
+            "max_aggregate_rows": 1,
+        }
+    )
+    result = await publication.run(case, admitted)
+
+    assert result.status == State.COMPLETED, result.error
+    assert result.result is not None and result.result.counts.source_rows == 1
+
+
+async def test_capabilities_route_resolves_and_publishes_the_allow_listed_fields(
+    api_case,
+):
+    """``/capabilities`` resolves before ``/{batch_id}`` and exposes only the policy.
+
+    A ``200`` proves the literal segment was not captured as a batch identifier
+    (that path would fail UUID validation with ``422``). The payload is the exact
+    allow-list: no settings dump, topology or unrelated policy.
+    """
+    client, base, case = api_case
+    config = case[3]
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_members": 500,
+            "max_member_compressed_bytes": 200 * 1024**2,
+            "max_total_compressed_bytes": 512 * 1024**2,
+            "admission_timeout_seconds": 90,
+        }
+    )
+
+    response = await client.get(base + "/ingestion-batches/capabilities")
+
+    assert response.status_code == 200, response.text
+    value = response.json()
+    assert set(value) == {
+        "max_members",
+        "max_member_compressed_bytes",
+        "max_total_compressed_bytes",
+        "accepted_extensions",
+        "admission_timeout_seconds",
+    }
+    assert value["max_members"] == 500
+    assert value["max_total_compressed_bytes"] == 512 * 1024**2
+    assert value["accepted_extensions"] == ["csv", "csv.gz"]
+    assert value["admission_timeout_seconds"] == 90
+    assert response.headers["cache-control"] == "private, no-store"
+
+
+async def test_capabilities_reflect_the_legacy_compressed_minimum(api_case):
+    """The advertised member bound is the deployed upload cap when it is smaller."""
+    client, base, case = api_case
+    config = case[3]
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 200 * 1024**2,
+            "max_total_compressed_bytes": 512 * 1024**2,
+        }
+    )
+    # ``upload.max_file_size`` (10 MiB) is the smaller bound, so the effective
+    # per-member compressed limit must be 10 MiB, not the managed 200 MiB.
+    config.upload.max_file_size_mb = 10
+
+    response = await client.get(base + "/ingestion-batches/capabilities")
+
+    assert response.status_code == 200, response.text
+    value = response.json()
+    assert config.max_file_size == 10 * 1024**2
+    assert value["max_member_compressed_bytes"] == 10 * 1024**2
+    assert value["max_member_compressed_bytes"] == min(
+        config.max_file_size, 200 * 1024**2
+    )
+
+
+async def test_capabilities_authorization_for_editor_and_viewer(api_case):
+    """An editor reads the policy; a viewer is refused by the shared write gate."""
+    client, base, case = api_case
+    maker, service, activated, _ = case
+    actor = service.guard.actor_user_id
+
+    async def grant(role, permission):
+        async with maker() as db:
+            await db.execute(update(User).where(User.id == actor).values(role=role))
+            await db.execute(
+                update(DashboardAccess)
+                .where(DashboardAccess.user_id == actor)
+                .where(DashboardAccess.dashboard_id == activated.dashboard_id)
+                .values(permission=permission)
+            )
+            await db.commit()
+
+    await grant(UserRole.EDITOR, DashboardPermission.EDIT)
+    editor = await client.get(base + "/ingestion-batches/capabilities")
+    assert editor.status_code == 200, editor.text
+
+    await grant(UserRole.VIEWER, DashboardPermission.VIEW)
+    viewer = await client.get(base + "/ingestion-batches/capabilities")
+    assert viewer.status_code == 403, viewer.text
+    assert viewer.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+
+async def test_capabilities_refuses_a_non_managed_dashboard(api_case):
+    """A dashboard without a package binding has no managed upload policy."""
+    client, _, case = api_case
+    maker, service, _, _ = case
+    actor = service.guard.actor_user_id
+    dashboard_id = uuid4()
+    async with maker() as db:
+        db.add(
+            Dashboard(
+                id=dashboard_id,
+                name=f"plain-{dashboard_id}",
+                config={},
+                created_by=actor,
+            )
+        )
+        await db.commit()
+
+    response = await client.get(
+        f"/dashboards/{dashboard_id}/ingestion-batches/capabilities"
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
+    assert response.json()["detail"] == "A managed dashboard is required"
+
+
+async def test_capabilities_takes_no_write_lock_and_writes_nothing(api_case):
+    """The capability read revalidates without locking or persisting anything."""
+    client, base, case = api_case
+    maker, _, activated, _ = case
+    lock_calls = []
+
+    async def forbidden_lock(*args, **kwargs):
+        lock_calls.append(1)
+        raise AssertionError("capabilities must not take the dashboard write lock")
+
+    async def forbidden_write(*args, **kwargs):
+        raise AssertionError("capabilities must not write or commit")
+
+    # Scope the patches to the request so fixture teardown can still commit.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            "mkobi.services.managed_dashboard_guard.acquire_dashboard_rebuild_lock",
+            forbidden_lock,
+        )
+        patch.setattr(AsyncSession, "add", forbidden_write)
+        patch.setattr(AsyncSession, "commit", forbidden_write)
+
+        before = await _persisted_counts(maker, activated.dashboard_id)
+        response = await client.get(base + "/ingestion-batches/capabilities")
+        after = await _persisted_counts(maker, activated.dashboard_id)
+
+    assert response.status_code == 200, response.text
+    assert lock_calls == []
+    assert before == after == (0, 0)

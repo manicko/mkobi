@@ -14,6 +14,8 @@ import type {
   DashboardPackageCreateRequest,
   DashboardPackageDescriptor,
 } from './dashboardPackage.types'
+import { DASHBOARD_DESCRIPTION_MAX_LENGTH } from '../../../shared/api/generated/constraints'
+import { boundedCodePoints } from '../../../shared/types/formSchemas'
 
 export const DASHBOARD_CREATION_MODES = {
   BLANK: 'blank',
@@ -24,7 +26,9 @@ export type DashboardCreationMode = (typeof DASHBOARD_CREATION_MODES)[keyof type
 
 export const PACKAGE_NAME_MIN_LENGTH = 3
 export const PACKAGE_NAME_MAX_LENGTH = 100
-export const PACKAGE_DESCRIPTION_MAX_LENGTH = 200
+// Bound to the generated projection of the server-owned dashboard description
+// limit, so this copy cannot drift from the contract it mirrors.
+export const PACKAGE_DESCRIPTION_MAX_LENGTH = DASHBOARD_DESCRIPTION_MAX_LENGTH
 
 /** What the user typed in each shared field, before any branch interpretation. */
 export interface DashboardCreationDraft {
@@ -37,8 +41,10 @@ export interface DashboardCreationDraft {
  *
  * It is a distinct copy on purpose: package mode must not inherit the generic
  * ASCII-only name regex, and the generic schema stays the owner of its own
- * rules. `dashboardCreation.test.ts` pins this copy to identical behaviour so
- * the two cannot drift apart unnoticed.
+ * rules. The description bound is not a second copy: it is the generated
+ * `DASHBOARD_DESCRIPTION_MAX_LENGTH` projection, shared through
+ * `boundedCodePoints`. `dashboardCreation.test.ts` pins this copy to identical
+ * behaviour so the two cannot drift apart unnoticed.
  *
  * `layout` lives here so a real mode change carries it over; only the blank
  * mode ever projects it.
@@ -50,7 +56,10 @@ export const genericDashboardDraftSchema = z.object({
     .regex(/^[a-zA-Z0-9\s-]+$/, {
       error: 'Name can only contain letters, numbers, spaces, and hyphens',
     }),
-  description: z.string().max(200, { error: 'Description must be at most 200 characters' }).optional(),
+  description: boundedCodePoints(
+    DASHBOARD_DESCRIPTION_MAX_LENGTH,
+    `Description must be at most ${DASHBOARD_DESCRIPTION_MAX_LENGTH} characters`,
+  ).optional(),
   layout: z.enum(['single-column', 'two-columns', 'grid']).optional(),
 })
 
@@ -62,9 +71,10 @@ export const packageDashboardDraftSchema = z.object({
   name: z.string()
     .min(PACKAGE_NAME_MIN_LENGTH, { error: 'Name must be at least 3 characters' })
     .max(PACKAGE_NAME_MAX_LENGTH, { error: 'Name must be at most 100 characters' }),
-  description: z.string()
-    .max(PACKAGE_DESCRIPTION_MAX_LENGTH, { error: 'Description must be at most 200 characters' })
-    .optional(),
+  description: boundedCodePoints(
+    PACKAGE_DESCRIPTION_MAX_LENGTH,
+    `Description must be at most ${PACKAGE_DESCRIPTION_MAX_LENGTH} characters`,
+  ).optional(),
 })
 
 export interface BlankDashboardDraft extends DashboardCreationDraft {

@@ -7,6 +7,7 @@ application.
 
 import logging
 import re
+from typing import Any
 from uuid import UUID
 
 from mkobi.models.enums import UserRole
@@ -15,6 +16,38 @@ logger = logging.getLogger(__name__)
 
 # Regular expression for email validation
 EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+
+# Public password policy. The OpenAPI field metadata built by
+# ``password_policy_schema_extra`` imports these values, and
+# ``validate_password_or_raise`` enforces the same rules, so the published
+# contract cannot drift from the validation it describes.
+PASSWORD_MIN_LENGTH: int = 8
+PASSWORD_REQUIRES_ASCII_LETTER: bool = True
+PASSWORD_REQUIRES_DECIMAL_DIGIT: bool = True
+
+
+def password_policy_schema_extra(schema: dict[str, Any]) -> None:
+    """Publish the password policy as allow-listed OpenAPI field metadata.
+
+    Standard JSON Schema keywords cannot express "at least one ASCII letter",
+    "at least one decimal digit" or a UTF-8 byte ceiling, so the policy travels
+    as a single namespaced extension. The TypeScript contract generator projects
+    this extension into the client form schema; the server validator remains the
+    authority for every request.
+
+    The byte ceiling is imported lazily from its owner (``mkobi.core.security``)
+    when the schema is generated, for the same reason the validator imports it at
+    call time: a module-level import would close a circular import through
+    ``mkobi.config`` and ``mkobi.models``.
+    """
+    from mkobi.core.security import MAX_PASSWORD_LENGTH
+
+    schema["x-password-policy"] = {
+        "minLength": PASSWORD_MIN_LENGTH,
+        "maxBytes": MAX_PASSWORD_LENGTH,
+        "requiresAsciiLetter": PASSWORD_REQUIRES_ASCII_LETTER,
+        "requiresDecimalDigit": PASSWORD_REQUIRES_DECIMAL_DIGIT,
+    }
 
 
 def validate_role(role: str | UserRole) -> bool:
@@ -117,7 +150,7 @@ def validate_string(
     return True
 
 
-def validate_password_or_raise(password: str, min_length: int = 8) -> None:
+def validate_password_or_raise(password: str, min_length: int = PASSWORD_MIN_LENGTH) -> None:
     """Validate password and raise ValueError if invalid.
 
     Enforces the bcrypt byte budget in addition to the strength rules, because

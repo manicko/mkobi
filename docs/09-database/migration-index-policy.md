@@ -8,6 +8,7 @@ tags:
   - create-index-concurrently
   - drift
   - rehearsal
+  - downgrade
 related:
   - indexes
   - schema-core
@@ -382,6 +383,81 @@ The evidence for the access path is structural (a forced generic plan puts
 `(dims ->> 'audience')` in the Index Cond). Live acceptance of the two concurrent
 UI requests, exports and publication overhead on the real inventory is a separate,
 Codex-owned measurement.
+
+---
+
+## 6. Constraint replacement and a refusing downgrade (`000000000006`)
+
+Revision `000000000006` is the worked example of replacing a bound the schema no
+longer owns. It changes two `CHECK` expressions and adds one nullable column; it
+creates no table or index.
+
+- `ck_ingestion_members_count` changes from `expected_members BETWEEN 1 AND 64`
+  to `expected_members >= 1`.
+- `ck_ingestion_member_ordinal` changes from `ordinal BETWEEN 0 AND 63` to
+  `ordinal >= 0`.
+- `ingestion_batches.accepted_execution_policy` is added as nullable `JSONB`,
+  with no server default and no backfill. A historical row stays `NULL` and is
+  read through the explicit legacy path.
+
+The member ceiling is now configuration, not an integrity rule; the revision
+deliberately stops the schema from encoding the deployment default. Nothing else
+is touched, and the earlier revisions stay byte-identical.
+
+### 6.1 Transactional DDL, not `NOT VALID`
+
+`upgrade` uses plain `DROP CONSTRAINT` / `ADD CONSTRAINT` inside the single
+migration transaction that `alembic/env.py::do_run_migrations` opens (section
+1.3). A `NOT VALID` / `VALIDATE` pair would buy no concurrency inside that
+transaction and would only leave a window in which both definitions coexist.
+Because the DDL is transactional, a failure rolls the whole replacement back.
+
+### 6.2 The downgrade refuses before it reverses anything
+
+`downgrade` is lossy by construction, so it does not drop rows the previous
+schema cannot represent. Its shape is the one to copy for any future refusing
+rehearsal:
+
+1. Take `ACCESS EXCLUSIVE` on both relations. This is the lock the reversing DDL
+   needs anyway, and it prevents a concurrent writer from inserting a
+   disallowed row between the probe and the reversal.
+2. Probe the retained rows: `expected_members` outside `1..64`, `ordinal`
+   outside `0..63`, or any non-null `accepted_execution_policy`.
+3. If any such row exists, raise `IncompatibleDowngradeRefused` **before issuing
+   a single reversing statement**.
+4. Only a clean probe proceeds to restore the two legacy expressions and drop
+   the policy column.
+
+A refusal aborts the migration transaction. The schema and the data are left
+exactly as they were; nothing is truncated, deleted or partially reversed.
+
+### 6.3 The one-way consequence
+
+After the first admission that carries an `accepted_execution_policy` snapshot,
+the downgrade can no longer succeed, because the probe refuses every
+policy-bearing row. The same is true of any batch above 64 members or any member
+ordinal above 63. This is intended: dropping a policy snapshot would silently
+change the bounds an accepted batch was admitted under.
+
+Operationally, a rollback of this release is effectively one-way once such data
+exists. Restoring `000000000005` requires exporting or clearing those batches
+first, and that is a deliberate data decision, not a migration step. Record it in
+the release handoff before deploying the revision.
+
+### 6.4 Rehearsal shape
+
+Rehearse on the disposable database from section 2, never on a shared one:
+
+1. Apply the chain forward from the current head and verify `alembic_version`
+   equals `000000000006`.
+2. Rehearse `alembic downgrade -1` against a dataset the previous schema can
+   still represent, and verify the two legacy constraints return and the column
+   is gone.
+3. Insert or admit one policy-bearing row (or a >64-member batch) on a fresh
+   scratch database, run the downgrade again, and verify it exits non-zero with
+   `IncompatibleDowngradeRefused` while `alembic_version`, both constraint
+   expressions and every row are unchanged.
+4. Drop the scratch database and run `.\Makefile.ps1 migration-check`.
 
 ---
 

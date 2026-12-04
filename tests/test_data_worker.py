@@ -1,5 +1,6 @@
 """Tests for data worker background functions."""
 import asyncio
+import os
 from datetime import datetime, timedelta, UTC
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -2879,3 +2880,71 @@ class TestAuthoritativeStoredRowsFigure:
             )
         finally:
             csv_path.unlink(missing_ok=True)
+
+
+class TestAggregateRebuildLockWaitPolicy:
+    """The aggregate rebuild's only lock bound is ``DATABASE__LOCK_TIMEOUT_MS``.
+
+    The rebuild calls ``acquire_dashboard_rebuild_lock`` with no per-call timeout,
+    so the bound is the transaction-wide ``lock_timeout`` derived from that
+    setting. ``0`` is PostgreSQL's unbounded sentinel: legal globally, refused at
+    this one call site (task 226, R-17).
+    """
+
+    @staticmethod
+    def _settings(monkeypatch: pytest.MonkeyPatch, lock_timeout_ms: int):
+        """Real ``Settings`` from isolated ENV, with a pinned lock timeout."""
+        from mkobi.config import Settings
+
+        for key in list(os.environ):
+            if key.startswith(("DATABASE__", "MANAGED_BATCH__", "UPLOAD__")):
+                monkeypatch.delenv(key, raising=False)
+        for key in ("ENV", "DEBUG"):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv("DATABASE__LOCK_TIMEOUT_MS", str(lock_timeout_ms))
+        return Settings(_env_file=None)
+
+    def test_helper_refuses_the_unbounded_sentinel(self, monkeypatch):
+        from mkobi.workers.data_worker import require_finite_rebuild_lock_wait
+
+        with pytest.raises(AppException) as raised:
+            require_finite_rebuild_lock_wait(self._settings(monkeypatch, 0))
+
+        assert raised.value.code == ErrorCode.INTERNAL_ERROR
+        assert "DATABASE__LOCK_TIMEOUT_MS" in (raised.value.detail or "")
+
+    def test_helper_accepts_a_finite_bound(self, monkeypatch):
+        from mkobi.workers.data_worker import require_finite_rebuild_lock_wait
+
+        assert require_finite_rebuild_lock_wait(self._settings(monkeypatch, 180_000)) is None
+
+    async def test_production_path_refuses_before_the_lock_and_any_session(
+        self, monkeypatch, tmp_path
+    ):
+        """The refusal precedes the lock, the session and any status transition."""
+        import mkobi.workers.data_worker as data_worker
+
+        config = self._settings(monkeypatch, 0)
+        lock = AsyncMock()
+        status_calls: list[dict] = []
+
+        async def spy_status(**kwargs):
+            status_calls.append(kwargs)
+
+        with patch.object(data_worker, "get_config", return_value=config), patch.object(
+            data_worker, "acquire_dashboard_rebuild_lock", new=lock
+        ), patch.object(
+            data_worker, "_update_processing_log_status", new=spy_status
+        ):
+            with pytest.raises(AppException) as raised:
+                await data_worker._process_csv_file_async(
+                    file_path_str=str(tmp_path / "absent.csv"),
+                    task_id=str(uuid4()),
+                    dashboard_id_str=str(uuid4()),
+                )
+
+        assert raised.value.code == ErrorCode.INTERNAL_ERROR
+        assert "DATABASE__LOCK_TIMEOUT_MS" in (raised.value.detail or "")
+        assert lock.await_count == 0, "the refusal must precede the rebuild lock"
+        # The compensation still records the terminal state, and nothing else ran.
+        assert [call["status"] for call in status_calls] == [ProcessingStatus.FAILED]

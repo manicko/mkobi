@@ -396,10 +396,10 @@ Notes:
 **Purpose.** Drive the managed multi-file ingestion lifecycle end-to-end,
 including the Load/Cancel fork.
 
-**Preconditions.** A managed dashboard (Recipe 5). All seven operations
+**Preconditions.** A managed dashboard (Recipe 5). The capability read is gated on
+the route by `require_dashboard_write_access`; the other seven operations
 authorize inside `IngestionBatchService` (EDIT via `managed_target()`/`_batch`;
-the status read enforces VIEW). Filenames are display text only — never server
-paths.
+the status read enforces VIEW). Filenames are display text only — never paths.
 
 **Calls.**
 
@@ -416,7 +416,9 @@ paths.
 Notes:
 
 - Extension must be `csv` or `csv.gz`; the declared filename must end in that
-  extension. Batch members are declared up front (1–64), then streamed.
+  extension. Members are declared within the advertised capability (default 64,
+  operator-qualified 500, derived ceiling 657), read from
+  `GET .../ingestion-batches/capabilities` and never mirrored by the client.
 - **Load/Cancel fork:** after `finalize`, poll `GET .../{batch_id}`. The worker
   publishes automatically when no date overlap requires confirmation. Only an
   observed `awaiting_confirmation` state enables Load: submit that status's exact
@@ -706,8 +708,9 @@ one.
 
 - `createManagedBatchController` yields one owner per
   actor/dashboard/session-revision; a second creation is refused `already_owned`.
-- The controller's network work is exactly the seven
-  [ingestion-batch operations](api-capability-inventory.md#ingestion-batches-managed-seven-operations);
+- The controller's network work is exactly the seven managed operations it may
+  call (not the capability read); see the
+  [ingestion-batch operations](api-capability-inventory.md#ingestion-batches-managed-eight-operations);
   it never retries and never replays a write whose outcome is unknown. Recipe 8
   covers the same routes directly over HTTP if a raw client is what you need.
 - `byte 100` of a local transfer is not completion; only the server `BatchStatus`

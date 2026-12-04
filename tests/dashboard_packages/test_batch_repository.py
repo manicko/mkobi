@@ -36,6 +36,7 @@ from mkobi.models.ingestion_batch import (
     BatchPublicationResult,
     FrozenBatchContext,
     RecoveryObservation,
+    execution_policy_snapshot,
 )
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
 
@@ -93,6 +94,7 @@ async def _wait_for_database_deadline(
 async def batch_case(package_env):
     maker, actor, _ = package_env
     activated = await lifecycle.activate(package_env)
+    repo, settings = IngestionBatchRepository(), ManagedBatchSettings()
     admission = BatchAdmission(
         id=uuid4(),
         context=FrozenBatchContext(
@@ -110,8 +112,8 @@ async def batch_case(package_env):
             )
             for i in range(2)
         ),
+        policy=execution_policy_snapshot(settings),
     )
-    repo, settings = IngestionBatchRepository(), ManagedBatchSettings()
     async with maker() as db:
         await repo.create_admission(admission, settings, db)
         await db.commit()

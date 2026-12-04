@@ -25,96 +25,26 @@ related:
 - Python 3.12+
 - uv (package manager)
 
-## Configuration via YAML Config
+## Configuration Sources
 
-All settings are located in: `src/mkobi/settings/app.yaml`
+Every effective default is owned by the typed settings definitions in
+`src/mkobi/config.py` (and, for the advertised version, by the installed
+distribution's metadata). Deployment-varying values come from environment
+variables, or from Docker secret files for the five secret-bearing names. The
+resolved source priority is: environment variables, Docker secret files, the
+`.env` file, the packaged YAML document, constructor arguments, then the code
+defaults (`Settings.settings_customise_sources`).
 
-### Main Settings
+The packaged `src/mkobi/settings/app.yaml` is **comment-only**: it declares no
+values and exists only to carry deployment-independent overrides. Adding
+`auto_migrate: true` or a `database:` block there has no effect today. Use the
+`<GROUP>__<FIELD>` environment names instead (`AUTO_MIGRATE`, `DATABASE__*`,
+`JWT__*`, `UPLOAD__*`, `REDIS__*`, and so on).
 
-```yaml
-# No environment tier key here: the tier is selected by the ENV environment
-# variable (development, staging, production, test). Settings.environment
-# declares alias="ENV" without populate_by_name, so only the exact spelling
-# "ENV" populates the field; an "env" key is passed through unrenamed and
-# discarded. An uppercase "ENV" key here would work, but this YAML source
-# ranks below the environment and .env sources, so ENV as an environment
-# variable is the supported way to select the tier.
-
-# Automatic migrations (true/false)
-auto_migrate: true
-
-# Test database (optional)
-# test_database_url: "postgresql+asyncpg://postgres:1234@localhost:5432/bidb_test"
-recreate_test_db: false
-
-# Database
-database:
-  host: localhost
-  port: 5432
-  dbname: bidb
-  # Role comes from the code default DatabaseSettings.user ("mkobi_app") or
-  # DATABASE__USER environment variable. Password is set via environment
-  # variable DATABASE__PASSWORD or Docker secrets.
-
-# JWT
-jwt:
-  secret_key: "your-secret-key-change-in-production"
-  algorithm: HS256
-  access_token_expire_minutes: 30
-
-# Upload
-# No temp_dir key here: without one the field resolves to an absolute
-# platformdirs path (user_data_dir("mkobi", "ZOO")/tmp_uploads). Accepted
-# uploads are then moved to the per-user tree
-# (user_cache_dir("mkobi", appauthor=False)/uploads/<user_id>). Override the
-# staging path with UPLOAD__TEMP_DIR.
-upload:
-  allowed_file_types:
-    - ".csv.gz"
-    - ".csv"
-  max_file_size: 104857600  # 100MB
-  lazy_threshold_mb: 10.0
-
-# Redis
-redis:
-  host: localhost
-  port: 6379
-  db: 0
-
-# Logging
-# No format key here: setup_logging takes no format parameter, so the
-# non-JSON format is a literal in the logging configuration module.
-logging:
-  level: INFO
-
-# Charts
-charts:
-  default_colors:
-    - "#1f77b4"
-    - "#ff7f0e"
-    - "#2ca02c"
-    - "#d62728"
-  yoy:
-    current_year_style:
-      line:
-        dash: "solid"
-        width: 3
-    previous_year_style:
-      line:
-        dash: "dash"
-        width: 2
-  layout:
-    template: "plotly_white"
-margin:
-      l: 50
-      r: 50
-      t: 50
-      b: 50
-
-# CORS origins are configured via the CORS_ORIGINS environment variable, not app.yaml.
-# The YAML layer no longer contributes cors_origins (default is the empty list).
-# See Configuration docs for production requirements.
-```
+- [Configuration](../06-backend/configuration.md) — source priority, secrets and
+  production guards.
+- [Configuration Reference](configuration-reference.md) — every setting, its
+  owner, type, range and Compose projection.
 
 ## Creating the Database
 
@@ -256,16 +186,20 @@ pg_isready -h localhost -p 5432
 
 ### Migration Error
 
-**Solution**: Ensure `auto_migrate: true` in `app.yaml` or run migrations manually:
+**Solution**: Set `AUTO_MIGRATE=true` for the process that starts the application,
+or run migrations manually:
 ```bash
 uv run alembic upgrade head
 ```
 
 ## Configuration Structure
 
-Configuration is stored in: `src/mkobi/settings/app.yaml`
-
-Pydantic-settings reads settings from the YAML file. For sensitive data (passwords), it is recommended to use environment variables, overriding values from YAML.
+Configuration is resolved by pydantic-settings from the sources listed under
+[Configuration Sources](#configuration-sources). The typed definitions in
+`src/mkobi/config.py` own every default; the packaged YAML document is the
+lowest-priority file source and currently declares no values. For sensitive data
+(passwords), use environment variables or Docker secrets, which override every
+file source.
 
 ## Additional Commands
 
@@ -292,11 +226,18 @@ uv run alembic downgrade -1
 
 ### Recreating Test Database
 
-Set in `app.yaml`:
-```yaml
-test_database_url: "postgresql+asyncpg://postgres:1234@localhost:5432/bidb_test"
-recreate_test_db: true
+Set for the test process:
+```bash
+DATABASE__TEST_DBNAME=bidb_test
+RECREATE_TEST_DB=true
 ```
+
+`RECREATE_TEST_DB` is the sole startup reset request. It is honoured only when
+the configured environment is `test` and the target name matches
+`bidb_test(_<token>)?`; outside that tier, or for any other name, the reset is
+refused before a statement reaches the database. The test URL itself is derived
+from `database.user`, `database.password`, `database.host`, `database.port` and
+`database.test_dbname`, so there is no `test_database_url` field to set.
 
 Then run:
 ```bash

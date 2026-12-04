@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beginAuthenticatedSession } from '../../../shared/auth/tokenStore'
 import { DashboardPermission, PackageDataStatus } from '../../../shared/types/enums'
 import { ingestionBatchApi } from '../../upload/api/ingestionBatchApi'
+import { batchCapabilitiesApi } from '../../upload/api/batchCapabilitiesApi'
 import {
   activeManagedBatchLaneCount,
   type ManagedBatchController,
@@ -218,4 +219,88 @@ it('opens real Upload data actions for an empty dashboard without an audience un
   await user.click(within(dialog).getByRole('button', { name: 'Hide' }))
   expect(await screen.findByRole('button', { name: 'Upload data' })).toBeEnabled()
   expect(unexpectedFence).not.toHaveBeenCalled()
+})
+
+// ---------------------------------------------------------------------------
+// 224 · the effective upload policy comes from the capability read.
+// ---------------------------------------------------------------------------
+
+describe('managed batch capability read', () => {
+  const POLICY = {
+    maxMembers: 7,
+    maxMemberCompressedBytes: 10 * 1024 * 1024,
+    maxTotalCompressedBytes: 70 * 1024 * 1024,
+    acceptedExtensions: ['csv', 'csv.gz'] as const,
+    admissionTimeoutMs: 120_000,
+  }
+
+  it('announces the read policy on the lane and sends the exact scope', async () => {
+    const read = vi.spyOn(batchCapabilitiesApi, 'read').mockResolvedValue({
+      ok: true,
+      policy: { ...POLICY, acceptedExtensions: ['csv', 'csv.gz'] },
+    })
+    const { result } = renderHook(() => useManagedBatchLane({ scope }))
+    const controller = ownedController(result.current, scope)
+    expect(controller.getSnapshot().capability.status).toBe('unset')
+
+    await act(async () => { await result.current.reloadCapabilities() })
+
+    expect(read).toHaveBeenCalledWith(scope.dashboardId, {
+      actorId: scope.actorId,
+      sessionRevision: scope.sessionRevision,
+    })
+    expect(controller.getSnapshot().capability).toMatchObject({
+      status: 'ready',
+      policy: { maxMembers: 7 },
+    })
+    expect(controller.setFiles([csv()]).ok).toBe(true)
+  })
+
+  it('keeps the draft and withholds Start when the read fails', async () => {
+    vi.spyOn(batchCapabilitiesApi, 'read').mockResolvedValue({
+      ok: false,
+      failure: { kind: 'unknown', status: 500, message: 'The policy could not be read.', cause: null },
+    })
+    const { result } = renderHook(() => useManagedBatchLane({ scope }))
+    const controller = ownedController(result.current, scope)
+    expect(controller.setFiles([csv()]).ok).toBe(true)
+
+    await act(async () => { await result.current.reloadCapabilities() })
+
+    expect(controller.getSnapshot().capability).toMatchObject({ status: 'unavailable' })
+    expect(controller.getSnapshot().draft).toHaveLength(1)
+    await expect(controller.start(scope.sessionRevision)).resolves.toMatchObject({
+      ok: false,
+      reason: 'capability_unavailable',
+    })
+  })
+
+  it('discards an answer that arrives after the scope was replaced', async () => {
+    let settle: ((value: Awaited<ReturnType<typeof batchCapabilitiesApi.read>>) => void) | null = null
+    vi.spyOn(batchCapabilitiesApi, 'read').mockImplementation(() => new Promise((resolve) => {
+      settle = resolve
+    }))
+    const { result, rerender } = renderHook(
+      (current: ManagedBatchLaneScope) => useManagedBatchLane({ scope: current }),
+      { initialProps: scope },
+    )
+    const first = ownedController(result.current, scope)
+    act(() => { void result.current.reloadCapabilities() })
+
+    const next = { ...scope, dashboardId: 'other-dashboard' }
+    rerender(next)
+    const second = ownedController(result.current, next)
+    expect(first.getSnapshot().revoked).toBe(false)
+
+    await act(async () => {
+      settle?.({ ok: true, policy: { ...POLICY, acceptedExtensions: ['csv', 'csv.gz'] } })
+      await Promise.resolve()
+    })
+
+    // The old lane was disposed by its own cleanup, and the answer was dropped
+    // rather than announced to the replacement lane.
+    expect(first.getSnapshot().disposed).toBe(true)
+    expect(first.getSnapshot().capability.status).toBe('loading')
+    expect(second.getSnapshot().capability.status).toBe('unset')
+  })
 })

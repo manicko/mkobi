@@ -8,23 +8,47 @@ Tests:
 - Source priority
 """
 
+import hashlib
+import importlib.util
+import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
+import types
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import yaml
 
+import mkobi.config as config_module
 from mkobi.config import Settings
 from mkobi.models.enums import EnvironmentEnum, FileExtensionEnum
 
 # Repository root, resolved from this file's location (tests/test_config.py).
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _DOCKER_DIR = _REPO_ROOT / "docker"
+_PACKAGED_APP_YAML = _REPO_ROOT / "src" / "mkobi" / "settings" / "app.yaml"
+
+# Environment-variable prefixes and exact names that pydantic-settings maps to
+# settings leaves. Clearing them lets a test compare resolved defaults without
+# depending on ambient machine state.
+_SETTINGS_ENV_PREFIXES = (
+    "DATABASE__",
+    "JWT__",
+    "UPLOAD__",
+    "REDIS__",
+    "LOGGING__",
+    "CORS_",
+    "APP_",
+    "EMAIL__",
+    "CHARTS__",
+    "MANAGED_BATCH__",
+)
+_SETTINGS_ENV_NAMES = ("ENV", "DEBUG", "HOST", "PORT")
 
 # Every compose file whose services these tests pin. Parsed as YAML so the
 # assertions read the EFFECTIVE value the stack resolves (what actually ships)
@@ -74,12 +98,43 @@ def _validation_msg(exc_info: pytest.ExceptionInfo) -> str:
     return str(exc_info.value.errors()[0]["msg"])
 
 
+def _clear_ambient_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove ambient settings variables so a default comparison is deterministic.
+
+    ``Settings(_env_file=None)`` skips the ``.env`` and secret files but still
+    reads the process environment. Deleting the recognised prefixes (restored
+    by ``monkeypatch`` afterwards) makes the resolved values depend only on the
+    code defaults and the YAML document under test.
+    """
+    for key in list(os.environ):
+        if key.startswith(_SETTINGS_ENV_PREFIXES) or key in _SETTINGS_ENV_NAMES:
+            monkeypatch.delenv(key, raising=False)
+
+
+def _point_yaml_at(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    """Route the packaged YAML source at ``path`` for the current test."""
+    monkeypatch.setattr(config_module, "_packaged_settings_yaml_path", lambda: path)
+
+
+def _synthetic_yaml(tmp_path: Path, text: str) -> Path:
+    """Write a synthetic YAML document and return its path."""
+    path = tmp_path / "synthetic-app.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 class TestSettingsBase:
     """Base class for settings tests."""
 
     @pytest.fixture(autouse=True)
     def clean_env(self):
-        """Clean up environment variables after each test."""
+        """Clean up environment variables after each test.
+
+        ``MANAGED_BATCH__`` is included deliberately: the managed-batch limits
+        are otherwise leaked into a later test from a developer shell or a
+        capacity ``.env``, and a test that forgets to delete one of the
+        seventeen names becomes machine-dependent.
+        """
         # Save current variables
         env_backup: dict[str, str] = {
             key: os.environ[key]
@@ -92,6 +147,7 @@ class TestSettingsBase:
                 "LOGGING__",
                 "CORS_",
                 "APP_",
+                "MANAGED_BATCH__",
                 "ENV",
                 "DEBUG",
                 "HOST",
@@ -109,6 +165,7 @@ class TestSettingsBase:
                 "LOGGING__",
                 "CORS_",
                 "APP_",
+                "MANAGED_BATCH__",
                 "ENV",
                 "DEBUG",
                 "HOST",
@@ -152,13 +209,75 @@ class TestSettingsFromEnv(TestSettingsBase):
 
 
 class TestSettingsFromYaml(TestSettingsBase):
-    """Tests for loading from YAML file."""
+    """Tests for the packaged YAML source and its synthetic seam."""
 
-    def test_load_email_blocked_domains_from_yaml(self):
-        """Test loading email.blocked_domains from YAML file."""
-        settings = Settings()
-        assert "tempmail.com" in settings.email.blocked_domains
-        assert "throwaway.email" in settings.email.blocked_domains
+    def test_email_blocked_domains_default_is_owned_by_code(self, monkeypatch):
+        """The packaged YAML supplies no email override; the code owns the default.
+
+        The previous version asserted membership in values that are also the
+        code defaults, so it passed whether or not the YAML carried them. This
+        version proves the packaged document declares no ``email`` key and the
+        resolved list equals ``EmailSettings``' own default.
+        """
+        _clear_ambient_settings_env(monkeypatch)
+        parsed = yaml.safe_load(_PACKAGED_APP_YAML.read_text(encoding="utf-8")) or {}
+        assert "email" not in parsed
+        settings = Settings(_env_file=None)
+        assert settings.email.blocked_domains == config_module.EmailSettings().blocked_domains
+
+    def test_packaged_yaml_adds_no_effective_override(self, monkeypatch, tmp_path):
+        """The packaged document resolves identically to an empty YAML document.
+
+        With ambient overrides removed, the only difference between the two
+        constructions is the YAML document: the real packaged file versus an
+        explicitly comment-only one. Equality proves every removed entry was a
+        duplicate of its owning code default and that removal changed no
+        effective default for the shipped preset.
+        """
+        _clear_ambient_settings_env(monkeypatch)
+        packaged = Settings(_env_file=None)
+        empty = _synthetic_yaml(tmp_path, "# intentional overrides only\n")
+        _point_yaml_at(monkeypatch, empty)
+        no_overrides = Settings(_env_file=None)
+        assert packaged.model_dump() == no_overrides.model_dump()
+
+    def test_explicit_synthetic_yaml_beats_the_code_default(self, monkeypatch, tmp_path):
+        """A synthetic YAML value outranks the owning code default."""
+        _clear_ambient_settings_env(monkeypatch)
+        yaml_path = _synthetic_yaml(tmp_path, "app:\n  name: synthetic-yaml-name\n")
+        _point_yaml_at(monkeypatch, yaml_path)
+        settings = Settings(_env_file=None)
+        assert settings.app.name == "synthetic-yaml-name"
+        assert settings.app.name != config_module.AppSettings().name
+
+    def test_environment_overrides_yaml(self, monkeypatch, tmp_path):
+        """``APP__NAME`` outranks the same value supplied by the YAML source."""
+        _clear_ambient_settings_env(monkeypatch)
+        yaml_path = _synthetic_yaml(tmp_path, "app:\n  name: synthetic-yaml-name\n")
+        _point_yaml_at(monkeypatch, yaml_path)
+        monkeypatch.setenv("APP__NAME", "environment-name")
+        settings = Settings(_env_file=None)
+        assert settings.app.name == "environment-name"
+
+    def test_conflicting_synthetic_yaml_projection_is_distinguishable(
+        self, monkeypatch, tmp_path
+    ):
+        """The negative control: a conflicting projection cannot be a no-op.
+
+        If monkeypatching the YAML path silently did nothing, the packaged and
+        synthetic resolutions would agree. The conflicting value must instead
+        appear in the synthetic projection and differ from the packaged one.
+        The value stays inside the derived upload bound (1..1024 MiB, task 226),
+        so this test proves precedence rather than re-testing the bound.
+        """
+        _clear_ambient_settings_env(monkeypatch)
+        packaged = Settings(_env_file=None)
+        conflicting = _synthetic_yaml(tmp_path, "upload:\n  max_file_size_mb: 321\n")
+        _point_yaml_at(monkeypatch, conflicting)
+        projected = Settings(_env_file=None)
+        assert projected.upload.max_file_size_mb == 321
+        assert projected.upload.max_file_size_mb != packaged.upload.max_file_size_mb
+        assert packaged.upload.max_file_size_mb == config_module.UploadSettings().max_file_size_mb
 
     def test_database_user_defaults_to_least_privileged_role(self, monkeypatch):
         """database.user falls back to the least-privileged role when unset (CFG-103)."""
@@ -380,21 +499,22 @@ class TestSettingsProperties(TestSettingsBase):
                 f"do not reintroduce it."
             )
 
-    def test_constructor_kwargs_are_lowest_priority(self):
+    def test_constructor_kwargs_are_lowest_priority(self, monkeypatch, tmp_path):
         """CFG-102: init_settings is last, so a constructor kwarg is discarded.
 
-        The ``settings_customise_sources`` tuple ends with ``init_settings``, so a
-        value supplied as a constructor kwarg is overridden by any higher source
-        (here ``app.yaml``). This pins the documented fact so a future reorder that
-        silently changes it fails loudly.
+        The ``settings_customise_sources`` tuple ends with ``init_settings``, so
+        a value supplied as a constructor keyword argument is overridden by any
+        higher source, here a synthetic YAML document. The YAML path is the
+        synthetic seam (``_packaged_settings_yaml_path``) rather than the
+        packaged file, so the assertion proves precedence instead of relying on
+        a value the packaged document happens to carry.
         """
-        from mkobi.config import clear_config_cache
-
-        clear_config_cache()
-        settings = Settings(_env_file=None, app__name="constructor-override")
-        # app.yaml supplies app.name; the constructor kwarg ranks below it.
-        assert settings.app.name != "constructor-override"
-        assert settings.app.name == "mkobi"
+        _clear_ambient_settings_env(monkeypatch)
+        yaml_path = _synthetic_yaml(tmp_path, "debug: true\n")
+        _point_yaml_at(monkeypatch, yaml_path)
+        settings = Settings(_env_file=None, debug=False)
+        # The YAML source outranks the constructor kwarg; init is last.
+        assert settings.debug is True
 
 
 class TestAppSettings(TestSettingsBase):
@@ -441,32 +561,19 @@ class TestAppSettings(TestSettingsBase):
         settings = Settings(_env_file=None)
         assert settings.app.version == "9.9.9"
 
-    def test_app_yaml_no_longer_pins_a_version_literal(self):
-        """``app.yaml`` does not carry a competing ``app.version`` literal.
+    def test_packaged_yaml_declares_no_app_version_literal(self):
+        """The packaged YAML document cannot pin ``app.version``.
 
-        Intentionally source-text: this is a key-absence check on a shipped
-        configuration file, not a resolved-value check. The resolved-version
-        behaviour is asserted separately in this class
-        (``test_app_settings_defaults``, ``test_app_version_default_has_one_source``
-        and ``test_app_version_env_override_wins_over_distribution``), so the
-        behaviour is already covered; this method exists only to catch a
-        competing literal being (re)introduced into the YAML document.
-
-        A YAML literal outranks the code default, so any value left here would
-        keep the document stale regardless of the distribution. The key must be
-        absent, not merely equal.
+        Parsed rather than string-split: the document is intentionally
+        comment-only, so ``yaml.safe_load`` yields ``None`` and the old
+        ``split("app:")`` would raise ``IndexError``. The resolved-version
+        behaviour is asserted separately in this class; this method only
+        guarantees no competing literal is (re)introduced into the document.
         """
-        from pathlib import Path
-
-        yaml_text = (
-            Path(__file__).resolve().parents[1]
-            / "src"
-            / "mkobi"
-            / "settings"
-            / "app.yaml"
-        ).read_text(encoding="utf-8")
-        app_block = yaml_text.split("app:", 1)[1].split("auto_migrate", 1)[0]
-        assert "version:" not in app_block
+        parsed = yaml.safe_load(_PACKAGED_APP_YAML.read_text(encoding="utf-8")) or {}
+        app_block = parsed.get("app") or {}
+        assert "version" not in app_block
+        assert "version" not in parsed
 
 
 class TestDatabaseSettings(TestSettingsBase):
@@ -2650,7 +2757,7 @@ class TestLogsRetentionDefaultHasOneSource:
         ].default == LOGS_RETENTION_DAYS_DEFAULT
 
 
-class TestManagedBatchSettings:
+class TestManagedBatchSettings(TestSettingsBase):
     """Managed limits are finite refusal guards independent of legacy uploads."""
 
     @pytest.mark.parametrize("field", ["max_members", "max_member_compressed_bytes", "max_total_compressed_bytes", "max_member_expanded_bytes", "max_total_expanded_bytes", "max_intermediate_bytes", "max_aggregate_rows", "chunk_rows", "job_timeout_seconds", "admission_timeout_seconds", "execution_lease_seconds", "heartbeat_seconds", "lifetime_seconds", "max_attempts"])
@@ -2659,6 +2766,38 @@ class TestManagedBatchSettings:
         from mkobi.config import ManagedBatchSettings
         with pytest.raises(ValueError):
             ManagedBatchSettings(**{field: value})
+
+    def test_max_members_bounds_follow_the_derived_descriptor_envelope(
+        self, monkeypatch
+    ):
+        """64 stays the default; the ceiling is the derived 657, not a literal."""
+        from pydantic import ValidationError
+
+        from mkobi.config import ManagedBatchSettings
+        from mkobi.models.ingestion_admission_limits import (
+            DERIVED_MAX_DESCRIPTOR_COUNT,
+        )
+
+        # The base fixture's clean_env does not cover MANAGED_BATCH__, so an
+        # ambient or developer .env value would otherwise leak into this case.
+        for name in [key for key in os.environ if key.startswith("MANAGED_BATCH__")]:
+            monkeypatch.delenv(name, raising=False)
+
+        assert DERIVED_MAX_DESCRIPTOR_COUNT == 657
+        assert ManagedBatchSettings().max_members == 64
+        assert ManagedBatchSettings(max_members=500).max_members == 500
+        assert ManagedBatchSettings(max_members=657).max_members == 657
+
+        with pytest.raises(ValidationError) as raised:
+            ManagedBatchSettings(max_members=658)
+        assert "657" in raised.value.errors()[0]["msg"]
+
+        assert Settings(_env_file=None).managed_batch.max_members == 64
+        monkeypatch.setenv("MANAGED_BATCH__MAX_MEMBERS", "500")
+        assert Settings(_env_file=None).managed_batch.max_members == 500
+        monkeypatch.setenv("MANAGED_BATCH__MAX_MEMBERS", "658")
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None)
 
     @pytest.mark.parametrize("values", [
         {"heartbeat_seconds": 120}, {"execution_lease_seconds": 86400},
@@ -2835,3 +2974,1004 @@ def test_managed_batch_timeouts_leave_live_lease_safety_margin(values):
     from mkobi.config import ManagedBatchSettings
     with pytest.raises(ValueError):
         ManagedBatchSettings(**values)
+
+
+class TestOperationalSettingValidation(TestSettingsBase):
+    """Startup refusals for operational settings (plan 81, task 226).
+
+    Every case constructs the real ``Settings`` with isolated ENV values:
+    ``_env_file=None`` skips the ``.env``/secret files and
+    ``_clear_ambient_settings_env`` removes the recognised prefixes, which now
+    include ``MANAGED_BATCH__`` (the base fixture's ``clean_env`` restores that
+    prefix after every test as well).
+    """
+
+    @staticmethod
+    def _settings_with(
+        monkeypatch: pytest.MonkeyPatch, values: dict[str, str]
+    ) -> Settings:
+        """Construct ``Settings`` from exactly ``values`` plus code defaults."""
+        _clear_ambient_settings_env(monkeypatch)
+        for name, value in values.items():
+            monkeypatch.setenv(name, value)
+        return Settings(_env_file=None)
+
+    # --- legacy upload size within the shared loader limit -----------------
+
+    @pytest.mark.parametrize("value", ["0", "-1", "1025", "4096"])
+    def test_upload_size_outside_the_loader_bound_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ):
+        """The derived bytes may never exceed ``CsvLoaderLimit.MAX_FILE_BYTES``."""
+        from pydantic import ValidationError
+
+        from mkobi.models.enums import CsvLoaderLimit
+
+        with pytest.raises(ValidationError) as raised:
+            self._settings_with(monkeypatch, {"UPLOAD__MAX_FILE_SIZE_MB": value})
+        message = _validation_msg(raised)
+        assert "UPLOAD__MAX_FILE_SIZE_MB" in message
+        assert str(CsvLoaderLimit.MAX_FILE_BYTES) in message
+
+    def test_upload_size_exact_bound_is_the_loader_limit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The inclusive boundary is exactly the loader ceiling, in bytes."""
+        from mkobi.config import MAX_UPLOAD_SIZE_MB
+        from mkobi.models.data import LoaderConfig
+        from mkobi.models.enums import CsvLoaderLimit
+
+        settings = self._settings_with(
+            monkeypatch, {"UPLOAD__MAX_FILE_SIZE_MB": str(MAX_UPLOAD_SIZE_MB)}
+        )
+
+        assert MAX_UPLOAD_SIZE_MB == CsvLoaderLimit.MAX_FILE_BYTES // (1024 * 1024)
+        assert settings.max_file_size == CsvLoaderLimit.MAX_FILE_BYTES
+        loader = LoaderConfig(max_file_size=settings.max_file_size)
+        assert loader.max_file_size == CsvLoaderLimit.MAX_FILE_BYTES
+
+    def test_upload_size_valid_custom_value_is_accepted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        settings = self._settings_with(monkeypatch, {"UPLOAD__MAX_FILE_SIZE_MB": "200"})
+        assert settings.upload.max_file_size_mb == 200
+        assert settings.max_file_size == 200 * 1024 * 1024
+
+    def test_upload_size_default_is_unchanged(self, monkeypatch: pytest.MonkeyPatch):
+        assert self._settings_with(monkeypatch, {}).upload.max_file_size_mb == 100
+
+    # --- database lock timeout --------------------------------------------
+
+    @pytest.mark.parametrize("value", ["-1", "-180000"])
+    def test_negative_database_lock_timeout_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ):
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError) as raised:
+            self._settings_with(monkeypatch, {"DATABASE__LOCK_TIMEOUT_MS": value})
+        error = raised.value.errors()[0]
+        assert error["loc"] == ("database", "lock_timeout_ms")
+
+    def test_zero_database_lock_timeout_stays_legal_and_reads_as_unbounded(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """``0`` is documented behaviour globally; only the rebuild refuses it."""
+        settings = self._settings_with(monkeypatch, {"DATABASE__LOCK_TIMEOUT_MS": "0"})
+
+        assert settings.database.lock_timeout_ms == 0
+        assert settings.database.has_finite_lock_wait is False
+
+    def test_positive_database_lock_timeout_is_finite(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        one_millisecond = self._settings_with(
+            monkeypatch, {"DATABASE__LOCK_TIMEOUT_MS": "1"}
+        )
+        assert one_millisecond.database.lock_timeout_ms == 1
+        assert one_millisecond.database.has_finite_lock_wait is True
+
+        default = self._settings_with(monkeypatch, {})
+        assert default.database.lock_timeout_ms == 180_000
+        assert default.database.has_finite_lock_wait is True
+
+    # --- execution window vs. batch lifetime ------------------------------
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            {"MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "86400"},
+            {"MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "90000"},
+            {
+                "MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "600",
+                "MANAGED_BATCH__LIFETIME_SECONDS": "600",
+            },
+        ],
+    )
+    def test_execution_window_meeting_the_lifetime_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, values: dict[str, str]
+    ):
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError) as raised:
+            self._settings_with(monkeypatch, values)
+        assert "Job timeout must be shorter than lifetime" in _validation_msg(raised)
+
+    def test_execution_window_below_the_lifetime_is_accepted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        settings = self._settings_with(
+            monkeypatch,
+            {
+                "MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "599",
+                "MANAGED_BATCH__LIFETIME_SECONDS": "600",
+            },
+        )
+        assert settings.managed_batch.job_timeout_seconds == 599
+        assert settings.managed_batch.lifetime_seconds == 600
+
+    # --- the presets that must keep passing -------------------------------
+
+    def test_shipped_default_preset_satisfies_every_new_relation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        settings = self._settings_with(monkeypatch, {})
+
+        assert settings.managed_batch.job_timeout_seconds == 900
+        assert (
+            settings.managed_batch.job_timeout_seconds
+            < settings.managed_batch.lifetime_seconds
+        )
+        assert settings.upload.max_file_size_mb == 100
+        assert settings.database.has_finite_lock_wait is True
+
+    def test_b07_approved_preset_satisfies_every_new_relation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The frozen approved B07 envelope constructs unchanged.
+
+        The approved values come from the render suite's single definition of
+        them, so this cannot drift from the values the B07 overlay ships.
+        """
+        from tests.test_managed_import_env import _APPROVED, _settings_from_values
+
+        _clear_ambient_settings_env(monkeypatch)
+        settings = _settings_from_values(monkeypatch, _APPROVED)
+        batch = settings.managed_batch
+
+        assert batch.max_members == 35
+        assert batch.job_timeout_seconds == 2400
+        assert batch.job_timeout_seconds < batch.lifetime_seconds
+        assert settings.upload.max_file_size_mb == 100
+        assert settings.database.has_finite_lock_wait is True
+
+
+# --- configuration catalog (task 229) ---------------------------------------
+
+_CATALOG_GENERATOR = _REPO_ROOT / ".ai" / "tools" / "generate_config_catalog.py"
+_CATALOG_JSON = _REPO_ROOT / ".ai" / "context" / "config-catalog.json"
+_REFERENCE_DOC = _REPO_ROOT / "docs" / "99-reference" / "configuration-reference.md"
+_CONFIGURATION_DOC = _REPO_ROOT / "docs" / "06-backend" / "configuration.md"
+_DEPLOYMENT_COMPOSE_FILES = (
+    _DOCKER_DIR / "docker-compose.yml",
+    _DOCKER_DIR / "docker-compose.override.yml",
+    _DOCKER_DIR / "docker-compose.b07.override.yml",
+)
+
+
+def _load_catalog_generator() -> types.ModuleType:
+    """Load the tracked catalog generator from ``.ai/tools`` in-process."""
+    spec = importlib.util.spec_from_file_location(
+        "generate_config_catalog", _CATALOG_GENERATOR
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the catalog generator at {_CATALOG_GENERATOR}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _generated_block(text: str, name: str) -> str:
+    """Return the body between one pair of generated-block markers."""
+    match = re.search(
+        rf"<!-- BEGIN GENERATED: {name} -->\n(.*?)<!-- END GENERATED: {name} -->",
+        text,
+        re.S,
+    )
+    assert match is not None, f"generated block {name} is missing"
+    return match.group(1)
+
+
+def _deployment_forwarded_keys() -> set[str]:
+    """Return the ENV keys the deployment Compose files project into a service."""
+    keys: set[str] = set()
+    for path in _DEPLOYMENT_COMPOSE_FILES:
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for service in (document.get("services") or {}).values():
+            environment = service.get("environment") or {}
+            if isinstance(environment, list):
+                keys.update(entry.split("=", 1)[0] for entry in environment)
+            else:
+                keys.update(environment)
+    return keys
+
+
+class TestConfigurationCatalogArtifacts:
+    """The generated catalog and its maintained blocks agree with the owners."""
+
+    def test_committed_artifacts_are_current(self) -> None:
+        """``--check`` succeeds against the committed catalog and documents."""
+        generator = _load_catalog_generator()
+
+        assert generator.main(["--check"]) == 0, (
+            "the committed configuration catalog is out of date; regenerate with "
+            "'uv run --no-sync python .ai/tools/generate_config_catalog.py'"
+        )
+
+    def test_check_mode_fails_on_drift_and_writes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A mutated generated row is reported and left exactly as it was.
+
+        The mutation happens in a disposable copy of the artifacts, so the
+        repository tree is never touched by this test.
+        """
+        generator = _load_catalog_generator()
+        docs_root = tmp_path / "docs"
+        catalog_path = tmp_path / "context" / "config-catalog.json"
+        for relative in ("06-backend/configuration.md", "99-reference/configuration-reference.md"):
+            target = docs_root / "docs" / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                (_REPO_ROOT / "docs" / relative).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        catalog_path.parent.mkdir(parents=True, exist_ok=True)
+        catalog_path.write_text(_CATALOG_JSON.read_text(encoding="utf-8"), encoding="utf-8")
+
+        reference = docs_root / "docs" / "99-reference" / "configuration-reference.md"
+        mutated = reference.read_text(encoding="utf-8").replace(
+            "| `managed_batch.max_members` | `MANAGED_BATCH__MAX_MEMBERS` | operational "
+            "| integer | count | `64` |",
+            "| `managed_batch.max_members` | `MANAGED_BATCH__MAX_MEMBERS` | operational "
+            "| integer | count | `65` |",
+        )
+        reference.write_text(mutated, encoding="utf-8")
+        before = hashlib.sha256(reference.read_bytes()).hexdigest()
+
+        exit_code = generator.main(
+            ["--check", "--catalog", str(catalog_path), "--docs-root", str(docs_root)]
+        )
+
+        assert exit_code == 1, "drift in a generated block must fail the check"
+        assert hashlib.sha256(reference.read_bytes()).hexdigest() == before, (
+            "--check must not rewrite a drifting document"
+        )
+
+    def test_two_generations_under_different_ambient_env_are_identical(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ambient configuration cannot leak into the catalog.
+
+        ``Settings()`` is never constructed by the generator, so variables that
+        would change every resolved value leave the artifact byte-identical.
+        """
+        generator = _load_catalog_generator()
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1780000000")
+        first = tmp_path / "first.json"
+        second = tmp_path / "second.json"
+
+        monkeypatch.setenv("APP__NAME", "another-name")
+        monkeypatch.setenv("MANAGED_BATCH__MAX_MEMBERS", "500")
+        monkeypatch.setenv("DATABASE__PASSWORD", "ambient-secret-one")
+        assert generator.main(["--catalog", str(first)]) == 0
+
+        monkeypatch.delenv("APP__NAME")
+        monkeypatch.delenv("MANAGED_BATCH__MAX_MEMBERS")
+        monkeypatch.delenv("DATABASE__PASSWORD")
+        monkeypatch.setenv("JWT__SECRET_KEY", "x" * 40)
+        monkeypatch.setenv("DATA__MAX_ROWS_TOTAL", "123")
+        assert generator.main(["--catalog", str(second)]) == 0
+
+        assert first.read_bytes() == second.read_bytes()
+        ambient = first.read_text(encoding="utf-8")
+        assert "ambient-secret-one" not in ambient
+        assert "another-name" not in ambient
+
+    def test_known_defaults_and_derived_formulas_are_recorded(self) -> None:
+        """Defaults come from the field; derived values carry a formula only."""
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+        records = {record["concept"]: record for record in catalog["settings"]}
+
+        assert records["managed_batch.max_members"]["default"] == 64
+        assert records["managed_batch.max_members"]["valid_range"] == "1..657"
+        assert records["database.lock_timeout_ms"]["default"] == 180000
+        assert records["upload.max_file_size_mb"]["default"] == 100
+        assert records["app.version"]["default_kind"] == "derived"
+        assert records["app.version"]["default"] is None
+        assert records["app.version"]["default_expression"] == "distribution_version()"
+        assert records["upload.temp_dir"]["default_kind"] == "derived"
+
+        derived = {entry["concept"]: entry for entry in catalog["derived"]}
+        assert derived["Settings.max_file_size"]["formula"] == (
+            "upload.max_file_size_mb * 1024 * 1024"
+        )
+        assert "104857600" not in json.dumps(derived)
+        for entry in catalog["derived"]:
+            assert isinstance(getattr(Settings, entry["source_property"]), property)
+
+    def test_override_provenance_is_recorded(self) -> None:
+        """The loader channels, the YAML document and Compose are attributed."""
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+        records = {record["concept"]: record for record in catalog["settings"]}
+
+        assert records["database.password"]["sources"] == [
+            "environment",
+            "docker_secret_file",
+            ".env",
+            "constructor",
+            "code_default",
+        ]
+        assert records["managed_batch.max_members"]["sources"] == [
+            "environment",
+            ".env",
+            "constructor",
+            "code_default",
+        ]
+        assert records["managed_batch.max_members"]["compose"]["services"] == [
+            "app",
+            "rq-worker",
+        ]
+        # The packaged document is comment-only after task 227: no YAML channel.
+        assert all("yaml" not in record["sources"] for record in catalog["settings"])
+
+    def test_secret_defaults_are_redacted(self) -> None:
+        """No credential default reaches the catalog or a generated block."""
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+        records = {record["concept"]: record for record in catalog["settings"]}
+
+        for concept in (
+            "database.password",
+            "database.admin_password",
+            "jwt.secret_key",
+            "redis.password",
+            "admin_password",
+            "admin_username",
+        ):
+            assert records[concept]["default"] == "[redacted]", concept
+            assert records[concept]["default_kind"] == "redacted", concept
+
+        rendered = json.dumps(catalog) + _generated_block(
+            _REFERENCE_DOC.read_text(encoding="utf-8"), "configuration-catalog"
+        ) + _generated_block(
+            _CONFIGURATION_DOC.read_text(encoding="utf-8"),
+            "configuration-deployment-matrix",
+        )
+        for leaked in (
+            "CHANGE_ME_ADMIN_PASSWORD",
+            "dev-secret-key-for-local-development",
+            "change_me_use_openssl_rand_hex_32",
+        ):
+            assert leaked not in rendered, leaked
+
+    def test_every_settings_field_is_represented(self) -> None:
+        """Every leaf setting is in the catalog; every group is recorded."""
+        generator = _load_catalog_generator()
+        catalog = generator.build_catalog()
+        represented = {record["concept"] for record in catalog["settings"]}
+        groups = {record["group"] for record in catalog["groups"]}
+
+        missing: list[str] = []
+
+        def walk(model: type, prefix: tuple[str, ...]) -> None:
+            for name, field in model.model_fields.items():
+                concept = ".".join((*prefix, name))
+                annotation = field.annotation
+                if isinstance(annotation, type) and hasattr(annotation, "model_fields"):
+                    if concept not in groups:
+                        missing.append(concept)
+                    walk(annotation, (*prefix, name))
+                elif concept not in represented:
+                    missing.append(concept)
+
+        walk(Settings, ())
+
+        assert missing == [], f"settings absent from the catalog: {missing}"
+
+    def test_documented_exclusions_still_resolve(self) -> None:
+        """Every exclusion names a tracked source that still carries the concept."""
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+        assert catalog["exclusions"], "the reviewed exclusions must not be empty"
+
+        classes = {entry["classification"] for entry in catalog["exclusions"]}
+        assert {"internal", "derived", "contract", "design", "infrastructure"} <= classes
+
+        for entry in catalog["exclusions"]:
+            source = _REPO_ROOT / entry["source"]
+            if not source.is_file():
+                # The test-app container does not mount frontend/ (no
+                # node_modules), so a design-token source is only checked where
+                # the checkout carries it. The host lane enforces the file and
+                # symbol; the container lane still enforces the entry's class.
+                assert not (_REPO_ROOT / "frontend").is_dir(), (
+                    f"{entry['concept']}: source {source} is missing from a full "
+                    "checkout"
+                )
+                assert entry["classification"] == "design"
+                continue
+            assert entry["symbol"] in source.read_text(encoding="utf-8"), (
+                f"{entry['concept']}: symbol {entry['symbol']!r} no longer appears "
+                f"in {entry['source']}"
+            )
+
+    def test_metadata_is_declared_at_the_owners(self) -> None:
+        """The owning models carry the metadata the catalog reads."""
+        metadata_key = config_module.SETTING_METADATA_KEY
+
+        for model in (
+            config_module.Settings,
+            config_module.ManagedBatchSettings,
+            config_module.DatabaseSettings,
+            config_module.DataSettings,
+            config_module.UploadSettings,
+        ):
+            group = model.model_config.get("json_schema_extra", {}).get(metadata_key)
+            assert group, f"{model.__name__} declares no group metadata"
+
+        max_members = config_module.ManagedBatchSettings.model_fields["max_members"]
+        field_metadata = max_members.json_schema_extra[metadata_key]
+        assert field_metadata["visibility"] == "public"
+        assert field_metadata["dependencies"] == (
+            "models.ingestion_admission_limits.DERIVED_MAX_DESCRIPTOR_COUNT",
+        )
+
+        password = config_module.DatabaseSettings.model_fields["password"]
+        assert password.json_schema_extra[metadata_key]["classification"] == "secret"
+
+        assert len(config_module.DERIVED_SETTINGS) == 5
+        assert all(entry["formula"] for entry in config_module.DERIVED_SETTINGS)
+
+    def test_restart_metadata_agrees_with_the_compose_projection(self) -> None:
+        """A projected key needs a service recreation; an unprojected one does not."""
+        generator = _load_catalog_generator()
+        catalog = generator.build_catalog()
+        forwarded = _deployment_forwarded_keys()
+
+        for record in catalog["settings"]:
+            if record["env"] in forwarded:
+                assert record["restart"] == "service", record["concept"]
+            else:
+                assert record["restart"] == "process", record["concept"]
+
+
+# --- standalone configuration and contract checks (task 231) ----------------
+
+_CONFIG_CHECK = _REPO_ROOT / ".ai" / "tools" / "config_check.py"
+
+_CONFIG_CHECK_FIXTURE_FILES = (
+    ".ai/context/config-catalog.json",
+    ".ai/context/openapi.json",
+    "docs/06-backend/configuration.md",
+    "docs/99-reference/configuration-reference.md",
+    "docker/docker-compose.yml",
+    "src/mkobi/models/ingestion_batch.py",
+)
+
+_CONFIG_CHECK_FIXTURE_DIRECTORIES = (
+    "src/mkobi/models",
+    "docs/06-backend",
+    "docs/99-reference",
+    "docker",
+    ".ai/context",
+    "frontend/src/shared/api/generated",
+    "frontend/src/features/upload/model",
+)
+
+_CONFIG_CHECK_EXPECTED_EXPORTS = frozenset({
+    "DASHBOARD_DESCRIPTION_MAX_LENGTH",
+    "MANAGED_OPTION_PAGE_LIMIT_MIN",
+    "MANAGED_OPTION_PAGE_LIMIT_MAX",
+    "MANAGED_OPTION_PAGE_LIMIT_DEFAULT",
+    "MANAGED_MAX_SELECTION_VALUES",
+    "MANAGED_MAX_VALUE_LENGTH",
+    "PASSWORD_POLICY",
+})
+
+
+def _load_config_check() -> types.ModuleType:
+    """Load the tracked configuration/contract checker from ``.ai/tools``."""
+    spec = importlib.util.spec_from_file_location("config_check", _CONFIG_CHECK)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the config checker at {_CONFIG_CHECK}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_generated_modules(directory: Path, expected: dict) -> None:
+    """Write the two generated modules a complete fixture needs.
+
+    The ``test-app`` image does not mount ``frontend/``, so the container run
+    cannot copy the committed modules. The fixture is written from the current
+    OpenAPI artifact through the checker's own projection parser, and the
+    expected export set is asserted so an empty projection cannot make the
+    fixture vacuous. The host lane always copies the real committed modules.
+    """
+    assert set(expected) == _CONFIG_CHECK_EXPECTED_EXPORTS, expected
+    password = expected["PASSWORD_POLICY"]
+    constraints = "\n".join([
+        "/**",
+        " * This file was generated by frontend/scripts/generate-api-types.mjs from",
+        " * .ai/context/openapi.json.",
+        " * Do not make direct changes to the file.",
+        " */",
+        "",
+        "export interface PasswordPolicy {",
+        "  readonly minLength: number;",
+        "  readonly maxBytes: number;",
+        "  readonly requiresAsciiLetter: boolean;",
+        "  readonly requiresDecimalDigit: boolean;",
+        "}",
+        "",
+        f"export const DASHBOARD_DESCRIPTION_MAX_LENGTH = "
+        f"{expected['DASHBOARD_DESCRIPTION_MAX_LENGTH']};",
+        "",
+        "export const PASSWORD_POLICY: PasswordPolicy = {",
+        f"  minLength: {password['minLength']},",
+        f"  maxBytes: {password['maxBytes']},",
+        f"  requiresAsciiLetter: {str(password['requiresAsciiLetter']).lower()},",
+        f"  requiresDecimalDigit: {str(password['requiresDecimalDigit']).lower()},",
+        "};",
+        "",
+        f"export const MANAGED_OPTION_PAGE_LIMIT_MIN = "
+        f"{expected['MANAGED_OPTION_PAGE_LIMIT_MIN']};",
+        f"export const MANAGED_OPTION_PAGE_LIMIT_MAX = "
+        f"{expected['MANAGED_OPTION_PAGE_LIMIT_MAX']};",
+        f"export const MANAGED_OPTION_PAGE_LIMIT_DEFAULT = "
+        f"{expected['MANAGED_OPTION_PAGE_LIMIT_DEFAULT']};",
+        f"export const MANAGED_MAX_SELECTION_VALUES = "
+        f"{expected['MANAGED_MAX_SELECTION_VALUES']};",
+        f"export const MANAGED_MAX_VALUE_LENGTH = "
+        f"{expected['MANAGED_MAX_VALUE_LENGTH']};",
+        "",
+    ])
+    (directory / "constraints.ts").write_text(constraints, encoding="utf-8")
+    (directory / "api.ts").write_text(
+        "\n".join([
+            "/**",
+            " * This file was auto-generated by openapi-typescript.",
+            " * Do not make direct changes to the file.",
+            " */",
+            "",
+            "export interface paths {}",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+
+
+def _build_offline_fixture(tmp_path: Path) -> Path:
+    """Create a complete checkout-like tree for the offline lane.
+
+    Tracked artifacts are copied from this checkout. Only the two generated
+    TypeScript modules and the upload sources are synthesised when the running
+    tree does not carry ``frontend/`` (the ``test-app`` image).
+    """
+    root = tmp_path / "checkout"
+    for relative in _CONFIG_CHECK_FIXTURE_DIRECTORIES:
+        (root / relative).mkdir(parents=True, exist_ok=True)
+    for relative in _CONFIG_CHECK_FIXTURE_FILES:
+        shutil.copy2(_REPO_ROOT / relative, root / relative)
+
+    generated = root / "frontend" / "src" / "shared" / "api" / "generated"
+    committed_generated = _REPO_ROOT / "frontend" / "src" / "shared" / "api" / "generated"
+    if committed_generated.is_dir():
+        for name in ("api.ts", "constraints.ts"):
+            shutil.copy2(committed_generated / name, generated / name)
+    else:
+        module = _load_config_check()
+        document = json.loads((root / ".ai/context/openapi.json").read_text(encoding="utf-8"))
+        expected, problems = module.projected_values(document)
+        assert problems == [], problems
+        _write_generated_modules(generated, expected)
+
+    upload = root / "frontend" / "src" / "features" / "upload"
+    committed_upload = _REPO_ROOT / "frontend" / "src" / "features" / "upload"
+    if committed_upload.is_dir():
+        shutil.copytree(committed_upload, upload, dirs_exist_ok=True)
+    else:
+        (upload / "model").mkdir(parents=True, exist_ok=True)
+        (upload / "model" / "cleanPolicy.ts").write_text(
+            "export const MAX_BATCH_FILENAME_LENGTH = 255\n", encoding="utf-8"
+        )
+    return root
+
+
+def _tree_digests(root: Path) -> dict:
+    """Return a SHA-256 per file under ``root``."""
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _rejecting_runner(calls: list) -> Callable[..., tuple]:
+    """Return a process runner that records calls and refuses to execute one."""
+
+    def runner(argv, **_kwargs):
+        calls.append(list(argv))
+        raise AssertionError(f"the offline lane must not run a process: {argv}")
+
+    return runner
+
+
+def _catalog_runner(
+    calls: list, *, result: tuple[int, str, str] = (0, "current\n", "")
+) -> Callable[..., tuple]:
+    """Return a runner that records calls and reports the catalog generator's result."""
+
+    def runner(argv, **_kwargs):
+        calls.append(list(argv))
+        return result
+
+    return runner
+
+
+def _recording_runner(module: types.ModuleType, calls: list) -> Callable[..., tuple]:
+    """Return a runner that records every process and then really starts it."""
+
+    def runner(argv, **kwargs):
+        calls.append(list(argv))
+        return module._default_process_runner(argv, **kwargs)
+
+    return runner
+
+
+def _catalog_generator_invocation(calls: list) -> list:
+    """Assert the lane started exactly the host catalog generator, then return it."""
+    expected = [
+        sys.executable,
+        str(_CONFIG_CHECK.parent / "generate_config_catalog.py"),
+    ]
+    assert len(calls) == 1, f"the offline lane started {len(calls)} processes: {calls}"
+    assert calls[0][:2] == expected, calls[0]
+    return calls[0]
+
+
+def _build_contracts_fixture(tmp_path: Path) -> Path:
+    """Create the two stub inputs the contracts lane checks for existence."""
+    root = tmp_path / "contracts"
+    (root / "docker").mkdir(parents=True)
+    (root / "docker" / "docker-compose.test.yml").write_text(
+        "services: {}\n", encoding="utf-8"
+    )
+    (root / "frontend" / "scripts").mkdir(parents=True)
+    (root / "frontend" / "scripts" / "generate-api-types.mjs").write_text(
+        "// fixture stub; the fake runner inspects the argv only\n", encoding="utf-8"
+    )
+    return root
+
+
+class TestConfigCheckLanes:
+    """Lane behaviour: drift is non-zero, unavailable never reports clean."""
+
+    def test_offline_passes_with_only_the_catalog_generator_process(
+        self, tmp_path: Path
+    ) -> None:
+        """The offline lane starts exactly one process: the catalog generator.
+
+        The whole process inventory is observed through the injected runner, so
+        a reintroduced Docker, Node or second Python invocation would show up.
+        """
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        calls: list = []
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner(calls),
+            repo_root=root,
+        )
+
+        assert exit_code == 0
+        invocation = _catalog_generator_invocation(calls)
+        assert invocation[2] == "--check"
+        assert Path(invocation[invocation.index("--docs-root") + 1]) == root.resolve()
+
+    def test_offline_reports_catalog_drift_as_a_finding(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A generator that completed and found drift stays a finding."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        drift = "Configuration catalog is out of date:\n  config-catalog.json: concept x"
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([], result=(1, "", drift)),
+            repo_root=root,
+        )
+
+        assert exit_code == 1
+        assert "[fail] offline.catalog" in capsys.readouterr().out
+
+    def test_offline_reports_a_crashed_catalog_generator_as_unavailable(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A generator that never reached its diagnostics is ``2``, not drift."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        traceback = (
+            "Traceback (most recent call last):\n"
+            '  File "generate_config_catalog.py", line 1, in <module>\n'
+            "ModuleNotFoundError: No module named 'pydantic_settings'\n"
+        )
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([], result=(1, "", traceback)),
+            repo_root=root,
+        )
+
+        assert exit_code == 2
+        out = capsys.readouterr().out
+        assert "[unavailable] offline.catalog" in out
+        assert "ModuleNotFoundError" in out
+
+    def test_offline_fails_on_projection_drift_and_writes_nothing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A removed projected export is a finding and the tree stays unchanged."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        target = root / "frontend" / "src" / "shared" / "api" / "generated" / "constraints.ts"
+        target.write_text(
+            target.read_text(encoding="utf-8").replace(
+                "export const MANAGED_MAX_VALUE_LENGTH = 256;\n", ""
+            ),
+            encoding="utf-8",
+        )
+        before = _tree_digests(root)
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        assert exit_code == 1
+        assert "MANAGED_MAX_VALUE_LENGTH" in capsys.readouterr().out
+        assert _tree_digests(root) == before, "the offline lane must write nothing"
+
+    def test_offline_reports_a_removed_managed_batch_projection(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A consumer that stops forwarding one key is a finding naming it."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        compose = root / "docker" / "docker-compose.yml"
+        text = compose.read_text(encoding="utf-8")
+        dropped = (
+            '      MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS: '
+            '"${MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS:-10}"\n'
+        )
+        assert dropped in text
+        compose.write_text(text.replace(dropped, "", 1), encoding="utf-8")
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        output = capsys.readouterr().out
+        assert exit_code == 1
+        assert "app: MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS" in output
+
+    @pytest.mark.parametrize(
+        ("snippet", "marker"),
+        [
+            ("export const MAX_BATCH_MEMBERS = 64\n", "MAX_BATCH_MEMBERS"),
+            ("const ADMISSION_BUDGET_MS = 110_000\n", "admission-budget"),
+            ('const copy = "maximum 100 MB"\n', "size-copy"),
+        ],
+    )
+    def test_offline_reports_a_restored_hardcoded_ui_limit(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        snippet: str,
+        marker: str,
+    ) -> None:
+        """Each known hardcoded UI policy copy fails with an actionable message."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        (root / "frontend" / "src" / "features" / "upload" / "model" / "hardcoded.ts").write_text(
+            snippet, encoding="utf-8"
+        )
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        output = capsys.readouterr().out
+        assert exit_code == 1
+        assert marker in output
+        assert "hardcoded.ts:1" in output
+
+    def test_offline_reports_a_static_batch_max_items(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A static ``maxItems`` on the batch DTOs is a finding."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        dto = root / "src" / "mkobi" / "models" / "ingestion_batch.py"
+        text = dto.read_text(encoding="utf-8")
+        static = "members: tuple[BatchInput, ...] = Field(min_length=1)"
+        assert static in text
+        dto.write_text(
+            text.replace(static, f"{static[:-1]}, max_length=64)", 1),
+            encoding="utf-8",
+        )
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        output = capsys.readouterr().out
+        assert exit_code == 1
+        assert "max_length" in output
+
+    def test_offline_without_a_full_checkout_is_unavailable(self, tmp_path: Path) -> None:
+        """A partial checkout is ``2``: the lane never reports clean after skipping."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        shutil.rmtree(root / "frontend")
+        calls: list = []
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_rejecting_runner(calls),
+            repo_root=root,
+        )
+
+        assert exit_code == 2
+        assert calls == [], "a partial checkout must not start the catalog generator"
+
+    def test_offline_on_the_real_checkout_succeeds(self) -> None:
+        """The host lane passes against the committed tree with no Docker call.
+
+        The runner executes for real but records every process, so the asserted
+        inventory is the lane's actual behaviour, not a stub's.
+        """
+        if not (_REPO_ROOT / "frontend").is_dir():
+            pytest.skip(
+                "the test-app image does not mount frontend/; the offline lane is "
+                "proven by gate G231-A on the host"
+            )
+        module = _load_config_check()
+        calls: list = []
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_recording_runner(module, calls),
+            repo_root=_REPO_ROOT,
+        )
+
+        assert exit_code == 0
+        invocation = _catalog_generator_invocation(calls)
+        assert invocation[2] == "--check"
+
+    def test_contracts_without_docker_is_unavailable(self, tmp_path: Path) -> None:
+        """A missing engine is ``2`` and no further step is attempted."""
+        module = _load_config_check()
+        root = _build_contracts_fixture(tmp_path)
+        calls: list = []
+
+        def runner(argv, **_kwargs):
+            calls.append(list(argv))
+            return 1, "", "Cannot connect to the Docker daemon"
+
+        exit_code = module.main(
+            ["--contracts"], process_runner=runner, repo_root=root
+        )
+
+        assert exit_code == 2
+        assert len(calls) == 1
+        assert calls[0][:2] == ["docker", "info"]
+
+    def test_contracts_aggregates_a_stale_artifact_as_a_finding(
+        self, tmp_path: Path
+    ) -> None:
+        """Drift in either step is ``1``; a skipped step is never a pass."""
+        module = _load_config_check()
+        root = _build_contracts_fixture(tmp_path)
+
+        def runner(argv, **_kwargs):
+            if argv[:2] == ["docker", "info"]:
+                return 0, "29.9.2", ""
+            if "compose" in argv:
+                return 1, "", "OpenAPI document is out of date: .ai/context/openapi.json"
+            return 0, "Generated API contract is current: constraints.ts", ""
+
+        assert module.main(["--contracts"], process_runner=runner, repo_root=root) == 1
+
+    def test_contracts_reports_an_unavailable_node_toolchain(
+        self, tmp_path: Path
+    ) -> None:
+        """An unreachable Node toolchain is ``2``, not a silent clean result."""
+        module = _load_config_check()
+        root = _build_contracts_fixture(tmp_path)
+
+        def runner(argv, **_kwargs):
+            if argv[:2] == ["docker", "info"]:
+                return 0, "29.9.2", ""
+            if "compose" in argv:
+                return 0, "OpenAPI document is current", ""
+            return 1, "", "Cannot find package 'openapi-typescript'"
+
+        assert module.main(["--contracts"], process_runner=runner, repo_root=root) == 2
+
+    def test_contracts_passes_only_when_both_steps_are_current(
+        self, tmp_path: Path
+    ) -> None:
+        """Both required steps reporting current is the only clean path."""
+        module = _load_config_check()
+        root = _build_contracts_fixture(tmp_path)
+
+        def runner(argv, **_kwargs):
+            if argv[:2] == ["docker", "info"]:
+                return 0, "29.9.2", ""
+            if "compose" in argv:
+                return 0, "OpenAPI document is current: .ai/context/openapi.json", ""
+            return 0, "Generated API contract is current: constraints.ts", ""
+
+        assert module.main(["--contracts"], process_runner=runner, repo_root=root) == 0
+
+    def test_conflicting_or_missing_lanes_are_a_usage_error(self) -> None:
+        """Neither lane, or both, is ``3``."""
+        module = _load_config_check()
+
+        assert module.main([]) == 3
+        assert module.main(["--offline", "--contracts"]) == 3
+
+
+class TestConfigCheckMakefileEntry:
+    """The entry point is standalone; the aggregate composition is untouched."""
+
+    @staticmethod
+    def _makefile_text() -> str:
+        return (_REPO_ROOT / "Makefile.ps1").read_text(encoding="utf-8")
+
+    def test_config_check_is_a_standalone_target(self) -> None:
+        """``config-check`` dispatches to its own wrapper and never needs .env."""
+        makefile = self._makefile_text()
+        assert "'config-check'     { Invoke-ConfigCheck -Argv $Rest }" in makefile
+        body = _function_body(makefile, "Invoke-ConfigCheck")
+        assert "config_check.py" in body
+        assert "uv run --no-sync python" in body
+        assert "docker" not in body.lower()
+
+    def test_aggregate_check_composition_is_unchanged(self) -> None:
+        """``Invoke-Check`` keeps exactly its five deliberate gates."""
+        body = _function_body(self._makefile_text(), "Invoke-Check")
+        invocations = [
+            line.strip()
+            for line in body.splitlines()
+            if line.strip().startswith("Invoke-")
+        ]
+        assert invocations == [
+            "Invoke-Lint",
+            "Invoke-Typecheck",
+            "Invoke-FeLint",
+            "Invoke-FeTest",
+            "Invoke-MigrationCheck",
+        ]
+        assert "config-check" not in body

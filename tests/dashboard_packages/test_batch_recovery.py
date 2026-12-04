@@ -1,6 +1,8 @@
 """Durable crash windows, finite recovery and retryable cleanup."""
 
 import asyncio
+import gzip
+import time
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -542,3 +544,289 @@ async def test_concurrent_expired_claim_sweepers_have_one_redelivery_winner(mana
     await asyncio.gather(IngestionBatchReconciler(config).recover(stale, maker), IngestionBatchReconciler(config).recover(stale, maker))
     current = await candidate(managed_case, batch.id)
     assert current.status == State.QUEUED and current.generation == 2 and len(delivered) == 1
+
+
+# --- Admitted timing: delivery and execution (task 221) ----------------------
+
+
+async def _admitted_gzip_batch(service, activated, maker, config, admitted_seconds):
+    """Create and upload one member while the admitted duration is ``admitted_seconds``."""
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": admitted_seconds}
+    )
+    async with maker() as db:
+        created = await service.create(
+            activated.dashboard_id,
+            BatchCreateRequest(
+                members=(
+                    BatchInput(
+                        filename="member.csv.gz",
+                        extension=FileExtensionEnum.CSV_GZ,
+                    ),
+                )
+            ),
+            db,
+        )
+    payload = gzip.compress(publication.input_bytes([source_row()]))
+
+    async def chunks():
+        for offset in range(0, len(payload), 8192):
+            yield payload[offset : offset + 8192]
+
+    async with maker() as db:
+        await service.upload_member(
+            activated.dashboard_id,
+            created.id,
+            created.members[0].id,
+            chunks(),
+            "application/gzip",
+            db,
+        )
+    return created
+
+
+def _delivery_recorder(calls):
+    async def record(batch_id, generation, job_id, timeout_seconds):
+        calls.append((batch_id, timeout_seconds))
+        return DeliveryObservation(
+            batch_id=batch_id,
+            generation=generation,
+            job_id=job_id,
+            status=Delivery.PENDING,
+        )
+
+    return record
+
+
+@pytest.mark.parametrize("admitted_seconds", [30, 900, 2400])
+async def test_delivery_uses_the_admitted_duration_not_live_settings(
+    managed_case, monkeypatch, admitted_seconds
+):
+    """Supported short and long admitted durations drive the broker timeout."""
+    maker, service, activated, config = managed_case
+    created = await _admitted_gzip_batch(
+        service, activated, maker, config, admitted_seconds
+    )
+    # The live value is narrowed after admission and must not change delivery.
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 1}
+    )
+    calls = []
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery",
+        _delivery_recorder(calls),
+    )
+    async with maker() as db:
+        finalized = await service.finalize(activated.dashboard_id, created.id, db)
+    assert finalized.status == State.QUEUED
+    assert calls[-1][1] == admitted_seconds
+
+
+async def test_initial_and_recovery_delivery_have_the_same_admitted_timeout(
+    managed_case, monkeypatch
+):
+    """Initial and recovery delivery clamp identically through one helper."""
+    maker, service, activated, config = managed_case
+    created = await _admitted_gzip_batch(service, activated, maker, config, 900)
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 1}
+    )
+    calls = []
+    recorder = _delivery_recorder(calls)
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery", recorder
+    )
+    async with maker() as db:
+        await service.finalize(activated.dashboard_id, created.id, db)
+    assert calls[-1][1] == 900
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_reconciliation.ensure_batch_delivery",
+        recorder,
+    )
+    await IngestionBatchReconciler(config)._deliver(created.id, maker)
+    assert [timeout for _batch, timeout in calls] == [900, 900]
+
+
+async def test_delivery_timeout_is_clamped_to_the_remaining_lifetime(
+    managed_case, monkeypatch
+):
+    """A short persisted lifetime wins over the longer admitted duration."""
+    maker, service, activated, config = managed_case
+    created = await _admitted_gzip_batch(service, activated, maker, config, 900)
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == created.id)
+            .values(
+                admission_deadline=func.clock_timestamp() + timedelta(seconds=3),
+                expires_at=func.clock_timestamp() + timedelta(seconds=5),
+            )
+        )
+        await db.commit()
+    calls = []
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery",
+        _delivery_recorder(calls),
+    )
+    async with maker() as db:
+        finalized = await service.finalize(activated.dashboard_id, created.id, db)
+    assert finalized.status == State.QUEUED
+    assert 0 < calls[-1][1] <= 5
+
+
+async def test_worker_settles_the_admitted_deadline_after_a_live_change(
+    managed_case, monkeypatch
+):
+    """A restarted worker stops and settles at the admitted, not the live, duration."""
+    import threading
+
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _, _, config = managed_case
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 2}
+    )
+    batch = await admit(managed_case, [[source_row()]])
+    # A longer live value after acceptance would let the worker run for 900 s if
+    # it read live settings; it must stop near the admitted 2 s instead.
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 900}
+    )
+    entered, release = threading.Event(), threading.Event()
+    original = worker.prepare_batch
+
+    def paused(*args, **kwargs):
+        entered.set()
+        while not release.wait(0.02):
+            kwargs["check_cancelled"]()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "prepare_batch", paused)
+    started = time.monotonic()
+    task = asyncio.create_task(
+        worker.run_ingestion_batch(
+            batch.id, batch.generation, maker=maker, config=config
+        )
+    )
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        await asyncio.wait_for(task, timeout=30)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 15
+    settled = await status_of(managed_case, batch.id)
+    assert settled.status == State.FAILED
+    assert settled.result is None and settled.error is not None
+    async with maker() as db:
+        row = await IngestionBatchRepository().get(batch.id, db)
+    assert row.generation == batch.generation
+    assert row.execution_token is None and row.lease_deadline is None
+
+
+async def test_worker_completes_under_the_admitted_long_duration(
+    managed_case, monkeypatch
+):
+    """A longer admitted duration is not shortened by a narrowed live setting."""
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _, _, config = managed_case
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 2400}
+    )
+    batch = await admit(managed_case, [[source_row()]])
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 1}
+    )
+    original = worker.prepare_batch
+
+    def slow(*args, **kwargs):
+        time.sleep(2)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "prepare_batch", slow)
+    result = await run(managed_case, batch)
+    assert result.status == State.COMPLETED
+
+
+async def test_worker_deadline_is_clamped_to_the_persisted_lifetime(
+    managed_case, monkeypatch
+):
+    """A short lifetime stops preparation long before the admitted duration."""
+    import threading
+
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _, _, config = managed_case
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 900}
+    )
+    batch = await admit(managed_case, [[source_row()]])
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == batch.id)
+            .values(
+                created_at=func.clock_timestamp() - timedelta(minutes=1),
+                admission_deadline=func.clock_timestamp() - timedelta(seconds=1),
+                expires_at=func.clock_timestamp() + timedelta(seconds=2),
+            )
+        )
+        await db.commit()
+    entered, release = threading.Event(), threading.Event()
+    original = worker.prepare_batch
+
+    def paused(*args, **kwargs):
+        entered.set()
+        while not release.wait(0.02):
+            kwargs["check_cancelled"]()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "prepare_batch", paused)
+    started = time.monotonic()
+    task = asyncio.create_task(
+        worker.run_ingestion_batch(
+            batch.id, batch.generation, maker=maker, config=config
+        )
+    )
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        await asyncio.wait_for(task, timeout=20)
+    finally:
+        release.set()
+    # The admitted 900 s would not finish here; the persisted 2 s lifetime did.
+    assert time.monotonic() - started < 15
+    stopped = await status_of(managed_case, batch.id)
+    assert stopped.status != State.COMPLETED and stopped.result is None
+    # Expiry settles through the existing reconciler lifecycle path.
+    await asyncio.sleep(1.0)
+    current = await candidate(managed_case, batch.id)
+    await IngestionBatchReconciler(config).recover(current, maker)
+    expired = await candidate(managed_case, batch.id)
+    assert expired.status in (State.FAILED, State.EXPIRED)
+    assert expired.result is None
+
+
+async def test_legacy_null_policy_follows_the_live_duration_for_delivery(
+    managed_case, monkeypatch
+):
+    """A row without a snapshot resolves timing through the explicit legacy path."""
+    maker, service, activated, config = managed_case
+    created = await _admitted_gzip_batch(service, activated, maker, config, 300)
+    async with maker() as db:
+        await service.finalize(activated.dashboard_id, created.id, db)
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == created.id)
+            .values(accepted_execution_policy=None)
+        )
+        await db.commit()
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 7}
+    )
+    calls = []
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_reconciliation.ensure_batch_delivery",
+        _delivery_recorder(calls),
+    )
+    await IngestionBatchReconciler(config)._deliver(created.id, maker)
+    assert calls[-1][1] == 7

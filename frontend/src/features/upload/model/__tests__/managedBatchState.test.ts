@@ -29,6 +29,7 @@ import {
   type BatchViewInput,
   type BatchViewResult,
   type BatchViewSuccess,
+  type ManagedBatchUploadPolicy,
 } from '../managedBatchState'
 
 // ---------------------------------------------------------------------------
@@ -91,6 +92,7 @@ function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
     cleanup_error: null,
     error: null,
     result: null,
+    server_time: '2026-01-01T00:00:00.000Z',
     delivery_uncertain: null,
     ...overrides,
   }
@@ -119,11 +121,23 @@ function shown(result: BatchViewResult): BatchViewSuccess {
   return result
 }
 
+/** The advertised policy every draft case validates against. */
+function policy(overrides: Partial<ManagedBatchUploadPolicy> = {}): ManagedBatchUploadPolicy {
+  return {
+    maxMembers: 10,
+    maxMemberCompressedBytes: 10 * 1024 * 1024,
+    maxTotalCompressedBytes: 100 * 1024 * 1024,
+    acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+    admissionTimeoutMs: 120_000,
+    ...overrides,
+  }
+}
+
 describe('draft inventory', () => {
   it('keeps same-name files as separate ordinal entries and maps every server slot by ordinal', () => {
     const files = [csv('part.csv'), csv('other.csv'), csv('part.csv')]
 
-    const draft = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
+    const draft = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 }, policy())
     expect(draft.ok).toBe(true)
     if (!draft.ok) return
     expect(draft.members.map((entry) => [entry.ordinal, entry.file.name])).toEqual([
@@ -150,8 +164,8 @@ describe('draft inventory', () => {
   })
 
   it('derives the extension from the exact lowercase suffix and accepts csv and csv.gz', () => {
-    const plain = draftFileMember(DASHBOARD_ID, csv('a.csv'), 0, { now: () => 1 })
-    const gz = draftFileMember(DASHBOARD_ID, csv('b.CSV.gz'), 1, { now: () => 1 })
+    const plain = draftFileMember(DASHBOARD_ID, csv('a.csv'), 0, { now: () => 1 }, policy())
+    const gz = draftFileMember(DASHBOARD_ID, csv('b.CSV.gz'), 1, { now: () => 1 }, policy())
 
     expect(plain.ok).toBe(true)
     expect(gz.ok).toBe(true)
@@ -162,7 +176,6 @@ describe('draft inventory', () => {
 
   it.each([
     ['no files', [] as File[], 'count'],
-    ['more than 64 files', Array.from({ length: 65 }, (_, index) => csv(`part-${index}.csv`)), 'count'],
     ['an empty basename', [new File(['x'], '')], 'name'],
     ['a basename of 256 characters', [new File(['x'], `${'a'.repeat(252)}.csv`)], 'name'],
     ['a nested path', [new File(['x'], 'folder/part.csv')], 'name'],
@@ -170,7 +183,7 @@ describe('draft inventory', () => {
     ['a trailing dot', [new File(['x'], 'part.')], 'extension'],
     ['an unsupported kind', [csv('part.txt')], 'extension'],
   ])('refuses %s', (_case, files, reason) => {
-    const result = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
+    const result = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 }, policy())
 
     expect(result.ok).toBe(false)
     if (result.ok) return
@@ -182,19 +195,89 @@ describe('draft inventory', () => {
   })
 
   it('accepts a csv.gz file and derives the gzip extension from the longest suffix', () => {
-    const result = draftFileMember(DASHBOARD_ID, new File(['x'], 'part.csv.gz'), 0, { now: () => 1 })
+    const result = draftFileMember(
+      DASHBOARD_ID, new File(['x'], 'part.csv.gz'), 0, { now: () => 1 }, policy(),
+    )
 
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.member.extension).toBe(FileExtensionEnum.CSV_GZ)
   })
 
-  it('accepts exactly 64 members and a 255-character basename', () => {
+  it('accepts the advertised 500-member ceiling and refuses one more', () => {
+    const ceiling = policy({ maxMembers: 500, maxTotalCompressedBytes: 5_000 * 1024 * 1024 })
+    const accepted = Array.from({ length: 500 }, (_, index) => csv(`part-${index}.csv`))
+
+    const full = draftMembersFromFiles(DASHBOARD_ID, accepted, { now: () => 1 }, ceiling)
+    expect(full.ok).toBe(true)
+
+    const refused = draftMembersFromFiles(DASHBOARD_ID, [...accepted, csv('part-500.csv')], { now: () => 1 }, ceiling)
+    expect(refused.ok).toBe(false)
+    if (refused.ok) return
+    expect(refused.reason).toBe('count')
+    expect(refused.message).toBe('Choose between 1 and 500 files.')
+  })
+
+  it('admits a draft larger than any former client default when the policy allows it', () => {
+    const result = draftMembersFromFiles(
+      DASHBOARD_ID,
+      Array.from({ length: 65 }, (_, index) => csv(`part-${index}.csv`)),
+      { now: () => 1 },
+      policy({ maxMembers: 500, maxTotalCompressedBytes: 5_000 * 1024 * 1024 }),
+    )
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.members).toHaveLength(65)
+  })
+
+  it('names the advertised ceiling in the count refusal, never a fixed number', () => {
+    const result = draftMembersFromFiles(
+      DASHBOARD_ID,
+      [csv('a.csv'), csv('b.csv'), csv('c.csv'), csv('d.csv')],
+      { now: () => 1 },
+      policy({ maxMembers: 3 }),
+    )
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.message).toBe('Choose between 1 and 3 files.')
+  })
+
+  it('refuses an input kind the capability does not advertise', () => {
+    const result = draftMembersFromFiles(
+      DASHBOARD_ID,
+      [csv('a.csv'), new File(['x'], 'b.csv.gz')],
+      { now: () => 1 },
+      policy({ acceptedExtensions: [FileExtensionEnum.CSV] }),
+    )
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toBe('extension')
+    expect(result.entries).toEqual([2])
+  })
+
+  it('prepares a draft without a policy but never reports it as ready to start', () => {
+    const result = draftMembersFromFiles(
+      DASHBOARD_ID,
+      Array.from({ length: 65 }, (_, index) => csv(`part-${index}.csv`)),
+      { now: () => 1 },
+      null,
+    )
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    // No policy is not "no limit": nothing may start without the advertised one.
+    expect(isDraftReadyToStart(result.members, null)).toBe(false)
+  })
+
+  it('accepts a 255-character basename inside the advertised ceiling', () => {
     const longest = `${'a'.repeat(251)}.csv`
     expect(longest.length).toBe(255)
-    const files = [csv(longest), ...Array.from({ length: 63 }, (_, index) => csv(`part-${index}.csv`))]
+    const files = [csv(longest), ...Array.from({ length: 9 }, (_, index) => csv(`part-${index}.csv`))]
 
-    const result = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
+    const result = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 }, policy())
 
     expect(result.ok).toBe(true)
   })
@@ -202,26 +285,29 @@ describe('draft inventory', () => {
   it('keeps local member ids stable across removals, reorders and re-admission', () => {
     const files = [csv('a.csv'), csv('b.csv'), csv('c.csv')]
 
-    const draft = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
-    const again = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
+    const draft = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 }, policy())
+    const again = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 }, policy())
 
     expect(draft.ok && again.ok).toBe(true)
     if (!draft.ok || !again.ok) return
     expect(draft.members.map((entry) => entry.id)).toEqual(again.members.map((entry) => entry.id))
   })
 
-  it('enables Start only for an admitted-size, non-empty draft', () => {
-    expect(isDraftReadyToStart([])).toBe(false)
-    const draft = draftMembersFromFiles(DASHBOARD_ID, [csv('a.csv')], { now: () => 1 })
+  it('enables Start only for a non-empty draft inside the advertised ceiling', () => {
+    expect(isDraftReadyToStart([], policy())).toBe(false)
+    const draft = draftMembersFromFiles(DASHBOARD_ID, [csv('a.csv')], { now: () => 1 }, policy())
     expect(draft.ok).toBe(true)
     if (!draft.ok) return
-    expect(isDraftReadyToStart(draft.members)).toBe(true)
+    expect(isDraftReadyToStart(draft.members, policy())).toBe(true)
+    expect(isDraftReadyToStart(draft.members, policy({ maxMembers: 0 }))).toBe(false)
   })
 })
 
 describe('inventory reconciliation', () => {
   function admitted(): readonly BatchDraftMember[] {
-    const draft = draftMembersFromFiles(DASHBOARD_ID, [csv('a.csv'), csv('b.csv')], { now: () => 1 })
+    const draft = draftMembersFromFiles(
+      DASHBOARD_ID, [csv('a.csv'), csv('b.csv')], { now: () => 1 }, policy(),
+    )
     if (!draft.ok) throw new Error('draft fixture must be admitted')
     return draft.members
   }
