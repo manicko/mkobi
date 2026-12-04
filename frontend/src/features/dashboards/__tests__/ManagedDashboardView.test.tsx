@@ -56,14 +56,20 @@ import {
 import {
   buildExpectedGeneration,
   buildManagedGeneration,
+  MANAGED_APPLY_FAILED_MESSAGE,
   MANAGED_AUDIENCE_REQUIRED_MESSAGE,
   MANAGED_DATA_INCOMPATIBLE_MESSAGE,
   MANAGED_EMPTY_DATA_MESSAGE,
   MANAGED_GENERATION_CONFLICT_MESSAGE,
   MANAGED_ACCESS_DENIED_MESSAGE,
+  MANAGED_INVALID_AUDIENCE_MESSAGE,
   MANAGED_LOADING_MESSAGE,
+  MANAGED_NO_PUBLISHED_DATA_MESSAGE,
+  MANAGED_OPTIONS_FAILED_MESSAGE,
   MANAGED_QUERY_FAILED_MESSAGE,
+  MANAGED_VALIDITY_PENDING_MESSAGE,
   UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE,
+  managedApplyOutcomeNotice,
   type ManagedHeaderActions,
 } from '../ui/managed/managedDashboardViewState'
 import { MANAGED_SELECT_ALL_FAILED_MESSAGE } from '../ui/managed/ManagedDashboardFilters'
@@ -262,6 +268,24 @@ async function choose(label: string, value: string) {
   await user.click(await within(listbox).findByRole('option', { name: value }))
 }
 
+/**
+ * Click the single Apply affordance the V2 filter panel offers.
+ *
+ * Only an Apply moves the draft into the applied selection, so this is the one
+ * trigger that may dispatch a chart read.
+ */
+async function applyFilters() {
+  const user = userEvent.setup()
+  const button = screen.getByTestId('managed-apply')
+  await waitFor(() => expect(button).toBeEnabled())
+  await user.click(button)
+}
+
+/** Wait until the option store for the current draft context has been accepted. */
+async function expectOptionStoreSettled() {
+  await waitFor(() => expect(screen.queryByTestId('managed-apply-pending')).not.toBeInTheDocument())
+}
+
 async function expectChart() {
   expect(await screen.findByText('Ready')).toBeInTheDocument()
   expect(screen.getByTestId('plotly-values')).toHaveTextContent('[[1379]]')
@@ -279,13 +303,18 @@ const brandCandidates = [
 const smallBrandCandidates = ['brand-000', 'brand-001', '__select_all__', '__clear_all__']
 
 /**
- * The two heaviest interaction cases drive userEvent over a 200-option MUI menu
- * and a full chart page, so their cost is CPU contention, not assertion work.
- * Measured standalone on this host: 7.0-10.0 s. The same cases measured in the
- * full 73-file gate (15 forked workers): 26 553 / 30 062 / 30 614 ms, and
- * 55 120 ms in a gate run that shared the host with a concurrent coverage
- * audit. The budget is the observed maximum plus 50% headroom, so a hang on a
- * real defect still fails; only a contended-but-correct run survives.
+ * The heaviest interaction cases drive userEvent over a 200-option MUI menu, a
+ * full chart page, or four staged menus before one two-scope Apply, so their
+ * cost is CPU contention, not assertion work. Measured standalone on this host:
+ * 7.0-10.0 s for the menu cases and 4.10 s for the Apply case, which is why a
+ * per-case number below the shared budget would only encode one host's speed.
+ * The same menu cases measured in the full 73-file gate (15 forked workers):
+ * 26 553 / 30 062 / 30 614 ms, and 55 120 ms in a gate run that shared the host
+ * with a concurrent coverage audit. The full 11-chart resource-order render
+ * below is also CPU-bound and measured ~5 s standalone but over the default
+ * budget in that gate. Every CPU-bound interaction case therefore shares this
+ * budget, which is the observed maximum plus 50% headroom, so a hang on a real
+ * defect still fails; only a contended-but-correct run survives.
  */
 const CONTENDED_INTERACTION_TIMEOUT_MS = 80_000
 
@@ -1106,6 +1135,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     const { rerenderDashboard } = renderView(dashboard, hostAction)
     const action = screen.getByRole('button', { name: 'Dashboard action' })
     await choose(labels.audience, 'Adults 18+')
+    await applyFilters()
     await screen.findByRole('heading', { level: 3, name: titles.at(-1) })
     expect(screen.queryByText(dashboard.name)).not.toBeInTheDocument()
     expect(screen.queryByText(dashboard.description!)).not.toBeInTheDocument()
@@ -1124,6 +1154,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
       .toHaveTextContent(presentationCopy.modes.brand.all)
 
     await choose(labels.mode, presentationCopy.modes.advertiser.singular)
+    await applyFilters()
     expect(await screen.findByRole('combobox', { name: presentationCopy.modes.advertiser.singular })).toBeInTheDocument()
     const advertiserSummary = `${presentationCopy.modes.advertiser.all} · ${categoryText} · TVR · Adults 18+`
     expect(await screen.findByText(advertiserSummary)).toBeVisible()
@@ -1133,6 +1164,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     await userEvent.click(screen.getByRole('combobox', { name: labels.category }))
     const categorySurface = await screen.findByRole('listbox', { name: labels.category })
     await userEvent.click(within(categorySurface).getByRole('button', { name: presentationCopy.allCategories }))
+    await applyFilters()
     const allCategoriesSummary = `${presentationCopy.modes.advertiser.all} · ${presentationCopy.allCategories} · TVR · Adults 18+`
     expect(await screen.findByText(allCategoriesSummary)).toBeVisible()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1].entity_scope?.category_ids).toEqual([]))
@@ -1143,13 +1175,14 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(screen.getAllByRole('button', { name: 'Dashboard action' })).toHaveLength(1)
     expect(action.isConnected).toBe(false)
     expect(screen.queryByText(allCategoriesSummary)).not.toBeInTheDocument()
-  })
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
   it('leads with the filter panel, keeps ancillary actions compact on its row and follows with the analytical content', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     renderView(dashboard, <button>Dashboard action</button>)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     expect(await screen.findByRole('heading', { level: 3, name: 'Channel mix' })).toBeInTheDocument()
 
     const audienceField = screen.getByRole('combobox', { name: 'Audience' })
@@ -1213,6 +1246,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     renderView(dashboard, <button>Dashboard action</button>)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     expect(await screen.findByRole('heading', { level: 3, name: 'Channel mix' })).toBeInTheDocument()
     const calls = post.mock.calls.length
     // The coherent default is exportable, so the header offers the button; merely
@@ -1223,39 +1257,60 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(post.mock.calls.length).toBe(calls)
   })
 
-  it('discovers only market options, then keeps the market request and card stable on year changes', async () => {
+  it('discovers options only, applies the audience as the first chart read and re-reads only structure on a year Apply', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const legacy = JSON.stringify({ selections: { audience: 'Adults 25+' } })
     sessionStorage.setItem(managedSelectionsStorageKey(dashboard.id), legacy)
     const { authority } = renderView(dashboard)
     expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    const chartBodies = () => post.mock.calls.map(([, body]) => body)
+      .filter((body) => (body.chart_ids?.length ?? 0) > 0)
+    // Zero chart-bearing requests before the audience is applied; the first
+    // request is the options-only discovery for every declared control.
+    expect(chartBodies()).toEqual([])
     expect(post.mock.calls.map(([, request]) => [request.chart_ids, request.audience, request.options?.map((option) => option.control_id)]))
-      .toEqual([[[], null, ['audience', 'category', 'mode', 'entities']]])
+      .toEqual([[[], null, ['audience', 'category', 'mode', 'entities', 'profile']]])
 
     await choose('Audience', 'Adults 18+')
+    // A choice is a draft edit: it may refresh option pages, never a chart read.
+    expect(chartBodies()).toEqual([])
+    await applyFilters()
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
     const initialYear = await screen.findByRole('button', { name: '2026' })
     expect(initialYear).toHaveAttribute('aria-pressed', 'true')
     const market = screen.getByText('Annual volume')
-    expect(post.mock.calls.slice(1).map(([, body]) => body.chart_ids)).toEqual([['annual'], ['channels']])
-    expect(post.mock.calls[2][1]).not.toHaveProperty('profile_year')
+    // Apply is the one trigger of a chart-bearing read: exactly the two scopes.
+    expect(chartBodies().map((body) => body.chart_ids)).toEqual([['annual'], ['channels']])
+    const [marketBody, structureBody] = chartBodies()
+    expect(marketBody).not.toHaveProperty('profile_year')
+    expect(structureBody).not.toHaveProperty('profile_year')
+    expect(marketBody.options).toEqual([])
+    expect(structureBody.options).toEqual([])
     for (const [, body, { signal, ...options }] of post.mock.calls) {
       expect(body.entity_scope).toEqual({ dimension_mode: 'brand', category_ids: [], entity_ids: [] })
       expect(signal).toBeInstanceOf(AbortSignal)
       expect(options).toEqual({ skipAuthRefresh: true, skipErrorToast: true, authSessionRevision: authority.sessionRevision,
         timeout: 45_000, transitional: { clarifyTimeoutError: true } })
     }
+    const marketReads = () => chartBodies().filter((body) => body.chart_ids?.includes('annual')).length
+    const structureReads = () => chartBodies().filter((body) => body.chart_ids?.includes('channels')).length
+    expect(marketReads()).toBe(1)
+    expect(structureReads()).toBe(1)
 
-    await userEvent.click(screen.getByRole('button', { name: '2025' }))
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(4))
-    expect(post.mock.calls[3][1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
+    await userEvent.click(await screen.findByRole('button', { name: '2025' }))
+    // A year edit dispatches nothing; only its Apply re-reads the structure block.
+    expect(chartBodies()).toHaveLength(2)
+    await applyFilters()
+    await waitFor(() => expect(structureReads()).toBe(2))
+    expect(marketReads()).toBe(1)
+    expect(chartBodies().at(-1)).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
     expect(screen.getByText('Annual volume')).toBe(market)
     // A legacy fingerprint-only record proves no scope, so it is never read or rewritten.
     expect(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))).toBe(legacy)
-    // Only the required choice is persisted: without a V2 saved audience the
-    // host stays in options discovery, so nothing is restored from this record.
+    // Only an accepted Apply persists the applied selection.
     expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(authority.actorId, dashboard.id))!))
-      .toMatchObject({ selections: { audience: 'Adults 18+' } })
+      .toMatchObject({ selections: { audience: 'Adults 18+', profile: 2025 } })
   })
 
   it('restores a V2 record committed for the same actor, definition and epoch', async () => {
@@ -1265,7 +1320,9 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const first = renderView(dashboard)
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
+    await applyFilters()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
     first.unmount()
 
@@ -1282,7 +1339,9 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const first = renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
+    await applyFilters()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
     first.unmount()
 
@@ -1297,7 +1356,9 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const first = renderView(dashboard)
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
+    await applyFilters()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
     expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(first.authority.actorId, dashboard.id))!))
       .toMatchObject({ actorId: first.authority.actorId, dashboardId: dashboard.id, fingerprint: 'fp-abc', resetEpoch: 2 })
@@ -1306,7 +1367,12 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockClear()
     renderView(dashboard)
     expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
-    expect(post.mock.calls[0][1]).toMatchObject({ audience: 'Adults 25+', chart_ids: ['annual'] })
+    // The restore is options-first: the saved record is only a draft until its
+    // audience is authoritatively valid, so the first read carries no charts.
+    const bodies = post.mock.calls.map(([, request]) => request)
+    expect(bodies[0]).toMatchObject({ audience: 'Adults 25+', chart_ids: [] })
+    expect(bodies.filter((request) => (request.chart_ids?.length ?? 0) > 0)[0])
+      .toMatchObject({ audience: 'Adults 25+', chart_ids: ['annual'] })
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
     expect(screen.queryByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).not.toBeInTheDocument()
   })
@@ -1316,7 +1382,9 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const view = renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     await userEvent.click(await screen.findByRole('button', { name: '2025' }))
+    await applyFilters()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ profile_year: 2025 }))
 
     view.rerenderDashboard({ ...dashboard, config: { ...dashboard.config, package_data_state: { ...dashboard.config.package_data_state! } } })
@@ -1330,6 +1398,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const first = renderView(dashboard)
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: 'Adults 25+' }))
     first.unmount()
     const key = managedV2SelectionsStorageKey(first.authority.actorId, dashboard.id)
@@ -1351,6 +1420,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const first = renderView(dashboard)
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: 'Adults 25+' }))
     first.unmount()
 
@@ -1367,6 +1437,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const first = renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: 'Adults 18+' }))
     const key = managedV2SelectionsStorageKey(first.authority.actorId, dashboard.id)
     expect(sessionStorage.getItem(key)).not.toBeNull()
@@ -1403,45 +1474,51 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(screen.getByRole('textbox', { name: 'Entities search' })).toBeInTheDocument()
   })
 
-  it('settles category validity before consuming provisional entity or year refusals', async () => {
+  it('never dispatches a restored invalid value and applies the corrected ids on an explicit Apply', async () => {
     const dashboard = makeV2Dashboard()
     const filters = dashboard.config.package_binding!.snapshot.filters
-    filters[0].default = 'Adults 18+'
     filters[1].default = ['Retail', 'Unverified']
     filters[3].default = ['Named']
     filters[4].default = 2025
-    const held = hold<{ data: DashboardPackageQueryResponse }>()
     post.mockImplementation((_url, request) => {
       const data = makeV2Response(request, dashboard)
-      const provisional = request.entity_scope?.category_ids.includes('Unverified')
-      if (provisional) {
-        for (const page of data.options) {
-          const refused = page.control_id === 'category' ? 'Unverified' : page.control_id === 'entities' ? 'Named'
-            : page.control_id === 'profile' ? '2025' : null
-          if (refused && page.validity) {
-            page.validity.valid = page.validity.valid.filter((id) => id !== refused)
-            page.validity.invalid = [refused]
-          }
-        }
+      const categories = request.entity_scope?.category_ids ?? []
+      const entities = request.entity_scope?.entity_ids ?? []
+      // Every snapshot consistently reports the same refused values, so the
+      // prune cascade is deterministic: category, then entity and year together.
+      const refused: Record<string, string[]> = {
+        category: categories.filter((value) => value === 'Unverified'),
+        entities: entities.filter((value) => value === 'Named'),
+        profile: request.profile_year === 2025 ? ['2025'] : [],
       }
-      return provisional && request.chart_ids?.includes('annual') ? held.promise : Promise.resolve({ data })
+      for (const page of data.options) {
+        const invalid = refused[page.control_id] ?? []
+        if (!page.validity || invalid.length === 0) continue
+        page.validity.valid = page.validity.valid.filter((id) => !invalid.includes(id))
+        page.validity.invalid = invalid
+      }
+      return Promise.resolve({ data })
     })
     renderView(dashboard)
-    // The provisional market read holds the scope, so it is the only dispatched
-    // read; the structure read waits behind it.
-    await screen.findByText(MANAGED_LOADING_MESSAGE)
-    expect(post).toHaveBeenCalledTimes(1)
-    const firstMarket = post.mock.calls.find(([, request]) => request.chart_ids?.includes('annual'))![1]
-    const corrected = makeV2Response(firstMarket, dashboard)
-    const category = corrected.options.find((page) => page.control_id === 'category')!
-    category.validity = { control_id: 'category', valid: ['Retail'], invalid: ['Unverified'] }
-    const names = corrected.options.find((page) => page.control_id === 'entities')!
-    names.validity = { control_id: 'entities', valid: [], invalid: ['Named'] }
-    await act(async () => { held.resolve({ data: corrected }); await held.promise })
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(4))
-    const rebound = post.mock.calls.slice(2).map(([, request]) => request)
-    for (const request of rebound) expect(request.entity_scope).toEqual({ dimension_mode: 'brand', category_ids: ['Retail'], entity_ids: ['Named'] })
-    expect(rebound.find((request) => request.chart_ids?.includes('channels'))?.profile_year).toBe(2025)
+    const chartBodies = () => post.mock.calls.map(([, body]) => body)
+      .filter((body) => (body.chart_ids?.length ?? 0) > 0)
+    // The invalid values are pruned through their own option contexts; wait for
+    // the clean context (no entity or year left) before applying.
+    await waitFor(() => expect(post.mock.calls.map(([, body]) => body).some((body) =>
+      (body.chart_ids?.length ?? 0) === 0 && (body.entity_scope?.entity_ids.length ?? 0) === 0 &&
+      body.profile_year == null)).toBe(true))
+    expect(chartBodies()).toEqual([])
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+
+    await choose('Audience', 'Adults 18+')
+    expect(chartBodies()).toEqual([])
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+    // Both scoped requests carry the corrected ids; no refused value survives.
+    for (const request of chartBodies()) {
+      expect(request.entity_scope).toEqual({ dimension_mode: 'brand', category_ids: ['Retail'], entity_ids: [] })
+      expect(request).not.toHaveProperty('profile_year')
+    }
   })
 
   it('reserves detail through exact cancellations, reads changed IDs once and stops on a rebound conflict', async () => {
@@ -1470,8 +1547,16 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     const oldDetail = hold<{ data: DashboardDetail }>()
     const cancel = hold<void>()
     const conflict = apiError(409, ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT)
-    post.mockImplementation((_url, request) => request.expected_generation?.published_revision === 4
-      ? rebound.promise : request.chart_ids?.includes('annual') ? market.promise : structure.promise)
+    const chartBodies = () => post.mock.calls.map(([, body]) => body)
+      .filter((body) => (body.chart_ids?.length ?? 0) > 0)
+    post.mockImplementation((_url, request) => {
+      // Options-only discovery always answers; the chart scopes are held so the
+      // fence has in-flight chart work to cancel.
+      const target = request.expected_generation?.published_revision === 4 ? next : dashboard
+      if ((request.chart_ids?.length ?? 0) === 0) return Promise.resolve({ data: makeV2Response(request, target) })
+      return request.chart_ids?.includes('new-annual') ? rebound.promise
+        : request.chart_ids?.includes('annual') ? market.promise : structure.promise
+    })
     get.mockReturnValueOnce(oldDetail.promise).mockResolvedValueOnce({ data: next })
     const { client, authority } = renderView(dashboard, <button>Header action</button>)
     const detailKey = dashboardDetailQueryKey(dashboard.id, authority)
@@ -1486,11 +1571,13 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
       await cancelQueries(filters)
       if (filters?.queryKey?.[0] === MANAGED_QUERY_KEY_PREFIX) await cancel.promise
     })
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-    const previousSignals = post.mock.calls.map(([, , config]) => config.signal)
-    await act(async () => { market.reject(conflict); structure.reject(conflict); await Promise.allSettled([market.promise, structure.promise]) })
+    // The option store for the saved default, then the first chart-bearing read.
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    const previousSignals = post.mock.calls.filter(([, body]) => (body.chart_ids?.length ?? 0) > 0)
+      .map(([, , config]) => config.signal)
+    await act(async () => { market.reject(conflict); await Promise.allSettled([market.promise]) })
     expect(previousSignals.every((signal) => signal?.aborted)).toBe(true)
-    expect(cancelled.mock.calls.filter(([filters]) => filters?.exact)).toHaveLength(3)
+    expect(chartBodies()).toHaveLength(1)
     expect(routineSignal?.aborted).toBe(true)
     await expect(alreadyRunning).resolves.toEqual(dashboard)
     await expect(normalRead()).resolves.toEqual(dashboard)
@@ -1503,21 +1590,24 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     await act(async () => { cancel.resolve(); await cancel.promise })
     // Same-scope reads are admitted one at a time: only the first changed-ID
     // replacement read has been dispatched while it is outstanding.
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(chartBodies().some((body) => body.chart_ids?.includes('new-annual'))).toBe(true))
     expect(get).toHaveBeenCalledTimes(2)
     const [url, { signal, ...refresh }] = get.mock.calls[1]
     expect(url).toBe('/dashboards/managed-1')
     expect(signal).toBeInstanceOf(AbortSignal)
     expect(refresh).toEqual({ skipErrorToast: true, authSessionRevision: authority.sessionRevision, skipAuthRefresh: true })
+    // Exactly the baseline's three exact-key cancellations of the detail query:
+    // the recovery barrier, the validated-fetch pre-cancel, and the extra cancel
+    // that stops a retryer created while the barrier settled. Restoring the exact
+    // count keeps the invariant discriminating instead of merely ≥2.
     expect(cancelled.mock.calls.filter(([filters]) => filters?.exact &&
       JSON.stringify(filters.queryKey) === JSON.stringify(detailKey))).toHaveLength(3)
     const request = { measure: 'rating', audience: 'Adults 25+', date_interval: null,
       entity_scope: { dimension_mode: 'brand', category_ids: [], entity_ids: [] },
       expected_generation: { published_revision: 4, reset_epoch: 2, definition_revision: 8, fingerprint: 'fp-rebound' } }
-    const options = (ids: string[]) => ids.map((id) => ({ control_id: `new-${id}`, offset: 0, limit: 100 }))
-    expect(post.mock.calls.slice(1).map(([, body]) => body)).toEqual([
-      { ...request, chart_ids: ['new-annual'], options: options(['audience', 'category', 'mode', 'entities']) },
-    ])
+    // Chart bodies never carry an option block again; the option store owns them.
+    expect(chartBodies().filter((body) => body.chart_ids?.includes('new-annual')))
+      .toEqual([{ ...request, chart_ids: ['new-annual'], options: [] }])
     await act(async () => {
       oldDetail.resolve({ data: { ...dashboard, name: 'Stale routine detail' } })
       await oldDetail.promise
@@ -1561,19 +1651,28 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     const dashboard = makeV2Dashboard()
     dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
     const held = hold<{ data: DashboardPackageQueryResponse }>()
-    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
-    post.mockReturnValueOnce(held.promise)
+    let marketRequest: DashboardPackageQueryRequest | undefined
+    let marketSignal: AbortSignal | undefined
+    post.mockImplementation((_url, request, config) => {
+      if (request.chart_ids?.includes('annual')) {
+        marketRequest = request
+        marketSignal = config.signal
+        return held.promise
+      }
+      return Promise.resolve({ data: makeV2Response(request, dashboard) })
+    })
     const view = renderView(dashboard, <button>Header action</button>)
-    // The held market read owns the scope, so only one read has been dispatched.
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-    const [, first, initial] = post.mock.calls[0]
-    expect(first.chart_ids).toEqual(['annual'])
+    // The option store settles first, then the accepted default audience opens
+    // the chart scopes; the held market read owns the scope, so only one read is
+    // in flight.
+    await waitFor(() => expect(marketRequest).toBeDefined())
+    expect(marketRequest?.chart_ids).toEqual(['annual'])
     view.rerenderDashboard(dashboard, apiError(503, ErrorCode.INTERNAL_ERROR))
     expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Header action' })).toBeInTheDocument()
-    expect(initial.signal?.aborted).toBe(true)
+    expect(marketSignal?.aborted).toBe(true)
     expect(screen.queryByText('Channel mix')).not.toBeInTheDocument()
-    await act(async () => { held.resolve({ data: makeV2Response(first, dashboard) }); await held.promise })
+    await act(async () => { held.resolve({ data: makeV2Response(marketRequest!, dashboard) }); await held.promise })
     expect(screen.queryByText('Annual volume')).not.toBeInTheDocument()
     view.rerenderDashboard(dashboard)
     expect(await screen.findByText('Annual volume')).toBeInTheDocument()
@@ -1839,6 +1938,7 @@ describe('ManagedDashboardView compact selection labels (task 156 recheck)', () 
   async function renderCategory(dashboard: DashboardDetail) {
     const view = renderView(dashboard)
     await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
     return view
   }
 
@@ -1879,7 +1979,11 @@ describe('ManagedDashboardView compact selection labels (task 156 recheck)', () 
 
     // Search for B, which drops A from the current page entirely.
     const searched = await searchCategory('B')
-    expect(within(searched).queryByRole('option', { name: 'Friendly category A' })).not.toBeInTheDocument()
+    // The page no longer offers A, but the panel re-merges the still-selected
+    // value by its accepted friendly label — never its raw id.
+    const retained = within(searched).getByRole('option', { name: 'Friendly category A' })
+    expect(retained).toHaveAttribute('aria-selected', 'true')
+    expect(retained.textContent).not.toContain('category-a')
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
 
@@ -1976,6 +2080,7 @@ describe('ManagedDashboardView compact selection labels (task 156 recheck)', () 
     currentDashboard = dashboard
     renderView(dashboard)
     await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
     const category = screen.getByRole('combobox', { name: 'Category' })
     expect(category).not.toHaveTextContent('Unresolved selection')
     expect(category).toHaveTextContent('category-a')
@@ -2039,43 +2144,50 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
     expect(screen.getAllByTestId('plotly-values').length).toBeGreaterThan(0)
   }
 
-  it('keeps the selected audience label and the exact request value when the replacement read fails', async () => {
+  it('keeps the retained charts and names their applied selection when the replacement read fails', async () => {
     const dashboard = makeV2Dashboard()
-    post.mockImplementation((_url, request) => request.audience === 'Adults 25+'
+    // The chart scopes fail; the option store for the same draft still answers,
+    // so the label is the only thing under test here.
+    post.mockImplementation((_url, request) => request.audience === 'Adults 25+' && (request.chart_ids?.length ?? 0) > 0
       ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
       : Promise.resolve({ data: makeV2Response(request, dashboard) }))
     renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     await expectV2Chart()
 
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
 
     // The Select text is the discriminating proof: the accepted page that named
-    // "Adults 25+" disappeared with the failed replacement read, so without the
+    // "Adults 25+" was replaced by the new draft context, so without the
     // pre-change capture MUI finds no matching MenuItem and renders it blank.
-    // The summary heading is NOT discriminating — `labelFor` falls back to the
-    // raw request value, which is already a human string for this fixture — but
-    // it pins that the fix does not break the heading.
+    // The caption is also discriminating now: it names the retained applied
+    // selection (Adults 18+), never the draft whose read failed.
     expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
-    expect(screen.getByText(/All categories · Rating · Adults 25\+/)).toBeInTheDocument()
+    expect(screen.getByText(/All categories · Rating · Adults 18\+/)).toBeInTheDocument()
+    // Retention invariant: the accepted charts stay until their replacement is
+    // accepted, so a failed Apply never empties the dashboard.
+    expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
+    // The failure is attributable to this Apply and offers its own recovery.
+    expect(screen.getByText(MANAGED_APPLY_FAILED_MESSAGE)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
 
-    // Both scoped reads carry the exact selected value, and no chart of the
-    // previous selection stays on screen.
+    // Both scoped reads carry the exact selected value.
     const bodies = scopedBodies('Adults 25+')
     expect(bodies.some((request) => request.chart_ids?.includes('annual'))).toBe(true)
     expect(bodies.some((request) => request.chart_ids?.includes('channels'))).toBe(true)
-    expect(screen.queryByTestId('plotly-values')).not.toBeInTheDocument()
   })
 
-  it('keeps the captured label while the replacement read is in flight and shows no chart for it', async () => {
+  it('keeps the retained charts while the replacement read is in flight and names the pending selection', async () => {
     const dashboard = makeV2Dashboard()
     const heldMarket = hold<{ data: DashboardPackageQueryResponse }>()
     const heldStructure = hold<{ data: DashboardPackageQueryResponse }>()
     let marketRequest: DashboardPackageQueryRequest | undefined
     let structureRequest: DashboardPackageQueryRequest | undefined
     post.mockImplementation((_url, request) => {
-      if (request.audience === 'Adults 25+') {
+      if (request.audience === 'Adults 25+' && (request.chart_ids?.length ?? 0) > 0) {
         if (request.chart_ids?.includes('annual')) {
           marketRequest = request
           return heldMarket.promise
@@ -2087,12 +2199,20 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
     })
     renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     await expectV2Chart()
 
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     expect(await screen.findByText(MANAGED_LOADING_MESSAGE)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
-    expect(screen.queryByTestId('plotly-values')).not.toBeInTheDocument()
+    // The retained charts stay, and the caption names their own applied
+    // selection while the indicator names the selection being produced.
+    expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
+    expect(screen.getByText(/All categories · Rating · Adults 18\+/)).toBeInTheDocument()
+    expect(screen.getByTestId('managed-charts-updating')).toHaveTextContent('Adults 25+')
+    // A chart fetch is not a validity check: the Apply row must not claim one.
+    expect(screen.queryByTestId('managed-apply-pending')).not.toBeInTheDocument()
 
     // Same-scope reads are admitted one at a time, so the structure read is
     // dispatched only after the held market read has settled.
@@ -2106,33 +2226,41 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
       await heldStructure.promise
     })
     await expectV2Chart()
+    expect(screen.getByText(/All categories · Rating · Adults 25\+/)).toBeInTheDocument()
+    expect(screen.queryByTestId('managed-charts-updating')).not.toBeInTheDocument()
   })
 
-  it('re-issues and restores the charts and the selected label on a later selection change', async () => {
+  it('recovers a failed two-scope Apply through one Retry action', async () => {
     const dashboard = makeV2Dashboard()
     let failing = true
-    post.mockImplementation((_url, request) => failing && request.audience === 'Adults 25+'
+    post.mockImplementation((_url, request) => failing && request.audience === 'Adults 25+' && (request.chart_ids?.length ?? 0) > 0
       ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
       : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
     renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     await expectV2Chart()
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
+    expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
+    const failed = scopedBodies('Adults 25+').map((request) => request.chart_ids)
+    expect(failed).toEqual([['annual'], ['channels']])
 
-    // There is no retry affordance: the failed read is never refetched and
-    // re-selecting the same value does not change the query key. AC-2's
-    // "successful retry" is read as a subsequent selection change that
-    // re-issues the read and restores the accepted charts and the label.
+    // One retry re-runs exactly the scope set that failed (both scopes here)
+    // and the accepted replacement ends the retained window.
     failing = false
-    await choose('Audience', 'All')
-    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
-    await choose('Audience', 'Adults 25+')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(scopedBodies('Adults 25+')).toHaveLength(4))
     await expectV2Chart()
     expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 25+')
+    expect(screen.getByText(/All categories · Rating · Adults 25\+/)).toBeInTheDocument()
     expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
-    expect(scopedBodies('Adults 25+').length).toBeGreaterThan(0)
+    expect(scopedBodies('Adults 25+').map((request) => request.chart_ids)).toEqual([
+      ['annual'], ['channels'], ['annual'], ['channels'],
+    ])
   })
 
   it('leaves an unknown value unresolved and never promotes an opaque parameter id', async () => {
@@ -2172,13 +2300,15 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
 
   it('keeps the captured label across a re-render with no authority, dashboard or generation change', async () => {
     const dashboard = makeV2Dashboard()
-    post.mockImplementation((_url, request) => request.audience === 'Adults 25+'
+    post.mockImplementation((_url, request) => request.audience === 'Adults 25+' && (request.chart_ids?.length ?? 0) > 0
       ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
       : Promise.resolve({ data: makeV2Response(request, dashboard) }))
     const view = renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     await expectV2Chart()
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
 
     // Unconditional: no authority, dashboard or generation transition happens
@@ -2194,8 +2324,10 @@ describe('ManagedDashboardView retained selection labels across a chart read fai
     acceptAll(first)
     const view = renderView(first)
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     await expectV2Chart()
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     await waitFor(() => expect(scopedBodies('Adults 25+').map((request) => request.chart_ids))
       .toEqual(expect.arrayContaining([['annual'], ['channels']])))
 
@@ -2305,10 +2437,10 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Entities' })).not.toBeInTheDocument())
 
-    // The option read owns the scope, so the audience-bearing market read of the
-    // same scope is not dispatched behind it (the filter change cancels the
-    // option read, and its settlement is what admits the market read).
+    // The option read owns the scope; the choice only edits the draft. Applying
+    // it aborts the in-flight search, whose settlement admits the market read.
     await choose('Audience', 'Adults 18+')
+    await applyFilters()
     await waitFor(() => expect(state.dispatched.some((request) => readLabel(request) === 'market')).toBe(true))
     const marketBody = state.dispatched.find((request) => readLabel(request) === 'market')!
     expect(marketBody.audience).toBe('Adults 18+')
@@ -2323,8 +2455,8 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
     // read settles before the next one is dispatched.
     expect(state.peak).toBe(1)
     expect(state.active).toBe(0)
-    expect(state.events.filter((event) => /:(options|market|structure)$/.test(event))).toEqual([
-      'dispatch:options', 'settle:options', 'dispatch:market', 'settle:market', 'dispatch:structure', 'settle:structure',
+    expect(state.events.filter((event) => /:(market|structure)$/.test(event))).toEqual([
+      'dispatch:market', 'settle:market', 'dispatch:structure', 'settle:structure',
     ])
 
     // Both chart groups complete from their own unchanged bodies and generation.
@@ -2386,7 +2518,7 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
     })
 
     const first = renderView(dashboard)
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(post.mock.calls.some(([, request]) => readLabel(request) === 'market')).toBe(true))
     first.unmount()
     // An abort alone does not release the lease: the settled transport rejection does.
     await waitFor(() => expect(aborted).toBe(1))
@@ -2428,9 +2560,13 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
     renderView(dashboard)
     expect(await screen.findByTestId('managed-chart-card-channels')).toBeInTheDocument()
 
-    // A year change re-reads the structure group only, so that read owns the
-    // lease while the market group (and its accepted option pages) stays intact.
+    // A year edit dispatches nothing; its Apply re-reads the structure group
+    // only, so that read owns the lease while the market group (and its accepted
+    // option pages) stays intact.
     await user.click(await screen.findByRole('button', { name: '2025' }))
+    expect(state.dispatched.some((request) =>
+      readLabel(request) === 'structure' && request.profile_year === 2025)).toBe(false)
+    await applyFilters()
     await waitFor(() => expect(state.dispatched.some((request) =>
       readLabel(request) === 'structure' && request.profile_year === 2025)).toBe(true))
     expect(state.active).toBe(1)
@@ -2469,7 +2605,10 @@ describe('ManagedDashboardView managed read admission (task 182)', () => {
       request.options?.some((option) => option.search === 'z'))).toBe(false)
     await waitFor(() => expect(state.active).toBe(0))
     expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
-    expect(state.dispatched.length).toBe(4)
+    // Exactly one structure read for the applied year and exactly one admitted
+    // search: nothing else was re-read by the obsolete keystroke.
+    expect(state.dispatched.filter((request) =>
+      readLabel(request) === 'structure' && request.profile_year === 2025)).toHaveLength(1)
     expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
   })
 })
@@ -2514,11 +2653,570 @@ describe('ManagedDashboardView Strict Mode remount (task 182 AC-4)', () => {
     // A later same-scope read still dispatches and completes: nothing latched a
     // disposed state into the scope or the host.
     await choose('Audience', 'Adults 25+')
+    await applyFilters()
     await waitFor(() => expect(post.mock.calls.length).toBeGreaterThan(settled))
     const later = post.mock.calls.slice(settled).map(([, request]) => request)
     expect(later.some((request) => request.audience === 'Adults 25+')).toBe(true)
     await waitFor(() => expect(within(screen.getByTestId('managed-chart-card-annual'))
       .getByTestId('plotly-values')).toBeInTheDocument())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+/**
+ * Task 215 AC1/AC3: the draft is what the controls edit and the applied
+ * selection is the only input to a chart request or to storage. Zero
+ * chart-bearing requests stand between draft edits; each chart request is
+ * attributable to exactly one Apply or one accepted restore.
+ */
+describe('ManagedDashboardView staged filters and options-first restore', () => {
+  /** A saved record for this dashboard, as an accepted Apply would have written it. */
+  function seedSaved(dashboard: DashboardDetail, selections: Record<string, unknown>) {
+    sessionStorage.setItem(managedV2SelectionsStorageKey('actor-1', dashboard.id), JSON.stringify({
+      version: MANAGED_V2_SAVED_CONTROL_VERSION,
+      actorId: 'actor-1',
+      sessionRevision: getAuthenticatedSessionAuthority().revision,
+      dashboardId: dashboard.id,
+      fingerprint: 'fp-abc',
+      resetEpoch: 2,
+      selections,
+    }))
+  }
+
+  /** Every chart-bearing request body, in dispatch order. */
+  function chartBodies() {
+    return post.mock.calls.map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) > 0)
+  }
+
+  /** Every options-only request body, in dispatch order. */
+  function optionBodies() {
+    return post.mock.calls.map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) === 0)
+  }
+
+  it('sends both selected category ids and the selected entity id in every scoped body on Apply', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const category = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(category).getByRole('option', { name: 'Retail' }))
+    await user.click(within(category).getByRole('option', { name: 'Unverified' }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const entities = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.click(within(entities).getByRole('option', { name: 'Named' }))
+    await user.keyboard('{Escape}')
+    await choose('Audience', 'Adults 18+')
+    // Four draft edits, zero chart-bearing requests: only option pages refreshed.
+    // The zero-dispatch guarantee is asserted on a route that can actually
+    // dispatch (an audience is chosen), so it fails on the pre-Apply code.
+    expect(chartBodies()).toEqual([])
+    expect(optionBodies().length).toBeGreaterThan(1)
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+
+    expect(chartBodies().map((body) => body.chart_ids)).toEqual([['annual'], ['channels']])
+    for (const body of chartBodies()) {
+      expect(body.entity_scope).toEqual({
+        dimension_mode: 'brand', category_ids: ['Retail', 'Unverified'], entity_ids: ['Named'],
+      })
+      expect(body.audience).toBe('Adults 18+')
+      expect(body.options).toEqual([])
+    }
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
+
+  it('re-reads exactly one structure body and no market body for a year-only Apply', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+    const marketReads = () => chartBodies().filter((body) => body.chart_ids?.includes('annual')).length
+    const structureReads = () => chartBodies().filter((body) => body.chart_ids?.includes('channels')).length
+
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '2025' }))
+    expect(chartBodies()).toHaveLength(2)
+    await applyFilters()
+    await waitFor(() => expect(structureReads()).toBe(2))
+    expect(marketReads()).toBe(1)
+    expect(chartBodies().at(-1)).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
+  })
+
+  /**
+   * One Apply carries a global control and a local one together.
+   *
+   * Category is global and the profile year belongs to the structure section, so
+   * a single Apply must dispatch exactly one market read without the local year
+   * and one structure read with it, both carrying the staged category id.
+   */
+  it('carries a global category and a local profile year in one Apply', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+
+    await choose('Audience', 'Adults 18+')
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const category = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(category).getByRole('option', { name: 'Retail' }))
+    await user.keyboard('{Escape}')
+    await user.click(await screen.findByRole('button', { name: '2025' }))
+
+    // Three draft edits dispatched no chart-bearing read, so the two reads below
+    // are attributable to the single Apply alone.
+    expect(chartBodies()).toEqual([])
+    expect(optionBodies().length).toBeGreaterThan(0)
+
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+
+    const market = chartBodies().filter((body) => body.chart_ids?.includes('annual'))
+    const structure = chartBodies().filter((body) => body.chart_ids?.includes('channels'))
+    expect(market).toHaveLength(1)
+    expect(structure).toHaveLength(1)
+    expect(market[0].chart_ids).toEqual(['annual'])
+    expect(structure[0].chart_ids).toEqual(['channels'])
+    // The market scope never carries the local year; the structure scope does.
+    expect(market[0]).not.toHaveProperty('profile_year')
+    expect(structure[0]).toMatchObject({ profile_year: 2025 })
+    for (const body of chartBodies()) {
+      expect(body.audience).toBe('Adults 18+')
+      expect(body.entity_scope?.category_ids).toEqual(['Retail'])
+      expect(body.options).toEqual([])
+    }
+  })
+
+  it('performs no request and writes no storage record for an unchanged Apply', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+    const calls = post.mock.calls.length
+    const key = managedV2SelectionsStorageKey('actor-1', dashboard.id)
+    const record = sessionStorage.getItem(key)
+    expect(record).not.toBeNull()
+
+    await applyFilters()
+    expect(post.mock.calls.length).toBe(calls)
+    expect(sessionStorage.getItem(key)).toBe(record)
+  })
+
+  it('loads charts only after the options-only restore read has been accepted', async () => {
+    const dashboard = makeV2Dashboard()
+    seedSaved(dashboard, { audience: 'Adults 18+' })
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => (request.chart_ids?.length ?? 0) === 0
+      ? held.promise : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    const [optionUrl, optionBody] = post.mock.calls[0]
+    // The first request is the option store for the draft, carrying no charts.
+    expect(optionUrl).toBe('/dashboards/managed-1/package-query')
+    expect(optionBody.chart_ids).toEqual([])
+    expect(optionBody.audience).toBe('Adults 18+')
+    expect(chartBodies()).toEqual([])
+    expect(screen.queryByTestId('managed-chart-card-annual')).not.toBeInTheDocument()
+    expect(screen.getByText(MANAGED_VALIDITY_PENDING_MESSAGE)).toBeInTheDocument()
+
+    await act(async () => {
+      held.resolve({ data: makeV2Response(optionBody, dashboard) })
+      await held.promise
+    })
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
+    // The chart reads follow the accepted option read, and only then.
+    expect(post.mock.calls.findIndex(([, body]) => body.chart_ids?.includes('annual'))).toBeGreaterThan(0)
+    expect(chartBodies().map((body) => body.chart_ids)).toEqual([['annual'], ['channels']])
+  })
+
+  it('requires an explicit choice when the saved audience is invalid', async () => {
+    const dashboard = makeV2Dashboard()
+    seedSaved(dashboard, { audience: 'W 99+' })
+    post.mockImplementation((_url, request) => {
+      const data = makeV2Response(request, dashboard)
+      for (const page of data.options) {
+        if (page.control_id === 'audience') page.validity = { control_id: 'audience', valid: [], invalid: ['W 99+'] }
+      }
+      return Promise.resolve({ data })
+    })
+    renderView(dashboard)
+    expect(await screen.findByText(MANAGED_INVALID_AUDIENCE_MESSAGE)).toBeInTheDocument()
+    await expectOptionStoreSettled()
+    // No chart read is spent on an audience the data does not have.
+    expect(chartBodies()).toEqual([])
+    const audience = screen.getByRole('combobox', { name: 'Audience' })
+    expect(audience).not.toHaveTextContent('W 99+')
+    expect(screen.queryByTestId('managed-chart-card-annual')).not.toBeInTheDocument()
+  })
+
+  it('requires an explicit choice when no audience was saved', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    await expectOptionStoreSettled()
+    expect(chartBodies()).toEqual([])
+    expect(post.mock.calls.every(([, body]) => body.audience === null)).toBe(true)
+  })
+
+  it('requires an explicit choice even when exactly one audience exists', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => {
+      const data = makeV2Response(request, dashboard)
+      for (const page of data.options) {
+        if (page.control_id !== 'audience') continue
+        page.values = [{ value: 'Adults 18+', label: 'Adults 18+' }]
+        page.total_count = 1
+        page.validity = { control_id: 'audience', valid: request.audience ? [request.audience] : [], invalid: [] }
+      }
+      return Promise.resolve({ data })
+    })
+    renderView(dashboard)
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    await expectOptionStoreSettled()
+    // A single candidate is never auto-selected, and no chart read is issued.
+    expect(screen.getByRole('combobox', { name: 'Audience' })).not.toHaveTextContent('Adults 18+')
+    expect(chartBodies()).toEqual([])
+
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+  })
+
+  it('never substitutes a default audience and offers no non-data All entry', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+    const key = managedV2SelectionsStorageKey('actor-1', dashboard.id)
+    expect(sessionStorage.getItem(key)).toBeNull()
+
+    await user.click(screen.getByRole('combobox', { name: 'Audience' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Audience' })
+    // The fixture declares require_choice, so there is no empty "All" entry that
+    // could render as the current audience.
+    expect(within(listbox).queryByRole('option', { name: 'All' })).not.toBeInTheDocument()
+    expect(within(listbox).getAllByRole('option').map((option) => option.textContent))
+      .toEqual(['Adults 18+', 'Adults 25+'])
+    await user.keyboard('{Escape}')
+
+    expect(post.mock.calls.every(([, body]) => body.audience !== 'all 18+' && body.audience !== 'All')).toBe(true)
+    expect(sessionStorage.getItem(key)).toBeNull()
+  })
+
+  it('distinguishes no published data from every other pre-chart state', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_data_state = { published_revision: null, reset_epoch: 0, status: 'compatible' }
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    expect(await screen.findByText(MANAGED_NO_PUBLISHED_DATA_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).not.toBeInTheDocument()
+    expect(chartBodies()).toEqual([])
+  })
+
+  it('distinguishes a pending validity check from a missing selection', async () => {
+    const dashboard = makeV2Dashboard()
+    seedSaved(dashboard, { audience: 'Adults 18+' })
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => (request.chart_ids?.length ?? 0) === 0
+      ? held.promise : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    // The draft already carries the saved audience, so this is a validity check,
+    // never the missing-selection prompt and never an options failure.
+    expect(await screen.findByText(MANAGED_VALIDITY_PENDING_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).not.toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_OPTIONS_FAILED_MESSAGE)).not.toBeInTheDocument()
+    expect(chartBodies()).toEqual([])
+  })
+
+  it('distinguishes an options request failure from no published data', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockRejectedValue(apiError(503, ErrorCode.INTERNAL_ERROR))
+    renderView(dashboard)
+    expect(await screen.findByText(MANAGED_OPTIONS_FAILED_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_NO_PUBLISHED_DATA_MESSAGE)).not.toBeInTheDocument()
+    expect(chartBodies()).toEqual([])
+  })
+})
+
+describe('ManagedDashboardView retained result safety and recovery affordances', () => {
+  /** Every chart-bearing request body, in dispatch order. */
+  function chartBodies() {
+    return post.mock.calls.map(([, body]) => body).filter((body) => (body.chart_ids?.length ?? 0) > 0)
+  }
+
+  it('retries only the structure scope after a year-only Apply fails', async () => {
+    const dashboard = makeV2Dashboard()
+    let failStructure = false
+    post.mockImplementation((_url, request) => failStructure &&
+      request.profile_year === 2025 && request.chart_ids?.includes('channels')
+      ? Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR))
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+    const marketReads = () => chartBodies().filter((body) => body.chart_ids?.includes('annual')).length
+    expect(marketReads()).toBe(1)
+
+    failStructure = true
+    await user.click(await screen.findByRole('button', { name: '2025' }))
+    await applyFilters()
+    expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
+    // The structure replacement failed, so its previous accepted result stays.
+    expect(screen.getAllByTestId('plotly-values')).toHaveLength(2)
+    expect(screen.getByText(/All categories · Rating · Adults 18\+/)).toBeInTheDocument()
+
+    failStructure = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(chartBodies()
+      .filter((body) => body.profile_year === 2025 && body.chart_ids?.includes('channels'))).toHaveLength(2))
+    // The failed scope set was the structure scope only: market was never retried.
+    expect(marketReads()).toBe(1)
+    expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
+  })
+
+  it('never promotes a superseded response that settles after a newer Apply', async () => {
+    const dashboard = makeV2Dashboard()
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    let heldRequest: DashboardPackageQueryRequest | undefined
+    post.mockImplementation((_url, request) => request.audience === 'Adults 25+' && request.chart_ids?.includes('annual')
+      ? (heldRequest = request, held.promise)
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+
+    await choose('Audience', 'Adults 25+')
+    await applyFilters()
+    await waitFor(() => expect(heldRequest).toBeDefined())
+    // Apply the previous selection again before the stale read settles.
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 18+'))
+
+    await act(async () => {
+      held.resolve({ data: makeV2Response(heldRequest!, dashboard) })
+      await held.promise
+    })
+    // The superseded response is refused at its cache boundary: it cannot
+    // replace the accepted charts or the caption.
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Adults 18+')
+    expect(screen.queryByText(/All categories · Rating · Adults 25\+/)).not.toBeInTheDocument()
+    expect(screen.getAllByText(/All categories · Rating · Adults 18\+/).length).toBeGreaterThan(0)
+    // The superseded scope never issued its structure read.
+    expect(chartBodies().filter((body) => body.audience === 'Adults 25+')).toHaveLength(1)
+  })
+
+  it('does not resurrect a retained result after a replacement publication', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const view = renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+    // Both accepted responses of the visible charts are exportable.
+    expect(screen.getByTestId('managed-dashboard-pdf-action')).toBeInTheDocument()
+
+    const next = makeV2Dashboard()
+    next.config.package_binding!.fingerprint = 'fp-next'
+    next.config.package_binding!.definition_revision = 8
+    next.config.package_data_state!.published_revision = 4
+    const heldMarket = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => (request.chart_ids?.length ?? 0) === 0
+      ? Promise.resolve({ data: makeV2Response(request, next) })
+      : heldMarket.promise)
+    view.rerenderDashboard(next)
+
+    // A retained result from the previous generation is never shown or
+    // exportable while the replacement generation loads.
+    await waitFor(() => expect(screen.queryByText('Annual volume')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('managed-dashboard-pdf-action')).not.toBeInTheDocument()
+  })
+
+  it('withholds retained charts once the session authority is gone', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const view = renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await waitFor(() => expect(screen.getAllByTestId('plotly-values')).toHaveLength(2))
+
+    revokeLocalAuthenticatedSession()
+    act(() => { view.rerenderDashboard(makeV2Dashboard()) })
+    expect(await screen.findByText(MANAGED_ACCESS_DENIED_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText('Annual volume')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('plotly-values')).not.toBeInTheDocument()
+  })
+
+  it('recovers from an options failure through one retry action', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementationOnce(() => Promise.reject(apiError(503, ErrorCode.INTERNAL_ERROR)))
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    expect(await screen.findByText(MANAGED_OPTIONS_FAILED_MESSAGE)).toBeInTheDocument()
+    const calls = post.mock.calls.length
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(post.mock.calls.length).toBeGreaterThan(calls))
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    expect(screen.queryByText(MANAGED_OPTIONS_FAILED_MESSAGE)).not.toBeInTheDocument()
+  })
+
+  it('surfaces every refused Apply outcome and stays quiet on acceptance', () => {
+    expect(managedApplyOutcomeNotice('applied')).toBeNull()
+    expect(managedApplyOutcomeNotice('unchanged')).toBeNull()
+    expect(managedApplyOutcomeNotice('pending_validity')).not.toBeNull()
+    expect(managedApplyOutcomeNotice('missing_selection')).toBe(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    expect(managedApplyOutcomeNotice('invalid_selection')).toBe(MANAGED_INVALID_AUDIENCE_MESSAGE)
+  })
+})
+
+/**
+ * U7: the category/entity panel is a checkbox list that stays open while the
+ * reader checks values. The backend keeps excluding a control's own selected
+ * values from its option page (`exclude_own_selection_from_options`); the panel
+ * merges the draft selection's retained labels back in, so a selected value stays
+ * listed, checked and individually deselectable. These cases drive the real host
+ * with an option page that mimics that exclusion.
+ */
+describe('ManagedDashboardView option panel stays open with deselectable selections (U7)', () => {
+  /** A response whose data-derived pages exclude the request's own selection. */
+  function exclusiveResponse(
+    dashboard: DashboardDetail,
+    request: DashboardPackageQueryRequest,
+  ): DashboardPackageQueryResponse {
+    const response = makeV2Response(request, dashboard)
+    const selected: Record<string, string[]> = {
+      audience: request.audience ? [request.audience] : [],
+      category: request.entity_scope?.category_ids ?? [],
+      entities: request.entity_scope?.entity_ids ?? [],
+      profile: request.profile_year ? [String(request.profile_year)] : [],
+    }
+    for (const page of response.options) {
+      const chosen = selected[page.control_id] ?? []
+      page.values = page.values.filter((value) => !chosen.includes(value.value))
+    }
+    return response
+  }
+
+  const chartCalls = () => post.mock.calls.filter(([, request]) => (request.chart_ids?.length ?? 0) > 0)
+
+  it('keeps the panel open across checks and unchecks a selected id from the next Apply body', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: exclusiveResponse(dashboard, request) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+    await choose('Audience', 'Adults 18+')
+    await applyFilters()
+    await screen.findByTestId('managed-chart-card-annual')
+    await screen.findByTestId('managed-chart-card-channels')
+    await expectOptionStoreSettled()
+    const settledChartCalls = chartCalls().length
+
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    let listbox = await screen.findByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('option', { name: 'Retail' })).toBeInTheDocument()
+
+    // First check: the panel stays open and the checked row stays listed.
+    await user.click(within(listbox).getByRole('option', { name: 'Retail' }))
+    await expectOptionStoreSettled()
+    listbox = screen.getByRole('listbox', { name: 'Category' })
+    expect(listbox).toBeInTheDocument()
+    expect(within(listbox).getByRole('option', { name: 'Retail' })).toHaveAttribute('aria-selected', 'true')
+
+    // Second check: still open. The replacement page excludes both selected ids,
+    // so both rows can only come from the merged draft selection.
+    await user.click(within(listbox).getByRole('option', { name: 'Unverified' }))
+    await expectOptionStoreSettled()
+    listbox = screen.getByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('option', { name: 'Retail' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(listbox).getByRole('option', { name: 'Unverified' })).toHaveAttribute('aria-selected', 'true')
+
+    // Unchecking removes exactly one id; the other keeps its checked row.
+    await user.click(within(listbox).getByRole('option', { name: 'Retail' }))
+    await expectOptionStoreSettled()
+    listbox = screen.getByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('option', { name: 'Retail' })).toHaveAttribute('aria-selected', 'false')
+    expect(within(listbox).getByRole('option', { name: 'Unverified' })).toHaveAttribute('aria-selected', 'true')
+    // Every check and uncheck was a draft edit: no chart-bearing request.
+    expect(chartCalls().length).toBe(settledChartCalls)
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    await applyFilters()
+    await waitFor(() => expect(chartCalls().some(([, request]) =>
+      request.entity_scope?.category_ids?.join(',') === 'Unverified')).toBe(true))
+    expect(chartCalls().at(-1)![1].entity_scope?.category_ids).toEqual(['Unverified'])
+  })
+
+  it('keeps the typed search text when a check changes the option context', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: exclusiveResponse(dashboard, request) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const surface = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), 'N')
+    await waitFor(() => expect(post.mock.calls.some(([, request]) =>
+      request.options?.some((option) => option.control_id === 'entities' && option.search === 'N'))).toBe(true))
+
+    // A check changes the draft option context; the typed text must survive it.
+    await user.click(within(surface).getByRole('option', { name: 'Named' }))
+    await expectOptionStoreSettled()
+    const stillOpen = screen.getByRole('listbox', { name: 'Entities' })
+    expect(within(stillOpen).getByRole('textbox', { name: 'Entities search' })).toHaveValue('N')
+    // The checked value is listed and checked from the merged draft selection.
+    expect(within(stillOpen).getByRole('option', { name: 'Named' })).toHaveAttribute('aria-selected', 'true')
+    expect(chartCalls()).toHaveLength(0)
+  }, 30_000)
+
+  it('keeps the search text and a visible pending state while an option search is in flight', async () => {
+    const dashboard = makeV2Dashboard()
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    const isSearch = (request: DashboardPackageQueryRequest) =>
+      request.options?.some((option) => option.search != null) ?? false
+    post.mockImplementation((_url, request) => isSearch(request)
+      ? held.promise
+      : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await expectOptionStoreSettled()
+
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const surface = await screen.findByRole('listbox', { name: 'Entities' })
+    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), 'N')
+    await waitFor(() => expect(post.mock.calls.some(([, request]) =>
+      request.options?.some((option) => option.search === 'N'))).toBe(true))
+
+    // The reader's text stays in the open surface and the pending state is shown.
+    expect(within(surface).getByRole('textbox', { name: 'Entities search' })).toHaveValue('N')
+    expect(within(surface).getByText('Loading options…')).toBeInTheDocument()
+    // A search is an options-only read: no chart-bearing request leaves the host.
+    expect(chartCalls()).toHaveLength(0)
+
+    const request = post.mock.calls.find(([, body]) => isSearch(body))![1]
+    await act(async () => { held.resolve({ data: makeV2Response(request, dashboard) }); await held.promise })
+    await waitFor(() => expect(screen.queryByText('Loading options…')).not.toBeInTheDocument())
+    expect(screen.getByRole('listbox', { name: 'Entities' })).toBeInTheDocument()
   })
 })

@@ -7,7 +7,7 @@ import { PackageControlKind } from '../../../shared/types/enums'
 import type { OptionPage } from '../../../shared/types/managedDashboard.types'
 import {
   buildInitialSelections, civilDaySpan, formatCivilDate, isCivilDateInterval, parseCivilDate, revalidateSelections,
-  type ManagedControlSelections,
+  type ManagedControlSelections, type ManagedControlValue,
 } from '../model/managedDashboardState'
 import {
   MANAGED_ALL_SELECTION_LABEL,
@@ -536,6 +536,18 @@ const v2Audience = makeFilter({
   field: 'audience',
   default: 'Adults 18+',
 })
+/**
+ * The shipped Theiss audience shape: `required: true`, so the field renders no
+ * empty item and `allowEmpty` is false in the V2 entity scope.
+ */
+const v2RequiredAudience = makeFilter({
+  id: 'audience',
+  label: 'Audience',
+  kind: PackageControlKind.SELECT,
+  binding: 'row',
+  field: 'audience',
+  required: true,
+})
 
 /** The two localized (label != raw ID) option pages shared by the V2 cases. */
 const v2OptionPages: Record<string, OptionPage> = {
@@ -907,19 +919,20 @@ const v2CategoryRowEqual: OptionPage = {
 }
 
 function v2Controls({
-  selections, pages, labels, invalidByControl,
+  selections, pages, labels, invalidByControl, onChange = vi.fn(),
 }: {
   selections: ManagedControlSelections
   pages: Record<string, OptionPage>
   labels?: Record<string, Record<string, string>>
   invalidByControl?: Record<string, string[]>
+  onChange?: (controlId: string, value: ManagedControlValue) => void
 }) {
   return (
     <ManagedDashboardFilters
       filters={[v2Category, v2Entities, v2Audience]}
       topFilterIds={V2_TOP_FILTER_IDS.filter((id) => id !== 'mode')}
       selections={selections}
-      onChange={vi.fn()}
+      onChange={onChange}
       optionPages={pages}
       invalidByControl={invalidByControl ?? {}}
       measureCatalog={[]}
@@ -1033,6 +1046,64 @@ describe('ManagedDashboardFilters V2 accepted selected labels (task 156 7dd97ca0
     expect(audience).not.toHaveTextContent(MANAGED_ALL_SELECTION_LABEL)
   })
 
+  it('names a required audience the accepted relation proves even though its page excludes it', () => {
+    // Theiss's audience is `required: true`, so the field renders no empty item.
+    // The API also excludes a control's own selected value from its own page
+    // (`exclude_own_selection_from_options`), which used to leave this field blank
+    // while the accepted page proved the value valid — indistinguishable from the
+    // missing/invalid state the acceptance criterion reserves for an empty field.
+    const excludedPage: OptionPage = {
+      control_id: 'audience', total_count: 6, offset: 0, limit: 100,
+      values: [{ value: 'Adults 25+', label: 'Adults 25+' }],
+      validity: { control_id: 'audience', valid: ['Adults 18+'], invalid: [] },
+    }
+    render(
+      <ManagedDashboardFilters
+        filters={[v2RequiredAudience]}
+        topFilterIds={['audience']}
+        selections={{ audience: 'Adults 18+' }}
+        onChange={vi.fn()}
+        optionPages={{ audience: excludedPage }}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+      />,
+    )
+    const audience = screen.getByRole('combobox', { name: 'Audience' })
+    expect(audience).toHaveTextContent('Adults 18+')
+    expect(audience).not.toHaveTextContent(MANAGED_ALL_SELECTION_LABEL)
+    // The proving row is display-only: the value is not offered as a pickable option.
+    expect(screen.queryByRole('option', { name: 'Adults 18+' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a required audience blank when no accepted value proves the saved one', () => {
+    // The discriminating counterpart: an unlisted saved audience has no page label,
+    // no retained label and is absent from `validity.valid`, so the required field
+    // stays empty and only the invalid-selection message explains the state.
+    const rejectedPage: OptionPage = {
+      control_id: 'audience', total_count: 7, offset: 0, limit: 100,
+      values: [{ value: 'Adults 25+', label: 'Adults 25+' }],
+      validity: { control_id: 'audience', valid: [], invalid: ['W 99+'] },
+    }
+    render(
+      <ManagedDashboardFilters
+        filters={[v2RequiredAudience]}
+        topFilterIds={['audience']}
+        selections={{ audience: 'W 99+' }}
+        onChange={vi.fn()}
+        optionPages={{ audience: rejectedPage }}
+        invalidByControl={{ audience: ['W 99+'] }}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+      />,
+    )
+    const audience = screen.getByRole('combobox', { name: 'Audience' })
+    expect(audience).not.toHaveTextContent('W 99+')
+    expect(screen.getByText(MANAGED_INVALID_SELECTION_MESSAGE)).toBeInTheDocument()
+  })
+
   it('keeps a parameter-bound single select unresolved even when validity.valid names it', () => {
     // The genuine opaque case: a `dimension_mode`-shaped control. Its id is not a
     // row value, so eligibility alone must never become a display label and the
@@ -1142,15 +1213,21 @@ describe('ManagedDashboardFilters V2 accepted selected labels (task 156 7dd97ca0
     expect(entities).toHaveTextContent('Unresolved selection')
   })
 
-  it('keeps a row multiselect value that equals its label across a page replacement', async () => {
+  it('keeps a selected row value listed and checked after a page replacement drops it, and deselects it', async () => {
     // Category is a `binding: 'row'` multiselect: its API names values by
-    // themselves. A stable row value such as a passport paste (`ЗУБНАЯ ПАСТА`)
-    // must survive a search that drops it from the page entirely, not degrade to
-    // its id or an unresolved placeholder.
+    // themselves. The backend excludes a control's own selected values from its
+    // page (`exclude_own_selection_from_options`), so a page replacement removes
+    // the just-checked value. The panel must re-merge the draft selection, so a
+    // stable row value such as a passport paste (`ЗУБНАЯ ПАСТА`) stays listed and
+    // checked with its retained label and can be removed by unchecking it — the
+    // defect this unit closes was that it vanished and only clear-all could
+    // remove it.
     const user = userEvent.setup()
+    const onChange = vi.fn()
     const { rerender } = render(v2Controls({
       selections: { category: ['ЗУБНАЯ ПАСТА'] },
       pages: { category: v2CategoryRowEqual },
+      onChange,
     }))
     const trigger = () => screen.getByRole('combobox', { name: 'Category' }).querySelector('[title]')!
     expect(trigger()).toHaveTextContent('ЗУБНАЯ ПАСТА')
@@ -1165,15 +1242,22 @@ describe('ManagedDashboardFilters V2 accepted selected labels (task 156 7dd97ca0
           validity: { control_id: 'category', valid: [], invalid: [] },
         },
       },
+      onChange,
     }))
     // The visible trigger keeps the row's proven text across the replacement.
     expect(trigger()).toHaveTextContent('ЗУБНАЯ ПАСТА')
     expect(trigger()).not.toHaveTextContent('Unresolved selection')
-    // The dropped value is a label, not an option: it never becomes selectable.
+    // The selected row stays in the panel, checked and deselectable, even though
+    // the page no longer carries it.
     await user.click(screen.getByRole('combobox', { name: 'Category' }))
     const listbox = await screen.findByRole('listbox', { name: 'Category' })
-    expect(within(listbox).queryByRole('option', { name: 'ЗУБНАЯ ПАСТА' })).not.toBeInTheDocument()
+    const selected = within(listbox).getByRole('option', { name: 'ЗУБНАЯ ПАСТА' })
+    expect(selected).toHaveAttribute('aria-selected', 'true')
+    expect(within(selected).getByRole('checkbox')).toBeChecked()
     expect(within(listbox).getByRole('option', { name: 'Wholesale' })).toBeInTheDocument()
+    // Unchecking the merged row removes exactly its id; the page option is untouched.
+    await user.click(selected)
+    expect(onChange).toHaveBeenLastCalledWith('category', [])
   })
 
   it('keeps a distinct row multiselect label over the value itself across a page replacement', () => {
@@ -1202,5 +1286,230 @@ describe('ManagedDashboardFilters V2 accepted selected labels (task 156 7dd97ca0
     const closed = screen.getByRole('combobox', { name: 'Category' })
     expect(closed).toHaveTextContent('Friendly category A')
     expect(closed.textContent).not.toContain('category-a')
+  })
+})
+
+/**
+ * U7: the open category/entity panel is a checkbox list that stays open while the
+ * reader checks values. The backend excludes a control's own selected values from
+ * its page (`exclude_own_selection_from_options`), so the panel merges the draft
+ * selection's retained labels back into the rendered list. These cases drive the
+ * real controls through their callable `onChange` seam, no browser.
+ */
+const v2CategoryPageWithoutBank: OptionPage = {
+  control_id: 'category', total_count: 1, offset: 0, limit: 100,
+  values: [{ value: 'telecom', label: 'Telecommunication networks and regional operators' }],
+  validity: { control_id: 'category', valid: ['bank'], invalid: [] },
+}
+
+const v2EntitiesPageWithoutBrandOne: OptionPage = {
+  control_id: 'entities', total_count: 1, offset: 0, limit: 100,
+  values: [{ value: 'brand-2', label: 'Brand Two' }],
+  validity: { control_id: 'entities', valid: ['brand-1'], invalid: [] },
+}
+
+/** The full category page a first check reads before any selection excludes it. */
+const v2CategoryFullPage: OptionPage = {
+  control_id: 'category', total_count: V2_LOCALIZED_CATEGORIES.length, offset: 0, limit: 100,
+  values: V2_LOCALIZED_CATEGORIES, validity: null,
+}
+
+/** A stateful category panel whose checkboxes and search text feed back through props. */
+function ControlledCategoryPanel({ initial = [] as string[] }: { initial?: string[] }) {
+  const [values, setValues] = useState<string[]>(initial)
+  const [search, setSearch] = useState('')
+  return <ManagedDashboardFilters
+    filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+    topFilterIds={V2_TOP_FILTER_IDS}
+    selections={{ category: values }}
+    onChange={(id, value) => { if (id === 'category') setValues(value as string[]) }}
+    optionPages={{ ...v2OptionPages, category: v2CategoryFullPage }}
+    invalidByControl={{}}
+    measureCatalog={[]}
+    observedRange={observedRange}
+    entityScopeV2
+    selectedLabels={{ category: { bank: 'Bank networks and affiliated institutions' } }}
+    optionSearch={{ category: search }}
+    onSearchOptions={(id, text) => { if (id === 'category') setSearch(text) }}
+  />
+}
+
+describe('ManagedDashboardFilters V2 option panel (U7)', () => {
+  it('keeps the panel open and the search text across multiple checks', async () => {
+    const user = userEvent.setup()
+    render(<ControlledCategoryPanel />)
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    const search = within(listbox).getByRole('textbox', { name: 'Category search' })
+    await user.type(search, 'bank')
+
+    // A check is a draft edit: the panel and the typed search both stay.
+    await user.click(within(listbox).getByRole('option', { name: /Bank networks/ }))
+    expect(screen.getByRole('listbox', { name: 'Category' })).toBeInTheDocument()
+    expect(within(listbox).getByRole('textbox', { name: 'Category search' })).toHaveValue('bank')
+    expect(within(listbox).getByRole('option', { name: /Bank networks/ })).toHaveAttribute('aria-selected', 'true')
+
+    // A second check keeps it open too, and both values stay checked.
+    await user.click(within(listbox).getByRole('option', { name: /Telecommunication/ }))
+    expect(screen.getByRole('listbox', { name: 'Category' })).toBeInTheDocument()
+    expect(within(listbox).getByRole('option', { name: /Bank networks/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(listbox).getByRole('option', { name: /Telecommunication/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(listbox).getByRole('textbox', { name: 'Category search' })).toHaveValue('bank')
+  })
+
+  it('lists an off-page selected value checked in its own panel and unchecks exactly that value', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(v2Controls({
+      selections: { category: ['bank'], entities: ['brand-1'] },
+      pages: { category: v2CategoryPageWithoutBank, entities: v2EntitiesPageWithoutBrandOne },
+      labels: {
+        category: { bank: 'Bank networks and affiliated institutions' },
+        entities: { 'brand-1': 'Brand One' },
+      },
+      onChange,
+    }))
+
+    // Category: the page carries only telecom, but bank stays listed and checked.
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const categoryList = await screen.findByRole('listbox', { name: 'Category' })
+    const bank = within(categoryList).getByRole('option', { name: /Bank networks/ })
+    expect(bank).toHaveAttribute('aria-selected', 'true')
+    expect(within(bank).getByRole('checkbox')).toBeChecked()
+    await user.click(bank)
+    expect(onChange).toHaveBeenLastCalledWith('category', [])
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+
+    // Entity: a parameter control's label comes from the retained page evidence,
+    // so it is still listed, checked and deselectable when its page drops it.
+    await user.click(screen.getByRole('combobox', { name: 'Entity type' }))
+    const entityList = await screen.findByRole('listbox', { name: 'Entity type' })
+    const brand = within(entityList).getByRole('option', { name: 'Brand One' })
+    expect(brand).toHaveAttribute('aria-selected', 'true')
+    expect(within(brand).getByRole('checkbox')).toBeChecked()
+    await user.click(brand)
+    expect(onChange).toHaveBeenLastCalledWith('entities', [])
+  })
+
+  it('keeps a checked value listed and its label across a page replacement and a page load', async () => {
+    const user = userEvent.setup()
+    const first = v2Controls({
+      selections: { category: ['bank'] },
+      pages: { category: v2CategoryPageWithoutBank },
+      labels: { category: { bank: 'Bank networks and affiliated institutions' } },
+    })
+    const { rerender } = render(first)
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    let listbox = await screen.findByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('option', { name: /Bank networks/ })).toHaveAttribute('aria-selected', 'true')
+
+    // A search that returns nothing still keeps the selected row listed and named.
+    rerender(v2Controls({
+      selections: { category: ['bank'] },
+      pages: { category: { ...v2CategoryPageWithoutBank, values: [], total_count: 0 } },
+      labels: { category: { bank: 'Bank networks and affiliated institutions' } },
+    }))
+    listbox = await screen.findByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('option', { name: /Bank networks/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(listbox).queryByRole('option', { name: /Unresolved/ })).not.toBeInTheDocument()
+
+    // A next page load that adds a new option leaves the checked row intact.
+    rerender(v2Controls({
+      selections: { category: ['bank'] },
+      pages: {
+        category: {
+          ...v2CategoryPageWithoutBank,
+          total_count: 2,
+          values: [
+            { value: 'retail', label: 'Retail and commerce networks' },
+            { value: 'telecom', label: 'Telecommunication networks and regional operators' },
+          ],
+        },
+      },
+      labels: { category: { bank: 'Bank networks and affiliated institutions' } },
+    }))
+    listbox = await screen.findByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('option', { name: /Bank networks/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(listbox).getByRole('option', { name: /Retail and commerce/ })).toHaveAttribute('aria-selected', 'false')
+  })
+
+  it('keeps the search text while an options request is in flight and shows the pending state', async () => {
+    const user = userEvent.setup()
+    render(
+      <ManagedDashboardFilters
+        filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+        topFilterIds={V2_TOP_FILTER_IDS}
+        selections={{ category: ['bank'] }}
+        onChange={vi.fn()}
+        optionPages={{ ...v2OptionPages, category: v2CategoryPageWithoutBank }}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+        selectedLabels={{ category: { bank: 'Bank networks and affiliated institutions' } }}
+        optionSearch={{ category: 'bank' }}
+        onSearchOptions={() => undefined}
+        busyControlId="category"
+      />,
+    )
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    expect(within(listbox).getByRole('textbox', { name: 'Category search' })).toHaveValue('bank')
+    expect(within(listbox).getByText('Loading options…')).toBeInTheDocument()
+    // The selected value is still listed for the whole pending window.
+    expect(within(listbox).getByRole('option', { name: /Bank networks/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('keeps audience, measure and grouping mode single-select', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const measure = makeFilter({
+      id: 'rating', label: 'Rating type', kind: PackageControlKind.SELECT,
+      binding: 'measure', field: null, parameter: 'measure', options_from_data: false,
+    })
+    const modePage: OptionPage = {
+      control_id: 'mode', total_count: 2, offset: 0, limit: 100,
+      values: [{ value: 'brand', label: 'Brand' }, { value: 'advertiser', label: 'Advertiser' }], validity: null,
+    }
+    function Controls() {
+      const [selections, setSelections] = useState<ManagedControlSelections>({})
+      return <ManagedDashboardFilters
+        filters={[audience, measure, v2Mode]}
+        topFilterIds={['audience', 'rating', 'mode']}
+        selections={selections}
+        onChange={(id, value) => { onChange(id, value); setSelections((previous) => ({ ...previous, [id]: value })) }}
+        optionPages={{ ...optionPages, mode: modePage }}
+        invalidByControl={{}}
+        measureCatalog={[
+          { id: 'rating', label: 'Rating', family: 'ordinary', standardized: false },
+          { id: 'tvr', label: 'TVR', family: 'ordinary', standardized: false },
+        ]}
+        observedRange={observedRange}
+        entityScopeV2
+      />
+    }
+    render(<Controls />)
+
+    // Audience: a second choice replaces the first instead of appending.
+    await user.click(screen.getByRole('combobox', { name: 'Audience' }))
+    await user.click(await screen.findByRole('option', { name: 'Audience One' }))
+    await user.click(screen.getByRole('combobox', { name: 'Audience' }))
+    await user.click(await screen.findByRole('option', { name: 'Audience Two' }))
+    expect(onChange).toHaveBeenLastCalledWith('audience', 'a2')
+    expect(screen.getByRole('combobox', { name: 'Audience' })).toHaveTextContent('Audience Two')
+    expect(screen.getByRole('combobox', { name: 'Audience' })).not.toHaveTextContent('Audience One')
+
+    // Measure: the catalog option is a single value, not an array.
+    await user.click(screen.getByRole('combobox', { name: 'Rating type' }))
+    await user.click(await screen.findByRole('option', { name: 'TVR' }))
+    expect(onChange).toHaveBeenLastCalledWith('rating', 'tvr')
+    expect(screen.getByRole('combobox', { name: 'Rating type' })).toHaveTextContent('TVR')
+
+    // Grouping mode: one value at a time as well.
+    await user.click(screen.getByRole('combobox', { name: 'Mode' }))
+    await user.click(await screen.findByRole('option', { name: 'Advertiser' }))
+    expect(onChange).toHaveBeenLastCalledWith('mode', 'advertiser')
+    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveTextContent('Advertiser')
   })
 })

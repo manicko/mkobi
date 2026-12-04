@@ -158,13 +158,16 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 1. Page loads with dashboard ID from URL params.
 2. Filters panel renders based on dashboard configuration.
 3. Charts are fetched and rendered using Plotly.js React.
-4. Changing filters triggers new data requests (filtered on the backend). A `multiselect` sends a **`list[str]`**, which the server matches as a membership union.
+4. In the unmanaged view, changing filters triggers new data requests (filtered
+   on the backend). A `multiselect` sends a **`list[str]`**, which the server
+   matches as a membership union. Managed package dashboards stage edits behind
+   Apply — see [Managed filters](#managed-filters-draft-apply-and-restore).
 5. Clicking "Upload Data" opens the `UploadModal` dialog (no page navigation).
 6. After successful upload and processing, dashboard data refreshes automatically: the aggregated data **and** the cached filter-option lists are invalidated together, so the options never describe the previous file.
 
 ### Render states
 
-The dashboard does not have one "no data" state. It has **four**, defined in
+The unmanaged view does not have one "no data" state. It has **four**, defined in
 `chartStates.ts` and classified over the served response, plus a fifth for a failed
 refetch. The distinction that matters: **a present `0` is never the absent state.**
 
@@ -244,6 +247,76 @@ evidence only — it proves no selection validity, sends no id and changes no
 request — and it is pruned when the selection, authority, dashboard or data
 generation changes. A value no accepted answer has labelled stays unresolved and
 never falls back to a raw id.
+
+#### Managed filters: draft, Apply and restore
+
+The V2 filter panel holds **two** selections. The **draft** is what the controls
+render and edit; the **applied** selection is the only input to chart requests,
+the saved record, the caption and the export capture. Editing a control changes
+the draft only, so a sequence of edits dispatches no chart request at all.
+
+One **Apply** action commits the whole draft, so the top panel and a chart
+section's own filters (the profile year) are applied together; **Discard**
+returns the draft to the applied selection. Apply is disabled while the draft's
+validity check is still pending or a required audience is missing, and a refusal
+is surfaced next to the control instead of being silently ignored. Applying an
+unchanged draft sends no request and writes no storage record. An accepted Apply
+re-reads only the scopes whose request actually changed:
+
+| Applied change | Scopes re-read |
+| --- | --- |
+| profile year only | structure |
+| measure, date interval, audience, category or entity selection | market and structure |
+| unchanged draft | none |
+
+Chart requests carry no option block. Option pages come from a separate
+options-only read keyed by the **draft** option context, so the panel's search,
+`Load more`, retry and validity do not depend on a chart response. The request
+itself may still wait behind an active read: one managed read per actor and
+dashboard is admitted at a time (see
+[Frontend Architecture → HTTP Client](architecture.md#http-client)).
+
+**Restore is options-first.** A saved selection becomes the draft, never a chart
+request. The options-only read establishes authoritative validity for the saved
+audience — and, under the existing non-audience rules, for the other committed
+values; only an accepted answer promotes the draft into the applied selection and
+starts the charts. A saved audience the published data no longer offers, or no
+saved audience at all, clears the field and waits for an explicit choice and
+Apply, even when exactly one audience is available. The panel never substitutes a
+default such as `All 18+`.
+
+For a V2 package the chart queries stay disabled until an accepted selection has
+put an audience into the applied selection. The pre-chart surface distinguishes
+four states:
+
+| State | What the reader sees |
+| --- | --- |
+| No published data | *"No data has been published for this dashboard yet."* |
+| Options request failed | *"Could not load the filter options. Try again."* with one Retry |
+| Missing audience | *"Choose an audience to display this dashboard."* |
+| Validity check pending | *"Checking the saved selection against the published data…"* |
+
+A saved audience that was rejected adds its own warning — the saved value is no
+longer available and an audience has to be chosen and applied.
+
+**Retention and retry.** Once a selection has been accepted, its charts stay on
+screen, captioned with that *applied* selection, until a replacement pair is
+accepted. While a replacement loads, an updating indicator names the selection
+being produced. A failed Apply keeps the retained charts and the draft edits, and
+shows the chart error with a **Retry** that re-runs exactly the scopes that
+failed — a year-only failure retries the structure scope only. Superseded
+responses, a lost session authority, a reset and a replacement publication are
+still refused by the existing fences, so a retained chart never outlives the
+generation it was accepted for. The summary and the exports follow the visible
+accepted pair, not the draft.
+
+**Option panel.** The category and entity multiselects open as one checkbox list
+that stays open while values are checked; selecting a value neither closes the
+surface nor clears the typed search text. Because the API omits a control's own
+selected values from its option page, the open list re-merges the draft selection:
+a selected value stays listed, checked and individually deselectable, with the
+last accepted label retained across searches and pages. An empty selection still
+means "all" as before.
 
 #### Managed coverage affordance
 

@@ -59,7 +59,7 @@ function retainedSelectionLabels(
 }
 
 /**
- * The display label of one selected value, in resolution order:
+ * The label a selected value can be shown by, in resolution order:
  *
  * 1. the current page's option label,
  * 2. the accepted label retained for a still-selected value — a page-supplied
@@ -68,11 +68,26 @@ function retainedSelectionLabels(
  *    {@link retainedSelectionLabels}),
  * 3. the value itself, when a row option control's accepted values are eligible
  *    by source contract and no accepted page ever labeled it (its own text is then
- *    a real label, exactly as the export resolves it),
- * 4. the honest placeholder — an opaque parameter id is never shown.
+ *    a real label, exactly as the export resolves it).
  *
  * A real label always outranks the value's own text, so a distinct friendly label
- * is never replaced by the raw value.
+ * is never replaced by the raw value. `undefined` states that no accepted answer
+ * ever named the value — an opaque parameter id is never promoted here.
+ */
+function knownSelectionLabel(
+  value: string,
+  labelByValue: ReadonlyMap<string, string>,
+  rowOptionValue: boolean,
+  retained: Readonly<Record<string, string>>,
+): string | undefined {
+  return labelByValue.get(value) ??
+    retained[value] ??
+    (rowOptionValue ? value : undefined)
+}
+
+/**
+ * The display label of one selected value: {@link knownSelectionLabel}, or the
+ * honest placeholder (never a raw opaque id) when no accepted answer named it.
  */
 function resolvedSelectionLabel(
   value: string,
@@ -80,10 +95,35 @@ function resolvedSelectionLabel(
   rowOptionValue: boolean,
   retained: Readonly<Record<string, string>>,
 ): string {
-  return labelByValue.get(value) ??
-    retained[value] ??
-    (rowOptionValue ? value : undefined) ??
-    UNRESOLVED_SELECTION_LABEL
+  return knownSelectionLabel(value, labelByValue, rowOptionValue, retained) ?? UNRESOLVED_SELECTION_LABEL
+}
+
+/**
+ * The rows the open panel renders.
+ *
+ * The backend excludes a control's own selected values from its page
+ * (`exclude_own_selection_from_options`), so a just-checked value would vanish
+ * from the open panel and could only be removed through clear-all. Re-merging the
+ * draft selection into the rendered list keeps every selected value visible,
+ * checked and individually deselectable, using the label retained for it. The
+ * value, the request field and the option page contract are unchanged: this is a
+ * display-only union of the page and the draft selection.
+ */
+function selectionPanelOptions(
+  options: readonly OptionValue[],
+  values: readonly string[],
+  labelByValue: ReadonlyMap<string, string>,
+  rowOptionValue: (value: string) => boolean,
+  retained: Readonly<Record<string, string>>,
+): OptionValue[] {
+  const rendered = [...options]
+  const present = new Set(options.map((option) => option.value))
+  for (const value of values) {
+    if (present.has(value)) continue
+    present.add(value)
+    rendered.push({ value, label: resolvedSelectionLabel(value, labelByValue, rowOptionValue(value), retained) })
+  }
+  return rendered
 }
 
 /** The empty-selection hint when the resource declares no localized label. */
@@ -170,12 +210,19 @@ function managedMultiselectSummary(
 }
 
 /**
- * One compact V2 category/entity slot.
+ * One compact V2 category/entity slot: a checkbox list that stays open while the
+ * reader checks values.
  *
  * The closed field is a single small outlined control with a floated label and
  * one value line (the empty hint or the bounded selected-label summary). Search,
  * paging, retry and clear live inside the open selection surface, so the closed
- * state holds no separate search field and no action row.
+ * state holds no separate search field and no action row. Selecting a value never
+ * closes the surface or clears the search text.
+ *
+ * The backend omits a control's own selected values from its page, so the open
+ * surface renders {@link selectionPanelOptions}: the page unioned with the draft
+ * selection's retained labels. A selected value therefore stays listed, checked
+ * and individually deselectable instead of disappearing from its own panel.
  *
  * The ancillary rows carry `role="presentation"` so the menu's close-on-focus-out
  * validation never treats them as selectable options.
@@ -229,6 +276,15 @@ export function ManagedV2MultiSelect({
   // The full selected labels stay reachable even when the closed summary ellipsizes.
   const fullText = managedMultiselectSummary(
     options, values, emptyLabel, retained, provenRowValue, Number.MAX_SAFE_INTEGER,
+  )
+  // The page omits the control's own selected values, so the open panel re-merges
+  // them: a selected value stays listed, checked and individually deselectable.
+  const renderedOptions = selectionPanelOptions(
+    options,
+    values,
+    new Map(options.map((option) => [option.value, option.label] as const)),
+    provenRowValue,
+    retained,
   )
   const triggerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
@@ -307,7 +363,7 @@ export function ManagedV2MultiSelect({
             </Stack>
           </li>
         )}
-        {options.map((option) => (
+        {renderedOptions.map((option) => (
           <MenuItem key={option.value} value={option.value} selected={values.includes(option.value)}>
             <Checkbox checked={values.includes(option.value)} />
             <ListItemText primary={option.label} />

@@ -49,12 +49,14 @@ from sqlalchemy import (
     distinct,
     extract,
     func,
+    lateral,
     literal,
     literal_column,
     or_,
     select,
+    true,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, array
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -79,6 +81,8 @@ _MEASURE_KEYS = frozenset(
 _PROFILE_SEGMENT_KEYS = frozenset(
     {"duration_seconds", "ad_type", "distribution", "prime_status", "position", "channel"}
 )
+#: The distinct-text vocabularies the grouped option pass can compute.
+_OPTION_VOCABULARY_KEYS = frozenset({_CATEGORY, _AUDIENCE, _ADVERTISER, _BRAND, "year"})
 
 
 @dataclass(frozen=True)
@@ -207,6 +211,26 @@ class RowScope:
         self.profile_year = profile_year
         self.display_brands = display_brands
         self.entity_scope = entity_scope
+
+
+@dataclass(frozen=True)
+class OptionVocabularyRequest:
+    """One data-derived option vocabulary sharing the group's row context.
+
+    The caller groups vocabularies whose option context (and therefore whose row
+    predicate) is identical, so one statement can serve them together.
+    ``exclude_values`` are the control's own selection, withheld from its
+    candidate page but still validated against the complete relation;
+    ``search`` filters candidates with the same ``ILIKE`` semantics the
+    single-vocabulary page uses.
+    """
+
+    dim_key: str
+    offset: int
+    limit: int
+    exclude_values: tuple[str, ...] = ()
+    selected_values: tuple[str, ...] = ()
+    search: str | None = None
 
 
 class DashboardQueryRepository:
@@ -1099,6 +1123,23 @@ class DashboardQueryRepository:
 
     # --- Contextual options -------------------------------------------------
 
+    def _option_value_expression(self, dim_key: str) -> Any:
+        """The allowlisted text expression one data-derived vocabulary selects."""
+        if dim_key == "year":
+            return cast(extract("year", self._typed_date()), Model.dims[_DATE].astext.type)
+        if dim_key == _AUDIENCE:
+            return self._audience_key()
+        return Model.dims[dim_key].astext
+
+    def _option_row_conditions(
+        self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: RowScope,
+    ) -> list[Any]:
+        """The eligibility predicate of one vocabulary's own option context."""
+        return self.row_conditions(
+            graph_id, dashboard_id, context,
+            finite_date_bounds=dim_key == "year" and context.entity_scope is not None,
+        )
+
     async def option_page(
         self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: RowScope,
         exclude_values: tuple[str, ...], selected_values: tuple[str, ...],
@@ -1109,18 +1150,10 @@ class DashboardQueryRepository:
             complete = await self._observed_bounds(graph_id, dashboard_id, context, db)
             candidates = [v for v in complete if v not in exclude_values]
             return len(candidates), candidates[offset:offset + limit], [v for v in selected_values if v in complete]
-        if dim_key not in {_CATEGORY, _AUDIENCE, _ADVERTISER, _BRAND, "year"}:
+        if dim_key not in _OPTION_VOCABULARY_KEYS:
             raise ValueError(f"Unsupported option dimension: {dim_key}")
-        value = (
-            cast(extract("year", self._typed_date()), Model.dims[_DATE].astext.type)
-            if dim_key == "year"
-            else self._audience_key() if dim_key == _AUDIENCE
-            else Model.dims[dim_key].astext
-        )
-        conditions = self.row_conditions(
-            graph_id, dashboard_id, context,
-            finite_date_bounds=dim_key == "year" and context.entity_scope is not None,
-        )
+        value = self._option_value_expression(dim_key)
+        conditions = self._option_row_conditions(graph_id, dashboard_id, dim_key, context)
         complete_relation = (
             select(value.label("value")).distinct()
             .where(*conditions, value.is_not(None))
@@ -1144,6 +1177,132 @@ class DashboardQueryRepository:
             )) if selected_values else []
         )
         return count, page, valid
+
+    async def option_vocabularies(
+        self, graph_id: UUID, dashboard_id: UUID, context: RowScope,
+        requests: Sequence[OptionVocabularyRequest], db: AsyncSession, *,
+        finite_date_bounds: bool,
+    ) -> list[tuple[int, list[str], list[str]]]:
+        """Serve several data-derived vocabularies from one scan of the option graph.
+
+        The caller passes only vocabularies that share the same option context,
+        so one row predicate applies to all of them. Every row of the frozen
+        option graph is resolved once and unpivoted into ``(control, value)``
+        pairs, then the database itself deduplicates, orders, counts and bounds
+        the page: ``ORDER BY``/``row_number()`` use the database collation,
+        ``count(*) FILTER`` supplies ``total_count`` and the page window is a
+        rank predicate. Only the page rows and the selected values (for
+        complete-set validity) are transferred; nothing is sorted, searched or
+        paginated in Python.
+
+        One statement replaces a count, a page and (with a selection) a validity
+        statement per control, and it runs under the connection's default
+        ``work_mem``: the plan deduplicates through a hash aggregate and sorts
+        only the handful of distinct rows, so no statement-local tuning is
+        required.
+        """
+        if not requests:
+            return []
+        expressions: list[Any] = []
+        for request in requests:
+            if request.dim_key not in _OPTION_VOCABULARY_KEYS:
+                raise ValueError(f"Unsupported option dimension: {request.dim_key}")
+            expressions.append(self._option_value_expression(request.dim_key))
+        lateral_values = lateral(
+            func.unnest(
+                array(expressions, type_=String()),
+                array([literal(index) for index in range(len(requests))], type_=Integer()),
+            ).table_valued("value", "control").render_derived()
+        )
+        conditions = self.row_conditions(
+            graph_id, dashboard_id, context,
+            finite_date_bounds=finite_date_bounds,
+        )
+        rows = (
+            select(lateral_values.c.control, lateral_values.c.value)
+            .select_from(Model)
+            .join(lateral_values, true())
+            .where(*conditions, lateral_values.c.value.is_not(None))
+            .distinct()
+            .subquery("option_rows")
+        )
+        candidate = case(
+            *[
+                (rows.c.control == index, self._option_candidate(rows.c.value, request))
+                for index, request in enumerate(requests)
+            ],
+            else_=literal(False),
+        )
+        candidates = select(
+            rows.c.control, rows.c.value, candidate.label("candidate"),
+        ).subquery("option_candidates")
+        windowed = select(
+            candidates.c.control,
+            candidates.c.value,
+            candidates.c.candidate,
+            func.count().filter(candidates.c.candidate)
+            .over(partition_by=candidates.c.control).label("total_count"),
+            func.row_number()
+            .over(
+                partition_by=[candidates.c.control, candidates.c.candidate],
+                order_by=candidates.c.value,
+            ).label("rank"),
+        ).subquery("option_window")
+        page = or_(*[
+            and_(
+                windowed.c.control == index,
+                windowed.c.candidate,
+                windowed.c.rank > request.offset,
+                windowed.c.rank <= request.offset + request.limit,
+            )
+            for index, request in enumerate(requests)
+        ])
+        membership = [
+            and_(
+                windowed.c.control == index,
+                _matches_values(windowed.c.value, request.selected_values),
+            )
+            for index, request in enumerate(requests) if request.selected_values
+        ]
+        statement = (
+            select(
+                windowed.c.control, windowed.c.value,
+                windowed.c.candidate, windowed.c.total_count, windowed.c.rank,
+                page.label("in_page"),
+            )
+            .where(or_(windowed.c.rank == 1, page, *membership))
+            .order_by(windowed.c.control, windowed.c.rank)
+        )
+        transferred = list((await db.execute(statement)).all())
+        observed: list[set[str]] = [set() for _ in requests]
+        pages: list[list[str]] = [[] for _ in requests]
+        totals: list[int] = [0 for _ in requests]
+        for row in transferred:
+            control = int(row.control)
+            observed[control].add(row.value)
+            totals[control] = int(row.total_count)
+            if row.in_page:
+                pages[control].append(row.value)
+        return [
+            (
+                totals[index],
+                pages[index],
+                [value for value in dict.fromkeys(request.selected_values) if value in observed[index]],
+            )
+            for index, request in enumerate(requests)
+        ]
+
+    @staticmethod
+    def _option_candidate(
+        value: ColumnElement[Any], request: OptionVocabularyRequest,
+    ) -> ColumnElement[bool]:
+        """A value's candidate flag: not its own selection, matching any search."""
+        candidate: Any = literal(True)
+        if request.exclude_values:
+            candidate = and_(candidate, ~_matches_values(value, request.exclude_values))
+        if request.search is not None:
+            candidate = and_(candidate, value.icontains(request.search, autoescape=True))
+        return candidate
 
     async def _observed_bounds(
         self, graph_id: UUID, dashboard_id: UUID, context: RowScope, db: AsyncSession

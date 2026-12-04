@@ -83,6 +83,23 @@ export interface ManagedOptionActions {
   onSearchOptions?: (controlId: string, search: string) => void
 }
 
+/**
+ * The single Apply action the whole filter panel shares.
+ *
+ * `dirty` states that the draft differs from the applied selection; `disabled`
+ * also covers a pending validity check or a missing required choice, and
+ * `pending` names a check or read still in flight without blocking edits.
+ */
+export interface ManagedApplyAction {
+  dirty: boolean
+  disabled: boolean
+  pending: boolean
+  /** The surfaced outcome of a refused Apply; absent for an accepted one. */
+  notice?: string | null
+  onApply: () => void
+  onDiscard: () => void
+}
+
 interface ManagedDashboardFiltersProps extends ManagedOptionActions {
   filters: PackageFilterDefinition[]
   topFilterIds: string[]
@@ -93,6 +110,8 @@ interface ManagedDashboardFiltersProps extends ManagedOptionActions {
   measureCatalog: MeasureOption[]
   observedRange: ManagedObservedRange
   headerExtra?: ReactNode
+  /** The shared Apply affordance; absent renders no Apply row. */
+  apply?: ManagedApplyAction
   /**
    * Accepted proof resolved for selected values, keyed by control id then value.
    * It covers options that left the current page under the current authority.
@@ -101,6 +120,9 @@ interface ManagedDashboardFiltersProps extends ManagedOptionActions {
   /** The accepted relation's eligible values per control (`validity.valid`). */
   acceptedValidValues?: Record<string, readonly string[]>
 }
+
+/** Shown on the Apply row while the draft's validity is still being checked. */
+export const MANAGED_APPLY_PENDING_LABEL = 'Checking filters…'
 
 /** The declared filters named by the layout's top_filter_ids, in declared order. */
 // eslint-disable-next-line react-refresh/only-export-components -- shared pure helper exported with its controls
@@ -149,6 +171,7 @@ export function ManagedDashboardFilters({
   onSearchOptions,
   selectedLabels,
   acceptedValidValues,
+  apply,
   headerExtra,
 }: ManagedDashboardFiltersProps) {
   const controls = topControls(filters, topFilterIds)
@@ -217,6 +240,29 @@ export function ManagedDashboardFilters({
           </Box>
         ))}
       </Stack>
+      {apply && (
+        <Stack direction="row" spacing={1} sx={{ mt: 1.5, alignItems: 'center' }}>
+          <Button variant="contained" size="small" data-testid="managed-apply" onClick={apply.onApply} disabled={apply.disabled}>
+            Apply
+          </Button>
+          <Button size="small" onClick={apply.onDiscard} disabled={!apply.dirty}>
+            Discard
+          </Button>
+          {apply.pending && (
+            <Typography variant="caption" color="text.secondary" data-testid="managed-apply-pending">
+              {MANAGED_APPLY_PENDING_LABEL}
+            </Typography>
+          )}
+          {!apply.pending && apply.notice && (
+            <Typography variant="caption" color="error" data-testid="managed-apply-notice">
+              {apply.notice}
+            </Typography>
+          )}
+          {!apply.pending && !apply.notice && apply.dirty && (
+            <Typography variant="caption" color="text.secondary">Unapplied changes</Typography>
+          )}
+        </Stack>
+      )}
       {entityScopeV2 && headerExtra && <Box sx={{ mt: 1, width: '100%' }}>{headerExtra}</Box>}
     </Paper>
   )
@@ -301,7 +347,8 @@ export function ManagedFilterControl({
             ? measureCatalog.map((measure) => ({ value: measure.id, label: measure.label }))
             : options}
           invalidValues={invalidValues}
-          allowEmpty={slot !== ManagedRequestSlot.DIMENSION_MODE}
+          allowEmpty={slot !== ManagedRequestSlot.DIMENSION_MODE &&
+            !(entityScopeV2 && filter.required === true)}
           selectedLabels={selectedLabels}
           rowOptionControl={isRowOptionControl(filter)}
           acceptedValidValues={acceptedValidValues}
@@ -500,19 +547,25 @@ function SelectControl({
 }: SelectControlProps) {
   const labelId = useId()
   const invalid = invalidValues.length > 0
-  const selectable = value !== null && (allowEmpty || options.some((option) => option.value === value))
-  // An accepted off-page value keeps its label as a read-only display row; it is
-  // never a selectable option and the request value is unchanged.
-  const offPageLabel = selectable && !options.some((option) => option.value === value)
+  const onPage = value !== null && options.some((option) => option.value === value)
+  // A required single select has no empty item, and the API excludes a control's
+  // own selected values from its page (`exclude_own_selection_from_options`), so
+  // the current value is routinely absent from `options`. It is still displayable
+  // when `offPageOptionLabel` can prove a label: a page label, a retained
+  // presentation label, or — for a row option control only — the value the
+  // accepted relation evidences. An opaque parameter id resolves to nothing, so
+  // this never invents a label for one.
+  const offPageLabel = value !== null && !onPage
     ? offPageOptionLabel(value, options, rowOptionControl, acceptedValidValues, selectedLabels)
     : undefined
+  const displayable = value !== null && (allowEmpty || onPage || offPageLabel !== undefined)
   return (
     <FormControl fullWidth size="small" error={invalid}>
       <InputLabel id={labelId} shrink>{label}</InputLabel>
       <Select
         labelId={labelId}
         label={label}
-        value={selectable ? value : ''}
+        value={displayable ? value : ''}
         displayEmpty
         onChange={(event: SelectChangeEvent<string>) => {
           const next = event.target.value
@@ -525,7 +578,7 @@ function SelectControl({
             {option.label}
           </MenuItem>
         ))}
-        {selectable && offPageLabel !== undefined && (
+        {value !== null && offPageLabel !== undefined && (
           <MenuItem
             value={value}
             disabled

@@ -293,7 +293,28 @@ host binds into the actions seam (`managedDashboardViewState.ts`):
 Saved V2 control selections are stored per actor and dashboard and keyed by the
 data generation in authenticated session storage
 (`managedDashboardState.ts`); a record from another actor or a stale epoch is
-ignored, as is the legacy fingerprint-only record.
+ignored, as is the legacy fingerprint-only record. The record is written only
+when an Apply or an accepted initial restore commits, never on an edit.
+
+### Filter staging, Apply and options-first restore
+
+The V2 host keeps a **draft** and an **applied** selection per mounted actor and
+dashboard. `draft` is edited by the controls; `applied` alone feeds the scoped
+chart request builders, the saved record, the summary and the export capture, so
+an edit cannot dispatch a request structurally, rather than being guarded after
+the fact.
+
+| Concern | Module | Notes |
+| --- | --- | --- |
+| Draft/applied state and promotion | `model/managedDashboardState.ts` — `useManagedV2DashboardControls` (`draft`, `applied`, `dirty`, `restorePending`, `setSelection`, `apply`, `settleRestore`, `discard`) | `apply()` and `settleRestore()` promote a draft only when the recorded option snapshot describes that exact draft and its audience and selected values are authoritatively valid. `audienceSelectionValidity` and `invalidSelectionValues` are pure; a validity check still in flight is `null`, never a rejection. |
+| Option store | `ui/managed/ManagedDashboardView.tsx` | One options-only read keyed by the draft option context; chart bodies pass `options: []`. Only the snapshot for the current draft context is a validity authority; an older snapshot keeps supplying values and labels. |
+| Retained charts | `ui/managed/ManagedDashboardView.tsx` (`RetainedCharts`) | Stores the exact `{request, response}` per scope under the live generation. It is written only from an accepted, fenced response and only as one coherent pair. |
+| Apply copy and outcomes | `ui/managed/managedDashboardViewState.ts` | The four pre-chart messages, the Apply refusal notices and the updating caption. |
+| Summary of one accepted selection | `ui/managed/managedDashboardLayoutState.ts` (`v2SelectionSummary`) | Pure; used by the applied-selection caption and the updating indicator, always from the applied request. |
+
+The user-facing workflow — Apply and Discard, restore, retention, Retry and the
+option panel — is documented in
+[Pages → Managed filters](pages.md#managed-filters-draft-apply-and-restore).
 
 ## Cross-References
 

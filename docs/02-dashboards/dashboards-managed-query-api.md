@@ -268,14 +268,24 @@ V2 G11 instead counts drawable selected real-entity points; wholly unrated
 entities do not inflate `true_row_count`. Its full-market centres and
 selection-scoped metric coverage remain independent of row transfer/refusal.
 
-Options use exact SQL candidate counts and stable SQL `ORDER BY/OFFSET/LIMIT`.
-Selected values are excluded from alternative candidates; their validity is checked
-against the complete eligible relation, independently of the current page. Each
-control clears its own predicate (including audience), while retaining other
-applicable row context; profile year, display grouping, ratings, and threshold do
-not remove otherwise eligible options. Date bounds use scalar min/max projections.
-A page is not a complete selection universe; subsequent pages retain the generation
-guard. Measures come from the resource vocabulary.
+Options use exact SQL candidate counts and a stable database ordering; the page
+window is a rank predicate over that ordering, so ordering, collation, matching
+and paging never run in Python. Selected values are excluded from alternative
+candidates; their validity is checked against the complete eligible relation,
+independently of the current page. Each control clears its own predicate
+(including audience), while retaining other applicable row context; profile year,
+display grouping, ratings, and threshold do not remove otherwise eligible options.
+Static controls keep their frozen resource values and issue no SQL, and date
+bounds use scalar min/max projections. A page is not a complete selection
+universe; subsequent pages retain the generation guard. Measures come from the
+resource vocabulary.
+
+Data-derived vocabularies that share one option context are served by **one
+grouped statement per distinct context**; a control whose own field is cleared
+has a different context and therefore its own statement. The grouped pass changes
+statement shape only: the response fields, counts, ordering, page bounds and
+authoritative `validity` are unchanged, and the work deadline and row caps stay
+as documented above.
 
 **Required annotation contract and rendering:**
 
