@@ -364,6 +364,7 @@ already-listed managed routes.
 | Type the ingestion-batch routes | `ingestionBatchApi` (`features/upload/api/ingestionBatchApi.ts`) — one callable per route, no retry, no replay | CL | the seven ingestion-batch operations | `features/upload/api/__tests__/ingestionBatchApi.test.ts` |
 | Fence the dashboard after a data write | `refreshAfterBatch`, `acceptClearResult`, `reconcileCurrentData` (`features/dashboards/api/managedDashboardApi.ts`) | CL | `POST …/package-query` (forced refetch) | `__tests__/managedDashboardFence.test.tsx`, `__tests__/dashboardApi.queryKey.test.tsx` |
 | Scope saved V2 control selections | `readManagedV2SavedControls` / `writeManagedV2Selections` / `restoreManagedV2Selections` (`model/managedDashboardState.ts`), keyed by actor + dashboard + epoch; legacy fingerprint-only records are ignored | CL | none | `model/__tests__/managedV2SelectionScope.test.ts` |
+| Stage, apply and restore V2 filter selections | `useManagedV2DashboardControls` (`model/managedDashboardState.ts`) — `draft` / `applied`, `apply`, `settleRestore`, `discard`, with the pure `audienceSelectionValidity` and `invalidSelectionValues`; only an accepted Apply or restore writes the saved record, and chart reads derive from `applied` | CL | `POST …/package-query` (scoped chart reads plus the options-only validity read) | `model/__tests__/managedV2DraftState.test.tsx`, `__tests__/ManagedDashboardView.test.tsx` |
 
 Notes:
 
