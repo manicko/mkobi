@@ -748,6 +748,28 @@ this section records the deployment consequence and the gate that keeps it true.
   `pyproject.toml` (namespace discovery) and in the wheel membership tests, not in
   an image build step.
 
+### Configuration Verification (Read-Only)
+
+Before and after a deployment, `.ai/tools/verify_deployment_config.py` verifies
+configuration across three layers and never writes to one. Precede each command
+with `uv run --no-sync python`:
+
+- `... local` — are the selected inputs valid, is the schema target current, does
+  the delivery grace cover the statement timeout?
+- `... rendered` — do base, base+dev and base+production project the same
+  API/worker policy? A render is **not** deployed proof.
+- `... runtime -Project <owned> ... -ExpectedMemoryBytes <n> [-ExpectedEnv K=V]` —
+  do the running containers match the supplied resource, policy and
+  connection-capacity expectations?
+
+Exit codes are the shared contract: `0` clean, `1` finding, `2` unavailable
+(never clean, including a skipped runtime lane), `3` usage. `runtime` runs on the
+host only, refuses the shared `mkobi`/`mkobi-test` projects and is never run in
+the `tools` container, which has no Docker socket. Only `MANAGED_BATCH__*`,
+`DATA__*` and the six `DATABASE__` connection controls are compared or reported:
+no secret and no RAM-ratio capacity appears. See
+[Import Capacity and Container Resources](../11-guides/docker-capacity.md#verify-configuration-across-deployment-layers-read-only).
+
 ### Capacity Register
 
 One place that carries the deployment's capacity figures and where each is

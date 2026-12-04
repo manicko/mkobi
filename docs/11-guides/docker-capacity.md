@@ -226,6 +226,10 @@ require a capacity edit.
 Never dump the full resolved configuration: `docker compose config` prints
 interpolated credentials. Filter to the capacity names only.
 
+For a repeatable, mode-based check use
+[Verify Configuration Across Deployment Layers](#verify-configuration-across-deployment-layers-read-only)
+below, which parses the render and never prints it.
+
 ```powershell
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml config --format json |
   ConvertFrom-Json |
@@ -243,6 +247,43 @@ docker inspect mkobi-rq-worker-1 --format 'Memory={{.HostConfig.Memory}} MemoryS
 # Effective application settings (no credentials are printed).
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec app /app/.venv/bin/python -c "from mkobi.config import Settings; print(Settings().managed_batch.model_dump())"
 ```
+
+## Verify Configuration Across Deployment Layers (Read-Only)
+
+`.ai/tools/verify_deployment_config.py` is the single verification entry point.
+It has three modes, one exit contract and no write path: a render is parsed and
+discarded, and runtime mode only reads container metadata and one
+`SHOW max_connections`. It never mutates Compose state.
+
+| Mode | Runs on | Inspects |
+| --- | --- | --- |
+| `local` | host (or any Python env where `mkobi` is importable) | the selected `MANAGED_BATCH__*`/`DATABASE__*`/`DATA__*`/`UPLOAD__*` values from the process environment and `.env`, the pinned migration head, the migration-vs-ORM CHECK targets, and the broker delivery-grace relation |
+| `rendered` | host with the Docker Compose CLI (no daemon) | the base, base+dev and base+production renders with synthetic interpolation values and an empty `--env-file`: API/worker policy agreement, the derived member envelope, container resource bindings and the same schema targets |
+| `runtime` | **host only**, against one owned disposable project | that project's actual containers: resource limits, projected policy, and PostgreSQL connection capacity when replica/pool inputs are supplied |
+
+```powershell
+uv run --no-sync python .ai/tools/verify_deployment_config.py local
+uv run --no-sync python .ai/tools/verify_deployment_config.py rendered
+uv run --no-sync python .ai/tools/verify_deployment_config.py runtime `
+  -Project mkobi-config-verify -Service rq-worker `
+  -ExpectedMemoryBytes 536870912 -ExpectedMemorySwapBytes 1073741824 -ExpectedCpus 0.5
+```
+
+Exit codes are the scan contract: `0` every requested check passed, `1` at least
+one finding, `2` unavailable (a required check could not run, so the result is
+never clean), `3` usage. A skipped check is never a pass: an unrendered form or a
+project with no containers is `2`.
+
+Rendering is **not** deployed proof — the rendered report says so, and only
+`runtime` mode inspects a real deployment. Runtime mode refuses the shared
+`mkobi` and `mkobi-test` projects, never runs inside the credential-free `tools`
+container (it has `network_mode: none` and no Docker socket), and compares the
+containers against expectations you supply (the rendered report's sanitized
+policy, the B07 table, or `-ExpectedEnv KEY=VALUE`).
+
+Redaction: only `MANAGED_BATCH__*`, `DATA__*` and the six `DATABASE__` connection
+controls are compared or reported. No secret, no digest of a secret, no rendered
+document body and no capacity derived from a RAM ratio is recorded.
 
 ## Free-Space Preflight
 

@@ -22,11 +22,15 @@ environment variables, so it would silently assert defaults forever.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
+import types
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -790,3 +794,562 @@ def test_shipped_capacity_values_fit_the_loader_ceiling() -> None:
         max_member_expanded_bytes=ceiling,
         max_total_expanded_bytes=max(total_values),
     )
+
+# --- deployment configuration verification (task 230) -----------------------
+#
+# ``.ai/tools/verify_deployment_config.py`` has three modes whose exit codes are
+# the product. The offline cases below inject one process seam (the same
+# ``(argv, env=..., cwd=...) -> (code, stdout, stderr)`` shape the scan wrapper
+# uses), so rendering and runtime inspection are distinguished without a Docker
+# daemon. The one real-CLI case is skipped where ``docker`` is absent, and a skip
+# is never counted as a pass.
+
+_VERIFIER_PATH = _REPO_ROOT / ".ai" / "tools" / "verify_deployment_config.py"
+
+
+def _load_verifier() -> types.ModuleType:
+    """Load the tracked deployment verifier from ``.ai/tools`` in-process."""
+    spec = importlib.util.spec_from_file_location(
+        "verify_deployment_config", _VERIFIER_PATH
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the deployment verifier at {_VERIFIER_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture()
+def verifier() -> types.ModuleType:
+    """Return the loaded verifier module."""
+    return _load_verifier()
+
+
+def _clear_policy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove ambient capacity/timing controls so a case is reproducible."""
+    for name in _ALL_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def _policy_environment(**overrides: str) -> dict[str, str]:
+    """Return the default shared policy an owned render would project."""
+    values = {name: _DEFAULTS[name] for name in _CAPACITY_FIELDS}
+    values.update(_NEW_DEFAULTS)
+    values.update(overrides)
+    return values
+
+
+def _rendered_document(
+    *,
+    worker_overrides: dict[str, str] | None = None,
+    app_overrides: dict[str, str] | None = None,
+    worker_memory: int = 536870912,
+) -> dict[str, Any]:
+    """Return a synthetic parsed Compose document with the real service names."""
+    app = _policy_environment(**(app_overrides or {}))
+    worker = dict(app)
+    worker.update(worker_overrides or {})
+    db_memory = 1073741824
+    return {
+        "services": {
+            "app": {"environment": dict(app)},
+            "rq-worker": {
+                "environment": worker,
+                "mem_limit": str(worker_memory),
+                "memswap_limit": str(worker_memory * 2),
+                "deploy": {
+                    "resources": {
+                        "limits": {"memory": str(worker_memory), "cpus": "0.5"}
+                    }
+                },
+            },
+            "db": {
+                "environment": {},
+                "mem_limit": str(db_memory),
+                "memswap_limit": str(db_memory * 2),
+                "deploy": {
+                    "resources": {"limits": {"memory": str(db_memory), "cpus": "1.0"}}
+                },
+            },
+            "nginx": {"environment": {}},
+        }
+    }
+
+
+class _RenderRunner:
+    """Answer Compose renders and ``git rev-parse`` from a fixed mapping."""
+
+    def __init__(self, documents: dict[str, dict[str, Any]]) -> None:
+        self.documents = documents
+        self.calls: list[list[str]] = []
+        self.environments: list[dict[str, str]] = []
+
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+    ) -> tuple[int, str, str]:
+        arguments = list(argv)
+        self.calls.append(arguments)
+        self.environments.append(dict(env or {}))
+        if arguments[0] == "git":
+            return 0, "test-revision\n", ""
+        form = "base"
+        if str(_DEV_OVERRIDE) in arguments:
+            form = "base+dev"
+        elif "--profile" in arguments:
+            form = "base+production"
+        document = self.documents.get(form, self.documents["base"])
+        return 0, json.dumps(document), ""
+
+
+def _git_runner(
+    argv: Sequence[str],
+    *,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
+) -> tuple[int, str, str]:
+    """Answer ``git rev-parse`` only; any other call is unexpected."""
+    if list(argv)[0] == "git":
+        return 0, "test-revision\n", ""
+    raise AssertionError(f"unexpected command: {argv}")
+
+
+def _container_record(
+    service: str,
+    *,
+    memory: int,
+    swap: int,
+    cpus: float,
+    image: str = "postgres:18-bookworm",
+    environment: dict[str, str] | None = None,
+    status: str = "running",
+) -> dict[str, Any]:
+    """Return one ``docker inspect`` record for an owned disposable container."""
+    return {
+        "Id": f"probe-{service}",
+        "Name": f"/mkobi-config-verify-probe-{service}-1",
+        "State": {"Status": status},
+        "Config": {
+            "Image": image,
+            "Env": [f"{name}={value}" for name, value in (environment or {}).items()],
+            "Labels": {
+                "com.docker.compose.project": "mkobi-config-verify-probe",
+                "com.docker.compose.service": service,
+            },
+        },
+        "HostConfig": {
+            "Memory": memory,
+            "MemorySwap": swap,
+            "NanoCpus": int(cpus * 1_000_000_000),
+        },
+    }
+
+
+def _runtime_runner(
+    records: list[dict[str, Any]], *, max_connections: str = "100"
+):
+    """Answer the read-only Docker commands runtime mode issues."""
+
+    def run(
+        argv: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+    ) -> tuple[int, str, str]:
+        arguments = list(argv)
+        if arguments[0] == "git":
+            return 0, "test-revision\n", ""
+        if arguments[:2] == ["docker", "version"]:
+            return 0, "29.9.2\n", ""
+        if arguments[:2] == ["docker", "ps"]:
+            lines = "\n".join(json.dumps({"ID": record["Id"]}) for record in records)
+            return 0, (lines + "\n") if lines else "", ""
+        if arguments[:2] == ["docker", "inspect"]:
+            return 0, json.dumps(records), ""
+        if arguments[:2] == ["docker", "exec"]:
+            return 0, max_connections + "\n", ""
+        return 1, "", f"unexpected command: {arguments}"
+
+    return run
+
+
+def _report(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
+    """Return the sanitized JSON report printed by one run."""
+    return json.loads(capsys.readouterr().out)
+
+
+def _statuses(report: dict[str, Any]) -> dict[str, str]:
+    """Return ``check id -> status`` for one report."""
+    return {check["id"]: check["status"] for check in report["checks"]}
+
+
+def test_verifier_rendered_reports_effective_agreement_without_deployed_claims(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Agreement across roles and forms is clean, and no render is deployed proof."""
+    documents = {"base": _rendered_document()}
+    documents["base+dev"] = _rendered_document()
+    documents["base+production"] = _rendered_document()
+    runner = _RenderRunner(documents)
+
+    assert verifier.main(["rendered"], process_runner=runner, repo_root=_REPO_ROOT) == 0
+
+    report = _report(capsys)
+    statuses = _statuses(report)
+    assert report["verdict"] == "clean"
+    assert statuses["rendered.policy.roles.base"] == "pass"
+    assert statuses["rendered.policy.forms"] == "pass"
+    assert statuses["rendered.member_envelope"] == "pass"
+    assert statuses["rendered.migration_head"] == "pass"
+    assert statuses["rendered.check_integrity"] == "pass"
+    assert "is not evidence of what a deployment is running" in report["scope"]
+    assert report["evidence"]["forms"] == ["base", "base+dev", "base+production"]
+    # The render body is never recorded: only the sanitized policy is.
+    assert "environment" not in report["evidence"]
+    assert set(report["evidence"]["shared_policy"]) == {"app", "rq-worker"}
+
+
+def test_verifier_rendered_detects_a_deliberate_role_mismatch(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A policy that differs between the API and the worker is a finding."""
+    documents = {
+        form: _rendered_document(
+            worker_overrides={"MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS": "40"}
+        )
+        for form in ("base", "base+dev", "base+production")
+    }
+    runner = _RenderRunner(documents)
+
+    assert verifier.main(["rendered"], process_runner=runner, repo_root=_REPO_ROOT) == 1
+
+    report = _report(capsys)
+    statuses = _statuses(report)
+    assert report["verdict"] == "findings"
+    assert statuses["rendered.policy.roles.base"] == "fail"
+    mismatch = next(
+        check
+        for check in report["checks"]
+        if check["id"] == "rendered.policy.roles.base"
+    )
+    assert "role mismatch" in mismatch["detail"]
+    assert "MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS" in mismatch["detail"]
+
+
+def test_verifier_rendered_detects_a_member_count_above_the_envelope(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A member count past the derived ceiling is a finding, not a clamp."""
+    documents = {
+        form: _rendered_document(
+            app_overrides={"MANAGED_BATCH__MAX_MEMBERS": "658"},
+        )
+        for form in ("base", "base+dev", "base+production")
+    }
+    runner = _RenderRunner(documents)
+
+    assert verifier.main(["rendered"], process_runner=runner, repo_root=_REPO_ROOT) == 1
+    report = _report(capsys)
+    assert _statuses(report)["rendered.member_envelope"] == "fail"
+
+
+def test_verifier_rendered_scrubs_secrets_from_the_render_environment(
+    verifier: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No caller secret reaches the child process or the report."""
+    monkeypatch.setenv("DATABASE__PASSWORD", "caller-db-secret-value")
+    monkeypatch.setenv("JWT__SECRET_KEY", "caller-jwt-secret-value")
+    documents = {
+        form: _rendered_document()
+        for form in ("base", "base+dev", "base+production")
+    }
+    runner = _RenderRunner(documents)
+
+    assert verifier.main(["rendered"], process_runner=runner, repo_root=_REPO_ROOT) == 0
+
+    printed = capsys.readouterr().out
+    assert "caller-db-secret-value" not in printed
+    assert "caller-jwt-secret-value" not in printed
+    for arguments, environment in zip(
+        runner.calls, runner.environments, strict=True
+    ):
+        if arguments[:2] != ["docker", "compose"]:
+            continue
+        assert environment["DATABASE__PASSWORD"] == "config-verify-placeholder"
+        assert environment["JWT__SECRET_KEY"] != "caller-jwt-secret-value"
+    assert "DATABASE__PASSWORD" not in printed
+    sanitized = verifier._sanitize_environment(
+        {"DATABASE__PASSWORD": "x", "MANAGED_BATCH__MAX_MEMBERS": "64"}
+    )
+    assert sanitized == {"MANAGED_BATCH__MAX_MEMBERS": "64"}
+
+
+def test_verifier_local_reports_invalid_selected_values_as_findings(
+    verifier: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An incoherent selected policy is a finding, not a crash or a pass."""
+    _clear_policy_environment(monkeypatch)
+    monkeypatch.setenv("MANAGED_BATCH__CHUNK_ROWS", "3000")
+    monkeypatch.setenv("MANAGED_BATCH__MAX_AGGREGATE_ROWS", "1000")
+
+    exit_code = verifier.main(
+        ["local"], process_runner=_git_runner, repo_root=_REPO_ROOT
+    )
+
+    report = _report(capsys)
+    assert exit_code == 1
+    assert _statuses(report)["local.settings.managed_batch"] == "fail"
+    assert _statuses(report)["local.migration_head"] == "pass"
+
+
+def test_verifier_local_detects_a_stale_schema_target(
+    verifier: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A head that no longer matches the pinned release target is a finding."""
+    _clear_policy_environment(monkeypatch)
+    root = tmp_path / "repo"
+    (root / "alembic" / "versions").mkdir(parents=True)
+    (root / "src" / "mkobi" / "db" / "models").mkdir(parents=True)
+    (root / "tests" / "dashboard_packages").mkdir(parents=True)
+    shutil.copy(
+        _REPO_ROOT
+        / "alembic/versions/000000000006_relax_managed_batch_inventory_constraints.py",
+        root / "alembic" / "versions"
+        / "000000000006_relax_managed_batch_inventory_constraints.py",
+    )
+    shutil.copy(
+        _REPO_ROOT / "src/mkobi/db/models/ingestion_batch.py",
+        root / "src" / "mkobi" / "db" / "models" / "ingestion_batch.py",
+    )
+    (root / "tests" / "dashboard_packages" / "theiss_installed_release_check.py").write_text(
+        'PINNED_MIGRATION_HEAD = "000000000005"\n', encoding="utf-8"
+    )
+
+    exit_code = verifier.main(["local"], process_runner=_git_runner, repo_root=root)
+
+    report = _report(capsys)
+    assert exit_code == 1
+    statuses = _statuses(report)
+    assert statuses["local.migration_head"] == "fail"
+    assert statuses["local.check_integrity"] == "pass"
+    stale = next(
+        check for check in report["checks"] if check["id"] == "local.migration_head"
+    )
+    assert "stale schema target" in stale["detail"]
+
+
+def _trust_host_runtime(verifier: types.ModuleType) -> None:
+    """Treat the injecting test process as the host, not the tools container.
+
+    The real guard refuses runtime mode inside a container without a Docker
+    socket, which is exactly where the container lane runs. The seam under test
+    is the Docker process runner, so the environment guard is bypassed here and
+    covered by its own predicate test.
+    """
+    verifier._host_runtime_guard = lambda: None
+
+
+def test_verifier_refuses_runtime_inside_the_credential_free_container(
+    verifier: types.ModuleType,
+) -> None:
+    """The host-only rule is enforced by a pure predicate over the environment."""
+    refuses = verifier._refuses_as_tools_container
+    assert refuses(in_container=True, socket_present=False, docker_host=None) is True
+    assert refuses(in_container=True, socket_present=True, docker_host=None) is False
+    assert (
+        refuses(in_container=True, socket_present=False, docker_host="tcp://host:2375")
+        is False
+    )
+    assert refuses(in_container=False, socket_present=False, docker_host=None) is False
+
+
+def test_verifier_runtime_unavailable_is_never_clean(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An owned project with no containers is unavailable, never a pass."""
+    _trust_host_runtime(verifier)
+    runner = _runtime_runner([])
+
+    exit_code = verifier.main(
+        ["runtime", "-Project", "mkobi-config-verify-probe", "-ExpectedMemoryBytes", "1"],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+
+    report = _report(capsys)
+    assert exit_code == 2
+    assert report["verdict"] == "unavailable"
+    assert _statuses(report)["runtime.project"] == "unavailable"
+
+
+def test_verifier_runtime_distinguishes_mismatch_from_agreement(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The same owned probe is a finding when it drifts and clean when it agrees."""
+    _trust_host_runtime(verifier)
+    records = [
+        _container_record("db", memory=536870912, swap=1073741824, cpus=0.5)
+    ]
+    runner = _runtime_runner(records)
+
+    mismatched = verifier.main(
+        [
+            "runtime",
+            "-Project",
+            "mkobi-config-verify-probe",
+            "-ExpectedMemoryBytes",
+            "268435456",
+        ],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+    mismatch_report = _report(capsys)
+    assert mismatched == 1
+    assert _statuses(mismatch_report)["runtime.resources"] == "fail"
+    detail = next(
+        check
+        for check in mismatch_report["checks"]
+        if check["id"] == "runtime.resources"
+    )["detail"]
+    assert "268435456" in detail and "536870912" in detail
+
+    agreeing = verifier.main(
+        [
+            "runtime",
+            "-Project",
+            "mkobi-config-verify-probe",
+            "-ExpectedMemoryBytes",
+            "536870912",
+            "-ExpectedMemorySwapBytes",
+            "1073741824",
+            "-ExpectedCpus",
+            "0.5",
+        ],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+    agreement_report = _report(capsys)
+    assert agreeing == 0
+    assert _statuses(agreement_report)["runtime.resources"] == "pass"
+    assert agreement_report["verdict"] == "clean"
+
+
+def test_verifier_runtime_relates_replica_pool_to_store_capacity(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Known replica/process inputs either fit the store or are a finding."""
+    _trust_host_runtime(verifier)
+    records = [
+        _container_record(
+            "db",
+            memory=536870912,
+            swap=1073741824,
+            cpus=0.5,
+            environment={"DATABASE__POOL_SIZE": "10", "DATABASE__MAX_OVERFLOW": "20"},
+        )
+    ]
+    runner = _runtime_runner(records, max_connections="100")
+
+    fitting = verifier.main(
+        [
+            "runtime",
+            "-Project",
+            "mkobi-config-verify-probe",
+            "-AppReplicas",
+            "1",
+            "-WorkerReplicas",
+            "1",
+            "-PoolSize",
+            "10",
+            "-MaxOverflow",
+            "20",
+        ],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+    fitting_report = _report(capsys)
+    assert fitting == 0
+    assert _statuses(fitting_report)["runtime.postgres_capacity"] == "pass"
+
+    oversubscribed = verifier.main(
+        [
+            "runtime",
+            "-Project",
+            "mkobi-config-verify-probe",
+            "-AppReplicas",
+            "4",
+            "-WorkerReplicas",
+            "4",
+            "-PoolSize",
+            "10",
+            "-MaxOverflow",
+            "20",
+        ],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+    oversubscribed_report = _report(capsys)
+    assert oversubscribed == 1
+    assert _statuses(oversubscribed_report)["runtime.postgres_capacity"] == "fail"
+
+
+def test_verifier_rejects_the_shared_projects_and_unspecified_expectations(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Reserved project names and empty runtime expectations are usage errors."""
+    called: list[Sequence[str]] = []
+
+    def runner(
+        argv: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+    ) -> tuple[int, str, str]:
+        called.append(argv)
+        return 0, "", ""
+
+    for project in ("mkobi", "mkobi-test"):
+        assert (
+            verifier.main(
+                ["runtime", "-Project", project, "-ExpectedMemoryBytes", "1"],
+                process_runner=runner,
+                repo_root=_REPO_ROOT,
+            )
+            == 3
+        )
+    assert (
+        verifier.main(
+            ["runtime", "-Project", "mkobi-config-verify-probe"],
+            process_runner=runner,
+            repo_root=_REPO_ROOT,
+        )
+        == 3
+    )
+    assert called == []
+    assert capsys.readouterr().out == ""
+
+
+@_requires_docker
+def test_verifier_rendered_uses_the_real_compose_cli() -> None:
+    """The real CLI renders every form without a daemon and reports clean."""
+    verifier = _load_verifier()
+
+    assert verifier.main(["rendered"], repo_root=_REPO_ROOT) == 0
