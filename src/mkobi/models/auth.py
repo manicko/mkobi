@@ -1,10 +1,10 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from uuid import UUID
 
 from mkobi.models.enums import RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
-from mkobi.utils.validators import validate_password_or_raise
+from mkobi.utils.validators import password_policy_schema_extra, validate_password_or_raise
 
 
 class LoginRequest(BaseModel):
@@ -115,7 +115,7 @@ class RegisterRequest(BaseModel):
     """Register request model."""
 
     email: EmailStr
-    password: str
+    password: str = Field(json_schema_extra=password_policy_schema_extra)
     role: UserRole = UserRole.VIEWER
 
     model_config = ConfigDict(
@@ -197,7 +197,7 @@ class ChangePasswordRequest(BaseModel):
     """Password change request model."""
 
     current_password: str
-    new_password: str
+    new_password: str = Field(json_schema_extra=password_policy_schema_extra)
     confirm_password: str
 
     model_config = ConfigDict(

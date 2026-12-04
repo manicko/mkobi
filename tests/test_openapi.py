@@ -577,3 +577,69 @@ class TestSharedListPaginationContractOpenAPI:
         assert limit["maximum"] == 100
         assert limit["default"] != DEFAULT_LIST_LIMIT
         assert limit["maximum"] != MAX_LIST_LIMIT
+
+
+class TestFormContractConstraintProjectionOpenAPI:
+    """Task 225: the form-contract projection is published and server-owned.
+
+    The dashboard description bound is one named constant shared by the create
+    and update DTOs, and the password policy is published as explicit field
+    metadata because JSON Schema keywords cannot express it. Both are the exact
+    source the TypeScript contract generator projects, so this pins them in the
+    published document rather than trusting the Python declaration alone.
+    """
+
+    def test_dashboard_description_maximum_is_shared_and_published(self) -> None:
+        """Both DTOs publish one description ``maxLength``, 200."""
+        from mkobi.main import app
+        from mkobi.models.dashboard import DASHBOARD_DESCRIPTION_MAX_LENGTH
+
+        assert DASHBOARD_DESCRIPTION_MAX_LENGTH == 200
+
+        schema = app.openapi()
+        schemas = schema["components"]["schemas"]
+        for name in ("DashboardCreate", "DashboardUpdate"):
+            description = schemas[name]["properties"]["description"]
+            string_branch = next(
+                branch
+                for branch in description["anyOf"]
+                if branch.get("type") == "string"
+            )
+            assert string_branch["maxLength"] == DASHBOARD_DESCRIPTION_MAX_LENGTH
+
+    def test_password_policy_metadata_is_published_by_the_server_validator(
+        self,
+    ) -> None:
+        """Every password field publishes the validator-owned policy metadata."""
+        from mkobi.core.security import MAX_PASSWORD_LENGTH
+        from mkobi.main import app
+        from mkobi.utils.validators import (
+            PASSWORD_MIN_LENGTH,
+            PASSWORD_REQUIRES_ASCII_LETTER,
+            PASSWORD_REQUIRES_DECIMAL_DIGIT,
+        )
+
+        expected = {
+            "minLength": PASSWORD_MIN_LENGTH,
+            "maxBytes": MAX_PASSWORD_LENGTH,
+            "requiresAsciiLetter": PASSWORD_REQUIRES_ASCII_LETTER,
+            "requiresDecimalDigit": PASSWORD_REQUIRES_DECIMAL_DIGIT,
+        }
+        # Pin the literal published values as well, so a silent change to the
+        # constants behind the metadata still fails here.
+        assert expected == {
+            "minLength": 8,
+            "maxBytes": 72,
+            "requiresAsciiLetter": True,
+            "requiresDecimalDigit": True,
+        }
+
+        schema = app.openapi()
+        schemas = schema["components"]["schemas"]
+        for name, field in (
+            ("RegisterRequest", "password"),
+            ("ChangePasswordRequest", "new_password"),
+            ("UserCreateRequest", "password"),
+        ):
+            policy = schemas[name]["properties"][field]["x-password-policy"]
+            assert policy == expected

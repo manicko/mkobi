@@ -875,7 +875,13 @@
           },
           "new_password": {
             "title": "New Password",
-            "type": "string"
+            "type": "string",
+            "x-password-policy": {
+              "maxBytes": 72,
+              "minLength": 8,
+              "requiresAsciiLetter": true,
+              "requiresDecimalDigit": true
+            }
           }
         },
         "required": [
@@ -6438,7 +6444,13 @@
           },
           "password": {
             "title": "Password",
-            "type": "string"
+            "type": "string",
+            "x-password-policy": {
+              "maxBytes": 72,
+              "minLength": 8,
+              "requiresAsciiLetter": true,
+              "requiresDecimalDigit": true
+            }
           },
           "role": {
             "$ref": "#/components/schemas/UserRole",
@@ -6981,7 +6993,13 @@
           },
           "password": {
             "title": "Password",
-            "type": "string"
+            "type": "string",
+            "x-password-policy": {
+              "maxBytes": 72,
+              "minLength": 8,
+              "requiresAsciiLetter": true,
+              "requiresDecimalDigit": true
+            }
           },
           "role": {
             "$ref": "#/components/schemas/UserRole"

@@ -10,6 +10,12 @@ from mkobi.models.enums import DashboardPermission, GraphType
 from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
 from mkobi.models.layout import LayoutRead
 
+# The single published bound for a dashboard description. ``DashboardCreate`` and
+# ``DashboardUpdate`` both point at it so the write contract cannot diverge
+# between create and update. The contract generator projects this bound into the
+# client form schema (task 225), so it is the one authority for the number.
+DASHBOARD_DESCRIPTION_MAX_LENGTH: int = 200
+
 
 class EvaluableFilterType(StrEnum):
     """The closed vocabulary of filter controls the aggregate read can evaluate.
@@ -128,7 +134,7 @@ class DashboardCreate(BaseModel):
     """Model for creating new dashboard."""
 
     name: str
-    description: str | None = Field(None, max_length=200)
+    description: str | None = Field(None, max_length=DASHBOARD_DESCRIPTION_MAX_LENGTH)
     config: DashboardWriteConfig = DashboardWriteConfig(graph_types=[GraphType.BAR])
     layout_id: UUID | None = None
 
@@ -214,7 +220,7 @@ class DashboardUpdate(BaseModel):
     """Model for updating dashboard."""
 
     name: str | None = None
-    description: str | None = Field(None, max_length=200)
+    description: str | None = Field(None, max_length=DASHBOARD_DESCRIPTION_MAX_LENGTH)
     config: DashboardWriteConfig | None = None
     layout_id: UUID | None = None
 

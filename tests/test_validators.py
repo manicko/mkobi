@@ -221,3 +221,94 @@ class TestPasswordByteBudget:
         assert len(password.encode("utf-8")) > MAX_PASSWORD_LENGTH
         with pytest.raises(ValueError):
             validate_password_or_raise(password)
+
+
+class TestFormContractServiceBoundaries:
+    """Task 225: the description and password limits hold at the DTO boundary.
+
+    These are the contract the client form mirrors: the dashboard description is
+    bounded in Unicode code points (Python ``len``), while the password is
+    bounded in UTF-8 bytes. Constructing the request models exercises the exact
+    validation a live request reaches, not the helper in isolation.
+    """
+
+    def test_dashboard_description_of_200_code_points_is_accepted(self):
+        """Exactly the published bound is accepted by create and update."""
+        from mkobi.models.dashboard import DashboardCreate, DashboardUpdate
+
+        description = "a" * 200
+        assert DashboardCreate(name="Valid name", description=description).description == description
+        assert DashboardUpdate(description=description).description == description
+
+    def test_dashboard_description_of_201_code_points_is_refused(self):
+        """One code point over the bound is refused by create and update."""
+        from pydantic import ValidationError
+
+        from mkobi.models.dashboard import DashboardCreate, DashboardUpdate
+
+        description = "a" * 201
+        with pytest.raises(ValidationError):
+            DashboardCreate(name="Valid name", description=description)
+        with pytest.raises(ValidationError):
+            DashboardUpdate(description=description)
+
+    def test_astral_description_counts_code_points_not_utf16_units(self):
+        """200 astral characters (400 UTF-16 units) are accepted; 201 are not.
+
+        This proves the server bound is code points: a UTF-16-unit count would
+        reject 200 emoji at 400 units.
+        """
+        from pydantic import ValidationError
+
+        from mkobi.models.dashboard import DashboardCreate
+
+        accepted = "😀" * 200
+        assert len(accepted) == 200
+        assert DashboardCreate(name="Valid name", description=accepted).description == accepted
+
+        refused = "😀" * 201
+        with pytest.raises(ValidationError):
+            DashboardCreate(name="Valid name", description=refused)
+
+    def test_password_at_72_bytes_is_accepted_at_the_request_boundary(self):
+        """A 72-byte ASCII password is accepted by the register DTO."""
+        from mkobi.models.auth import RegisterRequest
+
+        password = "a" * (MAX_PASSWORD_LENGTH - 1) + "1"
+        assert len(password.encode("utf-8")) == MAX_PASSWORD_LENGTH
+        request = RegisterRequest(email="user@example.com", password=password)
+        assert request.password == password
+
+    def test_password_at_73_bytes_is_refused_at_the_request_boundary(self):
+        """One byte over the budget is refused by the register DTO."""
+        from pydantic import ValidationError
+
+        from mkobi.models.auth import RegisterRequest
+
+        password = "a" * MAX_PASSWORD_LENGTH + "1"
+        assert len(password.encode("utf-8")) == MAX_PASSWORD_LENGTH + 1
+        with pytest.raises(ValidationError):
+            RegisterRequest(email="user@example.com", password=password)
+
+    def test_multibyte_password_over_the_byte_budget_is_refused(self):
+        """A 72-code-point password over 72 bytes is refused at the boundary."""
+        from pydantic import ValidationError
+
+        from mkobi.models.auth import RegisterRequest
+
+        password = ("я" * 69) + "ab1"
+        assert len(password) == 72
+        assert len(password.encode("utf-8")) > MAX_PASSWORD_LENGTH
+        with pytest.raises(ValidationError):
+            RegisterRequest(email="user@example.com", password=password)
+
+    def test_missing_letter_and_missing_digit_are_refused(self):
+        """The ASCII-letter and decimal-digit rules are enforced at the boundary."""
+        from pydantic import ValidationError
+
+        from mkobi.models.auth import RegisterRequest
+
+        with pytest.raises(ValidationError):
+            RegisterRequest(email="user@example.com", password="12345678")
+        with pytest.raises(ValidationError):
+            RegisterRequest(email="user@example.com", password="abcdefgh")

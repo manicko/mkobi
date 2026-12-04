@@ -1,9 +1,9 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
 from uuid import UUID
 
 from mkobi.models.enums import UserRole
-from mkobi.utils.validators import validate_password_or_raise
+from mkobi.utils.validators import password_policy_schema_extra, validate_password_or_raise
 
 
 class UserBase(BaseModel):
@@ -133,7 +133,7 @@ class UserCreateRequest(BaseModel):
     """Request model for creating a new user."""
 
     email: EmailStr
-    password: str
+    password: str = Field(json_schema_extra=password_policy_schema_extra)
     role: UserRole
 
     model_config = ConfigDict(

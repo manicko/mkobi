@@ -83,8 +83,25 @@ describe('createDashboardSchema', () => {
     expect(result.success).toBe(false)
   })
 
-  it('rejects description longer than 500 characters', () => {
-    const result = createDashboardSchema.safeParse({ name: 'Valid', description: 'a'.repeat(501) })
+  it('accepts a description of exactly 200 code points', () => {
+    const result = createDashboardSchema.safeParse({ name: 'Valid', description: 'a'.repeat(200) })
+    expect(result.success).toBe(true)
+  })
+
+  it('rejects a description of 201 code points', () => {
+    const result = createDashboardSchema.safeParse({ name: 'Valid', description: 'a'.repeat(201) })
+    expect(result.success).toBe(false)
+  })
+
+  it('counts an astral character as one code point, not two UTF-16 units', () => {
+    // 200 emoji are 400 UTF-16 units but 200 code points: the server accepts
+    // them, so the client must too.
+    expect(createDashboardSchema.safeParse({ name: 'Valid', description: '😀'.repeat(200) }).success).toBe(true)
+    expect(createDashboardSchema.safeParse({ name: 'Valid', description: '😀'.repeat(201) }).success).toBe(false)
+  })
+
+  it('rejects a description containing an unpaired surrogate', () => {
+    const result = createDashboardSchema.safeParse({ name: 'Valid', description: 'ok\uD800' })
     expect(result.success).toBe(false)
   })
 
@@ -122,6 +139,28 @@ describe('updateDashboardSchema', () => {
   it('accepts partial update with description only', () => {
     const result = updateDashboardSchema.safeParse({ description: 'Updated description' })
     expect(result.success).toBe(true)
+  })
+
+  it('accepts an update description of exactly 200 code points', () => {
+    const result = updateDashboardSchema.safeParse({ description: 'a'.repeat(200) })
+    expect(result.success).toBe(true)
+  })
+
+  it('rejects an update description of 201 code points', () => {
+    // F-7: the update schema used to allow 500 characters against a server bound
+    // of 200, so the admin edit form sent requests the server refused with 422.
+    const result = updateDashboardSchema.safeParse({ description: 'a'.repeat(201) })
+    expect(result.success).toBe(false)
+  })
+
+  it('counts an astral update description by code point', () => {
+    expect(updateDashboardSchema.safeParse({ description: '😀'.repeat(200) }).success).toBe(true)
+    expect(updateDashboardSchema.safeParse({ description: '😀'.repeat(201) }).success).toBe(false)
+  })
+
+  it('rejects an update description containing an unpaired surrogate', () => {
+    const result = updateDashboardSchema.safeParse({ description: 'ok\uDC00' })
+    expect(result.success).toBe(false)
   })
 
   it('accepts empty object (all fields optional)', () => {
@@ -172,7 +211,15 @@ describe('grantAccessSchema', () => {
 })
 
 describe('changePasswordSchema', () => {
-  it('accepts matching passwords', () => {
+  function parseNewPassword(newPassword: string) {
+    return changePasswordSchema.safeParse({
+      current_password: 'oldpass123',
+      new_password: newPassword,
+      confirm_password: newPassword,
+    })
+  }
+
+  it('accepts matching passwords that satisfy the generated policy', () => {
     const result = changePasswordSchema.safeParse({
       current_password: 'oldpass123',
       new_password: 'newpassword123',
@@ -181,16 +228,72 @@ describe('changePasswordSchema', () => {
     expect(result.success).toBe(true)
   })
 
-  it('imposes no complexity rule beyond what the server declares', () => {
-    // The server is authoritative for password rules. The client previously
-    // required an uppercase letter; that rule is dropped. A password without
-    // an uppercase letter is accepted client-side and the server decides.
-    const result = changePasswordSchema.safeParse({
-      current_password: 'oldpass123',
-      new_password: 'nouppercase123',
-      confirm_password: 'nouppercase123',
-    })
-    expect(result.success).toBe(true)
+  it('enforces the server letter rule the client used to omit', () => {
+    // F-6 (intentional reversal): this test used to assert the client added no
+    // complexity rule beyond length + a digit. The mirror is now generated from
+    // server-owned metadata (`x-password-policy`), so enforcing the server's
+    // ASCII-letter rule is drift-free and the server remains authoritative.
+    const result = parseNewPassword('12345678')
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toContain(
+        'Password must contain at least one letter',
+      )
+    }
+  })
+
+  it('requires a decimal digit, matching Python \\d', () => {
+    const result = parseNewPassword('abcdefgh')
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toContain(
+        'Password must contain at least one digit',
+      )
+    }
+  })
+
+  it('accepts a non-ASCII decimal digit (Python \\d semantics)', () => {
+    // U+0660 ARABIC-INDIC DIGIT ZERO is a `\p{Nd}` decimal digit.
+    expect(parseNewPassword('abcdefgh\u0660').success).toBe(true)
+  })
+
+  it('accepts a 72-byte password and rejects a 73-byte password', () => {
+    const atLimit = 'a'.repeat(71) + '1'
+    expect(new TextEncoder().encode(atLimit).length).toBe(72)
+    expect(parseNewPassword(atLimit).success).toBe(true)
+
+    const overLimit = 'a'.repeat(72) + '1'
+    expect(new TextEncoder().encode(overLimit).length).toBe(73)
+    expect(parseNewPassword(overLimit).success).toBe(false)
+  })
+
+  it('rejects a multibyte password over the 72-byte budget', () => {
+    const password = 'я'.repeat(69) + 'ab1'
+    expect(new TextEncoder().encode(password).length).toBeGreaterThan(72)
+    const result = parseNewPassword(password)
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toContain(
+        'Password is too long: at most 72 bytes are allowed',
+      )
+    }
+  })
+
+  it('counts the 8-code-point minimum by code point, not UTF-16 unit', () => {
+    // Eight code points: six astral characters (12 UTF-16 units) plus 'a1'.
+    expect(parseNewPassword('😀'.repeat(6) + 'a1').success).toBe(true)
+    // Seven code points: five astral characters plus 'a1' is below the minimum.
+    expect(parseNewPassword('😀'.repeat(5) + 'a1').success).toBe(false)
+  })
+
+  it('rejects an unpaired surrogate instead of coercing it to U+FFFD', () => {
+    const result = parseNewPassword('abcdefg1\uD800')
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toContain(
+        'Password contains invalid characters',
+      )
+    }
   })
 
   it('rejects when new_password and confirm_password do not match', () => {
@@ -206,13 +309,14 @@ describe('changePasswordSchema', () => {
     }
   })
 
-  it('rejects new_password shorter than 8 characters', () => {
-    const result = changePasswordSchema.safeParse({
-      current_password: 'oldpass123',
-      new_password: 'short',
-      confirm_password: 'short',
-    })
+  it('rejects new_password shorter than 8 code points', () => {
+    const result = parseNewPassword('short')
     expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toContain(
+        'Password must be at least 8 characters',
+      )
+    }
   })
 
   it('rejects empty current_password', () => {
