@@ -2,9 +2,11 @@ import functools
 import importlib.metadata
 import logging
 import os
+from collections.abc import Collection, Hashable, Mapping
+from enum import StrEnum
 from pathlib import Path
-from collections.abc import Collection, Hashable
-from typing import Any, ClassVar, Final, cast
+from types import MappingProxyType
+from typing import Any, ClassVar, Final, TypedDict, cast
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, PostgresDsn, ValidationInfo, field_validator, model_validator
@@ -257,18 +259,171 @@ class SecretsFileSource(PydanticBaseSettingsSource):
         return "SecretsFileSource()"
 
 
+# --- Settings metadata -------------------------------------------------------
+#
+# The configuration management standard
+# (docs/06-backend/configuration-management-standard.md) requires every
+# meaningful setting to carry classification, unit, disclosure, owner, restart
+# and dependency metadata, and a generated inventory to read it from the owning
+# definition rather than from a second registry. The carrier is
+# ``json_schema_extra``: a settings-model group default plus per-field
+# exceptions. It holds metadata only - never a value, a default or a secret - so
+# reading it cannot disclose configuration. The catalog generator
+# (``.ai/tools/generate_config_catalog.py``) merges three layers, weakest first,
+# and derives everything else (owner, ENV name, default, range, sources and the
+# Compose projection) from the field itself:
+#
+# 1. ``SETTING_METADATA_DEFAULTS`` - this module,
+# 2. the settings model's group metadata (``SETTING_METADATA_KEY`` in
+#    ``model_config["json_schema_extra"]``),
+# 3. the individual ``Field(json_schema_extra=...)``.
+
+SETTING_METADATA_KEY: Final[str] = "mkobi_settings"
+
+
+class SettingClassification(StrEnum):
+    """Classification vocabulary of the configuration management standard."""
+
+    OPERATIONAL = "operational"
+    INFRASTRUCTURE = "infrastructure"
+    INTERNAL = "internal"
+    DERIVED = "derived"
+    CONTRACT = "contract"
+    DESIGN = "design"
+    SECRET = "secret"
+
+
+class SettingVisibility(StrEnum):
+    """Disclosure vocabulary: who may read the effective value."""
+
+    PUBLIC = "public"
+    OPERATOR = "operator"
+    INTERNAL = "internal"
+    SECRET = "secret"
+
+
+class SettingRestart(StrEnum):
+    """How a changed value takes effect.
+
+    ``PROCESS`` means the value is read once at settings construction, so a new
+    process picks it up. ``SERVICE`` means the key is projected into a Compose
+    service environment, so changing it needs the service recreated - a restart
+    does not re-read the environment.
+    """
+
+    PROCESS = "process"
+    SERVICE = "service"
+
+
+class SettingMetadata(TypedDict, total=False):
+    """Typed metadata override declared by one group or one field.
+
+    Every key is optional because each layer states only its exceptions and the
+    generator merges the layers over ``SETTING_METADATA_DEFAULTS``. The mapping
+    never carries a value, a default or a secret.
+    """
+
+    classification: SettingClassification
+    unit: str
+    visibility: SettingVisibility
+    restart: SettingRestart
+    consumers: tuple[str, ...]
+    dependencies: tuple[str, ...]
+    valid_range: str
+    default_expression: str
+
+
+# The weakest metadata layer. ``owner`` is absent on purpose: the generator
+# derives it from the declaring model so the two can never disagree.
+SETTING_METADATA_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType({
+    "classification": SettingClassification.OPERATIONAL,
+    "unit": "text",
+    "visibility": SettingVisibility.OPERATOR,
+    "restart": SettingRestart.PROCESS,
+    "consumers": (),
+    "dependencies": (),
+})
+
+
+def setting_field_metadata(metadata: SettingMetadata) -> dict[str, Any]:
+    """Return a ``Field(json_schema_extra=...)`` payload for one field.
+
+    Args:
+        metadata: The field's exception layer.
+
+    Returns:
+        dict[str, Any]: The ``json_schema_extra`` mapping.
+    """
+    return {SETTING_METADATA_KEY: dict(metadata)}
+
+
+def setting_group_metadata(metadata: SettingMetadata) -> dict[str, Any]:
+    """Return a ``model_config`` fragment declaring a settings group default.
+
+    Args:
+        metadata: The group's default layer.
+
+    Returns:
+        dict[str, Any]: A ``{"json_schema_extra": ...}`` fragment to unpack into
+            the model config.
+    """
+    return {"json_schema_extra": {SETTING_METADATA_KEY: dict(metadata)}}
+
+
 class DatabaseSettings(BaseModel):
     """Database connection settings."""
 
-    host: str = "localhost"
-    port: int = 5432
-    dbname: str = "bidb"
-    user: str = "mkobi_app"
-    password: str | None = None
-    test_dbname: str = "bidb_test"
+    host: str = Field(
+        default="localhost",
+        json_schema_extra=setting_field_metadata({"unit": "host"}),
+    )
+    port: int = Field(
+        default=5432,
+        json_schema_extra=setting_field_metadata({"unit": "port"}),
+    )
+    dbname: str = Field(
+        default="bidb",
+        json_schema_extra=setting_field_metadata({"unit": "identifier"}),
+    )
+    user: str = Field(
+        default="mkobi_app",
+        json_schema_extra=setting_field_metadata({"unit": "role"}),
+    )
+    password: str | None = Field(
+        default=None,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.SECRET,
+            "visibility": SettingVisibility.SECRET,
+            "unit": "secret",
+        }),
+    )
+    test_dbname: str = Field(
+        default="bidb_test",
+        json_schema_extra=setting_field_metadata({
+            "visibility": SettingVisibility.INTERNAL,
+            "unit": "identifier",
+            "consumers": ("db/starter.py",),
+        }),
+    )
     # Admin credentials for database administration operations (test DB creation)
-    admin_user: str = "postgres"
-    admin_password: str | None = None
+    admin_user: str = Field(
+        default="postgres",
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.SECRET,
+            "visibility": SettingVisibility.SECRET,
+            "unit": "role",
+            "consumers": ("db/starter.py",),
+        }),
+    )
+    admin_password: str | None = Field(
+        default=None,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.SECRET,
+            "visibility": SettingVisibility.SECRET,
+            "unit": "secret",
+            "consumers": ("db/starter.py",),
+        }),
+    )
     # Transaction-scoped bound on the aggregate-rebuild advisory-lock wait
     # (DATABASE__LOCK_TIMEOUT_MS). 180 000 ms is comfortably above a 100 MB upload
     # plus aggregation, and - the binding reason - below the 30-minute
@@ -282,7 +437,15 @@ class DatabaseSettings(BaseModel):
     # ``mkobi.workers.data_worker.require_finite_rebuild_lock_wait``. A negative
     # value, which previously reached PostgreSQL and failed there, is now refused
     # at construction.
-    lock_timeout_ms: int = Field(default=180_000, ge=0)  # DATABASE__LOCK_TIMEOUT_MS
+    lock_timeout_ms: int = Field(
+        default=180_000,
+        ge=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "milliseconds",
+            "dependencies": ("stale_processing_timeout_minutes",),
+            "consumers": ("db/advisory_lock.py", "workers/data_worker.py"),
+        }),
+    )  # DATABASE__LOCK_TIMEOUT_MS
 
     # Application connection-pool settings. Field names are the unprefixed
     # SQLAlchemy keywords so the settings-to-engine mapping is 1:1 and greppable
@@ -293,28 +456,75 @@ class DatabaseSettings(BaseModel):
     # silently discards max_overflow*, so an operator writing 0 meaning "no
     # pooling" gets the opposite. The validator below refuses it and points at
     # NullPool, which is the supported way to express "no pooling".
-    pool_size: int = Field(default=10, le=500)  # DATABASE__POOL_SIZE
+    pool_size: int = Field(
+        default=10,
+        le=500,
+        json_schema_extra=setting_field_metadata({
+            "unit": "connections",
+            "valid_range": "1..500; 0 is refused by validate_pool_size_not_unbounded",
+            "dependencies": ("database.max_overflow",),
+            "consumers": ("db/session.py",),
+        }),
+    )  # DATABASE__POOL_SIZE
     # max_overflow=0 is legitimate - a strict cap that permits no overflow - so
     # unlike pool_size it is not refused. That asymmetry is why the two fields
     # carry different validation shapes.
-    max_overflow: int = Field(default=20, ge=0, le=500)  # DATABASE__MAX_OVERFLOW
+    max_overflow: int = Field(
+        default=20,
+        ge=0,
+        le=500,
+        json_schema_extra=setting_field_metadata({
+            "unit": "connections",
+            "consumers": ("db/session.py",),
+        }),
+    )  # DATABASE__MAX_OVERFLOW
     # ge=1 is not arbitrary: the async pool's get() is asyncio.wait_for(q.get(),
     # timeout), and wait_for(coro, 0) on an unready future raises in ~0.2 ms. So
     # pool_timeout=0 means "fail immediately, never queue" - every burst becomes
     # an instant 500 - and not the intuitive "wait forever".
-    pool_timeout: int = Field(default=30, ge=1, le=300)  # DATABASE__POOL_TIMEOUT
+    pool_timeout: int = Field(
+        default=30,
+        ge=1,
+        le=300,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "consumers": ("db/session.py",),
+        }),
+    )  # DATABASE__POOL_TIMEOUT
     # -1 is SQLAlchemy's own sentinel and the value effective today (the setting
     # was absent, so no recycled connection ever expired). Allowing -1 keeps
     # rollout a no-op; the recommended production value (300 s) is documentation
     # only. le=86_400 is a managed-proxy 24-hour hard cap on client connection
     # lifetime, not an invented bound.
-    pool_recycle: int = Field(default=-1, ge=-1, le=86_400)  # DATABASE__POOL_RECYCLE
+    pool_recycle: int = Field(
+        default=-1,
+        ge=-1,
+        le=86_400,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "consumers": ("db/session.py",),
+        }),
+    )  # DATABASE__POOL_RECYCLE
     # Pure observability label attached to every backend as the PostgreSQL
     # application_name. It was unset project-wide, so the standard per-application
     # breakdown query collapsed every connection into one (blank) row.
-    application_name: str = "mkobi-app"  # DATABASE__APPLICATION_NAME
+    application_name: str = Field(
+        default="mkobi-app",
+        json_schema_extra=setting_field_metadata({
+            "unit": "label",
+            "consumers": ("db/session.py",),
+        }),
+    )  # DATABASE__APPLICATION_NAME
 
-    model_config = {"extra": "ignore"}
+    model_config = {
+        "extra": "ignore",
+        **setting_group_metadata({
+            "classification": SettingClassification.INFRASTRUCTURE,
+            "unit": "text",
+            "restart": SettingRestart.SERVICE,
+            "consumers": ("db/session.py",),
+        }),
+    }
 
     @property
     def database_url(self) -> PostgresDsn:
@@ -412,10 +622,37 @@ class DatabaseSettings(BaseModel):
 class JWTSettings(BaseModel):
     """JWT authentication settings."""
 
-    secret_key: str | None = None
-    algorithm: str = "HS256"
-    access_token_expire_minutes: int = 15
-    refresh_token_expire_minutes: int = 10080
+    secret_key: str | None = Field(
+        default=None,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.SECRET,
+            "visibility": SettingVisibility.SECRET,
+            "restart": SettingRestart.SERVICE,
+            "unit": "secret",
+        }),
+    )
+    algorithm: str = Field(
+        default="HS256",
+        json_schema_extra=setting_field_metadata({
+            "unit": "algorithm",
+            "restart": SettingRestart.SERVICE,
+            "consumers": ("core/security.py",),
+        }),
+    )
+    access_token_expire_minutes: int = Field(
+        default=15,
+        json_schema_extra=setting_field_metadata({
+            "unit": "minutes",
+            "consumers": ("core/security.py",),
+        }),
+    )
+    refresh_token_expire_minutes: int = Field(
+        default=10080,
+        json_schema_extra=setting_field_metadata({
+            "unit": "minutes",
+            "consumers": ("core/security.py",),
+        }),
+    )
 
     # Weak secrets that should be rejected. Values shorter than 32 characters are
     # refused by the length guard in validate_secret_key before this membership
@@ -423,6 +660,13 @@ class JWTSettings(BaseModel):
     WEAK_SECRETS: ClassVar[set[str]] = {
         "dev-secret-key-for-local-development",
         "change_me_use_openssl_rand_hex_32",
+    }
+
+    model_config = {
+        **setting_group_metadata({
+            "restart": SettingRestart.PROCESS,
+            "consumers": ("core/security.py",),
+        }),
     }
 
     @field_validator("secret_key")
@@ -449,10 +693,35 @@ class JWTSettings(BaseModel):
 class RedisSettings(BaseModel):
     """Redis settings."""
 
-    host: str = "localhost"
-    port: int = 6379
-    db: int = 0
-    password: str | None = None
+    host: str = Field(
+        default="localhost",
+        json_schema_extra=setting_field_metadata({
+            "unit": "host",
+            "restart": SettingRestart.SERVICE,
+        }),
+    )
+    port: int = Field(
+        default=6379,
+        json_schema_extra=setting_field_metadata({
+            "unit": "port",
+            "restart": SettingRestart.SERVICE,
+        }),
+    )
+    db: int = Field(
+        default=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "index",
+            "restart": SettingRestart.SERVICE,
+        }),
+    )
+    password: str | None = Field(
+        default=None,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.SECRET,
+            "visibility": SettingVisibility.SECRET,
+            "unit": "secret",
+        }),
+    )
     # Bounds on a single socket operation. Without these the transport inherits
     # an undeclared library default: socket_timeout=5 with
     # Retry(ExponentialWithJitterBackoff(base=0.01, cap=1), retries=10), so a
@@ -466,8 +735,33 @@ class RedisSettings(BaseModel):
     # The two fields are independent and both are set explicitly: a
     # socket_connect_timeout of None silently inherits socket_timeout, which
     # would couple the connect and read bounds into one number.
-    socket_timeout_seconds: float = Field(default=1.0, gt=0, le=60)
-    socket_connect_timeout_seconds: float = Field(default=1.0, gt=0, le=60)
+    socket_timeout_seconds: float = Field(
+        default=1.0,
+        gt=0,
+        le=60,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "dependencies": ("redis.socket_connect_timeout_seconds",),
+            "consumers": ("core/redis_client.py",),
+        }),
+    )
+    socket_connect_timeout_seconds: float = Field(
+        default=1.0,
+        gt=0,
+        le=60,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "consumers": ("core/redis_client.py",),
+        }),
+    )
+
+    model_config = {
+        **setting_group_metadata({
+            "classification": SettingClassification.INFRASTRUCTURE,
+            "restart": SettingRestart.PROCESS,
+            "consumers": ("core/redis_client.py", "core/task_queue.py"),
+        }),
+    }
 
 
 # Secret-bearing fields, declared as (outer Settings field, model class, inner
@@ -595,13 +889,33 @@ class AppSettings(BaseModel):
     # distribution's declared version, resolved through distribution_version().
     # This is a plain field name, not alias=, because AppSettings has no
     # populate_by_name and the environment name would otherwise be unreachable.
-    version: str = Field(default_factory=distribution_version)
+    version: str = Field(
+        default_factory=distribution_version,
+        json_schema_extra=setting_field_metadata({
+            "unit": "semver",
+            "visibility": SettingVisibility.PUBLIC,
+            "default_expression": "distribution_version()",
+        }),
+    )
     # In production, always keep True. In development, set APP__COOKIE_SECURE=false
     # to allow HTTP cookies without TLS.
     cookie_secure: bool = Field(
         True,
         description="Secure flag for cookies. Set APP__COOKIE_SECURE=false for development.",
+        json_schema_extra=setting_field_metadata({
+            "unit": "boolean",
+            "restart": SettingRestart.SERVICE,
+            "consumers": ("core/security.py",),
+        }),
     )
+
+    model_config = {
+        **setting_group_metadata({
+            "visibility": SettingVisibility.PUBLIC,
+            "restart": SettingRestart.PROCESS,
+            "consumers": ("app.py",),
+        }),
+    }
 
 
 # Whole-MiB ceiling for the legacy upload size, derived from the single shared
@@ -615,18 +929,69 @@ MAX_UPLOAD_SIZE_MB: Final[int] = CsvLoaderLimit.MAX_FILE_BYTES // (1024 * 1024)
 class UploadSettings(BaseModel):
     """File upload settings."""
 
-    temp_dir: str = Field(default="", alias="temp_dir")
+    temp_dir: str = Field(
+        default="",
+        alias="temp_dir",
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INFRASTRUCTURE,
+            "unit": "path",
+            "consumers": (
+                "services/file_cleanup.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+            # The effective default is computed in __init__ when the value is
+            # empty, so it is recorded as a derived expression rather than a
+            # literal: the catalog must never resolve the platform-dependent path.
+            "default_expression": "platformdirs.user_data_dir('mkobi', 'ZOO')/tmp_uploads",
+        }),
+    )
     # The range is enforced by ``validate_max_file_size_mb`` rather than a
     # ``le=`` constraint so the refusal can name both the setting and the derived
     # loader byte bound. Pydantic's built-in constraint message names neither.
-    max_file_size_mb: int = Field(default=100, alias="max_file_size_mb")
-    allowed_extensions: list[FileExtensionEnum] = [
-        FileExtensionEnum.CSV_GZ,
-        FileExtensionEnum.CSV,
-    ]
-    lazy_threshold_mb: float = 10.0
+    max_file_size_mb: int = Field(
+        default=100,
+        alias="max_file_size_mb",
+        json_schema_extra=setting_field_metadata({
+            "unit": "MiB",
+            "valid_range": (
+                "1..MAX_UPLOAD_SIZE_MB MiB (derived from "
+                "CsvLoaderLimit.MAX_FILE_BYTES); enforced by "
+                "validate_max_file_size_mb"
+            ),
+            "dependencies": ("Settings.max_file_size",),
+            "consumers": (
+                "services/data_service.py",
+                "workers/data_worker.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    allowed_extensions: list[FileExtensionEnum] = Field(
+        default=[FileExtensionEnum.CSV_GZ, FileExtensionEnum.CSV],
+        json_schema_extra=setting_field_metadata({
+            "unit": "extension",
+            "visibility": SettingVisibility.PUBLIC,
+            "dependencies": ("Settings.allowed_file_types",),
+            "consumers": (
+                "services/file_processing.py",
+                "utils/file_utils.py",
+            ),
+        }),
+    )
+    lazy_threshold_mb: float = Field(
+        default=10.0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "MiB",
+            "consumers": ("data/loaders/loader.py",),
+        }),
+    )
 
-    model_config = {"populate_by_name": True}
+    model_config = {
+        "populate_by_name": True,
+        **setting_group_metadata({
+            "restart": SettingRestart.SERVICE,
+        }),
+    }
 
     def __init__(self, **data: Any) -> None:
         """Initialize with platformdirs temp directory if not provided."""
@@ -674,31 +1039,271 @@ class ManagedBatchSettings(BaseModel):
     # request envelope (``models.ingestion_admission_limits``); it is derived,
     # never a second hand-typed ceiling. 500 is the qualified operator value.
     max_members: int = Field(
-        default=64, ge=1, le=DERIVED_MAX_DESCRIPTOR_COUNT
+        default=64,
+        ge=1,
+        le=DERIVED_MAX_DESCRIPTOR_COUNT,
+        json_schema_extra=setting_field_metadata({
+            "visibility": SettingVisibility.PUBLIC,
+            "dependencies": (
+                "models.ingestion_admission_limits.DERIVED_MAX_DESCRIPTOR_COUNT",
+            ),
+        }),
     )
-    max_member_compressed_bytes: int = Field(default=100 * 1024**2, gt=0)
-    max_total_compressed_bytes: int = Field(default=512 * 1024**2, gt=0)
+    max_member_compressed_bytes: int = Field(
+        default=100 * 1024**2,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "visibility": SettingVisibility.PUBLIC,
+            "dependencies": (
+                "managed_batch.max_total_compressed_bytes",
+                "upload.max_file_size_mb",
+            ),
+            "consumers": (
+                "data/processing/package_batch.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    max_total_compressed_bytes: int = Field(
+        default=512 * 1024**2,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "visibility": SettingVisibility.PUBLIC,
+            "consumers": (
+                "data/processing/package_batch.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
     max_member_expanded_bytes: int = Field(
-        default=100 * 1024**2, gt=0, le=CsvLoaderLimit.MAX_FILE_BYTES
+        default=100 * 1024**2,
+        gt=0,
+        le=CsvLoaderLimit.MAX_FILE_BYTES,
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "dependencies": (
+                "managed_batch.max_total_expanded_bytes",
+                "models.enums.CsvLoaderLimit.MAX_FILE_BYTES",
+            ),
+            "consumers": (
+                "data/processing/package_batch.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
     )
-    max_total_expanded_bytes: int = Field(default=100 * 1024**2, gt=0)
-    max_intermediate_bytes: int = Field(default=128 * 1024**2, gt=0)
-    max_aggregate_rows: int = Field(default=250_000, gt=0)
-    chunk_rows: int = Field(default=2_000, gt=0)
-    job_timeout_seconds: int = Field(default=900, gt=0)
-    admission_timeout_seconds: int = Field(default=120, gt=0)
-    execution_lease_seconds: int = Field(default=120, gt=0)
-    heartbeat_seconds: int = Field(default=20, gt=0)
-    lifetime_seconds: int = Field(default=86_400, gt=0)
-    max_attempts: int = Field(default=3, gt=0)
-    db_statement_timeout_seconds: int = Field(default=30, gt=0)
-    db_lock_timeout_seconds: int = Field(default=5, gt=0)
-    lease_safety_margin_seconds: int = Field(default=10, gt=0)
-    reconciliation_page_size: int = Field(default=50, gt=0)
-    recovery_candidates_per_tick: int = Field(default=100, gt=0)
-    cleanup_candidates_per_tick: int = Field(default=100, gt=0)
-    cleanup_entries_per_pass: int = Field(default=200, gt=0)
-    cleanup_pass_seconds: int = Field(default=5, gt=0)
+    max_total_expanded_bytes: int = Field(
+        default=100 * 1024**2,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "consumers": (
+                "data/processing/package_batch.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    max_intermediate_bytes: int = Field(
+        default=128 * 1024**2,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "consumers": (
+                "data/processing/package_batch.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    max_aggregate_rows: int = Field(
+        default=250_000,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "rows",
+            "dependencies": ("managed_batch.chunk_rows",),
+            "consumers": (
+                "data/processing/package_batch.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    chunk_rows: int = Field(
+        default=2_000,
+        gt=0,
+        json_schema_extra=setting_field_metadata({"unit": "rows"}),
+    )
+    job_timeout_seconds: int = Field(
+        default=900,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "dependencies": ("managed_batch.lifetime_seconds",),
+            "consumers": (
+                "core/task_queue.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    admission_timeout_seconds: int = Field(
+        default=120,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "visibility": SettingVisibility.PUBLIC,
+            "dependencies": ("managed_batch.lifetime_seconds",),
+        }),
+    )
+    execution_lease_seconds: int = Field(
+        default=120,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "dependencies": (
+                "managed_batch.heartbeat_seconds",
+                "managed_batch.lifetime_seconds",
+            ),
+        }),
+    )
+    heartbeat_seconds: int = Field(
+        default=20,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "dependencies": (
+                "managed_batch.execution_lease_seconds",
+                "managed_batch.lifetime_seconds",
+            ),
+        }),
+    )
+    lifetime_seconds: int = Field(
+        default=86_400,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "consumers": (
+                "db/repositories/ingestion_batch_repo.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    max_attempts: int = Field(
+        default=3,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "attempts",
+            "consumers": (
+                "db/repositories/ingestion_batch_repo.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    db_statement_timeout_seconds: int = Field(
+        default=30,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "dependencies": ("managed_batch.execution_lease_seconds",),
+            "consumers": (
+                "services/ingestion_batch_reconciliation.py",
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    db_lock_timeout_seconds: int = Field(
+        default=5,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "dependencies": ("managed_batch.db_statement_timeout_seconds",),
+            "consumers": (
+                "services/ingestion_batch_service.py",
+                "workers/data_worker.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
+    lease_safety_margin_seconds: int = Field(
+        default=10,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "dependencies": ("managed_batch.execution_lease_seconds",),
+        }),
+    )
+    # The five reconciliation and cleanup knobs are loop-tuning bounds of the
+    # built-in cleaner, not operator capacity controls: internal, never forwarded.
+    reconciliation_page_size: int = Field(
+        default=50,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INTERNAL,
+            "visibility": SettingVisibility.INTERNAL,
+            "restart": SettingRestart.PROCESS,
+            "consumers": ("services/ingestion_batch_reconciliation.py",),
+        }),
+    )
+    recovery_candidates_per_tick: int = Field(
+        default=100,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INTERNAL,
+            "visibility": SettingVisibility.INTERNAL,
+            "restart": SettingRestart.PROCESS,
+            "consumers": ("services/ingestion_batch_reconciliation.py",),
+        }),
+    )
+    cleanup_candidates_per_tick: int = Field(
+        default=100,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INTERNAL,
+            "visibility": SettingVisibility.INTERNAL,
+            "restart": SettingRestart.PROCESS,
+            "consumers": ("services/ingestion_batch_reconciliation.py",),
+        }),
+    )
+    cleanup_entries_per_pass: int = Field(
+        default=200,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INTERNAL,
+            "visibility": SettingVisibility.INTERNAL,
+            "restart": SettingRestart.PROCESS,
+            "consumers": ("services/ingestion_batch_reconciliation.py",),
+        }),
+    )
+    cleanup_pass_seconds: int = Field(
+        default=5,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INTERNAL,
+            "visibility": SettingVisibility.INTERNAL,
+            "restart": SettingRestart.PROCESS,
+            "unit": "seconds",
+            "consumers": ("services/ingestion_batch_reconciliation.py",),
+        }),
+    )
+
+    model_config = {
+        **setting_group_metadata({
+            "unit": "count",
+            "restart": SettingRestart.SERVICE,
+            "consumers": (
+                "services/ingestion_batch_service.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    }
 
     @model_validator(mode="after")
     def coherent_limits(self) -> "ManagedBatchSettings":
@@ -744,9 +1349,24 @@ class DataSettings(BaseModel):
     """
 
     # Maximum rows returned for a single graph in one dashboard response.
-    max_rows_per_graph: int = Field(default=2_000, ge=0)
+    max_rows_per_graph: int = Field(
+        default=2_000,
+        ge=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "rows",
+            "consumers": ("services/dashboard_query_service.py",),
+        }),
+    )
     # Maximum rows returned across the whole dashboard response.
-    max_rows_total: int = Field(default=20_000, ge=0)
+    max_rows_total: int = Field(
+        default=20_000,
+        ge=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "rows",
+            "dependencies": ("data.max_rows_per_graph",),
+            "consumers": ("services/dashboard_query_service.py",),
+        }),
+    )
     # Per-dimension ceiling on the bounded APPEND filter-value read (DP-109).
     # The APPEND branch rebuilds the dashboard's filter values from the whole
     # accumulated ``dims`` history. The rebuild only needs each dimension's
@@ -755,13 +1375,47 @@ class DataSettings(BaseModel):
     # dimension (an unbounded free-text column) from reading an unbounded list;
     # it is intentionally far above any real filter cardinality, so it caps a
     # runaway without truncating a genuine value set.
-    max_filter_dim_values: int = Field(default=10_000, ge=1)
+    max_filter_dim_values: int = Field(
+        default=10_000,
+        ge=1,
+        json_schema_extra=setting_field_metadata({
+            "unit": "values",
+            "consumers": (
+                "workers/data_worker.py",
+                "workers/ingestion_batch_worker.py",
+            ),
+        }),
+    )
     # Total managed-query work budget, including acquisition and assembly.
     # A transaction-local statement_timeout additionally bounds each SQL read.
-    managed_query_timeout_seconds: int = Field(default=30, gt=0)
+    managed_query_timeout_seconds: int = Field(
+        default=30,
+        gt=0,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "consumers": ("services/dashboard_query_service.py",),
+        }),
+    )
     # One shared rollback/close/drain allowance. The default exceeds asyncpg's
     # native two-second cancellation cleanup during connection acquisition.
-    managed_query_teardown_grace_seconds: float = Field(default=3.0, gt=2, le=30)
+    managed_query_teardown_grace_seconds: float = Field(
+        default=3.0,
+        gt=2,
+        le=30,
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "dependencies": ("data.managed_query_timeout_seconds",),
+            "consumers": ("services/dashboard_query_service.py",),
+        }),
+    )
+
+    model_config = {
+        **setting_group_metadata({
+            "unit": "rows",
+            "restart": SettingRestart.SERVICE,
+            "consumers": ("services/dashboard_query_service.py",),
+        }),
+    }
 
 
 class FrontendSettings(BaseModel):
@@ -775,38 +1429,99 @@ class FrontendSettings(BaseModel):
 
     # Defaults to the CWD-relative value that was hard-coded before, so the
     # container's working directory and the served bundle are unchanged.
-    dist_dir: str = Field(default="frontend/dist", alias="dist_dir")
+    dist_dir: str = Field(
+        default="frontend/dist",
+        alias="dist_dir",
+        json_schema_extra=setting_field_metadata({
+            "unit": "path",
+            "consumers": ("app.py",),
+        }),
+    )
 
-    model_config = {"populate_by_name": True}
+    model_config = {
+        "populate_by_name": True,
+        **setting_group_metadata({
+            "classification": SettingClassification.INFRASTRUCTURE,
+            "unit": "path",
+            "restart": SettingRestart.PROCESS,
+        }),
+    }
 
 
 class EmailSettings(BaseModel):
     """Email settings."""
 
-    blocked_domains: list[str] = ["tempmail.com", "throwaway.email"]
+    blocked_domains: list[str] = Field(
+        default=["tempmail.com", "throwaway.email"],
+        json_schema_extra=setting_field_metadata({
+            "unit": "domain",
+            "visibility": SettingVisibility.INTERNAL,
+            "consumers": ("services/auth_service.py",),
+        }),
+    )
+
+    model_config = {
+        **setting_group_metadata({
+            "visibility": SettingVisibility.INTERNAL,
+            "unit": "domain",
+            "restart": SettingRestart.PROCESS,
+        }),
+    }
 
 
 class LoggingSettings(BaseModel):
     """Logging settings."""
 
-    level: str = "INFO"
-    log_file: str | None = None
-    json_logging: bool = True
+    level: str = Field(
+        default="INFO",
+        json_schema_extra=setting_field_metadata({
+            "unit": "level",
+            "consumers": ("core/logging_config.py",),
+        }),
+    )
+    log_file: str | None = Field(
+        default=None,
+        json_schema_extra=setting_field_metadata({
+            "unit": "path",
+            "consumers": ("core/logging_config.py",),
+        }),
+    )
+    json_logging: bool = Field(
+        default=True,
+        json_schema_extra=setting_field_metadata({
+            "unit": "boolean",
+            "consumers": ("core/logging_config.py",),
+        }),
+    )
+
+    model_config = {
+        **setting_group_metadata({
+            "restart": SettingRestart.SERVICE,
+            "consumers": (
+                "app.py",
+                "core/logging_config.py",
+                "rq_worker_wrapper.py",
+            ),
+        }),
+    }
 
 
 class ChartsSettings(BaseModel):
     """Chart settings."""
 
-    default_colors: list[str] = [
-        "#1f77b4",
-        "#ff7f0e",
-        "#2ca02c",
-        "#d62728",
-        "#9467bd",
-        "#8c564b",
-        "#e377c2",
-        "#7f7f7f",
-    ]
+    default_colors: list[str] = Field(
+        default=[
+            "#1f77b4",
+            "#ff7f0e",
+            "#2ca02c",
+            "#d62728",
+            "#9467bd",
+            "#8c564b",
+            "#e377c2",
+            "#7f7f7f",
+        ],
+        json_schema_extra=setting_field_metadata({"unit": "hex color"}),
+    )
 
     class YOYSettings(BaseModel):
         """Year-over-year comparison settings."""
@@ -828,6 +1543,14 @@ class ChartsSettings(BaseModel):
 
     layout: LayoutSettings = LayoutSettings()
 
+    model_config = {
+        **setting_group_metadata({
+            "classification": SettingClassification.DESIGN,
+            "visibility": SettingVisibility.INTERNAL,
+            "restart": SettingRestart.PROCESS,
+        }),
+    }
+
 
 def _packaged_settings_yaml_path() -> Path:
     """Return the path of the packaged YAML settings document.
@@ -842,6 +1565,80 @@ def _packaged_settings_yaml_path() -> Path:
     return Path(__file__).parent / "settings" / "app.yaml"
 
 
+class DerivedSettingMetadata(TypedDict):
+    """Documentation record for a value derived from settings fields.
+
+    A derived value has no field, no ENV key and no default of its own: the
+    record states the formula and the property that owns it so the inventory can
+    name the derivation without ever resolving a value. ``source_property`` is
+    the ``Settings`` property name, and the catalog test asserts it still exists.
+    """
+
+    concept: str
+    formula: str
+    unit: str
+    classification: SettingClassification
+    visibility: SettingVisibility
+    source_property: str
+
+
+# Derived configuration values, declared beside the properties that own them.
+# Formulas only - never a value, and never a resolved URL: two of them embed a
+# credential, so the record is classification=secret and carries no output.
+DERIVED_SETTINGS: Final[tuple[DerivedSettingMetadata, ...]] = (
+    {
+        "concept": "Settings.max_file_size",
+        "formula": "upload.max_file_size_mb * 1024 * 1024",
+        "unit": "bytes",
+        "classification": SettingClassification.DERIVED,
+        "visibility": SettingVisibility.OPERATOR,
+        "source_property": "max_file_size",
+    },
+    {
+        "concept": "Settings.allowed_file_types",
+        "formula": "[extension.value for extension in upload.allowed_extensions]",
+        "unit": "extension",
+        "classification": SettingClassification.DERIVED,
+        "visibility": SettingVisibility.PUBLIC,
+        "source_property": "allowed_file_types",
+    },
+    {
+        "concept": "Settings.DATABASE_URL",
+        "formula": (
+            "postgresql+asyncpg://database.user:database.password@"
+            "database.host:database.port/database.dbname; refused without a "
+            "password in production and staging"
+        ),
+        "unit": "dsn",
+        "classification": SettingClassification.SECRET,
+        "visibility": SettingVisibility.SECRET,
+        "source_property": "DATABASE_URL",
+    },
+    {
+        "concept": "Settings.TEST_DATABASE_URL",
+        "formula": (
+            "postgresql+asyncpg://database.user:database.password@"
+            "database.host:database.port/database.test_dbname"
+        ),
+        "unit": "dsn",
+        "classification": SettingClassification.SECRET,
+        "visibility": SettingVisibility.SECRET,
+        "source_property": "TEST_DATABASE_URL",
+    },
+    {
+        "concept": "Settings.TEST_ADMIN_DATABASE_URL",
+        "formula": (
+            "postgresql+asyncpg://database.admin_user:database.admin_password@"
+            "database.host:database.port/postgres"
+        ),
+        "unit": "dsn",
+        "classification": SettingClassification.SECRET,
+        "visibility": SettingVisibility.SECRET,
+        "source_property": "TEST_ADMIN_DATABASE_URL",
+    },
+)
+
+
 class Settings(BaseSettings):
     """Application configuration using pydantic-settings.
 
@@ -851,9 +1648,20 @@ class Settings(BaseSettings):
 
     # --- App ---
     environment: EnvironmentEnum = Field(
-        default=EnvironmentEnum.DEVELOPMENT, alias="ENV"
+        default=EnvironmentEnum.DEVELOPMENT,
+        alias="ENV",
+        json_schema_extra=setting_field_metadata({
+            "unit": "tier",
+            "restart": SettingRestart.SERVICE,
+        }),
     )
-    debug: bool = False
+    debug: bool = Field(
+        default=False,
+        json_schema_extra=setting_field_metadata({
+            "unit": "boolean",
+            "consumers": ("app.py",),
+        }),
+    )
     app: AppSettings = AppSettings()
     email: EmailSettings = EmailSettings()
 
@@ -883,25 +1691,101 @@ class Settings(BaseSettings):
     charts: ChartsSettings = ChartsSettings()
 
     # --- CORS ---
-    cors_origins: list[str] = []
+    cors_origins: list[str] = Field(
+        default=[],
+        json_schema_extra=setting_field_metadata({
+            "unit": "origin",
+            "visibility": SettingVisibility.PUBLIC,
+            "restart": SettingRestart.SERVICE,
+            "consumers": ("app.py",),
+        }),
+    )
 
     # --- Admin ---
-    admin_username: str = Field(default="admin", alias="ADMIN_USERNAME")
-    admin_password: str = Field(default="CHANGE_ME_ADMIN_PASSWORD", alias="ADMIN_PASSWORD")
+    admin_username: str = Field(
+        default="admin",
+        alias="ADMIN_USERNAME",
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.SECRET,
+            "visibility": SettingVisibility.SECRET,
+            "restart": SettingRestart.SERVICE,
+            "unit": "identity",
+        }),
+    )
+    admin_password: str = Field(
+        default="CHANGE_ME_ADMIN_PASSWORD",
+        alias="ADMIN_PASSWORD",
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.SECRET,
+            "visibility": SettingVisibility.SECRET,
+            "restart": SettingRestart.SERVICE,
+            "unit": "secret",
+        }),
+    )
 
     # --- Cleanup Settings ---
     logs_retention_days: int = Field(
-        default=LOGS_RETENTION_DAYS_DEFAULT, alias="LOGS_RETENTION_DAYS"
+        default=LOGS_RETENTION_DAYS_DEFAULT,
+        alias="LOGS_RETENTION_DAYS",
+        json_schema_extra=setting_field_metadata({
+            "unit": "days",
+            "consumers": ("app.py", "db/starter.py"),
+        }),
     )
-    stale_file_threshold_hours: int = Field(default=24, alias="STALE_FILE_THRESHOLD_HOURS")
-    stale_processing_timeout_minutes: int = Field(default=30, alias="STALE_PROCESSING_TIMEOUT_MINUTES")
-    stale_processing_cleanup_interval_seconds: int = Field(default=300, alias="STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS")
+    stale_file_threshold_hours: int = Field(
+        default=24,
+        alias="STALE_FILE_THRESHOLD_HOURS",
+        json_schema_extra=setting_field_metadata({
+            "unit": "hours",
+            "consumers": ("services/file_cleanup.py",),
+        }),
+    )
+    stale_processing_timeout_minutes: int = Field(
+        default=30,
+        alias="STALE_PROCESSING_TIMEOUT_MINUTES",
+        json_schema_extra=setting_field_metadata({
+            "unit": "minutes",
+            "consumers": ("app.py", "workers/data_worker.py"),
+        }),
+    )
+    stale_processing_cleanup_interval_seconds: int = Field(
+        default=300,
+        alias="STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS",
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "consumers": ("app.py",),
+        }),
+    )
 
 # --- Rate Limiter ---
-    rate_limiter_fail_closed: bool = Field(default=True, alias="RATE_LIMITER_FAIL_CLOSED")
+    rate_limiter_fail_closed: bool = Field(
+        default=True,
+        alias="RATE_LIMITER_FAIL_CLOSED",
+        json_schema_extra=setting_field_metadata({
+            "unit": "boolean",
+            "restart": SettingRestart.SERVICE,
+            "consumers": (
+                "api/routes/auth.py",
+                "api/routes/client_errors.py",
+                "api/routes/upload.py",
+                "services/ingestion_batch_service.py",
+            ),
+        }),
+    )
 
     # --- Temp Password ---
-    temp_password_ttl_seconds: int = Field(default=86400, alias="TEMP_PASSWORD_TTL_SECONDS")
+    temp_password_ttl_seconds: int = Field(
+        default=86400,
+        alias="TEMP_PASSWORD_TTL_SECONDS",
+        json_schema_extra=setting_field_metadata({
+            "unit": "seconds",
+            "valid_range": (
+                "60..unbounded; the lower bound is enforced by "
+                "validate_temp_password_ttl"
+            ),
+            "consumers": ("api/deps.py",),
+        }),
+    )
 
     @property
     def _requires_production_guards(self) -> bool:
@@ -1132,9 +2016,32 @@ class Settings(BaseSettings):
         return validated
 
     # --- Database Migrations ---
-    auto_migrate: bool = False
-    alembic_ini_path: str = "alembic.ini"
-    recreate_test_db: bool = False
+    auto_migrate: bool = Field(
+        default=False,
+        json_schema_extra=setting_field_metadata({
+            "unit": "boolean",
+            "restart": SettingRestart.SERVICE,
+            "consumers": ("app.py", "db/starter.py"),
+        }),
+    )
+    alembic_ini_path: str = Field(
+        default="alembic.ini",
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INTERNAL,
+            "unit": "path",
+            "visibility": SettingVisibility.INTERNAL,
+            "consumers": ("app.py",),
+        }),
+    )
+    recreate_test_db: bool = Field(
+        default=False,
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INTERNAL,
+            "unit": "boolean",
+            "visibility": SettingVisibility.INTERNAL,
+            "consumers": ("db/starter.py",),
+        }),
+    )
 
     model_config = {
         "env_prefix": "",
@@ -1142,6 +2049,12 @@ class Settings(BaseSettings):
         "case_sensitive": False,
         "extra": "ignore",
         "env_file": ".env",
+        **setting_group_metadata({
+            "unit": "text",
+            # Most top-level controls never cross the Compose boundary; the six
+            # that do carry ``restart=SERVICE`` as field exceptions.
+            "restart": SettingRestart.PROCESS,
+        }),
     }
 
     @classmethod

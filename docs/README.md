@@ -38,6 +38,7 @@ This directory contains the full project documentation for the mkobi BI Dashboar
 | [`swagger.md`](./99-reference/swagger.md) | Swagger/OpenAPI documentation guide |
 | [`task-queue-migration.md`](./11-guides/task-queue-migration.md) | Task queue migration guide |
 | [`api-capability-inventory.md`](./99-reference/api-capability-inventory.md) | Complete API capability inventory: endpoints, gates, response models, and browserless test coverage |
+| [`configuration-reference.md`](./99-reference/configuration-reference.md) | Generated configuration catalog: every setting with class, unit, default, range, visibility, consumers and provenance |
 | [`agent-verification-playbook.md`](./99-reference/agent-verification-playbook.md) | End-to-end agent verification recipes with twin pytest modules |
 
 ---

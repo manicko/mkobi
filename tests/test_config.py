@@ -8,11 +8,15 @@ Tests:
 - Source priority
 """
 
+import hashlib
+import importlib.util
+import json
 import logging
 import os
 import re
 import subprocess
 import sys
+import types
 from collections.abc import Callable
 from pathlib import Path
 
@@ -3139,3 +3143,302 @@ class TestOperationalSettingValidation(TestSettingsBase):
         assert batch.job_timeout_seconds < batch.lifetime_seconds
         assert settings.upload.max_file_size_mb == 100
         assert settings.database.has_finite_lock_wait is True
+
+
+# --- configuration catalog (task 229) ---------------------------------------
+
+_CATALOG_GENERATOR = _REPO_ROOT / ".ai" / "tools" / "generate_config_catalog.py"
+_CATALOG_JSON = _REPO_ROOT / ".ai" / "context" / "config-catalog.json"
+_REFERENCE_DOC = _REPO_ROOT / "docs" / "99-reference" / "configuration-reference.md"
+_CONFIGURATION_DOC = _REPO_ROOT / "docs" / "06-backend" / "configuration.md"
+_DEPLOYMENT_COMPOSE_FILES = (
+    _DOCKER_DIR / "docker-compose.yml",
+    _DOCKER_DIR / "docker-compose.override.yml",
+    _DOCKER_DIR / "docker-compose.b07.override.yml",
+)
+
+
+def _load_catalog_generator() -> types.ModuleType:
+    """Load the tracked catalog generator from ``.ai/tools`` in-process."""
+    spec = importlib.util.spec_from_file_location(
+        "generate_config_catalog", _CATALOG_GENERATOR
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the catalog generator at {_CATALOG_GENERATOR}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _generated_block(text: str, name: str) -> str:
+    """Return the body between one pair of generated-block markers."""
+    match = re.search(
+        rf"<!-- BEGIN GENERATED: {name} -->\n(.*?)<!-- END GENERATED: {name} -->",
+        text,
+        re.S,
+    )
+    assert match is not None, f"generated block {name} is missing"
+    return match.group(1)
+
+
+def _deployment_forwarded_keys() -> set[str]:
+    """Return the ENV keys the deployment Compose files project into a service."""
+    keys: set[str] = set()
+    for path in _DEPLOYMENT_COMPOSE_FILES:
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for service in (document.get("services") or {}).values():
+            environment = service.get("environment") or {}
+            if isinstance(environment, list):
+                keys.update(entry.split("=", 1)[0] for entry in environment)
+            else:
+                keys.update(environment)
+    return keys
+
+
+class TestConfigurationCatalogArtifacts:
+    """The generated catalog and its maintained blocks agree with the owners."""
+
+    def test_committed_artifacts_are_current(self) -> None:
+        """``--check`` succeeds against the committed catalog and documents."""
+        generator = _load_catalog_generator()
+
+        assert generator.main(["--check"]) == 0, (
+            "the committed configuration catalog is out of date; regenerate with "
+            "'uv run --no-sync python .ai/tools/generate_config_catalog.py'"
+        )
+
+    def test_check_mode_fails_on_drift_and_writes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A mutated generated row is reported and left exactly as it was.
+
+        The mutation happens in a disposable copy of the artifacts, so the
+        repository tree is never touched by this test.
+        """
+        generator = _load_catalog_generator()
+        docs_root = tmp_path / "docs"
+        catalog_path = tmp_path / "context" / "config-catalog.json"
+        for relative in ("06-backend/configuration.md", "99-reference/configuration-reference.md"):
+            target = docs_root / "docs" / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                (_REPO_ROOT / "docs" / relative).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        catalog_path.parent.mkdir(parents=True, exist_ok=True)
+        catalog_path.write_text(_CATALOG_JSON.read_text(encoding="utf-8"), encoding="utf-8")
+
+        reference = docs_root / "docs" / "99-reference" / "configuration-reference.md"
+        mutated = reference.read_text(encoding="utf-8").replace(
+            "| `managed_batch.max_members` | `MANAGED_BATCH__MAX_MEMBERS` | operational "
+            "| integer | count | `64` |",
+            "| `managed_batch.max_members` | `MANAGED_BATCH__MAX_MEMBERS` | operational "
+            "| integer | count | `65` |",
+        )
+        reference.write_text(mutated, encoding="utf-8")
+        before = hashlib.sha256(reference.read_bytes()).hexdigest()
+
+        exit_code = generator.main(
+            ["--check", "--catalog", str(catalog_path), "--docs-root", str(docs_root)]
+        )
+
+        assert exit_code == 1, "drift in a generated block must fail the check"
+        assert hashlib.sha256(reference.read_bytes()).hexdigest() == before, (
+            "--check must not rewrite a drifting document"
+        )
+
+    def test_two_generations_under_different_ambient_env_are_identical(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ambient configuration cannot leak into the catalog.
+
+        ``Settings()`` is never constructed by the generator, so variables that
+        would change every resolved value leave the artifact byte-identical.
+        """
+        generator = _load_catalog_generator()
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1780000000")
+        first = tmp_path / "first.json"
+        second = tmp_path / "second.json"
+
+        monkeypatch.setenv("APP__NAME", "another-name")
+        monkeypatch.setenv("MANAGED_BATCH__MAX_MEMBERS", "500")
+        monkeypatch.setenv("DATABASE__PASSWORD", "ambient-secret-one")
+        assert generator.main(["--catalog", str(first)]) == 0
+
+        monkeypatch.delenv("APP__NAME")
+        monkeypatch.delenv("MANAGED_BATCH__MAX_MEMBERS")
+        monkeypatch.delenv("DATABASE__PASSWORD")
+        monkeypatch.setenv("JWT__SECRET_KEY", "x" * 40)
+        monkeypatch.setenv("DATA__MAX_ROWS_TOTAL", "123")
+        assert generator.main(["--catalog", str(second)]) == 0
+
+        assert first.read_bytes() == second.read_bytes()
+        ambient = first.read_text(encoding="utf-8")
+        assert "ambient-secret-one" not in ambient
+        assert "another-name" not in ambient
+
+    def test_known_defaults_and_derived_formulas_are_recorded(self) -> None:
+        """Defaults come from the field; derived values carry a formula only."""
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+        records = {record["concept"]: record for record in catalog["settings"]}
+
+        assert records["managed_batch.max_members"]["default"] == 64
+        assert records["managed_batch.max_members"]["valid_range"] == "1..657"
+        assert records["database.lock_timeout_ms"]["default"] == 180000
+        assert records["upload.max_file_size_mb"]["default"] == 100
+        assert records["app.version"]["default_kind"] == "derived"
+        assert records["app.version"]["default"] is None
+        assert records["app.version"]["default_expression"] == "distribution_version()"
+        assert records["upload.temp_dir"]["default_kind"] == "derived"
+
+        derived = {entry["concept"]: entry for entry in catalog["derived"]}
+        assert derived["Settings.max_file_size"]["formula"] == (
+            "upload.max_file_size_mb * 1024 * 1024"
+        )
+        assert "104857600" not in json.dumps(derived)
+        for entry in catalog["derived"]:
+            assert isinstance(getattr(Settings, entry["source_property"]), property)
+
+    def test_override_provenance_is_recorded(self) -> None:
+        """The loader channels, the YAML document and Compose are attributed."""
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+        records = {record["concept"]: record for record in catalog["settings"]}
+
+        assert records["database.password"]["sources"] == [
+            "environment",
+            "docker_secret_file",
+            ".env",
+            "constructor",
+            "code_default",
+        ]
+        assert records["managed_batch.max_members"]["sources"] == [
+            "environment",
+            ".env",
+            "constructor",
+            "code_default",
+        ]
+        assert records["managed_batch.max_members"]["compose"]["services"] == [
+            "app",
+            "rq-worker",
+        ]
+        # The packaged document is comment-only after task 227: no YAML channel.
+        assert all("yaml" not in record["sources"] for record in catalog["settings"])
+
+    def test_secret_defaults_are_redacted(self) -> None:
+        """No credential default reaches the catalog or a generated block."""
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+        records = {record["concept"]: record for record in catalog["settings"]}
+
+        for concept in (
+            "database.password",
+            "database.admin_password",
+            "jwt.secret_key",
+            "redis.password",
+            "admin_password",
+            "admin_username",
+        ):
+            assert records[concept]["default"] == "[redacted]", concept
+            assert records[concept]["default_kind"] == "redacted", concept
+
+        rendered = json.dumps(catalog) + _generated_block(
+            _REFERENCE_DOC.read_text(encoding="utf-8"), "configuration-catalog"
+        ) + _generated_block(
+            _CONFIGURATION_DOC.read_text(encoding="utf-8"),
+            "configuration-deployment-matrix",
+        )
+        for leaked in (
+            "CHANGE_ME_ADMIN_PASSWORD",
+            "dev-secret-key-for-local-development",
+            "change_me_use_openssl_rand_hex_32",
+        ):
+            assert leaked not in rendered, leaked
+
+    def test_every_settings_field_is_represented(self) -> None:
+        """Every leaf setting is in the catalog; every group is recorded."""
+        generator = _load_catalog_generator()
+        catalog = generator.build_catalog()
+        represented = {record["concept"] for record in catalog["settings"]}
+        groups = {record["group"] for record in catalog["groups"]}
+
+        missing: list[str] = []
+
+        def walk(model: type, prefix: tuple[str, ...]) -> None:
+            for name, field in model.model_fields.items():
+                concept = ".".join((*prefix, name))
+                annotation = field.annotation
+                if isinstance(annotation, type) and hasattr(annotation, "model_fields"):
+                    if concept not in groups:
+                        missing.append(concept)
+                    walk(annotation, (*prefix, name))
+                elif concept not in represented:
+                    missing.append(concept)
+
+        walk(Settings, ())
+
+        assert missing == [], f"settings absent from the catalog: {missing}"
+
+    def test_documented_exclusions_still_resolve(self) -> None:
+        """Every exclusion names a tracked source that still carries the concept."""
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+        assert catalog["exclusions"], "the reviewed exclusions must not be empty"
+
+        classes = {entry["classification"] for entry in catalog["exclusions"]}
+        assert {"internal", "derived", "contract", "design", "infrastructure"} <= classes
+
+        for entry in catalog["exclusions"]:
+            source = _REPO_ROOT / entry["source"]
+            if not source.is_file():
+                # The test-app container does not mount frontend/ (no
+                # node_modules), so a design-token source is only checked where
+                # the checkout carries it. The host lane enforces the file and
+                # symbol; the container lane still enforces the entry's class.
+                assert not (_REPO_ROOT / "frontend").is_dir(), (
+                    f"{entry['concept']}: source {source} is missing from a full "
+                    "checkout"
+                )
+                assert entry["classification"] == "design"
+                continue
+            assert entry["symbol"] in source.read_text(encoding="utf-8"), (
+                f"{entry['concept']}: symbol {entry['symbol']!r} no longer appears "
+                f"in {entry['source']}"
+            )
+
+    def test_metadata_is_declared_at_the_owners(self) -> None:
+        """The owning models carry the metadata the catalog reads."""
+        metadata_key = config_module.SETTING_METADATA_KEY
+
+        for model in (
+            config_module.Settings,
+            config_module.ManagedBatchSettings,
+            config_module.DatabaseSettings,
+            config_module.DataSettings,
+            config_module.UploadSettings,
+        ):
+            group = model.model_config.get("json_schema_extra", {}).get(metadata_key)
+            assert group, f"{model.__name__} declares no group metadata"
+
+        max_members = config_module.ManagedBatchSettings.model_fields["max_members"]
+        field_metadata = max_members.json_schema_extra[metadata_key]
+        assert field_metadata["visibility"] == "public"
+        assert field_metadata["dependencies"] == (
+            "models.ingestion_admission_limits.DERIVED_MAX_DESCRIPTOR_COUNT",
+        )
+
+        password = config_module.DatabaseSettings.model_fields["password"]
+        assert password.json_schema_extra[metadata_key]["classification"] == "secret"
+
+        assert len(config_module.DERIVED_SETTINGS) == 5
+        assert all(entry["formula"] for entry in config_module.DERIVED_SETTINGS)
+
+    def test_restart_metadata_agrees_with_the_compose_projection(self) -> None:
+        """A projected key needs a service recreation; an unprojected one does not."""
+        generator = _load_catalog_generator()
+        catalog = generator.build_catalog()
+        forwarded = _deployment_forwarded_keys()
+
+        for record in catalog["settings"]:
+            if record["env"] in forwarded:
+                assert record["restart"] == "service", record["concept"]
+            else:
+                assert record["restart"] == "process", record["concept"]

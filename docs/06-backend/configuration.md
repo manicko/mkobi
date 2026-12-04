@@ -46,7 +46,7 @@ Settings are loaded from multiple sources. The first matching value wins:
 | 1 (highest) | **Environment variables**                | `DATABASE__PASSWORD`, `JWT__SECRET_KEY`, etc.  |
 | 2        | **Docker secrets files** (`_FILE` suffix)   | `DATABASE__PASSWORD_FILE=/run/secrets/db_password` |
 | 3        | **`.env` file**                             | Development convenience via pydantic-settings  |
-| 4        | **`app.yaml`**                              | `app.name`, hosts, ports, paths. It contributes **no** `cors_origins` (the CORS field default is an empty list). It does **not** set `app.version`: that value has one source, the installed distribution, resolved in code and overridable through `APP__VERSION`. |
+| 4        | **`app.yaml`**                              | Intentional overrides only. The packaged document currently declares **no** values, so no setting in this page is supplied by it: every effective default is owned by the Python definitions in `src/mkobi/config.py`, and `app.version` by the installed distribution. A value is added here only when a deployment-independent override must outrank the code default without being an environment variable or a secret. |
 | 5 (lowest) | **Code defaults**                         | Field defaults in `Settings` class             |
 
 This is implemented via `Settings.settings_customise_sources()` which returns sources in priority order.
@@ -58,10 +58,11 @@ kwarg. Configuration is therefore not overridable through the constructor in the
 current source order.
 
 `app.yaml` supplies no CORS origins: the `cors_origins` field default is an empty
-list, and no YAML layer contributes a value. It supplies `app.name`, the
-application's displayed name.
+list, and no YAML layer contributes a value. It supplies no `app.name` either:
+the field default `mkobi` is the only authority, and `APP__NAME` overrides it.
 
-It is **not** the owner of the application's version. `app.version` has exactly one
+The YAML source still ranks above the code default, so an entry added here would
+take effect. It is **not** the owner of the application's version. `app.version` has exactly one
 source: the installed distribution's declared version, resolved by
 `config.py::distribution_version()` and overridable through `APP__VERSION`. The
 `app.yaml` file deliberately carries **no** `version` key, because a YAML value
@@ -87,7 +88,7 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | Variable                      | Nested Path              | Default        | Description                     |
 | ----------------------------- | ------------------------ | -------------- | ------------------------------- |
 | `ENV`                         | `environment`            | `development`  | Application environment         |
-| `APP__NAME`                   | `app.name`               | `mkobi`        | The application's displayed name, transferred to the FastAPI title. `app.yaml` supplies it; the environment variable overrides it. |
+| `APP__NAME`                   | `app.name`               | `mkobi`        | The application's displayed name, transferred to the FastAPI title. The code default is the only authority; `app.yaml` declares no value. |
 | `APP__VERSION`                | `app.version`            | the installed distribution's declared version | The advertised API version, transferred to the FastAPI version and published as the schema document's `info.version`. The default is **not** a literal: it is resolved from the installed distribution's metadata (`config.py::distribution_version()`), so the document and `pyproject.toml` cannot drift — the seven-patch-releases-stale `1.0.0` is exactly the staleness this removes. Setting the variable overrides the derived value, which the settings precedence guarantees and a test proves. `app.yaml` deliberately carries **no** `version` key: a YAML literal would outrank this default and leave the document stale again. If the distribution is not installed, resolution raises rather than falling back to a literal, because a fallback would re-create the hand-written value. |
 | `DATABASE__HOST`              | `database.host`          | `localhost`    | PostgreSQL host                 |
 | `DATABASE__PORT`              | `database.port`          | `5432`         | PostgreSQL port                 |
@@ -111,7 +112,7 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `JWT__ACCESS_TOKEN_EXPIRE_MINUTES` | `jwt.access_token_expire_minutes` | `15` | Token TTL      |
 | `REDIS__HOST`                 | `redis.host`             | `localhost`    | Redis host                      |
 | `REDIS__PORT`                 | `redis.port`             | `6379`         | Redis port                      |
-| `REDIS__DB`                   | `redis.db`               | `0`            | Redis logical database index. Honoured in `.env.example`, compose and `settings/app.yaml`; this row closes a pre-existing documentation gap and is not part of the transport bound below. |
+| `REDIS__DB`                   | `redis.db`               | `0`            | Redis logical database index. Honoured in `.env.example` and compose; `settings/app.yaml` declares no value after the redundant-default removal. This row closes a pre-existing documentation gap and is not part of the transport bound below. |
 | `REDIS__SOCKET_TIMEOUT_SECONDS` | `redis.socket_timeout_seconds` | `1.0` | Bound in seconds on a single socket *read*. Without it the transport inherits the library's undeclared default — `socket_timeout=5` with a ten-retry backoff, i.e. eleven 5-second attempts, roughly 59 s, per request during an outage. `1.0 s` sits strictly below the reconciler lease's existing `2.0 s` `asyncio.wait_for` ceiling, so this inner socket bound is the one that fires, and it is far above normal in-subnet latency, so ordinary load is not reported as an outage. `gt=0`, `le=60`. |
 | `REDIS__SOCKET_CONNECT_TIMEOUT_SECONDS` | `redis.socket_connect_timeout_seconds` | `1.0` | Bound in seconds on a single socket *connect*. Set independently of the read bound: a value of `None` would silently inherit `socket_timeout`, coupling the two into one number, so both are always passed explicitly. `gt=0`, `le=60`. |
 | `ADMIN_USERNAME`              | `admin_username`         | `admin`        | Admin user email                |
@@ -144,6 +145,80 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 > (the rq-worker topology), so neither bound reaches them there. Any statement elsewhere
 > that a Redis operation is bounded must be read as bounded **through `core/redis_client.py`**
 > **or** `core/task_queue.py::get_rq_queue` — not through the worker wrapper.
+
+## Deployment and Managed Batch Keys
+
+A value reaches a container only through an explicit Compose entry; it is never
+imported from the host environment wholesale. The matrix below lists every setting
+Compose projects into a service environment, including the managed-batch
+admission limits that the table above does not carry. Defaults mirror
+`src/mkobi/config.py`, and a projected value is a container-creation setting:
+change it in the env file and recreate the service (restart does not re-read the
+environment). Units, ranges, classification and dependencies for the same keys
+are in the [Configuration Reference](../99-reference/configuration-reference.md).
+
+<!-- BEGIN GENERATED: configuration-deployment-matrix -->
+<!-- Generated by .ai/tools/generate_config_catalog.py from src/mkobi/config.py. Do not edit: configuration-deployment-matrix. -->
+
+| Variable | Setting | Default | Unit | Restart | Forwarded to |
+| --- | --- | --- | --- | --- | --- |
+| `ADMIN_PASSWORD` | `admin_password` | [redacted] | secret | service | app, migrate, rq-worker, test-app, test-migrate |
+| `ADMIN_USERNAME` | `admin_username` | [redacted] | identity | service | app, migrate, rq-worker, test-app, test-migrate |
+| `APP__COOKIE_SECURE` | `app.cookie_secure` | `true` | boolean | service | app |
+| `AUTO_MIGRATE` | `auto_migrate` | `false` | boolean | service | app, rq-worker |
+| `CORS_ORIGINS` | `cors_origins` | `[]` | origin | service | app, migrate, rq-worker |
+| `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | `3.0` | seconds | service | app |
+| `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | `data.managed_query_timeout_seconds` | `30` | seconds | service | app |
+| `DATA__MAX_FILTER_DIM_VALUES` | `data.max_filter_dim_values` | `10000` | values | service | rq-worker |
+| `DATA__MAX_ROWS_PER_GRAPH` | `data.max_rows_per_graph` | `2000` | rows | service | app |
+| `DATA__MAX_ROWS_TOTAL` | `data.max_rows_total` | `20000` | rows | service | app |
+| `DATABASE__ADMIN_PASSWORD` | `database.admin_password` | [redacted] | secret | service | app, rq-worker, test-app, test-migrate |
+| `DATABASE__ADMIN_USER` | `database.admin_user` | [redacted] | role | service | app, rq-worker, test-app, test-migrate |
+| `DATABASE__APPLICATION_NAME` | `database.application_name` | `mkobi-app` | label | service | app, rq-worker |
+| `DATABASE__DBNAME` | `database.dbname` | `bidb` | identifier | service | app, migrate, rq-worker, test-app, test-migrate |
+| `DATABASE__HOST` | `database.host` | `localhost` | host | service | app, migrate, rq-worker, test-app, test-migrate |
+| `DATABASE__LOCK_TIMEOUT_MS` | `database.lock_timeout_ms` | `180000` | milliseconds | service | app, rq-worker |
+| `DATABASE__MAX_OVERFLOW` | `database.max_overflow` | `20` | connections | service | app, rq-worker |
+| `DATABASE__PASSWORD` | `database.password` | [redacted] | secret | service | app, migrate, rq-worker, test-app, test-migrate |
+| `DATABASE__POOL_RECYCLE` | `database.pool_recycle` | `-1` | seconds | service | app, rq-worker |
+| `DATABASE__POOL_SIZE` | `database.pool_size` | `10` | connections | service | app, rq-worker |
+| `DATABASE__POOL_TIMEOUT` | `database.pool_timeout` | `30` | seconds | service | app, rq-worker |
+| `DATABASE__PORT` | `database.port` | `5432` | port | service | app, migrate, rq-worker, test-app, test-migrate |
+| `DATABASE__TEST_DBNAME` | `database.test_dbname` | `bidb_test` | identifier | service | app, migrate, rq-worker, test-app, test-migrate |
+| `DATABASE__USER` | `database.user` | `mkobi_app` | role | service | app, migrate, rq-worker, test-app, test-migrate |
+| `ENV` | `environment` | `development` | tier | service | app, migrate, rq-worker, test-app, test-migrate, tools |
+| `JWT__ALGORITHM` | `jwt.algorithm` | `HS256` | algorithm | service | app, migrate, rq-worker, test-app, test-migrate |
+| `JWT__SECRET_KEY` | `jwt.secret_key` | [redacted] | secret | service | app, migrate, rq-worker, test-app, test-migrate |
+| `LOGGING__JSON_LOGGING` | `logging.json_logging` | `true` | boolean | service | app, rq-worker |
+| `LOGGING__LEVEL` | `logging.level` | `INFO` | level | service | app, rq-worker, test-app |
+| `LOGGING__LOG_FILE` | `logging.log_file` | `null` | path | service | app |
+| `MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS` | `managed_batch.admission_timeout_seconds` | `120` | seconds | service | app, rq-worker |
+| `MANAGED_BATCH__CHUNK_ROWS` | `managed_batch.chunk_rows` | `2000` | rows | service | app, rq-worker |
+| `MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS` | `managed_batch.db_lock_timeout_seconds` | `5` | seconds | service | app, rq-worker |
+| `MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS` | `managed_batch.db_statement_timeout_seconds` | `30` | seconds | service | app, rq-worker |
+| `MANAGED_BATCH__EXECUTION_LEASE_SECONDS` | `managed_batch.execution_lease_seconds` | `120` | seconds | service | app, rq-worker |
+| `MANAGED_BATCH__HEARTBEAT_SECONDS` | `managed_batch.heartbeat_seconds` | `20` | seconds | service | app, rq-worker |
+| `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` | `managed_batch.job_timeout_seconds` | `900` | seconds | service | app, rq-worker |
+| `MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS` | `managed_batch.lease_safety_margin_seconds` | `10` | seconds | service | app, rq-worker |
+| `MANAGED_BATCH__LIFETIME_SECONDS` | `managed_batch.lifetime_seconds` | `86400` | seconds | service | app, rq-worker |
+| `MANAGED_BATCH__MAX_AGGREGATE_ROWS` | `managed_batch.max_aggregate_rows` | `250000` | rows | service | app, rq-worker |
+| `MANAGED_BATCH__MAX_ATTEMPTS` | `managed_batch.max_attempts` | `3` | attempts | service | app, rq-worker |
+| `MANAGED_BATCH__MAX_INTERMEDIATE_BYTES` | `managed_batch.max_intermediate_bytes` | `134217728` | bytes | service | app, rq-worker |
+| `MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES` | `managed_batch.max_member_compressed_bytes` | `104857600` | bytes | service | app, rq-worker |
+| `MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES` | `managed_batch.max_member_expanded_bytes` | `104857600` | bytes | service | app, rq-worker |
+| `MANAGED_BATCH__MAX_MEMBERS` | `managed_batch.max_members` | `64` | count | service | app, rq-worker |
+| `MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES` | `managed_batch.max_total_compressed_bytes` | `536870912` | bytes | service | app, rq-worker |
+| `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` | `managed_batch.max_total_expanded_bytes` | `104857600` | bytes | service | app, rq-worker |
+| `RATE_LIMITER_FAIL_CLOSED` | `rate_limiter_fail_closed` | `true` | boolean | service | app, rq-worker |
+| `RECREATE_TEST_DB` | `recreate_test_db` | `false` | boolean | process | test-app |
+| `REDIS__DB` | `redis.db` | `0` | index | service | rq-worker |
+| `REDIS__HOST` | `redis.host` | `localhost` | host | service | app, rq-worker, test-app, test-migrate |
+| `REDIS__PORT` | `redis.port` | `6379` | port | service | app, rq-worker, test-app, test-migrate |
+| `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | extension | service | app |
+| `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | `10.0` | MiB | service | rq-worker |
+| `UPLOAD__MAX_FILE_SIZE_MB` | `upload.max_file_size_mb` | `100` | MiB | service | app, rq-worker |
+| `UPLOAD__TEMP_DIR` | `upload.temp_dir` | derived (see the configuration reference) | path | service | app, migrate, rq-worker |
+<!-- END GENERATED: configuration-deployment-matrix -->
 
 ## Secrets Management
 
@@ -344,14 +419,19 @@ In development and test, default credentials are permitted but a warning is logg
 
 ## YAML Configuration
 
-The `app.yaml` file (at `src/mkobi/settings/app.yaml`) contains only non-sensitive settings:
+The packaged `app.yaml` (at `src/mkobi/settings/app.yaml`) is an **override
+document, not a defaults document**. It currently declares no values at all: it
+is comment-only, and every effective default is owned by the Python definitions
+in `src/mkobi/config.py` (and, for the advertised version, by the installed
+distribution's metadata). A value is added only when a deployment-independent
+override must outrank the code default without being an environment variable or a
+secret, so there is exactly one authority per setting.
 
-- Hosts and ports
-- File paths
-- Feature flags
-- Default values
-
-It is loaded via pydantic-settings `YamlConfigSettingsSource` and has lower priority than environment variables, Docker secrets, and `.env` files.
+It is loaded via pydantic-settings `YamlConfigSettingsSource` and has lower
+priority than environment variables, Docker secrets, and `.env` files; it still
+outranks a constructor keyword argument and the code default. Keeping the file
+present (even comment-only) preserves the existing source behaviour — deleting it
+would make the YAML source behave like a missing file.
 
 The migration tree location is governed by `script_location` in `alembic.ini`, resolved
 relative to the ini file via `%(here)s`; no application setting carries it. In particular
@@ -359,6 +439,10 @@ relative to the ini file via `%(here)s`; no application setting carries it. In p
 omits a `database.user` key, so a deployment that omits `DATABASE__USER` falls back to the
 code default `DatabaseSettings.user` (`mkobi_app`, the least-privileged role) rather than
 the `postgres` superuser.
+
+The complete list of configurable concepts — with classification, ownership,
+visibility, ranges, dependencies and the Compose projection — is the
+[Configuration Reference](../99-reference/configuration-reference.md).
 
 ## Settings Singleton
 
