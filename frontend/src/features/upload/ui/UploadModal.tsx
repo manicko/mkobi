@@ -18,8 +18,7 @@ import { FileDropzone } from './FileDropzone'
 import { uploadApi, useProcessingStatus } from '../api/uploadApi'
 import { UploadMode, FileUploadStatus, ProcessingStatus, ErrorCode } from '../../../shared/types/enums'
 import { extractApiError } from '../../../shared/api/errorHandler'
-import { getErrorMessage } from '../../../shared/api/errorMessages'
-import { uploadErrorMessages } from '../model/errorMessages'
+import { uploadErrorCopy } from '../model/errorMessages'
 
 interface FileUploadState {
    file: File
@@ -85,11 +84,7 @@ export function UploadModal({ open, onClose, dashboardId, onUploadComplete }: Up
 
       // Handle processing failure with RFC 7807 error code
       if (status === 'failed' && statusData.error_code) {
-        const userMessage = getErrorMessage(
-          statusData.error_code,
-          uploadErrorMessages,
-          statusData.message || undefined
-        )
+        const userMessage = uploadErrorCopy(statusData.error_code, statusData.message)
         setFileStates((prev) =>
           prev.map((f) =>
             f.processingLogId
@@ -172,11 +167,7 @@ export function UploadModal({ open, onClose, dashboardId, onUploadComplete }: Up
         )
       } catch (err) {
         const extracted = extractApiError(err)
-        const userMessage = getErrorMessage(
-          extracted.code,
-          uploadErrorMessages,
-          extracted.message
-        )
+        const userMessage = uploadErrorCopy(extracted.code, extracted.message)
         setFileStates((prev) =>
           prev.map((f, idx) =>
             idx === i ? { ...f, status: FileUploadStatus.ERROR, error: userMessage } : f

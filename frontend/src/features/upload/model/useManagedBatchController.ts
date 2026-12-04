@@ -59,8 +59,14 @@ import {
   type BatchDraftRefusalReason,
   type BatchOverlapView,
   type BatchViewResult,
+  type ManagedBatchUploadPolicy,
 } from './managedBatchState'
-import { MAX_BATCH_MEMBERS, isTransferred } from './managedBatchState'
+import { isTransferred } from './managedBatchState'
+import {
+  ADMISSION_TRAVEL_ALLOWANCE_MS,
+  admissionBudgetMs,
+  anchoredAdmissionDeadline,
+} from './managedBatchAdmissionPolicy'
 import {
   BatchWriteIntentStorageError,
   recordBatchWriteIntent,
@@ -135,6 +141,12 @@ export interface ManagedBatchControllerPorts {
   identity: () => ManagedBatchControllerIdentity
   /** The injected clock, in epoch milliseconds. */
   clock: () => number
+  /**
+   * The injected monotonic clock, in milliseconds. Defaults to
+   * `performance.now()`; it is the only basis an observed server deadline is
+   * anchored on, so it must never move when the wall clock does.
+   */
+  monotonic?: () => number
   /** The injected foreground timer. Defaults to the host `setTimeout`. */
   setTimeout?: (callback: () => void, delayMs: number) => number
   /** The injected foreground timer cancel. Defaults to the host `clearTimeout`. */
@@ -162,6 +174,30 @@ export interface ManagedBatchCommandTimeouts {
   /** How long the aborted transfer gets to settle before its outcome is unknown. */
   transferSettleMs: number
 }
+
+// ---------------------------------------------------------------------------
+// Effective upload policy
+// ---------------------------------------------------------------------------
+
+/**
+ * What the lane knows about the effective upload policy right now.
+ *
+ * `unset` means no read has been announced yet, `loading` means one is in
+ * flight, `ready` carries the validated policy and `unavailable` carries why
+ * the last read failed. Only `ready` can admit a draft or start a batch: there
+ * is no default policy and no "unlimited" mode anywhere in this union.
+ */
+export type ManagedBatchCapabilityView =
+  | { readonly status: 'unset'; readonly policy: null; readonly failure: null }
+  | { readonly status: 'loading'; readonly policy: null; readonly failure: null }
+  | { readonly status: 'ready'; readonly policy: ManagedBatchUploadPolicy; readonly failure: null }
+  | { readonly status: 'unavailable'; readonly policy: null; readonly failure: ManagedBatchFailure }
+
+/** What a capability read announced to the lane. */
+export type ManagedBatchCapabilityAnnouncement =
+  | { readonly status: 'loading' }
+  | { readonly status: 'ready'; readonly policy: ManagedBatchUploadPolicy }
+  | { readonly status: 'unavailable'; readonly failure: ManagedBatchFailure }
 
 // ---------------------------------------------------------------------------
 // Observation budget (plan 26 "shared batch timing contract")
@@ -213,17 +249,14 @@ export const OBSERVATION_LIMITS = Object.freeze({
  * The local admission bounds, as constants so a caller and a test read the same
  * numbers instead of restating them.
  *
- * These are the ACCEPTED bounds, not new ones: the member ceiling is the
- * mirrored producer bound (013 `MAX_BATCH_MEMBERS`) and the 110-second deadline
- * is the shared timing contract's whole local admission/transfer/finalize
- * window, measured from the create dispatch. The server may configure a shorter
- * deadline, which always remains authoritative.
+ * The member ceiling and the admission duration are NOT here: both are the
+ * producer's policy, announced by the capability read and validated against it
+ * on every draft. The one local admission constant left is the travel allowance
+ * the derived window subtracts from the advertised duration (owned by
+ * {@link ./managedBatchAdmissionPolicy} and re-exported below), so the last
+ * request of an admission still lands inside the server's own deadline.
  */
 export const ADMISSION_LIMITS = Object.freeze({
-  /** The mirrored producer inventory ceiling (1-64 files). */
-  maxMembers: MAX_BATCH_MEMBERS,
-  /** The whole local admission/transfer/finalize window, from create dispatch. */
-  budgetMs: 110_000,
   /** The longest one member PUT may run before the local deadline clips it. */
   memberUploadMs: 30_000,
   /** Reused from 016: the finite reads a lost write may be reconciled with. */
@@ -231,6 +264,15 @@ export const ADMISSION_LIMITS = Object.freeze({
   /** Reused from 016: how long those reconciliation reads stay available. */
   uncertainWindowMs: OBSERVATION_LIMITS.uncertainWindowMs,
 })
+
+/**
+ * The pure admission-window policy, re-exported here.
+ *
+ * The behaviour lives in {@link ./managedBatchAdmissionPolicy}; the lane, the
+ * index barrel and the existing tests already import the lane's frozen bounds
+ * from this module, so the public surface stays where it was.
+ */
+export { ADMISSION_TRAVEL_ALLOWANCE_MS, admissionBudgetMs, anchoredAdmissionDeadline }
 
 // ---------------------------------------------------------------------------
 // Command bounds (plan 26 "shared batch timing contract")
@@ -301,6 +343,12 @@ export type ManagedBatchRefusalReason =
   | 'unknown_member'
   | 'invalid_ordinal'
   | 'budget'
+  /**
+   * No effective upload policy is available, so no draft can be validated and
+   * no admission can be sent. There is deliberately no fallback: the caller
+   * must retry the capability read.
+   */
+  | 'capability_unavailable'
   /**
    * A dispatched write's outcome is unknown (017). The sentinel is retained and
    * the write is reconciled, never replayed; no new write may start until it is.
@@ -457,6 +505,12 @@ export interface ManagedBatchSnapshot {
    * logic; the command still re-admits and may refuse.
    */
   readonly readReconciliationAvailable: boolean
+  /**
+   * The effective upload policy this lane validates against, and the state of
+   * the read that supplies it. Only a `ready` capability can admit a draft or
+   * start a batch; a surface renders its read-recovery state from this field.
+   */
+  readonly capability: ManagedBatchCapabilityView
   readonly disposed: boolean
   readonly revoked: boolean
 }
@@ -686,6 +740,18 @@ export interface ManagedBatchController
   /** The controller-owned status cache key of `batchId` (default: the known batch). */
   statusKey(batchId?: string | null): ManagedBatchStatusKey | null
 
+  /**
+   * Announce the effective upload policy this lane must validate against.
+   *
+   * The host performs the capability read (it owns the transport and its
+   * cache) and announces the outcome here: `ready` with the validated policy,
+   * `unavailable` with the classified failure, or `loading` while it retries.
+   * The policy is never defaulted: a lane whose last announcement is not
+   * `ready` refuses every draft change and every Start with
+   * `capability_unavailable`, and keeps the draft it already holds.
+   */
+  applyCapability(announcement: ManagedBatchCapabilityAnnouncement): void
+
   /** The current snapshot; the same object until the next published update. */
   getSnapshot(): ManagedBatchSnapshot
   /** Subscribe to snapshot updates; returns the unsubscribe function. */
@@ -720,6 +786,8 @@ interface LaneState {
   batchId: string | null
   view: BatchViewResult | null
   fault: ManagedBatchFailure | null
+  /** The effective upload policy the last capability announcement carried. */
+  capability: ManagedBatchCapabilityView
   /** The overlap evidence resolved from the published status (018). */
   overlap: BatchOverlapView | null
   /**
@@ -772,8 +840,8 @@ interface ObservationState {
  * What the admission (017) remembers across its own awaited writes.
  *
  * `startedAt` is the injected clock read taken immediately before the create
- * dispatch; the 110-second window is measured from there. An ambiguity is
- * recorded the moment a dispatched write's outcome is unknown, so a later
+ * dispatch; the advertised-duration window is measured from there. An ambiguity
+ * is recorded the moment a dispatched write's outcome is unknown, so a later
  * `start()` can refuse before it dispatches anything.
  */
 interface AdmissionState {
@@ -784,6 +852,18 @@ interface AdmissionState {
    * window: the presence of the reading, not its value, marks the deadline.
    */
   startedAt: { at: number } | null
+  /**
+   * The local window this attempt may use, captured from the policy in force
+   * when the admission opened. A later announcement never extends or shortens a
+   * running admission: an accepted batch keeps the policy it was admitted under.
+   */
+  budgetMs: number | null
+  /**
+   * The producer's own deadline, anchored ONCE on the monotonic clock from the
+   * first accepted `(server_time, admission_deadline)` pair. A later read never
+   * rebases it, so a stale or delayed answer cannot extend the window.
+   */
+  anchored: { at: number } | null
   /** The stage whose outcome is unknown, or `null` when nothing is ambiguous. */
   ambiguous: BatchWriteStage | null
   /** Whether the known batch id could not be persisted after an accepted create. */
@@ -925,6 +1005,8 @@ export function createManagedBatchController(
   const identity = Object.freeze({ ...ports.identity() })
   const api = ports.api ?? ingestionBatchApi
   const clock = ports.clock
+  const monotonic = ports.monotonic ??
+    (() => (typeof performance === 'undefined' ? Date.now() : performance.now()))
   const commandTimeouts = ports.timeouts ?? COMMAND_TIMEOUTS
   const scheduleTimeout = ports.setTimeout ??
     ((callback: () => void, delayMs: number) => Number(setTimeout(callback, delayMs)))
@@ -947,6 +1029,7 @@ export function createManagedBatchController(
     batchId: null,
     view: null,
     fault: null,
+    capability: Object.freeze({ status: 'unset' as const, policy: null, failure: null }),
     overlap: null,
     indexedDates: Object.freeze([]),
     progress: Object.freeze({}),
@@ -977,6 +1060,8 @@ export function createManagedBatchController(
 
   const admission: AdmissionState = {
     startedAt: null,
+    budgetMs: null,
+    anchored: null,
     ambiguous: null,
     intentsFrozen: false,
     loadDecisions: new Map<string, ManagedBatchLoadDecision>(),
@@ -1053,6 +1138,7 @@ export function createManagedBatchController(
       transfer: state.transfer,
       uncertain: admission.ambiguous !== null,
       readReconciliationAvailable: isReadReconciliationAvailable(),
+      capability: state.capability,
       overlap: state.overlap,
       disposed: state.disposed,
       revoked: state.revoked,
@@ -1219,6 +1305,12 @@ export function createManagedBatchController(
     observation.retries = 0
     observation.stop = null
     observation.signal = null
+    // The retired attempt's window and its anchored producer deadline belong to
+    // that attempt: the next admission derives both from its own policy and its
+    // own first accepted answer.
+    admission.startedAt = null
+    admission.budgetMs = null
+    admission.anchored = null
     // `uncertain` is cleared only because the attempt is retired: after
     // `batchId → null` every read refuses `zero_owner` and no ambiguity can feed
     // the next overlap computation. It is never cleared as a way to unlock.
@@ -1239,6 +1331,40 @@ export function createManagedBatchController(
     // already holds it and no further work may observe the released lane.
     state.epoch += 1
     snapshot = buildSnapshot()
+  }
+
+  // -- Effective upload policy ---------------------------------------------
+
+  /**
+   * Announce the state of the capability read to the lane.
+   *
+   * The host owns the transport and its cache; this records the outcome and
+   * publishes it. A `ready` policy replaces the previous one immediately, which
+   * is what makes a LOWERED policy visible over an open draft: the draft stays
+   * exactly as it is, and Start is withheld until it fits. A running admission
+   * is unaffected — its window was captured when it opened.
+   *
+   * Nothing here invents a policy: a disposed or revoked lane ignores the
+   * announcement, and `unavailable` keeps the policy `null`.
+   */
+  function applyCapability(announcement: ManagedBatchCapabilityAnnouncement): void {
+    if (state.disposed || state.revoked) return
+    if (announcement.status === 'ready') {
+      state.capability = Object.freeze({
+        status: 'ready' as const,
+        policy: announcement.policy,
+        failure: null,
+      })
+    } else if (announcement.status === 'loading') {
+      state.capability = Object.freeze({ status: 'loading' as const, policy: null, failure: null })
+    } else {
+      state.capability = Object.freeze({
+        status: 'unavailable' as const,
+        policy: null,
+        failure: announcement.failure,
+      })
+    }
+    publish()
   }
 
   /**
@@ -1314,12 +1440,35 @@ export function createManagedBatchController(
     // The view's Load affordance is fenced by the same evidence, so a report the
     // sent inventory already explains never enables a confirmation.
     const view = resolveBatchView({ dashboardId: identity.dashboardId, batch, now: clock, overlap })
+    // The producer's deadline is read from this same accepted answer, once.
+    anchorAdmissionDeadline(batch)
     state.batchId = batch.id
     state.fault = null
     state.view = view
     state.phase = restPhase(batch)
     publish()
     return null
+  }
+
+  /**
+   * Freeze the producer's admission deadline on the monotonic clock, once.
+   *
+   * The pair `(server_time, admission_deadline)` shares the producer's own clock
+   * basis, so subtracting the two yields the remaining window without any host
+   * skew. It is recorded only the first time an accepted status carries a usable
+   * pair; every later answer is ignored, so a delayed or stale read can never
+   * rebase, extend or reopen the window. A batch admitted before the pair
+   * existed keeps the advertised-duration budget alone.
+   */
+  function anchorAdmissionDeadline(batch: BatchStatus): void {
+    if (admission.anchored !== null) return
+    if (admission.startedAt === null) return
+    const anchored = anchoredAdmissionDeadline({
+      serverTime: batch.server_time,
+      admissionDeadline: batch.admission_deadline,
+      observedAt: monotonic(),
+    })
+    if (anchored !== null) admission.anchored = { at: anchored }
   }
 
   function failOperation(operationId: number, failure: ManagedBatchFailure): ManagedBatchCommandResult {
@@ -1506,7 +1655,10 @@ export function createManagedBatchController(
       applyDraft([])
       return refusal('stale_draft')
     }
-    const admitted = draftMembersFromFiles(identity.dashboardId, files, { now: clock })
+    // The effective policy is the only inventory authority. Without one the
+    // files are admitted by name and published input kind, and Start stays
+    // unavailable until a capability arrives; nothing falls back to a default.
+    const admitted = draftMembersFromFiles(identity.dashboardId, files, { now: clock }, state.capability.policy)
     if (!admitted.ok) return rejection('stale_draft', { result: admitted.reason })
     return applyDraft(admitted.members)
   }
@@ -1539,10 +1691,21 @@ export function createManagedBatchController(
     return admission.ambiguous !== null
   }
 
-  /** The whole local admission window has passed. Never begins another write. */
+  /**
+   * Whether the local admission window is spent.
+   *
+   * Two independent arms, whichever comes first: the window captured from the
+   * advertised duration when the admission opened, and the producer's own
+   * deadline anchored on the monotonic clock. Neither arm is rebased by a later
+   * answer, and the anchored arm is ignored unless a local window is open, so a
+   * deadline observed outside an admission can never refuse a new Start.
+   */
   function isBudgetSpent(): boolean {
     const opened = admission.startedAt
-    return opened !== null && clock() - opened.at >= ADMISSION_LIMITS.budgetMs
+    if (opened === null) return false
+    const localSpent = clock() - opened.at >= (admission.budgetMs ?? 0)
+    const anchored = admission.anchored
+    return localSpent || (anchored !== null && monotonic() >= anchored.at)
   }
 
   /** The leading-freeze every command honours while a write is ambiguous. */
@@ -1554,7 +1717,11 @@ export function createManagedBatchController(
     const denied = admit(revision)
     if (denied) return Promise.resolve(denied)
     if (state.inFlight) return Promise.resolve(refusal('busy'))
-    if (!isDraftReadyToStart(state.draft)) return Promise.resolve(refusal('stale_draft'))
+    // No policy means no admission: the effective limits are the producer's,
+    // and this lane has not received them.
+    const policy = state.capability.policy
+    if (policy === null) return Promise.resolve(refusal('capability_unavailable'))
+    if (!isDraftReadyToStart(state.draft, policy)) return Promise.resolve(refusal('stale_draft'))
     // A dispatched write whose outcome is unknown is reconciled, never replayed.
     const ambiguous = ambiguityRefusal()
     if (ambiguous) return Promise.resolve(ambiguous)
@@ -1568,8 +1735,14 @@ export function createManagedBatchController(
     retireSettledAttempt()
 
     const { operationId } = beginOperation('starting')
-    // The window opens at the create dispatch, with one clock read.
+    // The window opens at the create dispatch, with one clock read. Its local
+    // length is captured from the advertised duration NOW, so a later policy
+    // announcement can neither shorten nor extend a running admission.
     admission.startedAt = { at: clock() }
+    admission.budgetMs = admissionBudgetMs(policy.admissionTimeoutMs)
+    // The producer's own deadline is anchored once, from the first accepted
+    // response of THIS attempt.
+    admission.anchored = null
     state.transfer = seedLedger(state.draft)
     // Date evidence belongs to THIS attempt: what an earlier draft indexed can
     // never explain a report about the inventory now being sent.
@@ -1851,11 +2024,13 @@ export function createManagedBatchController(
   }
 
   /**
-   * End the admission because the 110-second window is spent.
+   * End the admission because the local window is spent.
    *
    * Nothing further is dispatched — not the next PUT, not the finalize — and the
    * caller sees the typed `budget` refusal, so the known id and every accepted
-   * member are preserved for observation or a new explicit attempt.
+   * member are preserved for observation or a new explicit attempt. The window
+   * is whichever came first: the duration the producer advertised or its own
+   * anchored deadline.
    */
   function budgetRefusal(operationId: number): ManagedBatchCommandResult {
     const failure = budgetFailure(null)
@@ -3005,6 +3180,7 @@ export function createManagedBatchController(
       if (known === null) return null
       return managedBatchStatusKey(identity.actorId, identity.dashboardId, known, identity.sessionRevision)
     },
+    applyCapability,
     getSnapshot(): ManagedBatchSnapshot {
       return snapshot
     },

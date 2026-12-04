@@ -19,11 +19,16 @@
 import { useCallback, useRef, type ChangeEvent, type DragEvent, type KeyboardEvent } from 'react'
 import { Box, Paper, Typography } from '@mui/material'
 import { FileExtensionEnum } from '../../../shared/types/enums'
-import { MAX_BATCH_MEMBERS } from '../model/managedBatchState'
 
 export interface BatchFileDropzoneProps {
   /** Whether the user may choose files right now (false during admission). */
   enabled: boolean
+  /**
+   * The effective member ceiling the producer advertises, or `null` before a
+   * capability has been read. Only the advertised value is shown; the picker
+   * never restates a deployment default of its own.
+   */
+  maxMembers: number | null
   /** Receives the exact File list the user selected, in picker order. */
   onFilesSelected: (files: readonly File[]) => void
   /** The host input's stable id, so the dialog can label the dropzone. */
@@ -38,7 +43,9 @@ const ACCEPTED_EXTENSIONS: readonly FileExtensionEnum[] = [
 /** The `<input accept>` value built from the shared extension mirror. */
 const ACCEPT_VALUE = ACCEPTED_EXTENSIONS.map((extension) => `.${extension}`).join(',')
 
-export function BatchFileDropzone({ enabled, onFilesSelected, describedBy }: BatchFileDropzoneProps) {
+export function BatchFileDropzone({
+  enabled, maxMembers, onFilesSelected, describedBy,
+}: BatchFileDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
 
   const publish = useCallback((list: FileList | null) => {
@@ -112,7 +119,9 @@ export function BatchFileDropzone({ enabled, onFilesSelected, describedBy }: Bat
           Drag &amp; drop files here, or press Enter to choose
         </Typography>
         <Typography id={describedBy} variant="body2" color="textSecondary" sx={{ mt: 1 }}>
-          One to {MAX_BATCH_MEMBERS} .csv or .csv.gz files. Duplicate names are uploaded separately, in this order.
+          {maxMembers === null
+            ? '.csv or .csv.gz files. Duplicate names are uploaded separately, in this order.'
+            : `One to ${maxMembers} .csv or .csv.gz files. Duplicate names are uploaded separately, in this order.`}
         </Typography>
       </Paper>
     </Box>

@@ -9,12 +9,17 @@
 
 export {
   ADMISSION_LIMITS,
+  ADMISSION_TRAVEL_ALLOWANCE_MS,
   COMMAND_TIMEOUTS,
   OBSERVATION_LIMITS,
   activeManagedBatchLaneCount,
+  admissionBudgetMs,
+  anchoredAdmissionDeadline,
   createManagedBatchController,
   managedBatchStatusKey,
   type ManagedBatchApiPort,
+  type ManagedBatchCapabilityAnnouncement,
+  type ManagedBatchCapabilityView,
   type ManagedBatchClearedCommand,
   type ManagedBatchClearCommands,
   type ManagedBatchClearConfirmation,
@@ -55,7 +60,6 @@ export {
 
 export {
   MAX_BATCH_FILENAME_LENGTH,
-  MAX_BATCH_MEMBERS,
   batchInputs,
   decodeBatchStatusCode,
   decodeMemberStatusCode,
@@ -82,7 +86,21 @@ export {
   type BatchStatusCode,
   type BatchViewResult,
   type BatchViewSuccess,
+  type ManagedBatchUploadPolicy,
 } from './model/managedBatchState'
+
+export {
+  BatchCapabilityContractError,
+  batchCapabilitiesApi,
+  batchCapabilitiesPath,
+  capabilityCacheKey,
+  capabilityPolicy,
+  parseBatchCapabilities,
+  readBatchCapabilities,
+  type BatchCapabilities,
+  type BatchCapabilityReadResult,
+  type BatchCapabilityRequestOptions,
+} from './api/batchCapabilitiesApi'
 
 export {
   BATCH_WRITE_INTENT_VERSION,

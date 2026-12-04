@@ -46,7 +46,7 @@ export interface BatchInput {
   extension: FileExtensionEnum
 }
 
-/** Body of ``POST /dashboards/{dashboard_id}/ingestion-batches`` (1-64 members). */
+/** Body of ``POST /dashboards/{dashboard_id}/ingestion-batches`` (1-N members). */
 export interface BatchCreateRequest {
   members: BatchInput[]
 }
@@ -155,6 +155,19 @@ export interface BatchStatus {
    * that omit it read ``undefined``.
    */
   observation_window_seconds?: number | null
+  /**
+   * The absolute instant this batch's admission window closes, on the
+   * producer's database clock. ``null``/absent for a row admitted before the
+   * persisted deadline existed; the client then keeps its local window alone.
+   */
+  admission_deadline?: string | null
+  /**
+   * The database instant (``clock_timestamp()``) at which this status, and that
+   * deadline, were observed. It shares the deadline's clock basis, so
+   * ``admission_deadline - server_time`` is the remaining window without any
+   * host skew. Optional only so a fixture or an older response can omit it.
+   */
+  server_time?: string | null
 }
 
 /** Data state after ``DELETE /dashboards/{dashboard_id}/data``. */

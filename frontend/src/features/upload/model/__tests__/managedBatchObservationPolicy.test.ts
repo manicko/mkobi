@@ -160,6 +160,25 @@ describe('managed batch observation policy', () => {
       expect(OBSERVATION_LIMITS.maxAdvertisedWindowMs).toBe(3_600_000)
       expect(advertisedWindowMs(statusWith(3_600))).toBe(3_600_000)
     })
+
+    it('keeps the finite read cap sufficient at the largest advertised window', () => {
+      // The supported boundary: a producer advertising the ceiling. Walking the
+      // real cadence over that window must stay inside the hard read cap, so
+      // the ceiling is affordable without ever raising it.
+      const window = advertisedWindowMs(statusWith(OBSERVATION_LIMITS.maxAdvertisedWindowMs / 1000))
+      let elapsed = 0
+      let reads = 1
+      while (elapsed < window) {
+        elapsed += healthyCadenceMs(elapsed)
+        reads += 1
+      }
+
+      expect(window).toBe(OBSERVATION_LIMITS.maxAdvertisedWindowMs)
+      expect(reads).toBeLessThanOrEqual(OBSERVATION_LIMITS.maxPollReads)
+      // The wait is finite at every point of the window, including its end.
+      expect(healthyCadenceMs(0)).toBe(OBSERVATION_LIMITS.pollIntervalMs)
+      expect(healthyCadenceMs(window)).toBe(OBSERVATION_LIMITS.steadyPollIntervalMs)
+    })
   })
 
   describe('withinWindowDelay', () => {

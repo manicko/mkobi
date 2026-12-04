@@ -13,7 +13,7 @@ import {
 } from '../../../../shared/auth/tokenStore'
 import type { BatchWriteIntentStorage } from '../managedBatchPersistence'
 import { resolveBatchWriteIntent } from '../managedBatchPersistence'
-import type { BatchViewSuccess } from '../managedBatchState'
+import type { BatchViewSuccess, ManagedBatchUploadPolicy } from '../managedBatchState'
 import {
   OBSERVATION_LIMITS,
   activeManagedBatchLaneCount,
@@ -33,6 +33,14 @@ import {
 // ---------------------------------------------------------------------------
 
 const DASHBOARD_ID = 'dash-1'
+/** The advertised policy these cases admit against. */
+const POLICY: ManagedBatchUploadPolicy = Object.freeze({
+  maxMembers: 50,
+  maxMemberCompressedBytes: 10 * 1024 * 1024,
+  maxTotalCompressedBytes: 100 * 1024 * 1024,
+  acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+  admissionTimeoutMs: 120_000,
+})
 const ACTOR_ID = 'actor-1'
 const BATCH_ID = 'batch-1'
 
@@ -332,6 +340,7 @@ function createLane(options: { api?: ReturnType<typeof createApiPort>; scheduler
     clearTimeout: scheduler.clearTimeout,
   })
   if (!controller.ok) throw new Error('expected an owned lane')
+  controller.applyCapability({ status: 'ready', policy: POLICY })
   live.push(controller)
   return { lane: controller, api, scheduler, reads: 0 }
 }

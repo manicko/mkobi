@@ -25,6 +25,7 @@
 
 import { useCallback, useEffect, useId, useSyncExternalStore } from 'react'
 import {
+  Alert,
   Box,
   Button,
   Dialog,
@@ -40,8 +41,8 @@ import {
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward'
 import DeleteIcon from '@mui/icons-material/Delete'
-import type { BatchDraftMember } from '../model/managedBatchState'
-import { isDraftReadyToStart, MAX_BATCH_MEMBERS } from '../model/managedBatchState'
+import type { BatchDraftMember, ManagedBatchUploadPolicy } from '../model/managedBatchState'
+import { isDraftReadyToStart } from '../model/managedBatchState'
 import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
 import type {
   ManagedBatchController,
@@ -82,6 +83,12 @@ export interface ManagedBatchUploadModalProps {
    * blocks inspection of an existing batch, but it is stated beside Start.
    */
   dataKnown?: boolean
+  /**
+   * Retry the capability read that supplies the effective upload policy. The
+   * host owns the read; the dialog only offers the action, and does so exactly
+   * while the policy is missing. Omitted by hosts that do not perform reads.
+   */
+  onReloadCapabilities?: () => void
 }
 
 /** One plain reason the dialog states beside an unavailable Start. */
@@ -103,6 +110,20 @@ const IMPORT_IN_PROGRESS: ReadonlySet<ManagedBatchStartReason> = new Set<Managed
   'previous_import_unresolved',
   'preparing_for_confirmation',
 ])
+
+/** One compressed byte bound, as the server advertised it. */
+function sizeLabel(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KiB`
+  return `${String(bytes)} bytes`
+}
+
+/** The sentence that names the effective limits the producer advertised. */
+function policySummary(policy: ManagedBatchUploadPolicy): string {
+  const files = policy.maxMembers === 1 ? '1 file' : `${String(policy.maxMembers)} files`
+  return `The server accepts up to ${files}: ${sizeLabel(policy.maxMemberCompressedBytes)} compressed per file, ` +
+    `${sizeLabel(policy.maxTotalCompressedBytes)} compressed in total.`
+}
 
 /**
  * The phases in which the draft is frozen for the user.
@@ -174,6 +195,7 @@ export function ManagedBatchUploadModal({
   readWriteIntent,
   startAvailability,
   dataKnown = true,
+  onReloadCapabilities,
 }: ManagedBatchUploadModalProps) {
   const titleId = useId()
   const instructionsId = useId()
@@ -200,11 +222,18 @@ export function ManagedBatchUploadModal({
 
   const frozen = isDraftFrozen(snapshot)
   const rev = snapshot.sessionRevision
+  // The effective policy is the only inventory authority the dialog has: no
+  // policy means Start is withheld outright, never defaulted.
+  const capability = snapshot.capability
+  const policy = capability.policy
   const canStart = !frozen &&
     snapshot.phase === 'draft' &&
-    isDraftReadyToStart(snapshot.draft) &&
+    isDraftReadyToStart(snapshot.draft, policy) &&
     snapshot.disposed === false &&
     snapshot.revoked === false
+  // A draft larger than a LOWERED policy is kept exactly as it is: the user is
+  // told what to remove instead of losing the selection.
+  const overLimitBy = policy === null ? 0 : snapshot.draft.length - policy.maxMembers
   // The host's own rule may withhold Start even where the controller would
   // admit it (unknown data state, expired authority); the controller still
   // re-admits and stays authoritative for every command.
@@ -263,9 +292,53 @@ export function ManagedBatchUploadModal({
     >
       <DialogTitle id={titleId}>Upload data</DialogTitle>
       <DialogContent dividers>
+        {capability.status === 'unavailable' && (
+          <Alert
+            severity="warning"
+            sx={{ mb: 2 }}
+            data-testid="managed-batch-capability-recovery"
+            action={onReloadCapabilities === undefined ? undefined : (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={onReloadCapabilities}
+              >
+                Retry
+              </Button>
+            )}
+          >
+            The server&rsquo;s upload limits could not be read, so a new import cannot start yet.
+            {capability.failure.message.length > 0 ? ` ${capability.failure.message}` : ''}
+            {' '}The files already selected are kept.
+          </Alert>
+        )}
+        {(capability.status === 'loading' || capability.status === 'unset') && (
+          <Typography
+            variant="body2"
+            color="textSecondary"
+            component="p"
+            sx={{ mb: 2 }}
+            data-testid="managed-batch-capability-loading"
+          >
+            Reading the server&rsquo;s upload limits&hellip; No import can start until they answer.
+          </Typography>
+        )}
+        {policy !== null && (
+          <Typography
+            variant="body2"
+            color="textSecondary"
+            component="p"
+            sx={{ mb: 2 }}
+            data-testid="managed-batch-capability-policy"
+          >
+            {policySummary(policy)}
+          </Typography>
+        )}
+
         <Box sx={{ mb: 2 }}>
           <BatchFileDropzone
             enabled={!frozen}
+            maxMembers={policy === null ? null : policy.maxMembers}
             onFilesSelected={selectFiles}
             describedBy={instructionsId}
           />
@@ -274,10 +347,26 @@ export function ManagedBatchUploadModal({
         <Box aria-live="polite" sx={{ mb: 2 }}>
           <Typography variant="body2" color="textSecondary" component="p">
             {total === 0
-              ? `No files selected yet. Choose 1-${MAX_BATCH_MEMBERS} files.`
+              ? policy === null
+                ? 'No files selected yet.'
+                : `No files selected yet. Choose 1-${policy.maxMembers} files.`
               : `${total} file${total === 1 ? '' : 's'} selected, in upload order.`}
           </Typography>
         </Box>
+
+        {overLimitBy > 0 && (
+          <Typography
+            variant="body2"
+            color="error"
+            component="p"
+            sx={{ mb: 2 }}
+            data-testid="managed-batch-draft-over-limit"
+          >
+            {`This draft has ${String(total)} files, but the server accepts at most ` +
+              `${String(policy?.maxMembers ?? 0)}. Remove ${String(overLimitBy)} ` +
+              `${overLimitBy === 1 ? 'file' : 'files'} before starting.`}
+          </Typography>
+        )}
 
         {total > 0 && (
           <List aria-label="Selected files" dense>

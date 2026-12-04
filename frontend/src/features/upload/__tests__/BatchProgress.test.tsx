@@ -43,6 +43,7 @@ import type {
 import type {
   BatchViewResult,
   BatchViewSuccess,
+  ManagedBatchUploadPolicy,
 } from '../model/managedBatchState'
 import { resolveBatchView, resolveFinalizationPresentation, UNESTABLISHED_TRANSFER_LABEL } from '../model/managedBatchState'
 import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
@@ -65,6 +66,15 @@ const SUITE_TIMEOUT_MS = 8_000
 
 const DASHBOARD_ID = 'dash-1'
 const BATCH_ID = 'batch-1'
+
+/** The advertised policy the fixture snapshots carry. */
+const POLICY: ManagedBatchUploadPolicy = Object.freeze({
+  maxMembers: 5,
+  maxMemberCompressedBytes: 10 * 1024 * 1024,
+  maxTotalCompressedBytes: 40 * 1024 * 1024,
+  acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+  admissionTimeoutMs: 120_000,
+})
 
 // ---------------------------------------------------------------------------
 // Controller double: the region must render the snapshot it is given verbatim.
@@ -97,6 +107,7 @@ function createControllerDouble(snapshot: ManagedBatchSnapshot) {
     cancel: spies.cancel,
     clearData: () => Promise.resolve({ ok: true, draft: [] }),
     statusKey: () => null,
+    applyCapability: () => undefined,
     getSnapshot: () => current,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
@@ -145,6 +156,7 @@ function snapshot(overrides: Partial<ManagedBatchSnapshot> = {}): ManagedBatchSn
     // cannot read states `readReconciliationAvailable: false` itself.
     readReconciliationAvailable: true,
     overlap: null,
+    capability: { status: 'ready', policy: POLICY, failure: null },
     disposed: false,
     revoked: false,
     ...overrides,
@@ -671,6 +683,7 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
       clock: () => 1_000,
     })
     if (created.ok !== true) throw new Error('expected an owned lane')
+    created.applyCapability({ status: 'ready', policy: POLICY })
     try {
       created.setFiles([new File(['a'], 'a.csv'), new File(['b'], 'b.csv')])
       await created.start(getAuthenticatedSessionAuthority().revision)
@@ -1391,6 +1404,7 @@ describe('blank numeric cell notice', { timeout: SUITE_TIMEOUT_MS }, () => {
         clock: () => 1_000,
       })
       if (created.ok !== true) throw new Error('expected an owned lane')
+      created.applyCapability({ status: 'ready', policy: POLICY })
       try {
         created.setFiles([new File(['a'], 'a.csv')])
         const started = await created.start(getAuthenticatedSessionAuthority().revision)
@@ -1465,6 +1479,7 @@ describe('real controller snapshot', { timeout: SUITE_TIMEOUT_MS }, () => {
       clock: () => 1_000,
     })
     if (created.ok !== true) throw new Error('expected an owned lane')
+    created.applyCapability({ status: 'ready', policy: POLICY })
 
     created.setFiles([new File(['a'], 'a.csv'), new File(['b'], 'b.csv')])
     await created.start(getAuthenticatedSessionAuthority().revision)

@@ -4,7 +4,11 @@ import userEvent from '@testing-library/user-event'
 import React, { type ComponentProps } from 'react'
 import { FileExtensionEnum, IngestionBatchStatus, IngestionCleanupStatus, IngestionMemberStatus, PackageDataStatus } from '../../../shared/types/enums'
 import type { BatchStatus, DashboardPackageDataState } from '../../../shared/types/ingestionBatch.types'
-import { resolveBatchView, type BatchViewSuccess } from '../../upload/model/managedBatchState'
+import {
+  resolveBatchView,
+  type BatchViewSuccess,
+  type ManagedBatchUploadPolicy,
+} from '../../upload/model/managedBatchState'
 import type {
   ManagedBatchCommandResult,
   ManagedBatchController,
@@ -33,6 +37,15 @@ import {
  * over the slowest case and keeps the file off the 5 s default.
  */
 const SUITE_TIMEOUT_MS = 8_000
+
+/** The advertised policy every fixture lane in this file announces. */
+const POLICY: ManagedBatchUploadPolicy = Object.freeze({
+  maxMembers: 20,
+  maxMemberCompressedBytes: 10 * 1024 * 1024,
+  maxTotalCompressedBytes: 100 * 1024 * 1024,
+  acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+  admissionTimeoutMs: 120_000,
+})
 
 // Task 024. The host's upload and reset controls are composed over the accepted
 // controller (015-019), the fence (022) and the dialog. Every case asserts an
@@ -120,6 +133,7 @@ function idleSnapshot(): ManagedBatchSnapshot {
     draft: [], batchId: null, view: null, fault: null, progress: {}, visible: true, epoch: 0,
     // An idle lane owns no batch id, so no read-only reconciliation is available.
     transfer: [], uncertain: false, readReconciliationAvailable: false, overlap: null,
+    capability: { status: 'ready', policy: POLICY, failure: null },
     disposed: false, revoked: false,
     observation: { active: false, signal: null, retries: 0, reads: 0, stop: null, uncertainReadsRemaining: 0 },
   }
@@ -149,6 +163,7 @@ function createControllerDouble() {
     cancel,
     clearData,
     statusKey: vi.fn(() => null),
+    applyCapability: vi.fn(),
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
@@ -957,6 +972,7 @@ describe('ManagedDashboardActions open versus write, real controller', { timeout
       clearTimeout: scheduler.clearTimeout,
     })
     if (created.ok !== true) throw new Error('expected an owned lane')
+    created.applyCapability({ status: 'ready', policy: POLICY })
     // Narrowed once, so the nested component sees the owned lane type.
     const laneController: ManagedBatchController = created
 
@@ -1159,6 +1175,7 @@ describe('ManagedDashboardActions open versus write, real controller', { timeout
       clearTimeout: scheduler.clearTimeout,
     })
     if (created.ok !== true) throw new Error('expected an owned lane')
+    created.applyCapability({ status: 'ready', policy: POLICY })
     const laneController: ManagedBatchController = created
 
     const fence: ManagedDataWriteFence = {

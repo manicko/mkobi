@@ -368,6 +368,17 @@ function mountLane(): ManagedBatchController {
     clearTimeout: scheduler.clearTimeout,
   })
   if (!created.ok) throw new Error('expected an owned lane')
+  // The lane validates the draft against the producer's advertised policy (224).
+  created.applyCapability({
+    status: 'ready',
+    policy: {
+      maxMembers: 50,
+      maxMemberCompressedBytes: 10 * 1024 * 1024,
+      maxTotalCompressedBytes: 100 * 1024 * 1024,
+      acceptedExtensions: [FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ],
+      admissionTimeoutMs: 120_000,
+    },
+  })
   mounted.controller = created
   return created
 }

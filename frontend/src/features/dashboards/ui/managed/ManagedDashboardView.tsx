@@ -1183,7 +1183,7 @@ function ManagedV2DashboardView({
 
   // One batch lane per mounted actor and dashboard (024). The lane lives beside
   // the dialog, so hiding the dialog pauses observation instead of disposing it.
-  const { controller: batchController, readWriteIntent } = useManagedBatchLane({
+  const { controller: batchController, readWriteIntent, reloadCapabilities } = useManagedBatchLane({
     scope: { actorId: authority.actorId, sessionRevision: authority.sessionRevision, dashboardId },
   })
 
@@ -1213,6 +1213,7 @@ function ManagedV2DashboardView({
       dataStatus={dataStatus}
       storage={sessionStorage}
       readWriteIntent={readWriteIntent}
+      onReloadCapabilities={reloadCapabilities}
     />
   )
   const actions = typeof headerActions === 'function' ? headerActions({

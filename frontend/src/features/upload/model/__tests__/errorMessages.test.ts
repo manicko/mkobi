@@ -1,14 +1,46 @@
 import { describe, it, expect } from 'vitest'
 import { ErrorCode } from '../../../../shared/types/enums'
-import { uploadErrorMessages } from '../errorMessages'
+import { getErrorMessage, sharedErrorMessages } from '../../../../shared/api/errorMessages'
+import { uploadErrorCopy, uploadErrorMessages } from '../errorMessages'
 
+/**
+ * The upload feature names its own context, never a deployment limit.
+ *
+ * A size bound is policy: the effective one is read from the capability, and a
+ * refusal is rendered from the reviewed server detail where one is published.
+ * The feature map therefore must not fabricate a number of its own.
+ */
 describe('uploadErrorMessages', () => {
-  it('contains all required upload error codes', () => {
+  it('contains the upload error codes that have a fixed sentence', () => {
     expect(uploadErrorMessages[ErrorCode.FILE_UPLOAD_ERROR]).toBe('Failed to upload file. Please try again.')
-    expect(uploadErrorMessages[ErrorCode.FILE_TOO_LARGE]).toBe('File size exceeds the allowed limit (maximum 100 MB)')
     expect(uploadErrorMessages[ErrorCode.INVALID_FILE_TYPE]).toBe('Invalid file type. Only CSV and GZIP files are allowed.')
     expect(uploadErrorMessages[ErrorCode.FILE_PROCESSING_ERROR]).toBe('File processing error. Please check the data format.')
     expect(uploadErrorMessages[ErrorCode.PROCESSING_FAILED]).toBe('Failed to process file. Please contact the administrator.')
     expect(uploadErrorMessages[ErrorCode.PROCESSING_IN_PROGRESS]).toBe('File is already being processed. Please wait for completion.')
+  })
+
+  it('claims no size limit of its own for FILE_TOO_LARGE', () => {
+    expect(uploadErrorMessages[ErrorCode.FILE_TOO_LARGE]).toBeUndefined()
+    for (const message of Object.values(uploadErrorMessages)) {
+      expect(message).not.toMatch(/\d+\s*(MB|MiB|GB|GiB)/i)
+    }
+  })
+
+  it('falls back to the neutral shared sentence, which distinguishes no observed cap', () => {
+    expect(getErrorMessage(ErrorCode.FILE_TOO_LARGE)).toBe(sharedErrorMessages[ErrorCode.FILE_TOO_LARGE])
+    expect(getErrorMessage(ErrorCode.FILE_TOO_LARGE)).toBe('File too large')
+    expect(uploadErrorCopy(ErrorCode.FILE_TOO_LARGE, null)).toBe('File too large')
+    expect(uploadErrorCopy(ErrorCode.FILE_TOO_LARGE, '   ')).toBe('File too large')
+  })
+
+  it('uses the reviewed server detail as the observed cap when one is published', () => {
+    expect(uploadErrorCopy(ErrorCode.FILE_TOO_LARGE, ' Compressed member limit exceeded. '))
+      .toBe('Compressed member limit exceeded.')
+  })
+
+  it('keeps the feature sentence for codes that are not a policy refusal', () => {
+    expect(uploadErrorCopy(ErrorCode.INVALID_FILE_TYPE, 'Server detail')).toBe(
+      'Invalid file type. Only CSV and GZIP files are allowed.',
+    )
   })
 })
