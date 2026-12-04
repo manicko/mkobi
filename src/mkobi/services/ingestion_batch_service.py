@@ -46,6 +46,7 @@ from mkobi.models.ingestion_batch import (
     AcceptedExecutionPolicy,
     AcceptedExecutionPolicyError,
     BatchAdmission,
+    BatchCapabilities,
     BatchClearResult,
     BatchCreateRequest,
     BatchFailure,
@@ -55,6 +56,7 @@ from mkobi.models.ingestion_batch import (
     BatchPublicationResult,
     BatchStatus,
     FrozenBatchContext,
+    MANAGED_BATCH_EXTENSIONS,
     RecoveryObservation,
     blank_diagnostics_of,
     effective_member_compressed_bytes,
@@ -142,6 +144,15 @@ class IngestionBatchService(IIngestionBatchService):
         self.guard = guard
         self.repo = repository or IngestionBatchRepository()
         self.config = config or get_config()
+
+    def effective_execution_policy(self) -> AcceptedExecutionPolicy:
+        """The workload policy this deployment would freeze for a new admission.
+
+        Create snapshots exactly this value and the capabilities read publishes
+        the same bounds, so one derivation resolves both and a client never
+        validates a draft against a second, drifting copy.
+        """
+        return execution_policy_snapshot(self.config.managed_batch)
 
     async def managed_target(
         self,
@@ -365,6 +376,33 @@ class IngestionBatchService(IIngestionBatchService):
         await db.commit()
         return payload
 
+    async def capabilities(
+        self, dashboard_id: UUID, db: AsyncSession
+    ) -> BatchCapabilities:
+        """Publish the effective upload policy of one managed dashboard.
+
+        Read through the non-locking managed-target path: authorization, the
+        managed binding and the runtime definition are revalidated exactly as an
+        admission would, but no advisory lock is taken and nothing is written.
+        The bounds come from the same effective-policy derivation create freezes,
+        with the live upload cap applied to the member bound as the one legacy
+        minimum, so the advertised policy cannot drift from what an admission
+        accepts.
+        """
+        await self.managed_target(dashboard_id, db, lock=False)
+        policy = self.effective_execution_policy()
+        return BatchCapabilities(
+            max_members=self.config.managed_batch.max_members,
+            max_member_compressed_bytes=effective_member_compressed_bytes(
+                policy, self.config.max_file_size
+            ),
+            max_total_compressed_bytes=policy.max_total_compressed_bytes,
+            accepted_extensions=MANAGED_BATCH_EXTENSIONS,
+            admission_timeout_seconds=(
+                self.config.managed_batch.admission_timeout_seconds
+            ),
+        )
+
     async def create(
         self, dashboard_id: UUID, request: BatchCreateRequest, db: AsyncSession
     ) -> BatchStatus:
@@ -403,7 +441,7 @@ class IngestionBatchService(IIngestionBatchService):
                 ),
                 # The workload bounds this deployment admits are frozen with the
                 # inventory, so an accepted batch keeps them for its lifetime.
-                policy=execution_policy_snapshot(self.config.managed_batch),
+                policy=self.effective_execution_policy(),
             )
             # The locked reload revalidates the identity, epoch and data state
             # that the non-locking authorization observed before any row is

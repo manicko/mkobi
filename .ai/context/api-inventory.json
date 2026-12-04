@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-02T08:00:10Z",
+  "generated_at": "2026-12-04T00:11:35Z",
   "generator": "See docs/99-reference/api-capability-inventory.md > Maintenance",
   "operations": [
     {
@@ -380,6 +380,16 @@
       "method": "POST",
       "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches",
       "response_model": "BatchStatus",
+      "tags": [
+        "ingestion-batches",
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:edit",
+      "method": "GET",
+      "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/capabilities",
+      "response_model": "BatchCapabilities",
       "tags": [
         "ingestion-batches",
         "dashboards"

@@ -27,6 +27,14 @@ COVERAGE_KEY = "__mkobi_coverage"
 # allowance from this same published bound, so the three cannot drift apart.
 BATCH_FILENAME_MAX_CHARS = 255
 
+# The input kinds a managed batch admits. One named set serves the accepted
+# inventory declaration, the public create request and the published
+# capabilities, so a client cannot be offered a kind the server refuses.
+MANAGED_BATCH_EXTENSIONS: tuple[FileExtensionEnum, ...] = (
+    FileExtensionEnum.CSV,
+    FileExtensionEnum.CSV_GZ,
+)
+
 
 class BatchContract(BaseModel):
     """Validated immutable operation input."""
@@ -165,7 +173,7 @@ class BatchMemberDeclaration(BatchContract):
 
     @model_validator(mode="after")
     def csv_only(self) -> "BatchMemberDeclaration":
-        if self.extension not in (FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ):
+        if self.extension not in MANAGED_BATCH_EXTENSIONS:
             raise ValueError("Batch inputs must be CSV or CSV.gz")
         return self
 
@@ -573,7 +581,7 @@ class BatchInput(BatchContract):
 
     @model_validator(mode="after")
     def supported_input(self) -> "BatchInput":
-        if self.extension not in (FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ):
+        if self.extension not in MANAGED_BATCH_EXTENSIONS:
             raise ValueError("Batch inputs must be CSV or CSV.gz")
         if not self.filename.lower().endswith("." + self.extension.value.lstrip(".")):
             raise ValueError("Filename must match declared input kind")
@@ -647,6 +655,27 @@ class BatchStatus(BatchContract):
     #: A hint for the client only -- it starts no server timer and is not a
     #: completion promise. Optional so an older or partial projection stays valid.
     observation_window_seconds: int | None = Field(default=None, gt=0)
+
+
+class BatchCapabilities(BatchContract):
+    """The effective upload policy one managed dashboard advertises.
+
+    These are the only values a client needs to validate a draft admission: the
+    effective member count, the effective compressed bounds (the admitted
+    member bound under the deployment upload cap), the input kinds the server
+    accepts and the admission window. It deliberately publishes no wider
+    settings, worker topology, credentials or unrelated policy, so the public
+    contract cannot leak deployment internals. Every bound is resolved from the
+    same effective-policy derivation a real admission freezes.
+    """
+
+    max_members: int = Field(ge=1)
+    #: The per-member compressed bound after the live ``upload.max_file_size``
+    #: cap is applied -- the same legacy minimum the upload path enforces.
+    max_member_compressed_bytes: int = Field(gt=0)
+    max_total_compressed_bytes: int = Field(gt=0)
+    accepted_extensions: tuple[FileExtensionEnum, ...]
+    admission_timeout_seconds: int = Field(gt=0)
 
 
 class BatchClearResult(BatchContract):

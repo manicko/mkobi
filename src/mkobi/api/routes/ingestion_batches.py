@@ -8,16 +8,22 @@ from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.api.deps import get_db_dependency, get_ingestion_batch_service
+from mkobi.api.deps import (
+    get_db_dependency,
+    get_ingestion_batch_service,
+    require_dashboard_write_access,
+)
 from mkobi.config import get_config
 from mkobi.models.enums import ErrorCode
 from mkobi.models.ingestion_admission_limits import admission_json_budget
 from mkobi.models.ingestion_batch import (
+    BatchCapabilities,
     BatchClearResult,
     BatchCreateRequest,
     BatchLoadRequest,
     BatchStatus,
 )
+from mkobi.models.user import UserRead
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.utils.exceptions import AppException
 
@@ -119,6 +125,28 @@ router.add_api_route(
     status_code=201,
     route_class_override=AdmissionJsonGuardRoute,
 )
+
+
+@router.get("/ingestion-batches/capabilities", response_model=BatchCapabilities)
+async def batch_capabilities(
+    dashboard_id: UUID,
+    response: Response,
+    current_user: UserRead = Depends(require_dashboard_write_access),
+    db: AsyncSession = Depends(get_db_dependency),
+    service: IngestionBatchService = Depends(get_ingestion_batch_service),
+) -> BatchCapabilities:
+    """Publish the effective upload capabilities of one managed dashboard.
+
+    Declared before the dynamic ``/ingestion-batches/{batch_id}`` route so the
+    literal ``capabilities`` segment is never captured as a batch identifier.
+    Write access is enforced by ``require_dashboard_write_access`` before the
+    handler runs: only an editor (or admin) may read the policy an admission
+    would accept. The read takes no write lock and mutates nothing, and the
+    payload is dashboard/actor-scoped, so the response is marked
+    ``Cache-Control: private, no-store``.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    return await service.capabilities(dashboard_id, db)
 
 
 @router.get("/ingestion-batches/{batch_id}", response_model=BatchStatus)

@@ -235,11 +235,12 @@ dependency callables in `src/mkobi/api/deps.py` is:
 |---|---|---|---|---|---|
 | POST | `/api/v1/dashboards/{dashboard_id}/package-query` | authenticated | `DashboardPackageQueryResponse` | DQ | `tests/dashboard_packages/test_dashboard_query_api.py`, `tests/dashboard_packages/test_dashboard_query_snapshot.py`, `tests/dashboard_packages/test_dashboard_query_calculations.py`, `tests/dashboard_packages/test_dashboard_query_options.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 
-### Ingestion batches (managed, seven operations)
+### Ingestion batches (managed, eight operations)
 
 | Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
 |---|---|---|---|---|---|
 | POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
+| GET | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/capabilities` | dashboard:edit | `BatchCapabilities` | SI | `tests/dashboard_packages/test_batch_api.py` |
 | GET | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}` | service:ingestion-batch(view) | `BatchStatus` | SI | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 | PUT | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_batch_transport.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 | POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_batch_preparation.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |

@@ -8,10 +8,16 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.api.deps import get_db_dependency, get_ingestion_batch_service
+from mkobi.api.deps import (
+    get_current_user_dependency,
+    get_db_dependency,
+    get_ingestion_batch_service,
+)
 from mkobi.api.routes.ingestion_batches import router
 from mkobi.db.models.access import DashboardAccess
+from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.db.models.user import User
 from mkobi.models.enums import (
@@ -20,6 +26,7 @@ from mkobi.models.enums import (
     IngestionBatchStatus as State,
     UserRole,
 )
+from mkobi.models.user import UserRead
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException, add_exception_handlers
@@ -45,8 +52,19 @@ async def api_case(managed_case):
             )
             yield db
 
+    actor = service.guard.actor_user_id
     app.dependency_overrides[get_db_dependency] = database
     app.dependency_overrides[get_ingestion_batch_service] = lambda: service
+    # The capabilities route resolves the shared write-access gate, whose first
+    # step is the authenticated actor. The managed fixture's actor is an admin;
+    # individual tests demote it to drive the refusing side.
+    app.dependency_overrides[get_current_user_dependency] = lambda: UserRead(
+        id=actor,
+        email=f"{actor}@package.example.com",
+        role=UserRole.ADMIN,
+        is_active=True,
+        created_at=datetime.now(tz=UTC),
+    )
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -989,3 +1007,150 @@ async def test_worker_pass_under_a_changed_deployment_uses_the_admitted_budget(
 
     assert result.status == State.COMPLETED, result.error
     assert result.result is not None and result.result.counts.source_rows == 1
+
+
+async def test_capabilities_route_resolves_and_publishes_the_allow_listed_fields(
+    api_case,
+):
+    """``/capabilities`` resolves before ``/{batch_id}`` and exposes only the policy.
+
+    A ``200`` proves the literal segment was not captured as a batch identifier
+    (that path would fail UUID validation with ``422``). The payload is the exact
+    allow-list: no settings dump, topology or unrelated policy.
+    """
+    client, base, case = api_case
+    config = case[3]
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_members": 500,
+            "max_member_compressed_bytes": 200 * 1024**2,
+            "max_total_compressed_bytes": 512 * 1024**2,
+            "admission_timeout_seconds": 90,
+        }
+    )
+
+    response = await client.get(base + "/ingestion-batches/capabilities")
+
+    assert response.status_code == 200, response.text
+    value = response.json()
+    assert set(value) == {
+        "max_members",
+        "max_member_compressed_bytes",
+        "max_total_compressed_bytes",
+        "accepted_extensions",
+        "admission_timeout_seconds",
+    }
+    assert value["max_members"] == 500
+    assert value["max_total_compressed_bytes"] == 512 * 1024**2
+    assert value["accepted_extensions"] == ["csv", "csv.gz"]
+    assert value["admission_timeout_seconds"] == 90
+    assert response.headers["cache-control"] == "private, no-store"
+
+
+async def test_capabilities_reflect_the_legacy_compressed_minimum(api_case):
+    """The advertised member bound is the deployed upload cap when it is smaller."""
+    client, base, case = api_case
+    config = case[3]
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 200 * 1024**2,
+            "max_total_compressed_bytes": 512 * 1024**2,
+        }
+    )
+    # ``upload.max_file_size`` (10 MiB) is the smaller bound, so the effective
+    # per-member compressed limit must be 10 MiB, not the managed 200 MiB.
+    config.upload.max_file_size_mb = 10
+
+    response = await client.get(base + "/ingestion-batches/capabilities")
+
+    assert response.status_code == 200, response.text
+    value = response.json()
+    assert config.max_file_size == 10 * 1024**2
+    assert value["max_member_compressed_bytes"] == 10 * 1024**2
+    assert value["max_member_compressed_bytes"] == min(
+        config.max_file_size, 200 * 1024**2
+    )
+
+
+async def test_capabilities_authorization_for_editor_and_viewer(api_case):
+    """An editor reads the policy; a viewer is refused by the shared write gate."""
+    client, base, case = api_case
+    maker, service, activated, _ = case
+    actor = service.guard.actor_user_id
+
+    async def grant(role, permission):
+        async with maker() as db:
+            await db.execute(update(User).where(User.id == actor).values(role=role))
+            await db.execute(
+                update(DashboardAccess)
+                .where(DashboardAccess.user_id == actor)
+                .where(DashboardAccess.dashboard_id == activated.dashboard_id)
+                .values(permission=permission)
+            )
+            await db.commit()
+
+    await grant(UserRole.EDITOR, DashboardPermission.EDIT)
+    editor = await client.get(base + "/ingestion-batches/capabilities")
+    assert editor.status_code == 200, editor.text
+
+    await grant(UserRole.VIEWER, DashboardPermission.VIEW)
+    viewer = await client.get(base + "/ingestion-batches/capabilities")
+    assert viewer.status_code == 403, viewer.text
+    assert viewer.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+
+async def test_capabilities_refuses_a_non_managed_dashboard(api_case):
+    """A dashboard without a package binding has no managed upload policy."""
+    client, _, case = api_case
+    maker, service, _, _ = case
+    actor = service.guard.actor_user_id
+    dashboard_id = uuid4()
+    async with maker() as db:
+        db.add(
+            Dashboard(
+                id=dashboard_id,
+                name=f"plain-{dashboard_id}",
+                config={},
+                created_by=actor,
+            )
+        )
+        await db.commit()
+
+    response = await client.get(
+        f"/dashboards/{dashboard_id}/ingestion-batches/capabilities"
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
+    assert response.json()["detail"] == "A managed dashboard is required"
+
+
+async def test_capabilities_takes_no_write_lock_and_writes_nothing(api_case):
+    """The capability read revalidates without locking or persisting anything."""
+    client, base, case = api_case
+    maker, _, activated, _ = case
+    lock_calls = []
+
+    async def forbidden_lock(*args, **kwargs):
+        lock_calls.append(1)
+        raise AssertionError("capabilities must not take the dashboard write lock")
+
+    async def forbidden_write(*args, **kwargs):
+        raise AssertionError("capabilities must not write or commit")
+
+    # Scope the patches to the request so fixture teardown can still commit.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            "mkobi.services.managed_dashboard_guard.acquire_dashboard_rebuild_lock",
+            forbidden_lock,
+        )
+        patch.setattr(AsyncSession, "add", forbidden_write)
+        patch.setattr(AsyncSession, "commit", forbidden_write)
+
+        before = await _persisted_counts(maker, activated.dashboard_id)
+        response = await client.get(base + "/ingestion-batches/capabilities")
+        after = await _persisted_counts(maker, activated.dashboard_id)
+
+    assert response.status_code == 200, response.text
+    assert lock_calls == []
+    assert before == after == (0, 0)
