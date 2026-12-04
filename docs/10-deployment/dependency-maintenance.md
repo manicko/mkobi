@@ -277,11 +277,11 @@ Digest handling is extracted, not inferred. Every digest-pinned reference carrie
 | --- | --- | --- |
 | `docker/docker-compose.yml` | `postgres:18-bookworm` | `sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650` |
 | `docker/docker-compose.yml` | `redis:7.4-alpine` | `sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499` |
-| `docker/Dockerfile` | `node:20-alpine` | `sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293` |
+| `docker/Dockerfile` | `node:24-alpine` | `sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54` |
 | `docker/Dockerfile` | `python:3.12-slim-bookworm` | `sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3` |
 | `docker/Dockerfile` | `nginx:1.27-alpine` | `sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10` |
 
-`docker/Dockerfile.frontend.dev` uses the floating `node:20-alpine` tag; it is extracted with `currentValue: 20-alpine` and no digest, and is disabled by the same rule.
+`docker/Dockerfile.frontend.dev` pins the same `node:24-alpine` base by digest (`sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54`); it is extracted with that `currentDigest` and is disabled by the same rule.
 
 ### Demonstrated proposal
 

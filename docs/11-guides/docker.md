@@ -668,7 +668,7 @@ not changed here.
 - Installs uv, creates a non-root `app` user
 
 **frontend-builder**
-- Node 20 Alpine
+- Node 24 LTS Alpine
 - `npm ci` then `npm run build`; no BuildKit cache mount, so `node_modules`
   persists in the image layer
 - Output: `frontend/dist/`
@@ -1040,7 +1040,7 @@ cleanup architecture.
 | db / test-db | postgres | 18-bookworm |
 | redis / test-redis | redis | 7.4-alpine |
 | nginx | nginx | 1.30.8-alpine |
-| frontend-builder / frontend | node | 20-alpine |
+| frontend-builder / frontend | node | 24-alpine |
 
 To update image versions, check Docker Hub for the latest tags and change them
 in the compose files.

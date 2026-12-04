@@ -129,7 +129,7 @@ services:
       - ../frontend/vite.config.ts:/app/vite.config.ts
       - ../frontend/eslint.config.js:/app/eslint.config.js
       - frontend_vite_cache:/app/node_modules/.vite
-    # Dev-tier readiness probe: wget ships with the node:20-alpine base image via
+    # Dev-tier readiness probe: wget ships with the node:24-alpine base image via
     # busybox (same pattern as the nginx healthcheck in the base file). Vite
     # answers the HTML shell at / once the dev server is up. The target is the
     # explicit IPv4 loopback, not "localhost": /etc/hosts maps localhost to both

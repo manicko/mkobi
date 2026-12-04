@@ -7,13 +7,13 @@
 # -----------------------------------------------------------------------------
 # Stage: frontend-builder - Build React SPA inside Docker
 # -----------------------------------------------------------------------------
-# Pinned by digest (resolved from the registry on 2026-10-05 with
-# ``docker buildx imagetools inspect node:20-alpine --format '{{.Manifest.Digest}}'``).
+# Pinned by digest (resolved from the registry on 2026-12-04 with
+# ``docker buildx imagetools inspect node:24-alpine --format '{{.Manifest.Digest}}'``).
 # A floating tag is not a reproducible build input: the same Dockerfile would
 # resolve to a different image tomorrow and a rollback would not reproduce.
 # The tag is kept alongside the digest for human readability only; the digest
-# is what the build resolves.
-FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS frontend-builder
+# is what the build resolves. Node 24 is the supported LTS line; Node 20 is EOL.
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS frontend-builder
 
 WORKDIR /app/frontend
 

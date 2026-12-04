@@ -4,7 +4,12 @@
 # Uses explicit file mounts for hot reload (not wholesale directory mount)
 # =============================================================================
 
-FROM node:20-alpine
+# Pinned by digest to the same Node 24 LTS base as the ``frontend-builder``
+# stage in ``docker/Dockerfile`` (resolved from the registry on 2026-12-04 with
+# ``docker buildx imagetools inspect node:24-alpine --format '{{.Manifest.Digest}}'``).
+# The tag is kept alongside the digest for human readability only; the digest is
+# what the build resolves, so the dev image cannot drift with the floating tag.
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
 
 WORKDIR /app
 
