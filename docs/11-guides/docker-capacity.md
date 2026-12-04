@@ -329,8 +329,17 @@ DB_CPUS=2.0
 ## Limits and Recovery
 
 - **Member declarations default to 64 and are bounded by the admission JSON
-  envelope.** The current upload limiter can refuse file 101 in a fresh window.
-  Task 233 tracks qualification of a complete **500-file** batch.
+  envelope.** The managed member-transfer quota is per actor and per sliding
+  hour, and it allows
+  `max(100, MANAGED_BATCH__MAX_MEMBERS, the admitted member count)` attempts.
+  A full batch therefore needs a **fresh window**: an actor that already spent
+  part of its hour on another batch can still be refused mid-transfer with HTTP
+  429 and `Retry-After`. The floor of 100 and the 3600-second window are
+  internal technical bounds owned by the code — the floor in
+  `src/mkobi/models/ingestion_batch.py`, the window at the managed upload call
+  site — and neither is a deployment setting. The legacy single-file upload
+  route keeps its own separate 100-per-hour quota and shares no counter with a
+  managed batch.
 - **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** The managed envelope binds
   a full import: member/batch compressed and expanded bytes, intermediate bytes,
   cumulative rows and the managed deadline. Raising the legacy upload size alone

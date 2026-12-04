@@ -2,30 +2,44 @@
 
 import gzip
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
     get_current_user_dependency,
+    get_data_service,
     get_db_dependency,
     get_ingestion_batch_service,
 )
 from mkobi.api.routes.ingestion_batches import router
+from mkobi.api.routes.upload import router as upload_router
+
+# Captured at import, before the autouse Redis double replaces the module
+# attribute. The managed upload quota is proven against the real test Redis, so
+# this reference restores the process's own factory for one test.
+from mkobi.core.redis_client import (
+    get_async_redis_client as _real_async_redis_client,
+)
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.db.models.user import User
+from mkobi.models.data import UploadResponse
 from mkobi.models.enums import (
     DashboardPermission,
     ErrorCode,
+    FileExtensionEnum,
     IngestionBatchStatus as State,
+    ProcessingStatus,
     UserRole,
 )
+from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
 from mkobi.models.user import UserRead
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
@@ -116,6 +130,94 @@ async def _create_through_service(service, dashboard_id, maker, declarations):
         except AppException as exc:
             return exc
     return created
+
+
+@pytest.fixture
+def real_rate_limit_redis(monkeypatch):
+    """Point the managed upload limiter at the real test Redis.
+
+    ``tests/conftest.py`` hands every test an in-memory Redis double, which can
+    prove counting but not the deployed quota path. The quota cases must act on
+    the real counter, so this restores the process factory for one test. Nothing
+    is cleared and no actor is rotated: each case runs with the fresh actor the
+    fixture created, which has no key of its own yet.
+    """
+    import mkobi.core.redis_client as redis_module
+
+    monkeypatch.setattr(
+        redis_module, "get_async_redis_client", _real_async_redis_client
+    )
+
+
+class _StubDataService:
+    """The legacy route's processing step, answered without doing the work.
+
+    The upload quota is decided before the file reaches the data service, so a
+    stub keeps the route's real key, allowance and 429 exactly as deployed while
+    the 100-request loop stays cheap.
+    """
+
+    async def process_upload(self, **kwargs) -> UploadResponse:
+        return UploadResponse(
+            task_id=uuid4(),
+            filename="legacy.csv",
+            dashboard_id=kwargs["dashboard_id"],
+            status=ProcessingStatus.UPLOADED,
+            message="File uploaded successfully",
+            uploaded_at=datetime.now(tz=UTC),
+        )
+
+
+@pytest.fixture
+async def legacy_upload_client(api_case, tmp_path, monkeypatch):
+    """Mount the legacy single-file upload route for the same authenticated actor."""
+    _, _, case = api_case
+    maker, service, activated, _ = case
+    actor = service.guard.actor_user_id
+    uploads = tmp_path / "legacy-uploads"
+
+    def _user_temp_dir(user_id) -> Path:
+        directory = uploads / str(user_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    monkeypatch.setattr(
+        "mkobi.api.routes.upload.get_user_temp_dir", _user_temp_dir
+    )
+
+    async def database():
+        async with maker() as db:
+            yield db
+
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(upload_router)
+    app.dependency_overrides[get_db_dependency] = database
+    app.dependency_overrides[get_current_user_dependency] = lambda: UserRead(
+        id=actor,
+        email=f"{actor}@package.example.com",
+        role=UserRole.ADMIN,
+        is_active=True,
+        created_at=datetime.now(tz=UTC),
+    )
+    app.dependency_overrides[get_data_service] = _StubDataService
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        yield client, str(activated.dashboard_id)
+
+
+async def _transfer_declared_members(client, base, value):
+    """Upload one tiny CSV into every declared member, in declaration order."""
+    path = base + "/ingestion-batches/" + value["id"]
+    payload = input_bytes([source_row()])
+    for member in value["members"]:
+        uploaded = await client.put(
+            path + "/members/" + member["id"],
+            files={"file": ("member.csv", payload, "text/csv")},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+    return path
 
 
 @pytest.mark.parametrize("compressed", [False, True])
@@ -566,6 +668,210 @@ async def test_actual_admission_limits_mime_and_rate_policy(
     ), response.text
     assert response.json()["code"] and response.json()["status"] == response.status_code
     assert (await client.get(path)).json()["uploaded_members"] == 0
+
+
+def test_managed_upload_attempt_allowance_is_the_max_of_floor_inventory_and_cap():
+    """The derivation is pure: no Redis, no settings object, no I/O."""
+    from mkobi.models.ingestion_batch import (
+        MANAGED_UPLOAD_ATTEMPT_FLOOR,
+        managed_upload_attempt_allowance,
+    )
+
+    assert MANAGED_UPLOAD_ATTEMPT_FLOOR == 100
+    assert (
+        managed_upload_attempt_allowance(max_members=1, expected_members=1)
+        == MANAGED_UPLOAD_ATTEMPT_FLOOR
+    )
+    assert managed_upload_attempt_allowance(
+        max_members=500, expected_members=1
+    ) == 500
+    assert managed_upload_attempt_allowance(
+        max_members=1, expected_members=500
+    ) == 500
+    assert managed_upload_attempt_allowance(
+        max_members=64, expected_members=35
+    ) == MANAGED_UPLOAD_ATTEMPT_FLOOR
+    assert managed_upload_attempt_allowance(
+        max_members=500, expected_members=137
+    ) == 500
+
+
+async def test_managed_upload_quota_covers_the_full_admitted_inventory(
+    api_case, real_rate_limit_redis
+):
+    """One fresh actor transfers all 500 admitted members inside one hour.
+
+    The batch is admitted with the operator-qualified 500-member policy and the
+    transfer clears no Redis key and never changes actor, so the only reason
+    member 101 can be accepted is a quota sized to the accepted inventory. The
+    admission window is widened for this case: 500 sequential HTTP uploads in
+    the test container exceed the 120-second default admission window, which is
+    a pacing bound unrelated to the per-hour quota under test.
+    """
+    client, base, case = api_case
+    _, _, _, config = case
+    config.managed_batch.max_members = 500
+    config.managed_batch.admission_timeout_seconds = 900
+    created = await client.post(
+        base + "/ingestion-batches", json={"members": _member_declarations(500)}
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
+
+    path = await _transfer_declared_members(client, base, value)
+
+    status = (await client.get(path)).json()
+    assert status["uploaded_members"] == 500
+    assert status["prepared_members"] == 0
+
+
+async def test_lowered_max_members_keeps_the_accepted_inventory_quota(
+    api_case, real_rate_limit_redis
+):
+    """Narrowing the live admission bound never shrinks an accepted batch's quota.
+
+    The batch accepted 120 members and the deployment then lowers
+    ``MANAGED_BATCH__MAX_MEMBERS`` to 64: a live-only derivation would stop at
+    attempt 100, so a complete transfer discriminates the persisted inventory
+    term from the live one.
+    """
+    client, base, case = api_case
+    _, _, _, config = case
+    config.managed_batch.max_members = 120
+    created = await client.post(
+        base + "/ingestion-batches", json={"members": _member_declarations(120)}
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
+    config.managed_batch.max_members = 64
+
+    path = await _transfer_declared_members(client, base, value)
+
+    assert (await client.get(path)).json()["uploaded_members"] == 120
+
+
+async def test_spent_managed_quota_refuses_across_batches_with_retry_after(
+    api_case, real_rate_limit_redis
+):
+    """A spent per-actor quota refuses the next batch and another actor is free."""
+    client, base, case = api_case
+    maker, _, activated, config = case
+    config.managed_batch.max_members = 100
+    created = await client.post(
+        base + "/ingestion-batches", json={"members": _member_declarations(100)}
+    )
+    assert created.status_code == 201, created.text
+    spent = created.json()
+    await _transfer_declared_members(client, base, spent)
+
+    later = await _create_one_member(client, base)
+    later_path = base + "/ingestion-batches/" + later["id"]
+    refused = await client.put(
+        later_path + "/members/" + later["members"][0]["id"],
+        files={"file": ("later.csv", input_bytes([source_row()]), "text/csv")},
+    )
+
+    assert refused.status_code == 429, refused.text
+    assert refused.json()["code"] == ErrorCode.RATE_LIMIT_EXCEEDED
+    assert refused.json()["detail"] == "Rate limit exceeded for uploads"
+    assert int(refused.headers["retry-after"]) > 0
+    # The refusal precedes staging, so the second batch published no work.
+    after = (await client.get(later_path)).json()
+    assert after["uploaded_members"] == 0
+    assert after["prepared_members"] == 0
+    async with maker() as db:
+        recorded = (
+            await db.scalars(
+                select(IngestionBatchMember.compressed_bytes).where(
+                    IngestionBatchMember.batch_id == UUID(later["id"])
+                )
+            )
+        ).all()
+    assert recorded == [None]
+
+    other = User(
+        id=uuid4(),
+        email=f"{uuid4()}@quota.example.com",
+        password_hash="unused",
+        role=UserRole.ADMIN,
+    )
+    async with maker() as db:
+        db.add(other)
+        await db.commit()
+    try:
+        other_service = IngestionBatchService(
+            ManagedDashboardGuard(other.id), config=config
+        )
+        async with maker() as db:
+            granted = await other_service.create(
+                activated.dashboard_id,
+                BatchCreateRequest(
+                    members=(
+                        BatchInput(
+                            filename="other.csv",
+                            extension=FileExtensionEnum.CSV,
+                        ),
+                    )
+                ),
+                db,
+            )
+
+        async def chunks():
+            yield input_bytes([source_row()])
+
+        async with maker() as db:
+            uploaded = await other_service.upload_member(
+                activated.dashboard_id,
+                granted.id,
+                granted.members[0].id,
+                chunks(),
+                "text/csv",
+                db,
+            )
+        assert uploaded.uploaded_members == 1
+    finally:
+        async with maker() as db:
+            await db.execute(delete(User).where(User.id == other.id))
+            await db.commit()
+
+
+async def test_managed_refusal_leaves_the_legacy_upload_quota_intact(
+    api_case, legacy_upload_client, real_rate_limit_redis
+):
+    """A spent managed quota does not consume the legacy route's own hour."""
+    client, base, case = api_case
+    _, _, _, config = case
+    config.managed_batch.max_members = 100
+    created = await client.post(
+        base + "/ingestion-batches", json={"members": _member_declarations(100)}
+    )
+    assert created.status_code == 201, created.text
+    await _transfer_declared_members(client, base, created.json())
+
+    later = await _create_one_member(client, base)
+    managed = await client.put(
+        base
+        + "/ingestion-batches/"
+        + later["id"]
+        + "/members/"
+        + later["members"][0]["id"],
+        files={"file": ("later.csv", input_bytes([source_row()]), "text/csv")},
+    )
+    assert managed.status_code == 429, managed.text
+
+    legacy, dashboard_id = legacy_upload_client
+    request = {
+        "file": ("legacy.csv", b"measure,value\nrevenue,1\n", "text/csv")
+    }
+    for attempt in range(100):
+        accepted = await legacy.post(f"/upload/{dashboard_id}", files=request)
+        assert accepted.status_code == 201, (attempt, accepted.text)
+    exhausted = await legacy.post(f"/upload/{dashboard_id}", files=request)
+
+    assert exhausted.status_code == 429, exhausted.text
+    assert exhausted.json()["code"] == ErrorCode.RATE_LIMIT_EXCEEDED
+    assert exhausted.json()["detail"] == "Rate limit exceeded for uploads"
+    assert int(exhausted.headers["retry-after"]) > 0
 
 
 async def test_http_load_serializes_current_warning_generation(api_case):

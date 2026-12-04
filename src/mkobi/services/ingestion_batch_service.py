@@ -62,6 +62,7 @@ from mkobi.models.ingestion_batch import (
     effective_member_compressed_bytes,
     execution_policy_of,
     execution_policy_snapshot,
+    managed_upload_attempt_allowance,
     member_counts_of,
 )
 from mkobi.services.dashboard_package_service import (
@@ -484,7 +485,11 @@ class IngestionBatchService(IIngestionBatchService):
             fail_closed=self.config.rate_limiter_fail_closed,
         )
         allowed, retry = await limiter.check_rate_limit(
-            f"upload:{self.guard.actor_user_id}", max_attempts=100, ttl=3600
+            f"managed-upload:{self.guard.actor_user_id}",
+            max_attempts=managed_upload_attempt_allowance(
+                self.config.managed_batch.max_members, batch.expected_members
+            ),
+            ttl=3600,
         )
         if not allowed:
             raise AppException(

@@ -35,6 +35,12 @@ MANAGED_BATCH_EXTENSIONS: tuple[FileExtensionEnum, ...] = (
     FileExtensionEnum.CSV_GZ,
 )
 
+# Floor of the per-actor managed member-transfer quota, in attempts per window.
+# An internal technical bound, never a deployment setting: it is the abuse guard
+# this path already had, and it must not shrink. The companion window is fixed
+# protocol behaviour at the service call site, not a knob either.
+MANAGED_UPLOAD_ATTEMPT_FLOOR = 100
+
 
 class BatchContract(BaseModel):
     """Validated immutable operation input."""
@@ -152,6 +158,20 @@ def effective_member_compressed_bytes(
 def effective_chunk_rows(policy: AcceptedExecutionPolicy, live_chunk_rows: int) -> int:
     """The live reader chunk size, capped by the admitted aggregate row budget."""
     return min(live_chunk_rows, policy.max_aggregate_rows)
+
+
+def managed_upload_attempt_allowance(
+    max_members: int, expected_members: int
+) -> int:
+    """The per-actor member-transfer budget one authorized batch may spend.
+
+    The floor keeps the abuse guard a small batch already had, ``max_members``
+    covers a batch admitted at the operator-qualified count, and the persisted
+    ``expected_members`` keeps that budget when a deployment lowers
+    ``max_members`` after acceptance. Their maximum is the only value that can
+    never refuse a member the inventory already accepted.
+    """
+    return max(MANAGED_UPLOAD_ATTEMPT_FLOOR, max_members, expected_members)
 
 
 class FrozenBatchContext(BatchContract):
