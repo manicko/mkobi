@@ -3167,27 +3167,101 @@ describe('ManagedDashboardView option panel stays open with deselectable selecti
 
   it('keeps the typed search text when a check changes the option context', async () => {
     const dashboard = makeV2Dashboard()
-    post.mockImplementation((_url, request) => Promise.resolve({ data: exclusiveResponse(dashboard, request) }))
+    const staleSearch = hold<{ data: DashboardPackageQueryResponse }>()
+    let holdNextSearch = false
+    post.mockImplementation((_url, request) => {
+      const option = request.options?.find((candidate) => candidate.search != null)
+      if (!option) return Promise.resolve({ data: exclusiveResponse(dashboard, request) })
+      if (holdNextSearch) {
+        holdNextSearch = false
+        return staleSearch.promise
+      }
+      return Promise.resolve({ data: exclusiveResponse(dashboard, request) })
+    })
     const user = userEvent.setup()
     renderView(dashboard)
     await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
     await expectOptionStoreSettled()
 
+    const entitySearch = (term: string, entityIds: string[] = []) => post.mock.calls.find(([, request]) =>
+      request.options?.some((option) => option.control_id === 'entities' && option.search === term) &&
+      (request.entity_scope?.entity_ids ?? []).join(',') === entityIds.join(','))
+    const searchInput = () => screen.getByRole('textbox', { name: 'Entities search' })
+    const offeredEntities = () => within(screen.getByRole('listbox', { name: 'Entities' }))
+      .queryAllByRole('option').map((option) => option.textContent ?? '')
+    // The surface also renders its own control rows (search, clear-all); only the
+    // data-derived values are the option page under test.
+    const offeredValues = () => offeredEntities().filter((label) => v2Candidates.entities.includes(label))
+
     await user.click(screen.getByRole('combobox', { name: 'Entities' }))
     const surface = await screen.findByRole('listbox', { name: 'Entities' })
-    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), 'N')
-    await waitFor(() => expect(post.mock.calls.some(([, request]) =>
-      request.options?.some((option) => option.control_id === 'entities' && option.search === 'N'))).toBe(true))
+    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), 'am')
+    await waitFor(() => expect(entitySearch('am')).toBeDefined())
 
-    // A check changes the draft option context; the typed text must survive it.
+    // A check changes the draft option context; the typed text must survive it
+    // and must be requested again in the new context.
     await user.click(within(surface).getByRole('option', { name: 'Named' }))
-    await expectOptionStoreSettled()
+    await waitFor(() => expect(entitySearch('am', ['Named'])).toBeDefined())
     const stillOpen = screen.getByRole('listbox', { name: 'Entities' })
-    expect(within(stillOpen).getByRole('textbox', { name: 'Entities search' })).toHaveValue('N')
+    expect(within(stillOpen).getByRole('textbox', { name: 'Entities search' })).toHaveValue('am')
     // The checked value is listed and checked from the merged draft selection.
     expect(within(stillOpen).getByRole('option', { name: 'Named' })).toHaveAttribute('aria-selected', 'true')
+    // Every offered value matches the still-visible term; the unfiltered
+    // replacement page is never presented as if it matched.
+    await waitFor(() => expect(offeredValues()).toContain('Other named'))
+    expect(offeredValues().every((label) => label.includes('am'))).toBe(true)
+    expect(offeredValues()).not.toContain('Competitor 0')
+
+    // The retained selection stays individually removable after the context change.
+    await user.click(within(stillOpen).getByRole('option', { name: 'Named' }))
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: 'Entities' }))
+      .getByRole('option', { name: 'Named' })).toHaveAttribute('aria-selected', 'false'))
+
+    // A term that outlives its page turn: start a search, then change the option
+    // context from another control while the term page is still in flight.
+    await user.clear(searchInput())
+    await user.type(searchInput(), 't')
+    await waitFor(() => expect(entitySearch('t')).toBeDefined())
+    holdNextSearch = true
+    await user.clear(searchInput())
+    await user.type(searchInput(), 't')
+    await waitFor(() => expect(post.mock.calls.filter(([, request]) =>
+      request.options?.some((option) => option.control_id === 'entities' &&
+        option.search === 't'))).toHaveLength(2))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const categories = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(categories).getByRole('option', { name: 'Retail' }))
+    await user.keyboard('{Escape}')
+    const heldRequest = post.mock.calls.filter(([, request]) =>
+      request.options?.some((option) => option.control_id === 'entities' &&
+        option.search === 't'))[1][1]
+    // The held page belongs to the context before the check and is unfiltered.
+    // Arriving late it must not replace the matching page.
+    await act(async () => {
+      staleSearch.resolve({ data: exclusiveResponse(dashboard, {
+        ...heldRequest, options: [{ control_id: 'entities', offset: 0, limit: 100 }],
+      }) })
+      await staleSearch.promise
+    })
+    await waitFor(() => expect(post.mock.calls.some(([, request]) =>
+      request.options?.some((option) => option.control_id === 'entities' && option.search === 't') &&
+      (request.entity_scope?.category_ids ?? []).join(',') === 'Retail')).toBe(true))
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const reopened = await screen.findByRole('listbox', { name: 'Entities' })
+    expect(within(reopened).getByRole('textbox', { name: 'Entities search' })).toHaveValue('t')
+    // The stale unfiltered page is refused: the list still matches the term.
+    await waitFor(() => expect(offeredValues()).not.toContain('Named'))
+    expect(offeredValues().every((label) => label.includes('t'))).toBe(true)
+
+    // The same retained term drives the next page.
+    await user.click(await screen.findByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(post.mock.calls.some(([, request]) =>
+      request.options?.some((option) => option.control_id === 'entities' &&
+        option.search === 't' && option.offset === 100 && option.limit === 100))).toBe(true))
+    // A term and a page turn are options-only reads: no chart-bearing request.
     expect(chartCalls()).toHaveLength(0)
-  }, 30_000)
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
   it('keeps the search text and a visible pending state while an option search is in flight', async () => {
     const dashboard = makeV2Dashboard()

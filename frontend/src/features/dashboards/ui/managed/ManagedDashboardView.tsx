@@ -952,12 +952,23 @@ function ManagedV2DashboardView({
    * The reader's active search text per control.
    *
    * A draft edit changes the option context and clears the cached page results,
-   * but a check or uncheck must not discard what the reader typed. Keeping the
-   * text in its own store lets the open panel keep the input across a selection
-   * change while the new context's pages load; typing again re-issues the search
-   * in that context. Presentation-only: no request field changes.
+   * but a check or uncheck must not discard what the reader typed. The text is
+   * kept in its own store, survives the context change, and is re-issued into the
+   * new context by the pass below. Presentation-only: no request field changes.
    */
   const [optionSearchText, setOptionSearchText] = useState<Record<string, string>>({})
+  const optionSearchTextRef = useRef(optionSearchText)
+  optionSearchTextRef.current = optionSearchText
+  /**
+   * The option context a checkbox edit replaced, while its retained search terms
+   * still need to be re-issued.
+   *
+   * A check or uncheck changes the draft option context and clears the searched
+   * panel's pages, so the panel must not present the unfiltered replacement page
+   * as if it matched the visible text. The value is the context *before* the edit
+   * and is the trigger for the pass below; another draft edit never starts one.
+   */
+  const [reissueFor, setReissueFor] = useState<string | null>(null)
 
   const stopOption = useCallback((cancelQuery = true) => {
     const pending = operation.current
@@ -1250,11 +1261,13 @@ function ManagedV2DashboardView({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restorePending, optionStoreCurrent, optionSnapshot, filters, draft])
 
-  function fetchOptions(controlId: string, offset: number, search: string) {
+  function fetchOptions(controlId: string, offset: number, search: string): Promise<void> {
     // Option paging and search are their own reads: they do not depend on any
     // chart response, so the panel stays usable before, during and after a
     // chart read or an Apply.
-    if (blocked || fenced.current.has(generationId) || !ownsDashboardAuthority(queryClient, authority)) return
+    if (blocked || fenced.current.has(generationId) || !ownsDashboardAuthority(queryClient, authority)) {
+      return Promise.resolve()
+    }
     stopOption()
     const context = optionStoreId
     const request = optionRequest(draft, [{ ...option(controlId), offset, ...(search ? { search } : {}) }])
@@ -1271,7 +1284,10 @@ function ManagedV2DashboardView({
       return operation.current === pending && !pending.controller.signal.aborted && !live.blocked &&
         pending.context === live.optionStoreId && ownsDashboardAuthority(queryClient, authority)
     }
-    void queryClient.fetchQuery({ queryKey: key, staleTime: 0, retry: false,
+    // The returned promise settles with this operation, so the retained-term pass
+    // below can re-issue several controls one after another instead of fanning
+    // out concurrent option operations that `stopOption()` would abort.
+    return queryClient.fetchQuery({ queryKey: key, staleTime: 0, retry: false,
       queryFn: ({ signal }) => execute(request, key, signal, pending),
     }).then((data) => {
       if (!admitted()) return
@@ -1288,6 +1304,54 @@ function ManagedV2DashboardView({
       }
     })
   }
+  const fetchOptionsRef = useRef(fetchOptions)
+  fetchOptionsRef.current = fetchOptions
+
+  /**
+   * Re-issue the retained search terms in the context a checkbox edit produced.
+   *
+   * A check or uncheck changes the option context, which clears the cached search
+   * pages but keeps what the reader typed. Every retained term is requested again
+   * in the new context, one control at a time: `fetchOptions` owns the single
+   * option operation and calls `stopOption()`, so a bounded sequential pass is
+   * what stops several retained terms from aborting each other into blanks. The
+   * pass is keyed by the edited context and reads the terms from their ref, so a
+   * keystroke can never restart it and another control's draft edit never queues
+   * an option read ahead of the Apply it precedes.
+   */
+  useEffect(() => {
+    if (reissueFor === null) return
+    if (reissueFor === optionStoreId) {
+      // The edit left the option context unchanged, so nothing was cleared.
+      setReissueFor(null)
+      return
+    }
+    if (blocked || fenced.current.has(generationId) || !ownsDashboardAuthority(queryClient, authority)) {
+      setReissueFor(null)
+      return
+    }
+    const controlIds = Object.keys(optionSearchTextRef.current).filter(
+      (controlId) => (optionSearchTextRef.current[controlId] ?? '').length > 0,
+    )
+    if (controlIds.length === 0) {
+      setReissueFor(null)
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      for (const controlId of controlIds) {
+        if (cancelled) return
+        const term = optionSearchTextRef.current[controlId] ?? ''
+        if (!term) continue
+        await fetchOptionsRef.current(controlId, 0, term)
+      }
+      if (!cancelled) setReissueFor(null)
+    })()
+    return () => { cancelled = true }
+  // The edited context is the trigger; terms are read from their ref so typing
+  // never restarts the pass, and `blocked` only stops a pass that could not issue.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [optionStoreId, reissueFor, blocked])
 
   const handleChange = (id: string, value: ManagedControlValue) => {
     // Capture the newly selected value's accepted label before the selection
@@ -1304,7 +1368,11 @@ function ManagedV2DashboardView({
     }
     // An explicit audience choice replaces any rejected saved value.
     if (audienceControl && id === audienceControl.id) setAudienceRejected(false)
-    // Editing only mutates the draft; it never dispatches a chart read.
+    // Editing only mutates the draft; it never dispatches a chart read. A
+    // checkbox edit clears the searched panel's pages, so its retained terms are
+    // re-issued in the resulting context; another edit does not.
+    const editedControl = filters.find((control) => control.id === id)
+    setReissueFor(editedControl?.kind === 'multiselect' ? optionStoreId : null)
     if (operation.current) stopOption()
     setApplyNotice(null)
     controls.setSelection(id, value)
@@ -1352,6 +1420,14 @@ function ManagedV2DashboardView({
   // Retained labels are read only under the scope that produced them, so an actor,
   // dashboard or data-generation change never carries a presentation label.
   const selectedLabels = retainedLabels.scope === labelScope ? retainedLabels.labels : {}
+  // A term whose matching page has not been served in this context keeps its
+  // control pending, so the panel cannot present the unfiltered replacement page
+  // as if it matched the text still visible in the input.
+  const retainedSearchControls = Object.keys(optionSearchText).filter(
+    (controlId) => (optionSearchText[controlId] ?? '').length > 0,
+  )
+  const searchReissuePending = reissueFor !== null && reissueFor !== optionStoreId &&
+    retainedSearchControls.length > 0
   const optionActions: ManagedOptionActions = {
     entityScopeV2: true,
     // The typed search text survives a draft-context change that clears the
@@ -1360,17 +1436,21 @@ function ManagedV2DashboardView({
     onSearchOptions: (id, search) => {
       if (Array.from(search).length > MAX_VALUE_LENGTH) return
       setOptionSearchText((previous) => previous[id] === search ? previous : { ...previous, [id]: search })
-      if (search !== (overlays[id]?.search ?? '')) fetchOptions(id, 0, search)
+      if (search !== (overlays[id]?.search ?? '')) void fetchOptions(id, 0, search)
     },
     onLoadMore: (id) => {
       const page = pages[id]
-      if (page) fetchOptions(id, page.offset + page.limit, overlays[id]?.search ?? '')
+      // The next page continues the control's retained term, which the context
+      // change cannot clear: the overlay that carried it is gone by then.
+      if (page) void fetchOptions(id, page.offset + page.limit, optionSearchText[id] ?? '')
     },
     onRetryOptions: (id) => {
       const overlay = overlays[id]
-      if (overlay?.failedOffset !== undefined) fetchOptions(id, overlay.failedOffset, overlay.search)
+      if (overlay?.failedOffset !== undefined) void fetchOptions(id, overlay.failedOffset, overlay.search)
     },
-    busyControlId: activeOperation && activeOperation.context === optionStoreId ? activeOperation.controlId : null,
+    busyControlId: activeOperation && activeOperation.context === optionStoreId
+      ? activeOperation.controlId
+      : searchReissuePending ? retainedSearchControls[0] : null,
     optionErrors: Object.fromEntries(Object.entries(overlays).filter(([, result]) => result.failedOffset !== undefined)
       .map(([id]) => [id, 'Could not load options. Try again.'])),
     hasMoreOptions,
