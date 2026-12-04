@@ -42,6 +42,17 @@ _NO_RETRY = Retry(NoBackoff(), 0)
 DEFAULT_QUEUE_NAME = "default"
 BATCH_WORKER_FUNCTION = "mkobi.workers.ingestion_batch_worker.process_ingestion_batch"
 
+#: The failure path's own worst case, counted in bounded statement sessions.
+#:
+#: After the managed deadline the worker must roll the publication transaction
+#: back and commit a terminal failure for the generation it still owns. Two
+#: separate database waits can each take up to ``db_statement_timeout_seconds``:
+#: stopping the heartbeat (``stop_heartbeat``) and the failure-commit session
+#: itself (``install_timeouts`` bounds it transaction-wide). Delivering the job
+#: with less grace than their sum means RQ's hard kill can land inside the
+#: failure path, which is exactly the state the grace exists to prevent.
+MANAGED_DELIVERY_FAILURE_PATH_SESSIONS = 2
+
 #: One finite grace between the managed execution deadline and RQ's hard kill.
 #:
 #: The worker stops a managed execution at ``managed_batch.job_timeout_seconds``
@@ -61,7 +72,37 @@ BATCH_WORKER_FUNCTION = "mkobi.workers.ingestion_batch_worker.process_ingestion_
 #: itself -- ``stop_heartbeat`` (bounded by the DB statement timeout) plus one
 #: bounded failure-commit session -- so raise it if
 #: ``db_statement_timeout_seconds`` is ever configured far above the default.
+#: :func:`delivery_grace_covers` is the executable form of that relation.
 MANAGED_DELIVERY_GRACE_SECONDS = 60
+
+
+def delivery_grace_covers(db_statement_timeout_seconds: int) -> bool:
+    """Whether the delivery grace still covers the failure path's bounded waits.
+
+    The grace is a module constant, not a setting, so the relation its comment
+    promises - "grace must exceed the failure path's worst case" - had no owner to
+    enforce it. This predicate is that owner. It is deliberately pure and imports
+    nothing from :mod:`mkobi.config`: ``mkobi.config`` must not import this module
+    (a ``Settings`` validator calling here would be a cycle, because this module
+    reads settings through :func:`get_config`).
+
+    It is not a startup rejection. It answers one question - does the configured
+    ``db_statement_timeout_seconds`` still fit inside the grace? - for its test
+    and for the deployment preflight.
+
+    Args:
+        db_statement_timeout_seconds: The configured managed-batch statement
+            timeout, which bounds each of the failure path's two session waits.
+
+    Returns:
+        bool: True when the grace covers both bounded waits. The shipped defaults
+            (60 s grace, 30 s statement timeout) are exactly at the boundary, so
+            raising the statement timeout requires raising the grace.
+    """
+    return (
+        MANAGED_DELIVERY_GRACE_SECONDS
+        >= MANAGED_DELIVERY_FAILURE_PATH_SESSIONS * db_statement_timeout_seconds
+    )
 
 
 def managed_delivery_timeout(managed_deadline_seconds: int) -> int:

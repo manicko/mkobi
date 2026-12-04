@@ -41,6 +41,7 @@ _SETTINGS_ENV_PREFIXES = (
     "APP_",
     "EMAIL__",
     "CHARTS__",
+    "MANAGED_BATCH__",
 )
 _SETTINGS_ENV_NAMES = ("ENV", "DEBUG", "HOST", "PORT")
 
@@ -122,7 +123,13 @@ class TestSettingsBase:
 
     @pytest.fixture(autouse=True)
     def clean_env(self):
-        """Clean up environment variables after each test."""
+        """Clean up environment variables after each test.
+
+        ``MANAGED_BATCH__`` is included deliberately: the managed-batch limits
+        are otherwise leaked into a later test from a developer shell or a
+        capacity ``.env``, and a test that forgets to delete one of the
+        seventeen names becomes machine-dependent.
+        """
         # Save current variables
         env_backup: dict[str, str] = {
             key: os.environ[key]
@@ -135,6 +142,7 @@ class TestSettingsBase:
                 "LOGGING__",
                 "CORS_",
                 "APP_",
+                "MANAGED_BATCH__",
                 "ENV",
                 "DEBUG",
                 "HOST",
@@ -152,6 +160,7 @@ class TestSettingsBase:
                 "LOGGING__",
                 "CORS_",
                 "APP_",
+                "MANAGED_BATCH__",
                 "ENV",
                 "DEBUG",
                 "HOST",
@@ -253,13 +262,15 @@ class TestSettingsFromYaml(TestSettingsBase):
         If monkeypatching the YAML path silently did nothing, the packaged and
         synthetic resolutions would agree. The conflicting value must instead
         appear in the synthetic projection and differ from the packaged one.
+        The value stays inside the derived upload bound (1..1024 MiB, task 226),
+        so this test proves precedence rather than re-testing the bound.
         """
         _clear_ambient_settings_env(monkeypatch)
         packaged = Settings(_env_file=None)
-        conflicting = _synthetic_yaml(tmp_path, "upload:\n  max_file_size_mb: 12345\n")
+        conflicting = _synthetic_yaml(tmp_path, "upload:\n  max_file_size_mb: 321\n")
         _point_yaml_at(monkeypatch, conflicting)
         projected = Settings(_env_file=None)
-        assert projected.upload.max_file_size_mb == 12345
+        assert projected.upload.max_file_size_mb == 321
         assert projected.upload.max_file_size_mb != packaged.upload.max_file_size_mb
         assert packaged.upload.max_file_size_mb == config_module.UploadSettings().max_file_size_mb
 
@@ -2741,7 +2752,7 @@ class TestLogsRetentionDefaultHasOneSource:
         ].default == LOGS_RETENTION_DAYS_DEFAULT
 
 
-class TestManagedBatchSettings:
+class TestManagedBatchSettings(TestSettingsBase):
     """Managed limits are finite refusal guards independent of legacy uploads."""
 
     @pytest.mark.parametrize("field", ["max_members", "max_member_compressed_bytes", "max_total_compressed_bytes", "max_member_expanded_bytes", "max_total_expanded_bytes", "max_intermediate_bytes", "max_aggregate_rows", "chunk_rows", "job_timeout_seconds", "admission_timeout_seconds", "execution_lease_seconds", "heartbeat_seconds", "lifetime_seconds", "max_attempts"])
@@ -2958,3 +2969,173 @@ def test_managed_batch_timeouts_leave_live_lease_safety_margin(values):
     from mkobi.config import ManagedBatchSettings
     with pytest.raises(ValueError):
         ManagedBatchSettings(**values)
+
+
+class TestOperationalSettingValidation(TestSettingsBase):
+    """Startup refusals for operational settings (plan 81, task 226).
+
+    Every case constructs the real ``Settings`` with isolated ENV values:
+    ``_env_file=None`` skips the ``.env``/secret files and
+    ``_clear_ambient_settings_env`` removes the recognised prefixes, which now
+    include ``MANAGED_BATCH__`` (the base fixture's ``clean_env`` restores that
+    prefix after every test as well).
+    """
+
+    @staticmethod
+    def _settings_with(
+        monkeypatch: pytest.MonkeyPatch, values: dict[str, str]
+    ) -> Settings:
+        """Construct ``Settings`` from exactly ``values`` plus code defaults."""
+        _clear_ambient_settings_env(monkeypatch)
+        for name, value in values.items():
+            monkeypatch.setenv(name, value)
+        return Settings(_env_file=None)
+
+    # --- legacy upload size within the shared loader limit -----------------
+
+    @pytest.mark.parametrize("value", ["0", "-1", "1025", "4096"])
+    def test_upload_size_outside_the_loader_bound_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ):
+        """The derived bytes may never exceed ``CsvLoaderLimit.MAX_FILE_BYTES``."""
+        from pydantic import ValidationError
+
+        from mkobi.models.enums import CsvLoaderLimit
+
+        with pytest.raises(ValidationError) as raised:
+            self._settings_with(monkeypatch, {"UPLOAD__MAX_FILE_SIZE_MB": value})
+        message = _validation_msg(raised)
+        assert "UPLOAD__MAX_FILE_SIZE_MB" in message
+        assert str(CsvLoaderLimit.MAX_FILE_BYTES) in message
+
+    def test_upload_size_exact_bound_is_the_loader_limit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The inclusive boundary is exactly the loader ceiling, in bytes."""
+        from mkobi.config import MAX_UPLOAD_SIZE_MB
+        from mkobi.models.data import LoaderConfig
+        from mkobi.models.enums import CsvLoaderLimit
+
+        settings = self._settings_with(
+            monkeypatch, {"UPLOAD__MAX_FILE_SIZE_MB": str(MAX_UPLOAD_SIZE_MB)}
+        )
+
+        assert MAX_UPLOAD_SIZE_MB == CsvLoaderLimit.MAX_FILE_BYTES // (1024 * 1024)
+        assert settings.max_file_size == CsvLoaderLimit.MAX_FILE_BYTES
+        loader = LoaderConfig(max_file_size=settings.max_file_size)
+        assert loader.max_file_size == CsvLoaderLimit.MAX_FILE_BYTES
+
+    def test_upload_size_valid_custom_value_is_accepted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        settings = self._settings_with(monkeypatch, {"UPLOAD__MAX_FILE_SIZE_MB": "200"})
+        assert settings.upload.max_file_size_mb == 200
+        assert settings.max_file_size == 200 * 1024 * 1024
+
+    def test_upload_size_default_is_unchanged(self, monkeypatch: pytest.MonkeyPatch):
+        assert self._settings_with(monkeypatch, {}).upload.max_file_size_mb == 100
+
+    # --- database lock timeout --------------------------------------------
+
+    @pytest.mark.parametrize("value", ["-1", "-180000"])
+    def test_negative_database_lock_timeout_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ):
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError) as raised:
+            self._settings_with(monkeypatch, {"DATABASE__LOCK_TIMEOUT_MS": value})
+        error = raised.value.errors()[0]
+        assert error["loc"] == ("database", "lock_timeout_ms")
+
+    def test_zero_database_lock_timeout_stays_legal_and_reads_as_unbounded(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """``0`` is documented behaviour globally; only the rebuild refuses it."""
+        settings = self._settings_with(monkeypatch, {"DATABASE__LOCK_TIMEOUT_MS": "0"})
+
+        assert settings.database.lock_timeout_ms == 0
+        assert settings.database.has_finite_lock_wait is False
+
+    def test_positive_database_lock_timeout_is_finite(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        one_millisecond = self._settings_with(
+            monkeypatch, {"DATABASE__LOCK_TIMEOUT_MS": "1"}
+        )
+        assert one_millisecond.database.lock_timeout_ms == 1
+        assert one_millisecond.database.has_finite_lock_wait is True
+
+        default = self._settings_with(monkeypatch, {})
+        assert default.database.lock_timeout_ms == 180_000
+        assert default.database.has_finite_lock_wait is True
+
+    # --- execution window vs. batch lifetime ------------------------------
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            {"MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "86400"},
+            {"MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "90000"},
+            {
+                "MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "600",
+                "MANAGED_BATCH__LIFETIME_SECONDS": "600",
+            },
+        ],
+    )
+    def test_execution_window_meeting_the_lifetime_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, values: dict[str, str]
+    ):
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError) as raised:
+            self._settings_with(monkeypatch, values)
+        assert "Job timeout must be shorter than lifetime" in _validation_msg(raised)
+
+    def test_execution_window_below_the_lifetime_is_accepted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        settings = self._settings_with(
+            monkeypatch,
+            {
+                "MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "599",
+                "MANAGED_BATCH__LIFETIME_SECONDS": "600",
+            },
+        )
+        assert settings.managed_batch.job_timeout_seconds == 599
+        assert settings.managed_batch.lifetime_seconds == 600
+
+    # --- the presets that must keep passing -------------------------------
+
+    def test_shipped_default_preset_satisfies_every_new_relation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        settings = self._settings_with(monkeypatch, {})
+
+        assert settings.managed_batch.job_timeout_seconds == 900
+        assert (
+            settings.managed_batch.job_timeout_seconds
+            < settings.managed_batch.lifetime_seconds
+        )
+        assert settings.upload.max_file_size_mb == 100
+        assert settings.database.has_finite_lock_wait is True
+
+    def test_b07_approved_preset_satisfies_every_new_relation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The frozen approved B07 envelope constructs unchanged.
+
+        The approved values come from the render suite's single definition of
+        them, so this cannot drift from the values the B07 overlay ships.
+        """
+        from tests.test_managed_import_env import _APPROVED, _settings_from_values
+
+        _clear_ambient_settings_env(monkeypatch)
+        settings = _settings_from_values(monkeypatch, _APPROVED)
+        batch = settings.managed_batch
+
+        assert batch.max_members == 35
+        assert batch.job_timeout_seconds == 2400
+        assert batch.job_timeout_seconds < batch.lifetime_seconds
+        assert settings.upload.max_file_size_mb == 100
+        assert settings.database.has_finite_lock_wait is True

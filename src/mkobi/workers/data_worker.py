@@ -24,7 +24,7 @@ from mkobi.data.processing.transformations import (
     apply_transformations,
     calculate_aggregations,
 )
-from mkobi.config import get_config
+from mkobi.config import Settings, get_config
 from mkobi.core.reconciler_lease import ReconcilerLease, ReconcilerStatus
 from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock, is_lock_timeout_error
 from mkobi.db.models.graphs import Graph
@@ -180,6 +180,11 @@ def _durable_failure_message(error: BaseException) -> str:
     try:
         return _FAILURE_MESSAGE_BY_CODE[ErrorCode(code)]
     except ValueError:
+        return _DEFAULT_FAILURE_MESSAGE
+    except KeyError:
+        # A code with no class-specific sentence (e.g. INTERNAL_ERROR for a
+        # server-side policy refusal) keeps the generic sentence. Raising here
+        # would replace the run's real failure with a compensation-path crash.
         return _DEFAULT_FAILURE_MESSAGE
 
 
@@ -622,6 +627,39 @@ async def mark_orphaned_uploaded_logs_failed(
     return int(count)
 
 
+def require_finite_rebuild_lock_wait(config: Settings) -> None:
+    """Refuse an unbounded lock wait on the aggregate-rebuild path.
+
+    The aggregate rebuild takes the dashboard's rebuild exclusion with no
+    per-call timeout, so its wait is bounded by exactly one value: the
+    transaction-wide ``lock_timeout`` derived from ``DATABASE__LOCK_TIMEOUT_MS``
+    (``db/advisory_lock.py``). That setting accepts ``0`` because ``0`` is
+    PostgreSQL's own "wait forever" sentinel and other consumers may choose it
+    deliberately. On this path, however, an unbounded wait means a wedged lock
+    holder pins the job and one pooled connection indefinitely, so the policy is
+    refused here - at the single call site that relies on the setting - instead
+    of rejecting ``0`` globally.
+
+    The managed publication path is not affected: it passes its own finite
+    ``managed_batch.db_lock_timeout_seconds`` bound per call.
+
+    Args:
+        config: The settings the run resolved.
+
+    Raises:
+        AppException: If ``DATABASE__LOCK_TIMEOUT_MS`` is ``0`` (unbounded).
+    """
+    if not config.database.has_finite_lock_wait:
+        raise AppException(
+            ErrorCode.INTERNAL_ERROR,
+            detail=(
+                "DATABASE__LOCK_TIMEOUT_MS must be a positive finite bound: the "
+                "aggregate rebuild passes no per-call lock timeout, so 0 "
+                "(unbounded) would let a wedged lock holder pin the job"
+            ),
+        )
+
+
 async def _process_csv_file_async(
     file_path_str: str,
     task_id: str,
@@ -1045,6 +1083,12 @@ async def _process_csv_file_async(
         # retention is load-bearing: without it, a commit failure would leak the
         # file, since the success-path unlink is now after the commit (D-05-B).
         try:
+            # Policy before work: the rebuild below takes no per-call lock
+            # timeout, so ``DATABASE__LOCK_TIMEOUT_MS`` is its only bound. An
+            # unbounded wait is refused before the PROCESSING transition, the
+            # session or the lock, so a misconfigured deployment fails the job
+            # immediately (the compensation below still records the FAILED row).
+            require_finite_rebuild_lock_wait(get_config())
             # First transaction: publish PROCESSING on its own short-lived session
             # so any independent connection observes the job in flight. Committing
             # here - before the lock below - is the only correct order: the lock is
@@ -1068,6 +1112,8 @@ async def _process_csv_file_async(
                     # outlive the block, and the compensation handler below runs
                     # after this block has rolled back - so the lock is already
                     # gone by the time the FAILED row is written on a fresh session.
+                    # The wait's only bound is ``DATABASE__LOCK_TIMEOUT_MS``, whose
+                    # finiteness ``require_finite_rebuild_lock_wait`` enforced above.
                     await acquire_dashboard_rebuild_lock(
                         session, dashboard_id, task_id=task_id
                     )

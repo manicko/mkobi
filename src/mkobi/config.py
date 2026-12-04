@@ -274,7 +274,15 @@ class DatabaseSettings(BaseModel):
     # plus aggregation, and - the binding reason - below the 30-minute
     # stale_processing_timeout_minutes backstop: a lock wait that outlives the
     # mechanism meant to clean up after it is not a bound at all.
-    lock_timeout_ms: int = 180_000
+    #
+    # 0 is PostgreSQL's own unbounded sentinel ("wait forever") and stays legal
+    # globally: other consumers may deliberately choose it, so it is not refused
+    # here. Only the aggregate rebuild, whose sole bound is this transaction-wide
+    # value, refuses it - see
+    # ``mkobi.workers.data_worker.require_finite_rebuild_lock_wait``. A negative
+    # value, which previously reached PostgreSQL and failed there, is now refused
+    # at construction.
+    lock_timeout_ms: int = Field(default=180_000, ge=0)  # DATABASE__LOCK_TIMEOUT_MS
 
     # Application connection-pool settings. Field names are the unprefixed
     # SQLAlchemy keywords so the settings-to-engine mapping is 1:1 and greppable
@@ -319,6 +327,17 @@ class DatabaseSettings(BaseModel):
             port=self.port,
             path=self.dbname,
         )
+
+    @property
+    def has_finite_lock_wait(self) -> bool:
+        """Whether ``lock_timeout_ms`` installs a finite bound.
+
+        ``0`` is PostgreSQL's own ``"wait forever"`` sentinel, not a zero-length
+        wait, so it reads as unbounded here. A consumer that needs a bound - the
+        aggregate rebuild does, because this transaction-wide value is its only
+        one - must refuse the unbounded case rather than wait indefinitely.
+        """
+        return self.lock_timeout_ms > 0
 
     @field_validator("password")
     @classmethod
@@ -585,10 +604,21 @@ class AppSettings(BaseModel):
     )
 
 
+# Whole-MiB ceiling for the legacy upload size, derived from the single shared
+# loader bound: ``Settings.max_file_size`` multiplies this setting into bytes and
+# hands them to ``LoaderConfig.max_file_size``, which refuses anything above
+# ``CsvLoaderLimit.MAX_FILE_BYTES``. Deriving the multiple keeps both sides in
+# step if the loader bound ever changes. 1024 MiB (1 GiB) today.
+MAX_UPLOAD_SIZE_MB: Final[int] = CsvLoaderLimit.MAX_FILE_BYTES // (1024 * 1024)
+
+
 class UploadSettings(BaseModel):
     """File upload settings."""
 
     temp_dir: str = Field(default="", alias="temp_dir")
+    # The range is enforced by ``validate_max_file_size_mb`` rather than a
+    # ``le=`` constraint so the refusal can name both the setting and the derived
+    # loader byte bound. Pydantic's built-in constraint message names neither.
     max_file_size_mb: int = Field(default=100, alias="max_file_size_mb")
     allowed_extensions: list[FileExtensionEnum] = [
         FileExtensionEnum.CSV_GZ,
@@ -603,6 +633,37 @@ class UploadSettings(BaseModel):
         if "temp_dir" not in data or not data.get("temp_dir"):
             data["temp_dir"] = str(Path(user_data_dir("mkobi", "ZOO")) / "tmp_uploads")
         super().__init__(**data)
+
+    @field_validator("max_file_size_mb")
+    @classmethod
+    def validate_max_file_size_mb(cls, value: int) -> int:
+        """Refuse an upload size the shared loader bound would reject later.
+
+        ``Settings.max_file_size`` multiplies this setting into bytes and passes
+        them to ``LoaderConfig.max_file_size``, whose own bound is
+        ``CsvLoaderLimit.MAX_FILE_BYTES``. An unbounded value therefore used to be
+        accepted here and fail only when the worker or the data service built the
+        loader. Validating the multiple at construction moves that failure to
+        startup, where it can be fixed.
+
+        Args:
+            value: The configured legacy upload size in whole MiB.
+
+        Returns:
+            int: The validated upload size.
+
+        Raises:
+            ValueError: If the size is below 1 MiB or derives more bytes than the
+                shared loader limit.
+        """
+        if value < 1 or value > MAX_UPLOAD_SIZE_MB:
+            raise ValueError(
+                f"UPLOAD__MAX_FILE_SIZE_MB must be between 1 and "
+                f"{MAX_UPLOAD_SIZE_MB} MiB: {value} MiB derives "
+                f"{value * 1024 * 1024} bytes, beyond the loader limit of "
+                f"{CsvLoaderLimit.MAX_FILE_BYTES} bytes"
+            )
+        return value
 
 
 class ManagedBatchSettings(BaseModel):
@@ -644,6 +705,13 @@ class ManagedBatchSettings(BaseModel):
         """Reject bounds that cannot leave a safe live publication lease."""
         if not self.heartbeat_seconds < self.execution_lease_seconds < self.lifetime_seconds:
             raise ValueError("Heartbeat must be shorter than lease and lease shorter than lifetime")
+        # The execution window must end before the batch's own lifetime does: the
+        # worker self-cancels at ``job_timeout_seconds`` while the expiry the
+        # reconciler settles is created from ``lifetime_seconds``. When the two
+        # meet, a run can still be executing at the instant its own batch is
+        # expired.
+        if self.job_timeout_seconds >= self.lifetime_seconds:
+            raise ValueError("Job timeout must be shorter than lifetime")
         if self.db_lock_timeout_seconds > self.db_statement_timeout_seconds:
             raise ValueError("Lock timeout cannot exceed statement timeout")
         if max(self.db_statement_timeout_seconds, self.heartbeat_seconds) + self.lease_safety_margin_seconds >= self.execution_lease_seconds:
