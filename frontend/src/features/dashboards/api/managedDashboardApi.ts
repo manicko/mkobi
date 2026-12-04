@@ -57,10 +57,12 @@ import {
   ownsDashboardAuthority,
 } from './dashboardApi'
 import {
-  DEFAULT_OPTION_PAGE_LIMIT,
-  MAX_OPTION_PAGE_LIMIT,
-  MAX_SELECTION_VALUES,
-} from '../../../shared/types/managedDashboard.types'
+  MANAGED_MAX_SELECTION_VALUES,
+  MANAGED_OPTION_PAGE_LIMIT_DEFAULT,
+  MANAGED_OPTION_PAGE_LIMIT_MAX,
+  MANAGED_OPTION_PAGE_LIMIT_MIN,
+} from '../../../shared/api/generated/constraints'
+import type { components } from '../../../shared/api/generated/api'
 import type {
   DashboardPackageQueryRequest,
   DashboardPackageQueryResponse,
@@ -81,6 +83,28 @@ import {
   fenceManagedGeneration,
   isManagedGenerationFenced,
 } from '../ui/managed/managedDashboardViewState'
+
+/**
+ * The generated wire request shape for the package-query route.
+ *
+ * Re-exported from the committed OpenAPI projection so a caller can reference
+ * the schema-owned shape directly. The hand-maintained
+ * {@link DashboardPackageQueryRequest} below stays the decoded form this module
+ * sends; `managedDashboardContractProjection.test.ts` proves the two remain
+ * structurally compatible.
+ */
+export type ManagedQueryWireRequest =
+  components['schemas']['DashboardPackageQueryRequest']
+
+/**
+ * The generated wire response shape for the package-query route.
+ *
+ * Kept separate from {@link DashboardPackageQueryResponse} because the schema
+ * marks server-defaulted collections optional, while the manually validated
+ * decode requires them present.
+ */
+export type ManagedQueryWireResponse =
+  components['schemas']['DashboardPackageQueryResponse']
 
 /** The chart query cache-key prefix; the dashboard id follows immediately. */
 export const MANAGED_QUERY_KEY_PREFIX = 'managedQuery' as const
@@ -779,12 +803,21 @@ export interface ManagedOptionPageParams {
   operationId?: number
 }
 
-/** Clamp a requested page limit into the accepted bounds. */
-function clampPageLimit(limit: number | undefined): number {
+/**
+ * Clamp a requested page limit into the accepted bounds.
+ *
+ * The minimum, maximum and default are the generated projection of the backend
+ * `QueryOptionControl.limit` schema, never hand-typed literals, so a server
+ * bound change reaches the client through regeneration.
+ */
+export function clampPageLimit(limit: number | undefined): number {
   if (limit === undefined) {
-    return DEFAULT_OPTION_PAGE_LIMIT
+    return MANAGED_OPTION_PAGE_LIMIT_DEFAULT
   }
-  return Math.max(1, Math.min(MAX_OPTION_PAGE_LIMIT, Math.trunc(limit)))
+  return Math.max(
+    MANAGED_OPTION_PAGE_LIMIT_MIN,
+    Math.min(MANAGED_OPTION_PAGE_LIMIT_MAX, Math.trunc(limit)),
+  )
 }
 
 /** Build the options-only request body for one set of control pages. */
@@ -858,7 +891,7 @@ export function useManagedOptionPage(
     context,
     controlIds,
     offset = 0,
-    limit = DEFAULT_OPTION_PAGE_LIMIT,
+    limit = MANAGED_OPTION_PAGE_LIMIT_DEFAULT,
     enabled = true,
     refreshGeneration,
     signal: operationSignal,
@@ -974,7 +1007,7 @@ export async function enumerateAllOptionValues(
         immutableContext,
         [controlId],
         offset,
-        MAX_OPTION_PAGE_LIMIT,
+        MANAGED_OPTION_PAGE_LIMIT_MAX,
         {
           signal: options.signal,
           generationFingerprint: generation,
@@ -1003,7 +1036,7 @@ export async function enumerateAllOptionValues(
       for (const value of page.values) {
         collected.add(value.value)
       }
-      if (new Set([...collected, ...validSelectedValues]).size > MAX_SELECTION_VALUES) return incomplete(totalCount)
+      if (new Set([...collected, ...validSelectedValues]).size > MANAGED_MAX_SELECTION_VALUES) return incomplete(totalCount)
       offset += page.limit
       if (offset >= totalCount) {
         break

@@ -34,3 +34,20 @@ export const PASSWORD_POLICY: PasswordPolicy = {
   requiresAsciiLetter: true,
   requiresDecimalDigit: true,
 };
+
+/**
+ * Managed-query option-page bounds, published by the `QueryOptionControl.limit`
+ * field. `clampPageLimit` and the complete-enumeration reader source these
+ * instead of re-typing the server bound.
+ */
+export const MANAGED_OPTION_PAGE_LIMIT_MIN = 1;
+export const MANAGED_OPTION_PAGE_LIMIT_MAX = 200;
+export const MANAGED_OPTION_PAGE_LIMIT_DEFAULT = 100;
+
+/**
+ * Managed-query request bounds published by `DashboardPackageQueryRequest`.
+ * `MANAGED_MAX_SELECTION_VALUES` is the shared `maxItems` on every selection
+ * array and `MANAGED_MAX_VALUE_LENGTH` the `maxLength` on each selected value.
+ */
+export const MANAGED_MAX_SELECTION_VALUES = 10000;
+export const MANAGED_MAX_VALUE_LENGTH = 256;

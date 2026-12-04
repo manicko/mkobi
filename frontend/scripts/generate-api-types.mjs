@@ -21,8 +21,8 @@
 // and field names named below are read, so an unrelated server change never
 // silently reshapes the client contract. Every value is validated first, so a
 // missing or inconsistent server constraint fails generation instead of emitting
-// a guessed default. This is the mechanism task 232 reuses for managed-query
-// bounds.
+// a guessed default. Task 232 extends the same mechanism with the managed-query
+// option-page and selection bounds, all derived from the published schema.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -52,6 +52,77 @@ const PASSWORD_POLICY_KEYS = [
   'requiresAsciiLetter',
   'requiresDecimalDigit',
 ]
+
+// Managed-query option page (task 232). The page limit is a request field, so
+// its minimum/maximum/default are normal OpenAPI schema keywords on
+// ``QueryOptionControl.limit``. The selection-count and value-length bounds live
+// on the request's selection arrays. Only published keywords are read here; a
+// bound that is genuinely not expressed in the schema would need owner-side
+// metadata instead (none of the consumed bounds are, so this projection stays
+// entirely schema-derived).
+const MANAGED_QUERY_OPTION_SCHEMA = 'QueryOptionControl'
+const MANAGED_QUERY_REQUEST_SCHEMA = 'DashboardPackageQueryRequest'
+const MANAGED_SELECTION_ARRAY_FIELDS = ['advertisers', 'display_brands']
+
+function integerBound(value, where) {
+  if (!Number.isInteger(value)) {
+    throw new Error(`${where} is not an integer`)
+  }
+  return value
+}
+
+function projectManagedQueryBounds(document) {
+  const optionLimit = componentSchema(document, MANAGED_QUERY_OPTION_SCHEMA).properties?.limit
+  if (!optionLimit) {
+    throw new Error(`schema "${MANAGED_QUERY_OPTION_SCHEMA}" has no limit property`)
+  }
+  const minimum = integerBound(optionLimit.minimum, `${MANAGED_QUERY_OPTION_SCHEMA}.limit.minimum`)
+  const maximum = integerBound(optionLimit.maximum, `${MANAGED_QUERY_OPTION_SCHEMA}.limit.maximum`)
+  const defaultValue = integerBound(optionLimit.default, `${MANAGED_QUERY_OPTION_SCHEMA}.limit.default`)
+  if (minimum < 1) {
+    throw new Error('managed option page limit minimum must be >= 1')
+  }
+  if (maximum < minimum) {
+    throw new Error('managed option page limit maximum must be >= minimum')
+  }
+  if (defaultValue < minimum || defaultValue > maximum) {
+    throw new Error('managed option page limit default must fall within [minimum, maximum]')
+  }
+
+  const request = componentSchema(document, MANAGED_QUERY_REQUEST_SCHEMA)
+  const selectionMaxima = MANAGED_SELECTION_ARRAY_FIELDS.map((name) => {
+    const field = request.properties?.[name]
+    if (!field) {
+      throw new Error(`schema "${MANAGED_QUERY_REQUEST_SCHEMA}" has no ${name} property`)
+    }
+    return integerBound(field.maxItems, `${MANAGED_QUERY_REQUEST_SCHEMA}.${name}.maxItems`)
+  })
+  const valueLengths = MANAGED_SELECTION_ARRAY_FIELDS.map((name) => {
+    const items = request.properties?.[name]?.items
+    if (!items) {
+      throw new Error(`schema "${MANAGED_QUERY_REQUEST_SCHEMA}".${name} has no items`)
+    }
+    return integerBound(items.maxLength, `${MANAGED_QUERY_REQUEST_SCHEMA}.${name}.items.maxLength`)
+  })
+  if (new Set(selectionMaxima).size !== 1) {
+    throw new Error(
+      `managed selection maxItems diverged across request arrays: ${selectionMaxima.join(', ')}`,
+    )
+  }
+  if (new Set(valueLengths).size !== 1) {
+    throw new Error(
+      `managed selection value maxLength diverged across request arrays: ${valueLengths.join(', ')}`,
+    )
+  }
+
+  return {
+    optionPageLimitMin: minimum,
+    optionPageLimitMax: maximum,
+    optionPageLimitDefault: defaultValue,
+    maxSelectionValues: selectionMaxima[0],
+    maxValueLength: valueLengths[0],
+  }
+}
 
 // Normalise line endings so a CRLF checkout does not report a false drift.
 function normalise(text) {
@@ -165,6 +236,7 @@ function projectPasswordPolicy(document) {
 function renderConstraints(document) {
   const descriptionMaxLength = projectDashboardDescriptionMaxLength(document)
   const password = projectPasswordPolicy(document)
+  const managed = projectManagedQueryBounds(document)
 
   return [
     '/**',
@@ -203,6 +275,23 @@ function renderConstraints(document) {
     `  requiresAsciiLetter: ${password.requiresAsciiLetter},`,
     `  requiresDecimalDigit: ${password.requiresDecimalDigit},`,
     '};',
+    '',
+    '/**',
+    ' * Managed-query option-page bounds, published by the `QueryOptionControl.limit`',
+    ' * field. `clampPageLimit` and the complete-enumeration reader source these',
+    ' * instead of re-typing the server bound.',
+    ' */',
+    `export const MANAGED_OPTION_PAGE_LIMIT_MIN = ${managed.optionPageLimitMin};`,
+    `export const MANAGED_OPTION_PAGE_LIMIT_MAX = ${managed.optionPageLimitMax};`,
+    `export const MANAGED_OPTION_PAGE_LIMIT_DEFAULT = ${managed.optionPageLimitDefault};`,
+    '',
+    '/**',
+    ' * Managed-query request bounds published by `DashboardPackageQueryRequest`.',
+    ' * `MANAGED_MAX_SELECTION_VALUES` is the shared `maxItems` on every selection',
+    ' * array and `MANAGED_MAX_VALUE_LENGTH` the `maxLength` on each selected value.',
+    ' */',
+    `export const MANAGED_MAX_SELECTION_VALUES = ${managed.maxSelectionValues};`,
+    `export const MANAGED_MAX_VALUE_LENGTH = ${managed.maxValueLength};`,
     '',
   ].join('\n')
 }

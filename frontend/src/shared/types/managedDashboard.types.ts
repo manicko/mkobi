@@ -26,25 +26,29 @@ import type {
 } from './enums'
 import type {
   PackageBindingKind,
-  PackageChartKind,
   PackageDefaultPolicy,
-  PackageDenominator,
   PackageMeasureFamily,
-  PackagePeriodPolicy,
   PackageScope,
 } from './api.types'
 
 /** A finite number: NaN and Infinity are rejected by the backend contract. */
 export type Finite = number
 
-/** Request bounds mirroring ``dashboard_query.py`` module constants. */
-export const MAX_CHART_IDS = 64
-export const MAX_OPTION_CONTROLS = 8
-export const MAX_SELECTION_VALUES = 10_000
-export const MAX_VALUE_LENGTH = 256
-export const MAX_REQUEST_BYTES = 1024 * 1024
-export const MAX_OPTION_PAGE_LIMIT = 200
-export const DEFAULT_OPTION_PAGE_LIMIT = 100
+/**
+ * Managed-query request bounds.
+ *
+ * These re-export the generated projection from
+ * ``shared/api/generated/constraints`` so no client module re-types a server
+ * bound. The values are derived from the published OpenAPI schema by
+ * ``frontend/scripts/generate-api-types.mjs``; changing a bound therefore flows
+ * through regeneration instead of a hand edit here.
+ */
+export {
+  MANAGED_MAX_SELECTION_VALUES as MAX_SELECTION_VALUES,
+  MANAGED_MAX_VALUE_LENGTH as MAX_VALUE_LENGTH,
+  MANAGED_OPTION_PAGE_LIMIT_DEFAULT as DEFAULT_OPTION_PAGE_LIMIT,
+  MANAGED_OPTION_PAGE_LIMIT_MAX as MAX_OPTION_PAGE_LIMIT,
+} from '../api/generated/constraints'
 
 /**
  * The complete generation a client expects, compared all-or-none.
@@ -112,24 +116,11 @@ export interface DashboardPackageQueryRequest {
  * known ``0``). When ``value`` is ``null``, ``reason`` names the condition; the
  * two are mutually exclusive by construction. TypeScript cannot express the
  * runtime XOR as a single closed type without ceremony, so the contract is
- * documented here and enforced by the backend validator plus the reason-bearing
- * variant below used by consumers that branch on availability.
+ * documented here and enforced by the backend validator.
  */
 export interface TypedValue {
   value: Finite | null
   reason: DashboardQueryValueReason | null
-}
-
-/** A {@link TypedValue} that is known to carry an unavailable reason. */
-export interface UnavailableTypedValue extends TypedValue {
-  value: null
-  reason: DashboardQueryValueReason
-}
-
-/** A {@link TypedValue} that is known to carry a present finite value. */
-export interface PresentTypedValue extends TypedValue {
-  value: Finite
-  reason: null
 }
 
 /**
@@ -457,20 +448,4 @@ export interface DashboardPackageQueryResponse {
   total_returned_rows: number
   output_limit_reached: boolean
   entity_scope?: QueryEntityScope
-}
-
-/**
- * Resolved single chart selection shared by the plan and the response.
- *
- * Not part of the public response today, but mirrored so the client can type a
- * resolved selection without reaching for an unclassified shape.
- */
-export interface QueryChartSelection {
-  chart_id: string
-  code: string
-  title: string
-  kind: PackageChartKind
-  period: PackagePeriodPolicy
-  denominator: PackageDenominator
-  segment_field: string | null
 }
