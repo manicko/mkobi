@@ -1,4 +1,4 @@
-# Plan 81 — Theiss filter staging, options-first restore, and dashboard read baseline
+# Plan 82 — Theiss filter staging, options-first restore, and dashboard read baseline
 
 **Status:** living roadmap for batch 214 → 215 → 216.
 **Repository:** `d5504e/glowing-moon`, HEAD `db45dfec` + `4039118a` (detached).
