@@ -101,8 +101,8 @@ Additional rulings required by the audits' unresolved seams:
 | **232** managed-query projections | `done` (`e42d5832`) | 223 (soft: 225) | medium / medium | Implementor, Validator | G232‑A/B ✅ | none |
 | **224** upload UI capabilities | `done` (`c427539f`, corrected `beeb1431`) | 222, 223 (+221 transitively) | large / high | Implementor, Validator | G224‑A/B/C ✅ | `docs/07-frontend/architecture.md:270` |
 | **231** config/contract checks | `done` (`ad61c12a`) | 224, 225, 229, 230, 232, 235 | medium-large / medium | Implementor, Validator | G231‑A/B/C ✅ | `configuration.md`, `.ai/context/commands.md` |
-| **233** release qualification | `blocked` | 231 (not done) | large / high | **Codex** (not this batch) | none | blocking record only |
-| **234** hosted config checks | `blocked` | 210 (blocked), 231 (not done) | small-medium (once inputs exist) / medium | — | none | blocking record only |
+| **233** release qualification | `blocked` — 231 now `done`; needs Codex-owned release baseline + browser evidence | 231 ✅ | large / high | **Codex** (not this batch) | none | blocking record only |
+| **234** hosted config checks | `blocked` — 210 blocked (`hosted_ci_inputs` open), no hosted workflow exists; 231 now `done` | 210 (blocked), 231 ✅ | small-medium (once inputs exist) / medium | — | none | blocking record only |
 
 **Batch order — confirmed, single implementor, serial:**
 
