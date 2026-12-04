@@ -417,7 +417,7 @@ Notes:
 
 - Extension must be `csv` or `csv.gz`; the declared filename must end in that
   extension. Members are declared within the advertised capability (default 64,
-  operator-qualified 500, derived ceiling 657), read from
+  declaration ceiling 657, 500-file transfer qualification pending), read from
   `GET .../ingestion-batches/capabilities` and never mirrored by the client.
 - **Load/Cancel fork:** after `finalize`, poll `GET .../{batch_id}`. The worker
   publishes automatically when no date overlap requires confirmation. Only an

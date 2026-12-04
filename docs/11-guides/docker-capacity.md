@@ -49,7 +49,7 @@ Byte counts are raw integers; there is no `MiB`/`GB` suffix. Defaults mirror
 
 | Variable | Field | Default | Meaning |
 | --- | --- | ---: | --- |
-| `MANAGED_BATCH__MAX_MEMBERS` | `max_members` | 64 | Members per batch. Default **64**; up to **657** supported, derived from the 2 MiB admission request envelope; **500** is the qualified operator value |
+| `MANAGED_BATCH__MAX_MEMBERS` | `max_members` | 64 | Members per batch. Default **64**. The 2 MiB admission JSON envelope gives a declaration ceiling of **657**. End-to-end qualification at **500** is pending. |
 | `MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES` | `max_member_compressed_bytes` | 104857600 | Compressed bytes per member (100 MiB) |
 | `MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES` | `max_total_compressed_bytes` | 536870912 | Compressed bytes per batch (512 MiB) |
 | `MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES` | `max_member_expanded_bytes` | 104857600 | Expanded bytes per member (100 MiB). The existing CSV loader enforces the **1073741824 bytes (1 GiB)** per-file ceiling, and both the API and the worker refuse a larger per-member value when settings are constructed at startup, before any job is admitted |
@@ -328,10 +328,9 @@ DB_CPUS=2.0
 
 ## Limits and Recovery
 
-- **Members default to 64 and can be raised up to 657.** The ceiling is derived
-  from the 2 MiB admission request envelope; **500** is the qualified operator
-  value. Arbitrary coherent values work within the validation constraints;
-  member count is not unbounded.
+- **Member declarations default to 64 and are bounded by the admission JSON
+  envelope.** The current upload limiter can refuse file 101 in a fresh window.
+  Task 233 tracks qualification of a complete **500-file** batch.
 - **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** The managed envelope binds
   a full import: member/batch compressed and expanded bytes, intermediate bytes,
   cumulative rows and the managed deadline. Raising the legacy upload size alone
