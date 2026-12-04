@@ -1,3 +1,19 @@
+# Packaged settings document.
+#
+# This file carries INTENTIONAL OVERRIDES ONLY. It currently declares no
+# values: every effective default is owned by the Python definitions in
+# ``src/mkobi/config.py`` (and, for the advertised version, by the installed
+# distribution's metadata). There is exactly one authority per setting, so a
+# value is added here only when a deployment-independent override must outrank
+# the code default without being an environment variable or a secret.
+#
+# Source priority is unchanged (highest to lowest): environment variables,
+# Docker secret files, the .env file, this YAML document, constructor keyword
+# arguments, then the code defaults. See ``settings_customise_sources`` in
+# ``src/mkobi/config.py``. Keeping this file present (even comment-only)
+# preserves the existing source behaviour; deleting it would make the YAML
+# source behave like a missing file.
+#
 # Environment tier: selected by the ENV environment variable.
 # The lowercase ``env`` key that used to sit here resolved to nothing. The
 # reason is not case-sensitivity of this file: Settings.environment declares
@@ -6,85 +22,15 @@
 # extra="ignore". An uppercase ``ENV`` key here would work, but the lower
 # priority of this source means the supported way to select the tier is the
 # ENV environment variable.
-
-# App settings
-app:
-  name: mkobi
-  # No ``version`` key: the advertised version has exactly one source, the
-  # installed distribution's declared version (config.py::distribution_version),
-  # which the APP__VERSION environment variable still overrides. A literal here
-  # would outrank that default and leave the published schema document stale.
-
-# Database migrations
-auto_migrate: false
-alembic_ini_path: "alembic.ini"
-
-# Test database (optional)
-# test_database_url: "postgresql+asyncpg://postgres:${DB_PASSWORD}@localhost:5432/bidb_test"
-recreate_test_db: false
-
-database:
-  host: localhost
-  port: 5432
-  dbname: bidb
-  # Role comes from the code default DatabaseSettings.user ("mkobi_app") or DATABASE__USER.
-  # Password must be set via environment variable DATABASE__PASSWORD
-  # Or use Docker secrets: set DATABASE__PASSWORD_FILE=/run/secrets/db_password
-
-jwt:
-  # Secret key must be set via environment variable JWT__SECRET_KEY
-  # Or use Docker secrets: set JWT__SECRET_KEY_FILE=/run/secrets/jwt_secret
-  algorithm: HS256
-  access_token_expire_minutes: 15
-  refresh_token_expire_minutes: 10080
-
-upload:
-  max_file_size_mb: 100
-  allowed_extensions:
-    - "csv.gz"
-    - "csv"
-  lazy_threshold_mb: 10.0  # Use lazy evaluation for files larger than this
-
-redis:
-  host: localhost
-  port: 6379
-  db: 0
-  # Password must be set via environment variable REDIS__PASSWORD
-  # Or use Docker secrets: set REDIS__PASSWORD_FILE=/run/secrets/redis_password
-
-logging:
-  level: INFO
-  log_file: null
-  json_logging: true
-
-charts:
-  default_colors:
-    - "#1f77b4"
-    - "#ff7f0e"
-    - "#2ca02c"
-    - "#d62728"
-    - "#9467bd"
-    - "#8c564b"
-    - "#e377c2"
-    - "#7f7f7f"
-  yoy:
-    current_year_style:
-      line:
-        dash: "solid"
-        width: 3
-    previous_year_style:
-      line:
-        dash: "dash"
-        width: 2
-  layout:
-    template: "plotly_white"
-    margin:
-      l: 50
-      r: 50
-      t: 50
-      b: 50
-
-email:
-  blocked_domains:
-    - "tempmail.com"
-    - "throwaway.email"
+#
+# App settings: there is deliberately no ``version`` key. The advertised
+# version has exactly one source, the installed distribution's declared version
+# (config.py::distribution_version), which the APP__VERSION environment
+# variable still overrides. A literal here would outrank that default and leave
+# the published schema document stale.
+#
+# Secret-bearing settings (the database password, the JWT secret and the Redis
+# password) must come from the environment or Docker secrets, never from this
+# file: use DATABASE__PASSWORD / DATABASE__PASSWORD_FILE and their JWT__ and
+# REDIS__ equivalents. Database roles come from the code default
+# DatabaseSettings.user ("mkobi_app") or DATABASE__USER.

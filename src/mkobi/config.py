@@ -761,6 +761,19 @@ class ChartsSettings(BaseModel):
     layout: LayoutSettings = LayoutSettings()
 
 
+def _packaged_settings_yaml_path() -> Path:
+    """Return the path of the packaged YAML settings document.
+
+    A private module-level helper rather than an inline expression inside
+    ``Settings.settings_customise_sources`` so a test can point the YAML source
+    at a synthetic document. It adds no supported setting, no ENV switch and no
+    ``Settings`` field, and does not change source priority. The packaged file
+    always exists (it may be comment-only), so resolving this path never
+    changes missing-file behaviour.
+    """
+    return Path(__file__).parent / "settings" / "app.yaml"
+
+
 class Settings(BaseSettings):
     """Application configuration using pydantic-settings.
 
@@ -1091,10 +1104,9 @@ class Settings(BaseSettings):
 
         Note: In pydantic-settings 2.x, the FIRST source in tuple has HIGHEST priority.
         """
-        yaml_file_path = Path(__file__).parent / "settings" / "app.yaml"
         yaml_source = YamlConfigSettingsSource(
             settings_cls,
-            yaml_file=yaml_file_path,
+            yaml_file=_packaged_settings_yaml_path(),
         )
         secrets_source = SecretsFileSource(settings_cls)
         # First source has highest priority

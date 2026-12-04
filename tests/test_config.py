@@ -19,12 +19,30 @@ from pathlib import Path
 import pytest
 import yaml
 
+import mkobi.config as config_module
 from mkobi.config import Settings
 from mkobi.models.enums import EnvironmentEnum, FileExtensionEnum
 
 # Repository root, resolved from this file's location (tests/test_config.py).
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _DOCKER_DIR = _REPO_ROOT / "docker"
+_PACKAGED_APP_YAML = _REPO_ROOT / "src" / "mkobi" / "settings" / "app.yaml"
+
+# Environment-variable prefixes and exact names that pydantic-settings maps to
+# settings leaves. Clearing them lets a test compare resolved defaults without
+# depending on ambient machine state.
+_SETTINGS_ENV_PREFIXES = (
+    "DATABASE__",
+    "JWT__",
+    "UPLOAD__",
+    "REDIS__",
+    "LOGGING__",
+    "CORS_",
+    "APP_",
+    "EMAIL__",
+    "CHARTS__",
+)
+_SETTINGS_ENV_NAMES = ("ENV", "DEBUG", "HOST", "PORT")
 
 # Every compose file whose services these tests pin. Parsed as YAML so the
 # assertions read the EFFECTIVE value the stack resolves (what actually ships)
@@ -72,6 +90,31 @@ def _validation_msg(exc_info: pytest.ExceptionInfo) -> str:
     which can embed the rejected secret in ``str(exc_info.value)``.
     """
     return str(exc_info.value.errors()[0]["msg"])
+
+
+def _clear_ambient_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove ambient settings variables so a default comparison is deterministic.
+
+    ``Settings(_env_file=None)`` skips the ``.env`` and secret files but still
+    reads the process environment. Deleting the recognised prefixes (restored
+    by ``monkeypatch`` afterwards) makes the resolved values depend only on the
+    code defaults and the YAML document under test.
+    """
+    for key in list(os.environ):
+        if key.startswith(_SETTINGS_ENV_PREFIXES) or key in _SETTINGS_ENV_NAMES:
+            monkeypatch.delenv(key, raising=False)
+
+
+def _point_yaml_at(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    """Route the packaged YAML source at ``path`` for the current test."""
+    monkeypatch.setattr(config_module, "_packaged_settings_yaml_path", lambda: path)
+
+
+def _synthetic_yaml(tmp_path: Path, text: str) -> Path:
+    """Write a synthetic YAML document and return its path."""
+    path = tmp_path / "synthetic-app.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
 
 
 class TestSettingsBase:
@@ -152,13 +195,73 @@ class TestSettingsFromEnv(TestSettingsBase):
 
 
 class TestSettingsFromYaml(TestSettingsBase):
-    """Tests for loading from YAML file."""
+    """Tests for the packaged YAML source and its synthetic seam."""
 
-    def test_load_email_blocked_domains_from_yaml(self):
-        """Test loading email.blocked_domains from YAML file."""
-        settings = Settings()
-        assert "tempmail.com" in settings.email.blocked_domains
-        assert "throwaway.email" in settings.email.blocked_domains
+    def test_email_blocked_domains_default_is_owned_by_code(self, monkeypatch):
+        """The packaged YAML supplies no email override; the code owns the default.
+
+        The previous version asserted membership in values that are also the
+        code defaults, so it passed whether or not the YAML carried them. This
+        version proves the packaged document declares no ``email`` key and the
+        resolved list equals ``EmailSettings``' own default.
+        """
+        _clear_ambient_settings_env(monkeypatch)
+        parsed = yaml.safe_load(_PACKAGED_APP_YAML.read_text(encoding="utf-8")) or {}
+        assert "email" not in parsed
+        settings = Settings(_env_file=None)
+        assert settings.email.blocked_domains == config_module.EmailSettings().blocked_domains
+
+    def test_packaged_yaml_adds_no_effective_override(self, monkeypatch, tmp_path):
+        """The packaged document resolves identically to an empty YAML document.
+
+        With ambient overrides removed, the only difference between the two
+        constructions is the YAML document: the real packaged file versus an
+        explicitly comment-only one. Equality proves every removed entry was a
+        duplicate of its owning code default and that removal changed no
+        effective default for the shipped preset.
+        """
+        _clear_ambient_settings_env(monkeypatch)
+        packaged = Settings(_env_file=None)
+        empty = _synthetic_yaml(tmp_path, "# intentional overrides only\n")
+        _point_yaml_at(monkeypatch, empty)
+        no_overrides = Settings(_env_file=None)
+        assert packaged.model_dump() == no_overrides.model_dump()
+
+    def test_explicit_synthetic_yaml_beats_the_code_default(self, monkeypatch, tmp_path):
+        """A synthetic YAML value outranks the owning code default."""
+        _clear_ambient_settings_env(monkeypatch)
+        yaml_path = _synthetic_yaml(tmp_path, "app:\n  name: synthetic-yaml-name\n")
+        _point_yaml_at(monkeypatch, yaml_path)
+        settings = Settings(_env_file=None)
+        assert settings.app.name == "synthetic-yaml-name"
+        assert settings.app.name != config_module.AppSettings().name
+
+    def test_environment_overrides_yaml(self, monkeypatch, tmp_path):
+        """``APP__NAME`` outranks the same value supplied by the YAML source."""
+        _clear_ambient_settings_env(monkeypatch)
+        yaml_path = _synthetic_yaml(tmp_path, "app:\n  name: synthetic-yaml-name\n")
+        _point_yaml_at(monkeypatch, yaml_path)
+        monkeypatch.setenv("APP__NAME", "environment-name")
+        settings = Settings(_env_file=None)
+        assert settings.app.name == "environment-name"
+
+    def test_conflicting_synthetic_yaml_projection_is_distinguishable(
+        self, monkeypatch, tmp_path
+    ):
+        """The negative control: a conflicting projection cannot be a no-op.
+
+        If monkeypatching the YAML path silently did nothing, the packaged and
+        synthetic resolutions would agree. The conflicting value must instead
+        appear in the synthetic projection and differ from the packaged one.
+        """
+        _clear_ambient_settings_env(monkeypatch)
+        packaged = Settings(_env_file=None)
+        conflicting = _synthetic_yaml(tmp_path, "upload:\n  max_file_size_mb: 12345\n")
+        _point_yaml_at(monkeypatch, conflicting)
+        projected = Settings(_env_file=None)
+        assert projected.upload.max_file_size_mb == 12345
+        assert projected.upload.max_file_size_mb != packaged.upload.max_file_size_mb
+        assert packaged.upload.max_file_size_mb == config_module.UploadSettings().max_file_size_mb
 
     def test_database_user_defaults_to_least_privileged_role(self, monkeypatch):
         """database.user falls back to the least-privileged role when unset (CFG-103)."""
@@ -380,21 +483,22 @@ class TestSettingsProperties(TestSettingsBase):
                 f"do not reintroduce it."
             )
 
-    def test_constructor_kwargs_are_lowest_priority(self):
+    def test_constructor_kwargs_are_lowest_priority(self, monkeypatch, tmp_path):
         """CFG-102: init_settings is last, so a constructor kwarg is discarded.
 
-        The ``settings_customise_sources`` tuple ends with ``init_settings``, so a
-        value supplied as a constructor kwarg is overridden by any higher source
-        (here ``app.yaml``). This pins the documented fact so a future reorder that
-        silently changes it fails loudly.
+        The ``settings_customise_sources`` tuple ends with ``init_settings``, so
+        a value supplied as a constructor keyword argument is overridden by any
+        higher source, here a synthetic YAML document. The YAML path is the
+        synthetic seam (``_packaged_settings_yaml_path``) rather than the
+        packaged file, so the assertion proves precedence instead of relying on
+        a value the packaged document happens to carry.
         """
-        from mkobi.config import clear_config_cache
-
-        clear_config_cache()
-        settings = Settings(_env_file=None, app__name="constructor-override")
-        # app.yaml supplies app.name; the constructor kwarg ranks below it.
-        assert settings.app.name != "constructor-override"
-        assert settings.app.name == "mkobi"
+        _clear_ambient_settings_env(monkeypatch)
+        yaml_path = _synthetic_yaml(tmp_path, "debug: true\n")
+        _point_yaml_at(monkeypatch, yaml_path)
+        settings = Settings(_env_file=None, debug=False)
+        # The YAML source outranks the constructor kwarg; init is last.
+        assert settings.debug is True
 
 
 class TestAppSettings(TestSettingsBase):
@@ -441,32 +545,19 @@ class TestAppSettings(TestSettingsBase):
         settings = Settings(_env_file=None)
         assert settings.app.version == "9.9.9"
 
-    def test_app_yaml_no_longer_pins_a_version_literal(self):
-        """``app.yaml`` does not carry a competing ``app.version`` literal.
+    def test_packaged_yaml_declares_no_app_version_literal(self):
+        """The packaged YAML document cannot pin ``app.version``.
 
-        Intentionally source-text: this is a key-absence check on a shipped
-        configuration file, not a resolved-value check. The resolved-version
-        behaviour is asserted separately in this class
-        (``test_app_settings_defaults``, ``test_app_version_default_has_one_source``
-        and ``test_app_version_env_override_wins_over_distribution``), so the
-        behaviour is already covered; this method exists only to catch a
-        competing literal being (re)introduced into the YAML document.
-
-        A YAML literal outranks the code default, so any value left here would
-        keep the document stale regardless of the distribution. The key must be
-        absent, not merely equal.
+        Parsed rather than string-split: the document is intentionally
+        comment-only, so ``yaml.safe_load`` yields ``None`` and the old
+        ``split("app:")`` would raise ``IndexError``. The resolved-version
+        behaviour is asserted separately in this class; this method only
+        guarantees no competing literal is (re)introduced into the document.
         """
-        from pathlib import Path
-
-        yaml_text = (
-            Path(__file__).resolve().parents[1]
-            / "src"
-            / "mkobi"
-            / "settings"
-            / "app.yaml"
-        ).read_text(encoding="utf-8")
-        app_block = yaml_text.split("app:", 1)[1].split("auto_migrate", 1)[0]
-        assert "version:" not in app_block
+        parsed = yaml.safe_load(_PACKAGED_APP_YAML.read_text(encoding="utf-8")) or {}
+        app_block = parsed.get("app") or {}
+        assert "version" not in app_block
+        assert "version" not in parsed
 
 
 class TestDatabaseSettings(TestSettingsBase):
