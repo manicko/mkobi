@@ -3608,6 +3608,39 @@ def _rejecting_runner(calls: list) -> Callable[..., tuple]:
     return runner
 
 
+def _catalog_runner(
+    calls: list, *, result: tuple[int, str, str] = (0, "current\n", "")
+) -> Callable[..., tuple]:
+    """Return a runner that records calls and reports the catalog generator's result."""
+
+    def runner(argv, **_kwargs):
+        calls.append(list(argv))
+        return result
+
+    return runner
+
+
+def _recording_runner(module: types.ModuleType, calls: list) -> Callable[..., tuple]:
+    """Return a runner that records every process and then really starts it."""
+
+    def runner(argv, **kwargs):
+        calls.append(list(argv))
+        return module._default_process_runner(argv, **kwargs)
+
+    return runner
+
+
+def _catalog_generator_invocation(calls: list) -> list:
+    """Assert the lane started exactly the host catalog generator, then return it."""
+    expected = [
+        sys.executable,
+        str(_CONFIG_CHECK.parent / "generate_config_catalog.py"),
+    ]
+    assert len(calls) == 1, f"the offline lane started {len(calls)} processes: {calls}"
+    assert calls[0][:2] == expected, calls[0]
+    return calls[0]
+
+
 def _build_contracts_fixture(tmp_path: Path) -> Path:
     """Create the two stub inputs the contracts lane checks for existence."""
     root = tmp_path / "contracts"
@@ -3625,22 +3658,68 @@ def _build_contracts_fixture(tmp_path: Path) -> Path:
 class TestConfigCheckLanes:
     """Lane behaviour: drift is non-zero, unavailable never reports clean."""
 
-    def test_offline_passes_on_a_complete_tree_without_a_process(
+    def test_offline_passes_with_only_the_catalog_generator_process(
         self, tmp_path: Path
     ) -> None:
-        """The offline lane succeeds with a runner that proves nothing was run."""
+        """The offline lane starts exactly one process: the catalog generator.
+
+        The whole process inventory is observed through the injected runner, so
+        a reintroduced Docker, Node or second Python invocation would show up.
+        """
         module = _load_config_check()
         root = _build_offline_fixture(tmp_path)
         calls: list = []
 
         exit_code = module.main(
             ["--offline"],
-            process_runner=_rejecting_runner(calls),
+            process_runner=_catalog_runner(calls),
             repo_root=root,
         )
 
         assert exit_code == 0
-        assert calls == [], "the offline lane invoked a process it must not need"
+        invocation = _catalog_generator_invocation(calls)
+        assert invocation[2] == "--check"
+        assert Path(invocation[invocation.index("--docs-root") + 1]) == root.resolve()
+
+    def test_offline_reports_catalog_drift_as_a_finding(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A generator that completed and found drift stays a finding."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        drift = "Configuration catalog is out of date:\n  config-catalog.json: concept x"
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([], result=(1, "", drift)),
+            repo_root=root,
+        )
+
+        assert exit_code == 1
+        assert "[fail] offline.catalog" in capsys.readouterr().out
+
+    def test_offline_reports_a_crashed_catalog_generator_as_unavailable(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A generator that never reached its diagnostics is ``2``, not drift."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        traceback = (
+            "Traceback (most recent call last):\n"
+            '  File "generate_config_catalog.py", line 1, in <module>\n'
+            "ModuleNotFoundError: No module named 'pydantic_settings'\n"
+        )
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([], result=(1, "", traceback)),
+            repo_root=root,
+        )
+
+        assert exit_code == 2
+        out = capsys.readouterr().out
+        assert "[unavailable] offline.catalog" in out
+        assert "ModuleNotFoundError" in out
 
     def test_offline_fails_on_projection_drift_and_writes_nothing(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -3659,7 +3738,7 @@ class TestConfigCheckLanes:
 
         exit_code = module.main(
             ["--offline"],
-            process_runner=_rejecting_runner([]),
+            process_runner=_catalog_runner([]),
             repo_root=root,
         )
 
@@ -3684,7 +3763,7 @@ class TestConfigCheckLanes:
 
         exit_code = module.main(
             ["--offline"],
-            process_runner=_rejecting_runner([]),
+            process_runner=_catalog_runner([]),
             repo_root=root,
         )
 
@@ -3716,7 +3795,7 @@ class TestConfigCheckLanes:
 
         exit_code = module.main(
             ["--offline"],
-            process_runner=_rejecting_runner([]),
+            process_runner=_catalog_runner([]),
             repo_root=root,
         )
 
@@ -3742,7 +3821,7 @@ class TestConfigCheckLanes:
 
         exit_code = module.main(
             ["--offline"],
-            process_runner=_rejecting_runner([]),
+            process_runner=_catalog_runner([]),
             repo_root=root,
         )
 
@@ -3755,17 +3834,23 @@ class TestConfigCheckLanes:
         module = _load_config_check()
         root = _build_offline_fixture(tmp_path)
         shutil.rmtree(root / "frontend")
+        calls: list = []
 
         exit_code = module.main(
             ["--offline"],
-            process_runner=_rejecting_runner([]),
+            process_runner=_rejecting_runner(calls),
             repo_root=root,
         )
 
         assert exit_code == 2
+        assert calls == [], "a partial checkout must not start the catalog generator"
 
     def test_offline_on_the_real_checkout_succeeds(self) -> None:
-        """The host lane passes against the committed tree with no Docker call."""
+        """The host lane passes against the committed tree with no Docker call.
+
+        The runner executes for real but records every process, so the asserted
+        inventory is the lane's actual behaviour, not a stub's.
+        """
         if not (_REPO_ROOT / "frontend").is_dir():
             pytest.skip(
                 "the test-app image does not mount frontend/; the offline lane is "
@@ -3776,12 +3861,13 @@ class TestConfigCheckLanes:
 
         exit_code = module.main(
             ["--offline"],
-            process_runner=_rejecting_runner(calls),
+            process_runner=_recording_runner(module, calls),
             repo_root=_REPO_ROOT,
         )
 
         assert exit_code == 0
-        assert calls == []
+        invocation = _catalog_generator_invocation(calls)
+        assert invocation[2] == "--check"
 
     def test_contracts_without_docker_is_unavailable(self, tmp_path: Path) -> None:
         """A missing engine is ``2`` and no further step is attempted."""

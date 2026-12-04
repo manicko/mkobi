@@ -216,6 +216,10 @@ _GENERATED_MODULE_HEADER = "Do not make direct changes to the file."
 
 _WHITESPACE = re.compile(r"\s+")
 
+# Python writes this header for any uncaught exception. A tool that reports it
+# never reached its own diagnostics, so the check could not be performed.
+_TRACEBACK_MARKER = "Traceback (most recent call last)"
+
 
 @dataclass(frozen=True)
 class Check:
@@ -593,8 +597,14 @@ def _missing_directories(root: Path) -> list[str]:
     ]
 
 
-def _catalog_check(root: Path) -> Check:
-    """Run task 229's generator ``--check`` for catalog and ENV-reference drift."""
+def _catalog_check(root: Path, runner: ProcessRunner) -> Check:
+    """Run task 229's generator ``--check`` for catalog and ENV-reference drift.
+
+    The generator is the only process the offline lane may start, so it is
+    started through the injected :data:`ProcessRunner` like every other probe.
+    A generator that cannot start (missing dependency, unresolvable settings
+    module) is unavailable: an unperformed check is never reported as drift.
+    """
     generator = _tool_path(CATALOG_GENERATOR.name)
     if not generator.is_file():
         return Check(
@@ -612,39 +622,52 @@ def _catalog_check(root: Path) -> Check:
         str(root),
     ]
     try:
-        completed = subprocess.run(
-            argv, cwd=str(root), capture_output=True, text=True, check=False
-        )
+        code, stdout, stderr = runner(argv, cwd=str(root))
     except OSError as exc:
         return Check(
             "offline.catalog",
             STATUS_UNAVAILABLE,
             f"cannot start the catalog generator: {exc}",
         )
-    if completed.returncode == EXIT_CLEAN:
+    combined = f"{stdout}\n{stderr}"
+    if code == EXIT_CLEAN:
         return Check(
             "offline.catalog",
             STATUS_PASS,
             "the configuration catalog and both generated document blocks are current",
         )
-    if completed.returncode == EXIT_UNAVAILABLE:
+    if code == EXIT_UNAVAILABLE:
         return Check(
             "offline.catalog",
             STATUS_UNAVAILABLE,
-            _detail("configuration catalog inputs are unavailable", completed.stderr),
+            _detail(
+                "the catalog generator could not check the artifacts; its inputs "
+                "or its environment are unavailable",
+                stderr,
+            ),
         )
-    if completed.returncode == EXIT_FINDINGS:
+    if code == EXIT_FINDINGS:
+        if _TRACEBACK_MARKER in combined:
+            return Check(
+                "offline.catalog",
+                STATUS_UNAVAILABLE,
+                _detail(
+                    "the catalog generator failed to start; drift cannot be "
+                    "distinguished from an environment failure",
+                    combined,
+                ),
+            )
         return Check(
             "offline.catalog",
             STATUS_FAIL,
-            _detail("configuration catalog drift", completed.stderr),
+            _detail("configuration catalog drift", stderr),
         )
     return Check(
         "offline.catalog",
         STATUS_UNAVAILABLE,
         _detail(
-            f"the catalog generator exited {completed.returncode}",
-            completed.stderr,
+            f"the catalog generator exited {code}",
+            stderr,
         ),
     )
 
@@ -960,12 +983,13 @@ def _ui_limits_check(root: Path) -> Check:
     )
 
 
-def run_offline(root: Path) -> list[Check]:
+def run_offline(root: Path, runner: ProcessRunner) -> list[Check]:
     """Run the offline lane and return one :class:`Check` per probe.
 
-    This lane never invokes Docker: it reads tracked files and calls task 229's
-    host-runnable generator. A partial checkout (for example the ``test-app``
-    image, which does not mount ``frontend/``) is unavailable, never clean.
+    This lane never invokes Docker: it reads tracked files and starts task 229's
+    host-runnable generator through ``runner``, which is its only process. A
+    partial checkout (for example the ``test-app`` image, which does not mount
+    ``frontend/``) is unavailable, never clean.
     """
     missing = _missing_directories(root)
     if missing:
@@ -979,7 +1003,7 @@ def run_offline(root: Path) -> list[Check]:
         ]
     artifact_check, document = _openapi_check(root)
     return [
-        _catalog_check(root),
+        _catalog_check(root, runner),
         artifact_check,
         _constraints_check(root, document),
         _generated_modules_check(root),
@@ -1221,7 +1245,10 @@ def main(
         )
         root = root.resolve()
         if options.offline:
-            return _emit(LANE_OFFLINE, run_offline(root))
+            return _emit(
+                LANE_OFFLINE,
+                run_offline(root, process_runner or _default_process_runner),
+            )
         return _emit(
             LANE_CONTRACTS,
             run_contracts(root, process_runner or _default_process_runner),

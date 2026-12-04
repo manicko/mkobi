@@ -34,7 +34,9 @@ are byte-identical. ``--check`` compares every artifact with what the current
 definitions produce, reports the drifting concepts and writes nothing.
 
 Exit codes: ``0`` artifacts current, ``1`` drift (or a missing generated block),
-``2`` a required tracked input is unavailable.
+``2`` a required tracked input is unavailable, or the generator's own
+environment cannot run it (for example a missing ``pydantic_settings`` outside
+the locked venv). An environment failure is never reported as drift.
 """
 
 from __future__ import annotations
@@ -1036,7 +1038,32 @@ def _write(catalog_path: Path, docs_root: Path) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the generator CLI and return its process exit code."""
+    """Run the generator CLI and return its process exit code.
+
+    Any failure that is not a declared result - a missing dependency
+    (``ImportError``/``ModuleNotFoundError``), an unimportable settings module,
+    an unwritable artifact - means the check could not be performed, so it is
+    ``2`` (unavailable) and never ``1`` (drift) via a traceback.
+    """
+    try:
+        return _run(argv)
+    except ImportError as exc:
+        return _unavailable(exc)
+    except Exception as exc:  # noqa: BLE001 - an unperformed check is never drift
+        return _unavailable(exc)
+
+
+def _unavailable(exc: BaseException) -> int:
+    """Report ``exc`` as an environment failure and return exit code ``2``."""
+    sys.stderr.write(
+        "Configuration catalog environment is unavailable: "
+        f"{type(exc).__name__}: {exc}\n"
+    )
+    return 2
+
+
+def _run(argv: Sequence[str] | None) -> int:
+    """Parse the arguments and dispatch to ``--check`` or regeneration."""
     parser = argparse.ArgumentParser(
         description="Generate or check the configuration catalog and reference blocks."
     )
