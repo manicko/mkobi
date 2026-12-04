@@ -3,6 +3,7 @@
 Verifies that error response schemas are properly documented in the OpenAPI spec.
 """
 
+import os
 from typing import Any
 
 from mkobi.models.error_response import ErrorResponse
@@ -457,3 +458,60 @@ class TestGeneratedErrorResponsesDeclareProblemJson:
             "a success response must still declare application/json; "
             "the media-type hook must not touch 2xx responses"
         )
+
+
+class TestOpenAPIContractGeneration:
+    """The client contract renderer is deterministic and its check is read-only.
+
+    The TypeScript contract pipeline (task 223) consumes one canonical OpenAPI
+    document. This pins the behaviour it depends on: two clean renders are
+    byte-identical, no environment value or secret enters the artifact, and the
+    ``--check`` comparison reports drift without writing to the tree.
+    """
+
+    def test_render_is_deterministic_and_check_never_writes(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """Two renders match; the read-only check leaves files untouched."""
+        from mkobi.api.openapi_document import (
+            check_openapi_document,
+            render_openapi_text,
+        )
+        from mkobi.main import app
+
+        # Force a genuine re-render between calls instead of reusing the
+        # FastAPI document cache, so this compares two independent renders.
+        app.openapi_schema = None
+        first = render_openapi_text()
+        app.openapi_schema = None
+        second = render_openapi_text()
+        assert first == second, "two renders of the same image must be byte-identical"
+
+        # A pinned reproducible-build epoch is accepted and does not alter the
+        # timestamp-free output.
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        assert render_openapi_text() == first
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+
+        # No environment value or secret may leak into the artifact.
+        for name in ("JWT__SECRET_KEY", "ADMIN_PASSWORD", "DATABASE__PASSWORD"):
+            value = os.environ.get(name)
+            assert not value or value not in first, (
+                f"{name} must not appear in the generated OpenAPI artifact"
+            )
+
+        # A current document passes the check and is left untouched.
+        current = tmp_path / "openapi.json"
+        current.write_text(first, encoding="utf-8", newline="\n")
+        current_before = current.read_bytes()
+        assert check_openapi_document(current) == 0
+        assert current.read_bytes() == current_before
+
+        # A stale document fails the check and is still left untouched.
+        stale = tmp_path / "stale.json"
+        stale.write_text(
+            '{"openapi": "3.1.0", "stale": true}\n', encoding="utf-8", newline="\n"
+        )
+        stale_before = stale.read_bytes()
+        assert check_openapi_document(stale) == 1
+        assert stale.read_bytes() == stale_before

@@ -196,6 +196,8 @@ output. `backup` writes the dump inside the container and copies it out itself.
 | Regenerate the API capability inventory | `.\Makefile.ps1 api-inventory` |
 | Verify the committed inventory without writing | `.\Makefile.ps1 api-inventory -Check` |
 | Production frontend build | `npm --prefix frontend run build` |
+| Generate TypeScript API contracts from the backend | `npm --prefix frontend run generate` |
+| Verify generated TypeScript API contracts without writing | `npm --prefix frontend run check` |
 
 The frontend commands are host-native and require `.\Makefile.ps1 fe-install` once.
 `fe-test-fast` defaults to the shared enum tests and fails when no file matches the
@@ -205,6 +207,41 @@ supplied filters.
 image and writes `.ai/context/api-inventory.json`; `-Check` compares the generated
 document with the committed one instead of writing. The `check` aggregate does not
 run it.
+
+### API contract generation (two lanes)
+
+The client contract is generated in two lanes. The backend OpenAPI document is
+exported in the container; the TypeScript module is generated from it on the host.
+
+1. **Export the OpenAPI document (container).** `.ai/tools/export_openapi.py` wraps
+   `src/mkobi/api/openapi_document.py`, which renders the document with a stable key
+   order and no timestamp. It must run in the pinned `test-app` image because the
+   Windows host has no `libmagic` and cannot import `mkobi.main`:
+
+   ```powershell
+   docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm --no-deps `
+     -v "$PWD/.ai/context:/app/.ai/context" test-app `
+     python /app/.ai/tools/export_openapi.py
+   ```
+
+   Append `--check` to compare the committed `.ai/context/openapi.json` with the live
+   app without writing, or pass `--output <path>` to write somewhere else.
+
+2. **Generate the TypeScript module (host).** `./frontend/scripts/generate-api-types.mjs`
+   reads the committed document and runs the lockfile-pinned `openapi-typescript`
+   (types-only) to produce the single module
+   `./frontend/src/shared/api/generated/api.ts`:
+
+   ```powershell
+   npm --prefix frontend run generate
+   npm --prefix frontend run check
+   ```
+
+   `run check` regenerates into a temporary directory and diffs against the committed
+   module without touching the tree; a stale artifact fails it. Both
+   `.ai/context/openapi.json` and `./frontend/src/shared/api/generated/` are generated
+   artifacts and must never be hand-edited. The generated path is excluded from eslint
+   and coverage, but it is still typechecked by `npm --prefix frontend run build`.
 
 ## Diagnostics and cleanup
 
