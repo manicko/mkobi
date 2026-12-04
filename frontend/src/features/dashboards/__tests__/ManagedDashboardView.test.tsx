@@ -303,29 +303,20 @@ const brandCandidates = [
 const smallBrandCandidates = ['brand-000', 'brand-001', '__select_all__', '__clear_all__']
 
 /**
- * The two heaviest interaction cases drive userEvent over a 200-option MUI menu
- * and a full chart page, so their cost is CPU contention, not assertion work.
- * Measured standalone on this host: 7.0-10.0 s. The same cases measured in the
- * full 73-file gate (15 forked workers): 26 553 / 30 062 / 30 614 ms, and
- * 55 120 ms in a gate run that shared the host with a concurrent coverage
- * audit. The full 11-chart resource-order render below is also CPU-bound and
- * measured ~5 s standalone but over the default budget in that gate. The budget
- * is the observed maximum plus 50% headroom, so a hang on a real defect still
- * fails; only a contended-but-correct run survives.
+ * The heaviest interaction cases drive userEvent over a 200-option MUI menu, a
+ * full chart page, or four staged menus before one two-scope Apply, so their
+ * cost is CPU contention, not assertion work. Measured standalone on this host:
+ * 7.0-10.0 s for the menu cases and 4.10 s for the Apply case, which is why a
+ * per-case number below the shared budget would only encode one host's speed.
+ * The same menu cases measured in the full 73-file gate (15 forked workers):
+ * 26 553 / 30 062 / 30 614 ms, and 55 120 ms in a gate run that shared the host
+ * with a concurrent coverage audit. The full 11-chart resource-order render
+ * below is also CPU-bound and measured ~5 s standalone but over the default
+ * budget in that gate. Every CPU-bound interaction case therefore shares this
+ * budget, which is the observed maximum plus 50% headroom, so a hang on a real
+ * defect still fails; only a contended-but-correct run survives.
  */
 const CONTENDED_INTERACTION_TIMEOUT_MS = 80_000
-
-/**
- * Budget for the Apply case that drives four MUI menus (including the 100-option
- * entity list) before one two-scope Apply.
- *
- * Measured 5.2-6.3 s on this host at both the `a2c3e6a5` baseline (5.27 s for
- * this case) and this change, so the default 5 s budget is a host-speed
- * artifact rather than an assertion. The assertions themselves are unchanged
- * and still fail on a hang, because the budget stays far below a real
- * regression's cost.
- */
-const APPLY_INTERACTION_TIMEOUT_MS = 20_000
 
 function makeBrandsDashboard(): DashboardDetail {
   const dashboard = makeDashboard()
@@ -2734,7 +2725,7 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
       expect(body.audience).toBe('Adults 18+')
       expect(body.options).toEqual([])
     }
-  }, APPLY_INTERACTION_TIMEOUT_MS)
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
   it('re-reads exactly one structure body and no market body for a year-only Apply', async () => {
     const dashboard = makeV2Dashboard()
@@ -2754,6 +2745,51 @@ describe('ManagedDashboardView staged filters and options-first restore', () => 
     await waitFor(() => expect(structureReads()).toBe(2))
     expect(marketReads()).toBe(1)
     expect(chartBodies().at(-1)).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
+  })
+
+  /**
+   * One Apply carries a global control and a local one together.
+   *
+   * Category is global and the profile year belongs to the structure section, so
+   * a single Apply must dispatch exactly one market read without the local year
+   * and one structure read with it, both carrying the staged category id.
+   */
+  it('carries a global category and a local profile year in one Apply', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await expectOptionStoreSettled()
+
+    await choose('Audience', 'Adults 18+')
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const category = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(category).getByRole('option', { name: 'Retail' }))
+    await user.keyboard('{Escape}')
+    await user.click(await screen.findByRole('button', { name: '2025' }))
+
+    // Three draft edits dispatched no chart-bearing read, so the two reads below
+    // are attributable to the single Apply alone.
+    expect(chartBodies()).toEqual([])
+    expect(optionBodies().length).toBeGreaterThan(0)
+
+    await applyFilters()
+    await waitFor(() => expect(chartBodies()).toHaveLength(2))
+
+    const market = chartBodies().filter((body) => body.chart_ids?.includes('annual'))
+    const structure = chartBodies().filter((body) => body.chart_ids?.includes('channels'))
+    expect(market).toHaveLength(1)
+    expect(structure).toHaveLength(1)
+    expect(market[0].chart_ids).toEqual(['annual'])
+    expect(structure[0].chart_ids).toEqual(['channels'])
+    // The market scope never carries the local year; the structure scope does.
+    expect(market[0]).not.toHaveProperty('profile_year')
+    expect(structure[0]).toMatchObject({ profile_year: 2025 })
+    for (const body of chartBodies()) {
+      expect(body.audience).toBe('Adults 18+')
+      expect(body.entity_scope?.category_ids).toEqual(['Retail'])
+      expect(body.options).toEqual([])
+    }
   })
 
   it('performs no request and writes no storage record for an unchanged Apply', async () => {
