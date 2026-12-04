@@ -19,6 +19,17 @@ import type {
   IngestionMemberStatus,
   PackageDataStatus,
 } from './enums'
+import type { components } from '../api/generated/api'
+
+/**
+ * The generated status projection.
+ *
+ * The hand-maintained mirror below is the vocabulary-typed view the whole app
+ * consumes (its lifecycle fields use the shared enums). The producer's timing
+ * fields are NOT restated: they are derived from this generated component, so
+ * the wire contract stays the single authority for their types.
+ */
+type GeneratedBatchStatus = components['schemas']['BatchStatus']
 
 /**
  * Row accounting for one member, one batch or one publication.
@@ -157,17 +168,21 @@ export interface BatchStatus {
   observation_window_seconds?: number | null
   /**
    * The absolute instant this batch's admission window closes, on the
-   * producer's database clock. ``null``/absent for a row admitted before the
-   * persisted deadline existed; the client then keeps its local window alone.
+   * producer's database clock.
+   *
+   * Derived from the generated contract, which declares it optional and
+   * nullable (omitted when a row was admitted before the persisted deadline
+   * existed); the client then keeps its local window alone.
    */
-  admission_deadline?: string | null
+  admission_deadline?: GeneratedBatchStatus['admission_deadline']
   /**
    * The database instant (``clock_timestamp()``) at which this status, and that
-   * deadline, were observed. It shares the deadline's clock basis, so
+   * deadline, were observed. Required exactly as the generated contract
+   * declares it: it shares the deadline's clock basis, so
    * ``admission_deadline - server_time`` is the remaining window without any
-   * host skew. Optional only so a fixture or an older response can omit it.
+   * host skew.
    */
-  server_time?: string | null
+  server_time: GeneratedBatchStatus['server_time']
 }
 
 /** Data state after ``DELETE /dashboards/{dashboard_id}/data``. */

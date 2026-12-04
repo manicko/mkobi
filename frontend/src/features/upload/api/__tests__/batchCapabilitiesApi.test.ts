@@ -4,6 +4,7 @@ import {
   BatchCapabilityContractError,
   batchCapabilitiesPath,
   capabilityCacheKey,
+  capabilityPolicy,
   clearCapabilityCache,
   parseBatchCapabilities,
   readBatchCapabilities,
@@ -127,8 +128,27 @@ describe('batchCapabilitiesApi request contract', () => {
 })
 
 describe('capability runtime validation', () => {
-  it('accepts the published payload and converts the window to milliseconds', () => {
-    expect(parseBatchCapabilities(body())).toMatchObject({ admissionTimeoutMs: 90_000 })
+  it('accepts the published payload in the generated shape', () => {
+    // The validator returns the contract's own field names and types, so the
+    // client holds one copy of the capability shape (mirrored only where the
+    // lane needs camelCase units, in `capabilityPolicy`).
+    expect(parseBatchCapabilities(body())).toEqual({
+      max_members: 250,
+      max_member_compressed_bytes: 10 * 1024 * 1024,
+      max_total_compressed_bytes: 500 * 1024 * 1024,
+      accepted_extensions: ['csv', 'csv.gz'],
+      admission_timeout_seconds: 90,
+    })
+  })
+
+  it('maps a validated payload to the lane policy, converting the window to milliseconds', () => {
+    expect(capabilityPolicy(parseBatchCapabilities(body()))).toEqual({
+      maxMembers: 250,
+      maxMemberCompressedBytes: 10 * 1024 * 1024,
+      maxTotalCompressedBytes: 500 * 1024 * 1024,
+      acceptedExtensions: ['csv', 'csv.gz'],
+      admissionTimeoutMs: 90_000,
+    })
   })
 
   it.each([

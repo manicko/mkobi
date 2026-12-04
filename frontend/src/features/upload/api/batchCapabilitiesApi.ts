@@ -24,6 +24,7 @@ import axiosInstance from '../../../shared/api/axiosInstance'
 import { subscribeToken } from '../../../shared/auth/tokenStore'
 import { getApiBaseUrl } from '../../../shared/config/env'
 import { FileExtensionEnum } from '../../../shared/types/enums'
+import type { components } from '../../../shared/api/generated/api'
 import type { ManagedBatchFailure } from '../model/useManagedBatchController'
 import type { ManagedBatchUploadPolicy } from '../model/managedBatchState'
 import { classifyIngestionBatchError, INGESTION_READ_TIMEOUT_MS } from './ingestionBatchApi'
@@ -42,14 +43,16 @@ export interface BatchCapabilityRequestOptions {
   signal?: AbortSignal
 }
 
-/** The validated capability payload, in the units the client works in. */
-export interface BatchCapabilities {
-  maxMembers: number
-  maxMemberCompressedBytes: number
-  maxTotalCompressedBytes: number
-  acceptedExtensions: readonly FileExtensionEnum[]
-  admissionTimeoutMs: number
-}
+/**
+ * The validated capability payload, exactly as the generated contract publishes
+ * it (wire field names included).
+ *
+ * The shape is derived from `frontend/src/shared/api/generated/api.ts`, never
+ * restated here: the generated module is the single authority for the contract,
+ * and {@link parseBatchCapabilities} is only the runtime boundary that proves an
+ * untrusted body actually satisfies it.
+ */
+export type BatchCapabilities = components['schemas']['BatchCapabilities']
 
 /** One read: the effective policy, or a classified failure. Never a default. */
 export type BatchCapabilityReadResult =
@@ -89,10 +92,12 @@ const capabilitySchema = z.object({
 )
 
 /**
- * Validate one capability body.
+ * Validate one capability body against the generated contract.
  *
  * Throws {@link BatchCapabilityContractError} for anything the route does not
- * publish, so a caller can never read an unvalidated field.
+ * publish, so a caller can never read an unvalidated field, and returns the
+ * validated body in the generated shape — the same field names and types the
+ * server publishes, so no second copy of the contract exists in the client.
  */
 export function parseBatchCapabilities(payload: unknown): BatchCapabilities {
   const parsed = capabilitySchema.safeParse(payload)
@@ -101,23 +106,17 @@ export function parseBatchCapabilities(payload: unknown): BatchCapabilities {
       `The upload capabilities response is not valid: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`,
     )
   }
-  return Object.freeze({
-    maxMembers: parsed.data.max_members,
-    maxMemberCompressedBytes: parsed.data.max_member_compressed_bytes,
-    maxTotalCompressedBytes: parsed.data.max_total_compressed_bytes,
-    acceptedExtensions: Object.freeze([...parsed.data.accepted_extensions]),
-    admissionTimeoutMs: Math.round(parsed.data.admission_timeout_seconds * 1000),
-  })
+  return Object.freeze({ ...parsed.data })
 }
 
 /** The policy a validated payload describes, in the lane's vocabulary. */
 export function capabilityPolicy(capabilities: BatchCapabilities): ManagedBatchUploadPolicy {
   return Object.freeze({
-    maxMembers: capabilities.maxMembers,
-    maxMemberCompressedBytes: capabilities.maxMemberCompressedBytes,
-    maxTotalCompressedBytes: capabilities.maxTotalCompressedBytes,
-    acceptedExtensions: capabilities.acceptedExtensions,
-    admissionTimeoutMs: capabilities.admissionTimeoutMs,
+    maxMembers: capabilities.max_members,
+    maxMemberCompressedBytes: capabilities.max_member_compressed_bytes,
+    maxTotalCompressedBytes: capabilities.max_total_compressed_bytes,
+    acceptedExtensions: Object.freeze([...capabilities.accepted_extensions]),
+    admissionTimeoutMs: Math.round(capabilities.admission_timeout_seconds * 1000),
   })
 }
 
