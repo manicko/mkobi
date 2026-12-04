@@ -2,10 +2,11 @@ r"""Env-driven managed-import capacity and container resource wiring.
 
 Compose is the delivery path for operators: a project ``--env-file`` supplies
 interpolation inputs, and only explicit ``${KEY:-default}`` entries reach a
-container. The application already validates the nine ``MANAGED_BATCH__*`` keys
+container. The application already validates the ``MANAGED_BATCH__*`` keys
 through ``Settings().managed_batch``; this module proves the Compose side
-forwards them unchanged to both the API and the worker, and that the six
-container resource variables bind ``mem_limit``/``memswap_limit``/CPU identically.
+forwards each supported key only to the services that read it, that the shared
+API/worker policy is byte-identical, and that the six container resource
+variables bind ``mem_limit``/``memswap_limit``/CPU identically.
 
 The render tests invoke the real Docker CLI (``config --format json``; nothing is
 started) and are skipped where the CLI is absent — notably ``test-app``, whose
@@ -40,7 +41,15 @@ _TEST_COMPOSE = _DOCKER_DIR / "docker-compose.test.yml"
 _B07_OVERLAY = _DOCKER_DIR / "docker-compose.b07.override.yml"
 _APPROVED_MANIFEST = _REPO_ROOT / ".ai/plans/codex/29-theiss-b07-approved-bounds.json"
 _ENV_TEMPLATE = _REPO_ROOT / ".env.example"
+_DOCKER_ENV_EXAMPLE = _DOCKER_DIR / ".env.example"
+_DEVELOPMENT_TEMPLATE = _DOCKER_DIR / ".env.development"
 _PRODUCTION_TEMPLATE = _DOCKER_DIR / ".env.production"
+_TEMPLATES = (
+    _ENV_TEMPLATE,
+    _DOCKER_ENV_EXAMPLE,
+    _DEVELOPMENT_TEMPLATE,
+    _PRODUCTION_TEMPLATE,
+)
 
 # Frozen acceptance fixtures: an edit to either invalidates the baseline.
 _OVERLAY_SHA256 = "998a8cd90bcc69ac5cd0ba40409250758902dbebaada9901a011556895bccd7f"
@@ -61,6 +70,51 @@ _CAPACITY_FIELDS = {
     "MANAGED_BATCH__JOB_TIMEOUT_SECONDS": "job_timeout_seconds",
 }
 
+# Operational timing/retry controls. They form one coherent policy: the worker
+# reads the lease/heartbeat/statement/lock values at runtime, the API reads the
+# admission/recovery/lifetime values, and coherent_limits validates the whole
+# relation at startup in both processes. They are therefore forwarded verbatim to
+# app and rq-worker.
+_OPERATIONAL_FIELDS = {
+    "MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS": "admission_timeout_seconds",
+    "MANAGED_BATCH__EXECUTION_LEASE_SECONDS": "execution_lease_seconds",
+    "MANAGED_BATCH__HEARTBEAT_SECONDS": "heartbeat_seconds",
+    "MANAGED_BATCH__LIFETIME_SECONDS": "lifetime_seconds",
+    "MANAGED_BATCH__MAX_ATTEMPTS": "max_attempts",
+    "MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS": "db_statement_timeout_seconds",
+    "MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS": "db_lock_timeout_seconds",
+    "MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS": "lease_safety_margin_seconds",
+}
+
+# Connection controls read by db/session.py (engine pool and application_name) and
+# db/advisory_lock.py (rebuild lock wait) in every process that builds the engine.
+_DATABASE_FIELDS = {
+    "DATABASE__LOCK_TIMEOUT_MS": "lock_timeout_ms",
+    "DATABASE__POOL_SIZE": "pool_size",
+    "DATABASE__MAX_OVERFLOW": "max_overflow",
+    "DATABASE__POOL_TIMEOUT": "pool_timeout",
+    "DATABASE__POOL_RECYCLE": "pool_recycle",
+    "DATABASE__APPLICATION_NAME": "application_name",
+}
+
+# Read-side controls. The API reads the query-budget/teardown keys;
+# DATA__MAX_FILTER_DIM_VALUES is read by the worker's aggregate rebuild and
+# managed preparation.
+_DATA_FIELDS = {
+    "DATA__MAX_ROWS_PER_GRAPH": "max_rows_per_graph",
+    "DATA__MAX_ROWS_TOTAL": "max_rows_total",
+    "DATA__MAX_FILTER_DIM_VALUES": "max_filter_dim_values",
+    "DATA__MANAGED_QUERY_TIMEOUT_SECONDS": "managed_query_timeout_seconds",
+    "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS": "managed_query_teardown_grace_seconds",
+}
+
+# Legacy upload admission controls. The API reads the extension list; the worker
+# reads the loader threshold when it materialises a CSV.
+_UPLOAD_FIELDS = {
+    "UPLOAD__ALLOWED_EXTENSIONS": "allowed_extensions",
+    "UPLOAD__LAZY_THRESHOLD_MB": "lazy_threshold_mb",
+}
+
 _RESOURCE_NAMES = (
     "WORKER_MEMORY_BYTES",
     "WORKER_MEMORY_SWAP_BYTES",
@@ -70,7 +124,38 @@ _RESOURCE_NAMES = (
     "DB_CPUS",
 )
 
-_ALL_ENV_NAMES = (*_CAPACITY_FIELDS, *_RESOURCE_NAMES)
+_NEW_ENV_NAMES = (
+    *_OPERATIONAL_FIELDS,
+    *_DATABASE_FIELDS,
+    *_DATA_FIELDS,
+    *_UPLOAD_FIELDS,
+)
+
+# Keys whose runtime reader exists in each service. Everything else must be
+# absent from that service's environment (the negative half of the projection).
+_SERVICE_NEW_KEYS = {
+    "app": frozenset(_OPERATIONAL_FIELDS)
+    | frozenset(_DATABASE_FIELDS)
+    | frozenset(
+        {
+            "DATA__MAX_ROWS_PER_GRAPH",
+            "DATA__MAX_ROWS_TOTAL",
+            "DATA__MANAGED_QUERY_TIMEOUT_SECONDS",
+            "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS",
+            "UPLOAD__ALLOWED_EXTENSIONS",
+        }
+    ),
+    "rq-worker": frozenset(_OPERATIONAL_FIELDS)
+    | frozenset(_DATABASE_FIELDS)
+    | frozenset(
+        {
+            "DATA__MAX_FILTER_DIM_VALUES",
+            "UPLOAD__LAZY_THRESHOLD_MB",
+        }
+    ),
+}
+
+_ALL_ENV_NAMES = (*_CAPACITY_FIELDS, *_RESOURCE_NAMES, *_NEW_ENV_NAMES)
 
 _DEFAULTS = {
     "MANAGED_BATCH__MAX_MEMBERS": "64",
@@ -129,6 +214,59 @@ _APPROVED = {
     "DB_CPUS": "2.0",
 }
 
+# Shipped defaults of the newly forwarded controls, mirrored by the Compose
+# `${KEY:-default}` text and the commented template entries.
+_NEW_DEFAULTS = {
+    "MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS": "120",
+    "MANAGED_BATCH__EXECUTION_LEASE_SECONDS": "120",
+    "MANAGED_BATCH__HEARTBEAT_SECONDS": "20",
+    "MANAGED_BATCH__LIFETIME_SECONDS": "86400",
+    "MANAGED_BATCH__MAX_ATTEMPTS": "3",
+    "MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS": "30",
+    "MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS": "5",
+    "MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS": "10",
+    "DATABASE__LOCK_TIMEOUT_MS": "180000",
+    "DATABASE__POOL_SIZE": "10",
+    "DATABASE__MAX_OVERFLOW": "20",
+    "DATABASE__POOL_TIMEOUT": "30",
+    "DATABASE__POOL_RECYCLE": "-1",
+    "DATABASE__APPLICATION_NAME": "mkobi-app",
+    "DATA__MAX_ROWS_PER_GRAPH": "2000",
+    "DATA__MAX_ROWS_TOTAL": "20000",
+    "DATA__MAX_FILTER_DIM_VALUES": "10000",
+    "DATA__MANAGED_QUERY_TIMEOUT_SECONDS": "30",
+    "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS": "3.0",
+    "UPLOAD__ALLOWED_EXTENSIONS": '["csv.gz", "csv"]',
+    "UPLOAD__LAZY_THRESHOLD_MB": "10.0",
+}
+
+# Coherent non-default values for the newly forwarded controls. Kept within the
+# startup validator's relations (heartbeat < lease < lifetime, job < lifetime,
+# lock <= statement, statement/heartbeat + margin < lease).
+_CUSTOM_NEW = {
+    "MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS": "90",
+    "MANAGED_BATCH__EXECUTION_LEASE_SECONDS": "300",
+    "MANAGED_BATCH__HEARTBEAT_SECONDS": "15",
+    "MANAGED_BATCH__LIFETIME_SECONDS": "7200",
+    "MANAGED_BATCH__MAX_ATTEMPTS": "5",
+    "MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS": "40",
+    "MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS": "4",
+    "MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS": "12",
+    "DATABASE__LOCK_TIMEOUT_MS": "240000",
+    "DATABASE__POOL_SIZE": "15",
+    "DATABASE__MAX_OVERFLOW": "30",
+    "DATABASE__POOL_TIMEOUT": "45",
+    "DATABASE__POOL_RECYCLE": "600",
+    "DATABASE__APPLICATION_NAME": "mkobi-probe",
+    "DATA__MAX_ROWS_PER_GRAPH": "3000",
+    "DATA__MAX_ROWS_TOTAL": "30000",
+    "DATA__MAX_FILTER_DIM_VALUES": "15000",
+    "DATA__MANAGED_QUERY_TIMEOUT_SECONDS": "45",
+    "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS": "4.0",
+    "UPLOAD__ALLOWED_EXTENSIONS": '["csv"]',
+    "UPLOAD__LAZY_THRESHOLD_MB": "7.5",
+}
+
 # Synthetic, non-secret interpolation inputs. The base file requires the five
 # `${VAR:?}` credentials; the dev override also needs DATABASE__ADMIN_PASSWORD.
 _SYNTHETIC_CREDENTIALS = {
@@ -158,12 +296,14 @@ def _render(
     """Render one Compose form with a synthetic env file; start nothing.
 
     ``base`` is the production form (``--profile production``), ``dev`` is
-    base+development override, and ``dev-ci`` adds the ``ci`` profile so the
-    ``tools`` service is present for the isolation assertion. Capacity and
-    resource variables are scrubbed from the process environment so a developer
-    shell cannot pollute a case; all values arrive through ``--env-file``.
+    base+development override, ``dev-ci`` adds the ``ci`` profile so the
+    ``tools`` service is present for the isolation assertion, and ``b07`` applies
+    the frozen B07 overlay as the **last** ``-f`` file to prove precedence.
+    Capacity/resource/timing variables are scrubbed from the process environment
+    so a developer shell cannot pollute a case; all values arrive through
+    ``--env-file``.
     """
-    assert form in {"base", "dev", "dev-ci"}, form
+    assert form in {"base", "dev", "dev-ci", "b07"}, form
     pairs = dict(_SYNTHETIC_CREDENTIALS)
     pairs.update({key: str(value) for key, value in (overrides or {}).items()})
     env_file = tmp_path / f"{form}.env"
@@ -182,12 +322,16 @@ def _render(
     ]
     if form in {"dev", "dev-ci"}:
         argv.extend(["-f", str(_DEV_OVERRIDE)])
-    if form == "base":
+    if form == "b07":
+        # The overlay is deliberately last: its literals must beat base entries.
+        argv.extend(["-f", str(_B07_OVERLAY)])
+    if form in {"base", "b07"}:
         argv.extend(["--profile", "production"])
     if form == "dev-ci":
         argv.extend(["--profile", "ci"])
     argv.extend(["config", "--format", "json"])
-    assert str(_B07_OVERLAY) not in argv, "the env workflow must not use the overlay"
+    if form != "b07":
+        assert str(_B07_OVERLAY) not in argv, "the env workflow must not use the overlay"
 
     env = {
         key: value
@@ -216,8 +360,20 @@ def _managed(rendered: dict[str, Any], service: str) -> dict[str, str]:
     return {name: str(environment[name]) for name in _CAPACITY_FIELDS}
 
 
+def _environment(rendered: dict[str, Any], service: str) -> dict[str, str]:
+    """Return one service's rendered environment as strings (empty if absent)."""
+    environment = rendered["services"].get(service, {}).get("environment") or {}
+    return {str(name): str(value) for name, value in environment.items()}
+
+
+def _new_projection(rendered: dict[str, Any], service: str) -> dict[str, str]:
+    """Return the newly forwarded controls present on one rendered service."""
+    environment = _environment(rendered, service)
+    return {name: environment[name] for name in _NEW_ENV_NAMES if name in environment}
+
+
 def _settings_from_values(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]):
-    """Build ``Settings`` from explicit values, isolated from ambient capacity."""
+    """Build ``Settings`` from explicit values, isolated from ambient controls."""
     for name in _ALL_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
     for name, value in values.items():
@@ -362,9 +518,101 @@ def test_base_production_and_dev_render_the_same_capacity(tmp_path: Path) -> Non
 
 
 @_requires_docker
+def test_new_controls_render_only_to_their_consumers(tmp_path: Path) -> None:
+    """Each forwarded key reaches its real service and nobody else."""
+    base, _ = _render(tmp_path, "base", _CUSTOM_NEW)
+    services = base["services"]
+
+    for service, expected in _SERVICE_NEW_KEYS.items():
+        environment = _environment(base, service)
+        missing = sorted(key for key in expected if key not in environment)
+        assert missing == [], (service, missing)
+        unexpected = sorted(
+            key for key in _NEW_ENV_NAMES if key not in expected and key in environment
+        )
+        assert unexpected == [], (service, unexpected)
+
+    # Shared admission/timing policy is byte-identical in the API and the worker.
+    for key in _OPERATIONAL_FIELDS:
+        assert _environment(base, "app")[key] == _CUSTOM_NEW[key], key
+        assert _environment(base, "rq-worker")[key] == _CUSTOM_NEW[key], key
+
+    # Explicit negative: read-side and upload keys are not sprayed everywhere.
+    worker = _environment(base, "rq-worker")
+    assert "DATA__MAX_ROWS_TOTAL" not in worker
+    assert "DATA__MANAGED_QUERY_TIMEOUT_SECONDS" not in worker
+    assert "UPLOAD__ALLOWED_EXTENSIONS" not in worker
+    app = _environment(base, "app")
+    assert "DATA__MAX_FILTER_DIM_VALUES" not in app
+    assert "UPLOAD__LAZY_THRESHOLD_MB" not in app
+
+    for service in set(services) - {"app", "rq-worker"}:
+        leaked = sorted(key for key in _NEW_ENV_NAMES if key in _environment(base, service))
+        assert leaked == [], (service, leaked)
+
+
+@_requires_docker
+def test_new_controls_preserve_python_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unset Compose entries equal the owning settings defaults exactly."""
+    settings = _settings_from_values(monkeypatch, {})
+    batch = settings.managed_batch
+    database = settings.database
+    data = settings.data
+    upload = settings.upload
+
+    for key, field in _OPERATIONAL_FIELDS.items():
+        assert _NEW_DEFAULTS[key] == str(getattr(batch, field)), key
+    for key, field in _DATABASE_FIELDS.items():
+        assert _NEW_DEFAULTS[key] == str(getattr(database, field)), key
+    for key, field in _DATA_FIELDS.items():
+        assert _NEW_DEFAULTS[key] == str(getattr(data, field)), key
+    assert json.loads(_NEW_DEFAULTS["UPLOAD__ALLOWED_EXTENSIONS"]) == [
+        extension.value for extension in upload.allowed_extensions
+    ]
+    assert float(_NEW_DEFAULTS["UPLOAD__LAZY_THRESHOLD_MB"]) == upload.lazy_threshold_mb
+
+    for form in ("base", "dev"):
+        rendered, _ = _render(tmp_path, form)
+        for service, expected in _SERVICE_NEW_KEYS.items():
+            environment = _environment(rendered, service)
+            for key in expected:
+                if key == "UPLOAD__ALLOWED_EXTENSIONS":
+                    assert json.loads(environment[key]) == json.loads(
+                        _NEW_DEFAULTS[key]
+                    ), (form, service, key)
+                elif key in {
+                    "UPLOAD__LAZY_THRESHOLD_MB",
+                    "DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS",
+                }:
+                    assert float(environment[key]) == float(_NEW_DEFAULTS[key]), (
+                        form,
+                        service,
+                        key,
+                    )
+                else:
+                    assert environment[key] == _NEW_DEFAULTS[key], (form, service, key)
+
+
+@_requires_docker
+def test_b07_overlay_still_wins_when_applied_last(tmp_path: Path) -> None:
+    """The frozen overlay beats env defaults and leaves timing keys configurable."""
+    rendered, argv = _render(tmp_path, "b07", _CUSTOM_NEW)
+    assert str(_B07_OVERLAY) in argv
+
+    for service in ("app", "rq-worker"):
+        environment = _environment(rendered, service)
+        assert environment["MANAGED_BATCH__MAX_MEMBERS"] == "35", service
+        assert environment["MANAGED_BATCH__JOB_TIMEOUT_SECONDS"] == "2400", service
+        for key in _OPERATIONAL_FIELDS:
+            assert environment[key] == _CUSTOM_NEW[key], (service, key)
+
+
+@_requires_docker
 def test_capacity_stays_out_of_unrelated_services(tmp_path: Path) -> None:
-    """No managed/resource key leaks, and no service opts into an env_file."""
-    rendered, _ = _render(tmp_path, "dev-ci")
+    """No supported key leaks, and no service opts into an env_file."""
+    rendered, _ = _render(tmp_path, "dev-ci", _CUSTOM_NEW)
     services = rendered["services"]
     assert {"tools", "frontend", "migrate", "redis", "app", "rq-worker"} <= set(services)
 
@@ -372,11 +620,18 @@ def test_capacity_stays_out_of_unrelated_services(tmp_path: Path) -> None:
         assert "env_file" not in service, name
         if name not in {"app", "rq-worker"}:
             environment = service.get("environment") or {}
-            leaked = [key for key in _CAPACITY_FIELDS if key in environment]
+            leaked = [key for key in (*_CAPACITY_FIELDS, *_NEW_ENV_NAMES) if key in environment]
             assert leaked == [], (name, leaked)
         if name not in {"rq-worker", "db"}:
             assert "mem_limit" not in service, name
             assert "memswap_limit" not in service, name
+
+    for service, expected in _SERVICE_NEW_KEYS.items():
+        environment = _environment(rendered, service)
+        assert sorted(key for key in expected if key in environment) == sorted(expected)
+        assert sorted(
+            key for key in _NEW_ENV_NAMES if key not in expected and key in environment
+        ) == []
 
 
 def test_member_capacity_is_bounded_by_the_derived_envelope(
@@ -441,11 +696,52 @@ def test_hermetic_test_stack_declares_no_capacity() -> None:
 
 @_requires_repo_root_files
 def test_templates_keep_capacity_entries_commented() -> None:
-    """Every capacity/resource line in both templates is documentation, not a default."""
-    for path in (_ENV_TEMPLATE, _PRODUCTION_TEMPLATE):
+    """Every supported capacity/resource/timing line is documentation, not a default."""
+    for path in _TEMPLATES:
         for line in path.read_text(encoding="utf-8").splitlines():
             if any(name in line for name in _ALL_ENV_NAMES):
                 assert line.lstrip().startswith("#"), (path.name, line)
+
+
+@_requires_repo_root_files
+def test_templates_document_every_new_control() -> None:
+    """Each template names every newly forwarded key, commented with its default."""
+    for path in _TEMPLATES:
+        text = path.read_text(encoding="utf-8")
+        for key, default in _NEW_DEFAULTS.items():
+            matching = [
+                line
+                for line in text.splitlines()
+                if line.lstrip().startswith("#") and f"{key}=" in line
+            ]
+            assert matching, (path.name, key)
+            rendered_default = matching[0].split("=", 1)[1].strip()
+            assert rendered_default.strip("'\"") == default.strip("'\""), (
+                path.name,
+                key,
+            )
+
+
+@_requires_repo_root_files
+def test_templates_are_valid_dotenv_and_hold_no_secret_value() -> None:
+    """All four templates parse as dotenv and carry only placeholder secrets."""
+    from dotenv import dotenv_values
+
+    secret_names = {
+        "DATABASE__PASSWORD",
+        "DATABASE__ADMIN_PASSWORD",
+        "JWT__SECRET_KEY",
+        "ADMIN_PASSWORD",
+        "MKOBI_APP_PASSWORD",
+    }
+    for path in _TEMPLATES:
+        values = dotenv_values(path)
+        assert values is not None, path.name
+        for name in secret_names & set(values):
+            value = values[name] or ""
+            assert value == "" or value.startswith("CHANGE_ME"), (path.name, name)
+        for key in _NEW_ENV_NAMES:
+            assert key not in values, (path.name, key)
 
 
 @_requires_repo_root_files

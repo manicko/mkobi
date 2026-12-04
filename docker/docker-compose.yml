@@ -154,6 +154,16 @@ services:
       DATABASE__PASSWORD: ${MKOBI_APP_PASSWORD:?MKOBI_APP_PASSWORD is required}
       DATABASE__DBNAME: bidb
       DATABASE__TEST_DBNAME: bidb_test
+      # Connection controls read by db/session.py when this process builds its
+      # engine (pool shape and the PostgreSQL application_name label) and by
+      # db/advisory_lock.py for the transaction-wide rebuild lock wait. Defaults
+      # equal DatabaseSettings in src/mkobi/config.py. Unset is a no-op.
+      DATABASE__LOCK_TIMEOUT_MS: "${DATABASE__LOCK_TIMEOUT_MS:-180000}"
+      DATABASE__POOL_SIZE: "${DATABASE__POOL_SIZE:-10}"
+      DATABASE__MAX_OVERFLOW: "${DATABASE__MAX_OVERFLOW:-20}"
+      DATABASE__POOL_TIMEOUT: "${DATABASE__POOL_TIMEOUT:-30}"
+      DATABASE__POOL_RECYCLE: "${DATABASE__POOL_RECYCLE:--1}"
+      DATABASE__APPLICATION_NAME: "${DATABASE__APPLICATION_NAME:-mkobi-app}"
       # SECURITY: JWT__SECRET_KEY must be set in production.
       JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY is required}
       JWT__ALGORITHM: HS256
@@ -189,6 +199,9 @@ services:
       # production defaults docker/.env.production declares.
       RATE_LIMITER_FAIL_CLOSED: ${RATE_LIMITER_FAIL_CLOSED:-true}
       UPLOAD__MAX_FILE_SIZE_MB: ${UPLOAD__MAX_FILE_SIZE_MB:-100}
+      # Legacy upload admission controls read by services/file_processing.py.
+      # Defaults equal UploadSettings in src/mkobi/config.py.
+      UPLOAD__ALLOWED_EXTENSIONS: '${UPLOAD__ALLOWED_EXTENSIONS:-["csv.gz", "csv"]}'
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
       # Managed batch admission capacity, shared by the API and the worker.
       # UNSET keeps the conservative application defaults; set a key in the
@@ -202,6 +215,25 @@ services:
       MANAGED_BATCH__MAX_AGGREGATE_ROWS: "${MANAGED_BATCH__MAX_AGGREGATE_ROWS:-250000}"
       MANAGED_BATCH__CHUNK_ROWS: "${MANAGED_BATCH__CHUNK_ROWS:-2000}"
       MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "${MANAGED_BATCH__JOB_TIMEOUT_SECONDS:-900}"
+      # Operational timing, retry and database-wait controls. Shared verbatim
+      # with rq-worker: ManagedBatchSettings.coherent_limits validates the
+      # lease/heartbeat/statement/lock and job/lifetime relations at startup, so
+      # both processes must receive the same policy. Defaults equal
+      # ManagedBatchSettings in src/mkobi/config.py.
+      MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS: "${MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS:-120}"
+      MANAGED_BATCH__EXECUTION_LEASE_SECONDS: "${MANAGED_BATCH__EXECUTION_LEASE_SECONDS:-120}"
+      MANAGED_BATCH__HEARTBEAT_SECONDS: "${MANAGED_BATCH__HEARTBEAT_SECONDS:-20}"
+      MANAGED_BATCH__LIFETIME_SECONDS: "${MANAGED_BATCH__LIFETIME_SECONDS:-86400}"
+      MANAGED_BATCH__MAX_ATTEMPTS: "${MANAGED_BATCH__MAX_ATTEMPTS:-3}"
+      MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS:-30}"
+      MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS:-5}"
+      MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS: "${MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS:-10}"
+      # Managed-query read policy, read by services/dashboard_query_service.py
+      # and api/routes/data.py.
+      DATA__MAX_ROWS_PER_GRAPH: "${DATA__MAX_ROWS_PER_GRAPH:-2000}"
+      DATA__MAX_ROWS_TOTAL: "${DATA__MAX_ROWS_TOTAL:-20000}"
+      DATA__MANAGED_QUERY_TIMEOUT_SECONDS: "${DATA__MANAGED_QUERY_TIMEOUT_SECONDS:-30}"
+      DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS: "${DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS:-3.0}"
       # AUTO_MIGRATE removed - migrations handled by dedicated migrate service
     volumes:
       - app_data:/app/data
@@ -302,8 +334,20 @@ services:
       # production defaults docker/.env.production declares.
       RATE_LIMITER_FAIL_CLOSED: ${RATE_LIMITER_FAIL_CLOSED:-true}
       UPLOAD__MAX_FILE_SIZE_MB: ${UPLOAD__MAX_FILE_SIZE_MB:-100}
+      # Read by data/loaders/loader.py when the worker materialises a CSV.
+      UPLOAD__LAZY_THRESHOLD_MB: "${UPLOAD__LAZY_THRESHOLD_MB:-10.0}"
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
       AUTO_MIGRATE: "false"
+      # Connection controls read by db/session.py when this process builds its
+      # engine (pool shape and the PostgreSQL application_name label) and by
+      # db/advisory_lock.py for the transaction-wide rebuild lock wait. Defaults
+      # equal DatabaseSettings in src/mkobi/config.py. Unset is a no-op.
+      DATABASE__LOCK_TIMEOUT_MS: "${DATABASE__LOCK_TIMEOUT_MS:-180000}"
+      DATABASE__POOL_SIZE: "${DATABASE__POOL_SIZE:-10}"
+      DATABASE__MAX_OVERFLOW: "${DATABASE__MAX_OVERFLOW:-20}"
+      DATABASE__POOL_TIMEOUT: "${DATABASE__POOL_TIMEOUT:-30}"
+      DATABASE__POOL_RECYCLE: "${DATABASE__POOL_RECYCLE:--1}"
+      DATABASE__APPLICATION_NAME: "${DATABASE__APPLICATION_NAME:-mkobi-app}"
       # Managed batch admission capacity, shared by the API and the worker.
       # UNSET keeps the conservative application defaults; set a key in the
       # project --env-file to override it. Byte counts are raw integers.
@@ -316,6 +360,21 @@ services:
       MANAGED_BATCH__MAX_AGGREGATE_ROWS: "${MANAGED_BATCH__MAX_AGGREGATE_ROWS:-250000}"
       MANAGED_BATCH__CHUNK_ROWS: "${MANAGED_BATCH__CHUNK_ROWS:-2000}"
       MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "${MANAGED_BATCH__JOB_TIMEOUT_SECONDS:-900}"
+      # Operational timing, retry and database-wait controls, identical to the
+      # base app block. The worker reads heartbeat/lease/statement/lock at
+      # runtime and validates the same coherent policy at startup. Defaults
+      # equal ManagedBatchSettings in src/mkobi/config.py.
+      MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS: "${MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS:-120}"
+      MANAGED_BATCH__EXECUTION_LEASE_SECONDS: "${MANAGED_BATCH__EXECUTION_LEASE_SECONDS:-120}"
+      MANAGED_BATCH__HEARTBEAT_SECONDS: "${MANAGED_BATCH__HEARTBEAT_SECONDS:-20}"
+      MANAGED_BATCH__LIFETIME_SECONDS: "${MANAGED_BATCH__LIFETIME_SECONDS:-86400}"
+      MANAGED_BATCH__MAX_ATTEMPTS: "${MANAGED_BATCH__MAX_ATTEMPTS:-3}"
+      MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS:-30}"
+      MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS:-5}"
+      MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS: "${MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS:-10}"
+      # Aggregate-rebuild and managed-preparation filter-value ceiling, read by
+      # workers/data_worker.py and workers/ingestion_batch_worker.py.
+      DATA__MAX_FILTER_DIM_VALUES: "${DATA__MAX_FILTER_DIM_VALUES:-10000}"
     volumes:
       - app_data:/app/data
       - ../alembic:/app/alembic:ro
