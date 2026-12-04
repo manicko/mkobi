@@ -198,6 +198,8 @@ output. `backup` writes the dump inside the container and copies it out itself.
 | Production frontend build | `npm --prefix frontend run build` |
 | Generate TypeScript API contracts from the backend | `npm --prefix frontend run generate` |
 | Verify generated TypeScript API contracts without writing | `npm --prefix frontend run check` |
+| Verify configuration and contract drift offline (no Docker) | `.\Makefile.ps1 config-check --offline` |
+| Verify OpenAPI-to-TypeScript drift (pinned test-app + host Node) | `.\Makefile.ps1 config-check --contracts` |
 
 The frontend commands are host-native and require `.\Makefile.ps1 fe-install` once.
 `fe-test-fast` defaults to the shared enum tests and fails when no file matches the
@@ -242,6 +244,27 @@ exported in the container; the TypeScript module is generated from it on the hos
    `.ai/context/openapi.json` and `./frontend/src/shared/api/generated/` are generated
    artifacts and must never be hand-edited. The generated path is excluded from eslint
    and coverage, but it is still typechecked by `npm --prefix frontend run build`.
+
+### Configuration and contract checks (two lanes)
+
+`.\Makefile.ps1 config-check` is a standalone drift check, not part of `check`.
+Both lanes share the `scan` exit contract: `0` clean, `1` drift, `2` unavailable
+(never clean), `3` usage.
+
+- `.\Makefile.ps1 config-check --offline` runs on the host with no Docker and no
+  services. It calls task 229's catalog/ENV-reference `--check`, compares
+  `.ai/context/openapi.json` and the committed `constraints.ts` projection, and
+  enforces the managed-batch consumer projection plus the known hardcoded upload
+  limits. It needs a full checkout and the worktree `.venv`.
+- `.\Makefile.ps1 config-check --contracts` compares `.ai/context/openapi.json`
+  with the live app in the pinned `test-app` image, then runs
+  `npm --prefix frontend run check` for the generated modules. It requires the
+  Docker engine, the `test-app` image and host Node 24 / npm 11 with the
+  installed frontend dependencies.
+
+The product lives in `.ai/tools/config_check.py`; the lane split, guard
+exceptions and the 210/234 handoff are documented in
+`docs/06-backend/configuration.md`.
 
 ## Diagnostics and cleanup
 

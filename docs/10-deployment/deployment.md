@@ -770,6 +770,9 @@ the `tools` container, which has no Docker socket. Only `MANAGED_BATCH__*`,
 no secret and no RAM-ratio capacity appears. See
 [Import Capacity and Container Resources](../11-guides/docker-capacity.md#verify-configuration-across-deployment-layers-read-only).
 
+Configuration and client-contract drift use a separate read-only lane, `.\Makefile.ps1 config-check`
+(`--offline` on the host, `--contracts` in the pinned image); see [Configuration](../06-backend/configuration.md#configuration-and-contract-checks).
+
 ### Capacity Register
 
 One place that carries the deployment's capacity figures and where each is

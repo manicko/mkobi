@@ -220,6 +220,63 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `UPLOAD__TEMP_DIR` | `upload.temp_dir` | derived (see the configuration reference) | path | service | app, migrate, rq-worker |
 <!-- END GENERATED: configuration-deployment-matrix -->
 
+## Configuration and Contract Checks
+
+`.\Makefile.ps1 config-check` is a standalone drift check. It is deliberately
+**not** part of the `check` aggregate, whose composition is frozen, and it adds
+no required development variable. Both lanes share the exit contract of `scan`
+and `verify_deployment_config.py`.
+
+Run every command from the repository root. The Makefile wrapper calls
+`uv run --no-sync python .ai/tools/config_check.py`; the product — lane
+semantics, guard inventory and exit codes — lives in that host-runnable tool.
+
+| Lane | Command | Environment | Proves |
+| --- | --- | --- | --- |
+| Offline | `.\Makefile.ps1 config-check --offline` | Host only: no Docker, no services, no `.env`. Needs Python with the locked dependencies (the worktree `.venv`) and a full checkout. | Task 229's catalog/ENV-reference `--check`, the committed `.ai/context/openapi.json` (canonical form and projected bounds), the committed `constraints.ts` projection, generated-module headers, the `MANAGED_BATCH__*` consumer projection in `docker/docker-compose.yml`, the batch DTO member bound, and the known hardcoded upload limits. |
+| Contracts | `.\Makefile.ps1 config-check --contracts` | Docker engine plus the pinned `test-app` image; host Node 24 / npm 11 with the frontend dependencies installed (`.\Makefile.ps1 fe-install`). | `.ai/context/openapi.json` equals the live application (export check inside `test-app`), and `frontend/src/shared/api/generated/api.ts` plus `constraints.ts` equal what the committed document generates (`npm --prefix frontend run check`). The `test-app` image carries no Node runtime, so the export half runs in the image and the projection half runs on the host Node toolchain. |
+
+Guards are scoped to the policy copies and projections made configurable by
+tasks 217–235; there is no blanket numeric-literal ban. Documented exceptions:
+historical migrations (`alembic/versions/**`), frozen fixtures and approved
+oracles (`docker/docker-compose.b07.override.yml`, `.ai/plans/codex/*.json`),
+test oracles under `tests/` and `**/__tests__/**`, design tokens, the derived
+admission envelope (`DERIVED_MAX_DESCRIPTOR_COUNT`), and the server filename
+bound (`BATCH_FILENAME_MAX_CHARS`). The dev override, the B07 overlay and the
+`.env.*` templates may carry a subset of keys with different values; only the
+base deployment file is a required consumer projection.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Every requested check completed and found no drift. |
+| `1` | Every requested check completed and at least one drift/finding was reported. |
+| `2` | Unavailable: a required check could not be performed, so the result is never clean. Includes a missing Docker engine, missing image, missing host Node/`frontend/node_modules`, or a partial checkout for the offline lane. |
+| `3` | Usage error (no lane, both lanes, or an unknown argument). |
+
+Precedence is `2 -> 1 -> 0`. The tool has no "skipped" status: a lane that
+cannot run is `2`, and a skipped required step is never counted as a pass.
+
+### Handoff for hosted qualification (tasks 210 and 234)
+
+Both lanes are read-only and publish their verdict on stdout, one line per
+check, followed by `verdict: <clean|findings|unavailable> (exit <code>)`.
+
+- **Commands and working directory.** Run `.\Makefile.ps1 config-check --offline`
+  and `.\Makefile.ps1 config-check --contracts` from the repository root. The
+  equivalent direct form is
+  `uv run --no-sync python .ai/tools/config_check.py <lane>`.
+- **Required tools.** Offline: the repository `.venv` (locked dependencies,
+  including `PyYAML`) and a full checkout. Contracts: the Docker engine, the
+  pinned `test-app` image built from `docker/docker-compose.test.yml`, Node 24 /
+  npm 11 and `frontend/node_modules`.
+- **Lane split.** Offline needs no Docker. Contracts requires Docker and is `2`
+  when the engine is unavailable; the OpenAPI export must run in `test-app`
+  because the Windows host cannot import `mkobi.main` (no `libmagic`).
+- **Outcome vocabulary for CI receipts.** `1` is a genuine drift/finding with
+  actionable output; `2` is an environment or input problem (never a clean
+  result); `3` is a caller error. There is no skip/pass conflation: do not treat
+  an unavailable lane as a green check.
+
 ## Secrets Management
 
 ### Docker Secrets Support
