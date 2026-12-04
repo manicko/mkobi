@@ -322,9 +322,9 @@ pointer.
 > `*_FILE` variable naming a real but non-secret field, for example
 > `DATABASE__USER_FILE`, used to be applied and is now ignored with a warning. The
 > risk this removes is silent fallback: where no `DATABASE__USER` environment
-> variable is supplied, the field would have fallen through to the next source down,
-> which is `app.yaml`'s `postgres` — the **superuser** role — so a mis-set `*_FILE`
-> could quietly downgrade the runtime connection.
+> variable is supplied, the field would have fallen through to the next source
+> down, which was the `postgres` **superuser** role the old `app.yaml` supplied,
+> so a mis-set `*_FILE` could quietly downgrade the runtime connection.
 
 Note the **double underscore** in the last row. `redis` is a nested model, so the
 single-underscore spelling `REDIS_PASSWORD_FILE` addresses no field and has never been

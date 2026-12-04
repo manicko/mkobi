@@ -80,10 +80,11 @@ dependency callables in `src/mkobi/api/deps.py` is:
 | `service:ingestion-batch(edit)` | `get_ingestion_batch_service`; EDIT enforced inside `IngestionBatchService.managed_target()` / the shared `_batch(...)` default; `clear()` authorizes EDIT directly |
 | `service:ingestion-batch(view)` | `get_ingestion_batch_service`; the batch status read enforces VIEW via `_batch(..., DashboardPermission.VIEW)` |
 
-> The seven ingestion-batch operations declare only the batch service on the
-> route; authorization is enforced inside the service, before any mutation.
-> This is the service-level pattern documented as GAP-8 in the migration plan
-> and recorded as tracked debt in
+> Of the eight ingestion-batch operations, the capabilities read is gated on the
+> route by `require_dashboard_write_access` (`dashboard:edit`). The other seven
+> declare only the batch service on the route; authorization is enforced inside
+> the service, before any mutation. That is the service-level pattern documented
+> as GAP-8 in the migration plan and recorded as tracked debt in
 > [`tests/test_dashboard_scope_access_sweep.py`](../../tests/test_dashboard_scope_access_sweep.py).
 
 ## Capability Inventory
@@ -361,8 +362,9 @@ already-listed managed routes.
 | Encode dashboard PDF in the browser (`pdfmake@0.3.13`) | `createManagedDashboardPdfEncoder` (`ui/managed/managedDashboardPdf.ts`); PDF `info` key `mkobi.export.snapshot.v2` = the same snapshot string | CL | none | `ui/managed/managedDashboardPdf.test.ts` |
 | Project a plan into the PDF inspection expectation (`*.expect.json`: page count, A3 box, line digests, label digests, planned label sizes) | `pdfExpectationFromPlan` / `pdfExpectationJson` (`inspection/pdf/pdfExpectation.ts`) — **fixture side only**, never the oracle; CLI `npm --prefix frontend run fixture:pdf -- [--out <file.pdf>] [--expect <file.expect.json>]` | CL | none | `inspection/pdf/inspectManagedDashboardPdf.test.ts` |
 | Inspect an exported dashboard PDF with Poppler (`pdfinfo` page count/A3 box, `pdfinfo -custom` snapshot, `pdffonts` embedding, `pdftotext` text and per-word boxes) | `inspectManagedDashboardPdf` (`inspection/pdf/inspectManagedDashboardPdf.ts`); CLI `npm --prefix frontend run inspect:pdf -- --pdf <file> --expect <file.expect.json> [--evidence <file>]` (exit 0 pass · 1 refusal · 2 typed unavailable naming the tool · 3 usage/IO); evidence keeps what Poppler measured (`measured.geometry`, `measured.fonts` — the font rows) apart from the planned layout (`layout_expected`), records raster typography as `unverified` for the `G-EXPORT` gate, and carries no labels or identity. Input bounds restate the export ceilings: a PDF past 64 MiB is refused `pdf_too_large` and an expectation past 256 KiB `expectation_too_large` before more than one byte past the ceiling is read | CL | none — reads files and runs Poppler; imports no production module (its import allow-list is asserted). Poppler is absent from every image the repo builds, so a missing tool is the ordinary `unavailable` answer; the operator installs it on `PATH` or points `MKOBI_POPPLER_BIN` at a bin directory. `pdfinfo`, `pdffonts` and `pdftotext` are all required; a host with only `pdfinfo` stops at `pdffonts`, still exit 2. The real end-to-end suite is gated on the full toolchain; parser, checker and availability tests cover the shaped-output and partial-host cases | `inspection/pdf/inspectManagedDashboardPdf.test.ts` |
-| Drive the managed ingestion batch | `createManagedBatchController` (`features/upload/model/useManagedBatchController.ts`), exported from `features/upload/index.ts`; the observation-window policy is `OBSERVATION_LIMITS` and `advertisedWindowMs` (`model/managedBatchObservationPolicy.ts`) | CL | the seven [ingestion-batch operations](#ingestion-batches-managed-seven-operations) and `DELETE …/data` | `features/upload/model/__tests__/useManagedBatchController.test.ts` + `managedBatch{Admission,Clear,Observation,OverlapAndStop,State,Persistence}.test.ts`, `managedBatchController.repeatedAdmission.test.ts`, `features/dashboards/__tests__/managedDashboardActions.test.tsx` |
-| Type the ingestion-batch routes | `ingestionBatchApi` (`features/upload/api/ingestionBatchApi.ts`) — one callable per route, no retry, no replay | CL | the seven ingestion-batch operations | `features/upload/api/__tests__/ingestionBatchApi.test.ts` |
+| Drive the managed ingestion batch | `createManagedBatchController` (`features/upload/model/useManagedBatchController.ts`), exported from `features/upload/index.ts`; the observation-window policy is `OBSERVATION_LIMITS` and `advertisedWindowMs` (`model/managedBatchObservationPolicy.ts`) | CL | the seven [managed ingestion operations](#ingestion-batches-managed-eight-operations) the controller calls (all but the capability read) | `features/upload/model/__tests__/useManagedBatchController.test.ts` + `managedBatch{Admission,Clear,Observation,OverlapAndStop,State,Persistence}.test.ts`, `managedBatchController.repeatedAdmission.test.ts`, `features/dashboards/__tests__/managedDashboardActions.test.tsx` |
+| Read the effective upload policy | `batchCapabilitiesApi.read` (`readBatchCapabilities`) / `capabilityPolicy` (`features/upload/api/batchCapabilitiesApi.ts`); the host hook `useManagedBatchLane` owns the read and announces it through `applyCapability` | CL | `GET …/ingestion-batches/capabilities` | `features/upload/api/__tests__/batchCapabilitiesApi.test.ts`, `features/upload/model/__tests__/managedBatchCapability.test.ts`, `features/dashboards/__tests__/useManagedBatchLane.test.tsx` |
+| Type the ingestion-batch routes | `ingestionBatchApi` (`features/upload/api/ingestionBatchApi.ts`) — one callable per write/status/data route, no retry, no replay | CL | the seven non-capability managed ingestion operations | `features/upload/api/__tests__/ingestionBatchApi.test.ts` |
 | Fence the dashboard after a data write | `refreshAfterBatch`, `acceptClearResult`, `reconcileCurrentData` (`features/dashboards/api/managedDashboardApi.ts`) | CL | `POST …/package-query` (forced refetch) | `__tests__/managedDashboardFence.test.tsx`, `__tests__/dashboardApi.queryKey.test.tsx` |
 | Scope saved V2 control selections | `readManagedV2SavedControls` / `writeManagedV2Selections` / `restoreManagedV2Selections` (`model/managedDashboardState.ts`), keyed by actor + dashboard + epoch; legacy fingerprint-only records are ignored | CL | none | `model/__tests__/managedV2SelectionScope.test.ts` |
 
@@ -513,6 +515,6 @@ byte-identical output.
   — the export commands, the managed batch controller and the cache fence that
   back the client-side table above.
 - [Upload UI](../07-frontend/upload-ui.md) — the legacy upload modal and the
-  managed batch dialog over the seven ingestion-batch routes.
+  managed batch dialog over the managed ingestion-batch routes.
 - [Access control](../08-security/access-control.md) — the authorization model
   behind the gates above.

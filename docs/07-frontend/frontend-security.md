@@ -96,7 +96,7 @@ CORS is configured on the **backend** (FastAPI) with explicit allowed methods an
 ```python
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=config.cors_origins,  # From env var or app.yaml (default: localhost)
+    allow_origins=config.cors_origins,  # From CORS_ORIGINS (default: empty; required in production/staging)
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
@@ -214,11 +214,11 @@ email: z.string()
   }, 'This email domain is not allowed')
 ```
 
-Blocked domains are defined in `shared/types/formSchemas.ts`: `tempmail.com`, `throwawaymail.com`.
+Blocked domains are defined in `shared/types/formSchemas.ts`: `tempmail.com`, `throwaway.email`.
 
 ### Backend (Pydantic)
 
-The backend independently validates email format and checks against a configurable domain blocklist (defined in `app.yaml`). Frontend validation is a UX convenience; backend validation is the security boundary.
+The backend independently validates email format and checks the domain against `EmailSettings.blocked_domains` (override with `EMAIL__BLOCKED_DOMAINS`). Frontend validation is a UX convenience; backend validation is the security boundary.
 
 ---
 
@@ -242,8 +242,8 @@ Frontend dependencies are managed via `package.json` and should be audited regul
 
 - [Auth Flow](auth-flow.md) — JWT storage, login/registration flows, role-based access
 - [Upload UI](upload-ui.md) — File upload validation and security
-- [Authentication API](../../01-auth/auth-api.md) — Backend auth endpoint security
-- [Processing API](../../03-processing/processing-api.md) — Upload endpoint security constraints
+- [Authentication API](../01-auth/auth-api.md) — Backend auth endpoint security
+- [Processing API](../03-processing/processing-api.md) — Upload endpoint security constraints
 - [Frontend Architecture](architecture.md) — HTTP client and interceptor configuration
-- [Security Overview](../../08-security/security-overview.md) — Backend security constraints: rate limiting, CORS, credential enforcement
-- [Access Control](../../08-security/access-control.md) — Dashboard-level permission model
+- [Security Overview](../08-security/security-overview.md) — Backend security constraints: rate limiting, CORS, credential enforcement
+- [Access Control](../08-security/access-control.md) — Dashboard-level permission model

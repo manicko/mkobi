@@ -518,4 +518,4 @@ if (extracted.code === ErrorCode.VALIDATION_ERROR) ...
 - [Agent verification playbook](agent-verification-playbook.md) — RFC 9457 negative-case recipes
 - [Authentication API](../01-auth/auth-api.md) — Auth error codes
 - [Backend Architecture](../06-backend/architecture.md) — Layer separation and error flow
-- [AGENTS.md Error Handling Section](../../AGENTS.md#error-handling)
+- [AGENTS.md — RFC 9457 rule (16)](../../AGENTS.md)

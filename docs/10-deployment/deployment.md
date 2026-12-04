@@ -136,7 +136,7 @@ never raised on the catch-all path.
     `DATABASE__PASSWORD` for `app` and `rq-worker`. Outside Compose there is no
     second name — `DATABASE__PASSWORD` is simply the password for whichever
     role `DATABASE__USER` names. See
-    [Required Production and Staging Variables](#required-production-and-staging-variables).
+    [Required Production Variables](#required-production-variables).
 
     `https://your-domain.com` is one of the four **placeholder origins** the production or
     staging tier refuses, so setting it aborts startup instead of producing a permissive
@@ -236,7 +236,7 @@ The project uses a multi-stage Dockerfile supporting dev, test, and prod targets
 Every command below passes `--env-file .env`, because the base compose file
 requires five variables through `${VAR:?}` and aborts interpolation without
 them. `.env` is **not** committed; create it from `.env.example` and fill the
-five names (see [Required Production and Staging Variables](#required-production-and-staging-variables)).
+five names (see [Required Production Variables](#required-production-variables)).
 
 ```bash
 # Production (default services only; does NOT create the nginx edge)
@@ -351,7 +351,7 @@ query budget on the concurrent normal scopes, including after `ANALYZE`; 2 CPUs 
 2 GiB served them in 24.88 s and 25.95 s together with all eleven cards and the
 PNG/PDF downloads. This is a **measured operating profile**, not a throughput SLA
 or a universal sizing claim — see
-[the plan-29 approval](../../.ai/plans/codex/29-theiss-b07-sizing-gate.md#database-query-capacity-approval).
+[the measured B07 query-capacity approval](../../.ai/tasks/done/154-apply-approved-b07-query-capacity_DONE.yaml).
 
 **Index operator procedure.** A populated deployment must build the audience
 expression index out of band before the revision that depends on it runs; the
@@ -496,9 +496,9 @@ tier-scoped in compose and overridable without an image rebuild.
 
 ### Database Migrations
 
-- `AUTO_MIGRATE` — **off by default**, and off everywhere in the shipped Compose files. The `auto_migrate` setting is `false` in `src/mkobi/settings/app.yaml` and in the `Settings` field, and `AUTO_MIGRATE=true` makes the **application process** run `alembic upgrade head` during startup (`DatabaseStarter.startup`). It therefore takes effect only where a process actually receives the variable, and in the base compose file none does: `app` is not given `AUTO_MIGRATE` at all, and `rq-worker` receives a literal `AUTO_MIGRATE: "false"`. Setting `AUTO_MIGRATE=true` in an env file changes nothing — use the `migrate` service below.
+- `AUTO_MIGRATE` — **off by default**, and off everywhere in the shipped Compose files. The `auto_migrate` field defaults to `false` in `Settings.auto_migrate`, and the packaged `src/mkobi/settings/app.yaml` declares no `auto_migrate` key, so no file source supplies one. `AUTO_MIGRATE=true` makes the **application process** run `alembic upgrade head` during startup (`DatabaseStarter.startup`). It therefore takes effect only where a process actually receives the variable, and in the base compose file none does: `app` is not given `AUTO_MIGRATE` at all, and `rq-worker` receives a literal `AUTO_MIGRATE: "false"`. Setting `AUTO_MIGRATE=true` in an env file changes nothing — use the `migrate` service below.
 - **Migration advisory lock** — In multi-instance deployments (K8s replicas, multiple Gunicorn workers), parallel migrations can corrupt the schema. The lock is taken in `alembic/env.py` (not by `_apply_migrations()`): a session-scoped `pg_try_advisory_lock` with a **bounded** retry of 30 attempts at 10 s, and **every refusal is logged**. A lock that cannot be acquired within that window **stops the migration** — the process exits non-zero rather than proceeding without exclusion. The lock is released after completion, even on failure.
-- **Migration job pattern** — For production Docker Compose deployments, a dedicated `migrate` service runs `alembic upgrade head` before the app service starts. The app service depends on the migration service completing successfully (`depends_on: migrate: condition: service_completed_successfully`). This separates migration concerns from application startup and allows `AUTO_MIGRATE=false` in the app config.
+- **Migration job pattern** — For production Docker Compose deployments, a dedicated `migrate` service runs `alembic upgrade head` before the app service starts. The app service depends on the migration service completing successfully (`depends_on: migrate: condition: service_completed_successfully`). This separates migration concerns from application startup and allows `AUTO_MIGRATE=false` in the app config. A rollback of `000000000006` is effectively one-way once any admission carries a policy snapshot; see [Migration Index-DDL Policy → the one-way consequence](../09-database/migration-index-policy.md#63-the-one-way-consequence).
 - **Schema drift check** — `.\Makefile.ps1 migration-check` runs `alembic check` as a one-shot inside the hermetic test compose (`docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm test-migrate alembic check`), against `bidb_test`. It reports "No new upgrade operations detected." when the model layer and the migrated database agree, and exits non-zero with the differing operations when they do not. Three properties of the check are load-bearing and easy to misread: it **can only be trusted against an already-migrated database** (with no version table present, `alembic check` creates `alembic_version` itself and then falsely reports no drift); it **also takes the migration advisory lock**, because `alembic check` runs `env.py` online, so a blocked run fails with *"refusing to migrate"* — a lock verdict, not a drift verdict; and the target is deliberately bound to `bidb_test` because a bare host `alembic check` resolves through `alembic.ini`'s commented-out `sqlalchemy.url` to the app config's `DATABASE_URL`, i.e. the shared dev database (`bidb` on `localhost:5432`). Two drift classes are **not** detected and must be checked by hand: a changed server default (`compare_server_default` is never enabled) and a changed native-enum label (Alembic has no enum comparator; `DashboardAccess.permission`'s `dashboard_permission_level` enum is the concrete blind spot). `alembic check` must **never** be added to the one-shot `migrate` service, which has to remain able to run against a drifted database in order to repair it.
 - Manual migration:
 ```bash
@@ -711,7 +711,7 @@ asserts package and resource **membership** (the runtime entry points, the
 processor and every declared resource), not member counts. Until the packaging
 finder was corrected the wheel was a 3.9 KB metadata-only artefact; the cause,
 the fix and the observed result are recorded once in
-[Testing → Closed defect — the built wheel ships the package](../06-backend/testing.md#closed-defect-the-built-wheel-ships-the-package);
+[Testing → Closed defect — the built wheel ships the package](../06-backend/testing.md#closed-defect--the-built-wheel-ships-the-package);
 this section records the deployment consequence and the gate that keeps it true.
 
 - **Runtime path unchanged.** The dev, test, and production images install the
