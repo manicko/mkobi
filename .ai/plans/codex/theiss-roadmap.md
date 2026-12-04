@@ -6,7 +6,7 @@ This chat owns the Theiss dashboard's functional roadmap and acceptance records,
 
 **Admin setup: A01 accepted · 1 of 1 (100%). Acceptance applies to the recorded baselines; newer backend performance changes require the parallel owner's qualification.**
 
-**Project-wide configuration extension C01 · 0/1 accepted.** Audits 211–213 accepted and final architecture approved on 2026-12-03. Four implementation tasks are ready. Local verification is 233 and hosted qualification is 234. [Task register](79-configurable-limits-and-api-contracts.md#implementation-tasks)
+**Project-wide configuration extension C01 · 0/1 accepted.** On 2026-12-04, Codex accepted 16 implementation tasks at 72ba1e3f. A 500-member declaration was accepted and the upload stopped at file 101. Tasks 220 and 238 are ready to fix the snapshot and quota. Hosted qualification awaits task 210. [Evidence](79-configurable-limits-and-api-contracts.md#merged-candidate-validation)
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -31,35 +31,27 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 
 ## Release dependencies
 
-Arrows run from prerequisite to dependent. The C01 graph groups tasks by outcome. See the [exact task dependencies](79-configurable-limits-and-api-contracts.md#implementation-tasks). The separate TQ-03 hosted verification still requires its runner and mapped PR.
+Arrows run from prerequisite to dependent. The graph shows open C01 and Theiss filter dependencies. See the [exact task dependencies](79-configurable-limits-and-api-contracts.md#implementation-tasks). The separate TQ-03 hosted verification still requires its runner and mapped PR.
 
 ```mermaid
-flowchart TD
-    A["217/218 · Schema and request guard<br/>DeepSeek · Ready"]
-    B["219–222 · Admission, policy and capabilities<br/>DeepSeek · Waiting for 217/218"]
-    G["223 · OpenAPI generation<br/>DeepSeek · Ready"]
-    P["224/225/232/235 · Client contracts and pagination<br/>DeepSeek · Waiting for contracts"]
-    Y["227 · Packaged defaults<br/>DeepSeek · Ready"]
-    D["226/228–230 · Validation, ENV, inventory and preflight<br/>DeepSeek · Waiting for timing and defaults"]
-    K["231 · Configuration checks<br/>DeepSeek · Waiting for client and deployment work"]
-    V["233 · Functional release verification<br/>Codex · Waiting for 231"]
-    H["210 · Hosted CI workflow<br/>CI maintainer and DeepSeek · External inputs"]
-    C["234 · Hosted configuration checks<br/>DeepSeek · Waiting for 210/231"]
-    A --> B
-    B --> P
-    G --> P
-    B --> D
-    Y --> D
-    P --> K
-    D --> K
-    K --> V
-    K --> C
+flowchart LR
+    A["220 · Effective compressed limit<br/>DeepSeek · Reopened, ready"]
+    B["238 · Managed upload quota<br/>DeepSeek · Ready"]
+    V["233 · 500-file verification<br/>Codex · Blocked"]
+    H["210 · Hosted workflow<br/>CI maintainer inputs pending"]
+    C["234 · Hosted qualification<br/>DeepSeek · Blocked"]
+    A --> V
+    B --> V
     H --> C
+    F["215 · Preserve active filter search<br/>DeepSeek · Reopened, ready"]
+    U["216 · Filter verification<br/>Codex · Blocked on 215"]
+    F --> U
 ```
 
 ## Current work
 
-- **C01 · Implementation ready** · Final findings and architecture approved. DeepSeek can start 217, 218, 223 and 227. Later tasks add configurable member counts, admitted-policy persistence, capabilities, contract synchronization and deployment checks. Codex owns verification in 233. Hosted 234 depends on 210 and its external CI inputs. [Task register](79-configurable-limits-and-api-contracts.md#implementation-tasks)
+- **C01 · Two fixes ready** · 220 freezes the effective compressed limit, and 238 fixes the 100-attempt upload ceiling. 233 remains blocked on both. 234 remains blocked on 210. [Evidence](79-configurable-limits-and-api-contracts.md#merged-candidate-validation)
+- **215/216 · Theiss filter rework** · The active search is lost from results after checkbox edits. 215 is ready for DeepSeek. The single-audience live case passed and 216 waits for 215 before the remaining acceptance and timing comparison. [Verification](../../research/216-theiss-dashboard-read-and-filter-verification.md)
 - **Theiss incident recovery accepted** · **16/16 (100%)** historical MVP. Tasks 204–206 pass independent review; the 35-file recovery, safe limit refusal and eleven charts pass. This does not qualify the newly requested >64-member extension. The user's running dev configuration/images were not changed by acceptance. [Closing review](76-theiss-development-import-limits.md#final-review-of-204-and-206)
 - **182/183 remain accepted** · Sequential reads, retained labels and error recovery pass on their recorded baselines. This incident does not reopen those tasks. [Review 73](73-theiss-dashboard-read-acceptance.md)
 - **B06 accepted** · 181 retired settled attempt state safely; two browser publications and Reset pass. No pending B06 implementation.
@@ -77,7 +69,7 @@ Separate from the sixteen historical milestones. Progress: **0/1 accepted**. No 
 
 | Milestone | Status | Evidence or next action | Open tasks |
 | --- | --- | --- | --- |
-| `C01` · Project-wide configuration management and contract synchronization | Pending · four tasks ready | 211–213 accepted as research at d8dcfd72. The user approved findings and final architecture on 2026-12-03. DeepSeek implements and Codex verifies. | [217–235](79-configurable-limits-and-api-contracts.md#implementation-tasks) |
+| `C01` · Project-wide configuration management and contract synchronization | In progress · rework | 16 delivered tasks accepted. 220 and 238 ready; local verification 233 awaits both, and hosted 234 awaits 210. | [Active tasks and full history](79-configurable-limits-and-api-contracts.md#task-register) |
 
 ## Independent maintenance
 

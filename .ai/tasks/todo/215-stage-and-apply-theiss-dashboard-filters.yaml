@@ -3,12 +3,20 @@ title: Apply Theiss filters together and restore valid saved selections
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: blocked
+status: pending
 validate_gate: pending
 priority: high
 depends_on: ['214']
-blocked_by: ['214']
 evidence_reference: .ai/research/214-theiss-dashboard-read-and-filter-baseline.md
+rework_reference: .ai/research/216-theiss-dashboard-read-and-filter-verification.md
+
+rework: >-
+  Continue from the merged task 215 implementation. Keep an active option
+  search effective after a check or uncheck changes the draft context. Request
+  the same term under the new context and use it for subsequent pages. Keep
+  selected values visible and removable. Show a pending state until the
+  matching page settles. Cover the context change, stale search response and
+  paging in a focused regression test. Editing still sends zero chart requests.
 
 description: >-
   Implement the approved filter workflow for the Theiss dashboard and make

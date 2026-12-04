@@ -1,6 +1,6 @@
 # Project-wide configuration management and contract synchronization
 
-**Status: consolidated findings and final architecture approved by the user on 2026-12-03.** Audit baseline 0182982 and Codex review d8dcfd72. Tasks 211–213 are accepted as research. Tasks 217–235 specify C01 implementation and verification. DeepSeek owns implementation and Codex owns task acceptance, local release verification and roadmap updates.
+**Status on 2026-12-04: merged delivery reviewed.** Consolidated findings and final architecture were approved on 2026-12-03. Audit baseline 0182982 and Codex review d8dcfd72. Tasks 211–213 are accepted as research. Tasks 217–235 specify C01 implementation and verification. DeepSeek owns implementation and Codex owns task acceptance, local release verification and roadmap updates.
 
 [Consolidated findings and review corrections](../../research/configuration/consolidated-configuration-findings.md) · [296-concept baseline inventory](../../research/configuration/consolidated-configuration-inventory.csv). Coverage is exact at the pinned 1,284-path baseline; the review revision has 1,300 tracked paths, including parallel dependency tooling. The inventory is research evidence, not implemented current configuration enforcement.
 
@@ -90,7 +90,7 @@ Trace each user-facing policy end to end: env → settings → HTTP parsing → 
 | Consolidation and architecture proposal | Codex | Complete at `d8dcfd72` | 1,284 paths verified; 296 distinct concepts reconciled; recommendations corrected; current revision delta recorded |
 | Final findings/architecture approval | User | Approved, 2026-12-03 | User accepted the findings and architecture, including the accepted-policy snapshot |
 | Implementation task specifications | Codex | Complete | Tasks 217–235 define changes, dependencies and acceptance checks |
-| Refactoring | DeepSeek | Ready by dependency | Start with 217, 218, 223 and 227. See the task register below |
+| Refactoring | DeepSeek | Two tasks ready | Reopened 220 and new 238 block the end-to-end qualification |
 | Acceptance | Codex | After implementation | Independent boundary, migration, contract-generation and public-flow checks |
 
 ## Final architecture proposal after consolidation
@@ -148,55 +148,70 @@ The small snapshot is intentionally narrower than Settings. It prevents the same
 
 ## Implementation tasks
 
+### Merged candidate validation
+
+Codex reviewed merged HEAD `72ba1e3f` on 2026-12-04, which includes DeepSeek's
+delivery at `502b27f5`. The merge also contains the parallel Theiss and edge
+work. **16 tasks accepted. 220 reopened. 238 ready. 233 and 234 blocked.**
+
+| Check | Independent result |
+| --- | --- |
+| Configuration and generated contracts | Offline 7/7 and contracts 3/3. After a Windows lock stopped `npm ci`, `npm install --ignore-scripts` restored the local dependencies. The lockfile remained unchanged and the contracts check passed. |
+| Frontend | Production build and 248 focused tests across six files passed on merged HEAD. |
+| Owned release target | `mkobi-c01-233` used actual base+development Compose with an isolated release image `sha256:da8a87a59319ba54ecb469571152ac72f3d5df2ae2f95c2fae1aebfe051e5dcb`. Resolved API/worker settings agreed on max_members 500 and admission 600 s. The runtime verifier confirmed worker 512 MiB, combined 1 GiB and 0.5 CPU. |
+| Schema and downgrade | Fresh target ran `000000000006`. A real downgrade refused two policy-bearing rows and the retained 500-member inventory. The revision and both batch records remained intact. |
+| Small compatibility control | 35 tiny members completed at revision 1, with 2,563 aggregate rows. The browser read the capability (500), required explicit Apply after choosing its single audience, and rendered all eleven charts. Prior 35-file real-data performance evidence retains its original revision. |
+| Count boundary | 501 short declarations returned 422. Exactly two batch rows existed after the control and successful 500-member create. The latter persisted its 500 declarations. |
+| Transfer blocker | A fresh actor with ordinary Redis-backed limiting transferred 100 members. File 101 returned HTTP 429 with Retry-After 3600. The batch stayed admitting with zero prepared members. Task 238 owns the quota fix. |
+| Accepted-policy blocker | `execution_policy_snapshot` persists the managed compressed limit. Upload and preparation apply a newly read legacy upload maximum. The existing test explicitly asserts that behavior. It contradicts the approved effective-limit snapshot and can invalidate an accepted batch on restart. Task 220 is reopened and owns a V2 effective-value snapshot while preserving existing V1 and NULL semantics. |
+| Cleanup | Browser closed. Exact project-label checks found no residual containers, volumes or networks after teardown. |
+
+The implementor reported 3,826 backend passes and 1,917 frontend passes on its
+delivery. Codex checked the focused and live evidence above rather than claiming
+a fresh full-suite run. Qualification of the 500-file workflow resumes after
+220 and 238. The hosted workflow still depends on 210 and CI-maintainer inputs.
+
+
+### Task register
+
 | Task | Owner | Status | Prerequisites |
 | --- | --- | --- | --- |
-| [217](../../tasks/todo/217-migrate-managed-batch-inventory-and-policy-storage.yaml) · Add compatible managed batch storage | DeepSeek | Ready | — |
-| [218](../../tasks/todo/218-bound-managed-admission-json-before-parsing.yaml) · Bound create-batch JSON before parsing | DeepSeek | Ready | — |
-| [219](../../tasks/todo/219-admit-managed-batches-by-effective-member-policy.yaml) · Enforce configured count before locking and preserve accepted inventories | DeepSeek | Blocked | 217, 218 |
-| [220](../../tasks/todo/220-persist-and-use-accepted-batch-workload-budgets.yaml) · Freeze accepted batch workload budgets | DeepSeek | Blocked | 219 |
-| [221](../../tasks/todo/221-derive-managed-batch-timing-from-admitted-policy.yaml) · Use admitted timing for delivery, execution and status | DeepSeek | Blocked | 220 |
-| [222](../../tasks/todo/222-publish-managed-upload-runtime-capabilities.yaml) · Expose effective upload capabilities | DeepSeek | Blocked | 221 |
-| [223](../../tasks/todo/223-generate-typescript-contracts-from-backend-openapi.yaml) · Generate TypeScript API types | DeepSeek | Ready | — |
-| [224](../../tasks/todo/224-consume-managed-upload-capabilities-and-server-deadline.yaml) · Use capabilities and server timing in the upload UI | DeepSeek | Blocked | 222, 223 |
-| [225](../../tasks/todo/225-align-dashboard-and-password-form-contracts.yaml) · Align dashboard and password form validation | DeepSeek | Blocked | 223 |
-| [226](../../tasks/todo/226-validate-operational-settings-at-startup.yaml) · Reject incompatible operational settings at startup | DeepSeek | Blocked | 221 |
-| [227](../../tasks/todo/227-reconcile-packaged-setting-defaults.yaml) · Remove redundant packaged YAML defaults | DeepSeek | Ready | — |
-| [228](../../tasks/todo/228-forward-supported-environment-settings.yaml) · Forward supported ENV settings to their owning services | DeepSeek | Blocked | 226, 227 |
-| [229](../../tasks/todo/229-generate-configuration-inventory-and-env-reference.yaml) · Generate configuration inventory and ENV reference | DeepSeek | Blocked | 228 |
-| [230](../../tasks/todo/230-verify-configuration-across-deployment-layers.yaml) · Add read-only deployment configuration verification | DeepSeek | Blocked | 228, 221 |
-| [231](../../tasks/todo/231-check-configuration-and-contract-drift.yaml) · Add standalone configuration and contract checks | DeepSeek | Blocked | 224, 225, 229, 230, 232, 235 |
-| [232](../../tasks/todo/232-consume-managed-query-contract-projections.yaml) · Use generated managed-query contract projections | DeepSeek | Blocked | 223 |
-| [233](../../tasks/todo/233-verify-configurable-managed-batch-release.yaml) · Qualify configurable batch imports and configuration parity | Codex | Blocked | 231 |
-| [234](../../tasks/todo/234-qualify-hosted-configuration-checks.yaml) · Integrate configuration checks into hosted release qualification | DeepSeek | Blocked | 210, 231 |
-| [235](../../tasks/todo/235-unify-shared-list-pagination-contract.yaml) · Unify shared list pagination defaults and bounds | DeepSeek | Blocked | 223 |
+| [217](../../tasks/done/217-migrate-managed-batch-inventory-and-policy-storage_DONE.yaml) · Add compatible managed batch storage | DeepSeek | Accepted | — |
+| [218](../../tasks/done/218-bound-managed-admission-json-before-parsing_DONE.yaml) · Bound create-batch JSON before parsing | DeepSeek | Accepted | — |
+| [219](../../tasks/done/219-admit-managed-batches-by-effective-member-policy_DONE.yaml) · Enforce configured count before locking and preserve accepted inventories | DeepSeek | Accepted | 217, 218 |
+| [220](../../tasks/todo/220-persist-and-use-accepted-batch-workload-budgets.yaml) · Freeze admitted workload budgets | DeepSeek | Reopened, ready | 219 accepted |
+| [221](../../tasks/done/221-derive-managed-batch-timing-from-admitted-policy_DONE.yaml) · Use admitted timing for delivery, execution and status | DeepSeek | Accepted | 220 |
+| [222](../../tasks/done/222-publish-managed-upload-runtime-capabilities_DONE.yaml) · Expose effective upload capabilities | DeepSeek | Accepted | 221 |
+| [223](../../tasks/done/223-generate-typescript-contracts-from-backend-openapi_DONE.yaml) · Generate TypeScript API types | DeepSeek | Accepted | — |
+| [224](../../tasks/done/224-consume-managed-upload-capabilities-and-server-deadline_DONE.yaml) · Use capabilities and server timing in the upload UI | DeepSeek | Accepted | 222, 223 |
+| [225](../../tasks/done/225-align-dashboard-and-password-form-contracts_DONE.yaml) · Align dashboard and password form validation | DeepSeek | Accepted | 223 |
+| [226](../../tasks/done/226-validate-operational-settings-at-startup_DONE.yaml) · Reject incompatible operational settings at startup | DeepSeek | Accepted | 221 |
+| [227](../../tasks/done/227-reconcile-packaged-setting-defaults_DONE.yaml) · Remove redundant packaged YAML defaults | DeepSeek | Accepted | — |
+| [228](../../tasks/done/228-forward-supported-environment-settings_DONE.yaml) · Forward supported ENV settings to their owning services | DeepSeek | Accepted | 226, 227 |
+| [229](../../tasks/done/229-generate-configuration-inventory-and-env-reference_DONE.yaml) · Generate configuration inventory and ENV reference | DeepSeek | Accepted | 228 |
+| [230](../../tasks/done/230-verify-configuration-across-deployment-layers_DONE.yaml) · Add read-only deployment configuration verification | DeepSeek | Accepted | 228, 221 |
+| [231](../../tasks/done/231-check-configuration-and-contract-drift_DONE.yaml) · Add standalone configuration and contract checks | DeepSeek | Accepted | 224, 225, 229, 230, 232, 235 |
+| [232](../../tasks/done/232-consume-managed-query-contract-projections_DONE.yaml) · Use generated managed-query contract projections | DeepSeek | Accepted | 223 |
+| [233](../../tasks/todo/233-verify-configurable-managed-batch-release.yaml) · Qualify configurable batch imports and configuration parity | Codex | Blocked | 220, 238 |
+| [234](../../tasks/todo/234-qualify-hosted-configuration-checks.yaml) · Integrate configuration checks into hosted release qualification | DeepSeek | Blocked | 210 |
+| [235](../../tasks/done/235-unify-shared-list-pagination-contract_DONE.yaml) · Unify shared list pagination defaults and bounds | DeepSeek | Accepted | 223 |
+| [238](../../tasks/todo/238-align-managed-upload-rate-with-admitted-inventory.yaml) · Align managed quota with admitted inventory | DeepSeek | Ready | 219 accepted |
 
-DeepSeek can start the four ready tasks independently. Use one writing lane for shared route, generated contract and test files. Run disposable deployment checks in a serial slot. Apply an operator override of 500 after verifying the migration, compatible API/worker and frontend together. Codex owns local functional acceptance in 233. Hosted qualification in 234 uses task 210’s workflow and external inputs. Both results contribute to C01 acceptance.
+DeepSeek can start rework on 220 and 238. Serialize edits to shared ingestion files. Codex reruns 233 when both fixes are accepted. Hosted 234 uses task 210’s workflow and external inputs.
 
 ## Active dependency graph
 
 The YAML files specify exact dependencies. Completed research and approval are recorded above.
 
 ```mermaid
-flowchart TD
-    A["217/218 · Schema and request guard<br/>DeepSeek · Ready"]
-    B["219–222 · Admission, policy and capabilities<br/>DeepSeek · Waiting for 217/218"]
-    G["223 · OpenAPI generation<br/>DeepSeek · Ready"]
-    P["224/225/232/235 · Client contracts and pagination<br/>DeepSeek · Waiting for contracts"]
-    Y["227 · Packaged defaults<br/>DeepSeek · Ready"]
-    D["226/228–230 · Validation, ENV, inventory and preflight<br/>DeepSeek · Waiting for timing and defaults"]
-    K["231 · Configuration checks<br/>DeepSeek · Waiting for client and deployment work"]
-    V["233 · Functional release verification<br/>Codex · Waiting for 231"]
-    H["210 · Hosted CI workflow<br/>CI maintainer and DeepSeek · External inputs"]
-    C["234 · Hosted configuration checks<br/>DeepSeek · Waiting for 210/231"]
-    A --> B
-    B --> P
-    G --> P
-    B --> D
-    Y --> D
-    P --> K
-    D --> K
-    K --> V
-    K --> C
+flowchart LR
+    A["220 · Effective compressed limit<br/>DeepSeek · Reopened, ready"]
+    B["238 · Managed upload quota<br/>DeepSeek · Ready"]
+    V["233 · 500-file verification<br/>Codex · Blocked"]
+    H["210 · Hosted workflow<br/>CI maintainer inputs pending"]
+    C["234 · Hosted qualification<br/>DeepSeek · Blocked"]
+    A --> V
+    B --> V
     H --> C
 ```
 

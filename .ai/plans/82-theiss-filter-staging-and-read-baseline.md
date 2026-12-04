@@ -1,7 +1,13 @@
 # Plan 82 — Theiss filter staging, options-first restore, and dashboard read baseline
 
 **Status:** living roadmap for batch 214 → 215 → 216.
-**Repository:** `d5504e/glowing-moon`, HEAD `db45dfec` + `4039118a` (detached).
+
+**2026-12-04 verification:** Codex returned 215 to rework after confirming that
+an active brand search is dropped from the results when a checkbox changes
+the draft context. Task 216 remains open for independent live checks and
+comparable timings. [Verification report](../research/216-theiss-dashboard-read-and-filter-verification.md).
+
+**Repository:** Tasks 214 and 215 are integrated into `feat/react` by `43f88e41`.
 **Sources:** task 215 / 216 YAML (contract), `.ai/research/214-theiss-dashboard-read-and-filter-baseline.md` (§4–§10), `.ai/tmp/audit-214-215-216.md`, `.ai/tmp/214-backend-cost-attribution.md`, `AGENTS.md`, `docs/06-backend/configuration-management-standard.md`.
 **Marking:** **[S]** specified by task/acceptance criteria, **[B]** evidenced in baseline/audit, **[A]** planning assumption (stated).
 
@@ -12,10 +18,11 @@
 | Task | Type | Status | Contributes | Depends on |
 |---|---|---|---|---|
 | 214 | research | **done** (`4039118a`) | Reproducible before-baseline: per-stage decomposition, four proven UI defects, two proven cause classes (option discovery vs dispatch-on-edit), smallest supported fix, before/after scenarios A–J. | — |
-| 215 | implementation | **done** (`755c550b`, `ef3d6db4`, `a2c3e6a5`, `768bc8ec`, `a8de3b44`, `197b4794`, move `e93fa5e1`) | Backend grouped option pass + frontend draft/applied staging, Apply, options-first restore, retention/retry, option panel, applied-result summaries. Live pass on the real fixture recorded in `.ai/tmp/215/live/`. | 214 |
-| 216 | verification (Codex-owned) | **gate, not ours** | Independent re-run of 215 behaviour plus A–J timing after-evidence; owns `.ai/research/216-…-verification.md`. Handover: `.ai/tmp/216-handover.md`. | 214, 215 |
+| 215 | implementation | **rework** | The implementation is merged in `43f88e41`. Retain the active option search when a checkbox changes the draft context. | 214 |
+| 216 | verification (Codex-owned) | **open** | Independent filter acceptance and comparable A–J timing. The current results are in the verification report above. | 214, 215 |
 
-**Batch verdict:** only 215 is ours to execute. 216 is handed to Codex and is the acceptance gate; the plan must leave it executable without browser automation for the behavioural half. **[B]**
+Task 215 returns to DeepSeek for the search fix. Codex owns the independent
+acceptance gate in task 216.
 
 ### Scope boundaries of 215
 

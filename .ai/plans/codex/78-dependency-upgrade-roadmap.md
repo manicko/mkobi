@@ -72,7 +72,9 @@ Keep `IMAGE_TAG` as the operational selector. The registry must enforce tag immu
 
 ## M04 first controlled upgrade
 
-[Task 236](../../tasks/done/236-qualify-maintained-nginx-edge-image_DONE.yaml) qualified and adopted `nginx:1.30.8-alpine` on 2026-12-03/04; the evidence is `.ai/research/236-nginx-edge-qualification/qualification.md`. Renovate's broad image and toolchain holds were kept during the manual qualification, and a narrow nginx patch and digest rule remains gated on 210 being able to require the edge checks. Node 24 is the next toolchain candidate. Polars 2.2 and TypeScript 7 retain their documented compatibility gates.
+[Task 236](../../tasks/done/236-qualify-maintained-nginx-edge-image_DONE.yaml) is accepted at merge `da4919c5`. The amd64 edge preserved assets, API proxying, health and CSP in the composed smoke check. Switching back to the previous image was exercised. One advisory database reported 80 HIGH/CRITICAL rows on the baseline and 13 on the candidate. The 13 candidate rows cover nine advisories and all list a fixed package version. Review a confirmed upstream image rebuild with those fixes before replacing the pin again. The narrow nginx Renovate rule remains gated on required hosted edge checks under 210. [Qualification and advisory evidence](../../research/236-nginx-edge-qualification/qualification.md)
+
+[Task 237](../../tasks/todo/237-qualify-node-24-frontend-builder.yaml) is ready for DeepSeek with Codex verification. Qualify the Node 24 LTS builder and dev image with the bundled npm, both current lockfiles and the generated OpenAPI type check delivered under C01. The owned local build and test run can proceed while 210 awaits hosted inputs. Production promotion and automated image updates keep their existing boundaries. Polars 2.2 and TypeScript 7 retain their documented compatibility gates.
 
 Use the task 208 baseline as the security triage backlog. The Tech Lead owns applicability and remediation decisions for the Python and frontend findings independently of nginx. Prioritize supported fixes according to affected functionality and deployed exposure.
 

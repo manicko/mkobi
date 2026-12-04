@@ -4,8 +4,21 @@ roadmap_milestone: M04
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
+codex_review:
+  reviewed_on: '2026-12-04'
+  reviewed_revision: 72ba1e3f
+  verdict: accepted
+  evidence: .ai/research/236-nginx-edge-qualification/qualification.md
+  result: >-
+    Verified the byte-identical archive move in bff1e705, ancestry of merge
+    da4919c5, and the merged amd64 pin. Reconciled the single-database scan
+    delta from 80 to 13 rows and the recorded live edge and rollback results.
+    The local filtered rerun passed 32 cases with two provenance and two
+    Docker skips. The widened edits keep live references and the edge harness
+    consistent with the pin. Production rollout and other platforms are outside
+    the accepted evidence.
 priority: high
 depends_on: ['207', '208']
 

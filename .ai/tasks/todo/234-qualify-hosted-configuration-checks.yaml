@@ -8,7 +8,7 @@ status: blocked
 validate_gate: pending
 priority: normal
 depends_on: ['210', '231']
-blocked_by: ['210', '231']
+blocked_by: ['210']
 external_prerequisite: Confirmed hosted CI inputs and workflow ownership from task 210.
 source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
 source_section: Final architecture proposal after consolidation

@@ -1,0 +1,42 @@
+id: '238'
+title: Align the managed upload rate budget with the accepted inventory
+roadmap_milestone: C01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: bugfix
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['219']
+source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
+source_section: Merged candidate validation
+files:
+  - path: src/mkobi/services/ingestion_batch_service.py
+  - path: src/mkobi/models/ingestion_batch.py
+  - path: tests/dashboard_packages/test_batch_api.py
+  - path: docs/11-guides/docker-capacity.md
+description: >-
+  On merged 72ba1e3f with max_members=500 and a 600-second admission window,
+  the normal API accepted the inventory then refused file 101 with HTTP 429
+  and Retry-After 3600. The limiter used real Redis and a fresh actor.
+  Retain a bounded per-actor managed quota across dashboards and batches.
+  Derive allowed attempts as max(named floor of 100, current max_members,
+  persisted expected_members for this authorized batch). Keep the existing
+  3600-second window, HTTP 429, Retry-After and Redis failure policy. Use a
+  distinct managed key namespace so a large managed batch does not consume
+  the legacy route's quota. Keep legacy upload behavior. Coordinate shared
+  service/model changes with 220 in one writing lane.
+acceptance_criteria:
+  - >-
+    One authenticated fresh actor transfers all 500 tiny members through the
+    public API with real Redis. Lowering max_members after admission does not
+    lower the eligible attempt quota below the accepted inventory count.
+    Keep the configured 501-member admission refusal. No Redis clearing,
+    actor rotation or quota bypass in the 500-member run.
+  - >-
+    A spent managed quota refuses further attempts for that actor across batches
+    with Retry-After. Another actor has an independent quota and legacy upload
+    retains its prior behavior. Failed transfer does not publish partial work.
+  - >-
+    Document the fresh-window requirement for a full batch, classify ownership
+    of floor and window, and keep generated configuration checks current.

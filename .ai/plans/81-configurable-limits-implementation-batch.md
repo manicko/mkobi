@@ -1,5 +1,10 @@
 # Plan 81 — Configurable limits and API contracts, implementation batch (217–235)
 
+**Merged validation on 2026-12-04.** The batch delivery below is historical.
+The current [Codex acceptance record](codex/79-configurable-limits-and-api-contracts.md#merged-candidate-validation)
+covers `72ba1e3f`. Task 220 needs a snapshot correction and task 238 covers the
+live upload quota refusal. Both block 233. Hosted 234 still waits for 210.
+
 Owner: Tech Lead. Author: `planner` subagent (writes only this file). Repo `C:\py_dev\mkobi`, worktree
 `C:\Users\Om\.local\share\opencode\worktree\d5504e\shiny-harbor`, HEAD `55ed27094f2b97754cc0e119df78a9af531b1298`
 (detached, clean tree and index). Windows 11, PowerShell 7, Docker 29.9.2 / Compose v5.6.1, host Python 3.14,

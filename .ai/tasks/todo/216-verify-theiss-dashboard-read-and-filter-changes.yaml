@@ -7,9 +7,17 @@ status: blocked
 validate_gate: pending
 priority: high
 depends_on: ['214', '215']
-blocked_by: ['214', '215']
+blocked_by: ['215']
 verifies: ['215']
 evidence_reference: .ai/research/214-theiss-dashboard-read-and-filter-baseline.md
+verification_report: .ai/research/216-theiss-dashboard-read-and-filter-verification.md
+blockers:
+  - id: live_runtime_access
+    state: resolved
+    reason: >-
+      Docker, loopback and browser access worked on the owned 233 target.
+      The single-audience check passed. Matched populated-fixture verification
+      follows 215 rework in a coordinated measurement slot.
 
 verification_steps:
   - >-
