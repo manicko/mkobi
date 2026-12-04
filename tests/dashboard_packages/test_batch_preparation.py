@@ -41,6 +41,11 @@ from tests.dashboard_packages.test_theiss_preprocessing import source_row
 package_env = lifecycle.package_env
 
 
+def _effective(settings, live_max_file_size):
+    """The version 2 snapshot a new admission freezes under a live legacy cap."""
+    from mkobi.models.ingestion_batch import effective_execution_policy_snapshot
+
+    return effective_execution_policy_snapshot(settings, live_max_file_size)
 def input_bytes(rows):
     fieldnames = list(rows[0]) if rows else list(source_row())
     text = io.StringIO(newline="")
@@ -101,8 +106,9 @@ def batch_input(tmp_path, member_rows, compressed=False, *, policy=None):
 def frozen(inputs, settings):
     """The same prepared inputs with an admission frozen to ``settings``.
 
-    Preparation reads its ceilings from the admission, so a test that states a
-    budget states it as the accepted snapshot, exactly as admission does.
+    Preparation reads its ceilings from the admission's resolved policy, so a
+    test that states a budget states it directly. The version 2 freeze at
+    admission is proven in its own test.
     """
     admission, claim, staging = inputs
     return (
@@ -370,21 +376,106 @@ def test_preparation_reads_compressed_bounds_from_the_admitted_policy(tmp_path):
     assert raised.value.detail == "Managed compressed byte budget exceeded"
 
 
-def test_preparation_applies_the_live_upload_cap_to_the_admitted_bound(tmp_path):
-    """Preparation applies the same ``min(upload cap, admitted bound)`` as upload."""
-    rows = [source_row()]
-    admission, claim, staging = batch_input(tmp_path, [rows], compressed=True)
-    compressed = staging.resolve(
-        admission.members[0].original_reference
-    ).stat().st_size
-    settings = ManagedBatchSettings()
-    with pytest.raises(AppException) as raised:
+def _large_rows():
+    """Repeated synthetic rows, enough to exceed a whole-MiB legacy cap."""
+    return [source_row() for _ in range(5_000)]
+
+
+def test_preparation_uses_the_resolved_effective_bound_per_version(tmp_path):
+    """Preparation enforces the resolved bound: frozen for V2, live for V1/NULL."""
+    from mkobi.models.ingestion_batch import (
+        AcceptedExecutionPolicy,
+        execution_policy_of,
+    )
+
+    rows = _large_rows()
+
+    def large_inputs(name):
+        admission, claim, staging = batch_input(tmp_path / name, [rows])
+        compressed = staging.resolve(
+            admission.members[0].original_reference
+        ).stat().st_size
+        assert compressed > 1024**2
+        return admission, claim, staging
+
+    managed = ManagedBatchSettings(
+        max_member_compressed_bytes=4 * 1024**2,
+        max_total_compressed_bytes=8 * 1024**2,
+    )
+
+    # Direction A: admitted under a 1 MiB legacy cap, then the cap is raised.
+    # The frozen effective value stays 1 MiB, so preparation refuses the member.
+    frozen_cap = _effective(managed, 1 * 1024**2)
+    assert frozen_cap.max_member_compressed_bytes == 1 * 1024**2
+    raised = execution_policy_of(
+        frozen_cap.model_dump(mode="json"), managed, 100 * 1024**2
+    )
+    admission, claim, staging = large_inputs("raised")
+    with pytest.raises(AppException) as refused:
         prepare_batch(
-            admission, claim, staging, settings, max_file_size=compressed - 1
+            admission.model_copy(update={"policy": raised}),
+            claim,
+            staging,
+            ManagedBatchSettings(),
         )
-    assert raised.value.code is ErrorCode.FILE_TOO_LARGE
-    assert raised.value.detail == "Managed compressed byte budget exceeded"
-    result = prepare_batch(admission, claim, staging, settings, max_file_size=compressed)
+    assert refused.value.code is ErrorCode.FILE_TOO_LARGE
+    assert refused.value.detail == "Managed compressed byte budget exceeded"
+
+    # Direction B: admitted under the managed 4 MiB bound, then the cap drops.
+    # The frozen effective value stays 4 MiB, so preparation admits the member.
+    frozen_managed = _effective(managed, 100 * 1024**2)
+    assert frozen_managed.max_member_compressed_bytes == 4 * 1024**2
+    lowered = execution_policy_of(
+        frozen_managed.model_dump(mode="json"), managed, 1 * 1024**2
+    )
+    admission, claim, staging = large_inputs("lowered")
+    result = prepare_batch(
+        admission.model_copy(update={"policy": lowered}),
+        claim,
+        staging,
+        ManagedBatchSettings(),
+    )
+    assert result.members[0].preparation.expanded_bytes > 0
+
+    # Version 1 keeps the live legacy minimum.
+    version_one = AcceptedExecutionPolicy(
+        version=1, **frozen_managed.model_dump(exclude={"version"})
+    )
+    resolved_v1 = execution_policy_of(
+        version_one.model_dump(mode="json"), managed, 1 * 1024**2
+    )
+    assert resolved_v1.max_member_compressed_bytes == 1 * 1024**2
+    admission, claim, staging = large_inputs("version-one")
+    with pytest.raises(AppException) as refused_v1:
+        prepare_batch(
+            admission.model_copy(update={"policy": resolved_v1}),
+            claim,
+            staging,
+            ManagedBatchSettings(),
+        )
+    assert refused_v1.value.detail == "Managed compressed byte budget exceeded"
+
+    # A NULL row keeps tracking the live managed and legacy bounds.
+    resolved_null = execution_policy_of(None, managed, 1 * 1024**2)
+    assert resolved_null.max_member_compressed_bytes == 1 * 1024**2
+    admission, claim, staging = large_inputs("null")
+    with pytest.raises(AppException) as refused_null:
+        prepare_batch(
+            admission.model_copy(update={"policy": resolved_null}),
+            claim,
+            staging,
+            ManagedBatchSettings(),
+        )
+    assert refused_null.value.detail == "Managed compressed byte budget exceeded"
+    allowed_null = execution_policy_of(None, managed, 100 * 1024**2)
+    assert allowed_null.max_member_compressed_bytes == 4 * 1024**2
+    admission, claim, staging = large_inputs("null-wide")
+    result = prepare_batch(
+        admission.model_copy(update={"policy": allowed_null}),
+        claim,
+        staging,
+        ManagedBatchSettings(),
+    )
     assert result.members[0].preparation.expanded_bytes > 0
 
 
@@ -421,7 +512,9 @@ def test_rebuilt_admission_carries_the_admitted_budget_through_a_restart(tmp_pat
         max_intermediate_bytes=1,
         max_aggregate_rows=1,
     )
-    policy = execution_policy_of(batch.accepted_execution_policy, live)
+    # A wide live legacy cap keeps this version 1 payload at its stored bound; the
+    # version 2 freeze ignoring a moved cap is proven in the preparation suite.
+    policy = execution_policy_of(batch.accepted_execution_policy, live, 1024**3)
     rebuilt = rebuild_admission(batch, admission.context, members, policy)
 
     result = prepare_batch(rebuilt, claim, staging, live)

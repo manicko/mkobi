@@ -12,7 +12,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import raiseload
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.config import ManagedBatchSettings, Settings, get_config
+from mkobi.config import Settings, get_config
 from mkobi.core import redis_client
 from mkobi.core.security import AsyncRateLimiter
 from mkobi.core.task_queue import effective_deadline, ensure_batch_delivery
@@ -59,9 +59,8 @@ from mkobi.models.ingestion_batch import (
     MANAGED_BATCH_EXTENSIONS,
     RecoveryObservation,
     blank_diagnostics_of,
-    effective_member_compressed_bytes,
+    effective_execution_policy_snapshot,
     execution_policy_of,
-    execution_policy_snapshot,
     managed_upload_attempt_allowance,
     member_counts_of,
 )
@@ -103,17 +102,22 @@ def require_transition(won: bool) -> None:
 
 
 def admitted_execution_policy(
-    batch: IngestionBatch, settings: ManagedBatchSettings
+    batch: IngestionBatch, config: Settings
 ) -> AcceptedExecutionPolicy:
-    """The stored workload snapshot of one batch, resolving its legacy NULL row.
+    """The effective workload policy of one batch, resolved for this deployment.
 
-    A stored snapshot is validated strictly, so a later deployment change cannot
-    alter an accepted batch. An unreadable snapshot is server-side corruption: it
-    is refused as an owned failure rather than coerced into live settings, and a
-    NULL column follows the one explicit legacy path.
+    A stored version 2 snapshot is already effective, so a later deployment change
+    cannot alter an accepted batch. A stored version 1 snapshot and a legacy NULL
+    column keep the explicit legacy minimum through the one shared resolver. An
+    unreadable snapshot is server-side corruption: it is refused as an owned
+    failure rather than coerced into live settings.
     """
     try:
-        return execution_policy_of(batch.accepted_execution_policy, settings)
+        return execution_policy_of(
+            batch.accepted_execution_policy,
+            config.managed_batch,
+            config.max_file_size,
+        )
     except AcceptedExecutionPolicyError as exc:
         raise AppException(
             ErrorCode.PROCESSING_FAILED,
@@ -151,9 +155,12 @@ class IngestionBatchService(IIngestionBatchService):
 
         Create snapshots exactly this value and the capabilities read publishes
         the same bounds, so one derivation resolves both and a client never
-        validates a draft against a second, drifting copy.
+        validates a draft against a second, drifting copy. The member bound is the
+        *effective* bound: the managed budget under the legacy upload cap live now.
         """
-        return execution_policy_snapshot(self.config.managed_batch)
+        return effective_execution_policy_snapshot(
+            self.config.managed_batch, self.config.max_file_size
+        )
 
     async def managed_target(
         self,
@@ -316,7 +323,7 @@ class IngestionBatchService(IIngestionBatchService):
         self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
     ) -> BatchStatus:
         batch = await self._batch(dashboard_id, batch_id, db, DashboardPermission.VIEW)
-        policy = admitted_execution_policy(batch, self.config.managed_batch)
+        policy = admitted_execution_policy(batch, self.config)
         members = await self.repo.members(batch_id, db)
         # One database-clock read in this same transaction fixes the observation
         # instant for the persisted deadline. It is the only clock basis used:
@@ -386,17 +393,14 @@ class IngestionBatchService(IIngestionBatchService):
         managed binding and the runtime definition are revalidated exactly as an
         admission would, but no advisory lock is taken and nothing is written.
         The bounds come from the same effective-policy derivation create freezes,
-        with the live upload cap applied to the member bound as the one legacy
-        minimum, so the advertised policy cannot drift from what an admission
-        accepts.
+        whose member bound already folds in the live upload cap, so the advertised
+        policy cannot drift from what an admission accepts.
         """
         await self.managed_target(dashboard_id, db, lock=False)
         policy = self.effective_execution_policy()
         return BatchCapabilities(
             max_members=self.config.managed_batch.max_members,
-            max_member_compressed_bytes=effective_member_compressed_bytes(
-                policy, self.config.max_file_size
-            ),
+            max_member_compressed_bytes=policy.max_member_compressed_bytes,
             max_total_compressed_bytes=policy.max_total_compressed_bytes,
             accepted_extensions=MANAGED_BATCH_EXTENSIONS,
             admission_timeout_seconds=(
@@ -465,10 +469,11 @@ class IngestionBatchService(IIngestionBatchService):
         db: AsyncSession,
     ) -> BatchStatus:
         batch = await self._batch(dashboard_id, batch_id, db)
-        policy = admitted_execution_policy(batch, self.config.managed_batch)
-        member_compressed_limit = effective_member_compressed_bytes(
-            policy, self.config.max_file_size
-        )
+        policy = admitted_execution_policy(batch, self.config)
+        # The resolver already applied the version rule: a version 2 snapshot is
+        # authoritative, a version 1 or NULL row took the live legacy minimum
+        # there. The upload path must not re-read a cap.
+        member_compressed_limit = policy.max_member_compressed_bytes
         members = await self.repo.members(batch_id, db)
         member = next((m for m in members if m.id == member_id), None)
         if member is None:
@@ -592,7 +597,7 @@ class IngestionBatchService(IIngestionBatchService):
                 raise AppException(
                     ErrorCode.NOT_FOUND, detail="Ingestion batch not found"
                 )
-            policy = admitted_execution_policy(batch, self.config.managed_batch)
+            policy = admitted_execution_policy(batch, self.config)
             now = await db.scalar(select(func.clock_timestamp()))
             now_mono = time.monotonic()
             deadline = effective_deadline(

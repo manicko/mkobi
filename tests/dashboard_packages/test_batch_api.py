@@ -93,6 +93,18 @@ def _member_declarations(count):
     ]
 
 
+def _large_rows():
+    """Repeated synthetic rows, enough to exceed the whole-MiB legacy cap."""
+    return [source_row() for _ in range(5_000)]
+
+
+def _large_csv():
+    """A valid CSV above 1 MiB, so a whole-MiB legacy cap can discriminate."""
+    payload = input_bytes(_large_rows())
+    assert 1024**2 < len(payload) < 2 * 1024**2, len(payload)
+    return payload
+
+
 async def _persisted_counts(maker, dashboard_id):
     """Return ``(batches, members)`` currently stored for one dashboard."""
     async with maker() as db:
@@ -1099,38 +1111,68 @@ async def _create_one_member(client, base):
     return created.json()
 
 
-async def test_accepted_execution_policy_round_trips_the_admitted_bounds(api_case):
-    """A new row stores exactly the admitted workload bounds, version first."""
+async def test_accepted_execution_policy_round_trips_the_effective_bounds(api_case):
+    """A new row freezes the effective member bound and re-reads it unchanged."""
     client, base, case = api_case
     maker, _, _, config = case
     config.managed_batch = config.managed_batch.model_copy(
         update={
-            "max_member_compressed_bytes": 4096,
-            "max_total_compressed_bytes": 8192,
-            "max_member_expanded_bytes": 4096,
-            "max_total_expanded_bytes": 4096,
-            "max_intermediate_bytes": 4096,
+            "max_member_compressed_bytes": 4_000_000,
+            "max_total_compressed_bytes": 8_388_608,
+            "max_member_expanded_bytes": 4_000_000,
+            "max_total_expanded_bytes": 4_000_000,
+            "max_intermediate_bytes": 4_000_000,
             "max_aggregate_rows": 5000,
             "job_timeout_seconds": 600,
         }
     )
+    # The legacy cap is the smaller bound, so the frozen effective value is the
+    # cap, not the managed 4 MB.
+    config.upload.max_file_size_mb = 2
 
     value = await _create_one_member(client, base)
 
-    assert await _stored_policy(maker, UUID(value["id"])) == {
-        "version": 1,
-        "max_member_compressed_bytes": 4096,
-        "max_total_compressed_bytes": 8192,
-        "max_member_expanded_bytes": 4096,
-        "max_total_expanded_bytes": 4096,
-        "max_intermediate_bytes": 4096,
+    from mkobi.models.ingestion_batch import AcceptedExecutionPolicy
+
+    stored = await _stored_policy(maker, UUID(value["id"]))
+    assert stored == {
+        "version": 2,
+        "max_member_compressed_bytes": 2 * 1024**2,
+        "max_total_compressed_bytes": 8_388_608,
+        "max_member_expanded_bytes": 4_000_000,
+        "max_total_expanded_bytes": 4_000_000,
+        "max_intermediate_bytes": 4_000_000,
         "max_aggregate_rows": 5000,
         "execution_duration_seconds": 600,
     }
+    assert set(stored) == set(AcceptedExecutionPolicy.model_fields)
+
+    # Simulated restart: a fresh read under different settings keeps the frozen
+    # value, because a version 2 payload is already effective.
+    from mkobi.models.ingestion_batch import execution_policy_of
+
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 1,
+            "max_total_compressed_bytes": 1,
+        }
+    )
+    config.upload.max_file_size_mb = 100
+    async with maker() as db:
+        batch = await db.get(IngestionBatch, UUID(value["id"]))
+        assert batch is not None
+        replayed = execution_policy_of(
+            batch.accepted_execution_policy,
+            config.managed_batch,
+            config.max_file_size,
+        )
+    assert replayed == AcceptedExecutionPolicy.model_validate(stored)
 
 
 def test_accepted_execution_policy_is_a_closed_versioned_value():
     """The stored snapshot is version-first and refuses anything it cannot trust."""
+    from pydantic import ValidationError
+
     from mkobi.models.ingestion_batch import (
         AcceptedExecutionPolicy,
         AcceptedExecutionPolicyError,
@@ -1146,82 +1188,176 @@ def test_accepted_execution_policy_is_a_closed_versioned_value():
         "max_aggregate_rows": 6,
         "execution_duration_seconds": 7,
     }
-    policy = AcceptedExecutionPolicy(version=1, **bounds)
+    version_one = AcceptedExecutionPolicy(version=1, **bounds)
+    version_two = AcceptedExecutionPolicy(version=2, **bounds)
     assert list(AcceptedExecutionPolicy.model_fields) == ["version", *bounds]
     assert accepted_execution_policy_of(None) is None
-    assert accepted_execution_policy_of(policy.model_dump()) == policy
+    assert accepted_execution_policy_of(version_one.model_dump()) == version_one
+    assert accepted_execution_policy_of(version_two.model_dump()) == version_two
     for corrupt in (
-        {**policy.model_dump(), "version": 2},
-        {**policy.model_dump(), "max_members": 64},
-        {key: item for key, item in policy.model_dump().items() if key != "version"},
+        {**version_two.model_dump(), "version": 3},
+        {**version_two.model_dump(), "max_members": 64},
+        {
+            key: item
+            for key, item in version_two.model_dump().items()
+            if key != "version"
+        },
+        {**version_two.model_dump(), "max_aggregate_rows": 0},
     ):
         with pytest.raises(AcceptedExecutionPolicyError):
             accepted_execution_policy_of(corrupt)
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError):
-        AcceptedExecutionPolicy(version=1, **{**bounds, "max_aggregate_rows": 0})
+        AcceptedExecutionPolicy(version=2, **{**bounds, "unexpected": 1})
 
 
-@pytest.mark.parametrize("admitted", ["wider", "narrower"])
-async def test_upload_compressed_bound_is_the_admitted_snapshot(api_case, admitted):
-    """A live change after acceptance never alters the accepted compressed bound."""
+@pytest.mark.parametrize("direction", ["managed-wider", "managed-narrower"])
+async def test_upload_compressed_bound_is_the_effective_value_frozen_at_admission(
+    api_case, direction
+):
+    """Moving the legacy cap after acceptance never changes the frozen bound."""
     client, base, case = api_case
     maker, _, _, config = case
-    payload = input_bytes([source_row()])
-    admitted_bytes = 1_000_000 if admitted == "wider" else len(payload) - 1
+    payload = _large_csv()
     config.managed_batch = config.managed_batch.model_copy(
-        update={
-            "max_member_compressed_bytes": admitted_bytes,
-            "max_total_compressed_bytes": admitted_bytes,
-        }
+        update={"max_total_compressed_bytes": 8 * 1024**2}
     )
-    value = await _create_one_member(client, base)
-
-    # The operator overrides the deployment value after acceptance, in the
-    # direction that would flip the outcome if the bound were still live.
-    live_bytes = len(payload) - 1 if admitted == "wider" else 10_000_000
-    config.managed_batch = config.managed_batch.model_copy(
-        update={
-            "max_member_compressed_bytes": live_bytes,
-            "max_total_compressed_bytes": live_bytes,
-        }
-    )
-    member = (
-        base + "/ingestion-batches/" + value["id"] + "/members/"
-        + value["members"][0]["id"]
-    )
-    response = await client.put(
-        member, files={"file": ("small.csv", payload, "text/csv")}
-    )
-
-    if admitted == "wider":
-        assert response.status_code == 200, response.text
-        assert response.json()["uploaded_members"] == 1
+    if direction == "managed-wider":
+        # The legacy cap is the smaller bound at admission; the frozen value is
+        # the cap. Raising it afterwards must not widen the accepted batch.
+        config.managed_batch = config.managed_batch.model_copy(
+            update={"max_member_compressed_bytes": 4 * 1024**2}
+        )
+        config.upload.max_file_size_mb = 1
+        frozen_bytes = 1 * 1024**2
     else:
-        assert response.status_code == 413, response.text
-        assert response.json()["code"] == ErrorCode.FILE_TOO_LARGE
-        assert response.json()["detail"] == (
+        # The managed bound is the smaller one; the frozen value is the managed
+        # bound. Lowering the cap afterwards must not refuse an accepted member.
+        config.managed_batch = config.managed_batch.model_copy(
+            update={"max_member_compressed_bytes": 2 * 1024**2}
+        )
+        config.upload.max_file_size_mb = 100
+        frozen_bytes = 2 * 1024**2
+    declarations = [
+        {"filename": f"large{index}.csv", "extension": "csv"} for index in range(2)
+    ]
+    created = await client.post(
+        base + "/ingestion-batches", json={"members": declarations}
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
+    batch_path = base + "/ingestion-batches/" + value["id"]
+    assert (await _stored_policy(maker, UUID(value["id"])))[
+        "max_member_compressed_bytes"
+    ] == frozen_bytes
+
+    def member(index):
+        return batch_path + "/members/" + value["members"][index]["id"]
+
+    if direction == "managed-wider":
+        config.upload.max_file_size_mb = 100
+        refused = await client.put(
+            member(0), files={"file": ("large.csv", payload, "text/csv")}
+        )
+        assert refused.status_code == 413, refused.text
+        assert refused.json()["code"] == ErrorCode.FILE_TOO_LARGE
+        assert refused.json()["detail"] == (
             "Managed batch compressed input limit exceeded"
         )
-    assert (
-        await _stored_policy(maker, UUID(value["id"]))
-    )["max_member_compressed_bytes"] == admitted_bytes
+        # The frozen bound is still usable for a member that fits inside it.
+        accepted = await client.put(
+            member(1),
+            files={"file": ("small.csv", input_bytes([source_row()]), "text/csv")},
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["uploaded_members"] == 1
+    else:
+        config.upload.max_file_size_mb = 1
+        accepted = await client.put(
+            member(0), files={"file": ("large.csv", payload, "text/csv")}
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["uploaded_members"] == 1
+        # Raising the cap again changes nothing for the accepted batch.
+        config.upload.max_file_size_mb = 100
+        again = await client.put(
+            member(1), files={"file": ("large.csv", payload, "text/csv")}
+        )
+        assert again.status_code == 200, again.text
+        assert again.json()["uploaded_members"] == 2
 
 
-@pytest.mark.parametrize("live", ["narrowed", "widened"])
-async def test_legacy_null_policy_follows_the_live_resolution(api_case, live):
-    """A row without a snapshot resolves through the explicit legacy path."""
+async def test_stored_version_one_policy_keeps_the_live_legacy_minimum(api_case):
+    """An explicit version 1 row still resolves ``min(live cap, stored managed)``."""
     client, base, case = api_case
     maker, _, _, config = case
-    payload = input_bytes([source_row()])
+    payload = _large_csv()
     config.managed_batch = config.managed_batch.model_copy(
         update={
-            "max_member_compressed_bytes": 1_000_000,
-            "max_total_compressed_bytes": 1_000_000,
+            "max_member_compressed_bytes": 4 * 1024**2,
+            "max_total_compressed_bytes": 8 * 1024**2,
         }
     )
-    value = await _create_one_member(client, base)
+    config.upload.max_file_size_mb = 100
+    declarations = [
+        {"filename": f"v1-{index}.csv", "extension": "csv"} for index in range(2)
+    ]
+    created = await client.post(
+        base + "/ingestion-batches", json={"members": declarations}
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
+    # Rewrite the accepted payload to the version 1 shape, which predates the
+    # effective snapshot and keeps the live legacy minimum.
+    stored = dict(await _stored_policy(maker, UUID(value["id"])))
+    stored["version"] = 1
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == UUID(value["id"]))
+            .values(accepted_execution_policy=stored)
+        )
+        await db.commit()
+    batch_path = base + "/ingestion-batches/" + value["id"]
+
+    def member(index):
+        return batch_path + "/members/" + value["members"][index]["id"]
+
+    # The live cap now narrows below the stored managed bound.
+    config.upload.max_file_size_mb = 1
+    refused = await client.put(
+        member(0), files={"file": ("large.csv", payload, "text/csv")}
+    )
+    assert refused.status_code == 413, refused.text
+    assert refused.json()["detail"] == "Managed batch compressed input limit exceeded"
+
+    # A wider live cap admits the member because the stored managed bound allows it.
+    config.upload.max_file_size_mb = 100
+    accepted = await client.put(
+        member(1), files={"file": ("large.csv", payload, "text/csv")}
+    )
+    assert accepted.status_code == 200, accepted.text
+
+
+async def test_legacy_null_policy_follows_the_live_resolution(api_case):
+    """A row without a snapshot resolves through the live managed and legacy caps."""
+    client, base, case = api_case
+    maker, _, _, config = case
+    payload = _large_csv()
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 4 * 1024**2,
+            "max_total_compressed_bytes": 8 * 1024**2,
+        }
+    )
+    config.upload.max_file_size_mb = 100
+    declarations = [
+        {"filename": f"null-{index}.csv", "extension": "csv"} for index in range(3)
+    ]
+    created = await client.post(
+        base + "/ingestion-batches", json={"members": declarations}
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
     async with maker() as db:
         await db.execute(
             update(IngestionBatch)
@@ -1230,31 +1366,59 @@ async def test_legacy_null_policy_follows_the_live_resolution(api_case, live):
         )
         await db.commit()
     assert await _stored_policy(maker, UUID(value["id"])) is None
+    batch_path = base + "/ingestion-batches/" + value["id"]
 
-    live_bytes = len(payload) - 1 if live == "narrowed" else 10_000_000
+    def member(index):
+        return batch_path + "/members/" + value["members"][index]["id"]
+
+    # A live managed narrowing is followed.
     config.managed_batch = config.managed_batch.model_copy(
-        update={
-            "max_member_compressed_bytes": live_bytes,
-            "max_total_compressed_bytes": live_bytes,
-        }
+        update={"max_member_compressed_bytes": 1 * 1024**2}
     )
-    member = (
-        base + "/ingestion-batches/" + value["id"] + "/members/"
-        + value["members"][0]["id"]
+    narrowed_managed = await client.put(
+        member(0), files={"file": ("large.csv", payload, "text/csv")}
     )
-    response = await client.put(
-        member, files={"file": ("small.csv", payload, "text/csv")}
+    assert narrowed_managed.status_code == 413, narrowed_managed.text
+    assert narrowed_managed.json()["code"] == ErrorCode.FILE_TOO_LARGE
+
+    # A live legacy narrowing is followed even with a wide live managed bound.
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"max_member_compressed_bytes": 100 * 1024**2}
     )
+    config.upload.max_file_size_mb = 1
+    narrowed_legacy = await client.put(
+        member(1), files={"file": ("large.csv", payload, "text/csv")}
+    )
+    assert narrowed_legacy.status_code == 413, narrowed_legacy.text
+    assert narrowed_legacy.json()["code"] == ErrorCode.FILE_TOO_LARGE
 
-    if live == "narrowed":
-        assert response.status_code == 413, response.text
-        assert response.json()["code"] == ErrorCode.FILE_TOO_LARGE
-    else:
-        assert response.status_code == 200, response.text
-        assert response.json()["uploaded_members"] == 1
+    # Both live bounds wide: the legacy row admits the accepted member.
+    config.upload.max_file_size_mb = 100
+    accepted = await client.put(
+        member(2), files={"file": ("large.csv", payload, "text/csv")}
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["uploaded_members"] == 1
 
 
-async def test_unreadable_stored_policy_is_refused_without_coercion(api_case):
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {
+            "version": 3,
+            "max_member_compressed_bytes": 424242,
+            "max_total_compressed_bytes": 424242,
+            "max_member_expanded_bytes": 424242,
+            "max_total_expanded_bytes": 424242,
+            "max_intermediate_bytes": 424242,
+            "max_aggregate_rows": 424242,
+            "execution_duration_seconds": 424242,
+        },
+        {"version": 2, "max_member_compressed_bytes": 424242},
+    ],
+    ids=["unknown-version", "truncated-shape"],
+)
+async def test_unreadable_stored_policy_is_refused_without_coercion(api_case, stored):
     """An unknown stored version is corrupt inventory, never silently upgraded."""
     client, base, case = api_case
     maker, _, _, _ = case
@@ -1263,12 +1427,7 @@ async def test_unreadable_stored_policy_is_refused_without_coercion(api_case):
         await db.execute(
             update(IngestionBatch)
             .where(IngestionBatch.id == UUID(value["id"]))
-            .values(
-                accepted_execution_policy={
-                    "version": 2,
-                    "max_member_compressed_bytes": 1,
-                }
-            )
+            .values(accepted_execution_policy=stored)
         )
         await db.commit()
 
@@ -1286,6 +1445,78 @@ async def test_unreadable_stored_policy_is_refused_without_coercion(api_case):
     assert refused.json()["detail"] == (
         "Stored managed batch workload policy is corrupt"
     )
+    # Nothing of the refused payload or its values is echoed, and nothing landed.
+    assert "424242" not in refused.text
+    assert "max_member_compressed_bytes" not in refused.text
+    async with maker() as db:
+        recorded = (
+            await db.scalars(
+                select(IngestionBatchMember.compressed_bytes).where(
+                    IngestionBatchMember.batch_id == UUID(value["id"])
+                )
+            )
+        ).all()
+    assert recorded == [None]
+
+
+async def test_worker_preparation_uses_the_frozen_effective_bound_after_the_cap_moves(
+    api_case,
+):
+    """The worker prepares at the accepted effective bound, not a newly read cap."""
+    _, _, case = api_case
+    maker, service, activated, config = case
+    raw = input_bytes(_large_rows())
+    assert len(raw) > 1024**2
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 2 * 1024**2,
+            "max_total_compressed_bytes": 8 * 1024**2,
+        }
+    )
+    config.upload.max_file_size_mb = 100
+    async with maker() as db:
+        created = await service.create(
+            activated.dashboard_id,
+            BatchCreateRequest(
+                members=(
+                    BatchInput(filename="large.csv", extension=FileExtensionEnum.CSV),
+                )
+            ),
+            db,
+        )
+
+        async def chunks():
+            for offset in range(0, len(raw), 8192):
+                yield raw[offset : offset + 8192]
+
+        await service.upload_member(
+            activated.dashboard_id,
+            created.id,
+            created.members[0].id,
+            chunks(),
+            "text/csv",
+            db,
+        )
+        admitted = await service.finalize(activated.dashboard_id, created.id, db)
+    assert admitted.status == State.QUEUED
+
+    # Both the managed bound and the legacy cap drop below the prepared input.
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 1,
+            "max_total_compressed_bytes": 1,
+            "max_member_expanded_bytes": 1,
+            "max_total_expanded_bytes": 1,
+            "max_intermediate_bytes": 1,
+            "max_aggregate_rows": 1,
+        }
+    )
+    config.upload.max_file_size_mb = 1
+    result = await publication.run(case, admitted)
+
+    assert result.status == State.COMPLETED, result.error
+    assert result.result is not None
+    assert result.result.counts.source_rows == 5_000
 
 
 async def test_worker_pass_under_a_changed_deployment_uses_the_admitted_budget(
@@ -1353,29 +1584,72 @@ async def test_capabilities_route_resolves_and_publishes_the_allow_listed_fields
     assert response.headers["cache-control"] == "private, no-store"
 
 
-async def test_capabilities_reflect_the_legacy_compressed_minimum(api_case):
-    """The advertised member bound is the deployed upload cap when it is smaller."""
+@pytest.mark.parametrize("direction", ["legacy-smaller", "managed-smaller"])
+async def test_capabilities_publish_the_value_a_new_admission_freezes(
+    api_case, direction
+):
+    """The advertised member bound is exactly what the next admission stores."""
     client, base, case = api_case
-    config = case[3]
+    maker, _, _, config = case
+    if direction == "legacy-smaller":
+        managed = 200 * 1024**2
+        cap_mb = 10
+    else:
+        managed = 10 * 1024**2
+        cap_mb = 100
     config.managed_batch = config.managed_batch.model_copy(
         update={
-            "max_member_compressed_bytes": 200 * 1024**2,
+            "max_member_compressed_bytes": managed,
             "max_total_compressed_bytes": 512 * 1024**2,
         }
     )
-    # ``upload.max_file_size`` (10 MiB) is the smaller bound, so the effective
-    # per-member compressed limit must be 10 MiB, not the managed 200 MiB.
-    config.upload.max_file_size_mb = 10
+    config.upload.max_file_size_mb = cap_mb
 
     response = await client.get(base + "/ingestion-batches/capabilities")
 
     assert response.status_code == 200, response.text
     value = response.json()
-    assert config.max_file_size == 10 * 1024**2
-    assert value["max_member_compressed_bytes"] == 10 * 1024**2
-    assert value["max_member_compressed_bytes"] == min(
-        config.max_file_size, 200 * 1024**2
+    advertised = value["max_member_compressed_bytes"]
+    assert advertised == min(cap_mb * 1024**2, managed)
+    accepted = await _create_one_member(client, base)
+    assert (
+        await _stored_policy(maker, UUID(accepted["id"]))
+    )["max_member_compressed_bytes"] == advertised
+
+
+async def test_new_admissions_see_changed_settings_while_accepted_batches_keep_theirs(
+    api_case,
+):
+    """A settings change applies to the next admission only."""
+    client, base, case = api_case
+    maker, _, _, config = case
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 2 * 1024**2,
+            "max_total_compressed_bytes": 8 * 1024**2,
+        }
     )
+    config.upload.max_file_size_mb = 100
+    first = await _create_one_member(client, base)
+    assert (
+        await _stored_policy(maker, UUID(first["id"]))
+    )["max_member_compressed_bytes"] == 2 * 1024**2
+
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "max_member_compressed_bytes": 3 * 1024**2,
+            "max_total_compressed_bytes": 8 * 1024**2,
+        }
+    )
+    config.upload.max_file_size_mb = 1
+    second = await _create_one_member(client, base)
+
+    assert (
+        await _stored_policy(maker, UUID(second["id"]))
+    )["max_member_compressed_bytes"] == 1 * 1024**2
+    assert (
+        await _stored_policy(maker, UUID(first["id"]))
+    )["max_member_compressed_bytes"] == 2 * 1024**2
 
 
 async def test_capabilities_authorization_for_editor_and_viewer(api_case):

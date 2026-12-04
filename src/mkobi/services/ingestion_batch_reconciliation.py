@@ -55,7 +55,7 @@ class IngestionBatchReconciler:
             # Recovery delivery derives its broker timeout from the accepted
             # snapshot, exactly like the initial delivery, and clamps it to the
             # remaining persisted lifetime through the shared deadline helper.
-            policy = admitted_execution_policy(batch, self.config.managed_batch)
+            policy = admitted_execution_policy(batch, self.config)
             now = await db.scalar(select(func.clock_timestamp()))
             now_mono = time.monotonic()
             deadline = effective_deadline(

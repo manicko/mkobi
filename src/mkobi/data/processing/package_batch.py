@@ -50,7 +50,6 @@ from mkobi.models.ingestion_batch import (
     PreparedMember,
     bounded_header,
     effective_chunk_rows,
-    effective_member_compressed_bytes,
 )
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
@@ -720,7 +719,6 @@ def prepare_batch(
     staging: BatchStaging,
     settings: ManagedBatchSettings,
     *,
-    max_file_size: int | None = None,
     on_member_prepared: Callable[[PreparedMember], None] | None = None,
     check_cancelled: Callable[[], None] | None = None,
 ) -> PreparedBatch:
@@ -728,10 +726,10 @@ def prepare_batch(
 
     ``settings`` supplies live tuning only: the reader chunk size, itself capped by
     the admitted aggregate row budget. Every workload ceiling comes from the
-    admission's frozen policy, so an accepted batch keeps the bounds it was
-    admitted under. ``max_file_size`` is the deployment-wide upload cap, applied as
-    the same per-member compressed minimum the upload path uses; a caller with no
-    upload context states ``None``.
+    admission's resolved policy, whose per-member compressed bound is already
+    effective for its version: a version 2 snapshot is authoritative and a version
+    1 or NULL row already took the live legacy minimum in the shared resolver. No
+    live upload cap is read here.
     """
     if claim.batch_id != admission.id or staging.root != staging.base / str(
         admission.id
@@ -772,7 +770,7 @@ def prepare_batch(
         for chart in definition.charts
     )
     policy = admission.policy
-    member_compressed_limit = effective_member_compressed_bytes(policy, max_file_size)
+    member_compressed_limit = policy.max_member_compressed_bytes
     budget = _Budget(
         policy, effective_chunk_rows(policy, settings.chunk_rows), check_cancelled
     )

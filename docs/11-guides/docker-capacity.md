@@ -92,25 +92,40 @@ An accepted batch freezes its workload budget in the
 `ingestion_batches.accepted_execution_policy` JSONB column: a versioned, closed
 snapshot written in the same transaction as the admission deadlines. Upload,
 preparation, publication and the worker read those bounds from the snapshot, so
-changing a key only affects batches accepted afterwards. A row accepted before
-the snapshot (column `NULL`) follows the explicit legacy path and keeps tracking
-the live values for its remaining lifetime.
+changing a key only affects batches accepted afterwards.
+
+The snapshot carries the version that states how its per-member compressed bound
+is read:
+
+- **Version 2** is what a new admission writes. Its member bound is the
+  *effective* bound at admission: `min(UPLOAD__MAX_FILE_SIZE_MB at admission,
+  MAX_MEMBER_COMPRESSED_BYTES)`. Upload and preparation use that stored value as
+  is, so moving `UPLOAD__MAX_FILE_SIZE_MB` never narrows an accepted batch.
+- **Version 1** rows (accepted before the effective snapshot) store the managed
+  bound alone and keep the explicit legacy resolution
+  `min(live UPLOAD__MAX_FILE_SIZE_MB, stored bound)`.
+- A row accepted before the snapshot existed (column `NULL`) follows the
+  documented legacy path and keeps tracking the live managed values under the
+  live upload cap for its remaining lifetime.
 
 | Key | Per batch | Read by |
 | --- | --- | --- |
-| `MAX_MEMBER_COMPRESSED_BYTES` | snapshotted | upload and preparation, applied as `min(UPLOAD__MAX_FILE_SIZE_MB, admitted)` |
+| `MAX_MEMBER_COMPRESSED_BYTES` | snapshotted: version 2 as the effective bound, version 1 as the managed bound | upload and preparation; version 2 uses the stored value, version 1 applies `min(UPLOAD__MAX_FILE_SIZE_MB, stored)` |
 | `MAX_TOTAL_COMPRESSED_BYTES` | snapshotted | upload and preparation |
 | `MAX_MEMBER_EXPANDED_BYTES` | snapshotted | preparation |
 | `MAX_TOTAL_EXPANDED_BYTES` | snapshotted | preparation |
 | `MAX_INTERMEDIATE_BYTES` | snapshotted | preparation |
 | `MAX_AGGREGATE_ROWS` | snapshotted | preparation row budget and the publication chunk cap |
 | `JOB_TIMEOUT_SECONDS` | snapshotted as the execution duration | worker execution bound and the status observation hint |
-| `MAX_MEMBERS` | applied once at admission, not stored | admission gate |
+| `MAX_MEMBERS` | applied at admission, not stored | admission gate and the managed upload quota |
 | `CHUNK_ROWS` | live, capped by the admitted row budget | preparation and publication |
 | `ADMISSION_TIMEOUT_SECONDS`, `LIFETIME_SECONDS`, `MAX_ATTEMPTS`, `EXECUTION_LEASE_SECONDS`, `HEARTBEAT_SECONDS`, `LEASE_SAFETY_MARGIN_SECONDS`, `DB_STATEMENT_TIMEOUT_SECONDS`, `DB_LOCK_TIMEOUT_SECONDS` | live | admission, worker and database waits |
 
-`UPLOAD__MAX_FILE_SIZE_MB` is not a managed-batch key: it stays live and is the
-global upload cap the effective per-member compressed minimum is derived from.
+`UPLOAD__MAX_FILE_SIZE_MB` is not a managed-batch key. It is operator policy for
+**new** admissions: the current value is folded into a new version 2 member bound
+at admission, and it is not re-read for an accepted version 2 batch. Version 1
+and `NULL` rows keep it as a live minimum. Capabilities advertise exactly the
+bound a new admission would freeze.
 
 ## Database and Read-Side Controls
 
@@ -340,10 +355,11 @@ DB_CPUS=2.0
   site — and neither is a deployment setting. The legacy single-file upload
   route keeps its own separate 100-per-hour quota and shares no counter with a
   managed batch.
-- **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** The managed envelope binds
-  a full import: member/batch compressed and expanded bytes, intermediate bytes,
-  cumulative rows and the managed deadline. Raising the legacy upload size alone
-  does not widen those bounds.
+- **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** For a new admission the cap
+  also becomes its version 2 per-member bound, but the managed envelope still
+  binds a full import: member/batch compressed and expanded bytes, intermediate
+  bytes, cumulative rows and the managed deadline. Raising the legacy upload size
+  alone does not widen those bounds, and it never widens an accepted batch.
 - A batch that failed and was cleaned up is **terminal**. Its member transfer
   cannot be resumed or replayed; apply the settings, then create a new batch and
   transfer the files again.

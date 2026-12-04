@@ -437,7 +437,7 @@ async def run_ingestion_batch(
         # NULL column follows the one legacy resolution path and an unreadable
         # snapshot is refused, both inside this try so the outcome settles through
         # the owned failure path below instead of escaping the job.
-        policy = admitted_execution_policy(batch, config.managed_batch)
+        policy = admitted_execution_policy(batch, config)
         # One effective deadline: the admitted execution budget placed on the
         # monotonic clock and clamped to the remaining persisted lifetime by the
         # shared helper. It bounds both the settlement discrimination and the
@@ -518,7 +518,6 @@ async def run_ingestion_batch(
                             claim,
                             staging,
                             config.managed_batch,
-                            max_file_size=config.max_file_size,
                             on_member_prepared=lambda member: bridge(progress(member)),
                             check_cancelled=check_cancelled,
                         )

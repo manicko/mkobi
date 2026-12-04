@@ -723,12 +723,12 @@ export interface components {
      * @description The effective upload policy one managed dashboard advertises.
      *
      * These are the only values a client needs to validate a draft admission: the
-     * effective member count, the effective compressed bounds (the admitted
-     * member bound under the deployment upload cap), the input kinds the server
-     * accepts and the admission window. It deliberately publishes no wider
-     * settings, worker topology, credentials or unrelated policy, so the public
-     * contract cannot leak deployment internals. Every bound is resolved from the
-     * same effective-policy derivation a real admission freezes.
+     * effective member count, the effective compressed bounds (the member bound a
+     * new admission would freeze under the live deployment upload cap), the input
+     * kinds the server accepts and the admission window. It deliberately publishes
+     * no wider settings, worker topology, credentials or unrelated policy, so the
+     * public contract cannot leak deployment internals. Every bound is resolved from
+     * the same effective-policy derivation a real admission freezes.
      */
     BatchCapabilities: {
       /** Accepted Extensions */

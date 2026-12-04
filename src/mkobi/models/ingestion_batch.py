@@ -51,16 +51,25 @@ class BatchContract(BaseModel):
 class AcceptedExecutionPolicy(BatchContract):
     """The workload budget one admission freezes for its whole lifetime.
 
-    A stored snapshot is a closed value: ``version`` states its shape before any
-    bound is read, and the inherited ``extra="forbid"`` / ``frozen=True`` contract
-    refuses an unknown field instead of smuggling it into trusted policy. Only the
-    admitted workload bounds are frozen. Deployment tuning that must keep moving
-    -- the execution lease, heartbeat, database timeouts and cleanup pacing -- is
-    deliberately absent, and the live global upload size cap is applied where the
-    per-member compressed bound is used, never stored.
+    ``version`` states what ``max_member_compressed_bytes`` means, and it is the
+    only per-version difference:
+
+    * **version 2** -- the current admission -- stores the *effective* per-member
+      compressed bound: the managed bound under the legacy ``upload.max_file_size``
+      cap that was live at admission. Readers use it as stored, so a later cap
+      change never narrows an accepted batch.
+    * **version 1** -- rows accepted before the effective snapshot -- stores the
+      managed bound alone. Readers still apply the live legacy cap as a minimum,
+      the compatibility path those rows were accepted under.
+
+    Apart from that meaning, a stored snapshot is a closed value: the inherited
+    ``extra="forbid"`` / ``frozen=True`` contract refuses an unknown field instead
+    of smuggling it into trusted policy. Only the admitted workload bounds are
+    frozen. Deployment tuning that must keep moving -- the execution lease,
+    heartbeat, database timeouts and cleanup pacing -- is deliberately absent.
     """
 
-    version: Literal[1]
+    version: Literal[1, 2]
     max_member_compressed_bytes: int = Field(gt=0)
     max_total_compressed_bytes: int = Field(gt=0)
     max_member_expanded_bytes: int = Field(gt=0)
@@ -113,16 +122,16 @@ def accepted_execution_policy_of(
     return stored
 
 
-def execution_policy_snapshot(limits: WorkloadBudgetSource) -> AcceptedExecutionPolicy:
-    """The workload snapshot a new admission freezes from the live managed bounds.
-
-    The very same derivation resolves a stored NULL policy, which predates the
-    snapshot and follows the live bounds exactly as a new admission does. That is
-    the one legacy path: no historical value is fabricated and no row is backfilled.
-    """
+def _policy_from_limits(
+    limits: WorkloadBudgetSource,
+    *,
+    version: Literal[1, 2],
+    max_member_compressed_bytes: int,
+) -> AcceptedExecutionPolicy:
+    """One workload value from the live managed bounds and a stated member bound."""
     return AcceptedExecutionPolicy(
-        version=1,
-        max_member_compressed_bytes=limits.max_member_compressed_bytes,
+        version=version,
+        max_member_compressed_bytes=max_member_compressed_bytes,
         max_total_compressed_bytes=limits.max_total_compressed_bytes,
         max_member_expanded_bytes=limits.max_member_expanded_bytes,
         max_total_expanded_bytes=limits.max_total_expanded_bytes,
@@ -132,27 +141,72 @@ def execution_policy_snapshot(limits: WorkloadBudgetSource) -> AcceptedExecution
     )
 
 
-def execution_policy_of(
-    payload: dict[str, Any] | None, limits: WorkloadBudgetSource
-) -> AcceptedExecutionPolicy:
-    """The admitted workload policy of one batch, resolving a legacy NULL row."""
-    stored = accepted_execution_policy_of(payload)
-    return stored if stored is not None else execution_policy_snapshot(limits)
+def execution_policy_snapshot(limits: WorkloadBudgetSource) -> AcceptedExecutionPolicy:
+    """The live managed bounds as a version 1 value: the legacy NULL resolution.
 
-
-def effective_member_compressed_bytes(
-    policy: AcceptedExecutionPolicy, live_max_file_size_bytes: int | None = None
-) -> int:
-    """The one per-member compressed bound: the admitted limit under the live cap.
-
-    The admitted limit is the frozen managed budget; ``upload.max_file_size`` is
-    the deployment-wide upload cap, applied as the same minimum by the upload path
-    and by preparation. A caller with no upload context states ``None`` and keeps
-    the admitted bound alone.
+    A NULL row predates the snapshot and follows the live bounds exactly as it
+    always did. That is the one legacy path: no historical value is fabricated and
+    no row is backfilled. A new admission freezes
+    :func:`effective_execution_policy_snapshot` instead.
     """
-    if live_max_file_size_bytes is None:
-        return policy.max_member_compressed_bytes
-    return min(live_max_file_size_bytes, policy.max_member_compressed_bytes)
+    return _policy_from_limits(
+        limits,
+        version=1,
+        max_member_compressed_bytes=limits.max_member_compressed_bytes,
+    )
+
+
+def effective_execution_policy_snapshot(
+    limits: WorkloadBudgetSource, live_max_file_size_bytes: int
+) -> AcceptedExecutionPolicy:
+    """The version 2 snapshot a new admission freezes, with its effective bound.
+
+    The per-member compressed bound is the managed budget under the legacy upload
+    cap that is live at admission -- the same ``min`` the legacy upload route
+    enforces. Storing the effective value is what keeps an accepted batch usable
+    when a deployment later moves that cap. The other bounds have no legacy lower
+    bound and are frozen as the managed values.
+    """
+    return _policy_from_limits(
+        limits,
+        version=2,
+        max_member_compressed_bytes=min(
+            live_max_file_size_bytes, limits.max_member_compressed_bytes
+        ),
+    )
+
+
+def execution_policy_of(
+    payload: dict[str, Any] | None,
+    limits: WorkloadBudgetSource,
+    live_max_file_size_bytes: int,
+) -> AcceptedExecutionPolicy:
+    """The effective workload policy of one batch, resolved in this one place.
+
+    The stored version decides the per-member compressed bound, and this is the
+    only place that rule exists:
+
+    * a version 2 payload is already effective and is returned unchanged;
+    * a version 1 payload keeps ``min(live upload cap, stored managed bound)``;
+    * a NULL payload resolves through the live managed bounds under the same live
+      legacy minimum, the documented legacy path.
+
+    Callers use the returned ``max_member_compressed_bytes`` directly and never
+    re-apply a live cap, so a version 2 batch cannot be narrowed after acceptance.
+    """
+    stored = accepted_execution_policy_of(payload)
+    if stored is None:
+        stored = execution_policy_snapshot(limits)
+    if stored.version == 2:
+        return stored
+    resolved: AcceptedExecutionPolicy = stored.model_copy(
+        update={
+            "max_member_compressed_bytes": min(
+                live_max_file_size_bytes, stored.max_member_compressed_bytes
+            )
+        }
+    )
+    return resolved
 
 
 def effective_chunk_rows(policy: AcceptedExecutionPolicy, live_chunk_rows: int) -> int:
@@ -681,17 +735,17 @@ class BatchCapabilities(BatchContract):
     """The effective upload policy one managed dashboard advertises.
 
     These are the only values a client needs to validate a draft admission: the
-    effective member count, the effective compressed bounds (the admitted
-    member bound under the deployment upload cap), the input kinds the server
-    accepts and the admission window. It deliberately publishes no wider
-    settings, worker topology, credentials or unrelated policy, so the public
-    contract cannot leak deployment internals. Every bound is resolved from the
-    same effective-policy derivation a real admission freezes.
+    effective member count, the effective compressed bounds (the member bound a
+    new admission would freeze under the live deployment upload cap), the input
+    kinds the server accepts and the admission window. It deliberately publishes
+    no wider settings, worker topology, credentials or unrelated policy, so the
+    public contract cannot leak deployment internals. Every bound is resolved from
+    the same effective-policy derivation a real admission freezes.
     """
 
     max_members: int = Field(ge=1)
-    #: The per-member compressed bound after the live ``upload.max_file_size``
-    #: cap is applied -- the same legacy minimum the upload path enforces.
+    #: The effective per-member compressed bound a new admission freezes: the
+    #: managed bound under the deployment upload cap that is live right now.
     max_member_compressed_bytes: int = Field(gt=0)
     max_total_compressed_bytes: int = Field(gt=0)
     accepted_extensions: tuple[FileExtensionEnum, ...]
