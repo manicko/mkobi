@@ -7,7 +7,7 @@ Access is restricted and requires authentication.
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +29,7 @@ from mkobi.api.schemas.responses import (
 )
 from mkobi.core.permissions import check_dashboard_access
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
+from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.layout import (
     LayoutRead,
     LayoutUpdate,
@@ -154,13 +155,8 @@ async def get_layouts_endpoint(
     accessible_dashboards: list[UUID] | None = Depends(
         get_accessible_dashboard_ids
     ),
-    skip: int = Query(0, ge=0, description="Number of records to skip for pagination"),
-    limit: int = Query(
-        100,
-        ge=1,
-        le=1000,
-        description="Maximum number of records (max. 1000)",
-    ),
+    skip: int = list_skip_query(),
+    limit: int = list_limit_query(),
 ) -> list[LayoutRead]:
     """Get list of layouts.
 

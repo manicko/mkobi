@@ -20,6 +20,7 @@ from mkobi.api.deps import (
 from mkobi.api.schemas.responses import admin_responses
 from mkobi.core.logging_config import get_logger
 from mkobi.models.enums import ErrorCode, ProcessingStatus
+from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.processing_logs import ProcessingLogFilter, ProcessingLogRead
 from mkobi.models.user import UserRead
 from mkobi.services.processing_log_service import ProcessingLogService
@@ -54,17 +55,8 @@ async def get_logs_endpoint(
         None,
         description="Filter by end date (started_at)",
     ),
-    skip: int = Query(
-        0,
-        ge=0,
-        description="Number of records to skip for pagination",
-    ),
-    limit: int = Query(
-        100,
-        ge=1,
-        le=1000,
-        description="Maximum number of records (max. 1000)",
-    ),
+    skip: int = list_skip_query(),
+    limit: int = list_limit_query(),
     _current_user: UserRead = Depends(require_admin_role),
     db: AsyncSession = Depends(get_db_dependency),
     log_service: ProcessingLogService = Depends(get_processing_log_service),

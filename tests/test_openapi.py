@@ -515,3 +515,65 @@ class TestOpenAPIContractGeneration:
         stale_before = stale.read_bytes()
         assert check_openapi_document(stale) == 1
         assert stale.read_bytes() == stale_before
+
+
+class TestSharedListPaginationContractOpenAPI:
+    """The published document carries the one shared list-pagination contract.
+
+    ``DEFAULT_LIST_LIMIT``/``MAX_LIST_LIMIT``/``DEFAULT_LIST_SKIP`` are the single
+    authority for the twelve list endpoints. Two representative operations must
+    publish exactly those values, and the deliberately distinct package catalog
+    must not be folded into the shared contract.
+    """
+
+    def _parameters(self, path: str) -> dict[str, dict[str, Any]]:
+        from mkobi.main import app
+
+        schema = app.openapi()
+        return {
+            parameter["name"]: parameter
+            for parameter in schema["paths"][path]["get"]["parameters"]
+        }
+
+    def test_representative_routes_publish_the_shared_defaults_and_range(self) -> None:
+        """Both representative routes publish 0/100 defaults and the 1000 maximum."""
+        from mkobi.app import API_PREFIX
+        from mkobi.models.list_pagination import (
+            DEFAULT_LIST_LIMIT,
+            DEFAULT_LIST_SKIP,
+            LIST_LIMIT_DESCRIPTION,
+            MAX_LIST_LIMIT,
+        )
+
+        for path in (
+            f"{API_PREFIX}/admin/users",
+            f"{API_PREFIX}/admin/logs/",
+        ):
+            parameters = self._parameters(path)
+            skip = parameters["skip"]["schema"]
+            limit = parameters["limit"]["schema"]
+
+            assert skip["default"] == DEFAULT_LIST_SKIP
+            assert skip["minimum"] == 0
+            assert limit["default"] == DEFAULT_LIST_LIMIT
+            assert limit["minimum"] == 1
+            assert limit["maximum"] == MAX_LIST_LIMIT
+            assert limit["description"] == LIST_LIMIT_DESCRIPTION
+
+    def test_distinct_catalogue_contract_is_not_folded_into_the_shared_defaults(
+        self,
+    ) -> None:
+        """The package catalog publishes its own offset/20/100 contract."""
+        from mkobi.app import API_PREFIX
+        from mkobi.models.list_pagination import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
+
+        parameters = self._parameters(f"{API_PREFIX}/dashboards/packages")
+        assert "skip" not in parameters
+
+        offset = parameters["offset"]["schema"]
+        limit = parameters["limit"]["schema"]
+        assert offset["default"] == 0
+        assert limit["default"] == 20
+        assert limit["maximum"] == 100
+        assert limit["default"] != DEFAULT_LIST_LIMIT
+        assert limit["maximum"] != MAX_LIST_LIMIT

@@ -8,7 +8,7 @@ Create, update and delete operations are available only to owners.
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,6 +39,7 @@ from mkobi.models.dashboard import (
     DashboardSummary,
 )
 from mkobi.models.enums import ErrorCode, DashboardPermission
+from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.user import UserRead
 from mkobi.services.dashboard_service import DashboardService
 from mkobi.utils.exceptions import AppException
@@ -61,13 +62,8 @@ async def get_dashboards_admin_endpoint(
     admin_user: AdminUser,
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_service: DashboardService = Depends(get_dashboard_service),
-    skip: int = Query(0, ge=0, description="Number of records to skip for pagination"),
-    limit: int = Query(
-        100,
-        ge=1,
-        le=1000,
-        description="Maximum number of records (max. 1000)",
-    ),
+    skip: int = list_skip_query(),
+    limit: int = list_limit_query(),
 ) -> list[DashboardAdmin]:
     """Get all dashboards for admin panel.
 
@@ -212,13 +208,8 @@ async def get_my_dashboards_endpoint(
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_service: DashboardService = Depends(get_dashboard_service),
-    skip: int = Query(0, ge=0, description="Number of records to skip for pagination"),
-    limit: int = Query(
-        100,
-        ge=1,
-        le=1000,
-        description="Maximum number of records (max. 1000)",
-    ),
+    skip: int = list_skip_query(),
+    limit: int = list_limit_query(),
 ) -> list[DashboardSummary]:
     """Get user dashboards.
 

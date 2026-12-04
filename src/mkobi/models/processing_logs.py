@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict
 from uuid import UUID
 
 from mkobi.models.enums import ProcessingStatus
+from mkobi.models.list_pagination import DEFAULT_LIST_LIMIT, DEFAULT_LIST_SKIP
 
 
 class ProcessingLogFilter(BaseModel):
@@ -12,8 +13,8 @@ class ProcessingLogFilter(BaseModel):
     status: ProcessingStatus | None = None
     date_from: datetime | None = None
     date_to: datetime | None = None
-    skip: int = 0
-    limit: int = 100
+    skip: int = DEFAULT_LIST_SKIP
+    limit: int = DEFAULT_LIST_LIMIT
 
     model_config = ConfigDict(
         from_attributes=True,

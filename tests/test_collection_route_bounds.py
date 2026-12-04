@@ -14,6 +14,7 @@ deliberate, reviewable act.
 
 from typing import Any, get_origin
 
+import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
@@ -121,6 +122,33 @@ def _has_upper_bound(route: APIRoute) -> bool:
         if type(meta).__name__ == "Le" and getattr(meta, "le", None) is not None:
             return True
     return False
+
+
+def _query_parameter(route: APIRoute, name: str):
+    """Return the named query parameter of a route, or None."""
+    for param in route.dependant.query_params:
+        if param.name == name:
+            return param
+    return None
+
+
+def _route_for_path(app: FastAPI, path: str) -> APIRoute:
+    """Return the route whose full path equals ``path``."""
+    for route in app.routes:
+        if isinstance(route, APIRoute) and route.path == path:
+            return route
+    raise AssertionError(f"route not found: {path}")
+
+
+def _limit_maximum(route: APIRoute) -> int | None:
+    """Return the numeric maximum published on a route's ``limit``, if any."""
+    limit = _limit_parameter(route)
+    if limit is None:
+        return None
+    for meta in getattr(limit.field_info, "metadata", ()):
+        if type(meta).__name__ == "Le":
+            return getattr(meta, "le", None)
+    return None
 
 
 class TestCollectionRoutesAreBounded:
@@ -298,3 +326,87 @@ class TestProcessingLogsUnchanged:
             if type(meta).__name__ == "Le"
         ]
         assert maxima == [1000]
+
+
+# Two representative routes that share the centralized ``skip``/``limit``
+# contract: the admin user list and the processing-log list. Each entry is the
+# path the HTTP client uses (the fixture base URL already carries the API
+# prefix) and the full route path used for live introspection.
+_REPRESENTATIVE_LIST_ROUTES: tuple[tuple[str, str], ...] = (
+    ("/admin/users", f"{API_PREFIX}/admin/users"),
+    ("/admin/logs/", f"{API_PREFIX}/admin/logs/"),
+)
+
+
+class TestSharedListPaginationContract:
+    """The shared pagination defaults and bounds survive the centralization."""
+
+    @pytest.mark.parametrize("_request_path, route_path", _REPRESENTATIVE_LIST_ROUTES)
+    def test_representative_route_publishes_the_shared_defaults(
+        self, _request_path: str, route_path: str
+    ) -> None:
+        """A representative route still defaults ``skip``/``limit`` to 0/100."""
+        from mkobi.models.list_pagination import (
+            DEFAULT_LIST_LIMIT,
+            DEFAULT_LIST_SKIP,
+            MAX_LIST_LIMIT,
+        )
+
+        route = _route_for_path(application, route_path)
+        skip = _query_parameter(route, "skip")
+        limit = _query_parameter(route, "limit")
+        assert skip is not None, f"{route_path} has no skip parameter"
+        assert limit is not None, f"{route_path} has no limit parameter"
+        assert skip.field_info.default == DEFAULT_LIST_SKIP
+        assert limit.field_info.default == DEFAULT_LIST_LIMIT
+        assert _limit_maximum(route) == MAX_LIST_LIMIT
+
+    @pytest.mark.parametrize("request_path, _route_path", _REPRESENTATIVE_LIST_ROUTES)
+    async def test_representative_route_accepts_the_maximum_limit(
+        self, authenticated_client, request_path: str, _route_path: str
+    ) -> None:
+        """A ``limit`` equal to the shared maximum is accepted, not refused."""
+        from mkobi.models.list_pagination import MAX_LIST_LIMIT
+
+        response = await authenticated_client.get(
+            request_path, params={"limit": MAX_LIST_LIMIT}
+        )
+        assert response.status_code == 200
+
+    @pytest.mark.parametrize("request_path, _route_path", _REPRESENTATIVE_LIST_ROUTES)
+    async def test_representative_route_rejects_one_past_the_maximum(
+        self, authenticated_client, request_path: str, _route_path: str
+    ) -> None:
+        """A ``limit`` one above the shared maximum is a validation failure."""
+        from mkobi.models.list_pagination import MAX_LIST_LIMIT
+
+        response = await authenticated_client.get(
+            request_path, params={"limit": MAX_LIST_LIMIT + 1}
+        )
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize("request_path, _route_path", _REPRESENTATIVE_LIST_ROUTES)
+    async def test_representative_route_rejects_a_zero_limit(
+        self, authenticated_client, request_path: str, _route_path: str
+    ) -> None:
+        """The shared ``limit`` minimum of 1 still refuses ``limit=0``."""
+        response = await authenticated_client.get(
+            request_path, params={"limit": 0}
+        )
+        assert response.status_code == 422
+
+
+class TestDistinctCatalogueContractRetained:
+    """The package catalog keeps a deliberately different pagination contract."""
+
+    def test_catalogue_keeps_its_own_offset_and_page_bound(self) -> None:
+        """``offset``/20/100 stays local; it is not the shared 0/100/1000 pair."""
+        route = _route_for_path(application, f"{API_PREFIX}/dashboards/packages")
+        assert _query_parameter(route, "skip") is None
+        offset = _query_parameter(route, "offset")
+        limit = _query_parameter(route, "limit")
+        assert offset is not None
+        assert limit is not None
+        assert offset.field_info.default == 0
+        assert limit.field_info.default == 20
+        assert _limit_maximum(route) == 100

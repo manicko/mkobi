@@ -21,7 +21,7 @@ import { useQuery } from '@tanstack/react-query'
 import { listDashboardPackages } from '../api/dashboardPackageApi'
 import type { DashboardPackageCatalogPage } from './dashboardPackage.types'
 
-/** One page of 20: the server default, and the only size the picker renders. */
+/** One page of 20: a client page preference, and the only size the picker renders. */
 export const PACKAGE_CATALOG_PAGE_SIZE = 20
 
 /** The transport may take a shape we do not control; keep only well-formed rows. */
