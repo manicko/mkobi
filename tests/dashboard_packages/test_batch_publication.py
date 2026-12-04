@@ -1593,4 +1593,3 @@ async def test_cancelled_execution_never_commits_partial_publication(
     assert result.status == State.CANCELLED
     assert result.result is None and result.progress < 100
     assert await snapshot(managed_case) == before
-

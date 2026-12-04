@@ -830,4 +830,3 @@ async def test_legacy_null_policy_follows_the_live_duration_for_delivery(
     )
     await IngestionBatchReconciler(config)._deliver(created.id, maker)
     assert calls[-1][1] == 7
-
