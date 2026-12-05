@@ -388,10 +388,10 @@ GitHub renders a check as `<workflow name> / <job name>`; the workflow is named 
 ### Compose stacks, image builds and teardown
 
 - A CI clone is a normal checkout, so the Makefile reports `Isolated = false` and uses the documented project names `mkobi` (development/tools) and `mkobi-test` (test stack). The workflow passes those project names explicitly; it does not invent a CI-only project.
-- The static/frontend job runs host-side `uv` and `npm` gates against the frozen locks and does not start a Compose project; its `lint`/`typecheck` tool containers are short-lived `docker compose run --rm` invocations, so there is no stack to tear down.
+- `ci-static-and-frontend` provisions `.env`, runs `uv-sync` and the npm frontend gates on the host, and runs `lint`/`typecheck` in short-lived `docker compose run --rm --no-deps tools` containers on the `mkobi` project after an explicit `build tools` step. The tools containers are short-lived, but the job still ends with an `if: always()` teardown of `mkobi` (`down -v --remove-orphans`) that runs on failure.
 - The test stack builds `test-app` and `test-migrate` from the checked-out tree, so the gates grade the candidate revision, not a prebuilt image.
 - `migration-check` runs `alembic check`; on a non-isolated clone that does not migrate `bidb_test`, which is why the explicit `test-migrate` upgrade step precedes it. A lock refusal surfaces as a migration verdict, not a drift verdict.
-- Only the backend job starts the Compose test stack and tears down `mkobi-test`; it ends with an `if: always()` teardown using `down -v --remove-orphans`, including on failure.
+- The backend job starts the Compose test stack and tears down `mkobi-test`; it ends with an `if: always()` teardown using `down -v --remove-orphans`, including on failure.
 
 ### Local evidence and hosted-pilot criteria
 

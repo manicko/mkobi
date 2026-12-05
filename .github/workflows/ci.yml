@@ -83,6 +83,13 @@ jobs:
       - name: Install the locked frontend dependencies
         run: pwsh -NoProfile -File ./Makefile.ps1 fe-install
 
+      # `docker compose run` must not rely on an implicit build on the runner.
+      - name: Build the checked-out tools image
+        run: |
+          docker compose -p mkobi --env-file .env \
+            -f docker/docker-compose.yml -f docker/docker-compose.override.yml \
+            build tools
+
       - name: Backend lint
         run: pwsh -NoProfile -File ./Makefile.ps1 lint
 
@@ -101,6 +108,13 @@ jobs:
       - name: Frontend build
         if: always()
         run: pwsh -NoProfile -File ./Makefile.ps1 fe-build
+
+      - name: Tear down the development stack
+        if: always()
+        run: |
+          docker compose -p mkobi --env-file .env \
+            -f docker/docker-compose.yml -f docker/docker-compose.override.yml \
+            down -v --remove-orphans || true
 
   ci-backend-tests:
     name: ci-backend-tests
