@@ -68,10 +68,12 @@ acceptance_criteria:
     remain unchanged.
 
 # Evidence (recorded by DeepSeek V4.1 Flash, 2026-12-05; base commit bf1fa31c):
-# - tests/test_makefile_worktree_isolation.py: 30 tests pass.
-# - tests/test_makefile_worktree_provisioning.py: 15 tests pass.
+# - 31 isolation + 15 provisioning = 46 passed at HEAD (471ff951).
 # - The removal guard fires before any Docker query; the refusal tests assert that
 #   no ownership/teardown message is produced before the guard verdict.
-# - Operator Desktop removal of a clean-but-unmerged worktree is PENDING: it was
-#   not performed by an agent and is NOT claimed as verified here. It remains an
-#   operator-owned acceptance step to record separately.
+# - The unit tests cover the guard and purge logic (integration evidence, a
+#   non-HEAD target, changed tip and squash paths).
+# - PENDING (operator-owned / not performed; NOT claimed as verified):
+#   (a) a real disposable `git-wt merge` through the pre-merge hook for 254;
+#   (b) native Desktop removal followed by a post-removal `worktree-purge` E2E;
+#   (c) operator Desktop removal of a clean-but-unmerged worktree.

@@ -61,5 +61,6 @@ acceptance_criteria:
 
 # Evidence (recorded by DeepSeek V4.1 Flash, 2026-12-05; commit 35ba5063):
 # - Full frontend gate `npm run test`: exit 0.
-# - 100 test files / 1962 tests, 114.7 s wall-clock, maxWorkers: 4.
+# - 100 test files / 1962 tests, 114.7 s wall-clock, maxWorkers: 4
+#   (counts in .ai/tmp/fe-test-gate.log).
 # - Coverage thresholds met.

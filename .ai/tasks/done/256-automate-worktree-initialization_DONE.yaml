@@ -90,4 +90,7 @@ acceptance_criteria:
 # - Cold `npm ci` and `uv sync --frozen` are confirmed by file timestamps.
 # - Gates in that worktree: fe-lint, fe-build (2190 modules), typecheck (151
 #   files), test-fast (139 tests), test-select (40 tests).
-# - test-down: clean (no leaked containers or volumes).
+# - test-down removed the stack's containers and network and, by design, retained
+#   its volumes: mkobi-test-clever-mountain-f2abc7a1_test_postgres19_data and
+#   mkobi-test-clever-mountain-f2abc7a1_test_redis_data still exist
+#   (`down --remove-orphans`, no -v).
