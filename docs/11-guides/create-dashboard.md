@@ -353,8 +353,8 @@ When a file is uploaded, the following happens automatically:
 5. File is moved to final location
 6. Background job is enqueued
 7. The background worker (`data_worker.py`):
-   - Parses CSV using Polars with processing config settings (separator, encoding, column_types)
-   - Applies transformations (decimal separator, column renames, computed fields)
+   - Parses CSV using Polars with the parse-time processing config settings (separator, encoding)
+   - Applies post-read transformations (column-type casts from `column_types`, decimal separator, column renames, computed fields)
    - Applies processing config (filters, aggregations, YoY, custom metrics)
    - For each graph, performs GROUP BY on `graph.dimensions + dashboard.filter.names`
    - Stores results in `aggregated_data` table

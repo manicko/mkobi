@@ -201,6 +201,16 @@ synchronous, read-only projection over already-accepted state: the trusted
 binding, the two scoped query responses, the active palette and the shared label
 resolver. It issues no request and never mutates its input.
 
+**Known limitation — dashboard PDF export (D-A).** For a populated managed
+fixture the dashboard PDF export currently refuses with `render_failed` ("A chart
+could not be rendered for export."). The refusal reproduces identically on the
+pre-upgrade Plotly baseline and on the current Plotly v4 runtime, with no CSP
+violation, while a direct `Plotly.toImage` call at the PDF viewport succeeds for
+every chart in the same fixture. It is therefore a pre-existing
+app-orchestration defect, not a Plotly v4 regression; PNG export is unaffected.
+The defect is recorded for a follow-up task and is deliberately not worked
+around here.
+
 | Stage | Module | Notes |
 | --- | --- | --- |
 | Snapshot (one projection) | `model/managedDashboardExportSnapshot.ts` | Serialized UTF-8 JSON key `mkobi.export.snapshot.v2` (version `2`); excludes actor, session revision and cache keys |

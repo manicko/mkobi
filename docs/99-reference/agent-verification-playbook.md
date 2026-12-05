@@ -96,6 +96,10 @@ is not locked out by one user):
 | Upload | `POST /api/v1/upload/{dashboard_id}` | 100 (per uploader) | 3600s |
 | Client errors | `POST /api/v1/client-errors` | 100 (per peer) | 3600s |
 
+The managed ingestion-batch member `PUT` is **not** this upload row: its
+per-actor allowance and sliding window are owned by
+[Import capacity → Limits and Recovery](../11-guides/docker-capacity.md#limits-and-recovery).
+
 **Backoff expectation.** A `429` carries the RFC 9457 `code`
 `RATE_LIMIT_EXCEEDED` and, when known, a `Retry-After` header. Scripted clients
 must back off for at least `Retry-After`; identifiers are digested (SHA-256

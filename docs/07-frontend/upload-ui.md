@@ -243,8 +243,9 @@ controller: `max_members`, `max_member_compressed_bytes`,
 `admission_timeout_seconds`.
 
 The server's effective policy is the authority. Its default is 64 members, 500 is
-the qualified operator value, and 657 is the ceiling derived from the 2 MiB
-admission request envelope; the browser never mirrors any of them. A draft is
+the operator candidate value whose end-to-end transfer qualification is still
+pending (task 233), and 657 is the ceiling derived from the 2 MiB admission
+request envelope; the browser never mirrors any of them. A draft is
 validated against the advertised member ceiling and accepted input kinds, and the
 advertised compressed bounds are shown beside the picker.
 

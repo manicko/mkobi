@@ -19,7 +19,7 @@ file carries the conclusions. Task 240's PostgreSQL 19 record lives in
 | 237 Node 24 LTS builder | `c923065c` | Accepted; the missing amd64/rollback evidence is recorded here (validator F-6). |
 | 239 Polars 2.2 | `be411800` | Accepted with retirement; the task file was redefined inside the move (validator F-3). |
 | 241 RQ 3 | `dbed9055` | Accepted. |
-| 242 Redis 8.2 | `f5ca28a1` + batch close-out | Accepted conditionally; corrected to a **dev-only** selection in the close-out. |
+| 242 Redis 8.2 | `f5ca28a1` + `a7e94a7f` | Accepted; the close-out correction scoped the pin to development. |
 | 243 Plotly 4 | `5f91b614` | Accepted; PDF half unverified (D-A). |
 
 ---
@@ -33,7 +33,7 @@ file carries the conclusions. Task 240's PostgreSQL 19 record lives in
 | amd64 manifest | `sha256:799beaca4211c16c8f7f2694f74cb730473e3eb1828521ffbd3cc618d3db7b22` | Measured (registry, validator F-6) |
 | Runtime | `node v24.23.0`; `npm 11.21.3` | Observed (inside the pinned image) |
 | Root `package-lock.json` SHA-256 | `2C482E17E07FB3234DDE3ABF37D4B4F639ABA26AAC0AA0885D78EFF1A99B7762` | Measured; unchanged by 237 |
-| Frontend `package-lock.json` SHA-256 | `FD012CB5EE5BA1AE4BD1EF2A5ACBED2F4D77503D5AFF4D4AA1FF0B4814595BA1` | Measured; unchanged by 237 |
+| Frontend `package-lock.json` SHA-256 | `799059991C5730DAEB7A4EC84CA5DA3CC132AD137D3DAA278AF2F0FA052C3583` | Measured at 237 (CRLF checkout; unchanged by 237). Task 243 later rewrote this lock; the current worktree hash is `FD012CB5EE5BA1AE4BD1EF2A5ACBED2F4D77503D5AFF4D4AA1FF0B4814595BA1`. |
 
 **Rollback coordinate (prior builder + prior artefacts):**
 - prior builder line: `node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293` (Measured from `c923065c^:docker/Dockerfile`);
@@ -52,7 +52,7 @@ index digest against the registry.
 | Installed / lock | `polars 1.41.2` (`uv.lock`) | Measured |
 | Candidate | `polars 2.2.0` | Recorded (207/239 evidence) |
 | Verdict | **pinnable** — both arms reproduce equal results | Recorded |
-| Arm result | 440 / 440 tests in each arm; identical 571,683 aggregate rows; max relative difference ≤ 5.7e-16 | Recorded (`validate-batch` re-run / `.ai/tmp/239-evidence`) |
+| Arm result | Both arms reproduce equal results: identical 571,683 aggregate rows; max relative difference ≤ 5.7e-16 | Recorded (`validate-batch` re-run / `.ai/tmp/239-evidence`) |
 | Input `_18` SHA-256 | `5BF0F7C377767C1D4982412C07899DBBB9A95872A7F28C03F353B2199C63D5F2` | Measured over the Theiss inventory |
 | Input `_19` SHA-256 | `38ADD8E083EB27E6B4A77E069FD6244BA137847834C9552C1FE93945F32C426A` | Measured over the Theiss inventory |
 | Lock at stock | `polars 1.41.2`, unchanged by 239 | Measured |

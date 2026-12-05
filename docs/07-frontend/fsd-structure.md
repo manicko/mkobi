@@ -38,7 +38,7 @@ frontend/
 │   └── (static assets)
 ├── src/
 │   ├── main.tsx                          # Entry point
-│   ├── react-plotly.d.ts                 # Plotly.js type declarations
+│   ├── pdfmake.d.ts                      # Narrow pdfmake type declarations
 │   │
 │   ├── app/                              # Application composition layer
 │   │   ├── providers.tsx                 # QueryClient, Router, Theme, Toaster

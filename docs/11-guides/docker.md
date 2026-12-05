@@ -83,14 +83,17 @@ exits 0. `app` depends on it with `condition: service_completed_successfully`.
 | `db` | `postgres:18-bookworm` (production base) / `postgres:19-bookworm` (dev override) | PostgreSQL database | - |
 | `migrate` | `docker/Dockerfile` (`prod`, `dev` in override) | One-shot Alembic migration | — |
 | `app` | `docker/Dockerfile` (`${DOCKER_TARGET:-prod}`, `dev` in override) | FastAPI backend | — |
-| `redis` | `redis:8.2-alpine` | Rate limiting, token revocation, RQ broker | - |
+| `redis` | `redis:7.4-alpine` (production base) / `redis:8.2-alpine` (dev override and test) | Rate limiting, token revocation, RQ broker | — |
 | `rq-worker` | `docker/Dockerfile` (`prod`) | Background processing: uploads, aggregation | — |
 | `frontend` | `docker/Dockerfile.frontend.dev` | Vite dev server with HMR | — (override only) |
 | `tools` | `docker/Dockerfile` (`dev`) | Credential-free lint / format / typecheck runner | `ci` |
 | `nginx` | `nginx:1.30.8-alpine` | Production reverse proxy | `production` |
 
-The test project mirrors this with a `test-` prefix: `test-db`, `test-redis`,
-`test-migrate`, `test-app`.
+The test project mirrors this with a `test-` prefix on the same images: `test-db`,
+`test-redis`, `test-migrate`, `test-app`. Which pin each file selects is owned by
+[Deployment → Development broker](../10-deployment/deployment.md#development-broker-redis-82)
+and [Development database](../10-deployment/deployment.md#development-database-postgresql-19);
+this table is the per-service index.
 
 ### Published Host Ports
 
@@ -125,7 +128,7 @@ Ports are part of a container's configuration, so changing one needs a recreate.
 A port-only recreate preserves the named volumes:
 
 ```powershell
-.\Makefile.ps1 down          # keeps postgres19_data / test_postgres19_data
+.\Makefile.ps1 down          # keeps postgres19_data / test_postgres19_data / redis8_data
 $env:TEST_DB_HOST_PORT = '15434'
 .\Makefile.ps1 test-up
 ```
@@ -145,7 +148,8 @@ to `0.0.0.0` — that would expose PostgreSQL to the network.
 | `postgres_data` | `mkobi_postgres_data` | `/var/lib/postgresql` (PG18+ requirement) | base (production) |
 | `postgres19_data` | `mkobi_postgres19_data` | `/var/lib/postgresql` (PG19 PGDATA at `/var/lib/postgresql/19/docker`) | dev override |
 | `app_data` | `mkobi_app_data` | `/app/data` | base |
-| `redis_data` | `mkobi_redis_data` | `/data` | base |
+| `redis_data` | `mkobi_redis_data` | `/data` | base (production) |
+| `redis8_data` | `mkobi_redis8_data` | `/data` | dev override |
 | `frontend_vite_cache` | `mkobi_frontend_vite_cache` | `/app/node_modules/.vite` | dev override |
 
 The test project owns `mkobi-test_test_postgres19_data` and
@@ -1066,15 +1070,12 @@ cleanup architecture.
 
 ### Docker Image Versions
 
-| Service | Image | Version |
-|---------|-------|---------|
-| db / test-db | postgres | 18-bookworm (production base) / 19-bookworm (dev override and test) |
-| redis / test-redis | redis | 7.4-alpine (production base) / 8.2-alpine (dev override and test) |
-| nginx | nginx | 1.30.8-alpine |
-| frontend-builder / frontend | node | 24-alpine |
-
-To update image versions, check Docker Hub for the latest tags and change them
-in the compose files.
+The per-service image and its base/override selection are listed under
+[Containers](#containers). Digest pins for those images are recorded in
+[Dependency Maintenance → Verified discovery](../10-deployment/dependency-maintenance.md#verified-discovery).
+The frontend builder and development base are Node 24 LTS; see
+[Multi-Stage Build Architecture](#multi-stage-build-architecture). To update an
+image, check Docker Hub for the latest tag and change the compose files.
 
 ## License
 

@@ -36,7 +36,8 @@ This guide covers deployment options for the mkobi BI Dashboard system, from loc
 ### Prerequisites
 
 - Python 3.12+
-- Node.js 20+
+- Node.js 24 LTS (the image and toolchain pins are in
+  [Dependency Maintenance](dependency-maintenance.md#verified-discovery))
 - uv (Python package manager)
 - PostgreSQL 18+ (local or Docker)
 
@@ -581,14 +582,15 @@ This is configured in both `docker/docker-compose.yml` and `docker/docker-compos
 |--------|---------------|---------|--------|-----------|--------|
 | `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals, **daily** (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | bounded by the database, not the 50 GB artefact budget |
 | `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GB** artefact-and-log budget, a **declared** ceiling — nothing currently admits against it; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
-| `redis_data` | `/data` | Task queue + reconciler lease | Yes — `BGSAVE` snapshot `bidb-<stamp>.redis.rdb` (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | small; RQ registries and the lease marker |
+| `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot `bidb-<stamp>.redis.rdb` (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | small; RQ registries and the lease marker |
+| `redis8_data` | `/data` | Task queue + reconciler lease (dev broker, task 242) | No (dev scratch) | n/a | small; recreated on a dev reset |
 
 `app_data` holds **two** classes with different lifecycles and **no** backup:
 uploads are scratch — `process_csv` unlinks the accepted artefact once the job
 reaches a terminal state, and a hard kill leaves it to the stale-age sweep
 (`STALE_FILE_THRESHOLD_HOURS`, default 24 h) — so they are not a backup target.
-Processing logs are retained 90 days. The `postgres_data` and `redis_data`
-volumes are the durability targets; the [Backup and Restore](#backup-and-restore)
+Processing logs are retained 90 days. The production `postgres_data` and
+`redis_data` volumes are the durability targets; the [Backup and Restore](#backup-and-restore)
 section below describes the paired artefacts and the rehearsed restore.
 
 ### Development broker: Redis 8.2
@@ -996,6 +998,13 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml up -d
 `IMAGE_TAG` is read by `migrate`, `app`, `rq-worker` and `nginx` alike, so one
 value moves the whole deployment to an earlier build. `:latest` is deliberately
 never used: it is not a selectable rollback target.
+
+**Managed accepted batches are forward-only across this rollback.** An image
+built before task 220 cannot read a `version: 2` accepted-execution policy and
+refuses those batches as corrupt. Let every accepted `version: 2` batch reach a
+terminal state (or cancel it) before selecting a pre-220 image. The rule and its
+consequence are owned by
+[Import capacity → Frozen per batch vs live](../11-guides/docker-capacity.md#frozen-per-batch-vs-live).
 
 ### Database Migration Rollback
 

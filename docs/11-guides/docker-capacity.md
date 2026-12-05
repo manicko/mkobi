@@ -112,8 +112,9 @@ is read:
 accepted-policy row can only be read by code that understands version 2. An older
 release that knows only `version: 1` treats the stored version as unknown and
 refuses the batch as corrupt. Rolling the application image back therefore
-requires draining (or expiring) the accepted `version: 2` batches first; it is
-the same one-way pattern the [Migration Index-DDL
+requires draining the accepted `version: 2` batches — let each reach a terminal
+state, or cancel/clear it — before selecting the older image; it is the same
+one-way pattern the [Migration Index-DDL
 Policy](../09-database/migration-index-policy.md#63-the-one-way-consequence)
 records for a schema/version rollback. New code reads version 1 and `NULL` rows;
 old code cannot read version 2.
@@ -356,15 +357,17 @@ DB_CPUS=2.0
 - **Member declarations default to 64 and are bounded by the admission JSON
   envelope.** The managed member-transfer quota is per actor and per sliding
   hour, and it allows
-  `max(100, MANAGED_BATCH__MAX_MEMBERS, the admitted member count)` attempts.
-  A full batch therefore needs a **fresh window**: an actor that already spent
-  part of its hour on another batch can still be refused mid-transfer with HTTP
-  429 and `Retry-After`. The floor of 100 and the 3600-second window are
-  internal technical bounds owned by the code — the floor in
+  `max(100, MANAGED_BATCH__MAX_MEMBERS, the persisted expected_members of this batch)`
+  attempts. The managed counter lives in its own `managed-upload:{actor}`
+  namespace, so it never consumes the legacy route's counter. A full batch
+  therefore needs a **fresh window**: an actor that already spent part of its
+  hour on another batch can still be refused mid-transfer with HTTP 429 and
+  `Retry-After`. The floor of 100 and the 3600-second window are internal
+  technical bounds owned by the code — the floor in
   `src/mkobi/models/ingestion_batch.py`, the window at the managed upload call
   site — and neither is a deployment setting. The legacy single-file upload
-  route keeps its own separate 100-per-hour quota and shares no counter with a
-  managed batch.
+  route keeps its own separate `upload:{actor}` 100-per-hour quota and shares no
+  counter with a managed batch.
 - **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** For a new admission the cap
   also becomes its version 2 per-member bound, but the managed envelope still
   binds a full import: member/batch compressed and expanded bytes, intermediate
