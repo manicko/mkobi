@@ -257,3 +257,4 @@ TASKS_TEMPLATE.md
 $null
 backups/
 .ai/tmp/*
+/.worktrees/

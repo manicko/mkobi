@@ -141,3 +141,5 @@ fix_static_calls.py
 mypy_errors.txt
 mypy_output.txt
 test_output*.txt
+.worktrees
+**/.worktrees
