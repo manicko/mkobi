@@ -1,0 +1,84 @@
+id: '256'
+title: Automate native OpenCode worktree environment initialization
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/research/253-worktrunk-open-code-desktop-lifecycle.md
+source_section: Cases 1-7 and Operator-run Desktop lifecycle
+
+description: >-
+  Task 253 verified ready environments after worktree-init but did not prove
+  automatic provisioning before the first agent command. Establish the actual
+  initialization mechanism and, only if necessary, automate the existing
+  Makefile entry point through native OpenCode startup support. A new worktree
+  must be ready for development without manual setup or agent instructions.
+
+execution:
+  - >-
+    Inspect the current Makefile.ps1, project and user OpenCode configuration,
+    Worktrunk configuration and available startup logs. Check the installed
+    Desktop version against official documentation and source for native
+    startup support, configuration precedence, working directory, execution
+    timing and failure handling. Absence of commands.start in project config
+    alone does not prove that initialization is manual. Identify the actual
+    invocation path before changing anything.
+  - >-
+    If automatic initialization already works, retain it and fix only verified
+    gaps. Otherwise connect the documented native OpenCode startup mechanism
+    to the existing worktree-init command in Makefile.ps1. Keep native OpenCode
+    as the sole worktree creator and remover; retain the Worktrunk plugin
+    mask. Do not invoke git worktree add, Worktrunk switch --create or a second
+    provisioning path. Keep all project-specific setup in Makefile and do not
+    rely on AGENTS.md or agent prompts.
+  - >-
+    Verify that initialization targets the assigned worktree, attaches a named
+    branch only when needed, prepares required local env files without exposing
+    secrets, provisions npm and Python dependencies from current lockfiles,
+    configures isolated dev/test Compose projects and ports, and makes existing
+    build, lint, type-check and test commands usable. Preserve shared read-only
+    fixtures and project skills/configuration. Docker services must be ready
+    whenever existing commands require them, without agent-managed startup.
+  - >-
+    Exercise a fresh disposable worktree without node_modules or a Python
+    environment, including the previously skipped cold-worktree npm ci path
+    (shared package caches may be reused). Verify idempotent re-entry and
+    controlled failure/retry. If startup is asynchronous or failure does not
+    prevent the first agent command, implement a supported readiness mechanism
+    in Makefile for existing development commands and explicitly report any
+    remaining Desktop readiness limitation; do not claim a blocking UI gate
+    without direct evidence.
+  - >-
+    Supply the operator with minimal Desktop steps for a single creation and
+    first-command observation. Agents verify Git, Makefile and logs inside
+    existing worktrees only; no separate agent is assigned to drive Desktop.
+    Save sanitized evidence outside disposable worktrees. Run Docker lifecycle
+    checks, THEISS uploads (if needed) and performance-sensitive checks
+    sequentially; clean only resources owned by the disposable environments.
+
+acceptance_criteria:
+  - >-
+    Identify and document the actual initialization trigger with evidence.
+    One operator-created Desktop workspace results in exactly one native
+    worktree and one effective provisioning flow, with no Worktrunk creation
+    plugin, duplicate initialization side effects or manual setup command.
+  - >-
+    A fresh worktree has a named branch, valid local env, isolated Compose
+    configuration, Python and npm dependencies. Demonstrate successful locked
+    provisioning, frontend build and checks, Ruff, mypy and a representative
+    Docker test through the existing Makefile commands. Record commands,
+    exit codes and test counts. Do not treat pre-existing dependencies as
+    evidence of a fresh installation.
+  - >-
+    Repeated initialization preserves existing work and configuration;
+    controlled failure is observable, prevents dependent commands from
+    proceeding with an invalid environment, and can be retried safely.
+    Confirm that the main checkout and sibling resources remain unchanged.
+  - >-
+    Record operator-observed Desktop behavior separately from CLI evidence.
+    Document initialization timing and any unsupported readiness behavior;
+    mark unobserved Desktop acceptance items as blocked rather than passed
+    by design. Update the worktree guide with the verified configuration.
