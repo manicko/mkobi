@@ -438,3 +438,85 @@ The third job, `ci-config`, makes the configuration and contract checks visible 
 - **Teardown.** The job always tears down the `mkobi-test` project it used (`down -v --remove-orphans || true`). The `mkobi-config-verify` project name used by the rendered check creates no resources, so no extra teardown is needed.
 
 **Hosted pilot for this check (210).** Publish both 248 and 234, open a pull request, and confirm `ci / ci-config` appears and turns green. On a scratch branch, demonstrate the failure modes: a guarded projection change makes the offline lane exit `1`; removing `frontend/node_modules` (or the candidate image) makes the contracts lane report `typescript-projection` unavailable and exit `2`. Either red step fails `ci / ci-config`, and the teardown still runs. Revert the scratch commits after the pilot. The maintainer owns publication and dispatch.
+
+### Read-only dependency maintenance
+
+`.github/workflows/dependency-maintenance.yml` is a separate, advisory workflow. It reuses the pinned scanner `.ai/tools/run_dependency_scan.py` (Trivy `ghcr.io/aquasecurity/trivy:0.77.0`) and the `renovate.json` policy; it never edits `ci.yml`, never creates pull requests and never mutates the repository. The workflow is a repository artefact: the maintainer publishes it and enables the hosted schedules.
+
+#### Advisory status and the required-check trap
+
+The workflow is deliberately **not** a required branch-protection check. Its `pull_request` trigger is filtered to the three lockfiles, the Python and npm manifests, `renovate.json`, the scanner and the workflow itself. A path-filtered workflow does not start on pull requests that skip those paths, so a required check would remain `Expected` forever and block the merge. If the maintainer ever wants it required, the `paths:` filter must be removed so the comparison runs on every pull request; until then, a red `dependency / candidate-vs-base` is advisory and does not block.
+
+The workflow is read-only by construction:
+
+- one workflow-level `permissions: contents: read`;
+- `persist-credentials: false` on every checkout;
+- no `secrets.*`, no `GH_READ_TOKEN`, no `RENOVATE_TOKEN`, no `GITHUB_TOKEN` in any `env:`;
+- no `gh` CLI, no pull-request or issue mutation, no `docker push`, no `pull_request_target`;
+- Renovate runs with `--platform=local --dry-run=extract`, which cannot call a platform API or open a pull request.
+
+#### Jobs and check names
+
+| Job id | Job `name:` | Rendered check | Runs when |
+| --- | --- | --- | --- |
+| `candidate-vs-base` | `candidate-vs-base` | `dependency / candidate-vs-base` | `pull_request` on a filtered path |
+| `daily-scan` | `daily-scan` | `dependency / daily-scan` | daily cron (`17 3 * * *`) and `workflow_dispatch` |
+| `renovate-report` | `renovate-report` | `dependency / renovate-report` | weekly cron (`23 6 * * 1`) and `workflow_dispatch` |
+
+The workflow is named `dependency-maintenance`, so GitHub renders each check as `<workflow name> / <job name>`.
+
+#### Candidate-versus-base comparison
+
+`candidate-vs-base` makes two read-only shallow checkouts: the candidate is the pull request merge ref under `candidate/`, and the base is `github.event.pull_request.base.sha` under `base/`. The scanner derives its repository root from its own location, so each tree is scanned by its own copy of the script.
+
+1. The candidate scan runs online into `$RUNNER_TEMP/candidate-scan` and downloads the advisory database once.
+2. The candidate Trivy cache (`candidate/.ai/tmp/scan/trivy-cache`) is copied into the base tree (`base/.ai/tmp/scan/trivy-cache`), so both scans grade against the **same** advisory database.
+3. The base scan runs with `--offline` into `$RUNNER_TEMP/base-scan`; a broken cache copy yields verdict `unavailable` and exit `2`, never a clean comparison.
+4. An inline Python step loads both `summary.json` files, keys findings by `(target, vulnerability_id, package, installed_version)`, and computes candidate-minus-base.
+
+Exit handling follows the scanner contract (`0` clean, `1` findings, `2` unavailable, `3` usage). The job fails on exit `2` or `3` from either scan, and fails when the candidate introduces at least one finding the base does not have. Findings already present in the base are accepted baseline findings and pass. Both summaries are uploaded as `dependency-scan-pr-<number>` with `if: always()` and `if-no-files-found: error`.
+
+#### Daily scan
+
+`daily-scan` scans the three lockfiles online into `$RUNNER_TEMP/daily-scan`. It is report-only: exit `0` (clean) and exit `1` (completed with findings) pass, with a `::warning::` annotation naming the per-target counts. Exit `2` (scanner, database or report unavailable) and exit `3` (usage) fail the job, because an unavailable scan is never a clean result. The summary is uploaded as `dependency-scan-daily-<run-id>` with `if: always()` and `if-no-files-found: error`.
+
+#### Weekly Renovate report
+
+`renovate-report` runs extraction in `node:24.23.0-bookworm` because the runner's Node toolchain is below Renovate `45.13.1`'s `^24.22.3` floor: `npx --yes --package renovate@45.13.1 renovate --platform=local --dry-run=extract`. No token is supplied and the `local` platform cannot create branches or pull requests. The log is redirected to a file and sanitized with `sed` (URL userinfo and `token`/`password`/`secret`/`authorization` values are redacted) before it is uploaded with the small report as `renovate-report-<run-id>` (`if: always()`, `if-no-files-found: error`). A non-zero extraction or tool exit fails the job; an extraction-only report has no diff to publish.
+
+#### Schedules, ownership and hosted receipts
+
+The cron expressions are UTC, and GitHub runs scheduled workflows only from the default branch. Scheduled workflows are disabled after 60 days without repository activity, and GitHub may delay them under load. `workflow_dispatch` is the maintainer's manual path and runs both scheduled jobs.
+
+- **Ownership:** the repository maintainer publishes the workflow and enables the schedules. The Tech Lead/CI maintainer owns the advisory outcomes and the Renovate policy; task 210 owns the hosted pilot.
+- **Local versus hosted evidence:** the commands below were exercised locally. Schedule firing, fork pull-request `base.sha` checkout, artifact quotas and `$GITHUB_STEP_SUMMARY` rendering can only be confirmed on the hosted runner.
+
+Local receipts (this worktree, no shared stack):
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Cold-cache unavailable | `pwsh -NoProfile -File ./Makefile.ps1 scan --output .ai/tmp/scan/cold --offline` with `.ai/tmp/scan/trivy-cache` moved aside | exit `2`, verdict `unavailable`, `db.status = offline_unavailable` |
+| Attributable baseline | `pwsh -NoProfile -File ./Makefile.ps1 scan --output .ai/tmp/scan/baseline` | exit `1`, verdict `findings`, `db.status = fresh`; `uv.lock` 22, `package-lock.json` 8, `frontend/package-lock.json` 30 findings |
+| Comparison logic | embedded comparison against two synthetic `summary.json` fixtures | base-only finding exit `0`; introduced finding exit `1`; either side unavailable exit `2` |
+| Renovate extraction | `docker run --rm -v "${PWD}:/repo" -w /repo node:24.23.0-bookworm npx --yes --package renovate@45.13.1 renovate --platform=local --dry-run=extract` | exit `0`, extraction completed |
+| Workflow lint | `docker run --rm -v "${PWD}:/repo" -w /repo rhysd/actionlint:1.7.12` | exit `0` |
+| JSON schema | `uvx check-jsonschema --schemafile https://json.schemastore.org/github-workflow.json .github/workflows/dependency-maintenance.yml` | `ok -- validation done` |
+| YAML parse | `uv run --no-sync python -c "import yaml; yaml.safe_load(open('.github/workflows/dependency-maintenance.yml'))"` | exit `0` |
+
+The local Renovate run saw the developer checkout's `frontend/node_modules`, so its file and dependency counts are lower in CI and are not a CI expectation. Hosted-only behaviour remains: schedule firing, disabled-after-60-days status, fork base checkout, artifact retention quotas and step-summary rendering.
+
+Hosted receipt commands for the maintainer (run outside the workflow; the workflow itself never uses `gh`):
+
+```bash
+gh workflow run dependency-maintenance.yml --ref main
+gh run list --workflow dependency-maintenance.yml --limit 10
+gh run watch <run-id>
+gh run view <run-id> --log
+gh run download <run-id> --name dependency-scan-daily-<run-id>
+```
+
+A pull request that changes only `uv.lock`, `package-lock.json` or `frontend/package-lock.json` produces `dependency / candidate-vs-base`; `gh run download <run-id> --name dependency-scan-pr-<number>` retrieves both summaries. A manual dispatch produces both `dependency / daily-scan` and `dependency / renovate-report`.
+
+#### Image coverage gap
+
+The workflow scans the three lockfiles only. Scanning the existing release images would need an approved digest set and registry read access, neither of which exists; the scanner is therefore invoked without `--images`. Image vulnerability coverage remains a recorded gap and stays with the release qualification work (task 252) and the hosted pilot (task 210). This section does not claim image coverage.

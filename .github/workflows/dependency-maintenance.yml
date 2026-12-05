@@ -1,0 +1,356 @@
+# Advisory dependency maintenance for mkobi.
+#
+# This workflow is deliberately separate from `ci.yml` and deliberately
+# advisory: it filters on dependency files, so it must never be configured as a
+# required branch-protection check. A path-filtered workflow does not report on
+# pull requests that skip those paths, and a required check that never runs
+# leaves the merge blocked forever.
+#
+# It is read-only. The workflow-level permission is `contents: read`, every
+# checkout disables persisted credentials, and it never uses a token, the `gh`
+# CLI, a registry push or any pull-request/issue mutation. Renovate runs with
+# `--platform=local --dry-run=extract`, which cannot open pull requests.
+#
+# Recurring runs are split by cron entry because a schedule event carries
+# `github.event.schedule`. Scheduled workflows run only from the default branch
+# in UTC and are disabled after 60 days without repository activity; the
+# maintainer uses `workflow_dispatch` for hosted receipts.
+name: dependency-maintenance
+
+on:
+  pull_request:
+    paths:
+      - 'uv.lock'
+      - 'package-lock.json'
+      - 'frontend/package-lock.json'
+      - 'pyproject.toml'
+      - 'package.json'
+      - 'frontend/package.json'
+      - 'renovate.json'
+      - '.ai/tools/run_dependency_scan.py'
+      - '.github/workflows/dependency-maintenance.yml'
+  schedule:
+    - cron: '17 3 * * *' # daily dependency scan
+    - cron: '23 6 * * 1' # weekly Renovate extraction report (Monday)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-maintenance-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RENOVATE_VERSION: '45.13.1'
+  # The runner's Node toolchain is below Renovate's `^24.22.3` floor, so the
+  # report runs in a pinned image instead of on the host.
+  RENOVATE_NODE_IMAGE: 'node:24.23.0-bookworm'
+  PYTHONUNBUFFERED: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  candidate-vs-base:
+    name: candidate-vs-base
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the candidate (pull request merge ref)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out the pull request base
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          fetch-depth: 1
+          persist-credentials: false
+
+      # The scanner derives its repository root from its own location, so the
+      # candidate tree is scanned by running the candidate copy of the script.
+      - name: Scan the candidate lockfiles
+        run: |
+          set -uo pipefail
+          mkdir -p "${RUNNER_TEMP}/candidate-scan"
+          python3 candidate/.ai/tools/run_dependency_scan.py \
+            --output "${RUNNER_TEMP}/candidate-scan" 2>&1 \
+            | tee "${RUNNER_TEMP}/candidate-scan.log"
+          rc=${PIPESTATUS[0]}
+          echo "candidate scan exit: ${rc}"
+          if [ "${rc}" -eq 2 ] || [ "${rc}" -eq 3 ]; then
+            echo "::error::candidate scan is unavailable or misused (exit ${rc}); a scanner error is never clean"
+            exit 1
+          fi
+          if [ ! -f "${RUNNER_TEMP}/candidate-scan/summary.json" ]; then
+            echo "::error::candidate scan did not write summary.json"
+            exit 1
+          fi
+
+      # Both scans must grade against one advisory database. The candidate scan
+      # downloaded it; copying the cache lets the base run with --offline. A
+      # broken copy yields exit 2, never a clean result.
+      - name: Share the candidate advisory database with the base tree
+        run: |
+          set -euo pipefail
+          mkdir -p base/.ai/tmp/scan
+          cp -a candidate/.ai/tmp/scan/trivy-cache base/.ai/tmp/scan/
+
+      - name: Scan the base lockfiles offline against the shared database
+        run: |
+          set -uo pipefail
+          mkdir -p "${RUNNER_TEMP}/base-scan"
+          python3 base/.ai/tools/run_dependency_scan.py \
+            --output "${RUNNER_TEMP}/base-scan" --offline 2>&1 \
+            | tee "${RUNNER_TEMP}/base-scan.log"
+          rc=${PIPESTATUS[0]}
+          echo "base scan exit: ${rc}"
+          if [ "${rc}" -eq 2 ] || [ "${rc}" -eq 3 ]; then
+            echo "::error::base scan is unavailable or misused (exit ${rc}); a shared-cache failure is never clean"
+            exit 1
+          fi
+          if [ ! -f "${RUNNER_TEMP}/base-scan/summary.json" ]; then
+            echo "::error::base scan did not write summary.json"
+            exit 1
+          fi
+
+      - name: Compare candidate against base
+        run: |
+          set -euo pipefail
+          python3 - "${RUNNER_TEMP}/base-scan" "${RUNNER_TEMP}/candidate-scan" <<'PY'
+          """Fail only on findings the candidate introduces over the base."""
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+
+          def load_summary(directory: Path) -> dict:
+              path = directory / "summary.json"
+              try:
+                  return json.loads(path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError) as exc:
+                  print(f"::error::cannot read {path}: {exc}")
+                  sys.exit(2)
+
+
+          def finding_keys(summary: dict) -> set[tuple[str, str, str, str]]:
+              keys: set[tuple[str, str, str, str]] = set()
+              for target in summary.get("targets", []):
+                  for finding in target.get("findings", []):
+                      keys.add(
+                          (
+                              str(target.get("target")),
+                              str(finding.get("vulnerability_id")),
+                              str(finding.get("package")),
+                              str(finding.get("installed_version")),
+                          )
+                      )
+              return keys
+
+
+          base = load_summary(Path(sys.argv[1]))
+          candidate = load_summary(Path(sys.argv[2]))
+
+          for label, summary in (("base", base), ("candidate", candidate)):
+              if summary.get("exit_code") == 2 or summary.get("verdict") == "unavailable":
+                  print(
+                      f"::error::{label} scan is unavailable (verdict "
+                      f"{summary.get('verdict')!r}, exit {summary.get('exit_code')!r}); "
+                      "unavailable is never a clean comparison"
+                  )
+                  sys.exit(2)
+              if summary.get("exit_code") not in (0, 1):
+                  print(
+                      f"::error::{label} scan exited {summary.get('exit_code')!r}; "
+                      "expected 0 (clean) or 1 (findings)"
+                  )
+                  sys.exit(2)
+
+          base_findings = finding_keys(base)
+          candidate_findings = finding_keys(candidate)
+          introduced = sorted(candidate_findings - base_findings)
+          resolved = sorted(base_findings - candidate_findings)
+
+          lines = [
+              "## Dependency candidate-vs-base comparison",
+              "",
+              f"- Base findings: {len(base_findings)}",
+              f"- Candidate findings: {len(candidate_findings)}",
+              f"- Introduced findings: {len(introduced)}",
+              f"- Baseline-only findings (accepted): {len(resolved)}",
+              "",
+          ]
+          if introduced:
+              lines.append("### Introduced findings")
+              lines.append("")
+              lines.append("| Target | Vulnerability | Package | Installed |")
+              lines.append("| --- | --- | --- | --- |")
+              for target, vulnerability, package, installed in introduced:
+                  lines.append(f"| `{target}` | {vulnerability} | {package} | {installed} |")
+              lines.append("")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as handle:
+                  handle.write("\n".join(lines) + "\n")
+          else:
+              print("\n".join(lines))
+
+          if introduced:
+              for target, vulnerability, package, installed in introduced:
+                  print(
+                      f"::error::introduced finding {vulnerability} in {package} "
+                      f"{installed} ({target})"
+                  )
+              sys.exit(1)
+          print("No introduced findings; baseline findings are accepted.")
+          PY
+
+      - name: Upload the comparison summaries
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-scan-pr-${{ github.event.pull_request.number }}
+          path: |
+            ${{ runner.temp }}/candidate-scan/summary.json
+            ${{ runner.temp }}/candidate-scan/summary.md
+            ${{ runner.temp }}/base-scan/summary.json
+            ${{ runner.temp }}/base-scan/summary.md
+          if-no-files-found: error
+          retention-days: 14
+
+  daily-scan:
+    name: daily-scan
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 3 * * *')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      # Exit 0 (clean) and exit 1 (completed with findings) both pass: findings
+      # are report-only. Exit 2 (unavailable) and 3 (usage) fail the job.
+      - name: Scan the lockfiles
+        run: |
+          set -uo pipefail
+          mkdir -p "${RUNNER_TEMP}/daily-scan"
+          python3 .ai/tools/run_dependency_scan.py \
+            --output "${RUNNER_TEMP}/daily-scan" 2>&1 \
+            | tee "${RUNNER_TEMP}/daily-scan.log"
+          rc=${PIPESTATUS[0]}
+          echo "daily scan exit: ${rc}"
+          if [ "${rc}" -eq 2 ] || [ "${rc}" -eq 3 ]; then
+            echo "::error::daily scan is unavailable or misused (exit ${rc}); a scanner error is never clean"
+            exit 1
+          fi
+          if [ ! -f "${RUNNER_TEMP}/daily-scan/summary.json" ]; then
+            echo "::error::daily scan did not write summary.json"
+            exit 1
+          fi
+          if [ "${rc}" -eq 1 ]; then
+            python3 - "${RUNNER_TEMP}/daily-scan/summary.json" "${GITHUB_STEP_SUMMARY:-/dev/null}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          summary = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          targets = summary.get("targets", [])
+          total = sum(int(target.get("finding_count", 0)) for target in targets)
+          if total:
+              detail = ", ".join(
+                  f"{target.get('target')}={target.get('finding_count', 0)}"
+                  for target in targets
+              )
+              print(
+                  f"::warning::dependency scan found {total} advisory finding(s) "
+                  f"({detail}); this report-only run does not fail"
+              )
+          markdown = Path(sys.argv[1]).with_name("summary.md")
+          if markdown.is_file():
+              with open(sys.argv[2], "a", encoding="utf-8") as handle:
+                  handle.write(markdown.read_text(encoding="utf-8") + "\n")
+          PY
+          fi
+
+      - name: Upload the daily scan summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-scan-daily-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/daily-scan/summary.json
+            ${{ runner.temp }}/daily-scan/summary.md
+          if-no-files-found: error
+          retention-days: 14
+
+  renovate-report:
+    name: renovate-report
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '23 6 * * 1')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      # `--platform=local` never calls a platform API and cannot open a pull
+      # request. The image is pinned because the runner's Node is below the
+      # Renovate 45.13.1 `^24.22.3` floor.
+      - name: Run Renovate extraction (report-only)
+        run: |
+          set -uo pipefail
+          mkdir -p "${RUNNER_TEMP}/renovate"
+          raw="${RUNNER_TEMP}/renovate/raw.log"
+          sanitized="${RUNNER_TEMP}/renovate/renovate-extract.log"
+          set +e
+          docker run --rm \
+            -v "${PWD}:/repo" \
+            -w /repo \
+            "${RENOVATE_NODE_IMAGE}" \
+            npx --yes --package "renovate@${RENOVATE_VERSION}" \
+            renovate --platform=local --dry-run=extract \
+            > "${raw}" 2>&1
+          rc=$?
+          set -e
+          sed -E 's#(https?://)[^@/ ]+@#\1#g; s/(token|password|secret|authorization)[^ ]*/\1=REDACTED/Ig' \
+            "${raw}" > "${sanitized}"
+          {
+            echo "# Renovate extraction report"
+            echo
+            echo "- Node image: \`${RENOVATE_NODE_IMAGE}\`"
+            echo "- Renovate: \`${RENOVATE_VERSION}\`"
+            echo "- Platform: \`local\` (report-only, no pull requests)"
+            echo "- Exit: \`${rc}\`"
+            echo
+            echo "The sanitized extraction log is uploaded beside this report."
+          } > "${RUNNER_TEMP}/renovate/report.md"
+          echo "Renovate extract exit: ${rc}"
+          if [ "${rc}" -ne 0 ]; then
+            echo "::error::Renovate extraction failed (exit ${rc}); see the uploaded sanitized log"
+            exit 1
+          fi
+
+      - name: Upload the Renovate report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renovate-report-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/renovate/renovate-extract.log
+            ${{ runner.temp }}/renovate/report.md
+          if-no-files-found: error
+          retention-days: 30
