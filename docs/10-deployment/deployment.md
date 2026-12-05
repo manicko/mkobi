@@ -579,7 +579,7 @@ This is configured in both `docker/docker-compose.yml` and `docker/docker-compos
 
 | Volume | Container Path | Purpose | Backup | Retention | Budget |
 |--------|---------------|---------|--------|-----------|--------|
-| `postgres_data` | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals, **daily** (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | bounded by the database, not the 50 GB artefact budget |
+| `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals, **daily** (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | bounded by the database, not the 50 GB artefact budget |
 | `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GB** artefact-and-log budget, a **declared** ceiling — nothing currently admits against it; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
 | `redis_data` | `/data` | Task queue + reconciler lease | Yes — `BGSAVE` snapshot `bidb-<stamp>.redis.rdb` (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | small; RQ registries and the lease marker |
 
@@ -640,6 +640,49 @@ and is not made by this task.
 and `up -d app rq-worker`. Verify `INFO server` reports 7.4.11 and `/health` is
 green before using the queue. Existing dev queues, snapshots and volumes are
 outside the switch's scope.
+
+### Development database: PostgreSQL 19
+
+The dev database is PostgreSQL 19 on a dedicated fresh volume. The base
+`docker/docker-compose.yml` is the production deployment file and **keeps
+PostgreSQL 18 on `postgres_data`**; the dev selection lives only in
+`docker/docker-compose.override.yml` (production runs the base file with
+`--profile production` and never applies the override).
+
+- **Image:** `postgres:19-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241`
+  — index digest measured **2026-12-05**; amd64 manifest
+  `sha256:c5cd2e9e92b375f6d9742e496e2755579681c00921081cd701cf74e82e8d67ac`;
+  the image reports `PG_VERSION=19.0-2.pgdg12+1` and server `19.0`.
+- **Driver:** `asyncpg 0.32.0` is the first release that advertises PostgreSQL
+  support *"9.5 to 19"* (0.31.0 states *"9.5 to 18"*). It was qualified against
+  the PG 18 cluster first, then against 19.
+- **Volume (F1 guard):** the dev `db` mounts **`postgres19_data`**
+  (`mkobi_postgres19_data`) at `/var/lib/postgresql`; PostgreSQL 19 stores its
+  cluster at the version-scoped `/var/lib/postgresql/19/docker`. Reusing the old
+  PG 18 `postgres_data` would silently initialise an empty 19 cluster beside the
+  18 data (and a pin rollback would resurrect the old one), so the override
+  replaces the volume list with Compose's `!override`. The isolated test stack
+  uses `test_postgres19_data` on the same image.
+- **Endpoint:** the dev API is `http://localhost:8010` (`/health` performs a
+  database round-trip); PostgreSQL is published on
+  `127.0.0.1:${DEV_DB_HOST_PORT:-15432}` and reached inside Compose as
+  `db:5432`. The test database publishes `${TEST_DB_HOST_PORT:-15434}`.
+- **Bootstrap:** the init scripts create the least-privilege `mkobi_app` role;
+  the `migrate` service runs `alembic upgrade head` from an empty cluster to
+  `000000000006`; `migration-check` reports no drift.
+- **Cleanup status:** the owner-authorised `fullclean` of `mkobi` and
+  `mkobi-test` was executed. The old PG 18 containers and the
+  `mkobi_postgres_data` / `mkobi-test_test_postgres_data` volumes are gone; the
+  populated Theiss dashboard fixture was destroyed by design.
+  `mkobi_app_data` was retained because an unrelated `oc-probe` container still
+  holds it (out of scope). The Theiss **source** inventory is on the host at
+  `data/tmp_uploads/theiss/data/` (35 gzip files) and survives the reset.
+- **Rollback:** the prior configuration is a *version rollback for a fresh
+  cluster*: remove the `db` block from `docker/docker-compose.override.yml`
+  (restoring `postgres:18-bookworm@sha256:3725f4e2…` and `postgres_data`), stop
+  and recreate `db` on a fresh `postgres_data` volume, then `up` the stack. The
+  old data is not recoverable (destroyed by design); the application images
+  (asyncpg 0.32) support both majors.
 
 ### Backup and Restore
 

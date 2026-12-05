@@ -60,14 +60,44 @@ _COMPOSE_FILES = {
 }
 
 
+class _ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that understands Compose's explicit merge tags.
+
+    ``docker-compose.override.yml`` uses ``!override`` on the dev database's
+    ``volumes`` so the PG 19 volume replaces the base list outright instead of
+    relying on ambiguous sequence merging. PyYAML has no constructor for that
+    Compose tag, so a plain ``yaml.safe_load`` of the override raises
+    ``ConstructorError``. These constructors make the tag behave as Compose
+    documents it: ``!override`` carries its own value; ``!reset`` clears it.
+    """
+
+
+def _construct_override(loader: yaml.SafeLoader, node: yaml.Node):
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    return loader.construct_scalar(node)
+
+
+_ComposeLoader.add_constructor("!override", _construct_override)
+_ComposeLoader.add_constructor("!reset", lambda loader, node: None)
+
+
+def _compose_document(path: Path) -> dict:
+    """Parse a Compose file with the repo's Compose-aware safe loader."""
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_ComposeLoader)
+
+
 def _load_compose(name: str) -> dict:
     """Return the parsed compose document for a key of ``_COMPOSE_FILES``.
 
-    ``yaml.safe_load`` treats ``${VAR}`` interpolations and YAML anchors as
-    plain data, so the traversal sees the written configuration, and comment
-    lines are stripped by the parser rather than by a hand-written filter.
+    The loader treats ``${VAR}`` interpolations and YAML anchors as plain data,
+    so the traversal sees the written configuration, and comment lines are
+    stripped by the parser rather than by a hand-written filter. It also carries
+    the Compose ``!override``/``!reset`` constructors the dev override uses.
     """
-    return yaml.safe_load(_COMPOSE_FILES[name].read_text(encoding="utf-8"))
+    return _compose_document(_COMPOSE_FILES[name])
 
 
 def _service(name: str, service_name: str) -> dict:
@@ -3187,7 +3217,7 @@ def _deployment_forwarded_keys() -> set[str]:
     """Return the ENV keys the deployment Compose files project into a service."""
     keys: set[str] = set()
     for path in _DEPLOYMENT_COMPOSE_FILES:
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = _compose_document(path) or {}
         for service in (document.get("services") or {}).values():
             environment = service.get("environment") or {}
             if isinstance(environment, list):

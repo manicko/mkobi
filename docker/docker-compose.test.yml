@@ -27,9 +27,12 @@ name: mkobi-test
 
 services:
   test-db:
-    # Pinned by digest (resolved from the registry on 2026-10-05 with
-    # ``docker buildx imagetools inspect postgres:18-bookworm --format '{{.Manifest.Digest}}'``).
-    image: postgres:18-bookworm@sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650
+    # Pinned by index digest (resolved from the registry on 2026-12-05 with
+    # ``docker buildx imagetools inspect postgres:19-bookworm --format '{{.Manifest.Digest}}'``).
+    # ``PG_VERSION=19.0-2.pgdg12+1``. PostgreSQL 19 uses a version-scoped PGDATA
+    # (/var/lib/postgresql/19/docker) inside /var/lib/postgresql, so this stack
+    # mounts its own fresh `test_postgres19_data` volume; never the 18 volume.
+    image: postgres:19-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241
     environment:
       POSTGRES_DB: bidb_test
       POSTGRES_USER: postgres
@@ -39,7 +42,7 @@ services:
       # C.UTF-8 supports both Latin and Cyrillic properly, unlike C/POSIX which is ASCII-only.
       POSTGRES_INITDB_ARGS: "--locale-provider=builtin --locale=C.UTF-8"
     volumes:
-      - test_postgres_data:/var/lib/postgresql
+      - test_postgres19_data:/var/lib/postgresql
       - ./init-scripts:/docker-entrypoint-initdb.d:ro
     ports:
       # Host port configurable to allow parallel checkouts on one machine.
@@ -219,7 +222,7 @@ services:
     command: ["tail", "-f", "/dev/null"]
 
 volumes:
-  test_postgres_data:
+  test_postgres19_data:
   test_redis_data:
 
 networks:

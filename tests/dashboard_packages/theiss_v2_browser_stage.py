@@ -80,8 +80,8 @@ DEFAULT_PROJECT = "mkobi-082-stage"
 APP_IMAGE_ENV = "MKOBI_BROWSER_APP_IMAGE"
 DEFAULT_APP_IMAGE = "mkobi/app:local"
 DB_IMAGE = (
-    "postgres:18-bookworm@sha256:"
-    "3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650"
+    "postgres:19-bookworm@sha256:"
+    "f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241"
 )
 REDIS_IMAGE = (
     "redis:8.2-alpine@sha256:"

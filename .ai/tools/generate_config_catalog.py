@@ -343,6 +343,33 @@ def _load_config_module(repo_root: Path) -> Any:
     return config_module
 
 
+class _ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that understands Compose's explicit merge tags.
+
+    ``docker-compose.override.yml`` uses ``!override`` on the dev database's
+    ``volumes`` so the PG 19 volume replaces the base list outright. PyYAML has
+    no constructor for that Compose tag, so a plain ``yaml.safe_load`` of the
+    override raises ``ConstructorError`` and the catalog cannot be generated.
+    """
+
+
+def _construct_override(loader: yaml.SafeLoader, node: yaml.Node):
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    return loader.construct_scalar(node)
+
+
+_ComposeLoader.add_constructor("!override", _construct_override)
+_ComposeLoader.add_constructor("!reset", lambda loader, node: None)
+
+
+def _load_compose_document(path: Path) -> dict:
+    """Parse a Compose file with the Compose-aware safe loader."""
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_ComposeLoader) or {}
+
+
 def _compose_projection(
     repo_root: Path,
 ) -> tuple[dict[str, list[str]], dict[str, set[str]], set[str]]:
@@ -358,7 +385,7 @@ def _compose_projection(
     deployment_keys: set[str] = set()
     for relative in files:
         path = repo_root / relative
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = _load_compose_document(path)
         keys: set[str] = set()
         for service_name, service in (document.get("services") or {}).items():
             environment = service.get("environment") or {}

@@ -924,7 +924,7 @@ def _container_record(
     memory: int,
     swap: int,
     cpus: float,
-    image: str = "postgres:18-bookworm",
+    image: str = "postgres:19-bookworm",
     environment: dict[str, str] | None = None,
     status: str = "running",
 ) -> dict[str, Any]:

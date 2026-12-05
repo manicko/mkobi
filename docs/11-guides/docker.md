@@ -80,7 +80,7 @@ exits 0. `app` depends on it with `condition: service_completed_successfully`.
 
 | Service | Image / build target | Purpose | Profile |
 |---------|----------------------|---------|---------|
-| `db` | `postgres:18-bookworm` | PostgreSQL 18 database | — |
+| `db` | `postgres:18-bookworm` (production base) / `postgres:19-bookworm` (dev override) | PostgreSQL database | - |
 | `migrate` | `docker/Dockerfile` (`prod`, `dev` in override) | One-shot Alembic migration | — |
 | `app` | `docker/Dockerfile` (`${DOCKER_TARGET:-prod}`, `dev` in override) | FastAPI backend | — |
 | `redis` | `redis:8.2-alpine` | Rate limiting, token revocation, RQ broker | - |
@@ -125,7 +125,7 @@ Ports are part of a container's configuration, so changing one needs a recreate.
 A port-only recreate preserves the named volumes:
 
 ```powershell
-.\Makefile.ps1 down          # keeps postgres_data / test_postgres_data
+.\Makefile.ps1 down          # keeps postgres19_data / test_postgres19_data
 $env:TEST_DB_HOST_PORT = '15434'
 .\Makefile.ps1 test-up
 ```
@@ -142,13 +142,14 @@ to `0.0.0.0` — that would expose PostgreSQL to the network.
 
 | Compose key | Host volume (`mkobi` project) | Mount point | Scope |
 |-------------|-------------------------------|-------------|-------|
-| `postgres_data` | `mkobi_postgres_data` | `/var/lib/postgresql` (PG18+ requirement) | base |
+| `postgres_data` | `mkobi_postgres_data` | `/var/lib/postgresql` (PG18+ requirement) | base (production) |
+| `postgres19_data` | `mkobi_postgres19_data` | `/var/lib/postgresql` (PG19 PGDATA at `/var/lib/postgresql/19/docker`) | dev override |
 | `app_data` | `mkobi_app_data` | `/app/data` | base |
 | `redis_data` | `mkobi_redis_data` | `/data` | base |
 | `frontend_vite_cache` | `mkobi_frontend_vite_cache` | `/app/node_modules/.vite` | dev override |
 
-The test project owns `mkobi-test_test_postgres_data` and
-`mkobi-test_test_redis_data`. `node_modules` is **not** a volume: the frontend
+The test project owns `mkobi-test_test_postgres19_data` and
+`mkobi-test_test_redis_data` (PostgreSQL 19 on its own fresh volume). `node_modules` is **not** a volume: the frontend
 dev image installs it at build time, which is also what avoids the Windows
 SIGBUS fault described under Troubleshooting.
 
@@ -433,7 +434,7 @@ targets, see [Quick Start](#quick-start). The essentials:
 
 - Standalone compose, no merge with the dev or production stack
 - Separate services (`test-db`, `test-redis`, `test-migrate`, `test-app`),
-  volumes (`test_postgres_data`, `test_redis_data`) and network (`test_network`)
+  volumes (`test_postgres19_data`, `test_redis_data`) and network (`test_network`)
 - Configurable host ports: `TEST_DB_HOST_PORT` (`15434`), `TEST_REDIS_HOST_PORT`
   (`6381`), `TEST_APP_HOST_PORT` (`8001`) — read only by this compose file, which
   runs without `--env-file`, so override them by shell export
@@ -783,8 +784,9 @@ before returning. See [Readiness and Start Order](#readiness-and-start-order).
 
 ## PostgreSQL Locale Configuration
 
-PostgreSQL 18 uses the `builtin` locale provider with `C.UTF-8` collation,
-configured via `POSTGRES_INITDB_ARGS`:
+PostgreSQL 18 (production base) and PostgreSQL 19 (dev override / test) use
+the `builtin` locale provider with `C.UTF-8` collation, configured via
+`POSTGRES_INITDB_ARGS`:
 
 ```yaml
 POSTGRES_INITDB_ARGS: "--locale-provider=builtin --locale=C.UTF-8"
@@ -879,9 +881,9 @@ docker compose -p mkobi --env-file .env \
 Remember that the base file alone does not define `frontend`; the override is
 required.
 
-### PostgreSQL 18 Collation Version Error
+### PostgreSQL 18/19 Collation Version Error
 
-When starting PostgreSQL 18 containers you may see repeated log messages like:
+When starting PostgreSQL 18 or 19 containers you may see repeated log messages like:
 
 ```
 ERROR:  syntax error at or near "COLLATION_VERSION"
@@ -891,7 +893,7 @@ LINE:  ALTER DATABASE template1 REFRESH COLLATION_VERSION
 **Why this is harmless:** a known incompatibility between the Debian
 `postgresql-common` package (used in the postgres image) and PostgreSQL 18's
 stricter parser. `REFRESH COLLATION_VERSION` was valid in PG16/17, but
-PostgreSQL 18 requires `REFRESH COLLATION VERSION`.
+PostgreSQL 18 and later require `REFRESH COLLATION VERSION`.
 
 **Why it does not affect this project:** the `builtin` locale provider creates an
 immutable collation version (always `1`), so this refresh is never needed. The
