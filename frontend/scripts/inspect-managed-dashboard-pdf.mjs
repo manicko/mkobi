@@ -309,6 +309,10 @@ async function main(argv) {
   const refused = refusedEvidence(options, aliasedInput, evidenceAliasMessage, roles)
   if (refused !== null) return refused
 
+  // The resolver is directory-coherent: every `PATH` tool comes from one
+  // directory that carries all three, so `pdftotext` cannot come from a different
+  // (Xpdf-derived) build than `pdfinfo`/`pdffonts` (task 255). The absolute
+  // command of each tool is what `makeRunner` spawns.
   const probe = resolvePdfTools({ env: process.env, platform: process.platform, resolveOnPath })
   // A `MKOBI_POPPLER_BIN` override is a directory, not a proof the tool exists:
   // demote an override whose executable is absent to the same typed `tool_missing`

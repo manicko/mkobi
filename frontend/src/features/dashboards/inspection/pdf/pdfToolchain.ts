@@ -7,12 +7,19 @@
  * can be unusable into a typed {@link PdfToolUnavailable} value — never an
  * exception, never a silent pass.
  *
- * Resolution order for each tool:
+ * Resolution is directory-coherent, so a host carrying several Poppler-derived
+ * builds never mixes them:
  *
  * 1. `MKOBI_POPPLER_BIN` (a directory) — an operator-installed build that is not
- *    on `PATH`;
- * 2. a `PATH` lookup, which is platform-native and therefore needs no shell;
- * 3. nothing — the verdict is `tool_missing` naming the tool.
+ *    on `PATH`; it is authoritative whenever it is set, and the entry point
+ *    demotes an executable it does not carry to `tool_missing`;
+ * 2. otherwise the first `PATH` directory that provides *all three* tools, so the
+ *    inspection always reads one build. Git for Windows puts an Xpdf-derived
+ *    `pdftotext` on `PATH` (no `-bbox-layout`, exit 99) next to a real Poppler
+ *    elsewhere, and a per-tool first hit would mix them (task 255);
+ * 3. only when no `PATH` directory carries the whole set, a per-tool first-hit
+ *    `PATH` lookup, so a legitimate split install still resolves;
+ * 4. nothing — the verdict is `tool_missing` naming the tool.
  *
  * The module has no opinion about *where* the tools came from. A container
  * fallback is deliberately not implemented: every `FROM` in `docker/Dockerfile`
@@ -64,6 +71,57 @@ function searchPathOf(env: Readonly<Record<string, string | undefined>>): string
   return env.PATH ?? env.Path ?? ''
 }
 
+/** The platform's `PATH` separator, without importing `node:path` (the module stays pure). */
+function pathDelimiter(platform: NodeJS.Platform): string {
+  return platform === 'win32' ? ';' : ':'
+}
+
+/** The non-empty entries of a `PATH`-like string, in order. */
+function searchPathEntries(searchPath: string, platform: NodeJS.Platform): string[] {
+  return searchPath.split(pathDelimiter(platform)).filter((entry) => entry !== '')
+}
+
+/** Join one directory and an executable name with the platform's separator. */
+function joinDirectory(directory: string, executable: string, platform: NodeJS.Platform): string {
+  return platform === 'win32'
+    ? `${directory.replace(/[\\/]+$/, '')}\\${executable}`
+    : `${directory.replace(/\/+$/, '')}/${executable}`
+}
+
+/**
+ * The absolute commands of every tool when `directory` provides all of them, or
+ * `null` when any one is absent.
+ *
+ * The injected lookup is asked about the single directory, so a directory is
+ * coherent only if it carries the whole set — a partial build never stands in
+ * for a toolchain. The returned commands are the paths the lookup resolved
+ * inside that directory, so they are absolute and toolchain-coherent.
+ */
+function coherentCommandsInDirectory(
+  input: PdfToolProbeInput,
+  directory: string,
+): Readonly<Record<PdfInspectionTool, string>> | null {
+  const commands = {} as Record<PdfInspectionTool, string>
+  for (const tool of PDF_INSPECTION_TOOLS) {
+    const resolved = input.resolveOnPath(executableName(tool, input.platform), directory)
+    if (resolved === null) return null
+    commands[tool] = resolved
+  }
+  return commands
+}
+
+/** The first `PATH` directory that provides the whole toolchain, or `null`. */
+function firstCoherentOnPath(
+  input: PdfToolProbeInput,
+  searchPath: string,
+): Readonly<Record<PdfInspectionTool, string>> | null {
+  for (const directory of searchPathEntries(searchPath, input.platform)) {
+    const commands = coherentCommandsInDirectory(input, directory)
+    if (commands !== null) return commands
+  }
+  return null
+}
+
 /**
  * Resolve every tool the inspection needs.
  *
@@ -76,14 +134,26 @@ export function resolvePdfTools(input: PdfToolProbeInput): Readonly<Record<PdfIn
   const searchPath = searchPathOf(input.env)
   const bin = input.env[POPPLER_BIN_ENV]
   const statuses = {} as Record<PdfInspectionTool, PdfToolStatus>
+
+  // The override is authoritative whenever it is set: it is returned as
+  // candidate paths and the entry point demotes an executable it does not carry
+  // to `tool_missing`. This keeps a stale or partial variable from silently
+  // borrowing half a toolchain off `PATH`.
+  if (bin !== undefined && bin.trim() !== '') {
+    for (const tool of PDF_INSPECTION_TOOLS) {
+      const executable = executableName(tool, input.platform)
+      statuses[tool] = { ok: true, tool, command: joinDirectory(bin, executable, input.platform) }
+    }
+    return Object.freeze(statuses)
+  }
+
+  // Otherwise one `PATH` directory must provide all three tools, so the
+  // inspection never mixes two Poppler-derived builds (task 255).
+  const coherent = firstCoherentOnPath(input, searchPath)
   for (const tool of PDF_INSPECTION_TOOLS) {
     const executable = executableName(tool, input.platform)
-    if (bin !== undefined && bin.trim() !== '') {
-      const joined = input.platform === 'win32' ? `${bin.replace(/[\\/]+$/, '')}\\${executable}` : `${bin.replace(/\/+$/, '')}/${executable}`
-      // The directory form is a *candidate*, not a proof: the entry point checks
-      // that the executable exists and demotes an absent one to `tool_missing`,
-      // so a stale environment variable never reports a runnable tool.
-      statuses[tool] = { ok: true, tool, command: joined }
+    if (coherent !== null) {
+      statuses[tool] = { ok: true, tool, command: coherent[tool] }
       continue
     }
     const resolved = input.resolveOnPath(executable, searchPath)

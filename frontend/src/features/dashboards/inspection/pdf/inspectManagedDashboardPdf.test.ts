@@ -37,7 +37,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, delimiter, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { evidenceAliasError, InspectionInputRoles, type InspectionInput } from '../inspectionInputs'
 import type {
@@ -71,6 +71,7 @@ import {
   PDF_INSPECTION_CHECKS,
   PDF_INSPECTION_REFUSALS,
   PDF_INSPECTION_REFUSAL_MESSAGES,
+  PDF_INSPECTION_TOOLS,
   PDF_INSPECTION_UNAVAILABLE_MESSAGES,
   PdfInspectionOutcomes,
   pdfInspectionEvidence,
@@ -1157,11 +1158,40 @@ const PDFINFO_SHIM_SH = [
   '',
 ].join('\n')
 
-/** Whether a real Poppler toolchain — every required executable — is installed. */
+/**
+ * The `PATH` lookup the CLI supplies, reproduced here so the test gate reuses
+ * the production resolver instead of inferring the toolchain from one executable.
+ */
+function resolveOnPath(command: string, searchPath: string): string | null {
+  const suffixes = process.platform === 'win32'
+    ? ['', ...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter((entry) => entry !== '').map((entry) => entry.toLowerCase())]
+    : ['']
+  for (const directory of searchPath.split(delimiter)) {
+    if (directory === '') continue
+    for (const suffix of suffixes) {
+      const candidate = join(directory, `${command}${suffix}`)
+      if (existsSync(candidate)) return candidate
+    }
+  }
+  return null
+}
+
+/**
+ * Whether a real Poppler toolchain — every required executable, from one
+ * coherent directory — is installed.
+ *
+ * The gate asks the same {@link resolvePdfTools} the CLI uses, then demotes an
+ * override candidate that does not exist exactly as the entry point does, so a
+ * MIXED `PATH` (Git's Xpdf `pdftotext` beside a real Poppler) is never reported
+ * as a complete toolchain. That is the condition the REAL POPPLER cases must be
+ * skipped on, not the one they must fail on (task 255).
+ */
 function completeToolchainInstalled(): boolean {
-  return ['pdfinfo', 'pdffonts', 'pdftotext'].every(
-    (tool) => spawnSync(shimName(tool), ['-v'], { encoding: 'utf8', env: process.env }).error === undefined,
-  )
+  const statuses = resolvePdfTools({ env: process.env, platform: process.platform, resolveOnPath })
+  return PDF_INSPECTION_TOOLS.every((tool) => {
+    const status = statuses[tool]
+    return status.ok && existsSync(status.command)
+  })
 }
 
 /** The real PDF and its expectation, so every unavailable shape is asked about a valid artifact. */
