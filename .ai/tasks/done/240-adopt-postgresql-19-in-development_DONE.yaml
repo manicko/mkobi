@@ -14,8 +14,10 @@ source_section: M06 development database, broker and frontend upgrades
 
 description: >-
   Move the development stack to PostgreSQL 19 with a fresh cluster. The
-  user approved starting without retained dev data. Qualify application
-  connectivity and fresh schema setup on the supported asyncpg line.
+  user approved fullclean of the mkobi and mkobi-test projects. Qualify
+  application connectivity and fresh schema setup on the supported asyncpg
+  line. Provide the fresh dev target and source inventory for task 216's
+  fixture rebuild.
 
 execution:
   - >-
@@ -26,16 +28,24 @@ execution:
     the same version in the isolated test run. Keep other dependencies
     fixed and scope server selection to dev and its qualification stack.
   - >-
-    On a fresh owned volume, prove role bootstrap, application and worker
+    Resolve the effective Compose configuration before startup. Use a
+    distinct named dev volume for PostgreSQL 19, such as postgres19_data,
+    mapped to /var/lib/postgresql. The resolved production stack keeps
+    its original image and volume. On a fresh owned dev volume, prove
+    role bootstrap, application and worker
     connections, and Alembic upgrade from an empty cluster to the current
     head. Run the existing migration drift and database/application
     integration checks. Run one bounded managed import and query on the
     new cluster with stock Polars so results isolate the database change.
   - >-
-    Bring up the selected dev stack on fresh PostgreSQL 19 storage and
-    seed only the necessary test data after qualification. Verify the
-    active dev endpoint and server version. Coordinate the shared dev
-    restart and keep the PostgreSQL 18 production server selection.
+    Coordinate one shared dev cutover. If the user-approved fullclean
+    has not yet been executed, use the existing Makefile.ps1 fullclean
+    command in the original checkout with Docker access. Verify both
+    projects actually lost their old containers and volumes before bringing
+    up the new dev stack. Makefile output alone is insufficient. Confirm
+    the mounted volume, database endpoint and server major version. Hand
+    the verified dev endpoint and available Theiss source inventory to
+    Codex for task 216. Keep the PostgreSQL 18 production selection.
   - >-
     One Codex reviewer may verify image and configuration scope in
     parallel, then verifies the serial run and the active dev endpoint.
@@ -46,9 +56,10 @@ time_budget: >-
   access and any checks that could not run.
 
 constraints:
-  - Use a new empty dev cluster. Existing dev storage is not a migration input.
+  - Use a new empty dev cluster. Do not mount the PG18 volume in PG19 or clear Docker projects outside mkobi and mkobi-test.
   - Apply the dev target only. Preserve the production PostgreSQL configuration.
   - Preserve the current application schema, role grants and import/query behavior.
+  - Coordinate shared Docker use and serialize the final uv.lock edit with task 241.
 
 acceptance_criteria:
   - >-
@@ -57,5 +68,6 @@ acceptance_criteria:
     Alembic drift check and the selected DB-dependent tests.
   - >-
     The dev stack on PostgreSQL 19 starts and serves the expected result
-    from a new bounded import. Retain the prior configuration as a
-    version rollback option for a fresh dev cluster.
+    from a new bounded import. Record the actual volume and confirmed
+    cleanup status. Retain the prior configuration as a version rollback
+    option for a fresh dev cluster.

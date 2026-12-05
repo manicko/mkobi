@@ -1068,8 +1068,8 @@ cleanup architecture.
 
 | Service | Image | Version |
 |---------|-------|---------|
-| db / test-db | postgres | 18-bookworm |
-| redis / test-redis | redis | 7.4-alpine |
+| db / test-db | postgres | 18-bookworm (production base) / 19-bookworm (dev override and test) |
+| redis / test-redis | redis | 7.4-alpine (production base) / 8.2-alpine (dev override and test) |
 | nginx | nginx | 1.30.8-alpine |
 | frontend-builder / frontend | node | 24-alpine |
 

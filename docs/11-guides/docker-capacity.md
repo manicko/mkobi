@@ -108,6 +108,16 @@ is read:
   documented legacy path and keeps tracking the live managed values under the
   live upload cap for its remaining lifetime.
 
+**Rollback consequence: the version 2 snapshot is forward-only.** A `version: 2`
+accepted-policy row can only be read by code that understands version 2. An older
+release that knows only `version: 1` treats the stored version as unknown and
+refuses the batch as corrupt. Rolling the application image back therefore
+requires draining (or expiring) the accepted `version: 2` batches first; it is
+the same one-way pattern the [Migration Index-DDL
+Policy](../09-database/migration-index-policy.md#63-the-one-way-consequence)
+records for a schema/version rollback. New code reads version 1 and `NULL` rows;
+old code cannot read version 2.
+
 | Key | Per batch | Read by |
 | --- | --- | --- |
 | `MAX_MEMBER_COMPRESSED_BYTES` | snapshotted: version 2 as the effective bound, version 1 as the managed bound | upload and preparation; version 2 uses the stored value, version 1 applies `min(UPLOAD__MAX_FILE_SIZE_MB, stored)` |

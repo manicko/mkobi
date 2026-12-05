@@ -271,13 +271,14 @@ Discovery covers exactly the expected inputs:
 
 `uv.lock` is not a separate manager: the `pep621` manager reports each dependency with `depType: uv.lock`, so the locked version is the one that moves. The npm manager logs the lockfile it pairs with each manifest, which is why the two workspaces stay separate.
 
-Digest handling is extracted, not inferred. Every digest-pinned reference carries `currentDigest` and a `replaceString` that preserves the tag and digest form. The table is anchored as accepted at `55ed2709` (the acceptance point): it records what the extraction found and is not the current pin, and the `nginx:1.27-alpine` row predates task 236's adoption of `nginx:1.30.8-alpine`. The `redis` row is refreshed to the current dev/test pin adopted by task 242 (`redis:8.2-alpine`, index digest `sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571`). The `postgres:19-bookworm` row is the dev-only override pin adopted by task 240; the base `docker-compose.yml` row stays `postgres:18-bookworm` because that file is the production selection.
+Digest handling is extracted, not inferred. Every digest-pinned reference carries `currentDigest` and a `replaceString` that preserves the tag and digest form. The table is anchored as accepted at `55ed2709` (the acceptance point): it records what the extraction found and is not the current pin, and the `nginx:1.27-alpine` row predates task 236's adoption of `nginx:1.30.8-alpine`. The base `docker/docker-compose.yml` `redis` row stays `redis:7.4-alpine` because that file is the production selection; the dev-only `redis:8.2-alpine` pin adopted by task 242 is in `docker/docker-compose.override.yml` (index digest `sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571`). The `postgres:19-bookworm` row is the dev-only override pin adopted by task 240; the base `docker-compose.yml` row stays `postgres:18-bookworm` for the same reason.
 
 | File | Reference | `currentDigest` |
 | --- | --- | --- |
 | `docker/docker-compose.yml` | `postgres:18-bookworm` | `sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650` |
 | `docker/docker-compose.override.yml` | `postgres:19-bookworm` | `sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241` |
-| `docker/docker-compose.yml` | `redis:8.2-alpine` | `sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571` |
+| `docker/docker-compose.yml` | `redis:7.4-alpine` | `sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499` |
+| `docker/docker-compose.override.yml` | `redis:8.2-alpine` | `sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571` |
 | `docker/Dockerfile` | `node:24-alpine` | `sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54` |
 | `docker/Dockerfile` | `python:3.12-slim-bookworm` | `sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3` |
 | `docker/Dockerfile` | `nginx:1.27-alpine` | `sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10` |

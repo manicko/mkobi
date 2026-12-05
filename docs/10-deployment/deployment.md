@@ -593,8 +593,11 @@ section below describes the paired artefacts and the rehearsed restore.
 
 ### Development broker: Redis 8.2
 
-The development broker (`redis`) and the isolated test broker (`test-redis`)
-are pinned to the same image:
+The **development** broker (`redis`, selected by
+`docker/docker-compose.override.yml`) and the isolated test broker (`test-redis`)
+use Redis 8.2. The base `docker/docker-compose.yml` is the production deployment
+file and keeps `redis:7.4-alpine@sha256:858f009f…` on `redis_data`; the 8.2 pin
+lives only in the dev override and the standalone test compose.
 
 - `redis:8.2-alpine@sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571`
 - Index digest measured **2026-12-05** with
@@ -615,8 +618,10 @@ publishes `${TEST_REDIS_HOST_PORT:-6381}` (the test stack is reached from the
 host as `localhost:6381`).
 
 **Persistence (observed on the candidate).** The `redis` service declares no
-`command` or `redis.conf`, so the image defaults apply to the named
-`redis_data` volume mounted at `/data`. Observed on 8.2.12:
+`command` or `redis.conf`, so the image defaults apply to the dev `redis8_data`
+volume mounted at `/data` (`test_redis_data` for the test stack). The dev
+override replaces the base volume list with `volumes: !override`, so the old
+`redis_data` is never reused for the 8.2 dev broker. Observed on 8.2.12:
 `save 3600 1 300 100 60 10000`, `appendonly no`, `appendfsync everysec`,
 `dir /data`, `dbfilename dump.rdb`, `maxmemory 0`,
 `maxmemory-policy noeviction`, `stop-writes-on-bgsave-error yes`. A `BGSAVE`
@@ -633,13 +638,19 @@ and is not made by this task.
 
 **Rollback on an empty broker.** The prior broker is
 `redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499`
-(7.4.11). To roll back, restore that pin in `docker/docker-compose.yml` and
-`docker/docker-compose.test.yml` on an empty broker, stop `app`, `rq-worker` and
-`redis`, remove the `redis` container and **only** the `redis_data` volume
-(never re-mount the old data directory), then `up -d redis`, wait for healthy,
+(7.4.11), which the **base** file already pins for production. To roll the
+**dev** broker back, remove the `redis` block from
+`docker/docker-compose.override.yml` (restoring the base 7.4 selection) on an
+empty broker, stop `app`, `rq-worker` and `redis`, remove the `redis` container
+and **only** the dev `redis8_data` volume, then `up -d redis`, wait for healthy,
 and `up -d app rq-worker`. Verify `INFO server` reports 7.4.11 and `/health` is
-green before using the queue. Existing dev queues, snapshots and volumes are
-outside the switch's scope.
+green before using the queue. The test stack returns by restoring the 7.4 pin in
+`docker/docker-compose.test.yml` on its own fresh volume. Existing dev queues,
+snapshots and volumes are outside the switch's scope.
+
+**Production is unchanged.** `docker compose -f docker/docker-compose.yml
+--profile production` resolves `redis:7.4-alpine@sha256:858f009f…` on
+`redis_data`; that is the production/current broker selection.
 
 ### Development database: PostgreSQL 19
 

@@ -304,6 +304,29 @@ services:
       retries: 3
       start_period: 60s
 
+  redis:
+    # Development-only Redis 8.2. The base `docker-compose.yml` is the
+    # production deployment file (production runs it with ``--profile
+    # production`` and does NOT apply this override), so it keeps
+    # redis:7.4-alpine and the `redis_data` volume. This override selects
+    # Redis 8.2 for the dev tier only.
+    #
+    # Index digest measured 2026-12-05:
+    #   sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571
+    # amd64 manifest: sha256:eb6bc52cd87093a2f3bf5eeb612db2b68852a81cb5cdb6a8d01afb23212e87a9
+    # Image reports REDIS_VERSION=8.2.12.
+    #
+    # 8.2 is a deliberate Extended-line pin (GA, EOL 2030-09-01), not the
+    # newest Redis release: 8.4/8.6/8.8/8.10/8.12 are Standard lines and 8.0 is
+    # already EOL. Redis 8 is tri-licensed (RSALv2 / SSPLv1 / AGPLv3); the
+    # licence choice is a distribution decision, not made here.
+    #
+    # The dev broker starts on empty 8.2 storage, so ``!override`` replaces the
+    # base data volume with the dev-specific `redis8_data`.
+    image: redis:8.2-alpine@sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571
+    volumes: !override
+      - redis8_data:/data
+
   db:
     # Development-only PostgreSQL 19. The base `docker-compose.yml` is the
     # production deployment file (production runs it with ``--profile
@@ -340,3 +363,4 @@ services:
 volumes:
   frontend_vite_cache:
   postgres19_data:
+  redis8_data:
