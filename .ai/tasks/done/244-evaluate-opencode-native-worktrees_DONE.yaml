@@ -3,8 +3,9 @@ title: Evaluate native OpenCode Desktop worktrees on Windows
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
-status: pending
+status: done
 validate_gate: pending
+# The native research is archived with its API and Git evidence. Task 253 owns the remaining Desktop validation.
 priority: high
 depends_on: []
 source_reference: .ai/plans/84-worktree-development-environment.md

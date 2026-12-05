@@ -3,8 +3,9 @@ title: Implement manager-independent worktree provisioning in Makefile.ps1
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: done
 validate_gate: pending
+# The worktree-aware Makefile was integrated in 39d548f7 and updated for native OpenCode ownership in 72edee72. Task 253 owns rollout validation.
 priority: high
 depends_on: []
 source_reference: .ai/plans/84-worktree-development-environment.md

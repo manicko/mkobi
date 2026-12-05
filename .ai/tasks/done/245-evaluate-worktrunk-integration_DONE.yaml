@@ -3,8 +3,9 @@ title: Evaluate Worktrunk lifecycle and OpenCode Desktop integration on Windows
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
-status: pending
+status: done
 validate_gate: pending
+# The Worktrunk research is archived. The current workflow uses Worktrunk CLI for integration and OpenCode for worktree ownership. Task 253 verifies this split.
 priority: high
 depends_on: []
 source_reference: .ai/plans/84-worktree-development-environment.md
