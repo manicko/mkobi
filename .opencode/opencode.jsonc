@@ -5,6 +5,9 @@
     "subagent_depth": 10,
     "continue_loop_on_deny": true
   },
+  "worktree": {
+    "directory": ".worktrees"
+  },
   "permissions": [
     {
       "action": "external_directory",
