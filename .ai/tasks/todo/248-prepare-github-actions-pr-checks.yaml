@@ -1,0 +1,57 @@
+id: '248'
+title: Prepare the GitHub Actions pull request workflow
+roadmap_milestone: M03
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: Hosted CI prerequisites and rollout
+files:
+  - path: .github/workflows/ci.yml
+  - path: docs/10-deployment/dependency-maintenance.md
+description: >-
+  Prepare the initial pull request workflow in the checkout. Origin is GitHub.
+  Target a disposable GitHub-hosted ubuntu-24.04 x64 runner. Reuse existing
+  repository commands and locked dependencies. Use an unprivileged pull_request
+  workflow with stable check names. The repository maintainer will apply those
+  check names to the confirmed target branch after the hosted pilot. Keep this
+  task limited to repository changes and local validation.
+execution:
+  - >-
+    Declare prerequisites and deterministic host Python, uv, Node, npm and
+    PowerShell setup from the qualified toolchain. Use npm ci at each used lock
+    boundary and the existing frozen Python and Compose build paths. Build the
+    checked-out test-app/test-migrate images. Run backend lint/typecheck,
+    frontend lint/test/build, test-all and migration-check through the existing
+    targets. Confirm actual tool versions and make missing prerequisites fail.
+    The test database and Redis come from the isolated Compose test stack.
+  - >-
+    Record versions, test totals and failure diagnostics. Scope Compose to the
+    disposable job and always clean up its resources. Reuse current Makefile
+    targets without editing shared worktree provisioning owned by 246/247.
+    Plan 234 will add the two configuration lanes to this workflow after the
+    hosted pilot is ready. Task 210 keeps schedules and release qualification.
+  - >-
+    Set PR job permissions to contents: read and set checkout's
+    persist-credentials to false. Use synthetic test inputs. Keep secrets and
+    write permissions out of the PR job. Use pull_request for code under test.
+    Deliver the local diff and test evidence to the maintainer, who publishes
+    the workflow and runs the hosted pilot. Agents have at most read-only
+    GitHub access and do not use the maintainer's authenticated session.
+acceptance_criteria:
+  - >-
+    Workflow syntax validates and its command mapping is exercised locally as
+    far as the environment allows. Report each command and its result, including
+    any platform-specific gap that needs the hosted pilot.
+  - >-
+    The workflow runs the backend test suite explicitly because check does not
+    include it. A failed command yields a failing check and cleanup still runs.
+    The maintainer handoff lists stable check names, runner prerequisites and
+    the hosted passing/failing pilot criteria. Local evidence is labeled local.
+ownership: >-
+  Own the initial workflow and its documentation. Preserve edits by other
+  agents. Coordinate future workflow changes with tasks 210 and 234.

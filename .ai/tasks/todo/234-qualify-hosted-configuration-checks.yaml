@@ -9,16 +9,22 @@ validate_gate: pending
 priority: normal
 depends_on: ['210', '231']
 blocked_by: ['210']
-external_prerequisite: Confirmed hosted CI inputs and workflow ownership from task 210.
+external_prerequisite: Accepted 210 hosted workflow and maintainer-run pilot evidence.
 source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
 source_section: Final architecture proposal after consolidation
 files:
-  - path: ".github/ or confirmed CI workflow directory"
+  - path: .github/workflows/ci.yml
   - path: "docs/10-deployment/dependency-maintenance.md"
   - path: ".ai/plans/codex/theiss-roadmap.md"
 description: >-
-  The owner of task 210 wires the existing standalone checks into the approved hosted workflow, using its confirmed runner, protected branch and pilot context.
+  DeepSeek prepares the local workflow diff and hands it to the maintainer.
+  The maintainer publishes it, runs the hosted pilot and returns the evidence.
+  Codex validates the receipts through a read-only channel or a local handoff.
   Require drift checks for relevant changes and real override/deployment integration evidence for release qualification.
+  Run config-check --offline and config-check --contracts on the appropriate
+  lanes. Ensure the contracts lane receives the candidate's test-app image and
+  locked frontend dependencies. Run the rendered and live override checks
+  against disposable release resources with separate results.
   Preserve backend regression coverage in release qualification and the operator deployment boundary.
   Reuse the hosted workflow instead of introducing a competing pipeline.
 acceptance_criteria:
@@ -27,7 +33,8 @@ acceptance_criteria:
     Required configuration checks fail closed.
   - >-
     Release evidence identifies the artifact and required gates.
-    No production rollout or credentials in PR lanes.
+    PR checks have read-only permissions and do not persist checkout
+    credentials. Publishing and hosted changes are maintainer-owned.
 ownership: >-
   You are not alone in the workspace. Preserve concurrent changes and coordinate
   shared files before editing. Run checks on owned resources. Record tested revision,

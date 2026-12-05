@@ -1,0 +1,44 @@
+id: '244'
+title: Evaluate native OpenCode Desktop worktrees on Windows
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: research
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/84-worktree-development-environment.md
+source_section: Task 244, Researcher A
+
+description: >-
+  Evaluate approach A on the installed Windows Desktop build. Produce a
+  disposable native worktree PoC whose lifecycle scripts delegate provisioning
+  and cleanup to the Makefile interface from 246.
+
+execution:
+  - Start in parallel with 245 and 246. Own only approach A's PoC and evidence.
+  - >-
+    Cite current official OpenCode documentation and release information. Pin
+    Desktop and CLI versions separately. Test whether Desktop can create two
+    worktrees under .worktrees and what checkout, branch and baseline are used.
+    Check tracked and ignored project agent, skill and configuration discovery
+    and narrowly scoped fixture access. Label any CLI observations separately.
+  - >-
+    Start with a synthetic hook that emits a timed marker and a controlled
+    nonzero exit. Observe when Desktop opens a session, when the first agent
+    command may run, whether readiness blocks, where failures surface and how
+    retry works. Rewire the PoC to 246's interface when it is available.
+  - >-
+    Observe native create, merge into disposable main, squash, conflict,
+    rejected checks, remove, branch cleanup and Desktop refresh. Document how
+    a deletion can invoke Makefile cleanup before its files disappear, including
+    any unsupported lifecycle event or manual step. Request the shared test
+    slot before Docker lifecycle, THEISS, destructive cleanup or benchmarks.
+
+acceptance_criteria:
+  - Deliver a runnable, isolated approach A PoC and replay steps.
+  - >-
+    Deliver .ai/research/244-opencode-native-worktrees.md with official sources,
+    versioned Windows evidence, manual step counts, dependency and maintenance
+    costs, and explicit failures or blockers. Report the Makefile hook
+    requirements early enough for 246 to consume them.

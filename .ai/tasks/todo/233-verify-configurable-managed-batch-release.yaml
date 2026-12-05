@@ -8,7 +8,16 @@ status: blocked
 validate_gate: pending
 priority: normal
 depends_on: ['220', '231', '238']
-blocked_by: ['220', '238']
+blocked_by: []
+blockers:
+  - id: owned_release_runtime
+    owner: Codex verifier with Docker access
+    state: open
+    reason: >-
+      Tasks 220 and 238 are accepted. At f60425aa Docker Desktop denied API
+      access from the review runner. Build the revision's images in an owned
+      release-shaped project and qualify the full workflow in a serial slot.
+      Budget the admission window for 500 uploads before the transfer.
 verification_evidence: .ai/plans/codex/79-configurable-limits-and-api-contracts.md#merged-candidate-validation
 source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
 source_section: Final architecture proposal after consolidation

@@ -8,7 +8,16 @@ status: blocked
 validate_gate: pending
 priority: high
 depends_on: ['237']
-blocked_by: ['237']
+blocked_by: ['250']
+codex_review:
+  reviewed_on: '2026-12-05'
+  reviewed_revision: f60425aa
+  verdict: runtime_accepted_pdf_pending
+  evidence: .ai/research/238-242-toolchain-qualification.md
+  result: >-
+    The package lock and saved managed and unmanaged browser comparisons
+    verify the v4 runtime. PDF export still refuses on a populated managed
+    fixture on both versions. Task 250 owns the fix and live export evidence.
 
 source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
 source_section: M06 development database, broker and frontend upgrades

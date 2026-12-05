@@ -66,9 +66,45 @@ The CI maintainer confirms a runner, the protected target branch, registry acces
 | --- | --- | --- |
 | [208](../../tasks/done/208-add-repeatable-dependency-and-image-scans_DONE.yaml) | Accepted through `b894c5c9`. | The local Trivy command covers three locks and five images. The baseline reports findings and the empty-cache offline run reports unavailable. [Baseline](../../research/208-scan-baseline/summary.md) |
 | [209](../../tasks/done/209-configure-renovate-update-proposals_DONE.yaml) | Accepted through `55ed2709`. | Local policy and discovery are verified. Security proposals bypass the routine window and age floor. [Receipt](../../research/209-renovate-policy/extract-receipt.md) |
-| [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Blocked on the CI maintainer's hosted inputs. DeepSeek implements and Codex verifies. | Existing PR checks, daily scans, weekly proposals and release qualification. Run the full backend gate with `test-all` on the approved Compose runner. |
+| [248](../../tasks/todo/248-prepare-github-actions-pr-checks.yaml) | Ready for DeepSeek. | Draft the first PR workflow for the GitHub origin and map the existing local commands. |
+| [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Blocked on 248 and the maintainer-run pilot. DeepSeek prepares local changes and Codex verifies evidence. | Hosted PR pilot, required checks, daily scans, weekly proposal report and release qualification. |
 
 Keep `IMAGE_TAG` as the operational selector. The registry must enforce tag immutability. Release qualification records each registry digest and verifies the pulled images against that record before migration or service recreation. Keep the previous qualified digest set for rollback. The isolated pilot qualifies a separate baseline if there is no prior release. Task 210 must prove the protected-branch and registry prerequisites. Task 234 consumes its hosted workflow for configuration checks.
+
+### Hosted CI prerequisites and rollout
+
+On 2026-12-05 the local `origin` points to GitHub. This checkout has no
+`.github/workflows` directory. The earlier hosted workflow inventory in
+[plan 80](../80-dependency-maintenance-batch.md#5-task-210--remains-blocked)
+reported zero workflows. Current Actions settings and permissions still need
+confirmation by the repository maintainer.
+
+| Stage | DeepSeek delivers | Maintainer provides |
+| --- | --- | --- |
+| PR workflow 248 | Workflow draft, lock-based setup, Compose lifecycle, backend `test-all`, frontend checks, migration drift and local evidence | No hosted access needed for the draft |
+| Hosted pilot 210 | Local pilot instructions, expected check names and read-only review of results | Publish the reviewed workflow, run passing and failing pilot cases on the approved runner, and configure required checks |
+| Scheduled maintenance 210 | Daily Trivy scan and weekly read-only Renovate proposal report | Review and enable schedules on the default branch |
+| Release qualification 210 | Build once, scan and smoke-test exact images, record digests and exercise an isolated rollback | Approved registry and namespace with enforced immutable release tags, scoped publish/pull access and an isolated rollback baseline |
+| Configuration qualification 234 | Draft offline drift, generated contracts and rendered/runtime override checks in the same workflow | Publish the reviewed changes and run the hosted checks |
+
+Start with a standard GitHub-hosted Ubuntu VM and the existing Compose test
+PostgreSQL and Redis. Validate available disk, Docker Compose and the qualified
+toolchain in the pilot. The PR pilot needs no deployment registry or production
+credentials. Require actual named checks in the branch ruleset after they run.
+Scheduled workflows need the default branch, which may differ from the branch
+protected for the PR pilot. Record maintainer decisions and pilot URLs in this
+plan. See [runner selection](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job),
+[required checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging)
+and [scheduled events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+
+Agents use the local checkout and maintainer-provided run receipts. If remote
+reads are needed, use a separate repository-scoped read-only credential. Keep
+the maintainer account, browser session and writable credentials outside the
+agent environment. The maintainer owns all remote changes and registry writes.
+PR checks use `contents: read` and `persist-credentials: false`. Weekly
+Renovate reports need no PR writer. A maintainer can opt in to automated PRs
+later through a separate bot identity. See [GitHub token scopes](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+and [workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions).
 
 ## M04 first controlled upgrade
 
@@ -80,9 +116,9 @@ Use the task 208 baseline as the security triage backlog. The Tech Lead owns app
 
 ## M05 Polars compatibility and deferred upgrade review
 
-[Task 239](../../tasks/todo/239-adapt-csv-loader-and-qualify-polars-2.yaml) is ready for DeepSeek with Codex verification. It preserves the CSVLoader temporal-conversion contract and qualifies a disposable Polars 2.2 candidate. The stock pin stays in place during qualification. The 207 failure belongs to the public loader contract exercised through a private method. The new regression should read a real CSV through `load_csv()` and check both types and values.
+[Task 239](../../tasks/done/239-adapt-csv-loader-and-qualify-polars-2_DONE.yaml) retired the unused dtype conversion inside `CSVLoader` and qualified Polars 2.2.0. The shipping lock still resolves 1.41.2. [Task 249](../../tasks/todo/249-pin-qualified-polars-2.yaml) is ready for DeepSeek to adopt the exact qualified version and verify the frozen environment on the bounded Theiss pair.
 
-The managed Theiss processor and the legacy worker's explicit date-format path already use `strptime`. The legacy loader's generic `column_types` route is separate. A local Polars 1.41.2 comparison found that its cast preserves `09:15` as a naive timestamp for `2023-01-02T09:15:00+02:00`, while the direct string parser yields `07:15` UTC. Test that behavior, nulls and invalid values alongside the ISO date case. The 2.x guide also changes the lazy engine default, so keep the existing bounded managed-import comparison and resource checks. [Polars migration guide](https://docs.pola.rs/releases/upgrade/2/) · [207 probe records](../../research/207-dependency-and-toolchain-compatibility/probes.md)
+The managed Theiss processor and the legacy worker's explicit date-format path already use `strptime`. Both production loader constructions omit `column_types`. The worker consumes persisted `column_types` itself and passes them to `DataValidator`. Keep those live contracts. The module-level async wrapper has no repository consumer. The offset difference demonstrated by the direct parser probe belongs to the retired path. Both local `_18` and `_19` gzip files match the 187 hashes. Keep the existing bounded managed-import comparison and resource checks for the 2.x lazy engine changes. [Polars migration guide](https://docs.pola.rs/releases/upgrade/2/) · [207 probe records](../../research/207-dependency-and-toolchain-compatibility/probes.md)
 
 ### Disposition of the 207 deferred candidates
 
@@ -90,8 +126,8 @@ Reviewed against the current call sites and available upstream and audit evidenc
 
 | Candidate | Confirmed constraint and next useful check |
 | --- | --- |
-| Polars 2.2 | The current loader string cast fails for Date and Datetime. Task 239 covers the narrow API migration, temporal parity and one bounded real import. |
-| Legacy CSVLoader temporal support | The public loader honors `column_types`; Theiss and the legacy worker use separate explicit parsing paths. Preserve the public behavior in 239. A change to the worker's settings or removal of the loader feature needs its own usage evidence and contract decision. |
+| Polars 2.2 | The unused loader casts fail for Date and Datetime. Task 239 removes their branch and verifies active date paths and one bounded real import. |
+| Legacy CSVLoader temporal support | Only the unused async wrapper can pass declared types into CSVLoader in source. Retire the duplicate loader conversion. Preserve configured transformations in the worker, package preprocessing and validator checks. |
 | Polars 1.44.2 | A possible smaller 1.x step. A run against the current tests is pending. Check it only if the 2.2 candidate remains blocked and the intermediate update has a reason to ship. |
 | TypeScript 7 | The direct 7.0.2 install built successfully and failed during type-aware ESLint loading. The two-compiler host probe passed. The currently published typescript-estree native path is experimental and targets 7.1; the original compiler peer remains below 6.1. Keep the current single compiler until the supported path clears lint, build, tests and the OpenAPI drift check on the qualified image. [TypeScript announcement](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/) · [Parser peer requirements](https://github.com/typescript-eslint/typescript-eslint/blob/main/packages/typescript-estree/package.json) |
 | Node 26 and npm 12 | Separate runtime choices. Node 24 meets the known frontend engine floor. Task 237 tests its bundled npm on both existing lockfiles. A later npm 12 probe should test the same supported Node line where npm's engines permit it, and cover clean installs, native packages and lockfile stability. The 207 audit ran neither candidate. |
@@ -111,12 +147,15 @@ The approved development cutover starts PostgreSQL and Redis with fresh volumes 
 
 | Task | Readiness | Scope |
 | --- | --- | --- |
-| [240](../../tasks/todo/240-adopt-postgresql-19-in-development.yaml) | Ready for DeepSeek | PostgreSQL 19 with a supported asyncpg, role bootstrap and Alembic from empty, database integration checks and a bounded fresh import. |
-| [241](../../tasks/todo/241-upgrade-rq-worker-and-queue-to-rq-3.yaml) | Ready for DeepSeek | RQ 3 on Redis 7.4 with new job delivery, worker health, timeouts and recovery. |
-| [242](../../tasks/todo/242-adopt-redis-8-in-development.yaml) | Ready for DeepSeek | Redis 8 on fresh dev storage. Keep the app and RQ version fixed during the server comparison and use the accepted RQ pair at cutover. |
-| [243](../../tasks/todo/243-upgrade-frontend-plotly-and-export.yaml) | After 237 | Frontend Plotly v4 set, real browser charts and PNG/PDF exports on the qualified Node 24 builder. |
+| [240](../../tasks/done/240-adopt-postgresql-19-in-development_DONE.yaml) | Accepted | PostgreSQL 19 in dev/test on fresh storage, with migration and bounded import evidence. Production stays on PostgreSQL 18. |
+| [241](../../tasks/done/241-upgrade-rq-worker-and-queue-to-rq-3_DONE.yaml) | Accepted | RQ 3.0.1 with delivery, timeouts and recovery qualified on Redis 7.4. |
+| [242](../../tasks/done/242-adopt-redis-8-in-development_DONE.yaml) | Accepted | Redis 8.2.12 in dev/test. Production stays on Redis 7.4. |
+| [243](../../tasks/done/243-upgrade-frontend-plotly-and-export_DONE.yaml) | Runtime qualified, PDF pending | The two Plotly v4 paths are shipped. The real managed PDF export criterion stays open behind 250. |
+| [250](../../tasks/todo/250-restore-managed-dashboard-pdf-export.yaml) | Ready for DeepSeek | Isolate the pre-existing export refusal and prove a real managed PDF download and PNG regression under the current CSP. |
 
 Codex verifies each task. Prefer qualifying RQ on Redis 7.4 before changing the dev broker. The two qualifications can be staged independently. Run Docker builds, imports and shared dev cutovers serially so one candidate cannot change the resource or version baseline for another.
+
+For 216, repopulate the Theiss fixture from the local 35-file source inventory after the reset. Record the new dashboard identity and run both timing arms on the same rebuilt fixture and PostgreSQL version. The earlier PG18 measurements provide historical context for the new pair.
 
 ## Direct dependency inventory
 

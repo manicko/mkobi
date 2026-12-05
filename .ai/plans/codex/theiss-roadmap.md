@@ -35,23 +35,23 @@ Arrows run from prerequisite to dependent. The graph shows open C01 and Theiss f
 
 ```mermaid
 flowchart LR
-    A["220 · Effective compressed limit<br/>DeepSeek · Reopened, ready"]
-    B["238 · Managed upload quota<br/>DeepSeek · Ready"]
-    V["233 · 500-file verification<br/>Codex · Blocked"]
-    H["210 · Hosted workflow<br/>CI maintainer inputs pending"]
+    V["233 · 500-file verification<br/>Codex · Waiting for Docker"]
+    G["248 · Draft PR workflow<br/>DeepSeek · Ready"]
+    I["Publish and run hosted pilot<br/>Repository maintainer"]
+    H["210 · Hosted workflow<br/>DeepSeek · Blocked"]
     C["234 · Hosted qualification<br/>DeepSeek · Blocked"]
-    A --> V
-    B --> V
+    G --> H
+    I -.-> H
     H --> C
-    F["215 · Preserve active filter search<br/>DeepSeek · Reopened, ready"]
-    U["216 · Filter verification<br/>Codex · Blocked on 215"]
-    F --> U
+    U["216 · Filter verification<br/>Codex · Waiting for owned PG19 runtime"]
 ```
 
 ## Current work
 
-- **C01 · Two fixes ready** · 220 freezes the effective compressed limit, and 238 fixes the 100-attempt upload ceiling. 233 remains blocked on both. 234 remains blocked on 210. [Evidence](79-configurable-limits-and-api-contracts.md#merged-candidate-validation)
-- **215/216 · Theiss filter rework** · The active search is lost from results after checkbox edits. 215 is ready for DeepSeek. The single-audience live case passed and 216 waits for 215 before the remaining acceptance and timing comparison. [Verification](../../research/216-theiss-dashboard-read-and-filter-verification.md)
+- **Hosted CI · 248 ready** · DeepSeek prepares changes locally with at most read-only GitHub access. The repository maintainer publishes and runs the pilot, configures required checks, and controls the registry. 234 follows the same maintainer handoff. [Rollout and ownership](78-dependency-upgrade-roadmap.md#hosted-ci-prerequisites-and-rollout)
+
+- **C01 · 220 and 238 accepted** · Codex needs an owned release-shaped Compose project for the 233 worker qualification. 234 awaits 210. [Evidence](../83-deepseek-batch-238-220-215-237.md#14-codex-review-and-next-actions-2026-12-05)
+- **215 accepted, 216 open** · The focused dashboard-view rerun passed 112 tests. Codex needs an owned PostgreSQL 19 environment to rebuild the populated fixture and compare both timing arms. [Verification](../../research/216-theiss-dashboard-read-and-filter-verification.md)
 - **Theiss incident recovery accepted** · **16/16 (100%)** historical MVP. Tasks 204–206 pass independent review; the 35-file recovery, safe limit refusal and eleven charts pass. This does not qualify the newly requested >64-member extension. The user's running dev configuration/images were not changed by acceptance. [Closing review](76-theiss-development-import-limits.md#final-review-of-204-and-206)
 - **182/183 remain accepted** · Sequential reads, retained labels and error recovery pass on their recorded baselines. This incident does not reopen those tasks. [Review 73](73-theiss-dashboard-read-acceptance.md)
 - **B06 accepted** · 181 retired settled attempt state safely; two browser publications and Reset pass. No pending B06 implementation.

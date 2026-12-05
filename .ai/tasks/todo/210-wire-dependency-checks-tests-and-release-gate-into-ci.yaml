@@ -7,18 +7,20 @@ type: implementation
 status: blocked
 validate_gate: pending
 priority: high
-depends_on: ['208', '209']
-blocked_by: []
+depends_on: ['208', '209', '248']
+blocked_by: ['248']
 blockers:
   - id: hosted_ci_inputs
     owner: CI maintainer
     state: open
     reason: >-
-      Confirm the CI provider, a runner with Docker Compose and test
-      PostgreSQL/Redis access, protected target branch, registry access
-      including immutable release tags, and mapped test PR or equivalent
-      pilot context. Reuse the hosted access work tracked under TQ-03.
-      Its performance samples are independent of this rollout.
+      The maintainer confirms Actions, the disposable runner and the target
+      branch, publishes the reviewed workflow and runs the pilot PR. The
+      maintainer enables required checks after their actual names are known
+      and supplies run evidence. Confirm the default branch and schedule owner.
+      For release qualification the maintainer controls registry publishing,
+      immutable tags and the isolated rollback baseline. Registry setup can
+      follow the first PR pilot. DeepSeek can prepare task 248 locally now.
 
 release_identity: >-
   Keep IMAGE_TAG as the operator's release selector. Each release uses its
@@ -40,8 +42,10 @@ description: >-
 
 execution:
   - >-
-    One DeepSeek implementor maps the task 202 qualified commands onto the
-    confirmed CI platform. For applicable application and dependency PRs,
+    DeepSeek prepares the task 248 workflow, local checks and pilot steps.
+    The maintainer runs the hosted steps and returns the receipts for read-only
+    review. DeepSeek maps the reported outcomes to required check names. For applicable
+    application and dependency PRs,
     verify matching manifests and lockfiles, use deterministic installs,
     and run the existing relevant backend and frontend checks. Include
     frontend build, lint and tests, and backend lint, typecheck and tests as
@@ -56,8 +60,9 @@ execution:
     scheduled scan. Compare candidate and base findings using the same
     advisory database. An applicable newly introduced high-risk issue or
     an incomplete scan blocks approval. Leave existing findings visible
-    for owned triage. Connect 209 for the weekly proposals. Run one
-    approved disposable PR or equivalent hosted pilot. Demonstrate a
+    for owned triage. Use 209 for a weekly proposal report with no PR-creation
+    permissions. The maintainer runs an approved disposable PR or equivalent
+    hosted pilot. Demonstrate a
     passing path, a failed existing test that blocks qualification, and a
     scanner failure that cannot be interpreted as a clean report.
   - >-
@@ -80,6 +85,8 @@ time_budget: >-
   bounded pilot. Report blocked prerequisites or checks.
 
 constraints:
+  - Agents prepare local changes and review remote results with at most read-only access. The maintainer owns all remote writes, workflow dispatches, branch rules and package publishing.
+  - Use a read-only PR job with checkout credentials unpersisted. Weekly Renovate output is a report. Automated PR creation would require a separate maintainer decision and a dedicated bot identity.
   - Keep automerge disabled. Do not deploy to production or grant new access as part of the pilot.
   - Keep current application and release topology, test assertions, and B07 contracts.
   - Add only workflow tests needed to prove a concrete failure path that existing tests cannot demonstrate.

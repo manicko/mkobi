@@ -7,7 +7,7 @@ status: blocked
 validate_gate: pending
 priority: high
 depends_on: ['214', '215']
-blocked_by: ['215']
+blocked_by: []
 verifies: ['215']
 evidence_reference: .ai/research/214-theiss-dashboard-read-and-filter-baseline.md
 verification_report: .ai/research/216-theiss-dashboard-read-and-filter-verification.md
@@ -18,6 +18,14 @@ blockers:
       Docker, loopback and browser access worked on the owned 233 target.
       The single-audience check passed. Matched populated-fixture verification
       follows 215 rework in a coordinated measurement slot.
+  - id: owned_pg19_measurement_slot
+    owner: Codex verifier with Docker access
+    state: open
+    reason: >-
+      Task 215 is accepted. At f60425aa the localhost:8010 health probe
+      passed and all 35 source files were present. Docker Desktop denied API
+      access from the review runner. Restore the populated fixture and run
+      both timing arms on equivalent owned PostgreSQL 19 resources.
 
 verification_steps:
   - >-
@@ -39,6 +47,13 @@ verification_steps:
     per reported scenario and report median and range, request counts, first
     chart and full dashboard time. Check all expected charts, their values
     and coverage, and the consistency of summaries and exports.
+  - >-
+    If the shared development stack was reset, rebuild the populated
+    dashboard from the Theiss source inventory on the qualified dev runtime
+    and record its new identity, row counts and chart coverage. Capture
+    both the before and after timing arms against the same rebuilt fixture,
+    database major version and resource limits. Use the task 214 timings
+    only as historical context when the runtime differs.
 
 deliverables:
   - .ai/research/216-theiss-dashboard-read-and-filter-verification.md

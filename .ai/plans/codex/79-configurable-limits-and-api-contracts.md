@@ -179,7 +179,7 @@ a fresh full-suite run. Qualification of the 500-file workflow resumes after
 | [217](../../tasks/done/217-migrate-managed-batch-inventory-and-policy-storage_DONE.yaml) · Add compatible managed batch storage | DeepSeek | Accepted | — |
 | [218](../../tasks/done/218-bound-managed-admission-json-before-parsing_DONE.yaml) · Bound create-batch JSON before parsing | DeepSeek | Accepted | — |
 | [219](../../tasks/done/219-admit-managed-batches-by-effective-member-policy_DONE.yaml) · Enforce configured count before locking and preserve accepted inventories | DeepSeek | Accepted | 217, 218 |
-| [220](../../tasks/todo/220-persist-and-use-accepted-batch-workload-budgets.yaml) · Freeze admitted workload budgets | DeepSeek | Reopened, ready | 219 accepted |
+| [220](../../tasks/done/220-persist-and-use-accepted-batch-workload-budgets_DONE.yaml) · Freeze admitted workload budgets | DeepSeek | Accepted | 219 accepted |
 | [221](../../tasks/done/221-derive-managed-batch-timing-from-admitted-policy_DONE.yaml) · Use admitted timing for delivery, execution and status | DeepSeek | Accepted | 220 |
 | [222](../../tasks/done/222-publish-managed-upload-runtime-capabilities_DONE.yaml) · Expose effective upload capabilities | DeepSeek | Accepted | 221 |
 | [223](../../tasks/done/223-generate-typescript-contracts-from-backend-openapi_DONE.yaml) · Generate TypeScript API types | DeepSeek | Accepted | — |
@@ -192,12 +192,12 @@ a fresh full-suite run. Qualification of the 500-file workflow resumes after
 | [230](../../tasks/done/230-verify-configuration-across-deployment-layers_DONE.yaml) · Add read-only deployment configuration verification | DeepSeek | Accepted | 228, 221 |
 | [231](../../tasks/done/231-check-configuration-and-contract-drift_DONE.yaml) · Add standalone configuration and contract checks | DeepSeek | Accepted | 224, 225, 229, 230, 232, 235 |
 | [232](../../tasks/done/232-consume-managed-query-contract-projections_DONE.yaml) · Use generated managed-query contract projections | DeepSeek | Accepted | 223 |
-| [233](../../tasks/todo/233-verify-configurable-managed-batch-release.yaml) · Qualify configurable batch imports and configuration parity | Codex | Blocked | 220, 238 |
+| [233](../../tasks/todo/233-verify-configurable-managed-batch-release.yaml) · Qualify configurable batch imports and configuration parity | Codex | Waiting for owned Docker runtime | 220, 238 accepted |
 | [234](../../tasks/todo/234-qualify-hosted-configuration-checks.yaml) · Integrate configuration checks into hosted release qualification | DeepSeek | Blocked | 210 |
 | [235](../../tasks/done/235-unify-shared-list-pagination-contract_DONE.yaml) · Unify shared list pagination defaults and bounds | DeepSeek | Accepted | 223 |
-| [238](../../tasks/todo/238-align-managed-upload-rate-with-admitted-inventory.yaml) · Align managed quota with admitted inventory | DeepSeek | Ready | 219 accepted |
+| [238](../../tasks/done/238-align-managed-upload-rate-with-admitted-inventory_DONE.yaml) · Align managed quota with admitted inventory | DeepSeek | Accepted | 219 accepted |
 
-DeepSeek can start rework on 220 and 238. Serialize edits to shared ingestion files. Codex reruns 233 when both fixes are accepted. Hosted 234 uses task 210’s workflow and external inputs.
+Codex accepted 220 and 238 at `f60425aa`. Task 233 needs a serial slot on an owned release-shaped Compose project. Task 234 depends on the hosted rollout in 210. [Review and evidence](../83-deepseek-batch-238-220-215-237.md#14-codex-review-and-next-actions-2026-12-05)
 
 ## Active dependency graph
 
@@ -205,13 +205,13 @@ The YAML files specify exact dependencies. Completed research and approval are r
 
 ```mermaid
 flowchart LR
-    A["220 · Effective compressed limit<br/>DeepSeek · Reopened, ready"]
-    B["238 · Managed upload quota<br/>DeepSeek · Ready"]
-    V["233 · 500-file verification<br/>Codex · Blocked"]
-    H["210 · Hosted workflow<br/>CI maintainer inputs pending"]
+    V["233 · 500-file verification<br/>Codex · Waiting for Docker"]
+    G["248 · Draft PR workflow<br/>DeepSeek · Ready"]
+    I["Publish and run hosted pilot<br/>Repository maintainer"]
+    H["210 · Hosted workflow<br/>DeepSeek · Blocked"]
     C["234 · Hosted qualification<br/>DeepSeek · Blocked"]
-    A --> V
-    B --> V
+    G --> H
+    I -.-> H
     H --> C
 ```
 

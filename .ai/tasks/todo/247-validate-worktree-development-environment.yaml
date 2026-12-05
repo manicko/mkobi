@@ -1,0 +1,49 @@
+id: '247'
+title: Independently validate the Makefile and both Windows worktree integrations
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['244', '245', '246']
+verifies: ['244', '245', '246']
+source_reference: .ai/plans/84-worktree-development-environment.md
+source_section: Task 247, Independent Validator
+
+description: >-
+  Independently replay the complete plan acceptance matrix against one frozen
+  Makefile revision and both PoCs. Use a fresh session distinct from the three
+  implementation and research sessions. Preserve their raw evidence for review.
+
+execution:
+  - >-
+    Confirm the frozen revision, tool versions, isolated Desktop projects and
+    protected resource inventory. Run main parity and both candidate lifecycles
+    with operations sequenced in the host test slot. Capture direct Desktop
+    evidence for actual creation and lifecycle reflection. Mark unavailable or
+    unsupported steps explicitly.
+  - >-
+    For each candidate, attempt two Desktop-created worktrees and run the
+    existing build, lint, type-check and test targets in both with zero manual
+    prep. Cover repeated init, concurrent init identity and failure recovery.
+    Compare effective Compose resources, actual listening ports, mutable data
+    and fixture access with main and both worktrees running together.
+  - >-
+    Exercise successful merge and squash into disposable main, conflicts,
+    failed checks, scoped cleanup after normal and partial setup, and branch
+    and worktree deletion. Compare protected controls before and after. Return
+    failures to their task owners with a reproducible case and rerun impacted
+    checks on the replacement revision. Run Docker lifecycle, THEISS uploads,
+    destructive cleanup and benchmarks sequentially with the shared slot.
+
+acceptance_criteria:
+  - >-
+    Deliver .ai/research/247-worktree-development-validation.md with a Pass,
+    Fail or Blocked verdict for each gate and both approaches. Include direct
+    observations, cleanup inventories and inherited baseline issues.
+  - >-
+    Compare both approaches on Windows and recommend one or defer adoption
+    based on measured results, including manual steps, risks, dependencies and
+    estimated implementation and maintenance cost. Leave permanent adoption
+    for project-owner review.

@@ -4,8 +4,17 @@ roadmap_milestone: M05
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
-validate_gate: pending
+status: done
+validate_gate: passed
+codex_review:
+  reviewed_on: '2026-12-05'
+  reviewed_revision: f60425aa
+  implementation_revision: be411800
+  verdict: accepted
+  evidence: .ai/research/238-242-toolchain-qualification.md
+  result: >-
+    Accepted the loader retirement and bounded Polars 2.2.0 qualification. The
+    shipping lock remains on 1.41.2. Task 249 owns adoption.
 priority: high
 depends_on: ['207']
 

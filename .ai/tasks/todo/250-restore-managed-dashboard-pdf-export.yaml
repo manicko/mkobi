@@ -1,0 +1,40 @@
+id: '250'
+title: Restore PDF export for a populated managed dashboard
+roadmap_milestone: M06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['237']
+source_reference: .ai/plans/83-deepseek-batch-238-220-215-237.md
+verification_evidence: .ai/research/238-242-toolchain-qualification.md
+
+description: >-
+  Start from the shipped Plotly v4 code in 5f91b614 or its descendant.
+  Task 243 observed the same render_failed PDF refusal on Plotly 3.5.1 and
+  4.3.1. Individual Plotly image renders succeeded at the PDF viewport.
+  Trace the real application export command through planning, rendering and
+  final delivery to identify the first refusal and fix it at that boundary.
+
+execution:
+  - >-
+    One DeepSeek implementor reproduces the refusal through the application
+    using the existing managed fixture or a bounded equivalent. Use the
+    existing export flow and add one focused regression that fails before
+    the fix. Keep the planner and CSP contracts and current resource limits.
+    If the first refusal cannot be isolated within the time budget, return
+    the reproduction and boundary evidence without broad refactoring.
+  - >-
+    One Codex verifier checks the fix after implementation. Exercise the
+    real PNG and PDF download paths under the current CSP using an owned
+    browser fixture. Open the PDF and check the expected chart content and
+    page structure with the existing inspection tools. Record the managed
+    fixture identity, Plotly version and artifact receipts.
+
+time_budget: Up to eight elapsed hours including reproduction, tests and review.
+acceptance_criteria:
+  - Managed dashboard PDF downloads successfully and contains the expected charts.
+  - PNG export and scoped export and planner tests pass, with no new CSP violations.
+  - The receipt identifies the first failing boundary, the tested revision and the fixture.
