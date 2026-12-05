@@ -177,16 +177,18 @@ jobs:
 
           base_findings = finding_keys(base)
           candidate_findings = finding_keys(candidate)
+          accepted = base_findings & candidate_findings
+          resolved = base_findings - candidate_findings
           introduced = sorted(candidate_findings - base_findings)
-          resolved = sorted(base_findings - candidate_findings)
 
           lines = [
               "## Dependency candidate-vs-base comparison",
               "",
               f"- Base findings: {len(base_findings)}",
               f"- Candidate findings: {len(candidate_findings)}",
+              f"- Accepted baseline findings (present in both): {len(accepted)}",
+              f"- Resolved findings (in base, absent from candidate): {len(resolved)}",
               f"- Introduced findings: {len(introduced)}",
-              f"- Baseline-only findings (accepted): {len(resolved)}",
               "",
           ]
           if introduced:
