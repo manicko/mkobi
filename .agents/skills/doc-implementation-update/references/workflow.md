@@ -46,7 +46,7 @@ Collect the summaries. Do **not** read the full source documents yourself.
 
 Spawn Researcher agents to:
 
-- Inspect the actual codebase and architecture (`STRUCT.md`, relevant architecture docs, modules, APIs, data models).
+- Inspect the actual codebase and architecture (architecture docs, modules, APIs, data models).
 
 - Cross-check each candidate significant feature against the current implementation to determine how it is actually implemented and behaves.
 

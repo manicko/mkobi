@@ -26,7 +26,7 @@ Review:
   `docs/*`
 
 * Project architecture structure  
-  `STRUCT.md`
+  `docs/06-backend/architecture.md`, `docs/07-frontend/architecture.md`
 
 Identify:
 

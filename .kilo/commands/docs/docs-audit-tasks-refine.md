@@ -21,7 +21,6 @@ Study the following project documentation:
 
 * `docs/SPEC.md`
 * `README.md`
-* `docs/STRUCT.md`
 * `docs/**`
 
 Build a clear understanding of:

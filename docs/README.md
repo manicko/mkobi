@@ -26,21 +26,23 @@ This directory contains the full project documentation for the mkobi BI Dashboar
 | 90 | **ADR** | [`90-adr/`](./90-adr/) | Architecture Decision Records |
 | 99 | **Reference** | [`99-reference/`](./99-reference/) | Supplementary reference materials |
 
-### Files in this directory (root level)
+### Cross-cutting documents (outside the domain folders)
 
 | File | Description |
 |------|-------------|
 | [`SPEC.md`](./SPEC.md) | Full project specification (technology stack, architecture, data flow) |
-| [`run-guide.md`](./99-reference/run-guide.md) | Application setup and launch instructions |
-| [`docker.md`](./11-guides/docker.md) | Docker-specific documentation |
-| [`docker-capacity.md`](./11-guides/docker-capacity.md) | Managed-import admission capacity and container-resource configuration |
-| [`configuration-management-standard.md`](./06-backend/configuration-management-standard.md) | Approved configuration ownership and synchronization standard and its implementation status |
-| [`swagger.md`](./99-reference/swagger.md) | Swagger/OpenAPI documentation guide |
-| [`task-queue-migration.md`](./11-guides/task-queue-migration.md) | Task queue migration guide |
-| [`api-capability-inventory.md`](./99-reference/api-capability-inventory.md) | Complete API capability inventory: endpoints, gates, response models, and browserless test coverage |
-| [`configuration-reference.md`](./99-reference/configuration-reference.md) | Generated configuration catalog: every setting with class, unit, default, range, visibility, consumers and provenance |
-| [`agent-verification-playbook.md`](./99-reference/agent-verification-playbook.md) | End-to-end agent verification recipes with twin pytest modules |
-| [`dependency-maintenance.md`](./10-deployment/dependency-maintenance.md) | Dependency and release-image vulnerability scanning, plus Renovate update proposals |
+| [`99-reference/run-guide.md`](./99-reference/run-guide.md) | Application setup and launch instructions |
+| [`99-reference/swagger.md`](./99-reference/swagger.md) | Swagger/OpenAPI documentation guide |
+| [`99-reference/api-capability-inventory.md`](./99-reference/api-capability-inventory.md) | Complete API capability inventory: endpoints, gates, response models, and browserless test coverage |
+| [`99-reference/configuration-reference.md`](./99-reference/configuration-reference.md) | Generated configuration catalog: every setting with class, unit, default, range, visibility, consumers and provenance |
+| [`99-reference/agent-verification-playbook.md`](./99-reference/agent-verification-playbook.md) | End-to-end agent verification recipes with twin pytest modules |
+| [`99-reference/error-handling-guide.md`](./99-reference/error-handling-guide.md) | RFC 9457 error handling conventions and migration notes |
+| [`11-guides/docker.md`](./11-guides/docker.md) | Docker-specific documentation |
+| [`11-guides/docker-capacity.md`](./11-guides/docker-capacity.md) | Managed-import admission capacity and container-resource configuration |
+| [`11-guides/task-queue-migration.md`](./11-guides/task-queue-migration.md) | Task queue migration guide |
+| [`11-guides/worktree-development.md`](./11-guides/worktree-development.md) | Worktree-based development workflow |
+| [`06-backend/configuration-management-standard.md`](./06-backend/configuration-management-standard.md) | Approved configuration ownership and synchronization standard and its implementation status |
+| [`10-deployment/dependency-maintenance.md`](./10-deployment/dependency-maintenance.md) | Dependency and release-image vulnerability scanning, plus Renovate update proposals |
 
 ---
 

@@ -20,7 +20,6 @@ Audit tasks must remain focused on their intended audit scope while becoming mor
 Study the following project documentation:
 
 * `C:\py_dev\mkobi\docs\SPEC.md`
-* `C:\py_dev\mkobi\docs\STRUCT.md`
 * `C:\py_dev\mkobi\docs\**`
 
 Build a clear understanding of:
