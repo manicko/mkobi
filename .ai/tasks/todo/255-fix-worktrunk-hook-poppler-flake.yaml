@@ -1,0 +1,40 @@
+id: '255'
+title: Stabilize Poppler checks in the Worktrunk pre-merge hook
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/research/253-worktrunk-open-code-desktop-lifecycle.md
+source_section: R14 - hook-context Poppler flake
+
+description: >-
+  Six PDF tests reported pdftotext tool_failed when Makefile.ps1 check ran
+  through Worktrunk pre-merge, while the standalone run passed 1958 tests.
+  Identify the environmental or execution difference and fix the verified
+  cause so the normal merge gate is reliable.
+
+execution:
+  - >-
+    Reproduce both contexts against the same revision and dependency state in
+    a disposable Windows worktree. Start with the six affected tests. Capture
+    the effective executable, version, working directory, relevant PATH/TEMP
+    differences, subprocess exit and stderr, and overlap between workers.
+    Treat PATH, concurrency and memory as hypotheses. Redact credentials.
+  - >-
+    Fix the cause in the owning code or approved tool configuration. Keep the
+    existing PDF assertions and pre-merge gate. Re-run the affected tests in
+    both contexts, then run the full frontend gate and the real Worktrunk
+    merge workflow against a disposable target with the hook enabled.
+
+acceptance_criteria:
+  - >-
+    Record the reproduced failure mechanism and concrete evidence for the fix.
+    The affected tests pass repeatedly from both entry points and the full
+    frontend gate passes under the real pre-merge hook.
+  - >-
+    A disposable merge completes through the normal checked path. Record
+    commands, exit codes and test counts. Run shared Docker lifecycle actions
+    sequentially and clean only disposable resources.

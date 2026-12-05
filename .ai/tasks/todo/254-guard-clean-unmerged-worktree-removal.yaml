@@ -1,0 +1,40 @@
+id: '254'
+title: Guard removal of clean worktrees with unmerged commits
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/research/253-worktrunk-open-code-desktop-lifecycle.md
+source_section: R13 - removal protection gap
+
+description: >-
+  A clean worktree with commits outside the integration branch was removed
+  through native OpenCode Desktop without a warning. Its named branch and
+  commit survived. Verify the boundary between supported mkobi cleanup and
+  OpenCode's native removal and protect unmerged work in the supported workflow.
+
+execution:
+  - >-
+    Reproduce clean integrated and clean unmerged cases using disposable
+    branches and worktrees. Check both the directory and source ref after
+    removal. Preserve worktree/mkobi-lucky-circuit-68f39df0 at 5f6616f3 as
+    existing evidence. The operator owns all Desktop actions.
+  - >-
+    Review the existing worktree-finish ancestry check and make the supported
+    removal workflow stop before teardown if the source is unmerged into its
+    explicit target. Keep OpenCode as the owner of worktree creation and
+    removal. If the Desktop menu bypasses repository controls, document the
+    behavior and the safe path without claiming an automatic UI guard.
+
+acceptance_criteria:
+  - >-
+    Show that the supported path preserves an unmerged worktree and its ref,
+    and that an integrated worktree can complete scoped cleanup and native
+    removal. Record the operator result separately from CLI evidence.
+  - >-
+    Update the worktree guide with the supported pre-removal check and the
+    behavior of direct Desktop removal. Keep test data disposable and preserve
+    unrelated worktrees and Docker resources.
