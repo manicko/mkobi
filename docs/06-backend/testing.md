@@ -541,6 +541,20 @@ drift, and `npm --prefix frontend run build` for the production build. Run separ
 platform or release checks when the candidate requires them. Theiss task 059 retains
 its own candidate-specific evidence.
 
+**Frontend concurrency is bounded to fit memory-constrained hosts.**
+`frontend/vite.config.ts` sets `test.maxWorkers` to
+`Number(process.env.VITEST_MAX_WORKERS) || 4`. Vitest 4 defaults to `pool: 'forks'` with
+`maxWorkers = availableParallelism - 1`, so an unmodified run puts one fork worker per
+spare CPU (15 on this 16-CPU host), each a separate Node process with its own jsdom and
+module graph (~250 MB at four workers, extrapolating to ~3.3-3.9 GB at fifteen). That
+peak exceeds the free RAM of a host whose Docker VM is capped near 4 GB, which is what
+made the pre-merge `fe-test` gate unstable. Pinning the pool to four keeps the full
+coverage gate well inside ~1-2 GB. The bound is **concurrency-only**: it changes no
+assertion, no coverage threshold and no per-case timeout. Export `VITEST_MAX_WORKERS` to
+raise (or lower) it when the host has more (or less) headroom; the value is read at config
+load, so it applies to `npm test`, `npm run test:watch` and every Makefile path that runs
+Vitest.
+
 **Frontend test timeouts are layered, with no global default.** `frontend/vite.config.ts`
 deliberately sets no `testTimeout`: a global default would shadow the per-case values and
 make the effective budget unreadable. Each budget lives at its own site:

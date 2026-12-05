@@ -194,6 +194,36 @@ fails at container create (`Minimum memoryswap limit should be larger than memor
 limit`). Reservations, ports, mounts, health checks, `app` limits and `redis`
 limits are unchanged.
 
+## Limit-versus-VM Capacity Incoherence
+
+The container memory limits are **ceilings, not reservations**: an idle container
+does not consume its limit. The sum of the declared ceilings can still exceed the
+memory available to the whole Docker VM, and then the limits can never all be
+reached at once. On this development host that is already true:
+
+| Source | Declared memory limits |
+| --- | ---: |
+| Main `.env` (approved B07-style full-import envelope): `db` 2 GiB + `rq-worker` 3 GiB + `app` 1 GiB + `redis` 256 MiB | **6.25 GiB** |
+| Worktree default (`.env.example`): `db` 1 GiB + `rq-worker` 512 MiB + `app` 1 GiB + `redis` 256 MiB | **2.75 GiB** |
+| Configured WSL2 / Docker VM cap (`.wslconfig memory=4GB`; `docker info` reports 3.82 GiB) | **~4 GiB** |
+
+The main `.env` therefore declares about 1.6x more memory than the VM can hold, and
+the frozen `docker/docker-compose.b07.override.yml` pins
+`WORKER_MEMORY_BYTES=5368709120` (5 GiB) to `rq-worker` alone, which is larger than
+the entire 3.82 GiB VM. That envelope is therefore **unsatisfiable on this host**: the
+container can never receive its declared limit, and a full-import acceptance run would
+need a temporarily larger VM (`.wslconfig memory=8GB` plus a WSL restart) rather than a
+silent config edit.
+
+The safe response is to keep the VM cap and bound what the host side consumes: the
+frontend gate caps Vitest workers (see
+[Testing → Frontend concurrency](../06-backend/testing.md#running-tests)), and heavy
+Docker-backed gates run serialized with the other lane's stack stopped. Do **not**
+"fix" this by quietly raising the WSL/Docker VM cap — the host has only a few GB spare,
+so a larger VM starves Windows and the very gate it is meant to pass. Nor by shrinking
+the approved B07 envelope inside a worktree: worktrees already run at the smallest
+defaults, and lowering the approved values would change a product acceptance bound.
+
 ## Where the Values Come From
 
 | Environment | File | Interpolation |

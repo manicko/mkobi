@@ -53,6 +53,16 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: './src/test/setup.ts',
+    // Bound the fork worker pool. Vitest 4 defaults to `pool: 'forks'` with
+    // `maxWorkers = availableParallelism - 1`; on a 16-CPU host that is 15
+    // concurrent Node processes (each with its own jsdom + module graph, ~250 MB
+    // at four workers), which exceeds the free RAM of memory-constrained hosts
+    // and of hosts whose Docker VM is capped near 4 GB. Four keeps the full gate
+    // well inside ~1-2 GB while the per-case timeouts (measured under parallel
+    // contention, see below) stay safe. Override with VITEST_MAX_WORKERS when the
+    // host has headroom. This bounds concurrency only: it changes no assertion,
+    // no coverage threshold and no per-case timeout.
+    maxWorkers: Number(process.env.VITEST_MAX_WORKERS) || 4,
     // No global testTimeout on purpose. The handful of cases that are slow do so
     // through CPU contention unique to the 73-file parallel gate, and each one
     // carries its own measured budget at the case site (see the *_TIMEOUT_MS
