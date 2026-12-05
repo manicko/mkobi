@@ -192,12 +192,12 @@ a fresh full-suite run. Qualification of the 500-file workflow resumes after
 | [230](../../tasks/done/230-verify-configuration-across-deployment-layers_DONE.yaml) · Add read-only deployment configuration verification | DeepSeek | Accepted | 228, 221 |
 | [231](../../tasks/done/231-check-configuration-and-contract-drift_DONE.yaml) · Add standalone configuration and contract checks | DeepSeek | Accepted | 224, 225, 229, 230, 232, 235 |
 | [232](../../tasks/done/232-consume-managed-query-contract-projections_DONE.yaml) · Use generated managed-query contract projections | DeepSeek | Accepted | 223 |
-| [233](../../tasks/todo/233-verify-configurable-managed-batch-release.yaml) · Qualify configurable batch imports and configuration parity | Codex | Waiting for owned Docker runtime | 220, 238 accepted |
-| [234](../../tasks/todo/234-qualify-hosted-configuration-checks.yaml) · Add configuration and contract checks to the PR workflow | DeepSeek | Blocked | 248; 231 accepted |
+| [233](../../tasks/done/233-verify-configurable-managed-batch-release_DONE.yaml) · Qualify configurable batch imports and configuration parity | Codex | Accepted locally at b1eaf35d | 220, 231 and 238 accepted |
+| [234](../../tasks/done/234-qualify-hosted-configuration-checks_DONE.yaml) · Add configuration and contract checks to the PR workflow | DeepSeek | Accepted locally at 32c0307d | Hosted pilot 210 remains open |
 | [235](../../tasks/done/235-unify-shared-list-pagination-contract_DONE.yaml) · Unify shared list pagination defaults and bounds | DeepSeek | Accepted | 223 |
 | [238](../../tasks/done/238-align-managed-upload-rate-with-admitted-inventory_DONE.yaml) · Align managed quota with admitted inventory | DeepSeek | Accepted | 219 accepted |
 
-Codex accepted 220 and 238 at `f60425aa`. Task 233 needs a serial slot on an owned release-shaped Compose project. Task 234 follows 248 locally and ships with it in the hosted pilot verified in 210. Task 252 covers release runtime checks. [Review and evidence](../83-deepseek-batch-238-220-215-237.md#14-codex-review-and-next-actions-2026-12-05)
+Codex accepted 220 and 238 at `f60425aa`. The release-profile run at `b1eaf35d` completed 500 tiny member uploads and refused a 501-member declaration. The hosted pilot in 210 covers the locally accepted 248 and 234 jobs. Task 252 covers the registry-based release qualification. [Integrated review](../85-multi-task-batch-210-252.md#233-configurable-batch-qualification)
 
 ## Active dependency graph
 
@@ -205,16 +205,12 @@ The YAML files specify exact dependencies. Completed research and approval are r
 
 ```mermaid
 flowchart LR
-    V["233 · 500-file verification<br/>Codex · Waiting for Docker"]
-    G["248 · Draft PR workflow<br/>DeepSeek · Ready"]
-    I["Publish and run hosted pilot<br/>Repository maintainer"]
-    H["210 · Verify hosted pilot<br/>Codex · Blocked"]
-    C["234 · Add configuration checks<br/>DeepSeek · After 248"]
-    R["252 · Release qualification<br/>DeepSeek · After 210 and registry inputs"]
-    G --> C
-    C --> H
-    I -.-> H
-    H --> R
+    I["Publish and run hosted pilot<br/>Maintainer"]
+    H["210 · Verify hosted CI<br/>Codex · Blocked"]
+    D["Immutable registry and rollback inputs<br/>Maintainer"]
+    R["252 · Qualify release images<br/>DeepSeek · Blocked"]
+    I --> H --> R
+    D --> R
 ```
 
 ## Sources and architectural interpretation

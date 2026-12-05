@@ -44,3 +44,26 @@ acceptance_criteria:
 ownership: >-
   Own only this workflow and its documentation section. Coordinate document
   edits with 248 and 252. Agents have at most read-only remote access.
+
+codex_rework:
+  reviewed_revision: b1eaf35d
+  reason: >-
+    Installed workflow runs Renovate in extract mode. The weekly artifact
+    lists packages and does not look up update candidates, so the proposal
+    report acceptance criterion remains unmet. The candidate/base scanner
+    and daily jobs can carry over from the delivered implementation.
+  scope: >-
+    Fix only the scheduled/report-only Renovate path and its guide. Use local
+    lookup mode with no forge token and publish a sanitized report that identifies
+    current versions and available candidates. Keep contents read-only and
+    checkout credentials unpersisted. Pin the existing runner image by digest
+    and mount the repository read-only if supported. If writable checkout is
+    required, use an isolated temporary copy and prove the source stays unchanged.
+  verification: >-
+    Run the actual scheduled command on a bounded public fixture containing a
+    known older version and show at least one actionable candidate. Demonstrate
+    that an unavailable lookup is distinguishable from zero proposed updates.
+    Confirm repository files and remote state are untouched and no credentials
+    appear in artifacts. Revalidate the workflow schema and keep current PR
+    and daily scanner behavior. Hosted scheduling remains maintainer-owned.
+  reference: https://docs.renovatebot.com/modules/platform/local/

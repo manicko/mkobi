@@ -6,7 +6,7 @@ This chat owns the Theiss dashboard's functional roadmap and acceptance records,
 
 **Admin setup: A01 accepted · 1 of 1 (100%). Acceptance applies to the recorded baselines; newer backend performance changes require the parallel owner's qualification.**
 
-**Project-wide configuration extension C01 · 0/1 accepted.** On 2026-12-04, Codex accepted 16 implementation tasks at 72ba1e3f. A 500-member declaration was accepted and the upload stopped at file 101. Tasks 220 and 238 are ready to fix the snapshot and quota. Hosted qualification awaits task 210. [Evidence](79-configurable-limits-and-api-contracts.md#merged-candidate-validation)
+**Project-wide configuration extension C01 · Local verification complete, hosted qualification pending.** The production-profile stack published 500 tiny files and refused a new 501-member inventory. The maintainer-run PR pilot is the remaining C01 gate. [Integrated batch review](../85-multi-task-batch-210-252.md#codex-review-of-the-integrated-batch)
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -31,30 +31,28 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 
 ## Release dependencies
 
-Arrows run from prerequisite to dependent. The graph shows open C01 and Theiss filter dependencies. See the [exact task dependencies](79-configurable-limits-and-api-contracts.md#implementation-tasks). The separate TQ-03 hosted verification still requires its runner and mapped PR.
+Arrows run from prerequisite to dependent. Accepted tasks remain in the table and archive.
 
 ```mermaid
 flowchart LR
-    V["233 · 500-file verification<br/>Codex · Waiting for Docker"]
-    G["248 · Draft PR workflow<br/>DeepSeek · Ready"]
-    I["Publish and run hosted pilot<br/>Repository maintainer"]
-    H["210 · Verify hosted pilot<br/>Codex · Blocked"]
-    C["234 · Add configuration checks<br/>DeepSeek · After 248"]
-    R["252 · Release qualification<br/>DeepSeek · After 210 and registry inputs"]
-    G --> C
-    C --> H
-    I -.-> H
-    H --> R
-    M["251 · Dependency reports<br/>DeepSeek · Ready"]
-    U["216 · Filter verification<br/>Codex · Waiting for owned PG19 runtime"]
+    I["Publish PR workflow and run pilot<br/>Maintainer"]
+    H["210 · Hosted CI acceptance<br/>Codex · Blocked"]
+    D["Immutable registry and rollback inputs<br/>Maintainer"]
+    R["252 · Release qualification<br/>DeepSeek · Blocked"]
+    I --> H --> R
+    D --> R
+    N["251 · Weekly update candidates<br/>DeepSeek · Ready"]
+    P["250 · Production PDF refusal<br/>DeepSeek · Ready"]
+    A["258 · Fresh development admin login<br/>DeepSeek · Ready"]
+    U["216 · Matched PG19 filter verification<br/>Codex · In progress"]
 ```
 
 ## Current work
 
-- **Hosted CI · 248 and 251 ready** · DeepSeek prepares the PR workflow and independent dependency reports locally. Add 234 to the PR workflow before the maintainer publishes it. Codex verifies the hosted pilot in 210 with read-only evidence. Release qualification 252 follows the pilot and registry setup. [Rollout and ownership](78-dependency-upgrade-roadmap.md#hosted-ci-prerequisites-and-rollout)
+- **Hosted CI** · 248 and 234 accepted locally. The GitHub API still lists zero workflows. The maintainer owns publication and positive/negative pilot runs. Codex verifies the receipts in 210. 252 also needs the registry and rollback inputs. [Rollout](78-dependency-upgrade-roadmap.md#hosted-ci-prerequisites-and-rollout)
+- **Ready for DeepSeek** · [251](../../tasks/todo/251-add-read-only-dependency-maintenance-workflow.yaml) produces weekly update candidates. [250](../../tasks/todo/250-restore-managed-dashboard-pdf-export.yaml) fixes the reproduced production PDF refusal. [258](../../tasks/todo/258-use-a-valid-development-admin-email.yaml) repairs fresh development admin login. These are independent.
+- **216 in progress** · 214 research and 215 implementation accepted. Codex reran 112 view checks. The read-only PG19 snapshot recovery found two dashboards and 11 aggregate rows, with the original populated dashboard absent. Rebuild the fixture for matching before/after samples. [Verification](../../research/216-theiss-dashboard-read-and-filter-verification.md)
 
-- **C01 · 220 and 238 accepted** · Codex needs an owned release-shaped Compose project for the 233 worker qualification. 234 awaits the local PR workflow from 248. [Evidence](../83-deepseek-batch-238-220-215-237.md#14-codex-review-and-next-actions-2026-12-05)
-- **215 accepted, 216 open** · The focused dashboard-view rerun passed 112 tests. Codex needs an owned PostgreSQL 19 environment to rebuild the populated fixture and compare both timing arms. [Verification](../../research/216-theiss-dashboard-read-and-filter-verification.md)
 - **Theiss incident recovery accepted** · **16/16 (100%)** historical MVP. Tasks 204–206 pass independent review; the 35-file recovery, safe limit refusal and eleven charts pass. This does not qualify the newly requested >64-member extension. The user's running dev configuration/images were not changed by acceptance. [Closing review](76-theiss-development-import-limits.md#final-review-of-204-and-206)
 - **182/183 remain accepted** · Sequential reads, retained labels and error recovery pass on their recorded baselines. This incident does not reopen those tasks. [Review 73](73-theiss-dashboard-read-acceptance.md)
 - **B06 accepted** · 181 retired settled attempt state safely; two browser publications and Reset pass. No pending B06 implementation.
@@ -68,11 +66,11 @@ flowchart LR
 
 ## Configuration extension
 
-Separate from the sixteen historical milestones. Progress: **0/1 accepted**. No production refactoring is authorized by the audit tasks.
+Separate from the sixteen historical milestones. Progress: **0/1 fully accepted**. Local qualification is complete. The hosted PR pilot remains open.
 
 | Milestone | Status | Evidence or next action | Open tasks |
 | --- | --- | --- | --- |
-| `C01` · Project-wide configuration management and contract synchronization | In progress | 220 and 238 accepted. 233 awaits an owned runtime. 234 follows 248 and joins the hosted pilot in 210. | [Active tasks and full history](79-configurable-limits-and-api-contracts.md#task-register) |
+| `C01` · Project-wide configuration management and contract synchronization | In progress | 233, 234 and 248 accepted locally. 210 tracks the maintainer-run hosted pilot. | [Active tasks and full history](79-configurable-limits-and-api-contracts.md#task-register) |
 
 ## Independent maintenance
 
@@ -81,6 +79,9 @@ These outcomes are outside the sixteen MVP milestones; they do not change its ac
 | Milestone | Status | Next action / evidence | Open tasks |
 | --- | --- | --- | --- |
 | `M01` · Compatible client dependency maintenance | Accepted | 169 verified at `87cb3dcd`: reproducible lock, scoped audit reduction, 1683 tests and current production/development exports pass. [Acceptance](70-theiss-final-acceptance.md#task-169-acceptance) | — |
+| `M03` · Hosted CI, dependency reports and release qualification | In progress | 248 and 234 accepted locally. 251 needs a weekly report that lists available updates. | [210, 251 and 252](78-dependency-upgrade-roadmap.md#hosted-ci-prerequisites-and-rollout) |
+| `M05` · Polars 2 adoption | Accepted | Runtime lock and bounded replay qualified at `916ae5ef`. | [249](../../tasks/done/249-pin-qualified-polars-2_DONE.yaml) |
+| `M06` · Production export recheck | In progress | Dense development PDF passed, while a bounded production fixture reproduced a PDF refusal. Prior accepted functional baseline remains historical. | [250](../../tasks/todo/250-restore-managed-dashboard-pdf-export.yaml) |
 
 ## Admin setup extension
 
@@ -88,7 +89,7 @@ This outcome is separate from the sixteen historical MVP milestones. Progress: *
 
 | Milestone | Status | Next action / evidence | Open tasks |
 | --- | --- | --- | --- |
-| `A01` · Create configured dashboards through the admin form | Accepted | Mode-aware completion, live configured creation, narrow/desktop controls and independent API/client/picker/form tests pass. Large-catalog, paging and failure/authority races are covered by maintained integration tests; the live catalog contains one package. [Acceptance](71-admin-package-creation.md#batch-62-acceptance-at-4cfcd3cc) | — |
+| `A01` · Create configured dashboards through the admin form | Accepted | Mode-aware completion, live configured creation, narrow/desktop controls and independent API/client/picker/form tests pass. Large-catalog, paging and failure/authority races are covered by maintained integration tests. [Acceptance](71-admin-package-creation.md#batch-62-acceptance-at-4cfcd3cc) | [258](../../tasks/todo/258-use-a-valid-development-admin-email.yaml) · Fresh-workspace login |
 
 ## Parallel architecture and performance work
 

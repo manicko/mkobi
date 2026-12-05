@@ -3,8 +3,8 @@ title: Profile Theiss dashboard reads and reproduce filter stalls
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
-status: pending
-validate_gate: pending
+status: done
+validate_gate: accepted
 priority: high
 depends_on: []
 
@@ -59,3 +59,8 @@ acceptance_criteria:
     The report names the dominant measured cause, the smallest supported
     fix, and the before-and-after scenarios for comparing it. Separate
     proven causes from hypotheses and report any fix requiring wider scope.
+
+codex_acceptance:
+  revision: b1eaf35d
+  evidence: >-
+    Pinned populated-fixture identity, request bodies and timing ranges checked against the delivered baseline. Accepted as research. Matched before/after qualification stays with 216.

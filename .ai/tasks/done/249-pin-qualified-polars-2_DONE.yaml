@@ -4,8 +4,8 @@ roadmap_milestone: M05
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
-validate_gate: pending
+status: done
+validate_gate: accepted
 priority: high
 depends_on: ['239']
 source_reference: .ai/plans/83-deepseek-batch-238-220-215-237.md
@@ -37,3 +37,8 @@ acceptance_criteria:
   - Frozen install resolves Polars 2.2.0 and the scoped checks are green.
   - The managed replay meets the 239 output and resource criteria.
   - The receipt identifies the revision, image, lock, fixture and rollback.
+
+codex_acceptance:
+  revision: b1eaf35d
+  evidence: >-
+    Accepted at 916ae5ef. Verified lock diff changes only Polars and its runtime. uv lock --check passed and the production-profile stage imported actual Polars 2.2.0. The delivered 184-test comparison and two-member receipt qualify scoped behavior.

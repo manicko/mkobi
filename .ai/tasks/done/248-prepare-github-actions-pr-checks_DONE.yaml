@@ -4,8 +4,8 @@ roadmap_milestone: M03
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
-validate_gate: pending
+status: done
+validate_gate: accepted
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
@@ -57,3 +57,8 @@ acceptance_criteria:
 ownership: >-
   Own the initial workflow and its documentation. Preserve edits by other
   agents. Coordinate future workflow changes with tasks 210 and 234.
+
+codex_acceptance:
+  revision: b1eaf35d
+  evidence: >-
+    Accepted local workflow at 3457bc79, ca337084 and f8b45c48. Stable required jobs, pinned actions, checkout without credential persistence and disposable test services verified. Hosted execution remains task 210.

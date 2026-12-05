@@ -123,3 +123,13 @@ worktree and the populated publication exists in the dev database. The
 synthetic check did not produce matched performance samples. The active
 search fix in 215 still blocks 216. The populated comparison and remaining
 live cases follow that fix.
+
+## Integrated revision b1eaf35d
+
+Accepted 214 as baseline research. The targeted dashboard view run passed
+112 checks. Docker access was restored. Codex made an owned copy from the
+stopped PG19 development volume using a read-only source mount. The copy
+opened at migration 000000000006 with two dashboards and 11 aggregate rows.
+The original populated dashboard ID was absent. The 35 source members are
+available. A matched before/after run therefore requires republishing them
+into an isolated PG19 fixture. Baseline timings above remain historical.

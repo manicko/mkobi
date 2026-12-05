@@ -8,17 +8,17 @@ status: blocked
 validate_gate: pending
 priority: high
 depends_on: ['248', '234']
-blocked_by: ['248', '234']
+blocked_by: []
 blockers:
   - id: hosted_ci_inputs
     owner: Repository maintainer
     state: open
     reason: >-
-      After 248 and 234 are reviewed, confirm the PR target branch and approved
-      GitHub-hosted runner, publish both local changes, and run the passing and
-      controlled failing pilot. Provide Actions run URLs or sanitized receipts.
-      Apply required checks to the target branch after stable check names are
-      observed. Codex already verified GH_READ_TOKEN can list workflow data.
+      Local tasks 248 and 234 are accepted at b1eaf35d. The maintainer confirms
+      the target branch and ubuntu-24.04 runner, publishes the reviewed workflow,
+      and supplies passing and controlled failing PR run receipts. Use the three
+      observed check names for branch rules after the pilot. Codex verifies via
+      GET with GH_READ_TOKEN or sanitized local receipts.
 source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
 source_section: Hosted CI prerequisites and rollout
 files:

@@ -1,0 +1,33 @@
+id: '258'
+title: Use a valid development admin email for fresh workspaces
+roadmap_milestone: A01
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/codex/theiss-roadmap.md
+source_section: Admin setup extension
+files:
+  - path: Makefile.ps1
+  - path: docs/11-guides/worktree-development.md
+description: >-
+  Fresh worktree initialization defaults ADMIN_USERNAME to admin@mkobi.local.
+  The application's EmailStr validator rejects this special-use domain, so the
+  seeded credential is unusable in the normal login path. Use admin@example.com
+  for the generated development fallback and synchronize any instructions
+  that show this fallback. Keep explicit settings and existing workspaces intact.
+acceptance_criteria:
+  - >-
+    Initialize an isolated worktree with no admin override and verify that the
+    generated email passes the application login boundary and signs in through
+    the normal API against the seeded disposable database.
+  - >-
+    Verify an explicit valid email survives initialization and rerunning setup
+    preserves existing credentials. Production and test fixtures retain their
+    existing configuration behavior. Evidence contains no passwords or tokens.
+ownership: >-
+  Own the development fallback and directly related documentation and test.
+  Use only local resources and preserve other worktree changes.

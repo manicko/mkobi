@@ -1,6 +1,6 @@
 # Plan 85 — Multi-task batch 210 / 216 / 233 / 234 / 248 / 249 / 250 / 251 / 252
 
-**Status:** living roadmap, execution-ready. Five implementation tasks in one serial lane, one Implementor; four report-only blocked tasks.
+**Status:** batch execution complete. See the [integrated Codex review](#codex-review-of-the-integrated-batch) for the current dispositions and the [roadmap](codex/theiss-roadmap.md#release-dependencies) for open dependencies.
 
 **Batch id:** 85 · **Date:** 2026-12-05
 
@@ -459,3 +459,29 @@ Suggested subjects: `chore(deps): pin polars 2.2.0` · `ci: add the pull request
 The five-task executable set stands in the order **249 → 248 → 234 → 251 → 250**; nothing in the audit or the 250 research constitutes a hard blocker that changes it. Two things are tightened rather than moved: 250's root cause is now a specific pre-render planner refusal (`refusalReason` mapping `labels_incomplete`/`pdf_floor` → `render_failed`, zero renders) with a bounded fix surface and a zero-render discriminator, so it is executable as reproduce-isolate-fix-regress while its acceptance criterion 1 stays Codex-owned and gated by an explicit "no artifact, no close" rule; and `ci.yml` is split so 248 authors two jobs and 234 authors `ci-config`, which matches [D1]'s final three fixed names without introducing a trivially-green placeholder. The four blocked tasks (210, 216, 233, 252) remain report-only: 210 and 252 need maintainer-hosted and registry state that does not exist, and 216/233 need verifier-owned dense fixtures, browsers and serial slots even though the Docker-denial claims are stale. 249 lands first so the Python lock is settled before any frozen-lock receipt is produced, and all five write disjoint artefacts except the two deliberately serialized files (`ci.yml` 248→234; the dependency-maintenance doc 248→234→251).
 
 **Summary:** roadmap at `.ai/plans/85-multi-task-batch-210-252.md`; order **249 → 248 → 234 → 251 → 250**; **no task recommended to move from executable to blocked** — 250 is executable with a verifier-owned acceptance half and an explicit close gate.
+
+## Codex review of the integrated batch
+
+Reviewed 2026-12-05 on `feat/react` at `b1eaf35d`. The delivered changes were already present under rebased commit IDs. This section supersedes the pre-execution verdict above.
+
+| Task | Decision | Evidence or owner |
+| --- | --- | --- |
+| 248, 234 | Accepted locally | `3457bc79`, `ca337084`, `f8b45c48`, `32c0307d`. Both workflows parse. Every referenced action uses an exact commit. Checkout credentials are unpersisted and each workflow grants `contents: read`. Offline configuration checks passed 7/7. The implementor's contracts, drift and backend results remain separate local receipts. |
+| 249 | Accepted | `916ae5ef` changes only Polars and its runtime in the lock. `uv lock --check` passed, and both live production roles imported 2.2.0. The [scoped two-member replay](../research/249-polars-2-2-0-adoption.md) is the supplied comparison evidence. |
+| 233 | Accepted | See [qualification below](#233-configurable-batch-qualification). |
+| 251 | Reopened and ready | Weekly Renovate execution uses `--dry-run=extract`. Local platform lookup is needed for the requested candidate report. PR and daily scans are already delivered. [Renovate local platform](https://docs.renovatebot.com/modules/platform/local/) |
+| 250 | Re-scoped and ready | Dense development G01–G11 PDF independently inspected, with 11 chart images at A3 size. Production task 233 fixture at `A20-54` rendered 11 figures in the browser. The PDF action displayed “A chart could not be rendered for export” twice with no PDF blob and no security policy violation on the clean isolated repeat. G01 generated a 420,045-byte PNG under the same policy. The first failing internal boundary remains unknown. |
+| 258 | Ready | Independently reproduced `EmailStr` rejection of the generated `admin@mkobi.local` and acceptance of `admin@example.com`. The task preserves explicit and already-generated credentials. |
+| 216 | In progress | 214 accepted as research. The view suite passed 112 tests. The read-only snapshot copy proved the original dashboard is absent from the current PG19 volume. Rebuild the 35-member fixture and run the matched campaign. [Verification](../research/216-theiss-dashboard-read-and-filter-verification.md#integrated-revision-b1eaf35d) |
+| 210 | Blocked by maintainer publication and pilot | Local dependencies are satisfied. Read-only GitHub API still returned zero visible workflows. The maintainer publishes and provides a passing and a deliberate-failing PR run, then sets required checks on the selected target branch. Observed local job names are `ci-static-and-frontend`, `ci-backend-tests`, and `ci-config`. |
+| 252 | Blocked | Requires accepted 210 plus maintainer confirmation of immutable registry tags, controlled identities and a rollback digest set or isolated first-pilot baseline. |
+
+The PDF planner suite passed 26 tests, and the managed upload modal suite passed 34. GitHub verification used GET only. The review changed planning records and task files.
+
+### 233 configurable batch qualification
+
+- `mkobi-c01-233-dec05` used the production Compose profile, nginx, PostgreSQL 18, Redis and real API and worker images built from `b1eaf35d`. App image `017f1e8eca34`, worker `2822c2b486b5`, nginx `71b08364fd24`. Worker policy was 2 CPU and 2 GiB with swap disabled. The initial 500-member setting and 600 s admission window were effective on the public API.
+- The 501-member request returned typed HTTP 422. PostgreSQL contained only the expected 35-, 36- and 500-member batches. The 35-member control published 2,563 aggregates. With one tiny source row per file, 500 uploads passed through the normal API and real worker and committed 11 aggregates at publication revision 1. These are functional counts for the bounded synthetic fixture.
+- A 36-member batch admitted before restart retained its exact version-2 execution policy. After both roles restarted with a 35-member limit, a new 36-member request returned HTTP 422 and the accepted batch published all 36. The same browser bundle showed both advertised limits on the production path. The first restart was rejected because the expanded member and total overrides were incompatible. Pairing the overrides corrected startup. Codex recreated nginx to refresh its upstream address after the API restart.
+- The migration ran to `000000000006`. A real downgrade refused with `IncompatibleDowngradeRefused`, citing the 500-member inventory, 436 high ordinals and retained accepted policies. Migration head and row counts stayed unchanged. Legacy fallback and upgraded schema compatibility also use the previously accepted 220 and 231 regression evidence.
+- Scoped teardown left zero project containers, networks and volumes. Local sanitized receipt SHA-256 prefixes are `43fa2500f631` (publication) and `6cb9bfd66fc6` (restart). The production-like PDF refusal remains tracked separately under 250.

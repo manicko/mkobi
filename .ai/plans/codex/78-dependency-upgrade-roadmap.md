@@ -66,10 +66,10 @@ The CI maintainer confirms a runner, the protected target branch, registry acces
 | --- | --- | --- |
 | [208](../../tasks/done/208-add-repeatable-dependency-and-image-scans_DONE.yaml) | Accepted through `b894c5c9`. | The local Trivy command covers three locks and five images. The baseline reports findings and the empty-cache offline run reports unavailable. [Baseline](../../research/208-scan-baseline/summary.md) |
 | [209](../../tasks/done/209-configure-renovate-update-proposals_DONE.yaml) | Accepted through `55ed2709`. | Local policy and discovery are verified. Security proposals bypass the routine window and age floor. [Receipt](../../research/209-renovate-policy/extract-receipt.md) |
-| [248](../../tasks/todo/248-prepare-github-actions-pr-checks.yaml) | Ready for DeepSeek. | Draft the first PR workflow for the GitHub origin and map the existing local commands. |
-| [234](../../tasks/todo/234-qualify-hosted-configuration-checks.yaml) | DeepSeek after 248. | Add configuration and contract checks to the first PR workflow. |
-| [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Codex after 248, 234 and the maintainer-run pilot. | Verify hosted PR checks and required branch rules. |
-| [251](../../tasks/todo/251-add-read-only-dependency-maintenance-workflow.yaml) | Ready for DeepSeek. | Dependency PR scans, daily scans and weekly read-only proposal reports. |
+| [248](../../tasks/done/248-prepare-github-actions-pr-checks_DONE.yaml) | Accepted locally. | Draft the first PR workflow for the GitHub origin and map the existing local commands. |
+| [234](../../tasks/done/234-qualify-hosted-configuration-checks_DONE.yaml) | Accepted locally. | Add configuration and contract checks to the first PR workflow. |
+| [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Codex after the maintainer-run pilot. Local prerequisites accepted. | Verify hosted PR checks and required branch rules. |
+| [251](../../tasks/todo/251-add-read-only-dependency-maintenance-workflow.yaml) | Reopened, ready for DeepSeek. | Keep the scanner jobs. Make the weekly artifact report available updates. |
 | [252](../../tasks/todo/252-qualify-release-images-and-rollback.yaml) | After 210 and maintainer registry/rollback inputs. | Qualify the tested release image digests and exercise isolated rollback. |
 
 Keep `IMAGE_TAG` as the operational selector. The registry must enforce tag immutability. Release qualification records each registry digest and verifies the pulled images against that record before migration or service recreation. Keep the previous qualified digest set for rollback. The isolated pilot qualifies a separate baseline if there is no prior release. Task 210 verifies the hosted PR pilot and branch rules. Task 252 owns the registry and rollback requirements. Tasks 248 and 234 contribute to one PR workflow.
@@ -119,7 +119,7 @@ Use the task 208 baseline as the security triage backlog. The Tech Lead owns app
 
 ## M05 Polars compatibility and deferred upgrade review
 
-[Task 239](../../tasks/done/239-adapt-csv-loader-and-qualify-polars-2_DONE.yaml) retired the unused dtype conversion inside `CSVLoader` and qualified Polars 2.2.0. The shipping lock still resolves 1.41.2. [Task 249](../../tasks/todo/249-pin-qualified-polars-2.yaml) is ready for DeepSeek to adopt the exact qualified version and verify the frozen environment on the bounded Theiss pair.
+[Task 239](../../tasks/done/239-adapt-csv-loader-and-qualify-polars-2_DONE.yaml) retired the unused dtype conversion inside `CSVLoader` and qualified Polars 2.2.0. The shipping lock now resolves 2.2.0. [Task 249](../../tasks/done/249-pin-qualified-polars-2_DONE.yaml) is accepted at 916ae5ef. The lock, scoped checks and bounded Theiss pair are recorded in the [adoption receipt](../../research/249-polars-2-2-0-adoption.md).
 
 The managed Theiss processor and the legacy worker's explicit date-format path already use `strptime`. Both production loader constructions omit `column_types`. The worker consumes persisted `column_types` itself and passes them to `DataValidator`. Keep those live contracts. The module-level async wrapper has no repository consumer. The offset difference demonstrated by the direct parser probe belongs to the retired path. Both local `_18` and `_19` gzip files match the 187 hashes. Keep the existing bounded managed-import comparison and resource checks for the 2.x lazy engine changes. [Polars migration guide](https://docs.pola.rs/releases/upgrade/2/) · [207 probe records](../../research/207-dependency-and-toolchain-compatibility/probes.md)
 
@@ -154,7 +154,7 @@ The approved development cutover starts PostgreSQL and Redis with fresh volumes 
 | [241](../../tasks/done/241-upgrade-rq-worker-and-queue-to-rq-3_DONE.yaml) | Accepted | RQ 3.0.1 with delivery, timeouts and recovery qualified on Redis 7.4. |
 | [242](../../tasks/done/242-adopt-redis-8-in-development_DONE.yaml) | Accepted | Redis 8.2.12 in dev/test. Production stays on Redis 7.4. |
 | [243](../../tasks/done/243-upgrade-frontend-plotly-and-export_DONE.yaml) | Runtime qualified, PDF pending | The two Plotly v4 paths are shipped. The real managed PDF export criterion stays open behind 250. |
-| [250](../../tasks/todo/250-restore-managed-dashboard-pdf-export.yaml) | Ready for DeepSeek | Isolate the pre-existing export refusal and prove a real managed PDF download and PNG regression under the current CSP. |
+| [250](../../tasks/todo/250-restore-managed-dashboard-pdf-export.yaml) | Ready for DeepSeek | Trace the independently reproduced PDF refusal on the bounded production-profile fixture. Dense development export and production PNG generation passed. |
 
 Codex verifies each task. Prefer qualifying RQ on Redis 7.4 before changing the dev broker. The two qualifications can be staged independently. Run Docker builds, imports and shared dev cutovers serially so one candidate cannot change the resource or version baseline for another.
 
