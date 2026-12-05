@@ -1,6 +1,6 @@
 import type { PackageDataStatus, PackageDiffAction, PackageEntityKind } from './enums'
 import type { UserRole, DashboardPermission, GraphType, FilterType, ProcessingStatus, RegistrationStatus, BarmodeEnum } from './enums'
-import type { Data } from 'react-plotly.js'
+import type { Data } from 'plotly.js'
 import { ErrorCode } from './enums'
 
 // Re-export ErrorCode type for external use

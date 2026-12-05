@@ -1,5 +1,5 @@
 import { PlotlyChart } from './PlotlyChart'
-import type { Data, Layout } from 'react-plotly.js'
+import type { Data, Layout } from 'plotly.js'
 
 interface LineChartProps {
   data: Data[]

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { Data, Layout } from 'react-plotly.js'
+import type { Data, Layout } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../shared/types/api.types'
 import type {
   ChartResult,

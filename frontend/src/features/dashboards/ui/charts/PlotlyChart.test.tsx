@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
-import type { Layout, Config } from 'react-plotly.js'
+import type { Layout, Config } from 'plotly.js'
 
 // Mock component
 function MockPlot(props: {

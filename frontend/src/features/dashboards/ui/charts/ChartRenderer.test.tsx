@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
-import type { Data, Layout } from 'react-plotly.js'
+import type { Data, Layout } from 'plotly.js'
 
 // Spy components capture the props the renderer hands to Plotly, so the
 // conversion can be asserted without mounting real Plotly. The spies are

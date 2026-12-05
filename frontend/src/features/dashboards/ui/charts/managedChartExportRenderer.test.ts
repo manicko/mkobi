@@ -201,7 +201,7 @@ describe('createManagedChartExportRenderer — bounded offscreen PNG', () => {
     const wrapped = 'Синтетический бренд с<br>длинным названием<br>для проверки легенды'
     const pointText = 'Synthetic long<br>brand name for<br>legend check'
     // `markers+text` and a per-point `textposition` are valid Plotly attributes that
-    // @types/plotly.js omits; the adapter passes them through untranslated.
+    // plotly.js omits; the adapter passes them through untranslated.
     const pointTrace = {
       type: 'scatter', mode: 'markers+text', x: [1], y: [100], text: [pointText], textposition: ['top right'],
       customdata: ['Synthetic long brand name<br>Weeks 1<br>Total rating 100<br>AWW 100'],

@@ -1,8 +1,7 @@
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
-import type { Data, Layout } from 'react-plotly.js'
+import type { Data, Layout } from 'plotly.js'
 import type { Config } from 'plotly.js'
-import type { PlotData } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import type {
   ChartResult,
@@ -791,7 +790,7 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
 
   it('draws prior and current marker traces with the supplied coordinates', () => {
     const { figure } = renderFigure(scatterChart, scatterResult)
-    const markers = figure.data as (PlotData & { name?: string })[]
+    const markers = figure.data as (Data & { name?: string })[]
     // Prior year 2024 (three groups) then current 2025 excluding the undefined B.
     expect(markers).toHaveLength(2)
     const prior = markers[0] as unknown as { x: number[]; y: number[]; text: string[] }

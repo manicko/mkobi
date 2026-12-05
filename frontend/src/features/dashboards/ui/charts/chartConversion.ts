@@ -20,8 +20,8 @@
  * type and the payload can no longer be paired wrongly.
  */
 
-import type { Data, Layout } from 'react-plotly.js'
-import type { PieData, PlotData } from 'plotly.js'
+import type { Data, Layout } from 'plotly.js'
+import type { PieData } from 'plotly.js'
 import type { AxisType, Template } from 'plotly.js'
 
 /**
@@ -167,7 +167,8 @@ export function toLayoutAxis(
   if (axis.title !== undefined) converted.title = { text: axis.title }
   const axisType = toAxisType(axis.type)
   if (axisType !== undefined) converted.type = axisType
-  if (axis.range !== undefined) converted.range = axis.range
+  // plotly.js 4 types an axis range as a fixed pair; the server contract supplies two bounds.
+  if (axis.range !== undefined) converted.range = axis.range as [number, number]
   return converted
 }
 
@@ -175,7 +176,7 @@ export function toLayoutAxis(
  * Narrows a server template name to Plotly's `Template` slot.
  *
  * Mismatch: the backend models `layout.template` as a template *name* (`str`),
- * while @types/plotly.js declares `Layout.template` as a `Template` object. The
+ * while plotly.js declares `Layout.template` as a `Template` object. The
  * runtime accepts a registered name string, so the value is passed through
  * unchanged. The cast is contained here, next to the comment naming the gap, so
  * no other function needs one.
@@ -220,7 +221,7 @@ function makePieTrace(
 /**
  * Builds a Plotly bar trace.
  *
- * A bar trace carries `x`/`y` plus `orientation`; `Partial<PlotData>` is the
+ * A bar trace carries `x`/`y` plus `orientation`; `Partial<Data>` is the
  * only shape that declares all three. Absent members are omitted, never
  * emitted as explicit `undefined`.
  */
@@ -228,8 +229,8 @@ function makeBarTrace(
   xVals: ChartLabel[],
   yVals: ChartMeasure[],
   options: { name?: string; orientation?: 'h' | 'v' } = {},
-): Partial<PlotData> {
-  const trace: Partial<PlotData> = { x: xVals, y: yVals, type: 'bar' }
+): Partial<Data> {
+  const trace: Partial<Data> = { x: xVals, y: yVals, type: 'bar' }
   if (options.name !== undefined) trace.name = options.name
   if (options.orientation !== undefined) trace.orientation = options.orientation
   return trace
@@ -239,15 +240,15 @@ function makeBarTrace(
  * Builds a Plotly scatter (line) trace.
  *
  * A scatter trace carries `x`/`y` plus `mode`; the literal union Plotly
- * declares for `mode` requires a `Partial<PlotData>` local. Absent members are
+ * declares for `mode` requires a `Partial<Data>` local. Absent members are
  * omitted, never emitted as explicit `undefined`.
  */
 function makeLineTrace(
   xVals: ChartLabel[],
   yVals: ChartMeasure[],
   options: { name?: string; mode?: 'lines' | 'markers' | 'lines+markers' } = {},
-): Partial<PlotData> {
-  const trace: Partial<PlotData> = { x: xVals, y: yVals, type: 'scatter' }
+): Partial<Data> {
+  const trace: Partial<Data> = { x: xVals, y: yVals, type: 'scatter' }
   if (options.name !== undefined) trace.name = options.name
   if (options.mode !== undefined) trace.mode = options.mode
   return trace
@@ -258,7 +259,7 @@ function makeLineTrace(
  *
  * Dispatches to the per-type builder so each trace is written through the
  * `Partial` whose type actually declares its members: a pie trace is built as
- * `Partial<PieData>` and a bar/scatter trace as `Partial<PlotData>`. The
+ * `Partial<PieData>` and a bar/scatter trace as `Partial<Data>`. The
  * `options` bag is forwarded by variable, never as a fresh literal, so no
  * excess-property check fires and no absent member is ever written.
  */

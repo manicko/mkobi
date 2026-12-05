@@ -71,9 +71,6 @@ export default defineConfig({
         // frontend/scripts/generate-api-types.mjs, never hand-edited, and
         // type-only so they must not be part of the coverage measure.
         'src/shared/api/generated/**',
-        // Declaration-only file with no executable statement; without excluding
-        // it, the full-tree measure reports it as uncovered source.
-        'src/react-plotly.d.ts',
       ],
       reporter: ['text', 'json', 'html'],
       // Re-baselined 2026-10-24 for the full-tree measure (TC-3a, TEST-103).

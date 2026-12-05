@@ -1,4 +1,4 @@
-import type { Data, Layout, PlotData } from 'plotly.js'
+import type { BarData, Data, Layout, ScatterData } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import { DashboardQueryAnnotationKind, PackageChartKind } from '../../../../shared/types/enums'
 import type {
@@ -26,16 +26,22 @@ import {
 type Axis = NonNullable<Layout['xaxis']>
 type Annotation = NonNullable<Partial<Layout>['annotations']>[number]
 type RowKey = TypedRow['key']
-// @types/plotly.js omits the bar `offsetgroup` attribute and the reversed `markers+text` mode
-// spelling, both of which Plotly renders; it also types `textposition` as a scalar although
-// Plotly accepts one value per point. Trace types stay literal so the union is discriminated.
-type TraceText = Omit<Partial<PlotData>, 'textposition' | 'mode'> & {
-  textposition?: PlotData['textposition'] | readonly PlotData['textposition'][]
-  mode?: PlotData['mode'] | 'markers+text'
-}
+// plotly.js 4 removed the aggregate `PlotData` helper and declares each trace
+// type separately; this figure builds only bar and scatter traces, so the loose
+// "partial trace" base is their union. It also types `textposition` as a scalar
+// although Plotly accepts one value per point, and omits the reversed
+// `markers+text` mode spelling, both of which Plotly renders. Trace types stay
+// literal so the union is discriminated.
 type PlotTrace = (
-  | (TraceText & { type: 'bar'; offsetgroup?: string })
-  | (TraceText & { type: 'scatter' })
+  | (Omit<Partial<BarData>, 'textposition'> & {
+      type: 'bar'
+      offsetgroup?: string
+      textposition?: BarData['textposition'] | readonly BarData['textposition'][]
+    })
+  | (Omit<Partial<ScatterData>, 'mode'> & {
+      type: 'scatter'
+      mode?: ScatterData['mode'] | 'markers+text'
+    })
 )
 
 /**
@@ -1383,7 +1389,7 @@ function profileStack(
   const valueAxis: Partial<Axis> = share
     ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }
     : { tickformat: '~s', showgrid: false, zeroline: false }
-  const leftMargin = horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter(namesAxis.ticktext ?? [], type)) : 20
+  const leftMargin = horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter((namesAxis.ticktext ?? []) as readonly string[], type)) : 20
   const annotations = chart.show_duration_average ? durationRail(result, ids, type) : []
   // The Av rail's complete formatted text and its paper offset are reserved in the
   // right band at the figure's real width; `96` stays the floor for a short label.
@@ -1444,7 +1450,7 @@ function profileStack(
   // supplies one pitch for both members so corresponding rows sit on one baseline.
   const band = horizontal
     ? rowBand(
-      namesAxis.ticktext ?? [], type, input.pairFrame?.rowPitch ?? 0, widestBarLabel(traces),
+      (namesAxis.ticktext ?? []) as readonly string[], type, input.pairFrame?.rowPitch ?? 0, widestBarLabel(traces),
       (rowBandPx) => allocatedRowBand(ids.length, topBand, rowBandPx),
     )
     : null
@@ -1713,7 +1719,9 @@ function scatterCaptions(
       // itself never overflows; a name that fits stays one wrap-free line.
       text: wraps ? wrapped : yText,
       xref: 'paper', yref: 'paper', x: 0, y: SCATTER_CAPTION_CENTRE_Y,
-      xanchor: 'left', yanchor: 'middle', textangle: '-90',
+      // plotly.js 4 types `textangle` as `number | 'auto'`; the legacy `'-90'`
+      // string is kept verbatim so the annotation payload is unchanged.
+      xanchor: 'left', yanchor: 'middle', textangle: '-90' as unknown as number,
       xshift: scatterCaptionShiftPx(type, railTickPx, widestRailTickText(railRange)),
       showarrow: false, font,
       // The reserved band is the caption's width limit; it only matters when wrapped.

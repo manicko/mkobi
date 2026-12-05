@@ -3,7 +3,7 @@ import { LineChart } from './LineChart'
 import { TableChart } from './TableChart'
 import type { GraphDataWithConfig, ChartLayoutConfig } from '../../../../shared/types/api.types'
 import { BarmodeEnum } from '../../../../shared/types/enums'
-import type { Data, Layout } from 'react-plotly.js'
+import type { Data, Layout } from 'plotly.js'
 import {
   makeTrace,
   readScalar,

@@ -1,9 +1,9 @@
 // ESM wrapper for react-plotly.js to avoid CJS/ESM interop issues.
-// react-plotly.js v2.6.0 is pure CJS with __esModule flag and exports["default"].
-// Vite's dev server interop wraps it as { default: { default: Component } },
-// so we need to unwrap .default to get the actual component.
+// react-plotly.js 4.1.0 is dual ESM/CJS with an explicit `exports` map; a CJS
+// consumer (and the dev server's interop for one) can still hand back
+// { default: Component }, so the resolved value is unwrapped defensively.
 import { type ComponentType, type CSSProperties } from 'react'
-import type { Config, Data, Layout } from 'react-plotly.js'
+import type { Config, Data, Layout } from 'plotly.js'
 import PlotlyDefault from 'react-plotly.js'
 import { PLOTLY_CHART_DEFAULT_CONFIG } from './plotlyChartConfig'
 
@@ -15,8 +15,8 @@ interface PlotlyChartProps {
 }
 
 // Resolve the actual Plotly component.
-// Vite dev interop returns { default: Component } for CJS with __esModule.
-// Production build returns Component directly.
+// CJS interop hands back { default: Component }; an ESM build returns the
+// component function directly. Resolve whichever shape this bundle produced.
 const raw: unknown = PlotlyDefault
 const PlotComponent: ComponentType<PlotlyChartProps> | null =
   typeof raw === "object" && raw !== null

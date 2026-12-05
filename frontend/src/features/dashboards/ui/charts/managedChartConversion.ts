@@ -17,12 +17,11 @@
  * prior-year weekly total all arrive from the server. A share fraction is
  * multiplied by 100 for display only.
  *
- * Traces and layout are typed with `@types/plotly.js` (`Data` / `Layout` /
+ * Traces and layout are typed with plotly.js' bundled declarations (`Data` / `Layout` /
  * `Config`) and rendered through the existing `PlotlyChart` wrapper.
  */
 
-import type { Config, Data, Layout } from 'react-plotly.js'
-import type { PlotData } from 'plotly.js'
+import type { Config, Data, Layout } from 'plotly.js'
 import type {
   OrientationEnum,
   PackageChartDefinition,
@@ -294,7 +293,7 @@ function absoluteValueAxis(orientation: OrientationEnum): Partial<Layout> {
 
 /** The percent value axis formatting for a 100-percent stack. */
 function percentValueAxis(orientation: OrientationEnum): Partial<Layout> {
-  const axis = { ticksuffix: '%', range: [0, 100] as number[] }
+  const axis = { ticksuffix: '%', range: [0, 100] as [number, number] }
   return orientation === 'h' ? { xaxis: axis } : { yaxis: axis }
 }
 
@@ -525,7 +524,7 @@ function annualBars(
       reasons.push(gapReason(row?.values.value) ?? formatHoverValue(row?.values.value))
       text.push(segmentLabel(chart, row))
     }
-    const trace: Partial<PlotData> = {
+    const trace: Partial<Data> = {
       type: 'bar',
       name: grouped ? seriesId : groupLabel(groups.get(seriesId), seriesId),
       x: grouped ? ids : years,
@@ -635,7 +634,7 @@ function annualShareBars(
       hover.push(share === null ? (gapReason(row?.values.share) ?? '') : formatPercent(share))
       text.push(segmentLabel(chart, row))
     }
-    const trace: Partial<PlotData> = {
+    const trace: Partial<Data> = {
       type: 'bar',
       name: groupLabel(groups.get(id), id),
       x: years,
@@ -696,7 +695,7 @@ function weeklyBarsWithPriorLine(
       hover.push(value === null ? (gapReason(row?.values.value) ?? '') : String(value))
       text.push(segmentLabel(chart, row))
     }
-    const trace: Partial<PlotData> = {
+    const trace: Partial<Data> = {
       type: 'bar',
       name: groupLabel(groups.get(id), id),
       x: weeks.map((week) => week.label),
@@ -725,7 +724,7 @@ function weeklyBarsWithPriorLine(
       prior === null ? (gapReason(comparison?.values.prior) ?? 'no_prior_data') : String(prior),
     )
   }
-  const priorTrace: Partial<PlotData> = {
+  const priorTrace: Partial<Data> = {
     type: 'scatter',
     mode: 'lines+markers',
     name: 'Prior ISO year total',
@@ -842,7 +841,7 @@ function profileStack(
         hover.push(value === null ? (gapReason(row?.values.value) ?? '') : String(value))
       }
     }
-    const trace: Partial<PlotData> = {
+    const trace: Partial<Data> = {
       type: 'bar',
       name: segment,
       orientation: horizontal ? 'h' : 'v',

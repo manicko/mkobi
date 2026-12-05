@@ -2420,7 +2420,7 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect(convertManagedChartPresentation(chart(), dense, v2, MANAGED_PDF_FIGURE_TYPE).figure.layout.height).toBe(874)
   })
 
-  /** `@types/plotly.js` omits `layout.uniformtext`, which Plotly renders (the figure module casts too). */
+  /** `plotly.js` omits `layout.uniformtext`, which Plotly renders (the figure module casts too). */
   function uniformtextOf(figure: { readonly layout: Partial<import('plotly.js').Layout> }) {
     return (figure.layout as { uniformtext?: { minsize?: number; mode?: string } }).uniformtext
   }
