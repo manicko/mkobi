@@ -181,3 +181,78 @@ jobs:
         run: |
           docker compose -p mkobi-test -f docker/docker-compose.test.yml \
             down -v --remove-orphans || true
+
+  ci-config:
+    name: ci-config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Verify the toolchain contract
+        run: |
+          set -euo pipefail
+          test "$(uv --version | awk '{print $2}')" = "${UV_VERSION}"
+          test "$(node --version)" = "v${NODE_VERSION}"
+          test "$(npm --version)" = "${NPM_VERSION}"
+          test "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "${PYTHON_VERSION}"
+          # shellcheck disable=SC2016  # PowerShell, not bash: keep the literal $PSVersionTable
+          pwsh -NoProfile -Command 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'
+          docker compose version
+          docker version --format '{{.Server.Version}}'
+
+      - name: Provision the local .env file
+        run: cp .env.example .env
+
+      - name: Install the locked Python environment
+        run: pwsh -NoProfile -File ./Makefile.ps1 uv-sync
+
+      # `--offline` needs only the host Python environment, so it runs before the
+      # npm and image prerequisites; its outcome is visible even if they fail.
+      - name: Configuration drift (offline lane)
+        run: pwsh -NoProfile -File ./Makefile.ps1 config-check --offline
+
+      # The contracts lane needs the locked frontend dependencies
+      # (`contracts.typescript-projection`) and a candidate `test-app` image.
+      - name: Install the locked frontend dependencies
+        run: pwsh -NoProfile -File ./Makefile.ps1 fe-install
+
+      - name: Build the candidate test image
+        run: docker compose -p mkobi-test -f docker/docker-compose.test.yml build test-app
+
+      - name: Contract drift (contracts lane)
+        if: always()
+        run: pwsh -NoProfile -File ./Makefile.ps1 config-check --contracts
+
+      - name: Render the deployment configuration (synthetic inputs)
+        if: always()
+        run: |
+          uv run --no-sync python .ai/tools/verify_deployment_config.py rendered \
+            --output "${RUNNER_TEMP:-/tmp}/config-rendered.json"
+
+      - name: Tear down the test stack
+        if: always()
+        run: |
+          docker compose -p mkobi-test -f docker/docker-compose.test.yml \
+            down -v --remove-orphans || true
+          # The rendered check only runs `docker compose config` under its
+          # `mkobi-config-verify` project name; it starts no containers, so no
+          # additional teardown is required.
