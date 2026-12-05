@@ -47,7 +47,12 @@ checks and cleanup for the primary checkout and linked Git worktrees.
        }
    }
    git-wt config approvals add
+   git-wt config state default-branch set feat/react
    ```
+
+   The last command sets the default for Worktrunk in this repository. It
+   lets OpenCode create new worktrees from `feat/react` when the request has
+   no explicit starting branch. The GitHub default branch remains `main`.
 
 4. Restart OpenCode after installation and open the primary checkout. The
    starting commit must contain the project hooks and Makefile. If the project
@@ -62,14 +67,15 @@ asks for approval again after a hook command changes.
 
 ## Routine workflow
 
-Create worktrees in OpenCode or with `git-wt switch --create <branch> --no-cd`.
+Create worktrees in OpenCode or with
+`git-wt switch --create <branch> --base feat/react --no-cd`.
 The foreground `pre-start` hook completes `init` before creation returns. Run
 `git-wt hook pre-start` from a worktree to retry provisioning after a failure.
 
 Review `git status --short` and commit the changes you intend to merge. From
 that worktree, use `git-wt merge feat/react` while `feat/react` is the mkobi
-integration branch. Pass the intended target explicitly. Worktrunk otherwise
-chooses the remote default branch, which is `main` for this repository.
+integration branch. Pass the intended target explicitly to make the destination
+evident before merging.
 The `pre-merge` hook runs the existing Makefile checks. A failing check stops
 the merge. Use `git-wt remove --foreground <branch>` for standalone removal so
 the cleanup hook completes before the worktree disappears.
