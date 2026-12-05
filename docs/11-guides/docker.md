@@ -83,7 +83,7 @@ exits 0. `app` depends on it with `condition: service_completed_successfully`.
 | `db` | `postgres:18-bookworm` | PostgreSQL 18 database | — |
 | `migrate` | `docker/Dockerfile` (`prod`, `dev` in override) | One-shot Alembic migration | — |
 | `app` | `docker/Dockerfile` (`${DOCKER_TARGET:-prod}`, `dev` in override) | FastAPI backend | — |
-| `redis` | `redis:7.4-alpine` | Rate limiting, token revocation, RQ broker | — |
+| `redis` | `redis:8.2-alpine` | Rate limiting, token revocation, RQ broker | - |
 | `rq-worker` | `docker/Dockerfile` (`prod`) | Background processing: uploads, aggregation | — |
 | `frontend` | `docker/Dockerfile.frontend.dev` | Vite dev server with HMR | — (override only) |
 | `tools` | `docker/Dockerfile` (`dev`) | Credential-free lint / format / typecheck runner | `ci` |

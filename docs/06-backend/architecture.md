@@ -669,8 +669,8 @@ with the queue-depth alert to make visible. The queue-depth alert **reads zero**
 because no component emits the metric; that gap is filed and is not built here.
 
 **Observed registry state (transient, with conditions).** At the time of
-measurement, against the **test** cluster's Redis (`mkobi-test-test-redis-1`,
-`redis:7.4-alpine`), the worker registry held **1** member
+measurement, against the **test** cluster's Redis (`mkobi-test-test-redis-1`),
+the worker registry held **1** member
 (`rq:workers`) and the queue set held `rq:queue:default`. This is the test
 tier, not production, and the queue key is transient — the observation is
 recorded as a state with its conditions, not as a claim that the production

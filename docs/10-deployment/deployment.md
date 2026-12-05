@@ -591,6 +591,56 @@ Processing logs are retained 90 days. The `postgres_data` and `redis_data`
 volumes are the durability targets; the [Backup and Restore](#backup-and-restore)
 section below describes the paired artefacts and the rehearsed restore.
 
+### Development broker: Redis 8.2
+
+The development broker (`redis`) and the isolated test broker (`test-redis`)
+are pinned to the same image:
+
+- `redis:8.2-alpine@sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571`
+- Index digest measured **2026-12-05** with
+  `docker buildx imagetools inspect redis:8.2-alpine --format '{{.Manifest.Digest}}'`;
+  the amd64 manifest is
+  `sha256:eb6bc52cd87093a2f3bf5eeb612db2b68852a81cb5cdb6a8d01afb23212e87a9`
+  and the image reports **`REDIS_VERSION=8.2.12`**.
+
+**Why 8.2.** This is a **deliberate Extended-line pin**, not the newest Redis:
+8.2 is GA and Extended (EOL **2030-09-01**), while 8.4/8.6/8.8/8.10/8.12 are
+Standard lines and 8.0 is already EOL. The tag is retained for human
+readability; the digest is the build input.
+
+**Endpoint.** The dev API is published at `http://localhost:8010` (`/health`
+performs a database round-trip); the broker itself is reachable only inside the
+Compose network at `redis:6379` and publishes no host port. The test broker
+publishes `${TEST_REDIS_HOST_PORT:-6381}` (the test stack is reached from the
+host as `localhost:6381`).
+
+**Persistence (observed on the candidate).** The `redis` service declares no
+`command` or `redis.conf`, so the image defaults apply to the named
+`redis_data` volume mounted at `/data`. Observed on 8.2.12:
+`save 3600 1 300 100 60 10000`, `appendonly no`, `appendfsync everysec`,
+`dir /data`, `dbfilename dump.rdb`, `maxmemory 0`,
+`maxmemory-policy noeviction`, `stop-writes-on-bgsave-error yes`. A `BGSAVE`
+wrote `/data/dump.rdb`; a container restart reloaded it and a marker key
+survived. The image also loads the bundled modules (`search` 80213, `bf`
+80216, `timeseries` 80214, `ReJSON` 80209, `vectorset` 1).
+
+**License (distribution note only).** Redis Open Source 8 and later is
+**tri-licensed** under RSALv2, SSPLv1 or AGPLv3 (7.4.x–7.8.x is dual
+RSALv2/SSPLv1; ≤7.2 is BSD-3-Clause). The official image advertises no license
+label and bundles no license file; the deployer selects the option, and AGPLv3
+is the only OSI-approved option. The choice is a product/compliance decision
+and is not made by this task.
+
+**Rollback on an empty broker.** The prior broker is
+`redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499`
+(7.4.11). To roll back, restore that pin in `docker/docker-compose.yml` and
+`docker/docker-compose.test.yml` on an empty broker, stop `app`, `rq-worker` and
+`redis`, remove the `redis` container and **only** the `redis_data` volume
+(never re-mount the old data directory), then `up -d redis`, wait for healthy,
+and `up -d app rq-worker`. Verify `INFO server` reports 7.4.11 and `/health` is
+green before using the queue. Existing dev queues, snapshots and volumes are
+outside the switch's scope.
+
 ### Backup and Restore
 
 A restore needs **three** artefacts from one run, sharing a single timestamp

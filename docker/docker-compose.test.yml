@@ -65,9 +65,11 @@ services:
       - test_network
 
   test-redis:
-    # Pinned by digest (resolved from the registry on 2026-10-05 with
-    # ``docker buildx imagetools inspect redis:7.4-alpine --format '{{.Manifest.Digest}}'``).
-    image: redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    # Pinned by index digest (resolved from the registry on 2026-12-05 with
+    # ``docker buildx imagetools inspect redis:8.2-alpine --format '{{.Manifest.Digest}}'``).
+    # ``REDIS_VERSION=8.2.12``; deliberately the Extended 8.2 line, matching the
+    # dev broker. The tag is retained for readability; the digest is the input.
+    image: redis:8.2-alpine@sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571
     volumes:
       - test_redis_data:/data
     ports:

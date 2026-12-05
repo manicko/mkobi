@@ -262,9 +262,14 @@ services:
 
   # Redis for task queue (RQ workers)
   redis:
-    # Pinned by digest (resolved from the registry on 2026-10-05 with
-    # ``docker buildx imagetools inspect redis:7.4-alpine --format '{{.Manifest.Digest}}'``).
-    image: redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    # Pinned by index digest (resolved from the registry on 2026-12-05 with
+    # ``docker buildx imagetools inspect redis:8.2-alpine --format '{{.Manifest.Digest}}'``).
+    # ``REDIS_VERSION=8.2.12``. 8.2 is a deliberate Extended-line pin (GA, EOL
+    # 2030-09-01), not the newest Redis release: 8.4/8.6/8.8/8.10/8.12 are
+    # Standard lines and 8.0 is already EOL. The tag is retained for human
+    # readability; the digest is the build input. Redis 8 is tri-licensed
+    # (RSALv2 / SSPLv1 / AGPLv3); see docs/10-deployment/deployment.md.
+    image: redis:8.2-alpine@sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571
     volumes:
       - redis_data:/data
     restart: unless-stopped

@@ -84,8 +84,8 @@ DB_IMAGE = (
     "3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650"
 )
 REDIS_IMAGE = (
-    "redis:7.4-alpine@sha256:"
-    "858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499"
+    "redis:8.2-alpine@sha256:"
+    "7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571"
 )
 
 # The container port the API listens on; the host side is a free loopback port.
