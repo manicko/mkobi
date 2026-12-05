@@ -17,7 +17,7 @@ related:
 | --- | --- |
 | Worktree creation, registration, list refresh and removal | Native OpenCode. Project configuration selects `.worktrees` and disables the `worktrunk` strategy plugin. |
 | Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
-| Branch attachment and local environment | Operator or agent, manually after Desktop creates the worktree. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. Run `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. No OpenCode startup command is configured. |
+| Branch attachment and local environment | Native OpenCode. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. The project startup command (`commands.start`) then runs `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. |
 | Review, commit, optional squash or rebase, pre-merge checks and integration | Git and Worktrunk CLI. The project has one `pre-merge` hook (`Makefile.ps1 check`); there are no `pre-start` or `pre-remove` hooks. Use an explicit target and keep the worktree. |
 | Runtime cleanup | Operator, explicitly before OpenCode removes the worktree; native Desktop removal runs no Makefile cleanup. `fullclean --yes --worktree-only` checks ownership and removes the associated containers, networks and volumes. |
 
@@ -26,9 +26,13 @@ related:
 1. In the primary mkobi checkout, keep the project-level `-worktrunk` entry in
    `.opencode/opencode.jsonc`. The global plugin can serve other repositories.
    `git-wt.exe` remains available for mkobi Git operations.
-2. There is no OpenCode startup command. `.opencode/opencode.jsonc` has no
-   `commands` or `start` key, so provisioning is a manual step. After Desktop
-   creates the worktree, open a terminal in that worktree and run:
+2. The project's startup command owns provisioning, and it lives in the OpenCode
+   project record rather than a tracked file. `.opencode/opencode.jsonc` has no
+   `commands` key. Native OpenCode runs the project's `commands.start` when it
+   creates a workspace or worktree; for mkobi it is the single line below. It
+   runs synchronously and fails closed, so an invalid start command returns
+   HTTP 400 and creates no session, and a failed worktree is never presented as
+   ready.
 
    ```powershell
    pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-init
@@ -65,13 +69,36 @@ state and run `fullclean --yes --worktree-only` before removing it through
 Desktop. The root `.env` is private to that checkout. Share individual ignored
 fixture files only with a reviewed allowlist.
 
-The lifecycle is manual: Desktop create (detached) -> `worktree-init` -> work ->
-`worktree-finish` (single `pre-merge` `check`, integrates with `--no-remove`,
+The operator drives the lifecycle; provisioning itself is automatic. Desktop
+create (detached) triggers the project startup command (`worktree-init`) -> work
+-> `worktree-finish` (single `pre-merge` `check`, integrates with `--no-remove`,
 cleans stacks) or `fullclean --yes --worktree-only` -> remove via Desktop.
 
 See the [OpenCode plugin controls](https://opencode.ai/docs/plugins/#control),
 [worktree and session tools](https://opencode.ai/docs/tools/) and
 [Worktrunk merge options](https://worktrunk.dev/merge/).
+
+### Startup command provisioning
+
+The startup command belongs to the OpenCode project record, keyed by the
+project's canonical path, so it is not reproduced from Git. Read the current
+projects and the mkobi project id first (the record whose `canonical` is the
+primary checkout):
+
+```powershell
+opencode api get /api/project
+```
+
+Apply the command to that project id. Keep it repo-relative, because it runs
+with the new worktree as the working directory:
+
+```powershell
+opencode api patch /api/project/<project-id> -d '{ "commands": { "start": "pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-init" } }'
+```
+
+Re-verify with the same `GET`. A fresh project id, or re-registering the
+canonical path, drops the setting, so re-apply and re-verify after either
+change. This is the only provisioning entry point; do not add a second one.
 
 ## Why the Makefile detects the checkout
 
@@ -202,9 +229,9 @@ mounted into a container beyond the environment file Compose already reads.
   Makefile does not read Desktop configuration; run it with the absolute path of
   the worktree's `Makefile.ps1`.
 - **Worktrunk**: runs the single `pre-merge` `check` hook before CLI merge. The
-  operator's manual `worktree-init` and explicit `worktree-finish` or
-  `fullclean --yes --worktree-only` steps own provisioning and cleanup; there
-  are no `pre-start` or `pre-remove` hooks.
+  OpenCode project startup command (`worktree-init`) provides provisioning, and
+  the explicit `worktree-finish` or `fullclean --yes --worktree-only` steps own
+  cleanup; there are no `pre-start` or `pre-remove` hooks.
 - **Both**: use `stack-info --json` as the identity/readiness record. Do not set
   `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `-p`, ports or `IMAGE_TAG` in a hook.
 - `MKOBI_STACK_NAMESPACE` and `MKOBI_STACK_PORT_BASE` are the only tooling
@@ -218,6 +245,12 @@ mounted into a container beyond the environment file Compose already reads.
   verify their environment and Git state from the checkout assigned to them.
   The [task 253 report](../../.ai/research/253-worktrunk-open-code-desktop-lifecycle.md)
   records agent-side verification and operator observations.
+- The startup command's cold path is verified on a fresh Desktop-created
+  worktree with no `frontend/node_modules` or `.venv`: the start command ran a
+  cold `npm ci` and `uv sync --frozen`, and the session was ready in about two
+  minutes. Provisioning is synchronous, so the first command waited for it
+  rather than racing it, and `stack-info --json` then reported both `python` and
+  `frontend` dependencies ready on an isolated stack.
 - Main keeps its historical project names by design. A second primary clone that
   is not nested inside the live checkout must set `MKOBI_STACK_NAMESPACE` or be
   placed under the live checkout to avoid identity collision; the ownership
