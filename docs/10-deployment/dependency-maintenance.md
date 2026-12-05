@@ -346,7 +346,7 @@ The pull request checks live in `.github/workflows/ci.yml`. The workflow is a re
 - **Trigger:** `pull_request` for code under test, plus `workflow_dispatch` for the maintainer's manual pilot. There is no `push` trigger and, deliberately, no workflow-wide `paths:` filter; a filtered workflow leaves a required check pending on pull requests that skip it.
 - **Permissions:** one workflow-level `permissions: contents: read`. There are no write scopes, no secrets, no `GH_READ_TOKEN`, and every checkout sets `persist-credentials: false`.
 - **Concurrency:** one group per workflow and pull request (or ref for a manual run); in-progress pull request runs are cancelled when a newer commit arrives.
-- **Runner:** a disposable GitHub-hosted `ubuntu-24.04` x64 runner. Both jobs assume the standard runner image (`pwsh` 7.x, Docker engine and Compose plugin, Python 3.12 in the toolcache).
+- **Runner:** a disposable GitHub-hosted `ubuntu-24.04` x64 runner. All three jobs assume the standard runner image (`pwsh` 7.x, Docker engine and Compose plugin, Python 3.12 in the toolcache).
 - **Locks:** `uv sync --frozen` and `npm ci` run against the committed `uv.lock` and `frontend/package-lock.json`; the Compose builds use the locked Dockerfile stages. Only package caches are cached (`~/.cache/uv` and the npm tarball cache); `.venv` and `frontend/node_modules` are never cached because the Makefile init stamps are content hashes.
 
 ### Runner and toolchain contract
@@ -378,11 +378,13 @@ The job `name:` values are fixed and stable:
 | --- | --- | --- |
 | `ci-static-and-frontend` | `ci-static-and-frontend` | `ci / ci-static-and-frontend` |
 | `ci-backend-tests` | `ci-backend-tests` | `ci / ci-backend-tests` |
+| `ci-config` | `ci-config` | `ci / ci-config` |
 
-GitHub renders a check as `<workflow name> / <job name>`; the workflow is named `ci`. The maintainer records the exact rendered names observed in pilot 210 and applies those to the target branch after the pilot. Do not rename the workflow or the jobs casually: the rendered names are the branch-protection handles. Task 234 adds the third job `ci-config`; these two names must not change.
+GitHub renders a check as `<workflow name> / <job name>`; the workflow is named `ci`. The maintainer records the exact rendered names observed in pilot 210 and applies those to the target branch after the pilot. Do not rename the workflow or the jobs casually: the rendered names are the branch-protection handles. The third job `ci-config` was added by task 234; the two original names must not change.
 
 - `ci-static-and-frontend` provisions `.env` from `.env.example`, installs the locked Python environment (`uv-sync`) and frontend dependencies (`fe-install` / `npm ci`), then runs `lint`, `typecheck`, `fe-lint`, `fe-test` and `fe-build`. The frontend gates run even when an earlier gate fails (`if: always()`), so one run surfaces every broken static/frontend gate.
 - `ci-backend-tests` pulls the pinned test-service images, starts the isolated test stack (`test-up`), builds the checked-out `test-migrate` and `test-app` images, runs `test-migrate` to upgrade the test database to head **before** `migration-check`, then runs an explicit `test-all` step. The `check` target deliberately omits the backend suite, so `test-all` is its own always-visible step rather than being folded into `check`.
+- `ci-config` runs the two configuration lanes (`config-check --offline` and `config-check --contracts`) and the rendered deployment configuration check; details are in [Configuration and contract lanes](#configuration-and-contract-lanes).
 - A failed command fails its job and therefore its check run; there is no `continue-on-error` on the gates.
 
 ### Compose stacks, image builds and teardown
@@ -423,9 +425,9 @@ Hosted-only behaviour that the local evidence cannot prove, and which the mainta
 - `up -d --wait` timing versus pulling `postgres:19-bookworm` and `redis:8.2-alpine` on a cold runner.
 - Full backend-suite duration and coverage on a cold, serial runner. The local run took 23:29 inside `test-app`; the job allows 60 minutes and the coverage floor is never lowered.
 
-**Hosted passing pilot (210):** open a pull request that changes only a trivial, non-lock file. Both `ci / ci-static-and-frontend` and `ci / ci-backend-tests` must appear and turn green, the teardown steps must run, and the maintainer records the exact rendered check names. Record the backend suite duration as a finding.
+**Hosted passing pilot (210):** open a pull request that changes only a trivial, non-lock file. All three checks (`ci / ci-static-and-frontend`, `ci / ci-backend-tests` and `ci / ci-config`) must appear and turn green, the teardown steps must run, and the maintainer records the exact rendered check names. Record the backend suite duration as a finding.
 
-**Hosted deliberate-failing pilot (210):** on a scratch branch, introduce one deliberate failure in the static/frontend lane (for example a lint violation) and, separately, one in the backend lane (for example a failing test or a temporary drift), and confirm the corresponding check turns red while the teardown step still runs. A cancelled or never-started check is not a failure; the red check must be observed. Revert the scratch commits after the pilot.
+**Hosted deliberate-failing pilot (210):** on a scratch branch, introduce one deliberate failure in the static/frontend lane (for example a lint violation) and, separately, one in the backend lane (for example a failing test or a temporary drift), and confirm the corresponding check turns red while the teardown step still runs. A cancelled or never-started check is not a failure; the red check must be observed. Revert the scratch commits after the pilot. The failure modes of `ci-config` have their own pilot [below](#configuration-and-contract-lanes).
 
 ### Configuration and contract lanes
 
@@ -434,7 +436,7 @@ The third job, `ci-config`, makes the configuration and contract checks visible 
 - **Prerequisites.** The job provisions `.env` and installs the locked Python environment (`uv-sync`); the contracts lane additionally needs the locked frontend dependencies (`fe-install` / `npm ci`) and a candidate `test-app` image built explicitly under `mkobi-test` from the checkout. Without `frontend/node_modules` the contracts lane reports `contracts.typescript-projection` unavailable and exits `2`; it is never clean.
 - **Two mutually exclusive lanes.** `config-check --offline` and `config-check --contracts` are separate steps because the tool rejects combining them. The offline lane runs first on the host; the contracts lane and the rendered check both run with `if: always()` so their outcome is reported even when an earlier step failed. There is no `continue-on-error` and no `|| true` on either lane.
 - **Exit contract.** `0` clean, `1` drift, `2` unavailable, `3` usage, with precedence `2 → 1 → 0`. Any non-zero exit fails the step and therefore `ci / ci-config`; a missing engine, missing image or missing frontend dependencies surfaces as exit `2`, never as a green step.
-- **Rendered deployment configuration.** `verify_deployment_config.py rendered` renders the base, base+dev and base+dev+worker Compose forms with synthetic inputs and writes its sanitized report under the runner's temporary directory; it runs `docker compose config` only and starts no containers.
+- **Rendered deployment configuration.** `verify_deployment_config.py rendered` renders the base, base+dev and base+production Compose forms with synthetic inputs and writes its sanitized report under the runner's temporary directory; it runs `docker compose config` only and starts no containers.
 - **Teardown.** The job always tears down the `mkobi-test` project it used (`down -v --remove-orphans || true`). The `mkobi-config-verify` project name used by the rendered check creates no resources, so no extra teardown is needed.
 
 **Hosted pilot for this check (210).** Publish both 248 and 234, open a pull request, and confirm `ci / ci-config` appears and turns green. On a scratch branch, demonstrate the failure modes: a guarded projection change makes the offline lane exit `1`; removing `frontend/node_modules` (or the candidate image) makes the contracts lane report `typescript-projection` unavailable and exit `2`. Either red step fails `ci / ci-config`, and the teardown still runs. Revert the scratch commits after the pilot. The maintainer owns publication and dispatch.
@@ -445,7 +447,7 @@ The third job, `ci-config`, makes the configuration and contract checks visible 
 
 #### Advisory status and the required-check trap
 
-The workflow is deliberately **not** a required branch-protection check. Its `pull_request` trigger is filtered to the three lockfiles, the Python and npm manifests, `renovate.json`, the scanner and the workflow itself. A path-filtered workflow does not start on pull requests that skip those paths, so a required check would remain `Expected` forever and block the merge. If the maintainer ever wants it required, the `paths:` filter must be removed so the comparison runs on every pull request; until then, a red `dependency / candidate-vs-base` is advisory and does not block.
+The workflow is deliberately **not** a required branch-protection check. Its `pull_request` trigger is filtered to the three lockfiles, the Python and npm manifests, `renovate.json`, the scanner and the workflow itself. A path-filtered workflow does not start on pull requests that skip those paths, so a required check would remain `Expected` forever and block the merge. If the maintainer ever wants it required, the `paths:` filter must be removed so the comparison runs on every pull request; until then, a red `dependency-maintenance / candidate-vs-base` is advisory and does not block.
 
 The workflow is read-only by construction:
 
@@ -459,9 +461,9 @@ The workflow is read-only by construction:
 
 | Job id | Job `name:` | Rendered check | Runs when |
 | --- | --- | --- | --- |
-| `candidate-vs-base` | `candidate-vs-base` | `dependency / candidate-vs-base` | `pull_request` on a filtered path |
-| `daily-scan` | `daily-scan` | `dependency / daily-scan` | daily cron (`17 3 * * *`) and `workflow_dispatch` |
-| `renovate-report` | `renovate-report` | `dependency / renovate-report` | weekly cron (`23 6 * * 1`) and `workflow_dispatch` |
+| `candidate-vs-base` | `candidate-vs-base` | `dependency-maintenance / candidate-vs-base` | `pull_request` on a filtered path |
+| `daily-scan` | `daily-scan` | `dependency-maintenance / daily-scan` | daily cron (`17 3 * * *`) and `workflow_dispatch` |
+| `renovate-report` | `renovate-report` | `dependency-maintenance / renovate-report` | weekly cron (`23 6 * * 1`) and `workflow_dispatch` |
 
 The workflow is named `dependency-maintenance`, so GitHub renders each check as `<workflow name> / <job name>`.
 
@@ -515,7 +517,7 @@ gh run view <run-id> --log
 gh run download <run-id> --name dependency-scan-daily-<run-id>
 ```
 
-A pull request that changes only `uv.lock`, `package-lock.json` or `frontend/package-lock.json` produces `dependency / candidate-vs-base`; `gh run download <run-id> --name dependency-scan-pr-<number>` retrieves both summaries. A manual dispatch produces both `dependency / daily-scan` and `dependency / renovate-report`.
+A pull request that changes only `uv.lock`, `package-lock.json` or `frontend/package-lock.json` produces `dependency-maintenance / candidate-vs-base`; `gh run download <run-id> --name dependency-scan-pr-<number>` retrieves both summaries. A manual dispatch produces both `dependency-maintenance / daily-scan` and `dependency-maintenance / renovate-report`.
 
 #### Image coverage gap
 
