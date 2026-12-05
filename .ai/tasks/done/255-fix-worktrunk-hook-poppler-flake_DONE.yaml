@@ -3,7 +3,7 @@ title: Stabilize Poppler checks in the Worktrunk pre-merge hook
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: []
@@ -38,3 +38,10 @@ acceptance_criteria:
     A disposable merge completes through the normal checked path. Record
     commands, exit codes and test counts. Run shared Docker lifecycle actions
     sequentially and clean only disposable resources.
+
+# Evidence (recorded by DeepSeek V4.1 Flash, 2026-12-05; commit c789cd3d):
+# - Real `wt hook pre-merge project:check` run: exit 0, 178 s wall-clock.
+# - fe-test under the hook: 1962/1962 tests pass.
+# - The 6 previously failing PDF/Poppler tests are green.
+# - migration-check: clean.
+# - Files touched by the fix are listed in `git show --stat c789cd3d`.

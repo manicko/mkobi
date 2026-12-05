@@ -404,6 +404,7 @@ function Show-Help {
     Write-Host "                 A linked worktree is cleaned only when integrated (evidence or"
     Write-Host "                 ancestry of feat/react); --allow-unmerged overrides for abandonment"
     Write-Host "                 --yes / -y / -Force  non-interactive (for manager hooks)"
+    Write-Host "                 --check stops after the guard (no Docker teardown)"
     Write-Host "  help           Print this target list"
 }
 
@@ -3047,7 +3048,7 @@ function Invoke-FullClean {
     param([string[]] $Argv)
     $assumeYes = ($Argv -contains '--yes') -or ($Argv -contains '-y') -or ($Argv -contains '-Force')
     foreach ($argument in $Argv) {
-        if ($argument -and -not (@('--yes', '-y', '-Force', '--worktree-only', '--allow-unmerged') -contains $argument)) {
+        if ($argument -and -not (@('--yes', '-y', '-Force', '--worktree-only', '--allow-unmerged', '--check') -contains $argument)) {
             Write-Host "Unknown fullclean argument: $argument" -ForegroundColor Red
             $global:LASTEXITCODE = 2
             return
@@ -3055,6 +3056,11 @@ function Invoke-FullClean {
     }
     if (-not (Assert-WorktreeCleanupAllowed -Argv $Argv)) {
         $global:LASTEXITCODE = 1
+        return
+    }
+    if ($Argv -contains '--check') {
+        Write-Host 'Worktree cleanup guard passed (--check); no Docker teardown was run.' -ForegroundColor Green
+        $global:LASTEXITCODE = 0
         return
     }
     Write-Host "This removes containers, networks and volumes for the '$DevProject' and '$TestProject' projects only." -ForegroundColor Yellow
@@ -3174,8 +3180,18 @@ function Invoke-WorktreePurge {
         if ($LASTEXITCODE -eq 0) {
             & git -C $CheckoutRoot merge-base --is-ancestor $branchRef $targetRef
             if ($LASTEXITCODE -eq 0) {
-                & git -C $CheckoutRoot branch -d $branch
-                if ($LASTEXITCODE -ne 0) { throw "git branch -d refused '$branch'." }
+                # Prefer the safe delete. Its own check is against the primary
+                # checkout's HEAD/upstream, so it can refuse a branch that is
+                # provably integrated into a different explicit target. Fall back
+                # to -D only because the ancestry proof above already succeeded.
+                & git -C $CheckoutRoot branch -d $branch 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
+                    return
+                }
+                Write-Host "Justification: '$branch' at $tip is proven an ancestor of recorded target '$($evidence.Target)', so it is safe to force-delete even though git branch -d checks the primary HEAD/upstream." -ForegroundColor Yellow
+                & git -C $CheckoutRoot branch -D $branch
+                if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
                 Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
                 return
             }
@@ -3206,15 +3222,27 @@ function Invoke-WorktreePurge {
 # teardown targets (down, clean, fullclean) that must keep working on a
 # broken .env are deliberately outside the list.
 $TargetKey = $Target.ToLower()
-if ($TargetKey -eq 'fullclean' -and $Rest -contains '--worktree-only') {
-    if (-not $Stack.LinkedWorktree) {
-        Write-Host 'Aborted: --worktree-only requires a linked Git worktree.' -ForegroundColor Red
-        exit 1
+if ($TargetKey -eq 'fullclean') {
+    if ($Rest -contains '--check' -and -not ($Rest -contains '--worktree-only')) {
+        Write-Host 'Aborted: --check requires --worktree-only.' -ForegroundColor Red
+        exit 2
     }
-    # Read Git state before any Docker query: a dirty or unmerged worktree is
-    # preserved, and teardown needs --allow-unmerged to override that.
-    if (-not (Assert-WorktreeCleanupAllowed -Argv $Rest)) {
-        exit 1
+    if ($Rest -contains '--worktree-only') {
+        if (-not $Stack.LinkedWorktree) {
+            Write-Host 'Aborted: --worktree-only requires a linked Git worktree.' -ForegroundColor Red
+            exit 1
+        }
+        # Read Git state before any Docker query: a dirty or unmerged worktree is
+        # preserved, and teardown needs --allow-unmerged to override that.
+        if (-not (Assert-WorktreeCleanupAllowed -Argv $Rest)) {
+            exit 1
+        }
+        # --check stops after the guard, so tests and operators can verify the
+        # decision without a Docker daemon or a running stack.
+        if ($Rest -contains '--check') {
+            Write-Host 'Worktree cleanup guard passed (--check); no Docker teardown was run.' -ForegroundColor Green
+            exit 0
+        }
     }
 }
 if ($EnvDependentTargets -contains $TargetKey) {

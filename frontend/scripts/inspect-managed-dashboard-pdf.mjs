@@ -156,6 +156,11 @@ function nodeFiles(aliasError) {
  * `where`/`which` are avoided so the probe is the same on every platform: each
  * `PATH` entry is joined with the executable name and tested for existence,
  * using the platform's own `PATHEXT` when one is set (Windows).
+ *
+ * Intentionally duplicated in
+ * `src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts`
+ * (the gate); keep the two in sync (task 255 review) so they cannot disagree
+ * about `PATHEXT`.
  */
 function resolveOnPath(command, searchPath) {
   const suffixes = process.platform === 'win32'

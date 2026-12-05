@@ -1161,6 +1161,10 @@ const PDFINFO_SHIM_SH = [
 /**
  * The `PATH` lookup the CLI supplies, reproduced here so the test gate reuses
  * the production resolver instead of inferring the toolchain from one executable.
+ *
+ * Intentionally mirrors `resolveOnPath` in
+ * `frontend/scripts/inspect-managed-dashboard-pdf.mjs`; keep the two in sync
+ * (task 255 review) so the gate and the CLI cannot disagree about `PATHEXT`.
  */
 function resolveOnPath(command: string, searchPath: string): string | null {
   const suffixes = process.platform === 'win32'

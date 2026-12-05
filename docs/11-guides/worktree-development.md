@@ -300,12 +300,13 @@ mounted into a container beyond the environment file Compose already reads.
   verify their environment and Git state from the checkout assigned to them.
   The [task 253 report](../../.ai/research/253-worktrunk-open-code-desktop-lifecycle.md)
   records agent-side verification and operator observations.
-- The startup command's cold path is verified on a fresh Desktop-created
-  worktree with no `frontend/node_modules` or `.venv`: the start command ran a
-  cold `npm ci` and `uv sync --frozen`, and the session was ready in about two
-  minutes. Provisioning is synchronous, so the first command waited for it
-  rather than racing it, and `stack-info --json` then reported both `python` and
-  `frontend` dependencies ready on an isolated stack.
+- The startup command's cold path was observed by the operator on a fresh
+  worktree created through OpenCode Desktop with no `frontend/node_modules` or
+  `.venv`: the start command ran a cold `npm ci` and `uv sync --frozen`, and the
+  session was ready in about two minutes (**operator-observed, not inferred**).
+  Provisioning is synchronous, so the first command waited for it rather than
+  racing it, and `stack-info --json` then reported both `python` and `frontend`
+  dependencies ready on an isolated stack.
 - Main keeps its historical project names by design. A second primary clone that
   is not nested inside the live checkout must set `MKOBI_STACK_NAMESPACE` or be
   placed under the live checkout to avoid identity collision; the ownership

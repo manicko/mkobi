@@ -13,6 +13,14 @@ of the original run. They do not require another Desktop verification agent.
 A later operator-run follow-up (2026-12-05) created two Desktop worktrees and
 recorded the lifecycle results in "Operator-run Desktop lifecycle" below.
 
+> **Superseded note (task 256, 2026-12-05):** the case-1 and case-3 findings
+> below — "no startup command" and "provisioning is the manual `worktree-init`"
+> — are superseded. The mechanism is a per-project `Project.commands.start`
+> record (not an `.opencode` config key), applied with
+> `opencode api patch`; new worktrees are then provisioned automatically and
+> synchronously. The historical results below are preserved as observed for
+> task 253.
+
 ## Revision and environment
 
 **Revision under test:** `5e9242635a9440d7fc57c8023ebd7e096c6fbae0` — "merge: report dev-stack

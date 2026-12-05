@@ -7,9 +7,13 @@ Git must instead get a stable, path-derived identity so two live checkouts never
 share containers, volumes, networks, images or published ports.
 
 These tests drive the shipping ``Makefile.ps1`` as a black box with
-``stack-info --json`` and ``init --env-only`` in scratch Git repositories under
-``tmp_path``. They exercise only host-native logic: no Docker, no network, no
-credentials. Secret non-disclosure is asserted by reading the generated
+``stack-info --json``, ``init --env-only`` and ``fullclean --check`` in scratch
+Git repositories under ``tmp_path``. The identity, provisioning and removal-guard
+paths need only Git and the local filesystem: ``fullclean --check`` stops after
+the pre-teardown guard, so the allow/refuse cases run with no Docker daemon,
+network or credentials. (The ``worktree-finish`` integration-evidence case also
+invokes the scoped teardown step; against a scratch repository it finds no stack
+and changes nothing.) Secret non-disclosure is asserted by reading the generated
 ``.env`` and requiring its credential values to be absent from the command
 output.
 """
@@ -528,12 +532,16 @@ def test_fullclean_allow_unmerged_proceeds_past_guard(tmp_path: Path) -> None:
         linked,
         str(linked / "Makefile.ps1"),
         "fullclean",
-        "--yes",
         "--worktree-only",
         "--allow-unmerged",
+        "--check",
     )
     output = result.stdout + result.stderr
 
+    # --check stops after the guard, so this positively proves the override is
+    # accepted without reaching a Docker teardown.
+    assert result.returncode == 0, output
+    assert "guard passed" in output
     assert "unmerged worktree" not in output
     assert "uncommitted changes" not in output
 
@@ -546,10 +554,12 @@ def test_fullclean_allows_recorded_integration(tmp_path: Path) -> None:
     _write_evidence(repo, "feature", tip, target="main", before=tip, after=tip)
 
     result = _run_in(
-        linked, str(linked / "Makefile.ps1"), "fullclean", "--yes", "--worktree-only"
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
     )
     output = result.stdout + result.stderr
 
+    assert result.returncode == 0, output
+    assert "guard passed" in output
     assert "unmerged worktree" not in output
     assert "uncommitted changes" not in output
 
@@ -561,10 +571,12 @@ def test_fullclean_allows_ancestor_of_integration_branch(tmp_path: Path) -> None
     linked = _linked(repo, "feature", tmp_path / "ancestor-wt")
 
     result = _run_in(
-        linked, str(linked / "Makefile.ps1"), "fullclean", "--yes", "--worktree-only"
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
     )
     output = result.stdout + result.stderr
 
+    assert result.returncode == 0, output
+    assert "guard passed" in output
     assert "unmerged worktree" not in output
 
 
@@ -676,3 +688,31 @@ def test_worktree_purge_force_deletes_with_squash_evidence(tmp_path: Path) -> No
     assert result.returncode == 0, output
     assert "Justification" in output
     assert not _branch_exists(repo, "feature")
+
+
+def test_worktree_purge_deletes_branch_integrated_into_non_head_target(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "main").stdout.strip()
+    # `disposable` is the explicit integration target and is NOT the primary
+    # checkout's HEAD, so `git branch -d` would refuse even though the branch is
+    # provably integrated. The recorded ancestry must authorize the delete.
+    _git(repo, "branch", "disposable")
+    _git(repo, "branch", "feature")
+    feature_tip = _commit_on(repo, base, "feature work")
+    _git(repo, "update-ref", "refs/heads/feature", feature_tip)
+    target_tip = _commit_on(repo, feature_tip, "integrate feature into disposable")
+    _git(repo, "update-ref", "refs/heads/disposable", target_tip)
+    _write_evidence(
+        repo, "feature", feature_tip, target="disposable", before=base, after=target_tip
+    )
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "proven an ancestor of recorded target 'disposable'" in output
+    assert not _branch_exists(repo, "feature")
+    assert _branch_exists(repo, "disposable")

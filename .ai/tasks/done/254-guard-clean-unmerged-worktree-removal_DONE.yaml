@@ -3,7 +3,7 @@ title: Guard removal of clean worktrees with unmerged commits
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: done
 validate_gate: pending
 priority: high
 depends_on: []
@@ -66,3 +66,12 @@ acceptance_criteria:
     steps, the behavior of direct Desktop removal, and branch recovery.
     Confirm that protected refs, unrelated worktrees and Docker resources
     remain unchanged.
+
+# Evidence (recorded by DeepSeek V4.1 Flash, 2026-12-05; base commit bf1fa31c):
+# - tests/test_makefile_worktree_isolation.py: 30 tests pass.
+# - tests/test_makefile_worktree_provisioning.py: 15 tests pass.
+# - The removal guard fires before any Docker query; the refusal tests assert that
+#   no ownership/teardown message is produced before the guard verdict.
+# - Operator Desktop removal of a clean-but-unmerged worktree is PENDING: it was
+#   not performed by an agent and is NOT claimed as verified here. It remains an
+#   operator-owned acceptance step to record separately.

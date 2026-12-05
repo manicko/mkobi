@@ -547,9 +547,12 @@ its own candidate-specific evidence.
 `maxWorkers = availableParallelism - 1`, so an unmodified run puts one fork worker per
 spare CPU (15 on this 16-CPU host), each a separate Node process with its own jsdom and
 module graph (~250 MB at four workers, extrapolating to ~3.3-3.9 GB at fifteen). That
-peak exceeds the free RAM of a host whose Docker VM is capped near 4 GB, which is what
-made the pre-merge `fe-test` gate unstable. Pinning the pool to four keeps the full
-coverage gate well inside ~1-2 GB. The bound is **concurrency-only**: it changes no
+peak exceeds the free RAM of a host whose Docker VM is capped near 4 GB, so an
+unbounded run is the largest **latent memory risk** for the pre-merge `fe-test`
+gate. (The gate failure actually observed during task 253 was a separate,
+deterministic Poppler `PATH` flake — Git's Xpdf `pdftotext` — fixed by task 255,
+not memory pressure.) Pinning the pool to four keeps the full coverage gate well
+inside an estimated ~1-2 GB. The bound is **concurrency-only**: it changes no
 assertion, no coverage threshold and no per-case timeout. Export `VITEST_MAX_WORKERS` to
 raise (or lower) it when the host has more (or less) headroom; the value is read at config
 load, so it applies to `npm test`, `npm run test:watch` and every Makefile path that runs
