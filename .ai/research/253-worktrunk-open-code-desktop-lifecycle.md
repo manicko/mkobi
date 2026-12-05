@@ -10,6 +10,8 @@ branches are created in the normal workflow. Desktop session creation, movement
 and removal are operator actions. This archived task records checks an agent
 can perform in an existing worktree. The Desktop cases below record the limits
 of the original run. They do not require another Desktop verification agent.
+A later operator-run follow-up (2026-12-05) created two Desktop worktrees and
+recorded the lifecycle results in "Operator-run Desktop lifecycle" below.
 
 ## Revision and environment
 
@@ -30,6 +32,9 @@ resolves to `aee2f01a` (`docs(ai): archive worktree evaluation tasks 244-247`), 
 is **one commit ahead** of this checkout. `5e924263` is an ancestor of `feat/react`
 (`git merge-base --is-ancestor 5e924263 feat/react` → exit 0). That extra commit is the
 pre-existing `244-247` task divergence intentionally left unstaged during commit.
+
+**Operator-run follow-up:** the Desktop lifecycle was exercised at `33db4242` (the `feat/react`
+tip at the time, a descendant of `5e924263`).
 
 ### Host / toolchain
 
@@ -52,8 +57,8 @@ Evidence: `preflight.txt`, `step1-config.txt`, `step3-stack-info.json`.
 | # | Case (task item / acceptance) | Verdict | Basis |
 |---|-------------------------------|---------|-------|
 | 1 | Versions, Worktrunk plugin mask `["-worktrunk"]`, `worktree.directory=.worktrees`, pre-merge hook approval | **PASS** | CLI/Makefile evidence. The project startup setting was not inspected. |
-| 2 | Two Desktop-created worktrees: `.worktrees` paths, native creation, attached branches, starting revisions | **BLOCKED** | Desktop UI not driveable by agent |
-| 3 | First command after `worktree-init` / working directory readiness | **NOT OBSERVED** | The agent joined an existing worktree. |
+| 2 | Two Desktop-created worktrees: `.worktrees` paths, native creation, attached branches, starting revisions | **PASS** (operator-run) | Two UI-created worktrees at `33db4242` under `.worktrees`, branches attached; detached-at-create not separately captured. |
+| 3 | First command after `worktree-init` / working directory readiness | **PASS (by design)** | No `commands.start`; manual `worktree-init` then `stack-info --json` ready. |
 | 4 | `stack-info --json`: `.env`, deps, distinct project names, distinct ports | **PASS** | `stack-info.json` |
 | 5 | `init` idempotency (rerun → unchanged) | **PASS** | hash identical |
 | 6 | Controlled provisioning failure + successful retry | **PASS** | exit 1 then exit 0 |
@@ -61,8 +66,8 @@ Evidence: `preflight.txt`, `step1-config.txt`, `step3-stack-info.json`.
 | 8 | `fe-lint`, `fe-test`, `fe-build`, `test-fast`, Ruff, mypy | **PASS** | counts below |
 | 9 | Representative Docker `test-select` | **PASS** (40) | `step7-test-select.txt` |
 | 10 | `migration-check` on fresh isolated DB | **PASS as reproduction** — KNOWN_FRESH_DB (exit 255), not repaired | `step8-migration-check.txt` |
-| 11 | `worktree-finish` merge gate / Desktop refresh / failing-check + rebase-conflict preservation / removal / dirty-unmerged protection / cleanup-before-removal / before-after inventories | **BLOCKED** | Worktrunk CLI + Desktop lifecycle out of scope for this lane |
-| 12 | Two disposable stacks live in parallel + sibling data marker + read-only fixture inspection | **BLOCKED** (partial: one retained stack observed) | tied to Desktop worktree creation |
+| 11 | `worktree-finish` merge gate / Desktop refresh / failing-check + rebase-conflict preservation / removal / dirty-unmerged protection / cleanup-before-removal / before-after inventories | **PARTIAL** | Gate BLOCKED-by-environment (hook Poppler flake); merge+clean mechanics, failing-check preservation, cleanup PASS; **removal protection FAIL** (unmerged removed without prompt, branch preserved). |
+| 12 | Two disposable stacks live in parallel + sibling data marker + read-only fixture inspection | **PASS** (operator-run) | Two isolated stacks live simultaneously; distinct projects/ports/containers/networks/volumes; marker survived. |
 
 ## Case detail
 
@@ -171,14 +176,50 @@ retained worktree) was exercised; for that stack the distinct project name, port
 network, volumes and image tags were observed (`step7-test-select.txt`, `step9-after.txt`).
 Recorded **BLOCKED** for the two-stack/marker portion.
 
+## Operator-run Desktop lifecycle (2026-12-05)
+
+This section supersedes the BLOCKED/partial verdicts for cases 2, 3, 11 and 12 above. It was
+executed at `33db4242` (`feat/react` tip, descendant of `5e924263`): two worktrees were created
+through OpenCode Desktop (auto-named `lucky-circuit`, `mighty-squid`) and driven by agents inside
+each worktree.
+
+| Case | Result | Detail |
+|------|--------|--------|
+| Desktop creation (2) | PASS | Both checkouts under `.worktrees`, HEAD `33db4242`; branches `worktree/mkobi-lucky-circuit-68f39df0` / `worktree/mkobi-mighty-squid-f6399a2d` attached; `.env` ready; deps present. The detached-at-create moment was not separately captured. |
+| First command (3) | PASS (by design) | No `commands.start`; provisioning is the manual `worktree-init`, after which `stack-info --json` reports ready. |
+| Two live stacks (12) | PASS | `mkobi-test-lucky-circuit-…` and `mkobi-test-mighty-squid-…` ran simultaneously: distinct projects, ports (24827/24828 vs 32615/32616), containers, networks, volumes; shared digest-pinned base images by design. Sibling marker `_253-ui-marker.txt` survived. |
+| Migration (10) | PASS | `test-reset` + `migration-check` → exit 255 "Target database is not up to date"; a later `check` reported `No new upgrade operations detected` (post-upgrade pass). |
+| Merge gate (11) | BLOCKED-by-environment | `worktree-finish` failed twice (≈2 GB and 4.6 GB free) with `check failed: fe-test`; the same 6 Poppler/pdf tests (`pdftotext tool_failed`) failed only under the Worktrunk hook. `check` standalone passed 1958/1958. The flake is hook-context, not memory or product. |
+| Merge + clean mechanics | PASS (labeled bypass) | `git-wt merge --no-hooks --no-commit --no-remove` moved `253-merge-bypass` `33db4242→1641b669`; `fullclean` removed the stacks. The gate itself was not proven. |
+| Failing-check preservation | PASS | A committed Ruff `F401` made `worktree-finish` exit 1 (`check failed: lint, fe-test`); target `253-merge-fail` stayed `33db4242`; source worktree and failing commit preserved (no `MERGE_HEAD`). |
+| Cleanup before removal | PASS | `fullclean --yes --worktree-only` exited 0 for both a normal and a malformed `.env`; `.env` restored bit-for-bit. |
+| Desktop removal (11) | FAIL (protection) | Both worktrees were removed through Desktop with **no protection prompt**. The clean-but-unmerged `lucky-circuit` (`5f6616f3`, not merged into `feat/react`) was removed too. The branch and commit were **preserved** (`worktree/mkobi-lucky-circuit-68f39df0` still points at `5f6616f3`), so no work was lost. |
+| Protected resources | PASS | `mkobi` (4), `qdrant`, `buildx` intact; no leaked containers/volumes; sibling marker survived. |
+
+**Findings:**
+
+- **R13 — removal protection gap:** Native Desktop removal (with the project's `-worktrunk` mask)
+  removes a clean-but-unmerged worktree without a dialog. The branch is kept, so the commit is
+  recoverable, but the "unmerged worktrees will be kept" protection does not trigger. Use `wt remove`
+  (Worktrunk) for that guard, or document that a clean unmerged worktree can be removed and its
+  branch must be preserved manually.
+- **R14 — hook-context Poppler flake:** `check` passes standalone (1958/1958) but the same `check`
+  invoked by the Worktrunk `pre-merge` hook fails on 6 Poppler/pdf tests (`pdftotext tool_failed`)
+  at both 2 GB and 4.6 GB free. The gate is not deterministic in the hook environment; likely a
+  PATH or concurrency difference. Separate follow-up.
+- **Evidence note:** agent evidence was written under each worktree's `.ai/tmp/253-ui/*` and was
+  removed with the worktree. The results above are preserved in the agent RETURN reports and
+  `kind-engine/.ai/tmp/253-ui/removal-baseline-*`.
+
 ## CLI/Makefile vs Desktop observations
 
 - **Directly evidenced here (CLI/Makefile, reproducible):** config surface, approvals, `stack-info`,
   `init` idempotency and controlled failure, all lint/type/test/build gates, `test-select`,
   `migration-check`, Docker inventories.
-- **Not directly observed (Desktop UI):** native worktree create/remove, attached-branch and
-  starting-revision confirmation, first-command behavior, `worktree-finish` refresh, dirty/unmerged
-  removal protection. These are **BLOCKED**, pending operator observation.
+- **Observed by the operator (Desktop UI), 2026-12-05:** native worktree create/remove,
+  attached-branch confirmation, first-command behavior (manual `worktree-init`), and
+  clean-but-unmerged removal. Removal protection **failed** (R13); the `worktree-finish` refresh
+  was not re-observed in Desktop but its mechanics were proven with a labeled hook bypass.
 
 ## Residuals and cleanup
 
