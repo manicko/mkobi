@@ -20,7 +20,9 @@ End this turn before cleanup of the Git directory. The move takes effect at a
 session boundary. In the next turn, only after the session is outside the
 original worktree and its terminals are closed, use OpenCode's native worktree
 removal without force, or give the user the corresponding Desktop action.
-After OpenCode confirms removal, delete the source branch only through a safe
-`git branch -d` from the target checkout after checking integration into that
-target. Retain the branch if Git refuses. Never use Worktrunk to remove a
-worktree managed by OpenCode.
+After OpenCode confirms removal, from the primary checkout run
+`pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-purge <source-branch>`
+with the recorded source branch as one literal argument. It deletes the branch
+only when the recorded integration evidence still matches the exact tip, and a
+refusal leaves the branch available. Never force-delete the branch yourself and
+never use Worktrunk to remove a worktree managed by OpenCode.

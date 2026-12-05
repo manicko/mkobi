@@ -172,13 +172,20 @@ def test_worktree_init_attaches_one_branch_and_can_be_retried(tmp_path: Path) ->
     _git(repo, "worktree", "add", "--detach", str(linked))
     shutil.copyfile(_ENV_TEMPLATE, linked / ".env.example")
 
-    result = _run_in(linked, str(linked / "Makefile.ps1"), "worktree-init", "--env-only")
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "worktree-init", "--env-only"
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     branch = _git(linked, "branch", "--show-current").stdout.strip()
     assert branch.startswith("worktree/mkobi-")
-    assert _git(linked, "rev-parse", "HEAD").stdout == _git(repo, "rev-parse", "HEAD").stdout
+    assert (
+        _git(linked, "rev-parse", "HEAD").stdout
+        == _git(repo, "rev-parse", "HEAD").stdout
+    )
 
-    result = _run_in(linked, str(linked / "Makefile.ps1"), "worktree-init", "--env-only")
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "worktree-init", "--env-only"
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert _git(linked, "branch", "--show-current").stdout.strip() == branch
     assert _git(repo, "branch", "--show-current").stdout.strip() == "main"
@@ -317,7 +324,9 @@ def test_provision_creates_usable_env_without_echoing_secrets(tmp_path: Path) ->
 def test_provision_preserves_existing_values(tmp_path: Path) -> None:
     makefile = _provision_repo(tmp_path / "preserved")
     env_path = tmp_path / "preserved" / ".env"
-    original = "".join(f"{key}=keep-{index}\n" for index, key in enumerate(_REQUIRED_KEYS))
+    original = "".join(
+        f"{key}=keep-{index}\n" for index, key in enumerate(_REQUIRED_KEYS)
+    )
     env_path.write_text(original, encoding="utf-8")
 
     result = _run_in(tmp_path / "preserved", str(makefile), "init", "--env-only")
@@ -351,3 +360,319 @@ def test_provision_empty_required_key_fails_without_disclosure(tmp_path: Path) -
     for key, value in values.items():
         if value and key != "ADMIN_USERNAME":
             assert value not in output, f"{key} value leaked into output"
+
+
+# ---------------------------------------------------------------------------
+# Removal guard and integration evidence
+# ---------------------------------------------------------------------------
+#
+# A worktree is removable only when its source tip is provably integrated. The
+# guard runs before Docker, so these tests need only Git. Integration evidence
+# is a shared ref plus a JSON record under the primary checkout; the post-removal
+# purge deletes a branch only when that evidence still matches the branch tip.
+
+_EVIDENCE_DIR = Path(".ai") / "tmp" / "worktree-integration"
+
+
+def _commit_file(path: Path, name: str, message: str) -> str:
+    (path / name).write_text(f"{name}\n", encoding="utf-8")
+    _git(path, "add", "-A")
+    _git(
+        path,
+        "-c",
+        "user.email=worktree@example.invalid",
+        "-c",
+        "user.name=worktree",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+    return _git(path, "rev-parse", "HEAD").stdout.strip()
+
+
+def _commit_on(repo: Path, parent: str, message: str) -> str:
+    tree = _git(repo, "rev-parse", f"{parent}^{{tree}}").stdout.strip()
+    return _git(
+        repo,
+        "-c",
+        "user.email=worktree@example.invalid",
+        "-c",
+        "user.name=worktree",
+        "commit-tree",
+        tree,
+        "-p",
+        parent,
+        "-m",
+        message,
+    ).stdout.strip()
+
+
+def _write_evidence(
+    repo: Path,
+    branch: str,
+    tip: str,
+    *,
+    target: str,
+    before: str,
+    after: str,
+) -> Path:
+    key = branch.replace("/", "-")
+    _git(repo, "update-ref", f"refs/mkobi/integrated/{key}", tip)
+    directory = repo / _EVIDENCE_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{key}.json"
+    path.write_text(
+        json.dumps({
+            "branch": branch,
+            "source_tip": tip,
+            "target": target,
+            "target_before": before,
+            "target_after": after,
+            "recorded_at": "2026-01-01T00:00:00Z",
+        }),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _branch_exists(repo: Path, branch: str) -> bool:
+    result = subprocess.run(  # noqa: S603 - fixed argv built by this module
+        [
+            "git",
+            "-C",
+            str(repo),
+            "show-ref",
+            "--verify",
+            "--quiet",
+            f"refs/heads/{branch}",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return result.returncode == 0
+
+
+def _linked(repo: Path, branch: str, directory: Path) -> Path:
+    _git(repo, "worktree", "add", "-q", "-b", branch, str(directory))
+    return directory
+
+
+def test_worktree_finish_records_integration_evidence(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    linked = _linked(repo, "feature", tmp_path / "finish-wt")
+    tip = _git(linked, "rev-parse", "HEAD").stdout.strip()
+
+    # The source tip is already an ancestor of the target, so no Worktrunk merge
+    # runs; the finish path still records the evidence it verified.
+    _run_in(linked, str(linked / "Makefile.ps1"), "worktree-finish", "main")
+
+    recorded = _git(repo, "rev-parse", "refs/mkobi/integrated/feature").stdout.strip()
+    assert recorded == tip
+    record = json.loads(
+        (repo / _EVIDENCE_DIR / "feature.json").read_text(encoding="utf-8")
+    )
+    assert record["branch"] == "feature"
+    assert record["source_tip"] == tip
+    assert record["target"] == "main"
+    assert record["target_before"] == tip
+    assert record["target_after"] == tip
+
+
+def test_fullclean_refuses_dirty_linked_worktree(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    linked = _linked(repo, "feature", tmp_path / "dirty-wt")
+    (linked / "untracked.txt").touch()
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--yes", "--worktree-only"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 1
+    assert "uncommitted changes" in output
+    # The guard fires before any Docker query.
+    assert "Cannot verify ownership" not in output
+
+
+def test_fullclean_refuses_clean_unmerged_linked_worktree_before_docker(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    linked = _linked(repo, "feature", tmp_path / "unmerged-wt")
+    _commit_file(linked, "feature.txt", "feature work")
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--yes", "--worktree-only"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 1
+    assert "unmerged worktree" in output
+    assert "worktree-finish" in output
+    assert "--allow-unmerged" in output
+    assert "Cannot verify ownership" not in output
+
+
+def test_fullclean_allow_unmerged_proceeds_past_guard(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    linked = _linked(repo, "feature", tmp_path / "abandon-wt")
+    _commit_file(linked, "feature.txt", "feature work")
+
+    result = _run_in(
+        linked,
+        str(linked / "Makefile.ps1"),
+        "fullclean",
+        "--yes",
+        "--worktree-only",
+        "--allow-unmerged",
+    )
+    output = result.stdout + result.stderr
+
+    assert "unmerged worktree" not in output
+    assert "uncommitted changes" not in output
+
+
+def test_fullclean_allows_recorded_integration(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    linked = _linked(repo, "feature", tmp_path / "integrated-wt")
+    tip = _commit_file(linked, "feature.txt", "feature work")
+    _write_evidence(repo, "feature", tip, target="main", before=tip, after=tip)
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--yes", "--worktree-only"
+    )
+    output = result.stdout + result.stderr
+
+    assert "unmerged worktree" not in output
+    assert "uncommitted changes" not in output
+
+
+def test_fullclean_allows_ancestor_of_integration_branch(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _git(repo, "branch", "feat/react")
+    linked = _linked(repo, "feature", tmp_path / "ancestor-wt")
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--yes", "--worktree-only"
+    )
+    output = result.stdout + result.stderr
+
+    assert "unmerged worktree" not in output
+
+
+def test_worktree_purge_deletes_integrated_branch(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _git(repo, "branch", "feature")
+    tip = _git(repo, "rev-parse", "feature").stdout.strip()
+    _write_evidence(repo, "feature", tip, target="main", before=tip, after=tip)
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert not _branch_exists(repo, "feature")
+
+
+def test_worktree_purge_refuses_changed_tip(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _git(repo, "branch", "feature")
+    original = _git(repo, "rev-parse", "feature").stdout.strip()
+    _write_evidence(
+        repo, "feature", original, target="main", before=original, after=original
+    )
+    advanced = _commit_on(repo, original, "advance feature")
+    _git(repo, "update-ref", "refs/heads/feature", advanced)
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode != 0
+    assert "changed since integration" in output
+    assert _branch_exists(repo, "feature")
+
+
+def test_worktree_purge_refuses_missing_evidence(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _git(repo, "branch", "feature")
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode != 0
+    assert "no recorded integration evidence" in output
+    assert _branch_exists(repo, "feature")
+
+
+@pytest.mark.parametrize(
+    "branch",
+    ["main", "feat/react", "codex/experiment", "worktree/mkobi-lucky-circuit-68f39df0"],
+)
+def test_worktree_purge_refuses_protected_branch(tmp_path: Path, branch: str) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", branch)
+    output = result.stdout + result.stderr
+
+    assert result.returncode != 0
+    assert "protected branch" in output
+
+
+def test_worktree_purge_refuses_checked_out_branch(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _linked(repo, "feature", tmp_path / "checked-out-wt")
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode != 0
+    assert "checked out" in output
+    assert _branch_exists(repo, "feature")
+
+
+def test_worktree_purge_treats_missing_branch_as_success(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+
+    result = _run_in(
+        repo, str(repo / "Makefile.ps1"), "worktree-purge", "no-such-branch"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "already gone" in output
+
+
+def test_worktree_purge_force_deletes_with_squash_evidence(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "main").stdout.strip()
+    _git(repo, "branch", "feature")
+    # A source commit outside the target plus an independent target commit mimic
+    # Worktrunk's squash path, where ancestry alone cannot prove integration.
+    feature_tip = _commit_on(repo, base, "feature work")
+    _git(repo, "update-ref", "refs/heads/feature", feature_tip)
+    target_tip = _commit_on(repo, base, "squashed target")
+    _git(repo, "update-ref", "refs/heads/main", target_tip)
+    _write_evidence(
+        repo, "feature", feature_tip, target="main", before=base, after=target_tip
+    )
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "Justification" in output
+    assert not _branch_exists(repo, "feature")

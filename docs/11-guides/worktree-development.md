@@ -19,7 +19,7 @@ related:
 | Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
 | Branch attachment and local environment | Native OpenCode. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. The project startup command (`commands.start`) then runs `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. |
 | Review, commit, optional squash or rebase, pre-merge checks and integration | Git and Worktrunk CLI. The project has one `pre-merge` hook (`Makefile.ps1 check`); there are no `pre-start` or `pre-remove` hooks. Use an explicit target and keep the worktree. |
-| Runtime cleanup | Operator, explicitly before OpenCode removes the worktree; native Desktop removal runs no Makefile cleanup. `fullclean --yes --worktree-only` checks ownership and removes the associated containers, networks and volumes. |
+| Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. `fullclean --yes --worktree-only` checks ownership and integration, then removes the associated containers, networks and volumes; `worktree-purge` deletes the branch after removal. |
 
 ## OpenCode setup and routine workflow
 
@@ -57,22 +57,25 @@ related:
    `fullclean --yes --worktree-only` and cleans the worktree's Docker stacks.
 5. Move the session to the target checkout and close terminals using the source
    path. Wait for the session move to take effect before removing the worktree
-   through OpenCode without force. After removal, verify the source branch is
-   integrated into the target and use `git branch -d` from the target checkout
-   if that branch still exists. A refused branch deletion leaves it available.
+   through OpenCode without force. After removal, run
+   `Makefile.ps1 worktree-purge <source-branch>` from the primary checkout; it
+   deletes the branch only when the recorded integration evidence still matches
+   the exact tip, and a refusal leaves the branch available.
 
 `/finish` deliberately uses a second turn or a separate Desktop action for
-removal. Native removal is an explicit operation and does not run
-`Makefile.ps1` cleanup. Either complete `worktree-finish`, which runs
-`fullclean` after integration, or, for an abandoned worktree, review the Git
-state and run `fullclean --yes --worktree-only` before removing it through
+removal. Native removal is an explicit operation that runs no `Makefile.ps1`
+cleanup and no repository guard. Either complete `worktree-finish`, which
+records integration evidence and runs `fullclean` after integration, or, for an
+abandoned worktree, review the Git state and run
+`fullclean --yes --worktree-only --allow-unmerged` before removing it through
 Desktop. The root `.env` is private to that checkout. Share individual ignored
 fixture files only with a reviewed allowlist.
 
 The operator drives the lifecycle; provisioning itself is automatic. Desktop
 create (detached) triggers the project startup command (`worktree-init`) -> work
 -> `worktree-finish` (single `pre-merge` `check`, integrates with `--no-remove`,
-cleans stacks) or `fullclean --yes --worktree-only` -> remove via Desktop.
+records evidence, cleans stacks) or `fullclean --yes --worktree-only` -> remove
+via Desktop -> `worktree-purge <source-branch>`.
 
 See the [OpenCode plugin controls](https://opencode.ai/docs/plugins/#control),
 [worktree and session tools](https://opencode.ai/docs/tools/) and
@@ -135,7 +138,9 @@ Run from the worktree root or with an absolute script path:
 .\Makefile.ps1 check
 .\Makefile.ps1 down
 .\Makefile.ps1 test-down
+.\Makefile.ps1 worktree-finish feat/react
 .\Makefile.ps1 fullclean --yes --worktree-only
+.\Makefile.ps1 worktree-purge <source-branch>   # from the primary checkout, after removal
 ```
 
 `init` never starts Docker. It is safe to re-run:
@@ -195,6 +200,56 @@ require exit `0`. The flag rejects the primary checkout before querying Docker.
 It checks both project owners before taking either stack down and removes their
 containers, networks and volumes. Isolated cleanup reads `.env.example` so it
 also works after a failed initialization or an invalid `.env`.
+
+The same command also refuses a clean but unmerged or dirty linked worktree
+before any Docker query. It proceeds only when the source tip is an ancestor of
+`feat/react` or matches recorded integration evidence; `--allow-unmerged` is the
+explicit override for intentionally abandoning a worktree. `worktree-finish`
+records that evidence automatically.
+
+## Removing a worktree safely
+
+A manager's own removal menu deletes the worktree directory without consulting
+Git or this repository: it removes the directory even when the branch still
+holds unmerged commits, and it keeps the branch. Report R13 in the
+[task 253 research](../../.ai/research/253-worktrunk-open-code-desktop-lifecycle.md)
+records that behaviour. The Makefile workflow is the safe path because it proves
+integration before teardown and records the proof outside the worktree.
+
+Pre-removal, choose one path:
+
+- `Makefile.ps1 worktree-finish <target>` merges or fast-forwards the committed
+  work, verifies integration, records evidence and then runs the scoped
+  `fullclean`.
+- `Makefile.ps1 fullclean --yes --worktree-only` refuses a dirty or unmerged
+  worktree. It proceeds only with recorded evidence, ancestry of `feat/react`,
+  or the explicit `--allow-unmerged` override.
+
+Post-removal, `Makefile.ps1 worktree-purge <branch>` runs from the primary
+checkout after the directory is gone. It refuses protected branches, branches
+still checked out in any worktree, and any branch whose tip changed since
+integration was recorded. It prefers `git branch -d`; it force-deletes with
+`git branch -D` only when the recorded target moved (Worktrunk's squash or rebase
+path rewrites commit identities) and prints the justification. A branch that is
+already gone is a successful no-op, so the command is retryable.
+
+Integration evidence lives in two places, both outside the worktree:
+
+| Artifact | Location |
+| --- | --- |
+| Durable Git ref | `refs/mkobi/integrated/<sanitized-branch>` |
+| JSON record | `<primary-checkout>/.ai/tmp/worktree-integration/<sanitized-branch>.json` |
+
+`<sanitized-branch>` replaces `/` with `-`. The JSON record carries the branch,
+the exact `source_tip`, and the `target_before`/`target_after` tips. Protected
+branches (`feat/react`, `main`, `codex/*` and the preserved evidence branch
+`worktree/mkobi-lucky-circuit-68f39df0`) are never purged. Never force-delete a
+branch on the mere absence or cleanliness of its worktree. If a branch or commit
+is lost, recover it with `git reflog` or by resetting to the tips recorded above.
+
+Native Desktop removal has no repository guard: treat every removal through the
+Desktop menu as a manual step outside these controls, and use the Makefile path
+when preserving unmerged work matters.
 
 ## Tracked configuration and local-only paths
 

@@ -205,6 +205,9 @@ $DevCleanupCompose = $DevCompose.Clone()
 $BackupDir   = Join-Path $CheckoutRoot 'backups'
 $UpTimeout   = 180
 $TestDbName  = 'bidb_test'
+# Default integration target used by the removal guard when no recorded
+# evidence exists: a clean branch already contained here needs no separate proof.
+$IntegrationBranch = 'feat/react'
 
 # In an isolated checkout, inject the derived host ports and image tag into the
 # child process environment. Compose gives the shell environment precedence over
@@ -307,9 +310,10 @@ function Show-Help {
     Write-Host "Worktree provisioning:" -ForegroundColor Yellow
     Write-Host "  init           Provision .env, install locked host dependencies, verify ports"
     Write-Host "  worktree-init  Attach a branch if needed and provision a linked worktree"
-    Write-Host "  worktree-finish <target>  Merge committed changes and clean this worktree's stacks"
     Write-Host "                 --env-only    only .env (no installs, no port check)"
     Write-Host "                 --skip-deps   skip dependency installs; --skip-ports skip ports"
+    Write-Host "  worktree-finish <target>  Merge committed changes and clean this worktree's stacks"
+    Write-Host "  worktree-purge <branch>   Delete an integrated temporary branch after worktree removal"
     Write-Host "  stack-info     Print checkout identity, projects, ports, env and deps"
     Write-Host "                 --json        machine-readable readiness record for hooks"
     Write-Host ""
@@ -397,6 +401,8 @@ function Show-Help {
     Write-Host "  clean          Remove dev + test containers and networks, keep volumes"
     Write-Host "  fullclean      Same, plus remove this checkout's volumes (prompts first)"
     Write-Host "                 --worktree-only requires a linked Git worktree"
+    Write-Host "                 A linked worktree is cleaned only when integrated (evidence or"
+    Write-Host "                 ancestry of feat/react); --allow-unmerged overrides for abandonment"
     Write-Host "                 --yes / -y / -Force  non-interactive (for manager hooks)"
     Write-Host "  help           Print this target list"
 }
@@ -2889,15 +2895,167 @@ function Invoke-Clean {
     docker compose @TestCompose down --remove-orphans
 }
 
+# ---------------------------------------------------------------------------
+# Worktree removal guard and integration evidence
+# ---------------------------------------------------------------------------
+#
+# A manager's own removal menu deletes the worktree directory without reading
+# Git, so a clean checkout can be removed while its branch still holds unmerged
+# commits. These helpers make the Makefile workflow the safe path: integration
+# is proven before teardown and recorded outside the worktree (a shared Git ref
+# plus a JSON record under the primary checkout) so the proof survives removal.
+# Managers keep the branch after removal; `worktree-purge` deletes it afterwards.
+
+function Get-MainWorktreeRoot {
+    # The primary worktree is the first `worktree <path>` record Git prints.
+    param([string] $Root)
+    $lines = & git -C $Root worktree list --porcelain 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    foreach ($line in $lines) {
+        $entry = ([string]$line).Trim()
+        if ($entry -like 'worktree *') {
+            return $entry.Substring('worktree '.Length).Trim()
+        }
+    }
+    return $null
+}
+
+function ConvertTo-IntegrationEvidenceKey {
+    # A branch name may contain `/`, which cannot be a single ref or file name.
+    param([string] $Branch)
+    return ($Branch -replace '/', '-')
+}
+
+function Get-WorktreeIntegrationEvidence {
+    # Return the recorded evidence only when the ref and the JSON agree; a
+    # partial or unreadable record counts as no evidence.
+    param([string] $Root, [string] $Branch)
+    if (-not $Branch) { return $null }
+    $key = ConvertTo-IntegrationEvidenceKey -Branch $Branch
+    $refName = "refs/mkobi/integrated/$key"
+    $refTip = & git -C $Root rev-parse --verify --quiet $refName 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $refTip) { return $null }
+    $mainRoot = Get-MainWorktreeRoot -Root $Root
+    if (-not $mainRoot) { return $null }
+    $path = Join-Path (Join-Path $mainRoot '.ai/tmp/worktree-integration') "$key.json"
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    try {
+        $record = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        return $null
+    }
+    return [ordered]@{
+        Ref          = ([string]$refTip).Trim()
+        SourceTip    = [string]$record.source_tip
+        Target       = [string]$record.target
+        TargetBefore = [string]$record.target_before
+        TargetAfter  = [string]$record.target_after
+        Path         = $path
+    }
+}
+
+function Write-WorktreeIntegrationEvidence {
+    # Persist the exact source tip and the target movement outside the worktree.
+    param(
+        [string] $Root,
+        [string] $Branch,
+        [string] $Target,
+        [string] $SourceTip,
+        [string] $TargetBefore,
+        [string] $TargetAfter
+    )
+    $key = ConvertTo-IntegrationEvidenceKey -Branch $Branch
+    $refName = "refs/mkobi/integrated/$key"
+    & git -C $Root update-ref $refName $SourceTip
+    if ($LASTEXITCODE -ne 0) { throw "Could not record integration ref '$refName'." }
+
+    $mainRoot = Get-MainWorktreeRoot -Root $Root
+    if (-not $mainRoot) { throw 'Could not resolve the primary worktree for integration evidence.' }
+    $directory = Join-Path $mainRoot '.ai/tmp/worktree-integration'
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    $record = [ordered]@{
+        branch        = $Branch
+        source_tip    = $SourceTip
+        target        = $Target
+        target_before = $TargetBefore
+        target_after  = $TargetAfter
+        recorded_at   = (Get-Date).ToUniversalTime().ToString('o')
+    }
+    # Write to a temporary name and move, so a crash never leaves a partial record.
+    $path = Join-Path $directory "$key.json"
+    $temp = "$path.tmp"
+    $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $temp -Encoding utf8
+    Move-Item -LiteralPath $temp -Destination $path -Force
+    $short = if ($SourceTip.Length -gt 12) { $SourceTip.Substring(0, 12) } else { $SourceTip }
+    Write-Host "Recorded integration evidence: $refName -> $short"
+}
+
+function Test-WorktreeIntegrated {
+    # Integrated when recorded evidence matches the current tip, or when the
+    # tip is already an ancestor of the default integration branch.
+    param([string] $Root, [string] $Branch, [string] $Tip)
+    $evidence = Get-WorktreeIntegrationEvidence -Root $Root -Branch $Branch
+    if ($evidence -and $evidence.Ref -eq $Tip -and $evidence.SourceTip -eq $Tip) {
+        return $true
+    }
+    $integrationRef = "refs/heads/$IntegrationBranch"
+    & git -C $Root show-ref --verify --quiet $integrationRef
+    if ($LASTEXITCODE -eq 0) {
+        & git -C $Root merge-base --is-ancestor $Tip $integrationRef
+        if ($LASTEXITCODE -eq 0) { return $true }
+    }
+    return $false
+}
+
+function Assert-WorktreeCleanupAllowed {
+    # A linked worktree may only be torn down when it has no uncommitted changes
+    # and its tip is demonstrably integrated. This runs before any Docker query,
+    # so an unmerged worktree is preserved, and `--allow-unmerged` is the
+    # explicit override for abandoning one.
+    param([string[]] $Argv)
+    if (-not ($Argv -contains '--worktree-only')) { return $true }
+    if (-not $Stack.LinkedWorktree) { return $true }
+    if ($Argv -contains '--allow-unmerged') { return $true }
+
+    $branch = & git -C $CheckoutRoot branch --show-current
+    if ($LASTEXITCODE -ne 0) { $branch = $null }
+    $changes = & git -C $CheckoutRoot status --porcelain --untracked-files=normal
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host 'Aborted: could not read this worktree''s Git status.' -ForegroundColor Red
+        return $false
+    }
+    if ($changes) {
+        Write-Host 'Aborted: this worktree has uncommitted changes. Commit or discard them before cleanup.' -ForegroundColor Red
+        return $false
+    }
+    $tip = & git -C $CheckoutRoot rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $tip) {
+        Write-Host 'Aborted: could not resolve this worktree''s HEAD.' -ForegroundColor Red
+        return $false
+    }
+    $tip = ([string]$tip).Trim()
+    if (Test-WorktreeIntegrated -Root $CheckoutRoot -Branch $branch -Tip $tip) { return $true }
+
+    $label = if ($branch) { "'$branch'" } else { 'the detached HEAD' }
+    Write-Host 'Aborted: unmerged worktree; run worktree-finish <target> or pass --allow-unmerged.' -ForegroundColor Red
+    Write-Host "  $label is not integrated into '$IntegrationBranch' and has no integration evidence." -ForegroundColor Red
+    return $false
+}
+
 function Invoke-FullClean {
     param([string[]] $Argv)
     $assumeYes = ($Argv -contains '--yes') -or ($Argv -contains '-y') -or ($Argv -contains '-Force')
     foreach ($argument in $Argv) {
-        if ($argument -and -not (@('--yes', '-y', '-Force', '--worktree-only') -contains $argument)) {
+        if ($argument -and -not (@('--yes', '-y', '-Force', '--worktree-only', '--allow-unmerged') -contains $argument)) {
             Write-Host "Unknown fullclean argument: $argument" -ForegroundColor Red
             $global:LASTEXITCODE = 2
             return
         }
+    }
+    if (-not (Assert-WorktreeCleanupAllowed -Argv $Argv)) {
+        $global:LASTEXITCODE = 1
+        return
     }
     Write-Host "This removes containers, networks and volumes for the '$DevProject' and '$TestProject' projects only." -ForegroundColor Yellow
     if (-not $assumeYes) {
@@ -2928,6 +3086,10 @@ function Invoke-WorktreeFinish {
     $changes = & git -C $CheckoutRoot status --porcelain --untracked-files=normal
     if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Commit the intended worktree changes before finishing.' }
 
+    $targetBefore = & git -C $CheckoutRoot rev-parse $targetRef
+    if ($LASTEXITCODE -ne 0 -or -not $targetBefore) { throw 'Could not read the target branch tip.' }
+    $targetBefore = ([string]$targetBefore).Trim()
+
     & git -C $CheckoutRoot merge-base --is-ancestor HEAD $targetRef
     if ($LASTEXITCODE -eq 1) {
         $worktrunk = if ($env:WORKTRUNK_BIN) { $env:WORKTRUNK_BIN } else { 'git-wt' }
@@ -2937,10 +3099,101 @@ function Invoke-WorktreeFinish {
     }
     if ($LASTEXITCODE -ne 0) { throw 'Could not verify integration into the target branch.' }
 
+    # Record the integrated tip before teardown, so a later purge can prove that
+    # the exact commit was integrated and the removal guard can pass.
+    $sourceTip = & git -C $CheckoutRoot rev-parse HEAD
+    $targetAfter = & git -C $CheckoutRoot rev-parse $targetRef
+    if ($LASTEXITCODE -ne 0 -or -not $sourceTip -or -not $targetAfter) {
+        throw 'Could not read the integrated tips to record evidence.'
+    }
+    Write-WorktreeIntegrationEvidence -Root $CheckoutRoot -Branch $branch -Target $Argv[0] `
+        -SourceTip ([string]$sourceTip).Trim() -TargetBefore $targetBefore -TargetAfter ([string]$targetAfter).Trim()
+
     & pwsh -NoProfile -NonInteractive -File $PSCommandPath fullclean --yes --worktree-only
     if ($LASTEXITCODE -eq 0) {
         Write-Host "Integrated branch '$branch' into '$($Argv[0])' and cleaned its stacks. The worktree is ready for OpenCode removal."
     }
+}
+
+function Invoke-WorktreePurge {
+    # Delete a temporary local branch after its worktree directory is gone, but
+    # only when the exact integrated tip is recorded. Runs from a checkout that
+    # does not hold the branch; the guard never force-deletes on absence alone.
+    param([string[]] $Argv)
+    if ($Argv.Count -ne 1 -or $Argv[0] -like '-*') {
+        throw 'Usage: Makefile.ps1 worktree-purge <local-branch>'
+    }
+    $branch = $Argv[0]
+    $branchRef = "refs/heads/$branch"
+
+    # Protected branches and the preserved evidence branch are never purged.
+    if (@('feat/react', 'main', 'worktree/mkobi-lucky-circuit-68f39df0') -contains $branch -or
+        $branch -like 'codex/*') {
+        throw "Refusing to purge protected branch '$branch'."
+    }
+
+    # A branch cannot be deleted from a worktree that holds it.
+    $worktrees = & git -C $CheckoutRoot worktree list --porcelain
+    if ($LASTEXITCODE -ne 0) { throw 'Could not list worktrees.' }
+    $holder = $null
+    $currentPath = $null
+    foreach ($line in $worktrees) {
+        $entry = ([string]$line).Trim()
+        if ($entry -like 'worktree *') {
+            $currentPath = $entry.Substring('worktree '.Length).Trim()
+        }
+        elseif ($entry -eq "branch $branchRef") {
+            $holder = $currentPath
+        }
+    }
+    if ($holder) { throw "Refusing to purge '$branch': it is checked out in '$holder'." }
+
+    # Already gone is success, so a retried purge is idempotent.
+    & git -C $CheckoutRoot show-ref --verify --quiet $branchRef
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Branch '$branch' is already gone; nothing to purge." -ForegroundColor Green
+        $global:LASTEXITCODE = 0
+        return
+    }
+
+    $tip = & git -C $CheckoutRoot rev-parse --verify $branchRef
+    if ($LASTEXITCODE -ne 0 -or -not $tip) { throw "Could not resolve '$branch'." }
+    $tip = ([string]$tip).Trim()
+
+    $evidence = Get-WorktreeIntegrationEvidence -Root $CheckoutRoot -Branch $branch
+    if (-not $evidence) {
+        throw "Refusing to purge '$branch': no recorded integration evidence."
+    }
+    if ($evidence.Ref -ne $tip -or $evidence.SourceTip -ne $tip) {
+        throw "Refusing to purge '$branch': the branch tip changed since integration was recorded."
+    }
+
+    $targetRef = if ($evidence.Target) { "refs/heads/$($evidence.Target)" } else { $null }
+    if ($targetRef) {
+        & git -C $CheckoutRoot show-ref --verify --quiet $targetRef
+        if ($LASTEXITCODE -eq 0) {
+            & git -C $CheckoutRoot merge-base --is-ancestor $branchRef $targetRef
+            if ($LASTEXITCODE -eq 0) {
+                & git -C $CheckoutRoot branch -d $branch
+                if ($LASTEXITCODE -ne 0) { throw "git branch -d refused '$branch'." }
+                Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
+                return
+            }
+        }
+    }
+
+    # Squash and rebase integration rewrite commit identities, so the source tip
+    # is not an ancestor. Force-delete only under recorded target movement.
+    if ($evidence.TargetAfter -and $evidence.TargetBefore -and
+        $evidence.TargetAfter -ne $evidence.TargetBefore) {
+        Write-Host "Justification: target '$($evidence.Target)' moved from $($evidence.TargetBefore) to $($evidence.TargetAfter) after integrating '$branch' at $tip; the recorded evidence proves a squash/rebase integration, so the rewritten source branch is safe to delete." -ForegroundColor Yellow
+        & git -C $CheckoutRoot branch -D $branch
+        if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
+        Write-Host "Deleted squash-integrated branch '$branch'." -ForegroundColor Green
+        return
+    }
+
+    throw "Refusing to purge '$branch': integration into '$($evidence.Target)' cannot be proven."
 }
 
 # ---------------------------------------------------------------------------
@@ -2953,9 +3206,16 @@ function Invoke-WorktreeFinish {
 # teardown targets (down, clean, fullclean) that must keep working on a
 # broken .env are deliberately outside the list.
 $TargetKey = $Target.ToLower()
-if ($TargetKey -eq 'fullclean' -and $Rest -contains '--worktree-only' -and -not $Stack.LinkedWorktree) {
-    Write-Host 'Aborted: --worktree-only requires a linked Git worktree.' -ForegroundColor Red
-    exit 1
+if ($TargetKey -eq 'fullclean' -and $Rest -contains '--worktree-only') {
+    if (-not $Stack.LinkedWorktree) {
+        Write-Host 'Aborted: --worktree-only requires a linked Git worktree.' -ForegroundColor Red
+        exit 1
+    }
+    # Read Git state before any Docker query: a dirty or unmerged worktree is
+    # preserved, and teardown needs --allow-unmerged to override that.
+    if (-not (Assert-WorktreeCleanupAllowed -Argv $Rest)) {
+        exit 1
+    }
 }
 if ($EnvDependentTargets -contains $TargetKey) {
     # Provision before validating: a fresh checkout gets a usable, ignored .env
@@ -3016,6 +3276,7 @@ switch ($TargetKey) {
     'init'             { Invoke-Init -Argv $Rest }
     'worktree-init'    { Invoke-Init -Argv $Rest -AttachBranch }
     'worktree-finish'  { Invoke-WorktreeFinish -Argv $Rest }
+    'worktree-purge'   { Invoke-WorktreePurge -Argv $Rest }
     'stack-info'       { Invoke-StackInfo -Argv $Rest }
     'up'               { Invoke-Up }
     'down'             { Invoke-Down }
