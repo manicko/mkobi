@@ -38,19 +38,22 @@ flowchart LR
     V["233 · 500-file verification<br/>Codex · Waiting for Docker"]
     G["248 · Draft PR workflow<br/>DeepSeek · Ready"]
     I["Publish and run hosted pilot<br/>Repository maintainer"]
-    H["210 · Hosted workflow<br/>DeepSeek · Blocked"]
-    C["234 · Hosted qualification<br/>DeepSeek · Blocked"]
-    G --> H
+    H["210 · Verify hosted pilot<br/>Codex · Blocked"]
+    C["234 · Add configuration checks<br/>DeepSeek · After 248"]
+    R["252 · Release qualification<br/>DeepSeek · After 210 and registry inputs"]
+    G --> C
+    C --> H
     I -.-> H
-    H --> C
+    H --> R
+    M["251 · Dependency reports<br/>DeepSeek · Ready"]
     U["216 · Filter verification<br/>Codex · Waiting for owned PG19 runtime"]
 ```
 
 ## Current work
 
-- **Hosted CI · 248 ready** · DeepSeek prepares changes locally with at most read-only GitHub access. The repository maintainer publishes and runs the pilot, configures required checks, and controls the registry. 234 follows the same maintainer handoff. [Rollout and ownership](78-dependency-upgrade-roadmap.md#hosted-ci-prerequisites-and-rollout)
+- **Hosted CI · 248 and 251 ready** · DeepSeek prepares the PR workflow and independent dependency reports locally. Add 234 to the PR workflow before the maintainer publishes it. Codex verifies the hosted pilot in 210 with read-only evidence. Release qualification 252 follows the pilot and registry setup. [Rollout and ownership](78-dependency-upgrade-roadmap.md#hosted-ci-prerequisites-and-rollout)
 
-- **C01 · 220 and 238 accepted** · Codex needs an owned release-shaped Compose project for the 233 worker qualification. 234 awaits 210. [Evidence](../83-deepseek-batch-238-220-215-237.md#14-codex-review-and-next-actions-2026-12-05)
+- **C01 · 220 and 238 accepted** · Codex needs an owned release-shaped Compose project for the 233 worker qualification. 234 awaits the local PR workflow from 248. [Evidence](../83-deepseek-batch-238-220-215-237.md#14-codex-review-and-next-actions-2026-12-05)
 - **215 accepted, 216 open** · The focused dashboard-view rerun passed 112 tests. Codex needs an owned PostgreSQL 19 environment to rebuild the populated fixture and compare both timing arms. [Verification](../../research/216-theiss-dashboard-read-and-filter-verification.md)
 - **Theiss incident recovery accepted** · **16/16 (100%)** historical MVP. Tasks 204–206 pass independent review; the 35-file recovery, safe limit refusal and eleven charts pass. This does not qualify the newly requested >64-member extension. The user's running dev configuration/images were not changed by acceptance. [Closing review](76-theiss-development-import-limits.md#final-review-of-204-and-206)
 - **182/183 remain accepted** · Sequential reads, retained labels and error recovery pass on their recorded baselines. This incident does not reopen those tasks. [Review 73](73-theiss-dashboard-read-acceptance.md)
@@ -69,7 +72,7 @@ Separate from the sixteen historical milestones. Progress: **0/1 accepted**. No 
 
 | Milestone | Status | Evidence or next action | Open tasks |
 | --- | --- | --- | --- |
-| `C01` · Project-wide configuration management and contract synchronization | In progress · rework | 16 delivered tasks accepted. 220 and 238 ready; local verification 233 awaits both, and hosted 234 awaits 210. | [Active tasks and full history](79-configurable-limits-and-api-contracts.md#task-register) |
+| `C01` · Project-wide configuration management and contract synchronization | In progress | 220 and 238 accepted. 233 awaits an owned runtime. 234 follows 248 and joins the hosted pilot in 210. | [Active tasks and full history](79-configurable-limits-and-api-contracts.md#task-register) |
 
 ## Independent maintenance
 

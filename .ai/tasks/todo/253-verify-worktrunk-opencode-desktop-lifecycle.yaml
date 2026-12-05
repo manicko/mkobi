@@ -1,0 +1,81 @@
+id: '253'
+title: Verify the Worktrunk lifecycle in OpenCode Desktop on Windows
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+verifies: ['245', '246']
+source_reference: .ai/research/247-worktree-development-validation.md
+source_section: Desktop and lifecycle
+
+description: >-
+  Run this task in an OpenCode Desktop session with one DeepSeek V4.1 Flash
+  agent. Verify the deployed Worktrunk workflow directly on Windows, from
+  worktree creation and the first command through merge and removal. The
+  integration baseline is 874086eb.
+  Record the exact tested revision if it has advanced. Use the existing API,
+  CLI and toolchain evidence as a reference. Exclude the native OpenCode route.
+
+execution:
+  - >-
+    Confirm the Desktop, Worktrunk, Git and PowerShell versions, the loaded
+    plugin and the three approved project hooks. Record the protected Git and
+    Docker inventory before starting. Use an isolated project and disposable
+    branches derived from feat/react. Run Desktop actions, Docker lifecycle
+    operations and cleanup sequentially. Keep the actual integration branch,
+    existing worktrees and protected Docker projects outside the mutation scope.
+    Keep the Desktop session running this task as the controller. Use separate
+    worktrees and sessions for the lifecycle cases so removal cannot terminate
+    the controller session. If the controller cannot operate Desktop controls,
+    provide the operator with the exact UI action and keep the case Blocked
+    until the direct result is observed.
+  - >-
+    Create two fresh worktrees through Desktop. Verify the .worktrees paths,
+    named branches and starting revisions. Observe the first command after
+    pre-start. Check its working directory and run stack-info --json to verify
+    the ignored local .env, installed dependencies, distinct project names and
+    distinct ports. Rerun init and exercise a controlled provisioning failure
+    followed by a successful retry in the retained worktree. Use synthetic
+    values and redact evidence.
+  - >-
+    In the Desktop-created worktrees exercise locked npm and uv provisioning,
+    fe-lint, fe-test, fe-build, test-fast, Ruff, mypy and a representative
+    Docker test-select run through the agreed project entry points. Start the
+    two disposable stacks in sequence and inspect them while both are live.
+    Verify published ports, separate containers, networks, volumes and image
+    tags, and read-only fixture access. Keep a sibling data marker for the
+    cleanup check. Record exactly which suites ran and their test counts.
+  - >-
+    Run git-wt merge against a disposable target and inspect the result in
+    Desktop. Verify the real pre-merge check, successful integration and
+    refresh, and separately verify that a failing check or rebase conflict
+    preserves the source worktree and leaves the target ref unchanged. On a
+    fresh isolated test database, reproduce the known migration-check failure
+    before running the existing test-migrate service to apply upgrade head.
+    Retry the real check and report the initial failure and post-upgrade
+    behavior separately. Keep production fixes outside this verification task.
+  - >-
+    Exercise removal through Desktop and separately through git-wt remove
+    --foreground on clean disposable worktrees. Verify how the Desktop route
+    handles dirty or unmerged work without approving a forced discard. Confirm
+    that pre-remove runs before removal and scoped Docker cleanup succeeds
+    after both normal setup and a malformed synthetic .env. Compare Git refs,
+    Git worktree registrations, Docker inventories and the sibling marker before
+    and after. Preserve any failed or unmerged worktree for review.
+
+acceptance_criteria:
+  - >-
+    Deliver .ai/research/253-worktrunk-open-code-desktop-lifecycle.md with a
+    Pass, Fail or Blocked verdict per case, exact commands or Desktop actions,
+    revision, timings, exit codes or visible outcomes, and evidence references.
+    Put raw logs and temporary assets under .ai/tmp. If Desktop is unavailable,
+    mark its cases Blocked and identify the missing UI evidence.
+  - >-
+    Report whether the first command was ready, whether the production merge
+    gate passed on the first attempt, whether the retry passed, and which
+    resources survived removal. Show that the protected projects and sibling
+    data marker survived. Distinguish focused test coverage from any full
+    suite, and distinguish direct Desktop observations from CLI or API results.

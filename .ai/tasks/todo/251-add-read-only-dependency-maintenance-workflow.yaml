@@ -1,0 +1,46 @@
+id: '251'
+title: Prepare read-only dependency scanning and scheduled reports
+roadmap_milestone: M03
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: ['208', '209']
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: Hosted CI prerequisites and rollout
+files:
+  - path: .github/workflows/dependency-maintenance.yml
+  - path: docs/10-deployment/dependency-maintenance.md
+description: >-
+  Prepare a separate read-only maintenance workflow locally. Reuse the pinned
+  scanner and Renovate policy from 208 and 209. Run a dependency comparison
+  on relevant pull requests, a daily scan, and a weekly read-only proposal
+  report. Leave the core PR workflow to 248 and 234. Document default-branch
+  scheduling and give the maintainer local patches and exact pilot steps.
+execution:
+  - >-
+    For candidate/base comparison scan the three lockfiles with the same
+    scanner and advisory DB. Preserve the existing policy for applicable
+    introduced high-risk findings, accepted baseline findings and unavailable
+    results. Scan existing release images only when an approved digest set and
+    suitable read access exist, reporting image coverage separately from locks.
+  - >-
+    Keep the Renovate execution in report-only mode and publish sanitized logs
+    or a workflow artifact. Use read-only token permissions, disable persisted
+    checkout credentials, and keep any PR publication, issue mutations and
+    registry writes out of this workflow. Use no developer GH_READ_TOKEN in CI.
+    The maintainer publishes the reviewed workflow and enables hosted schedules.
+acceptance_criteria:
+  - >-
+    Validate the YAML and execute the underlying commands locally with an
+    attributable scan baseline, an unavailable case and a proposal report.
+    A scanner error cannot count as a clean or successful required check.
+  - >-
+    The handoff identifies check names, schedules and ownership, and lists
+    commands for the maintainer to obtain hosted receipts. Report local and
+    hosted evidence separately. Record any optional image coverage gap.
+ownership: >-
+  Own only this workflow and its documentation section. Coordinate document
+  edits with 248 and 252. Agents have at most read-only remote access.

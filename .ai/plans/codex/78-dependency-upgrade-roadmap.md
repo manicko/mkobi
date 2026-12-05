@@ -67,25 +67,28 @@ The CI maintainer confirms a runner, the protected target branch, registry acces
 | [208](../../tasks/done/208-add-repeatable-dependency-and-image-scans_DONE.yaml) | Accepted through `b894c5c9`. | The local Trivy command covers three locks and five images. The baseline reports findings and the empty-cache offline run reports unavailable. [Baseline](../../research/208-scan-baseline/summary.md) |
 | [209](../../tasks/done/209-configure-renovate-update-proposals_DONE.yaml) | Accepted through `55ed2709`. | Local policy and discovery are verified. Security proposals bypass the routine window and age floor. [Receipt](../../research/209-renovate-policy/extract-receipt.md) |
 | [248](../../tasks/todo/248-prepare-github-actions-pr-checks.yaml) | Ready for DeepSeek. | Draft the first PR workflow for the GitHub origin and map the existing local commands. |
-| [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Blocked on 248 and the maintainer-run pilot. DeepSeek prepares local changes and Codex verifies evidence. | Hosted PR pilot, required checks, daily scans, weekly proposal report and release qualification. |
+| [234](../../tasks/todo/234-qualify-hosted-configuration-checks.yaml) | DeepSeek after 248. | Add configuration and contract checks to the first PR workflow. |
+| [210](../../tasks/todo/210-wire-dependency-checks-tests-and-release-gate-into-ci.yaml) | Codex after 248, 234 and the maintainer-run pilot. | Verify hosted PR checks and required branch rules. |
+| [251](../../tasks/todo/251-add-read-only-dependency-maintenance-workflow.yaml) | Ready for DeepSeek. | Dependency PR scans, daily scans and weekly read-only proposal reports. |
+| [252](../../tasks/todo/252-qualify-release-images-and-rollback.yaml) | After 210 and maintainer registry/rollback inputs. | Qualify the tested release image digests and exercise isolated rollback. |
 
-Keep `IMAGE_TAG` as the operational selector. The registry must enforce tag immutability. Release qualification records each registry digest and verifies the pulled images against that record before migration or service recreation. Keep the previous qualified digest set for rollback. The isolated pilot qualifies a separate baseline if there is no prior release. Task 210 must prove the protected-branch and registry prerequisites. Task 234 consumes its hosted workflow for configuration checks.
+Keep `IMAGE_TAG` as the operational selector. The registry must enforce tag immutability. Release qualification records each registry digest and verifies the pulled images against that record before migration or service recreation. Keep the previous qualified digest set for rollback. The isolated pilot qualifies a separate baseline if there is no prior release. Task 210 verifies the hosted PR pilot and branch rules. Task 252 owns the registry and rollback requirements. Tasks 248 and 234 contribute to one PR workflow.
 
 ### Hosted CI prerequisites and rollout
 
-On 2026-12-05 the local `origin` points to GitHub. This checkout has no
-`.github/workflows` directory. The earlier hosted workflow inventory in
-[plan 80](../80-dependency-maintenance-batch.md#5-task-210--remains-blocked)
-reported zero workflows. Current Actions settings and permissions still need
-confirmation by the repository maintainer.
+On 2026-12-05 GitHub authenticated GH_READ_TOKEN and returned HTTP 200 for
+repository contents and the Actions workflow list. GitHub reported zero
+workflows. This verifies read access. Token grants are controlled in GitHub.
+The maintainer confirms Actions availability, runner and target branch before
+the pilot.
 
 | Stage | DeepSeek delivers | Maintainer provides |
 | --- | --- | --- |
 | PR workflow 248 | Workflow draft, lock-based setup, Compose lifecycle, backend `test-all`, frontend checks, migration drift and local evidence | No hosted access needed for the draft |
-| Hosted pilot 210 | Local pilot instructions, expected check names and read-only review of results | Publish the reviewed workflow, run passing and failing pilot cases on the approved runner, and configure required checks |
-| Scheduled maintenance 210 | Daily Trivy scan and weekly read-only Renovate proposal report | Review and enable schedules on the default branch |
-| Release qualification 210 | Build once, scan and smoke-test exact images, record digests and exercise an isolated rollback | Approved registry and namespace with enforced immutable release tags, scoped publish/pull access and an isolated rollback baseline |
-| Configuration qualification 234 | Draft offline drift, generated contracts and rendered/runtime override checks in the same workflow | Publish the reviewed changes and run the hosted checks |
+| Configuration checks 234 | Add offline drift, generated contracts and applicable rendered overrides to the 248 workflow | Review alongside 248 |
+| Hosted pilot 210 | Codex verifies the hosted receipts through read-only access | Publish 248 and 234 together, run passing and failing cases, and configure required checks |
+| Scheduled maintenance 251 | Dependency PR scan, daily Trivy scan and weekly read-only Renovate proposal report | Review and enable schedules on the default branch |
+| Release qualification 252 | Build once, scan and smoke-test exact images, check runtime overrides, record digests and exercise isolated rollback | Approved registry with immutable release tags, maintainer-owned publish/pull access and an isolated rollback baseline |
 
 Start with a standard GitHub-hosted Ubuntu VM and the existing Compose test
 PostgreSQL and Redis. Validate available disk, Docker Compose and the qualified

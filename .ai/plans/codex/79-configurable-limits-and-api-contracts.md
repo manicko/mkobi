@@ -193,11 +193,11 @@ a fresh full-suite run. Qualification of the 500-file workflow resumes after
 | [231](../../tasks/done/231-check-configuration-and-contract-drift_DONE.yaml) · Add standalone configuration and contract checks | DeepSeek | Accepted | 224, 225, 229, 230, 232, 235 |
 | [232](../../tasks/done/232-consume-managed-query-contract-projections_DONE.yaml) · Use generated managed-query contract projections | DeepSeek | Accepted | 223 |
 | [233](../../tasks/todo/233-verify-configurable-managed-batch-release.yaml) · Qualify configurable batch imports and configuration parity | Codex | Waiting for owned Docker runtime | 220, 238 accepted |
-| [234](../../tasks/todo/234-qualify-hosted-configuration-checks.yaml) · Integrate configuration checks into hosted release qualification | DeepSeek | Blocked | 210 |
+| [234](../../tasks/todo/234-qualify-hosted-configuration-checks.yaml) · Add configuration and contract checks to the PR workflow | DeepSeek | Blocked | 248; 231 accepted |
 | [235](../../tasks/done/235-unify-shared-list-pagination-contract_DONE.yaml) · Unify shared list pagination defaults and bounds | DeepSeek | Accepted | 223 |
 | [238](../../tasks/done/238-align-managed-upload-rate-with-admitted-inventory_DONE.yaml) · Align managed quota with admitted inventory | DeepSeek | Accepted | 219 accepted |
 
-Codex accepted 220 and 238 at `f60425aa`. Task 233 needs a serial slot on an owned release-shaped Compose project. Task 234 depends on the hosted rollout in 210. [Review and evidence](../83-deepseek-batch-238-220-215-237.md#14-codex-review-and-next-actions-2026-12-05)
+Codex accepted 220 and 238 at `f60425aa`. Task 233 needs a serial slot on an owned release-shaped Compose project. Task 234 follows 248 locally and ships with it in the hosted pilot verified in 210. Task 252 covers release runtime checks. [Review and evidence](../83-deepseek-batch-238-220-215-237.md#14-codex-review-and-next-actions-2026-12-05)
 
 ## Active dependency graph
 
@@ -208,11 +208,13 @@ flowchart LR
     V["233 · 500-file verification<br/>Codex · Waiting for Docker"]
     G["248 · Draft PR workflow<br/>DeepSeek · Ready"]
     I["Publish and run hosted pilot<br/>Repository maintainer"]
-    H["210 · Hosted workflow<br/>DeepSeek · Blocked"]
-    C["234 · Hosted qualification<br/>DeepSeek · Blocked"]
-    G --> H
+    H["210 · Verify hosted pilot<br/>Codex · Blocked"]
+    C["234 · Add configuration checks<br/>DeepSeek · After 248"]
+    R["252 · Release qualification<br/>DeepSeek · After 210 and registry inputs"]
+    G --> C
+    C --> H
     I -.-> H
-    H --> C
+    H --> R
 ```
 
 ## Sources and architectural interpretation

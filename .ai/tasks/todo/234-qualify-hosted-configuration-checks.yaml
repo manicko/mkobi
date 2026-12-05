@@ -1,5 +1,5 @@
 id: '234'
-title: "Integrate configuration checks into hosted release qualification"
+title: Add configuration and contract checks to the PR workflow
 roadmap_milestone: C01
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
@@ -7,34 +7,31 @@ type: implementation
 status: blocked
 validate_gate: pending
 priority: normal
-depends_on: ['210', '231']
-blocked_by: ['210']
-external_prerequisite: Accepted 210 hosted workflow and maintainer-run pilot evidence.
+depends_on: ['248', '231']
+blocked_by: ['248']
 source_reference: .ai/plans/codex/79-configurable-limits-and-api-contracts.md
 source_section: Final architecture proposal after consolidation
 files:
   - path: .github/workflows/ci.yml
   - path: "docs/10-deployment/dependency-maintenance.md"
-  - path: ".ai/plans/codex/theiss-roadmap.md"
 description: >-
-  DeepSeek prepares the local workflow diff and hands it to the maintainer.
-  The maintainer publishes it, runs the hosted pilot and returns the evidence.
-  Codex validates the receipts through a read-only channel or a local handoff.
-  Require drift checks for relevant changes and real override/deployment integration evidence for release qualification.
-  Run config-check --offline and config-check --contracts on the appropriate
-  lanes. Ensure the contracts lane receives the candidate's test-app image and
-  locked frontend dependencies. Run the rendered and live override checks
-  against disposable release resources with separate results.
-  Preserve backend regression coverage in release qualification and the operator deployment boundary.
-  Reuse the hosted workflow instead of introducing a competing pipeline.
+  Extend 248's PR workflow locally before the first hosted pilot. Run
+  config-check --offline and config-check --contracts as required outcomes.
+  The contracts lane uses the candidate test-app image and the locked
+  frontend dependencies. Include the existing synthetic rendered override
+  check where it fits the PR stack. Hand the reviewed diff to the maintainer
+  together with 248. Task 210 verifies the two changes in one hosted pilot.
+  Task 252 covers deployed-runtime override evidence for release qualification.
 acceptance_criteria:
   - >-
-    Provide passing and deliberately failing pilot receipts with tested revision and failing/skipped/unavailable checks distinctly reported.
-    Required configuration checks fail closed.
+    Validate local workflow syntax and run both configuration check modes.
+    Independently demonstrate one drift refusal and document how a missing
+    required prerequisite fails the job. Record local evidence for task 210
+    and give the maintainer the expected check names and pilot steps.
   - >-
-    Release evidence identifies the artifact and required gates.
-    PR checks have read-only permissions and do not persist checkout
-    credentials. Publishing and hosted changes are maintainer-owned.
+    Preserve 248's base checks and read-only workflow permissions. Checkout
+    credentials stay unpersisted. Required outcomes remain visible when the
+    check fails or is unavailable. The maintainer owns publishing and dispatch.
 ownership: >-
   You are not alone in the workspace. Preserve concurrent changes and coordinate
   shared files before editing. Run checks on owned resources. Record tested revision,

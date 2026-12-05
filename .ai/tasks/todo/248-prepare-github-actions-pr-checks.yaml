@@ -33,8 +33,10 @@ execution:
     Record versions, test totals and failure diagnostics. Scope Compose to the
     disposable job and always clean up its resources. Reuse current Makefile
     targets without editing shared worktree provisioning owned by 246/247.
-    Plan 234 will add the two configuration lanes to this workflow after the
-    hosted pilot is ready. Task 210 keeps schedules and release qualification.
+    Task 234 adds configuration lanes to this workflow after local acceptance
+    and before the single hosted pilot in 210. Use stable required check names
+    and avoid workflow-wide path filters that could leave them pending.
+    Tasks 251 and 252 cover maintenance and release qualification separately.
   - >-
     Set PR job permissions to contents: read and set checkout's
     persist-credentials to false. Use synthetic test inputs. Keep secrets and

@@ -1,108 +1,44 @@
 id: '210'
-title: Wire dependency checks, tests and release qualification into CI
+title: Accept the maintainer-run GitHub Actions PR pilot
 roadmap_milestone: M03
-executor: DeepSeek V4.1 Flash
+executor: Codex
 verification_owner: Codex
-type: implementation
+type: verification
 status: blocked
 validate_gate: pending
 priority: high
-depends_on: ['208', '209', '248']
-blocked_by: ['248']
+depends_on: ['248', '234']
+blocked_by: ['248', '234']
 blockers:
   - id: hosted_ci_inputs
-    owner: CI maintainer
+    owner: Repository maintainer
     state: open
     reason: >-
-      The maintainer confirms Actions, the disposable runner and the target
-      branch, publishes the reviewed workflow and runs the pilot PR. The
-      maintainer enables required checks after their actual names are known
-      and supplies run evidence. Confirm the default branch and schedule owner.
-      For release qualification the maintainer controls registry publishing,
-      immutable tags and the isolated rollback baseline. Registry setup can
-      follow the first PR pilot. DeepSeek can prepare task 248 locally now.
-
-release_identity: >-
-  Keep IMAGE_TAG as the operator's release selector. Each release uses its
-  own registry-immutable tag. Record the registry digest for each qualified
-  image and verify that the pulled images match the recorded digests before
-  migration or service recreation. Preserve the prior qualified digest set
-  for rollback. Block promotion if the registry cannot enforce immutability
-  or any digest is missing or mismatched. For a disposable first-release
-  pilot, qualify a separate baseline as its rollback target.
-
+      After 248 and 234 are reviewed, confirm the PR target branch and approved
+      GitHub-hosted runner, publish both local changes, and run the passing and
+      controlled failing pilot. Provide Actions run URLs or sanitized receipts.
+      Apply required checks to the target branch after stable check names are
+      observed. Codex already verified GH_READ_TOKEN can list workflow data.
 source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
-source_section: M03 dependency maintenance and CI/CD rollout
-
+source_section: Hosted CI prerequisites and rollout
+files:
+  - path: .ai/plans/codex/78-dependency-upgrade-roadmap.md
 description: >-
-  Use the existing test suite and validation entry points in a hosted CI
-  workflow for application and dependency changes. Integrate scans and
-  update proposals and qualify a single immutable release artifact for the
-  existing operator-controlled deployment path.
-
-execution:
-  - >-
-    DeepSeek prepares the task 248 workflow, local checks and pilot steps.
-    The maintainer runs the hosted steps and returns the receipts for read-only
-    review. DeepSeek maps the reported outcomes to required check names. For applicable
-    application and dependency PRs,
-    verify matching manifests and lockfiles, use deterministic installs,
-    and run the existing relevant backend and frontend checks. Include
-    frontend build, lint and tests, and backend lint, typecheck and tests as
-    applicable. Run test-all against the isolated Compose test stack for
-    the full backend gate. Use the full existing gate for release candidates and
-    runtime, critical dependency and test-gate changes. Include Alembic drift
-    checks for persistence changes and the bounded two-member import for
-    Polars or import-runtime changes. Reuse production entry points and
-    existing fixtures.
-  - >-
-    The implementor connects 208 to dependency PR checks and the daily
-    scheduled scan. Compare candidate and base findings using the same
-    advisory database. An applicable newly introduced high-risk issue or
-    an incomplete scan blocks approval. Leave existing findings visible
-    for owned triage. Use 209 for a weekly proposal report with no PR-creation
-    permissions. The maintainer runs an approved disposable PR or equivalent
-    hosted pilot. Demonstrate a
-    passing path, a failed existing test that blocks qualification, and a
-    scanner failure that cannot be interpreted as a clean report.
-  - >-
-    For release qualification build the candidate once, scan and smoke-test
-    the resulting images, and record exact digests and previous release
-    digests. Prepare a release handoff that promotes the tested artifact
-    through the current operator-approved deployment and rollback path.
-    Keep deployment credentials separate from PR checks. Exercise the
-    release and rollback checks only in an owned isolated environment.
-  - >-
-    One Codex reviewer can inspect workflow and security boundaries in
-    parallel and independently recheck the hosted receipts after the pilot.
-    Confirm which checks executed, their tested revision, the artifact
-    digest and the cases that blocked qualification.
-
-time_budget: >-
-  Up to eight elapsed hours once prerequisites are available, including
-  tests and review. Use one serial slot for ingestion and other
-  load-generating runs. Reuse the qualified existing suite and keep to one
-  bounded pilot. Report blocked prerequisites or checks.
-
-constraints:
-  - Agents prepare local changes and review remote results with at most read-only access. The maintainer owns all remote writes, workflow dispatches, branch rules and package publishing.
-  - Use a read-only PR job with checkout credentials unpersisted. Weekly Renovate output is a report. Automated PR creation would require a separate maintainer decision and a dedicated bot identity.
-  - Keep automerge disabled. Do not deploy to production or grant new access as part of the pilot.
-  - Keep current application and release topology, test assertions, and B07 contracts.
-  - Add only workflow tests needed to prove a concrete failure path that existing tests cannot demonstrate.
-
+  Verify the first hosted PR workflow, including base checks from 248 and C01
+  configuration checks from 234, in one maintainer-run pilot. Codex reviews
+  evidence through GET requests with GH_READ_TOKEN or a local receipt handoff.
+  The maintainer owns remote changes, workflow dispatches and branch settings.
+  Tasks 251 and 252 own maintenance and release qualification respectively.
 acceptance_criteria:
   - >-
-    The hosted pilot records the tested commit, lock consistency and the
-    reused test checks. A failed relevant test and an unsuccessful scan
-    are both visible and stop qualification. The daily and weekly schedule
-    settings and their owners are documented, verified on the approved
-    platform, and distinguish an unavailable check from an empty result.
+    Record passing and deliberate failing pilot results, exact tested SHA,
+    runner/tool versions and required job names. Confirm the PR workflow runs
+    the backend suite using disposable PostgreSQL and Redis, frontend checks,
+    migration drift, and both configuration checks. A failing or unavailable
+    required check prevents qualification. The failing case stays on a pilot
+    branch for the maintainer to restore before merge.
   - >-
-    The release handoff names the tested image digests and a verified
-    rollback point. Qualification uses the built artifacts. The production
-    rollout retains the current approval boundary and runs separately.
-  - >-
-    Evidence links the pilot, required checks, scanner output and release
-    artifacts. If a hosted step is blocked, identify the exact missing
-    capability or approval and leave that step unaccepted.
+    Verify read-only PR job permissions, no persisted checkout credential,
+    no developer-token or deployment secret in PR checkout, and cleanup scoped
+    to the pilot. Record the maintainer's branch rule evidence separately from
+    the job results. Hosted verification requires no release registry access.

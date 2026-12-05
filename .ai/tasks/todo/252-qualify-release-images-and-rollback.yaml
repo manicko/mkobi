@@ -1,0 +1,51 @@
+id: '252'
+title: Qualify release image digests and the isolated rollback path
+roadmap_milestone: M03
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: normal
+depends_on: ['208', '210']
+blocked_by: ['210']
+blockers:
+  - id: release_registry_and_rollback
+    owner: Repository maintainer
+    state: open
+    reason: >-
+      Confirm the registry namespace with enforced immutable tags, approved
+      publish and pull identity, and an isolated previously qualified digest
+      set or a separate first-pilot rollback baseline. These are release inputs.
+source_reference: .ai/plans/codex/78-dependency-upgrade-roadmap.md
+source_section: Hosted CI prerequisites and rollout
+files:
+  - path: .github/workflows/release-qualification.yml
+  - path: docs/10-deployment/dependency-maintenance.md
+description: >-
+  Prepare a maintainer-triggered release qualification workflow separate from
+  untrusted PR jobs. Build the candidate once and run the full existing backend
+  and frontend gates, configuration checks, migration drift, applicable bounded
+  import smoke, and scans on that exact candidate. Run rendered and live
+  configuration override checks on a disposable release target and record
+  their results separately. Record registry digests and rehearse rollback.
+execution:
+  - >-
+    Keep IMAGE_TAG as the operator selector. Publish only through the
+    maintainer-controlled identity after review. Verify each pulled digest
+    against the qualified manifest before migration or service recreation.
+    Preserve the previous verified digest set. Fail on missing or mismatched
+    digests, unavailable required checks, or absent registry immutability.
+  - >-
+    DeepSeek prepares the local diff, checks it with disposable inputs, and
+    writes the release handoff. The maintainer publishes and runs the hosted
+    workflow, supplies sanitized receipts, and controls registry credentials
+    and production decisions. No production deployment is part of this task.
+acceptance_criteria:
+  - >-
+    Hosted evidence ties the exact tested build, scan, smoke and configuration
+    checks to all registry digests. A digest mismatch or an unavailable check
+    blocks qualification. Previous digests and an isolated rollback are proven.
+  - >-
+    Document the manual promotion sequence and separate trust boundaries.
+    Agents verify receipts read-only and receive no registry write credentials.
