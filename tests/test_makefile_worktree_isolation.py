@@ -1,0 +1,320 @@
+r"""Contract tests for worktree-aware stack identity and provisioning.
+
+The live repository must keep the historical ``mkobi`` / ``mkobi-test`` Compose
+projects, the documented host ports and ``IMAGE_TAG=local``. A linked worktree,
+a disposable clone nested inside another checkout, or a script copied outside
+Git must instead get a stable, path-derived identity so two live checkouts never
+share containers, volumes, networks, images or published ports.
+
+These tests drive the shipping ``Makefile.ps1`` as a black box with
+``stack-info --json`` and ``init --env-only`` in scratch Git repositories under
+``tmp_path``. They exercise only host-native logic: no Docker, no network, no
+credentials. Secret non-disclosure is asserted by reading the generated
+``.env`` and requiring its credential values to be absent from the command
+output.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import TypedDict, cast
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_MAKEFILE = _REPO_ROOT / "Makefile.ps1"
+_ENV_TEMPLATE = _REPO_ROOT / ".env.example"
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("pwsh") is None or shutil.which("git") is None,
+    reason="pwsh and git are required to exercise worktree identity",
+)
+
+_MAIN_PORTS = {
+    "app": 8010,
+    "dev_db": 15432,
+    "frontend": 5173,
+    "test_db": 15434,
+    "test_redis": 6381,
+    "test_app": 8001,
+}
+
+_REQUIRED_KEYS = (
+    "DATABASE__PASSWORD",
+    "MKOBI_APP_PASSWORD",
+    "JWT__SECRET_KEY",
+    "ADMIN_USERNAME",
+    "ADMIN_PASSWORD",
+    "DATABASE__ADMIN_PASSWORD",
+)
+
+_SECRET_KEYS = (
+    "DATABASE__PASSWORD",
+    "MKOBI_APP_PASSWORD",
+    "JWT__SECRET_KEY",
+    "ADMIN_PASSWORD",
+    "DATABASE__ADMIN_PASSWORD",
+)
+
+_PROJECT_NAME = r"^[a-z0-9][a-z0-9_-]*$"
+
+
+def _clean_env() -> dict[str, str]:
+    """Parent environment without stack overrides, so derived values are used."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("MKOBI_STACK_")
+    }
+
+
+def _run_in(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - fixed argv built by this module
+        ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", *args],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        cwd=path,
+        env=_clean_env(),
+    )
+
+
+def _git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - fixed argv built by this module
+        ["git", "-C", str(path), *args],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+
+
+def _copy_makefile(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(_MAKEFILE, path / "Makefile.ps1")
+
+
+def _init_repo(path: Path, *, commit: bool = True, copy: bool = True) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-q", "-b", "main")
+    if copy:
+        _copy_makefile(path)
+    if commit:
+        (path / "marker.txt").write_text("base\n", encoding="utf-8")
+        _git(path, "add", "-A")
+        _git(
+            path,
+            "-c",
+            "user.email=worktree@example.invalid",
+            "-c",
+            "user.name=worktree",
+            "commit",
+            "-q",
+            "-m",
+            "base",
+        )
+
+
+class _StackInfo(TypedDict):
+    checkout_root: str
+    isolated: bool
+    linked_worktree: bool
+    nested_checkout: bool
+    dev_project: str
+    test_project: str
+    image_tag: str
+    branch: str | None
+    ports: dict[str, int]
+
+
+def _stack_info(path: Path) -> _StackInfo:
+    result = _run_in(path, str(path / "Makefile.ps1"), "stack-info", "--json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    for line in result.stdout.splitlines():
+        if line.strip().startswith("{"):
+            return cast(_StackInfo, json.loads(line))
+    pytest.fail(f"stack-info produced no JSON record:\n{result.stdout}{result.stderr}")
+
+
+def _read_env(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        trimmed = line.strip()
+        if not trimmed or trimmed.startswith("#"):
+            continue
+        if "=" not in trimmed:
+            continue
+        key, value = trimmed.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
+def test_main_checkout_keeps_legacy_identity(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    info = _stack_info(repo)
+    assert info["isolated"] is False
+    assert info["dev_project"] == "mkobi"
+    assert info["test_project"] == "mkobi-test"
+    assert info["image_tag"] == "local"
+    assert info["ports"] == _MAIN_PORTS
+
+
+def test_linked_worktree_is_isolated_and_distinct(tmp_path: Path) -> None:
+    main = tmp_path / "main-repo"
+    _init_repo(main)
+    linked = tmp_path / "linked-wt"
+    _git(main, "worktree", "add", "-q", str(linked), "-b", "linked-branch")
+
+    linked_info = _stack_info(linked)
+    main_info = _stack_info(main)
+    assert linked_info["isolated"] is True
+    assert linked_info["linked_worktree"] is True
+    assert linked_info["dev_project"] != main_info["dev_project"]
+    assert linked_info["test_project"] != main_info["test_project"]
+    assert linked_info["image_tag"] != "local"
+    assert isinstance(linked_info["dev_project"], str)
+    assert isinstance(linked_info["test_project"], str)
+
+
+def test_detached_worktree_reports_no_branch(tmp_path: Path) -> None:
+    main = tmp_path / "main-repo"
+    _init_repo(main)
+    linked = tmp_path / "detached-wt"
+    _git(main, "worktree", "add", "-q", "--detach", str(linked))
+
+    assert _stack_info(linked)["branch"] is None
+
+
+def test_nested_primary_clone_is_isolated(tmp_path: Path) -> None:
+    outer = tmp_path / "outer"
+    _init_repo(outer)
+    inner = outer / "inner"
+    _init_repo(inner, commit=False, copy=False)
+    _copy_makefile(inner)
+
+    info = _stack_info(inner)
+    assert info["isolated"] is True
+    assert info["nested_checkout"] is True
+    assert info["dev_project"] != "mkobi"
+    assert info["test_project"] != "mkobi-test"
+
+
+def test_non_git_copy_never_claims_main(tmp_path: Path) -> None:
+    plain = tmp_path / "plain-dir"
+    _copy_makefile(plain)
+    info = _stack_info(plain)
+    assert info["isolated"] is True
+    assert info["dev_project"] != "mkobi"
+
+
+def test_path_with_spaces_is_supported(tmp_path: Path) -> None:
+    repo = tmp_path / "repo with spaces"
+    _init_repo(repo)
+    info = _stack_info(repo)
+    assert "repo with spaces" in info["checkout_root"]
+    # A standalone repository is main; the test proves the space in the path
+    # does not break script resolution or produce an invalid Compose name.
+    assert re.fullmatch(_PROJECT_NAME, info["dev_project"]), info["dev_project"]
+    assert re.fullmatch(_PROJECT_NAME, info["test_project"]), info["test_project"]
+
+
+def test_identity_is_deterministic(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    first = _stack_info(repo)
+    second = _stack_info(repo)
+    assert first["dev_project"] == second["dev_project"]
+    assert first["test_project"] == second["test_project"]
+    assert first["ports"] == second["ports"]
+
+
+def test_isolated_port_blocks_do_not_overlap(tmp_path: Path) -> None:
+    main = tmp_path / "main-repo"
+    _init_repo(main)
+    linked = tmp_path / "linked-wt"
+    _git(main, "worktree", "add", "-q", str(linked), "-b", "linked-branch")
+    inner = main / "inner"
+    _init_repo(inner, commit=False, copy=False)
+    _copy_makefile(inner)
+
+    ports = []
+    for path in (linked, inner):
+        info = _stack_info(path)
+        ports.extend(int(value) for value in info["ports"].values())
+    assert len(ports) == len(set(ports)), ports
+    assert set(ports).isdisjoint(_MAIN_PORTS.values())
+    assert all(20000 <= port <= 34999 for port in ports), ports
+
+
+def _provision_repo(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    _copy_makefile(path)
+    shutil.copyfile(_ENV_TEMPLATE, path / ".env.example")
+    return path / "Makefile.ps1"
+
+
+def test_provision_creates_usable_env_without_echoing_secrets(tmp_path: Path) -> None:
+    makefile = _provision_repo(tmp_path / "provisioned")
+    first = _run_in(tmp_path / "provisioned", str(makefile), "init", "--env-only")
+    assert first.returncode == 0, first.stdout + first.stderr
+
+    env_path = tmp_path / "provisioned" / ".env"
+    assert env_path.is_file()
+    text = env_path.read_text(encoding="utf-8")
+    assert "CHANGE_ME" not in text
+    values = _read_env(env_path)
+    for key in _REQUIRED_KEYS:
+        assert values.get(key), key
+    output = first.stdout + first.stderr
+    for key in _SECRET_KEYS:
+        assert values[key] not in output, f"{key} value leaked into output"
+
+    before = env_path.read_bytes()
+    second = _run_in(tmp_path / "provisioned", str(makefile), "init", "--env-only")
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert env_path.read_bytes() == before, "a second init rewrote an existing .env"
+
+
+def test_provision_preserves_existing_values(tmp_path: Path) -> None:
+    makefile = _provision_repo(tmp_path / "preserved")
+    env_path = tmp_path / "preserved" / ".env"
+    original = "".join(f"{key}=keep-{index}\n" for index, key in enumerate(_REQUIRED_KEYS))
+    env_path.write_text(original, encoding="utf-8")
+
+    result = _run_in(tmp_path / "preserved", str(makefile), "init", "--env-only")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert env_path.read_text(encoding="utf-8").startswith(original)
+    for key in _REQUIRED_KEYS:
+        assert f"{key}=keep-" in env_path.read_text(encoding="utf-8"), key
+
+
+def test_provision_missing_template_fails(tmp_path: Path) -> None:
+    path = tmp_path / "no-template"
+    _copy_makefile(path)
+    result = _run_in(path, str(path / "Makefile.ps1"), "init", "--env-only")
+    assert result.returncode == 1
+    assert ".env.example" in (result.stdout + result.stderr)
+
+
+def test_provision_empty_required_key_fails_without_disclosure(tmp_path: Path) -> None:
+    makefile = _provision_repo(tmp_path / "incomplete")
+    env_path = tmp_path / "incomplete" / ".env"
+    values = {key: f"synthetic-{index}" for index, key in enumerate(_REQUIRED_KEYS)}
+    values["ADMIN_PASSWORD"] = ""
+    env_path.write_text(
+        "".join(f"{key}={value}\n" for key, value in values.items()), encoding="utf-8"
+    )
+
+    result = _run_in(tmp_path / "incomplete", str(makefile), "init", "--env-only")
+    assert result.returncode == 1
+    output = result.stdout + result.stderr
+    assert "ADMIN_PASSWORD" in output
+    for key, value in values.items():
+        if value and key != "ADMIN_USERNAME":
+            assert value not in output, f"{key} value leaked into output"

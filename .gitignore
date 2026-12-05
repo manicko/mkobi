@@ -258,3 +258,4 @@ $null
 backups/
 .ai/tmp/*
 /.worktrees/
+/.opencode/plugins/worktrunk.ts

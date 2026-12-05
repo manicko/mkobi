@@ -143,3 +143,4 @@ mypy_output.txt
 test_output*.txt
 .worktrees
 **/.worktrees
+.opencode/plugins/worktrunk.ts

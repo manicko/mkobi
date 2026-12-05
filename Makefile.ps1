@@ -30,20 +30,205 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 $Target = if ($args.Count -gt 0) { [string]$args[0] } else { 'help' }
 $Rest   = @(if ($args.Count -gt 1) { [string[]]$args[1..($args.Count - 1)] } else { })
 
-$DevProject  = 'mkobi'
-$TestProject = 'mkobi-test'
+# ---------------------------------------------------------------------------
+# Stack identity (worktree-aware provisioning)
+# ---------------------------------------------------------------------------
+#
+# A checkout can be the normal repository, a linked Git worktree created by an
+# external manager (inside or outside the repository) or a disposable clone
+# nested under another checkout. Only the normal checkout may claim the legacy
+# `mkobi` / `mkobi-test` project names: those names carry the developer's
+# existing containers, volumes and data. Every other checkout derives a stable
+# project name from its canonical path, so two live worktrees never share
+# containers, networks, volumes, image tags or published ports.
+#
+# The classification is filesystem-only. A linked worktree is a `.git` *file*
+# (the `gitdir:` pointer); a nested clone has an ancestor that contains `.git`.
+# Git is queried later, for reporting only, so identity works even when Git is
+# not on PATH. `MKOBI_STACK_NAMESPACE` adds an explicit human-readable suffix
+# when a caller wants one; it is not required.
+
+function Get-StackPathHash {
+    # First four SHA-256 bytes of the canonical path, hex encoded. Used as the
+    # short, collision-resistant identity suffix.
+    param([string] $Value)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Value))
+    }
+    finally {
+        $sha.Dispose()
+    }
+    return (-join ($bytes[0..3] | ForEach-Object { $_.ToString('x2') }))
+}
+
+function Get-StackPathSeed {
+    # Unsigned 32-bit seed for deterministic port allocation.
+    param([string] $Value)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Value))
+    }
+    finally {
+        $sha.Dispose()
+    }
+    return [System.BitConverter]::ToUInt32($bytes, 0)
+}
+
+function ConvertTo-StackSlug {
+    # Reduce a directory, namespace or branch name to a Compose-safe token.
+    param([string] $Value, [int] $MaxLength = 24)
+    $slug = ($Value.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+    if (-not $slug) { $slug = 'checkout' }
+    if ($slug.Length -gt $MaxLength) {
+        $slug = $slug.Substring(0, $MaxLength).TrimEnd('-')
+    }
+    if (-not $slug) { $slug = 'checkout' }
+    return $slug
+}
+
+function Test-NestedCheckout {
+    # True when the checkout root lives inside another checkout. A disposable
+    # clone under `.ai/tmp` of the live repository is the motivating case: it
+    # must not inherit the live `mkobi` project names.
+    param([string] $Root)
+    $parent = Split-Path -Parent $Root
+    while ($parent) {
+        if (Test-Path -LiteralPath (Join-Path $parent '.git')) { return $true }
+        $next = Split-Path -Parent $parent
+        if (-not $next -or $next -eq $parent) { break }
+        $parent = $next
+    }
+    return $false
+}
+
+function Get-StackIdentity {
+    # Resolve the checkout identity once. The record is pure data so callers
+    # (and tests) can inspect it without touching Docker or the network.
+    param([string] $Root)
+
+    $canonical = [System.IO.Path]::GetFullPath($Root).TrimEnd([char[]]@('\', '/'))
+    $gitMarker = Join-Path $canonical '.git'
+    $hasGitMarker = Test-Path -LiteralPath $gitMarker
+    $isLinked = Test-Path -LiteralPath $gitMarker -PathType Leaf
+    $isNested = Test-NestedCheckout -Root $canonical
+
+    $namespaceRaw = $env:MKOBI_STACK_NAMESPACE
+    $namespace = $null
+    if (-not [string]::IsNullOrWhiteSpace($namespaceRaw)) {
+        $namespace = ConvertTo-StackSlug -Value $namespaceRaw -MaxLength 16
+    }
+    # Only a real Git checkout may claim the protected main names. A script
+    # copied outside Git has no marker and is isolated from its path, so it can
+    # never adopt the live `mkobi` project by accident.
+    $isolated = (-not $hasGitMarker) -or $isLinked -or $isNested -or ($null -ne $namespace)
+
+    $pathHash = Get-StackPathHash -Value $canonical.ToLowerInvariant()
+    $seed = Get-StackPathSeed -Value $canonical.ToLowerInvariant()
+    $slug = ConvertTo-StackSlug -Value (Split-Path -Leaf $canonical)
+    $suffix = if ($namespace) { "$slug-$namespace-$pathHash" } else { "$slug-$pathHash" }
+
+    if ($isolated) {
+        $devProject = "mkobi-$suffix"
+        $testProject = "mkobi-test-$suffix"
+    }
+    else {
+        $devProject = 'mkobi'
+        $testProject = 'mkobi-test'
+    }
+    if ($devProject.Length -gt 63) { $devProject = $devProject.Substring(0, 63).TrimEnd('-') }
+    if ($testProject.Length -gt 63) { $testProject = $testProject.Substring(0, 63).TrimEnd('-') }
+
+    # A normal checkout must report (and use) the documented defaults. Only an
+    # isolated checkout takes a derived six-port block; reporting a derived
+    # block for main would mislead `stack-info`, `doctor` and any hook that
+    # trusts the machine record even though Compose keeps the defaults.
+    if ($isolated) {
+        $portBase = 20000 + 6 * [int]($seed % 2500)
+        $requestedBase = $env:MKOBI_STACK_PORT_BASE
+        if (-not [string]::IsNullOrWhiteSpace($requestedBase)) {
+            $parsedBase = 0
+            if ([int]::TryParse($requestedBase.Trim(), [ref]$parsedBase) -and
+                $parsedBase -ge 20000 -and $parsedBase -le 65030) {
+                $portBase = $parsedBase
+            }
+        }
+        $ports = [ordered]@{
+            App       = $portBase
+            DevDb     = $portBase + 1
+            Frontend  = $portBase + 2
+            TestDb    = $portBase + 3
+            TestRedis = $portBase + 4
+            TestApp   = $portBase + 5
+        }
+    }
+    else {
+        $ports = [ordered]@{
+            App       = 8010
+            DevDb     = 15432
+            Frontend  = 5173
+            TestDb    = 15434
+            TestRedis = 6381
+            TestApp   = 8001
+        }
+    }
+
+    return [ordered]@{
+        Root           = $canonical
+        Isolated       = $isolated
+        LinkedWorktree = $isLinked
+        NestedCheckout = $isNested
+        Namespace      = $namespace
+        DevProject     = $devProject
+        TestProject    = $testProject
+        ImageTag       = if ($isolated) { "local-$devProject" } else { if ($env:IMAGE_TAG) { $env:IMAGE_TAG } else { 'local' } }
+        Ports          = $ports
+    }
+}
+
+$Stack = Get-StackIdentity -Root $PSScriptRoot
+$CheckoutRoot = $Stack.Root
+$EnvFile = Join-Path $CheckoutRoot '.env'
+
+$DevProject  = $Stack.DevProject
+$TestProject = $Stack.TestProject
 # Paths are resolved against the directory that holds this script, not the
 # process working directory. The script reads its own .env in Assert-DevEnv via
 # $PSScriptRoot, so the compose invocation must resolve the same file, or the
 # guard can pass on the repo's .env while compose reads a different (or absent)
 # .env from wherever the process happens to be rooted.
-$DevCompose  = @('-p', $DevProject,  '--env-file', (Join-Path $PSScriptRoot '.env'),
-                 '-f', (Join-Path $PSScriptRoot 'docker/docker-compose.yml'),
-                 '-f', (Join-Path $PSScriptRoot 'docker/docker-compose.override.yml'))
-$TestCompose = @('-p', $TestProject, '-f', (Join-Path $PSScriptRoot 'docker/docker-compose.test.yml'))
-$BackupDir   = 'backups'
+$DevCompose  = @('-p', $DevProject,  '--env-file', $EnvFile,
+                 '-f', (Join-Path $CheckoutRoot 'docker/docker-compose.yml'),
+                 '-f', (Join-Path $CheckoutRoot 'docker/docker-compose.override.yml'))
+$TestCompose = @('-p', $TestProject, '-f', (Join-Path $CheckoutRoot 'docker/docker-compose.test.yml'))
+$DevCleanupCompose = $DevCompose.Clone()
+$BackupDir   = Join-Path $CheckoutRoot 'backups'
 $UpTimeout   = 180
 $TestDbName  = 'bidb_test'
+
+# In an isolated checkout, inject the derived host ports and image tag into the
+# child process environment. Compose gives the shell environment precedence over
+# `--env-file`, so an inherited main checkout `.env` or exported variable cannot
+# move this stack onto a sibling's ports. A normal checkout keeps the existing
+# semantics untouched. The test compose is invoked without `--env-file`, so the
+# `TEST_*` variables must come from this process environment.
+if ($Stack.Isolated) {
+    # The project and files are explicit in argv. Keep parent profiles and
+    # additional env files from expanding an isolated stack into production.
+    $env:COMPOSE_PROFILES = ''
+    $env:COMPOSE_ENV_FILES = ''
+    # Teardown needs a resolvable model even after a failed init or broken .env.
+    # All resource names come from the explicit project and tracked Compose files.
+    $DevCleanupCompose[3] = Join-Path $CheckoutRoot '.env.example'
+    $TestCompose = @('--env-file', (Join-Path $CheckoutRoot '.env.example')) + $TestCompose
+    $env:APP_HOST_PORT = [string]$Stack.Ports['App']
+    $env:DEV_DB_HOST_PORT = [string]$Stack.Ports['DevDb']
+    $env:FRONTEND_HOST_PORT = [string]$Stack.Ports['Frontend']
+    $env:TEST_DB_HOST_PORT = [string]$Stack.Ports['TestDb']
+    $env:TEST_REDIS_HOST_PORT = [string]$Stack.Ports['TestRedis']
+    $env:TEST_APP_HOST_PORT = [string]$Stack.Ports['TestApp']
+    $env:IMAGE_TAG = $Stack.ImageTag
+}
 
 # The dev stack interpolates these six variables with the required-value form
 # ``${VAR:?}`` in docker/docker-compose.yml and docker/docker-compose.override.yml.
@@ -62,6 +247,13 @@ $RequiredDevEnv = @(
     'ADMIN_PASSWORD',
     'DATABASE__ADMIN_PASSWORD'
 )
+if ($Stack.Isolated) {
+    # Compose prefers the shell over --env-file. An inherited credential from
+    # another checkout must never replace this worktree's local value.
+    foreach ($key in $RequiredDevEnv) {
+        Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+    }
+}
 
 # Targets whose Docker Compose invocation reads .env. Pre-flight validation runs
 # for these only: ``down``, ``clean`` and ``fullclean`` must stay usable to tear
@@ -71,7 +263,7 @@ $EnvDependentTargets = @(
     'up', 'restart', 'build', 'rebuild', 'ps', 'logs', 'shell', 'exec',
     'dev-watch', 'lint', 'format', 'typecheck', 'migrate', 'migration-new',
     'migration-status', 'psql', 'psql-c', 'backup', 'restore', 'restore-redis',
-    'rehearse-restore', 'config', 'doctor'
+    'rehearse-restore', 'config', 'doctor', 'check'
 )
 
 # A value the templates ship as a "fill me in" marker. Such a value passes
@@ -108,6 +300,16 @@ function Show-Help {
     Write-Host "mkobi - Development Commands (PowerShell 7+)" -ForegroundColor Cyan
     Write-Host ""
     Write-Host "Usage: .\Makefile.ps1 <target> [args...]   (run from the repo root)"
+    Write-Host "Every target resolves paths from this script, so it also works from a Git"
+    Write-Host "worktree or another directory. Linked worktrees get isolated Compose"
+    Write-Host "projects, images and host ports; a normal checkout keeps mkobi/mkobi-test."
+    Write-Host ""
+    Write-Host "Worktree provisioning:" -ForegroundColor Yellow
+    Write-Host "  init           Provision .env, install locked host dependencies, verify ports"
+    Write-Host "                 --env-only    only .env (no installs, no port check)"
+    Write-Host "                 --skip-deps   skip dependency installs; --skip-ports skip ports"
+    Write-Host "  stack-info     Print checkout identity, projects, ports, env and deps"
+    Write-Host "                 --json        machine-readable readiness record for hooks"
     Write-Host ""
     Write-Host "Stack lifecycle (dev):" -ForegroundColor Yellow
     Write-Host "  up             Start dev stack and block until healthy"
@@ -183,6 +385,7 @@ function Show-Help {
     Write-Host "Host-native:" -ForegroundColor Yellow
     Write-Host "  uv-sync        Sync the host Python venv from the lockfile"
     Write-Host "  fe-install     Deterministic frontend install (npm ci)"
+    Write-Host "  fe-build       Production frontend build (TypeScript + Vite)"
     Write-Host "  open           Open the Vite dev URL in the default browser"
     Write-Host ""
     Write-Host "Diagnostics and cleanup:" -ForegroundColor Yellow
@@ -190,8 +393,622 @@ function Show-Help {
     Write-Host "  config-test    Print resolved test config"
     Write-Host "  doctor         Print Docker/Compose/PS versions and service lists"
     Write-Host "  clean          Remove dev + test containers and networks, keep volumes"
-    Write-Host "  fullclean      Same, plus remove both projects' volumes (prompts first)"
+    Write-Host "  fullclean      Same, plus remove this checkout's volumes (prompts first)"
+    Write-Host "                 --worktree-only requires a linked Git worktree"
+    Write-Host "                 --yes / -y / -Force  non-interactive (for manager hooks)"
     Write-Host "  help           Print this target list"
+}
+
+# ---------------------------------------------------------------------------
+# Worktree provisioning
+# ---------------------------------------------------------------------------
+#
+# `init` and `stack-info` are the manager-independent interface. They never
+# require Docker: provisioning writes an ignored checkout-local `.env` and
+# installs locked host dependencies. Docker is only inspected to prove port or
+# resource ownership, and only in the isolated (worktree) case.
+
+function Get-EnvLineKey {
+    param([string] $Line)
+    $trimmed = $Line.Trim()
+    if (-not $trimmed -or $trimmed.StartsWith('#')) { return $null }
+    $eq = $trimmed.IndexOf('=')
+    if ($eq -lt 1) { return $null }
+    return $trimmed.Substring(0, $eq).Trim()
+}
+
+function Read-EnvPairs {
+    # Parse KEY=VALUE lines the way Compose reads them for presence. Values are
+    # returned for callers that need to preserve them; no caller prints them.
+    param([string] $Path)
+    $values = [ordered]@{}
+    if (-not (Test-Path -LiteralPath $Path)) { return , $values }
+    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+        $trimmed = $line.Trim()
+        if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
+        $eq = $trimmed.IndexOf('=')
+        if ($eq -lt 1) { continue }
+        $value = $trimmed.Substring($eq + 1).Trim()
+        if ($value.Length -ge 2) {
+            $first = $value[0]
+            if (($first -eq "'" -or $first -eq '"') -and $value[$value.Length - 1] -eq $first) {
+                $value = $value.Substring(1, $value.Length - 2)
+            }
+        }
+        $values[$trimmed.Substring(0, $eq).Trim()] = $value
+    }
+    return , $values
+}
+
+function Write-EnvText {
+    # Write through a sibling temp file so a failed run never truncates the
+    # user's .env. The destination keeps its existing file, only its content is
+    # replaced.
+    param([string] $Path, [string] $Text)
+    $directory = Split-Path -Parent $Path
+    if ($directory -and -not (Test-Path -LiteralPath $directory)) {
+        New-Item -ItemType Directory -Path $directory | Out-Null
+    }
+    $temp = "$Path.tmp-$PID"
+    try {
+        [System.IO.File]::WriteAllText($temp, $Text, [System.Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath $Path) {
+            [System.IO.File]::Replace($temp, $Path, [NullString]::Value)
+        }
+        else {
+            [System.IO.File]::Move($temp, $Path)
+        }
+    }
+    finally {
+        [System.IO.File]::Delete($temp)
+    }
+}
+
+function Invoke-WithProvisionLock {
+    param([string] $Name, [scriptblock] $Action)
+
+    $ErrorActionPreference = 'Stop'
+    $directory = Join-Path $CheckoutRoot '.ai/tmp/init'
+    $null = [System.IO.Directory]::CreateDirectory($directory)
+    $lockPath = Join-Path $directory "$Name.lock"
+    $deadline = [DateTimeOffset]::UtcNow.AddMinutes(10)
+    $handle = $null
+    while ($null -eq $handle) {
+        try {
+            $handle = [System.IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+        }
+        catch [System.IO.IOException] {
+            $errorCode = $_.Exception.HResult -band 0xffff
+            if ($errorCode -notin @(11, 32, 33) -or [DateTimeOffset]::UtcNow -ge $deadline) { throw }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    try {
+        & $Action
+    }
+    finally {
+        $handle.Dispose()
+    }
+}
+
+function New-LocalSecret {
+    param([int] $ByteCount = 32)
+    $bytes = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes($ByteCount)
+    return [Convert]::ToHexString($bytes).ToLowerInvariant()
+}
+
+function Get-EnvProvisioningDefaults {
+    # Approved local development values. Secrets are generated per checkout;
+    # the admin address is the only fixed default and is not a credential.
+    $defaults = [ordered]@{
+        'DATABASE__PASSWORD'       = { New-LocalSecret -ByteCount 24 }
+        'MKOBI_APP_PASSWORD'       = { New-LocalSecret -ByteCount 24 }
+        'JWT__SECRET_KEY'          = { New-LocalSecret -ByteCount 32 }
+        'ADMIN_USERNAME'           = { 'admin@mkobi.local' }
+        'ADMIN_PASSWORD'           = { New-LocalSecret -ByteCount 24 }
+        'DATABASE__ADMIN_PASSWORD' = { New-LocalSecret -ByteCount 24 }
+    }
+    if ($Stack.Isolated) {
+        $defaults['APP_HOST_PORT'] = { [string]$Stack.Ports['App'] }
+        $defaults['DEV_DB_HOST_PORT'] = { [string]$Stack.Ports['DevDb'] }
+        $defaults['FRONTEND_HOST_PORT'] = { [string]$Stack.Ports['Frontend'] }
+    }
+    return , $defaults
+}
+
+function Initialize-EnvFile {
+    param([string] $Path = $EnvFile)
+    Invoke-WithProvisionLock -Name 'env' -Action { Initialize-EnvFileLocked -Path $Path }
+}
+
+function Initialize-EnvFileLocked {
+    # Provision `.env` without ever rewriting a value the developer already
+    # wrote. A missing file is created from the tracked template with the six
+    # required keys generated; an existing file only receives absent keys.
+    param([string] $Path = $EnvFile)
+
+    $template = Join-Path $CheckoutRoot '.env.example'
+    $defaults = Get-EnvProvisioningDefaults
+    $added = [System.Collections.Generic.List[string]]::new()
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        if (-not (Test-Path -LiteralPath $template)) {
+            Write-Host "Provisioning failed: $template does not exist; cannot create .env." -ForegroundColor Red
+            return $false
+        }
+        $text = [System.IO.File]::ReadAllText($template)
+        $newline = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $seen = @{}
+        $output = [System.Collections.Generic.List[string]]::new()
+        foreach ($line in ($text -split "`r?`n")) {
+            $key = Get-EnvLineKey -Line $line
+            if ($key -and $defaults.Contains($key)) {
+                $output.Add("$key=$(& $defaults[$key])")
+                $seen[$key] = $true
+            }
+            else {
+                $output.Add($line)
+            }
+        }
+        foreach ($key in $defaults.Keys) {
+            if (-not $seen.ContainsKey($key)) {
+                $output.Add("$key=$(& $defaults[$key])")
+                $added.Add($key)
+            }
+        }
+        Write-EnvText -Path $Path -Text (($output -join $newline).TrimEnd() + $newline)
+        $generated = @($defaults.Keys)
+        Write-Host "Provisioned $Path from the tracked template (generated: $($generated -join ', '))." -ForegroundColor Green
+        return $true
+    }
+
+    $text = [System.IO.File]::ReadAllText($Path)
+    $newline = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $values = Read-EnvPairs -Path $Path
+    $append = [System.Collections.Generic.List[string]]::new()
+    foreach ($key in $defaults.Keys) {
+        if (-not $values.Contains($key)) {
+            $append.Add("$key=$(& $defaults[$key])")
+            $added.Add($key)
+        }
+    }
+    if ($append.Count -gt 0) {
+        if ($text.Length -gt 0 -and -not $text.EndsWith($newline)) { $text += $newline }
+        $text += (($append -join $newline) + $newline)
+        Write-EnvText -Path $Path -Text $text
+        Write-Host "Provisioned missing .env key(s): $($added -join ', ') (existing values preserved)." -ForegroundColor Green
+    }
+    else {
+        Write-Host "Existing $Path already contains every provisioned key; values preserved." -ForegroundColor DarkGray
+    }
+    return $true
+}
+
+function Get-EnvStatus {
+    # Presence-only report. Never includes a value.
+    $values = Read-EnvPairs -Path $EnvFile
+    $missing = [System.Collections.Generic.List[string]]::new()
+    $empty = [System.Collections.Generic.List[string]]::new()
+    $placeholders = [System.Collections.Generic.List[string]]::new()
+    foreach ($key in $RequiredDevEnv) {
+        if (-not $values.Contains($key)) {
+            $missing.Add($key)
+            continue
+        }
+        $value = [string]$values[$key]
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            $empty.Add($key)
+            continue
+        }
+        if ($value.StartsWith($PlaceholderEnvPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $placeholders.Add($key)
+        }
+    }
+    return [ordered]@{
+        path         = $EnvFile
+        exists       = (Test-Path -LiteralPath $EnvFile)
+        ready        = ($missing.Count -eq 0 -and $empty.Count -eq 0)
+        missing      = @($missing)
+        empty        = @($empty)
+        placeholders = @($placeholders)
+    }
+}
+
+function Get-EffectivePorts {
+    # The identity carries isolated ports; a normal checkout reports the
+    # documented defaults unless `.env` explicitly overrides one. The mapping
+    # mirrors docker-compose.override.yml and docker-compose.test.yml.
+    $ports = [ordered]@{
+        App       = [int]$Stack.Ports['App']
+        DevDb     = [int]$Stack.Ports['DevDb']
+        Frontend  = [int]$Stack.Ports['Frontend']
+        TestDb    = [int]$Stack.Ports['TestDb']
+        TestRedis = [int]$Stack.Ports['TestRedis']
+        TestApp   = [int]$Stack.Ports['TestApp']
+    }
+    if (-not $Stack.Isolated) {
+        $values = Read-EnvPairs -Path $EnvFile
+        $keys = [ordered]@{
+            App       = 'APP_HOST_PORT'
+            DevDb     = 'DEV_DB_HOST_PORT'
+            Frontend  = 'FRONTEND_HOST_PORT'
+            TestDb    = 'TEST_DB_HOST_PORT'
+            TestRedis = 'TEST_REDIS_HOST_PORT'
+            TestApp   = 'TEST_APP_HOST_PORT'
+        }
+        foreach ($name in $keys.Keys) {
+            $envKey = $keys[$name]
+            if ($values.Contains($envKey)) {
+                $parsed = 0
+                if ([int]::TryParse([string]$values[$envKey], [ref]$parsed) -and $parsed -gt 0 -and $parsed -le 65535) {
+                    $ports[$name] = $parsed
+                }
+            }
+        }
+    }
+    return , $ports
+}
+
+function Assert-HostPythonDeps {
+    Invoke-WithProvisionLock -Name 'host-python' -Action { Install-HostPythonDeps }
+}
+
+function Install-HostPythonDeps {
+    # Install the locked host environment when it is absent or the lockfile
+    # changed. The stamp lives in the ignored .ai/tmp tree, not in the checkout.
+    $venv = Join-Path $CheckoutRoot '.venv'
+    $lock = Join-Path $CheckoutRoot 'uv.lock'
+    $stampDirectory = Join-Path $CheckoutRoot '.ai/tmp/init'
+    $stamp = Join-Path $stampDirectory 'host-python.stamp'
+    $lockHash = if (Test-Path -LiteralPath $lock) {
+        (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash
+    }
+    else {
+        'missing-lock'
+    }
+    if ((Test-Path -LiteralPath $venv) -and (Test-Path -LiteralPath $stamp) -and
+        ((Get-Content -LiteralPath $stamp -Raw).Trim() -eq $lockHash)) {
+        return $true
+    }
+    New-Item -ItemType Directory -Path $stampDirectory -Force | Out-Null
+    Write-Host "Installing locked Python dependencies (uv sync --frozen)..." -ForegroundColor Yellow
+    $code = 1
+    Push-Location -LiteralPath $CheckoutRoot
+    try {
+        & uv sync --frozen
+        $code = $LASTEXITCODE
+    }
+    catch {
+        Write-Host "uv is unavailable: $($_.Exception.Message)" -ForegroundColor Red
+        $code = 1
+    }
+    finally {
+        Pop-Location
+    }
+    if ($code -ne 0) {
+        Write-Host "Python dependency install failed (exit $code)." -ForegroundColor Red
+        $global:LASTEXITCODE = $code
+        return $false
+    }
+    [System.IO.File]::WriteAllText($stamp, $lockHash, [System.Text.UTF8Encoding]::new($false))
+    $global:LASTEXITCODE = 0
+    return $true
+}
+
+function Assert-FrontendDeps {
+    Invoke-WithProvisionLock -Name 'frontend' -Action { Install-FrontendDeps }
+}
+
+function Install-FrontendDeps {
+    $frontend = Join-Path $CheckoutRoot 'frontend'
+    $lock = Join-Path $frontend 'package-lock.json'
+    $modules = Join-Path $frontend 'node_modules'
+    $stampDirectory = Join-Path $CheckoutRoot '.ai/tmp/init'
+    $stamp = Join-Path $stampDirectory 'frontend.stamp'
+    $lockHash = if (Test-Path -LiteralPath $lock) {
+        (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash
+    }
+    else {
+        'missing-lock'
+    }
+    if ((Test-Path -LiteralPath $modules) -and (Test-Path -LiteralPath $stamp) -and
+        ((Get-Content -LiteralPath $stamp -Raw).Trim() -eq $lockHash)) {
+        return $true
+    }
+    New-Item -ItemType Directory -Path $stampDirectory -Force | Out-Null
+    Write-Host "Installing locked frontend dependencies (npm ci)..." -ForegroundColor Yellow
+    $code = 1
+    try {
+        & npm --prefix $frontend ci
+        $code = $LASTEXITCODE
+    }
+    catch {
+        Write-Host "npm is unavailable: $($_.Exception.Message)" -ForegroundColor Red
+        $code = 1
+    }
+    if ($code -ne 0) {
+        Write-Host "Frontend dependency install failed (exit $code)." -ForegroundColor Red
+        $global:LASTEXITCODE = $code
+        return $false
+    }
+    [System.IO.File]::WriteAllText($stamp, $lockHash, [System.Text.UTF8Encoding]::new($false))
+    $global:LASTEXITCODE = 0
+    return $true
+}
+
+function Test-TcpPortInUse {
+    param([int] $Port)
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $task = $client.ConnectAsync('127.0.0.1', $Port)
+        if ($task.Wait(250) -and $client.Connected) { return $true }
+    }
+    catch {
+        # A refused connection is the normal "free" outcome.
+    }
+    finally {
+        $client.Dispose()
+    }
+    return $false
+}
+
+function Get-PortOwningProject {
+    # Return the Compose project publishing `$Port`, or $null when the owner is
+    # unknown (no Docker listener, Docker unavailable, or a non-Compose process).
+    param([int] $Port)
+    try {
+        $rows = @(& docker ps --format '{{.Ports}}\t{{.Label "com.docker.compose.project"}}' 2>$null)
+    }
+    catch {
+        return $null
+    }
+    if ($LASTEXITCODE -ne 0) { return $null }
+    foreach ($line in $rows) {
+        $publishedPorts, $project = [string]$line -split "`t", 2
+        if ($publishedPorts -match ":$Port->" -and $project) {
+            return $project
+        }
+    }
+    return $null
+}
+
+function Assert-PortAllocation {
+    # Isolated checkouts only. A port is acceptable when it is free or already
+    # published by this identity; a sibling's listener is never touched.
+    param([string[]] $OwnedProjects = @($DevProject, $TestProject))
+    if (-not $Stack.Isolated) { return $true }
+    $entries = @(
+        [ordered]@{ Name = 'dev app';        Port = [int]$Stack.Ports['App'];       Project = $DevProject }
+        [ordered]@{ Name = 'dev database';   Port = [int]$Stack.Ports['DevDb'];     Project = $DevProject }
+        [ordered]@{ Name = 'dev frontend';   Port = [int]$Stack.Ports['Frontend'];  Project = $DevProject }
+        [ordered]@{ Name = 'test database';  Port = [int]$Stack.Ports['TestDb'];    Project = $TestProject }
+        [ordered]@{ Name = 'test redis';     Port = [int]$Stack.Ports['TestRedis']; Project = $TestProject }
+        [ordered]@{ Name = 'test app';       Port = [int]$Stack.Ports['TestApp'];   Project = $TestProject }
+    )
+    foreach ($entry in $entries) {
+        if (-not (Test-TcpPortInUse -Port $entry.Port)) { continue }
+        $owner = Get-PortOwningProject -Port $entry.Port
+        if ($owner -and ($OwnedProjects -contains $owner)) { continue }
+        $ownerText = if ($owner) { "Compose project '$owner'" } else { 'an unknown process' }
+        Write-Host "Port $($entry.Port) for the $($entry.Name) is already in use by $ownerText." -ForegroundColor Red
+        Write-Host "This checkout owns the projects $($OwnedProjects -join ', '). Stop the other listener or set MKOBI_STACK_PORT_BASE to a free base (20000-65030)." -ForegroundColor Red
+        return $false
+    }
+    return $true
+}
+
+function ConvertTo-ComparablePath {
+    param([string] $Path)
+    return ([System.IO.Path]::GetFullPath($Path).TrimEnd([char[]]@('\', '/'))).ToLowerInvariant()
+}
+
+function Assert-ProjectOwnership {
+    # A project is ours only when every existing container for it was created
+    # from this canonical checkout. No containers means nothing to collide with;
+    # isolated project names are already unique to this checkout.
+    param([string] $Project)
+    try {
+        $ids = @(& docker ps -aq --filter "label=com.docker.compose.project=$Project" 2>$null |
+            Where-Object { $_ })
+    }
+    catch {
+        Write-Host "Cannot verify ownership of project '$Project': Docker is unavailable." -ForegroundColor Red
+        return $false
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Cannot verify ownership of project '$Project': docker ps failed (exit $LASTEXITCODE)." -ForegroundColor Red
+        return $false
+    }
+    if ($ids.Count -eq 0) { return $true }
+
+    try {
+        $workingDirectories = @(& docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' @ids 2>$null)
+    }
+    catch {
+        Write-Host "Cannot read ownership metadata for project '$Project'." -ForegroundColor Red
+        return $false
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Cannot read ownership metadata for project '$Project' (exit $LASTEXITCODE)." -ForegroundColor Red
+        return $false
+    }
+
+    # Compose records the project directory, which is the directory of the first
+    # compose file (`<checkout>/docker`) on this layout. Accept the checkout root
+    # as well, so the guard is correct regardless of whether Compose reports the
+    # launch directory or the compose-file directory, while still refusing a
+    # sibling checkout's path.
+    $expectedRoots = @(
+        (ConvertTo-ComparablePath -Path $CheckoutRoot),
+        (ConvertTo-ComparablePath -Path (Join-Path $CheckoutRoot 'docker'))
+    )
+    foreach ($directory in $workingDirectories) {
+        if (-not $directory -or $directory -eq '<no value>') {
+            Write-Host "Refusing to touch project '$Project': it has no ownership metadata." -ForegroundColor Red
+            return $false
+        }
+        $normalized = ConvertTo-ComparablePath -Path ([string]$directory)
+        if ($expectedRoots -notcontains $normalized) {
+            Write-Host "Refusing to touch project '$Project': it is not owned by this checkout." -ForegroundColor Red
+            Write-Host "  this checkout: $CheckoutRoot" -ForegroundColor Red
+            Write-Host "  stack owner:   $directory" -ForegroundColor Red
+            return $false
+        }
+    }
+    return $true
+}
+
+function Assert-StackOwnership {
+    param([string[]] $Projects)
+    foreach ($project in $Projects) {
+        if (-not (Assert-ProjectOwnership -Project $project)) { return $false }
+    }
+    return $true
+}
+
+function Get-GitReport {
+    # Reporting only; identity never depends on Git being installed.
+    $record = [ordered]@{ branch = $null; head = $null }
+    try {
+        $branch = @(& git -C $CheckoutRoot branch --show-current 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $branch.Count -gt 0) {
+            $record.branch = ([string]$branch[0]).Trim()
+        }
+        $head = @(& git -C $CheckoutRoot rev-parse --short HEAD 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $head.Count -gt 0) {
+            $record.head = ([string]$head[0]).Trim()
+        }
+    }
+    catch {
+        # Git absent: the two fields stay null.
+    }
+    return $record
+}
+
+function Invoke-Init {
+    # Idempotent provisioning entry point for manager hooks.
+    param([string[]] $Argv)
+    $known = @('--env-only', '--skip-deps', '--skip-ports')
+    foreach ($argument in $Argv) {
+        if ($argument -and -not ($known -contains $argument)) {
+            Write-Host "Unknown init argument: $argument" -ForegroundColor Red
+            Write-Host "Usage: .\Makefile.ps1 init [--env-only | --skip-deps] [--skip-ports]" -ForegroundColor Red
+            $global:LASTEXITCODE = 2
+            return
+        }
+    }
+    $envOnly = $Argv -contains '--env-only'
+    $skipDeps = $envOnly -or ($Argv -contains '--skip-deps')
+    $skipPorts = $envOnly -or ($Argv -contains '--skip-ports')
+
+    Write-Host "Checkout: $CheckoutRoot" -ForegroundColor Cyan
+    $mode = if ($Stack.Isolated) { 'isolated worktree' } else { 'normal checkout (legacy project names)' }
+    Write-Host "Stack mode: $mode"
+    Write-Host "Projects: $DevProject / $TestProject"
+    if ($Stack.Isolated) {
+        Write-Host "Ports: app $($Stack.Ports['App']), db $($Stack.Ports['DevDb']), frontend $($Stack.Ports['Frontend']), test-db $($Stack.Ports['TestDb']), test-redis $($Stack.Ports['TestRedis']), test-app $($Stack.Ports['TestApp'])"
+    }
+
+    if (-not (Initialize-EnvFile -Path $EnvFile)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+
+    # The guard's named verdict is the readiness gate: a failed run must never
+    # print ready, even after some keys were generated.
+    if (-not (Assert-DevEnv -EnvFile $EnvFile)) {
+        Write-Host "Provisioning is incomplete: the development .env is not usable (see above)." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+
+    if (-not $skipDeps) {
+        if (-not (Assert-HostPythonDeps)) {
+            Write-Host "Provisioning is incomplete: host Python dependencies are not installed." -ForegroundColor Red
+            $global:LASTEXITCODE = 1
+            return
+        }
+        if (-not (Assert-FrontendDeps)) {
+            Write-Host "Provisioning is incomplete: frontend dependencies are not installed." -ForegroundColor Red
+            $global:LASTEXITCODE = 1
+            return
+        }
+    }
+
+    if (-not $skipPorts) {
+        if (-not (Assert-PortAllocation)) {
+            Write-Host "Provisioning is incomplete: the derived port range is not available." -ForegroundColor Red
+            $global:LASTEXITCODE = 1
+            return
+        }
+    }
+
+    if ($skipDeps -or $skipPorts) {
+        Write-Host "Requested provisioning checks passed: $CheckoutRoot" -ForegroundColor Green
+    }
+    else {
+        Write-Host "Ready: $CheckoutRoot" -ForegroundColor Green
+    }
+    $global:LASTEXITCODE = 0
+}
+
+function Invoke-StackInfo {
+    # Machine-readable identity and readiness record for manager hooks.
+    param([string[]] $Argv)
+    $json = $Argv -contains '--json'
+    foreach ($argument in $Argv) {
+        if ($argument -and $argument -ne '--json') {
+            Write-Host "Unknown stack-info argument: $argument" -ForegroundColor Red
+            $global:LASTEXITCODE = 2
+            return
+        }
+    }
+    $git = Get-GitReport
+    $ports = Get-EffectivePorts
+    $record = [ordered]@{
+        checkout_root  = $CheckoutRoot
+        isolated       = [bool]$Stack.Isolated
+        linked_worktree = [bool]$Stack.LinkedWorktree
+        nested_checkout = [bool]$Stack.NestedCheckout
+        namespace      = $Stack.Namespace
+        branch         = $git.branch
+        head           = $git.head
+        dev_project    = $DevProject
+        test_project   = $TestProject
+        image_tag      = $Stack.ImageTag
+        ports          = [ordered]@{
+            app        = [int]$ports['App']
+            dev_db     = [int]$ports['DevDb']
+            frontend   = [int]$ports['Frontend']
+            test_db    = [int]$ports['TestDb']
+            test_redis = [int]$ports['TestRedis']
+            test_app   = [int]$ports['TestApp']
+        }
+        env            = Get-EnvStatus
+        dependencies   = [ordered]@{
+            python   = (Test-Path -LiteralPath (Join-Path $CheckoutRoot '.venv'))
+            frontend = (Test-Path -LiteralPath (Join-Path $CheckoutRoot 'frontend/node_modules'))
+        }
+    }
+    if ($json) {
+        Write-Output ($record | ConvertTo-Json -Depth 6 -Compress)
+    }
+    else {
+        Write-Host "Checkout:    $($record.checkout_root)"
+        Write-Host "Mode:        $(if ($record.isolated) { 'isolated worktree' } else { 'normal checkout' })"
+        Write-Host "Namespace:   $(if ($record.namespace) { $record.namespace } else { '(none)' })"
+        Write-Host "Branch/HEAD: $(if ($record.branch) { $record.branch } else { '?' }) / $(if ($record.head) { $record.head } else { '?' })"
+        Write-Host "Projects:    $($record.dev_project) / $($record.test_project)"
+        Write-Host "Image tag:   $($record.image_tag)"
+        Write-Host "Ports:       app $($record.ports.app), db $($record.ports.dev_db), frontend $($record.ports.frontend), test-db $($record.ports.test_db), test-redis $($record.ports.test_redis), test-app $($record.ports.test_app)"
+        Write-Host "Env:         $(if ($record.env.exists) { $record.env.path } else { 'missing: ' + $record.env.path })"
+        Write-Host "Env ready:   $($record.env.ready)"
+        if ($record.env.missing.Count) { Write-Host "  missing:    $($record.env.missing -join ', ')" }
+        if ($record.env.empty.Count) { Write-Host "  empty:      $($record.env.empty -join ', ')" }
+        if ($record.env.placeholders.Count) { Write-Host "  placeholder: $($record.env.placeholders -join ', ')" }
+        Write-Host "Deps:        python=$($record.dependencies.python), frontend=$($record.dependencies.frontend)"
+    }
+    $global:LASTEXITCODE = 0
 }
 
 # ---------------------------------------------------------------------------
@@ -241,7 +1058,7 @@ function Invoke-Up {
 }
 
 function Invoke-Down {
-    docker compose @DevCompose down --remove-orphans
+    docker compose @DevCleanupCompose down --remove-orphans
 }
 
 function Invoke-Restart {
@@ -325,8 +1142,12 @@ function Invoke-TestFast {
         'tests/test_graph_service.py'
         'tests/test_layout_service.py'
     )
+    if (-not (Assert-HostPythonDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
     Write-Host "Running host Python smoke tests without services or coverage: $($testFiles -join ', ')"
-    Push-Location -LiteralPath $PSScriptRoot
+    Push-Location -LiteralPath $CheckoutRoot
     try {
         uv run --no-sync pytest -q --no-cov @testFiles
     }
@@ -352,6 +1173,10 @@ function Invoke-TestFresh {
 }
 
 function Invoke-TestSelect {
+    # A selected one-shot runs with --no-deps, so make the required services
+    # part of the target rather than a manual prerequisite.
+    Invoke-TestUp
+    if ($LASTEXITCODE -ne 0) { return }
     Invoke-TestAppPytest -PyArgs $Rest
 }
 
@@ -390,8 +1215,12 @@ function Invoke-ApiInventory {
 # `check`: CI wiring is task 210's decision, not a contributor gate.
 function Invoke-Scan {
     param([string[]] $Argv)
+    if (-not (Assert-HostPythonDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
     $scriptPath = Join-Path $PSScriptRoot '.ai/tools/run_dependency_scan.py'
-    Push-Location -LiteralPath $PSScriptRoot
+    Push-Location -LiteralPath $CheckoutRoot
     try {
         uv run --no-sync python $scriptPath @Argv
     }
@@ -409,8 +1238,12 @@ function Invoke-Scan {
 # the shared contract: 0 clean, 1 drift, 2 unavailable, 3 usage.
 function Invoke-ConfigCheck {
     param([string[]] $Argv)
+    if (-not (Assert-HostPythonDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
     $scriptPath = Join-Path $PSScriptRoot '.ai/tools/config_check.py'
-    Push-Location -LiteralPath $PSScriptRoot
+    Push-Location -LiteralPath $CheckoutRoot
     try {
         uv run --no-sync python $scriptPath @Argv
     }
@@ -1103,11 +1936,19 @@ function Invoke-Typecheck {
 }
 
 function Invoke-FeLint {
-    npm --prefix frontend run lint
+    if (-not (Assert-FrontendDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    npm --prefix (Join-Path $CheckoutRoot 'frontend') run lint
 }
 
 function Invoke-FeTest {
-    npm --prefix frontend run test
+    if (-not (Assert-FrontendDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    npm --prefix (Join-Path $CheckoutRoot 'frontend') run test
 }
 
 function Invoke-FeTestFast {
@@ -1119,9 +1960,21 @@ function Invoke-FeTestFast {
             return
         }
     }
+    if (-not (Assert-FrontendDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
     Write-Host "Running focused Vitest without coverage: $($fileFilters -join ', ')"
     $frontendPath = Join-Path $PSScriptRoot 'frontend'
     npm --prefix $frontendPath run test -- --coverage.enabled=false @fileFilters
+}
+
+function Invoke-FeBuild {
+    if (-not (Assert-FrontendDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    npm --prefix (Join-Path $CheckoutRoot 'frontend') run build
 }
 
 # The aggregate gate ACCUMULATES: it runs every gate, reports each gate's own
@@ -1921,15 +2774,31 @@ function Invoke-PruneBackups {
 # ---------------------------------------------------------------------------
 
 function Invoke-UvSync {
-    uv sync --frozen
+    Push-Location -LiteralPath $CheckoutRoot
+    try {
+        uv sync --frozen
+    }
+    finally {
+        Pop-Location
+    }
 }
 
 function Invoke-FeInstall {
-    npm --prefix frontend ci
+    npm --prefix (Join-Path $CheckoutRoot 'frontend') ci
 }
 
 function Invoke-Open {
-    Start-Process 'http://localhost:5173'
+    $pairs = Read-EnvPairs -Path $EnvFile
+    $port = if ($Stack.Isolated) {
+        [string]$Stack.Ports['Frontend']
+    }
+    elseif ($pairs.Contains('FRONTEND_HOST_PORT') -and $pairs['FRONTEND_HOST_PORT']) {
+        [string]$pairs['FRONTEND_HOST_PORT']
+    }
+    else {
+        '5173'
+    }
+    Start-Process "http://localhost:$port"
 }
 
 # ---------------------------------------------------------------------------
@@ -1937,7 +2806,12 @@ function Invoke-Open {
 # ---------------------------------------------------------------------------
 
 function Invoke-Config {
-    docker compose @DevCompose config
+    if ($Stack.Isolated) {
+        docker compose @DevCompose config --no-interpolate
+    }
+    else {
+        docker compose @DevCompose config
+    }
 }
 
 function Invoke-ConfigTest {
@@ -1945,6 +2819,10 @@ function Invoke-ConfigTest {
 }
 
 function Invoke-Doctor {
+    $mode = if ($Stack.Isolated) { 'isolated worktree' } else { 'normal checkout' }
+    $ports = Get-EffectivePorts
+    Write-Host "Checkout: $CheckoutRoot ($mode)"
+    Write-Host "Ports: app $($ports['App']), db $($ports['DevDb']), frontend $($ports['Frontend']), test-db $($ports['TestDb']), test-redis $($ports['TestRedis']), test-app $($ports['TestApp'])"
     docker version --format '{{.Server.Version}}'
     docker compose version
     Write-Host "PowerShell: $($PSVersionTable.PSVersion)"
@@ -1955,19 +2833,33 @@ function Invoke-Doctor {
 }
 
 function Invoke-Clean {
-    docker compose @DevCompose down --remove-orphans
+    Invoke-Down
+    if ($LASTEXITCODE -ne 0) { return }
     docker compose @TestCompose down --remove-orphans
 }
 
 function Invoke-FullClean {
-    Write-Host "This removes containers, networks and volumes for the '$DevProject' and '$TestProject' projects only." -ForegroundColor Yellow
-    $answer = Read-Host "Type 'yes' to continue"
-    if ($answer -ne 'yes') {
-        Write-Host "Aborted." -ForegroundColor Yellow
-        return
+    param([string[]] $Argv)
+    $assumeYes = ($Argv -contains '--yes') -or ($Argv -contains '-y') -or ($Argv -contains '-Force')
+    foreach ($argument in $Argv) {
+        if ($argument -and -not (@('--yes', '-y', '-Force', '--worktree-only') -contains $argument)) {
+            Write-Host "Unknown fullclean argument: $argument" -ForegroundColor Red
+            $global:LASTEXITCODE = 2
+            return
+        }
     }
-    docker compose @DevCompose down -v --remove-orphans
+    Write-Host "This removes containers, networks and volumes for the '$DevProject' and '$TestProject' projects only." -ForegroundColor Yellow
+    if (-not $assumeYes) {
+        $answer = Read-Host "Type 'yes' to continue"
+        if ($answer -ne 'yes') {
+            Write-Host "Aborted." -ForegroundColor Yellow
+            return
+        }
+    }
+    docker compose @DevCleanupCompose down -v --remove-orphans
+    if ($LASTEXITCODE -ne 0) { return }
     docker compose @TestCompose down -v --remove-orphans
+    if ($LASTEXITCODE -ne 0) { return }
     Write-Host "Containers, networks and volumes for '$DevProject' and '$TestProject' removed." -ForegroundColor Green
 }
 
@@ -1981,15 +2873,68 @@ function Invoke-FullClean {
 # teardown targets (down, clean, fullclean) that must keep working on a
 # broken .env are deliberately outside the list.
 $TargetKey = $Target.ToLower()
+if ($TargetKey -eq 'fullclean' -and $Rest -contains '--worktree-only' -and -not $Stack.LinkedWorktree) {
+    Write-Host 'Aborted: --worktree-only requires a linked Git worktree.' -ForegroundColor Red
+    exit 1
+}
 if ($EnvDependentTargets -contains $TargetKey) {
-    if (-not (Assert-DevEnv)) {
+    # Provision before validating: a fresh checkout gets a usable, ignored .env
+    # from the tracked template, while an existing .env keeps every value the
+    # developer wrote and only gains absent keys. A failed provision or an
+    # incomplete file never reports ready.
+    if ($Stack.Isolated -and -not (Initialize-EnvFile -Path $EnvFile)) {
+        Write-Host "Aborted: the development .env could not be provisioned." -ForegroundColor Red
+        exit 1
+    }
+    if (-not (Assert-DevEnv -EnvFile $EnvFile)) {
         Write-Host "Aborted: the development .env is not usable (see the pre-flight messages above)." -ForegroundColor Red
+        exit 1
+    }
+}
+
+# Ownership pre-flight: stop and refuse before any target that can stop,
+# replace, exec into or delete containers for a Compose project. A disposable
+# clone or a second primary checkout must not adopt the live `mkobi` project;
+# an isolated worktree's derived names are unique, and a hash collision is
+# refused here rather than acted on. Read-only diagnostics (config, doctor)
+# are intentionally excluded.
+$DevOwnershipTargets = @(
+    'up', 'restart', 'rebuild', 'down', 'dev-watch', 'ps', 'logs', 'shell',
+    'exec', 'lint', 'format', 'typecheck', 'migrate', 'migration-new',
+    'migration-status', 'psql', 'psql-c', 'backup', 'restore', 'restore-redis',
+    'clean', 'fullclean', 'check'
+)
+$TestOwnershipTargets = @(
+    'test-up', 'test-down', 'test-reset', 'test', 'test-all', 'test-fresh',
+    'test-select', 'test-shell', 'test-logs', 'test-ps', 'migration-check',
+    'api-inventory', 'clean', 'fullclean', 'check'
+)
+$OwnedProjects = @()
+if ($DevOwnershipTargets -contains $TargetKey) { $OwnedProjects += $DevProject }
+if ($TestOwnershipTargets -contains $TargetKey) { $OwnedProjects += $TestProject }
+if ($TargetKey -eq 'rehearse-restore') { $OwnedProjects += @($DevProject, $TestProject) }
+if ($OwnedProjects.Count -gt 0) {
+    if (-not (Assert-StackOwnership -Projects $OwnedProjects)) {
+        Write-Host "Aborted: this checkout does not own the Compose project(s) the target would touch." -ForegroundColor Red
+        exit 1
+    }
+}
+
+# Port pre-flight for isolated checkouts: fail before Compose binds a sibling's
+# port. Re-running with the stack up passes because the listener is attributed
+# to this identity.
+$PortCheckTargets = @('up', 'rebuild', 'dev-watch', 'test-up', 'test', 'test-all', 'test-fresh', 'test-select', 'check')
+if ($PortCheckTargets -contains $TargetKey) {
+    if (-not (Assert-PortAllocation)) {
+        Write-Host "Aborted: the derived host port range is not available." -ForegroundColor Red
         exit 1
     }
 }
 
 switch ($TargetKey) {
     'help'             { Show-Help }
+    'init'             { Invoke-Init -Argv $Rest }
+    'stack-info'       { Invoke-StackInfo -Argv $Rest }
     'up'               { Invoke-Up }
     'down'             { Invoke-Down }
     'restart'          { Invoke-Restart }
@@ -2021,6 +2966,7 @@ switch ($TargetKey) {
     'fe-lint'          { Invoke-FeLint }
     'fe-test-fast'     { Invoke-FeTestFast }
     'fe-test'          { Invoke-FeTest }
+    'fe-build'         { Invoke-FeBuild }
     'check'            { Invoke-Check }
     'migrate'          { Invoke-Migrate }
     'migration-new'    { Invoke-MigrationNew }
@@ -2040,7 +2986,7 @@ switch ($TargetKey) {
     'config-test'      { Invoke-ConfigTest }
     'doctor'           { Invoke-Doctor }
     'clean'            { Invoke-Clean }
-    'fullclean'        { Invoke-FullClean }
+    'fullclean'        { Invoke-FullClean -Argv $Rest }
     default {
         Write-Host "Unknown target: $Target" -ForegroundColor Red
         Show-Help

@@ -31,8 +31,10 @@ invocations are given for reference and diagnosis, not as the normal path.
 
 ### Compose Projects
 
-Two independent Compose projects exist. Each is pinned by a top-level `name:`
-key, so tearing one stack down can never destroy the other.
+The primary checkout uses the two Compose projects below. In a linked Git
+worktree, `Makefile.ps1` passes separate project names, host ports and image tags
+to Compose. See the [worktree setup](worktree-development.md) for provisioning
+and scoped cleanup.
 
 | Project | `name:` declared in | Files | Used for |
 |---------|--------------------|-------|----------|

@@ -1,0 +1,8 @@
+[pre-start]
+provision = "pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 init"
+
+[pre-merge]
+check = "pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 check"
+
+[pre-remove]
+cleanup = "pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 fullclean --yes --worktree-only"
