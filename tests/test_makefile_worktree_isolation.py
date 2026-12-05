@@ -165,6 +165,39 @@ def test_main_checkout_keeps_legacy_identity(tmp_path: Path) -> None:
     assert info["ports"] == _MAIN_PORTS
 
 
+def test_worktree_init_attaches_one_branch_and_can_be_retried(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    linked = tmp_path / "desktop worktree"
+    _git(repo, "worktree", "add", "--detach", str(linked))
+    shutil.copyfile(_ENV_TEMPLATE, linked / ".env.example")
+
+    result = _run_in(linked, str(linked / "Makefile.ps1"), "worktree-init", "--env-only")
+    assert result.returncode == 0, result.stdout + result.stderr
+    branch = _git(linked, "branch", "--show-current").stdout.strip()
+    assert branch.startswith("worktree/mkobi-")
+    assert _git(linked, "rev-parse", "HEAD").stdout == _git(repo, "rev-parse", "HEAD").stdout
+
+    result = _run_in(linked, str(linked / "Makefile.ps1"), "worktree-init", "--env-only")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _git(linked, "branch", "--show-current").stdout.strip() == branch
+    assert _git(repo, "branch", "--show-current").stdout.strip() == "main"
+
+
+def test_worktree_finish_refuses_uncommitted_changes(tmp_path: Path) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    linked = tmp_path / "desktop-worktree"
+    _git(repo, "worktree", "add", "-b", "feature", str(linked))
+    (linked / "untracked.txt").touch()
+
+    result = _run_in(linked, str(linked / "Makefile.ps1"), "worktree-finish", "main")
+
+    assert result.returncode != 0
+    assert "Commit the intended worktree changes" in result.stderr
+    assert (linked / "untracked.txt").exists()
+
+
 def test_linked_worktree_is_isolated_and_distinct(tmp_path: Path) -> None:
     main = tmp_path / "main-repo"
     _init_repo(main)

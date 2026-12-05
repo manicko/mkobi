@@ -306,6 +306,8 @@ function Show-Help {
     Write-Host ""
     Write-Host "Worktree provisioning:" -ForegroundColor Yellow
     Write-Host "  init           Provision .env, install locked host dependencies, verify ports"
+    Write-Host "  worktree-init  Attach a branch if needed and provision a linked worktree"
+    Write-Host "  worktree-finish <target>  Merge committed changes and clean this worktree's stacks"
     Write-Host "                 --env-only    only .env (no installs, no port check)"
     Write-Host "                 --skip-deps   skip dependency installs; --skip-ports skip ports"
     Write-Host "  stack-info     Print checkout identity, projects, ports, env and deps"
@@ -887,7 +889,7 @@ function Get-GitReport {
 
 function Invoke-Init {
     # Idempotent provisioning entry point for manager hooks.
-    param([string[]] $Argv)
+    param([string[]] $Argv, [switch] $AttachBranch)
     $known = @('--env-only', '--skip-deps', '--skip-ports')
     foreach ($argument in $Argv) {
         if ($argument -and -not ($known -contains $argument)) {
@@ -900,6 +902,22 @@ function Invoke-Init {
     $envOnly = $Argv -contains '--env-only'
     $skipDeps = $envOnly -or ($Argv -contains '--skip-deps')
     $skipPorts = $envOnly -or ($Argv -contains '--skip-ports')
+
+    if ($AttachBranch) {
+        if (-not $Stack.LinkedWorktree) {
+            Write-Host 'worktree-init requires a linked Git worktree.' -ForegroundColor Red
+            $global:LASTEXITCODE = 1
+            return
+        }
+        Invoke-WithProvisionLock -Name 'branch' -Action {
+            $branch = & git -C $CheckoutRoot branch --show-current
+            if ($LASTEXITCODE -ne 0) { throw 'Could not identify the current worktree branch.' }
+            if (-not $branch) {
+                & git -C $CheckoutRoot switch -c "worktree/$DevProject"
+                if ($LASTEXITCODE -ne 0) { throw 'Could not attach a branch to the worktree.' }
+            }
+        }
+    }
 
     Write-Host "Checkout: $CheckoutRoot" -ForegroundColor Cyan
     $mode = if ($Stack.Isolated) { 'isolated worktree' } else { 'normal checkout (legacy project names)' }
@@ -2000,7 +2018,7 @@ function Invoke-Check {
     if ($LASTEXITCODE -ne 0) { $failed += 'fe-lint' }
     Invoke-FeTest
     if ($LASTEXITCODE -ne 0) { $failed += 'fe-test' }
-    Invoke-MigrationCheck
+    Invoke-MigrationCheck -PrepareWorktree:$Stack.Isolated
     if ($LASTEXITCODE -ne 0) { $failed += 'migration-check' }
     if ($failed.Count -gt 0) {
         Write-Host ""
@@ -2037,6 +2055,11 @@ function Invoke-MigrationStatus {
 # advisory lock as `upgrade` and `migration-status` — note that a lock refusal
 # prints "refusing to migrate", which is a lock verdict, not a drift verdict.
 function Invoke-MigrationCheck {
+    param([switch] $PrepareWorktree)
+    if ($PrepareWorktree) {
+        docker compose @TestCompose run --rm test-migrate
+        if ($LASTEXITCODE -ne 0) { return }
+    }
     docker compose @TestCompose run --rm test-migrate alembic check
 }
 
@@ -2863,6 +2886,35 @@ function Invoke-FullClean {
     Write-Host "Containers, networks and volumes for '$DevProject' and '$TestProject' removed." -ForegroundColor Green
 }
 
+function Invoke-WorktreeFinish {
+    param([string[]] $Argv)
+    if ($Argv.Count -ne 1 -or $Argv[0] -like '-*') { throw 'Usage: Makefile.ps1 worktree-finish <local-target-branch>' }
+    if (-not $Stack.LinkedWorktree) { throw 'worktree-finish requires a linked Git worktree.' }
+
+    $targetRef = "refs/heads/$($Argv[0])"
+    $branch = & git -C $CheckoutRoot branch --show-current
+    if ($LASTEXITCODE -ne 0 -or -not $branch) { throw 'Attach a source branch before finishing the worktree.' }
+    if ("refs/heads/$branch" -ceq $targetRef) { throw 'The source and target branches must differ.' }
+    & git -C $CheckoutRoot show-ref --verify --quiet $targetRef
+    if ($LASTEXITCODE -ne 0) { throw 'The target must be an existing local branch.' }
+    $changes = & git -C $CheckoutRoot status --porcelain --untracked-files=normal
+    if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Commit the intended worktree changes before finishing.' }
+
+    & git -C $CheckoutRoot merge-base --is-ancestor HEAD $targetRef
+    if ($LASTEXITCODE -eq 1) {
+        $worktrunk = if ($env:WORKTRUNK_BIN) { $env:WORKTRUNK_BIN } else { 'git-wt' }
+        & $worktrunk -C $CheckoutRoot merge --no-commit --no-remove -- $Argv[0]
+        if ($LASTEXITCODE -ne 0) { return }
+        & git -C $CheckoutRoot merge-base --is-ancestor HEAD $targetRef
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not verify integration into the target branch.' }
+
+    & pwsh -NoProfile -NonInteractive -File $PSCommandPath fullclean --yes --worktree-only
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "Integrated branch '$branch' into '$($Argv[0])' and cleaned its stacks. The worktree is ready for OpenCode removal."
+    }
+}
+
 # ---------------------------------------------------------------------------
 # Dispatch
 # ---------------------------------------------------------------------------
@@ -2934,6 +2986,8 @@ if ($PortCheckTargets -contains $TargetKey) {
 switch ($TargetKey) {
     'help'             { Show-Help }
     'init'             { Invoke-Init -Argv $Rest }
+    'worktree-init'    { Invoke-Init -Argv $Rest -AttachBranch }
+    'worktree-finish'  { Invoke-WorktreeFinish -Argv $Rest }
     'stack-info'       { Invoke-StackInfo -Argv $Rest }
     'up'               { Invoke-Up }
     'down'             { Invoke-Down }

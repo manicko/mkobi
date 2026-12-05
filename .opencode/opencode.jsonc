@@ -1,5 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "plugins": ["-worktrunk"],
   "experimental": {
     "todo": true,
     "subagent_depth": 10,

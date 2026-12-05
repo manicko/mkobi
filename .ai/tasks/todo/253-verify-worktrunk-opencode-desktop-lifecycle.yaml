@@ -1,5 +1,5 @@
 id: '253'
-title: Verify the Worktrunk lifecycle in OpenCode Desktop on Windows
+title: Verify native OpenCode worktrees with Worktrunk integration on Windows
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: verification
@@ -13,16 +13,17 @@ source_section: Desktop and lifecycle
 
 description: >-
   Run this task in an OpenCode Desktop session with one DeepSeek V4.1 Flash
-  agent. Verify the deployed Worktrunk workflow directly on Windows, from
-  worktree creation and the first command through merge and removal. The
-  integration baseline is 874086eb.
-  Record the exact tested revision if it has advanced. Use the existing API,
-  CLI and toolchain evidence as a reference. Exclude the native OpenCode route.
+  agent. Verify native OpenCode Desktop creation and removal with Worktrunk CLI
+  integration and Makefile provisioning. Use the current corrected revision
+  containing the project-level Worktrunk plugin mask and worktree-init target.
+  Record the exact revision. Use the previous API and toolchain results as
+  historical evidence.
 
 execution:
   - >-
-    Confirm the Desktop, Worktrunk, Git and PowerShell versions, the loaded
-    plugin and the three approved project hooks. Record the protected Git and
+    Confirm the Desktop, Worktrunk, Git and PowerShell versions, the mkobi
+    Worktrunk plugin mask, the OpenCode startup command and the approved
+    pre-merge hook. Record the protected Git and
     Docker inventory before starting. Use an isolated project and disposable
     branches derived from feat/react. Run Desktop actions, Docker lifecycle
     operations and cleanup sequentially. Keep the actual integration branch,
@@ -34,8 +35,9 @@ execution:
     until the direct result is observed.
   - >-
     Create two fresh worktrees through Desktop. Verify the .worktrees paths,
-    named branches and starting revisions. Observe the first command after
-    pre-start. Check its working directory and run stack-info --json to verify
+    native creation, attached branches and starting revisions. Observe the
+    first command after worktree-init. Check its working directory and run
+    stack-info --json to verify
     the ignored local .env, installed dependencies, distinct project names and
     distinct ports. Rerun init and exercise a controlled provisioning failure
     followed by a successful retry in the retained worktree. Use synthetic
@@ -49,8 +51,8 @@ execution:
     tags, and read-only fixture access. Keep a sibling data marker for the
     cleanup check. Record exactly which suites ran and their test counts.
   - >-
-    Run git-wt merge against a disposable target and inspect the result in
-    Desktop. Verify the real pre-merge check, successful integration and
+    Run worktree-finish against a disposable target and inspect the result
+    in Desktop. Verify the real pre-merge check, successful integration and
     refresh, and separately verify that a failing check or rebase conflict
     preserves the source worktree and leaves the target ref unchanged. On a
     fresh isolated test database, reproduce the known migration-check failure
@@ -58,10 +60,10 @@ execution:
     Retry the real check and report the initial failure and post-upgrade
     behavior separately. Keep production fixes outside this verification task.
   - >-
-    Exercise removal through Desktop and separately through git-wt remove
-    --foreground on clean disposable worktrees. Verify how the Desktop route
+    Move the test session outside the source worktree, close terminals using
+    its path, and remove the worktree through Desktop. Verify how the route
     handles dirty or unmerged work without approving a forced discard. Confirm
-    that pre-remove runs before removal and scoped Docker cleanup succeeds
+    that Makefile cleanup completes before removal and succeeds
     after both normal setup and a malformed synthetic .env. Compare Git refs,
     Git worktree registrations, Docker inventories and the sibling marker before
     and after. Preserve any failed or unmerged worktree for review.

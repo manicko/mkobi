@@ -1,94 +1,49 @@
 # Worktree development environment (Windows)
 
-Worktrunk is the mkobi worktree workflow on Windows. OpenCode 2 can use the
-Worktrunk plugin to create and remove worktrees. `Makefile.ps1` owns provisioning,
-checks and cleanup for the primary checkout and linked Git worktrees.
+| Responsibility | Owner |
+| --- | --- |
+| Worktree creation, registration, list refresh and removal | Native OpenCode. Project configuration selects `.worktrees` and disables the `worktrunk` strategy plugin. |
+| Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
+| Branch attachment and local environment | The OpenCode project startup command calls `Makefile.ps1 worktree-init`. It attaches a branch only when the new checkout is detached, then provisions local `.env` and locked dependencies. |
+| Review, commit, optional squash or rebase, pre-merge checks and integration | Git and Worktrunk CLI. The project has one `pre-merge` hook. Use an explicit target and keep the worktree. |
+| Runtime cleanup | Makefile, before OpenCode removes the worktree. `fullclean --yes --worktree-only` checks ownership and removes the associated containers, networks and volumes. |
 
-## One-time Windows setup
+## OpenCode setup and routine workflow
 
-1. Install Worktrunk if `git-wt --version` is unavailable. This workflow was
-   developed with Worktrunk `0.83.0` and the CLI bundled with OpenCode Desktop
-   `2.4.3`. The `git-wt` executable avoids the Windows Terminal alias.
-
-   ```powershell
-   winget install --id max-sixty.worktrunk --exact --version 0.83.0
-   git-wt --version
-   ```
-
-   The [0.83.0 release](https://github.com/max-sixty/worktrunk/releases/tag/v0.83.0)
-   also provides a Windows ZIP and checksum if the version is unavailable in
-   the local Winget source.
-
-2. In `%APPDATA%\worktrunk\config.toml`, add the repo-specific path below.
-   Preserve existing settings and add the key to the existing table if present.
-   `git-wt config show` reports the project identifier and config path. Use the
-   identifier it reports if your primary remote differs.
-
-   ```toml
-   [projects."github.com/manicko/mkobi"]
-   worktree-path = "{{ repo_path }}/.worktrees/{{ branch | sanitize }}"
-   ```
-
-3. Install the official plugin into mkobi's `.opencode` directory. Run this in
-   the primary checkout that contains `.config/wt.toml`.
+1. In the primary mkobi checkout, keep the project-level `-worktrunk` entry in
+   `.opencode/opencode.jsonc`. The global plugin can serve other repositories.
+   `git-wt.exe` remains available for mkobi Git operations.
+2. Set the OpenCode project's workspace startup command to this single line.
 
    ```powershell
-   $previousOpenCodeConfig = $env:OPENCODE_CONFIG_DIR
-   try {
-       $env:OPENCODE_CONFIG_DIR = (Resolve-Path -LiteralPath .opencode).Path
-       git-wt config plugins opencode install
-   }
-   finally {
-       if ($null -eq $previousOpenCodeConfig) {
-           Remove-Item Env:OPENCODE_CONFIG_DIR -ErrorAction SilentlyContinue
-       }
-       else {
-           $env:OPENCODE_CONFIG_DIR = $previousOpenCodeConfig
-       }
-   }
-   git-wt config approvals add
-   git-wt config state default-branch set feat/react
+   pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-init
    ```
 
-   The last command sets the default for Worktrunk in this repository. It
-   lets OpenCode create new worktrees from `feat/react` when the request has
-   no explicit starting branch. The GitHub default branch remains `main`.
+3. Create a worktree in Desktop and explicitly select the intended starting
+   branch. The selected commit must contain the Makefile target. Check the
+   resulting path, branch and environment with `Makefile.ps1 stack-info --json`.
+   Rerun `worktree-init` from the existing worktree after a recoverable failure.
+4. Commit the intended changes. Invoke `/finish feat/react` for the current
+   integration branch, or supply another explicit local target. The equivalent
+   shell command is `Makefile.ps1 worktree-finish feat/react`. Worktrunk runs
+   the project check and integrates the committed changes with `--no-remove`.
+   An isolated check migrates its test database before checking schema drift.
+   After verifying integration, Makefile cleans the worktree's Docker stacks.
+5. Move the session to the target checkout and close terminals using the source
+   path. Wait for the session move to take effect before removing the worktree
+   through OpenCode without force. After removal, verify the source branch is
+   integrated into the target and use `git branch -d` from the target checkout
+   if that branch still exists. A refused branch deletion leaves it available.
 
-4. Restart OpenCode after installation and open the primary checkout. The
-   starting commit must contain the project hooks and Makefile. If the project
-   already has a native startup command that calls `init`, remove that duplicate
-   when switching to the Worktrunk hook. Create a disposable worktree first,
-   verify its path with `git worktree list`, and check its readiness with
-   `Makefile.ps1 stack-info --json`.
+`/finish` deliberately uses a second turn or a separate Desktop action for
+removal. Native removal is an explicit operation and has no mkobi Compose
+cleanup hook. For an abandoned worktree, review the Git state and use the
+scoped cleanup command before removing it. The root `.env` is private to that
+checkout. Share individual ignored fixture files only with a reviewed allowlist.
 
-The repository hooks in `.config/wt.toml` call `init` on creation, `check` before
-a Worktrunk merge and `fullclean --yes --worktree-only` before removal. Worktrunk
-asks for approval again after a hook command changes.
-
-## Routine workflow
-
-Create worktrees in OpenCode or with
-`git-wt switch --create <branch> --base feat/react --no-cd`.
-The foreground `pre-start` hook completes `init` before creation returns. Run
-`git-wt hook pre-start` from a worktree to retry provisioning after a failure.
-
-Review `git status --short` and commit the changes you intend to merge. From
-that worktree, use `git-wt merge feat/react` while `feat/react` is the mkobi
-integration branch. Pass the intended target explicitly to make the destination
-evident before merging.
-The `pre-merge` hook runs the existing Makefile checks. A failing check stops
-the merge. Use `git-wt remove --foreground <branch>` for standalone removal so
-the cleanup hook completes before the worktree disappears.
-
-With the project-local plugin absent, OpenCode uses its native Git worktree
-strategy. Run `init` at the start and `fullclean --yes --worktree-only` before
-removal when using that workflow. Use the Worktrunk CLI for a merge that must
-run the Worktrunk hook. Direct Desktop merge behavior is covered by task 247.
-
-References: [Worktrunk installation](https://github.com/max-sixty/worktrunk#install),
-[configuration](https://worktrunk.dev/config/),
-[OpenCode plugin](https://worktrunk.dev/claude-code/#opencode) and
-[merge options](https://worktrunk.dev/merge/).
+See the [OpenCode plugin controls](https://opencode.ai/docs/plugins/#control),
+[worktree and session tools](https://opencode.ai/docs/tools/) and
+[Worktrunk merge options](https://worktrunk.dev/merge/).
 
 ## Why the Makefile detects the checkout
 
@@ -218,8 +173,8 @@ mounted into a container beyond the environment file Compose already reads.
 - **OpenCode Desktop**: owns `.worktrees` placement and branch lifecycle. The
   Makefile does not read Desktop configuration; run it with the absolute path of
   the worktree's `Makefile.ps1`.
-- **Worktrunk**: runs the project hooks for `init`, `check` and
-  `fullclean --yes --worktree-only` at the appropriate lifecycle points.
+- **Worktrunk**: runs the `check` hook before CLI merge. OpenCode's startup
+  and explicit cleanup steps own the rest of the lifecycle.
 - **Both**: use `stack-info --json` as the identity/readiness record. Do not set
   `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `-p`, ports or `IMAGE_TAG` in a hook.
 - `MKOBI_STACK_NAMESPACE` and `MKOBI_STACK_PORT_BASE` are the only tooling

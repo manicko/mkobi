@@ -4002,6 +4002,6 @@ class TestConfigCheckMakefileEntry:
             "Invoke-Typecheck",
             "Invoke-FeLint",
             "Invoke-FeTest",
-            "Invoke-MigrationCheck",
+            "Invoke-MigrationCheck -PrepareWorktree:$Stack.Isolated",
         ]
         assert "config-check" not in body
