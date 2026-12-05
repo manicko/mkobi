@@ -1,0 +1,176 @@
+# Pull request checks for mkobi.
+#
+# The workflow is unprivileged and disposable: it runs on a GitHub-hosted
+# ubuntu-24.04 x64 runner, reads the checkout with `permissions: contents: read`
+# and never persists credentials. Every gate reuses an existing Makefile.ps1
+# target and the repository's frozen locks; the backend suite runs explicitly
+# because the `check` target deliberately omits it.
+#
+# Task 234 appends a third job (`ci-config`) for the configuration and contract
+# lanes. This file must keep the two jobs below unchanged when that happens.
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.11.16"
+  NODE_VERSION: "24.23.0"
+  NPM_VERSION: "11.21.3"
+  PYTHON_VERSION: "3.12"
+  UV_PYTHON: "3.12"
+  PYTHONUNBUFFERED: "1"
+  # The Makefile clears these only for isolated checkouts; a CI clone is a
+  # normal checkout, so pin the empty values the workflow relies on.
+  COMPOSE_PROFILES: ""
+  COMPOSE_ENV_FILES: ""
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ci-static-and-frontend:
+    name: ci-static-and-frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Verify the toolchain contract
+        run: |
+          set -euo pipefail
+          test "$(uv --version)" = "uv ${UV_VERSION}"
+          test "$(node --version)" = "v${NODE_VERSION}"
+          test "$(npm --version)" = "${NPM_VERSION}"
+          test "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "${PYTHON_VERSION}"
+          # shellcheck disable=SC2016  # PowerShell, not bash: keep the literal $PSVersionTable
+          pwsh -NoProfile -Command 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'
+          docker compose version
+
+      - name: Provision the local .env file
+        run: cp .env.example .env
+
+      - name: Install the locked Python environment
+        run: pwsh -NoProfile -File ./Makefile.ps1 uv-sync
+
+      - name: Install the locked frontend dependencies
+        run: pwsh -NoProfile -File ./Makefile.ps1 fe-install
+
+      - name: Backend lint
+        run: pwsh -NoProfile -File ./Makefile.ps1 lint
+
+      - name: Backend type check
+        if: always()
+        run: pwsh -NoProfile -File ./Makefile.ps1 typecheck
+
+      - name: Frontend lint
+        if: always()
+        run: pwsh -NoProfile -File ./Makefile.ps1 fe-lint
+
+      - name: Frontend tests
+        if: always()
+        run: pwsh -NoProfile -File ./Makefile.ps1 fe-test
+
+      - name: Frontend build
+        if: always()
+        run: pwsh -NoProfile -File ./Makefile.ps1 fe-build
+
+      - name: Tear down the development stack
+        if: always()
+        run: |
+          docker compose -p mkobi --env-file .env \
+            -f docker/docker-compose.yml -f docker/docker-compose.override.yml \
+            down -v --remove-orphans || true
+
+  ci-backend-tests:
+    name: ci-backend-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Verify the toolchain contract
+        run: |
+          set -euo pipefail
+          test "$(uv --version)" = "uv ${UV_VERSION}"
+          test "$(node --version)" = "v${NODE_VERSION}"
+          test "$(npm --version)" = "${NPM_VERSION}"
+          test "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "${PYTHON_VERSION}"
+          # shellcheck disable=SC2016  # PowerShell, not bash: keep the literal $PSVersionTable
+          pwsh -NoProfile -Command 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'
+          docker compose version
+          docker version --format '{{.Server.Version}}'
+
+      - name: Pull the pinned test-service images
+        run: docker compose -p mkobi-test -f docker/docker-compose.test.yml pull test-db test-redis
+
+      - name: Start the isolated test stack
+        run: pwsh -NoProfile -File ./Makefile.ps1 test-up
+
+      - name: Build the checked-out test images
+        run: docker compose -p mkobi-test -f docker/docker-compose.test.yml build test-migrate test-app
+
+      # `migration-check` runs `alembic check`, which does not migrate the test
+      # database on a non-isolated clone. Upgrade to head first, then check drift.
+      - name: Migrate the test database to head
+        run: docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm test-migrate
+
+      - name: Migration drift check
+        run: pwsh -NoProfile -File ./Makefile.ps1 migration-check
+
+      # `check` deliberately excludes the backend suite (Makefile.ps1:2036-2038),
+      # so the suite is an explicit, always-visible step.
+      - name: Backend test suite (test-all)
+        if: always()
+        run: pwsh -NoProfile -File ./Makefile.ps1 test-all
+
+      - name: Tear down the test stack
+        if: always()
+        run: |
+          docker compose -p mkobi-test -f docker/docker-compose.test.yml \
+            down -v --remove-orphans || true

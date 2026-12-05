@@ -336,3 +336,96 @@ Transitive closure can widen a proposal. The same workspace's `tsx` `4.21.0` -> 
 | Age-floor exemption for a fix released inside the window | The precedence is proven from the resolved branch configuration (`minimumReleaseAge: null` on security branches), but no current advisory fix is new enough to observe the timing itself: the newest fix in the receipt is weeks old. | CI maintainer (210) |
 
 This policy changes no dependency version, no lockfile, no image digest, no CI provider setting and no deployment. The receipts for the numbers above are committed under `.ai/research/209-renovate-policy/`: `validator.txt`, `validator-strict.txt`, `validator-repoconfig.txt`, `security-precedence.log` and `extract-receipt.md`. Raw Trivy reports (the multi-megabyte artefacts) and the large Renovate trace logs stay uncommitted by design.
+
+## Hosted continuous integration
+
+The pull request checks live in `.github/workflows/ci.yml`. The workflow is a repository artefact only: the maintainer publishes it and runs the hosted pilot (task 210). This section records what the workflow does, which commands were exercised locally, and which behaviour can only be confirmed on the hosted runner.
+
+### Workflow and triggers
+
+- **Trigger:** `pull_request` for code under test, plus `workflow_dispatch` for the maintainer's manual pilot. There is no `push` trigger and, deliberately, no workflow-wide `paths:` filter; a filtered workflow leaves a required check pending on pull requests that skip it.
+- **Permissions:** one workflow-level `permissions: contents: read`. There are no write scopes, no secrets, no `GH_READ_TOKEN`, and every checkout sets `persist-credentials: false`.
+- **Concurrency:** one group per workflow and pull request (or ref for a manual run); in-progress pull request runs are cancelled when a newer commit arrives.
+- **Runner:** a disposable GitHub-hosted `ubuntu-24.04` x64 runner. Both jobs assume the standard runner image (`pwsh` 7.x, Docker engine and Compose plugin, Python 3.12 in the toolcache).
+- **Locks:** `uv sync --frozen` and `npm ci` run against the committed `uv.lock` and `frontend/package-lock.json`; the Compose builds use the locked Dockerfile stages. Only package caches are cached (`~/.cache/uv` and the npm tarball cache); `.venv` and `frontend/node_modules` are never cached because the Makefile init stamps are content hashes.
+
+### Runner and toolchain contract
+
+The workflow declares the qualified toolchain in top-level `env` and asserts it in the first step after the setup actions, so a drift fails the job before any gate runs:
+
+| Variable | Value | Asserted by |
+| --- | --- | --- |
+| `UV_VERSION` | `0.11.16` | `test "$(uv --version)" = "uv $UV_VERSION"` |
+| `NODE_VERSION` | `24.23.0` | `test "$(node --version)" = "v$NODE_VERSION"` |
+| `NPM_VERSION` | `11.21.3` | `test "$(npm --version)" = "$NPM_VERSION"` |
+| `PYTHON_VERSION` | `3.12` (family, not patch) | `python3 -c "... sys.version_info[:2] ..."` |
+| `UV_PYTHON` | `3.12` | keeps `uv sync` off any accidental 3.13/3.14 interpreter |
+| `pwsh` | `>= 7` | `pwsh -NoProfile -Command '... PSVersion.Major -lt 7 ...'` |
+
+`PYTHON_VERSION` pins the 3.12 family only: the runner image ships a 3.12 patch build and the repository has no `.python-version`. The authoritative product interpreter remains the pinned `python:3.12-slim-bookworm` image.
+
+Actions are pinned to commit SHAs with a version comment:
+
+- `actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09` (`v5.1.0`)
+- `astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951` (`v10.4.2`; this action has **no `v10` major tag**, so the exact-version tag is required)
+- `actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` (`v7.2.0`)
+
+### Check names and required outcomes
+
+The job `name:` values are fixed and stable:
+
+| Job id | Job `name:` | Rendered check run |
+| --- | --- | --- |
+| `ci-static-and-frontend` | `ci-static-and-frontend` | `ci / ci-static-and-frontend` |
+| `ci-backend-tests` | `ci-backend-tests` | `ci / ci-backend-tests` |
+
+GitHub renders a check as `<workflow name> / <job name>`; the workflow is named `ci`. The maintainer records the exact rendered names observed in pilot 210 and applies those to the target branch after the pilot. Do not rename the workflow or the jobs casually: the rendered names are the branch-protection handles. Task 234 adds the third job `ci-config`; these two names must not change.
+
+- `ci-static-and-frontend` provisions `.env` from `.env.example`, installs the locked Python environment (`uv-sync`) and frontend dependencies (`fe-install` / `npm ci`), then runs `lint`, `typecheck`, `fe-lint`, `fe-test` and `fe-build`. The frontend gates run even when an earlier gate fails (`if: always()`), so one run surfaces every broken static/frontend gate.
+- `ci-backend-tests` pulls the pinned test-service images, starts the isolated test stack (`test-up`), builds the checked-out `test-migrate` and `test-app` images, runs `test-migrate` to upgrade the test database to head **before** `migration-check`, then runs an explicit `test-all` step. The `check` target deliberately omits the backend suite, so `test-all` is its own always-visible step rather than being folded into `check`.
+- A failed command fails its job and therefore its check run; there is no `continue-on-error` on the gates.
+
+### Compose stacks, image builds and teardown
+
+- A CI clone is a normal checkout, so the Makefile reports `Isolated = false` and uses the documented project names `mkobi` (development/tools) and `mkobi-test` (test stack). The workflow passes those project names explicitly; it does not invent a CI-only project.
+- The development stack builds the `tools` image and the test stack builds `test-app` and `test-migrate` from the checked-out tree, so the gates grade the candidate revision, not a prebuilt image.
+- `migration-check` runs `alembic check`; on a non-isolated clone that does not migrate `bidb_test`, which is why the explicit `test-migrate` upgrade step precedes it. A lock refusal surfaces as a migration verdict, not a drift verdict.
+- Every job ends with an `if: always()` teardown that removes the project it touched with `down -v --remove-orphans`, including on failure. The development teardown passes `--env-file .env` and `|| true`; the test teardown targets `mkobi-test`.
+
+### Local evidence and hosted-pilot criteria
+
+Local validation was performed in an isolated worktree using only its derived Compose projects and ports (the shared `mkobi`/`mkobi-test` stack was never touched). Every result below is **local**, not hosted:
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Workflow lint | `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12` | exit 0 |
+| JSON schema | `uvx check-jsonschema --schemafile https://json.schemastore.org/github-workflow.json .github/workflows/ci.yml` | `ok -- validation done` |
+| YAML parse | `uv run --no-sync python -c "import yaml,sys; ..."` | exit 0 |
+| Test Compose model | `docker compose -f docker/docker-compose.test.yml config --quiet` | exit 0 |
+| Dev Compose model | `docker compose -f docker/docker-compose.yml -f docker/docker-compose.override.yml --env-file .env config --quiet` | exit 0 |
+| `uv-sync` | `pwsh -NoProfile -File ./Makefile.ps1 uv-sync` | exit 0 |
+| `fe-install` | `pwsh -NoProfile -File ./Makefile.ps1 fe-install` | exit 0 |
+| `lint` | `pwsh -NoProfile -File ./Makefile.ps1 lint` | exit 0 |
+| `typecheck` | `pwsh -NoProfile -File ./Makefile.ps1 typecheck` | exit 0 |
+| `fe-lint` | `pwsh -NoProfile -File ./Makefile.ps1 fe-lint` | exit 0 |
+| `fe-test` | `pwsh -NoProfile -File ./Makefile.ps1 fe-test` | exit 0 |
+| `fe-build` | `pwsh -NoProfile -File ./Makefile.ps1 fe-build` | exit 0 |
+| `migration-check` (after explicit `test-migrate`) | `docker compose ... run --rm test-migrate` then `pwsh -NoProfile -File ./Makefile.ps1 migration-check` | exit 0; no new upgrade operations |
+| `test-all` | `pwsh -NoProfile -File ./Makefile.ps1 test-all` | 3844 passed, 89 skipped, 1 deselected in 23:29 (local container) |
+| Teardown | `docker compose ... down -v --remove-orphans` | exit 0 |
+
+Hosted-only behaviour that the local evidence cannot prove, and which the maintainer should expect on the first pilot:
+
+- Linux path, bind-mount and file-ownership semantics of `Makefile.ps1` (containers run as a non-root user; writable paths are redirected to `/tmp`).
+- `setup-uv` and `setup-node` cache restore and the exact Node `24.23.0` download (the runner toolcache carries `24.22.3`).
+- Action tag/SHA resolution against GitHub and check-run name rendering in branch protection.
+- `up -d --wait` timing versus pulling `postgres:19-bookworm` and `redis:8.2-alpine` on a cold runner.
+- Full backend-suite duration and coverage on a cold, serial runner. The local run took 23:29 inside `test-app`; the job allows 60 minutes and the coverage floor is never lowered.
+
+**Hosted passing pilot (210):** open a pull request that changes only a trivial, non-lock file. Both `ci / ci-static-and-frontend` and `ci / ci-backend-tests` must appear and turn green, the teardown steps must run, and the maintainer records the exact rendered check names. Record the backend suite duration as a finding.
+
+**Hosted deliberate-failing pilot (210):** on a scratch branch, introduce one deliberate failure in the static/frontend lane (for example a lint violation) and, separately, one in the backend lane (for example a failing test or a temporary drift), and confirm the corresponding check turns red while the teardown step still runs. A cancelled or never-started check is not a failure; the red check must be observed. Revert the scratch commits after the pilot.
+
+### Configuration and contract lanes
+
+Reserved for task 234, which adds the `ci-config` job (the configuration and contract lanes) to this workflow after local acceptance and before the single hosted pilot. Task 234 must preserve the two jobs, the `contents: read` permission, the unpersisted checkout credentials, and the no-path-filter rule documented above.
