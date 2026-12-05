@@ -13,8 +13,9 @@ source_section: R13 - removal protection gap
 description: >-
   A clean worktree with commits outside the integration branch was removed
   through native OpenCode Desktop without a warning. Its named branch and
-  commit survived. Verify the boundary between supported mkobi cleanup and
-  OpenCode's native removal and protect unmerged work in the supported workflow.
+  commit survived. Protect unmerged work in the supported cleanup workflow
+  and safely remove temporary branches after verified integration and native
+  worktree removal.
 
 execution:
   - >-
@@ -25,16 +26,43 @@ execution:
   - >-
     Review the existing worktree-finish ancestry check and make the supported
     removal workflow stop before teardown if the source is unmerged into its
-    explicit target. Keep OpenCode as the owner of worktree creation and
-    removal. If the Desktop menu bypasses repository controls, document the
-    behavior and the safe path without claiming an automatic UI guard.
+    explicit integration target, or if the worktree has uncommitted changes.
+    Keep OpenCode as the sole owner of worktree creation and removal; retain
+    Worktrunk merge --no-remove and the normal pre-merge gate. If the Desktop
+    menu bypasses repository controls, document the behavior and the safe
+    path without claiming an automatic UI guard.
+  - >-
+    Implement safe, retryable removal of the temporary local branch after
+    successful integration, scoped cleanup and confirmed native worktree
+    removal. Verify the exact source ref and explicit integration target;
+    account for Worktrunk squash/rebase rewriting commit identities. Use
+    ancestry of the final integrated source tip or equivalent recorded
+    integration evidence tied to the exact branch tip. Prefer git branch -d
+    when its safety conditions are met. Never force-delete a branch merely
+    because the worktree is absent or clean. Refuse deletion if integration
+    cannot be proven, the source ref changed, or another worktree uses it.
+    Do not delete protected branches or remote refs.
+  - >-
+    Preserve recovery information and sanitized evidence outside the removed
+    worktree. Run shared Docker lifecycle and destructive cleanup checks
+    sequentially; use disposable integration targets and preserve unrelated
+    worktrees and Docker resources.
 
 acceptance_criteria:
   - >-
-    Show that the supported path preserves an unmerged worktree and its ref,
-    and that an integrated worktree can complete scoped cleanup and native
-    removal. Record the operator result separately from CLI evidence.
+    Show that the supported path preserves an unmerged or dirty worktree,
+    its ref and its resources. Failed merge, check or cleanup must not
+    authorize branch deletion. Record operator results separately from CLI
+    evidence; do not require an agent to operate Desktop.
   - >-
-    Update the worktree guide with the supported pre-removal check and the
-    behavior of direct Desktop removal. Keep test data disposable and preserve
-    unrelated worktrees and Docker resources.
+    Show that a successfully integrated worktree can complete scoped cleanup
+    and native removal, then safely delete its temporary local branch while
+    preserving the integrated changes in the explicit target. Cover the
+    normal Worktrunk squash/rebase path, changed-ref refusal and repeated
+    finalization. Do not bypass hooks to claim checked merge acceptance;
+    record any dependency on the unresolved task 255 gate as a blocker.
+  - >-
+    Update the worktree guide with the supported pre-removal and post-removal
+    steps, the behavior of direct Desktop removal, and branch recovery.
+    Confirm that protected refs, unrelated worktrees and Docker resources
+    remain unchanged.
