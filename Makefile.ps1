@@ -1053,16 +1053,44 @@ function Invoke-Up {
         return
     }
 
-    # A non-zero exit is one of two failures: an interpolation/setup error (the
-    # stack never started) or a genuine health timeout (the stack started and did
-    # not become healthy within $UpTimeout). Only the second is a timeout; the
-    # first must be reported verbatim so the operator sees the real cause.
+    # A non-zero exit is one of three failures: an interpolation/setup error (the
+    # stack never started), a startup crash (a service exits or restarts), or a
+    # genuine health timeout (the stack started and did not become healthy within
+    # $UpTimeout). Only the last is a slow start.
     $outputText = ($upOutput | Out-String)
     $isInterpolation = $outputText -match 'interpolating|lacks a value|missing a value|is required'
     $upOutput | ForEach-Object { Write-Host $_ }
     if ($isInterpolation) {
         Write-Host "Docker Compose failed to resolve the environment (exit $upExit). The stack was not started, so this is not a health timeout." -ForegroundColor Red
         Write-Host "Run '.\Makefile.ps1 up' again after fixing .env; 'config' prints the resolved configuration." -ForegroundColor Red
+        $global:LASTEXITCODE = $upExit
+        return
+    }
+
+    Write-Host "docker compose up failed (exit $upExit)."
+
+    # Print the project container status, never `config` (it prints credentials)
+    # or `logs` (a traceback can echo configuration values). `ps` prints
+    # container metadata (name, image, command, service, state, ports), never the
+    # service environment.
+    $statusOutput = docker compose @DevCompose ps -a 2>&1
+    $statusExit = $LASTEXITCODE
+    $statusOutput | ForEach-Object { Write-Host $_ }
+    $statusText = ($statusOutput | Out-String)
+
+    if ($statusExit -ne 0) {
+        Write-Host "Could not read container status (docker compose ps exited $statusExit); the Docker daemon may be unreachable." -ForegroundColor Red
+        $global:LASTEXITCODE = $upExit
+        return
+    }
+
+    # `Restarting` or a non-zero exit means a service crashed at startup, which a
+    # longer wait cannot fix. `migrate` exits 0 by design, so `Exited (0)` is not
+    # a crash, and a running-but-unhealthy container is not matched either: it
+    # may still become healthy.
+    if ($statusText -match 'Restarting' -or $statusText -match 'Exited \([1-9]') {
+        Write-Host "A service crashed at startup (Restarting or a non-zero exit), not starting slowly." -ForegroundColor Red
+        Write-Host "Raising --wait-timeout will not help. Read the cause with '.\Makefile.ps1 logs <service>' (e.g. migrate, app, rq-worker, db)." -ForegroundColor Red
         $global:LASTEXITCODE = $upExit
         return
     }

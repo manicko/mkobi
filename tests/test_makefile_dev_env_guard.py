@@ -7,10 +7,12 @@ seconds" message. Two behaviours are pinned here:
 1. ``Assert-DevEnv`` reads .env itself and reports the exact variable that is
    missing, empty/whitespace-only, or a CHANGE_ME placeholder, before any
    compose call runs.
-2. ``Invoke-Up`` distinguishes a compose failure that happened before the health
-   phase (an interpolation error, the stack never started) from a genuine health
-   timeout (the stack started and did not come up). Only the second prints the
-   timeout message.
+2. ``Invoke-Up`` distinguishes three non-zero-up outcomes: a compose failure
+   that happened before the health phase (an interpolation error, the stack
+   never started), a startup crash (a service is ``Restarting`` or exited
+   non-zero), and a genuine health timeout (the stack started and did not come
+   up). Only the last prints the slow-start advice, and a startup crash tells the
+   operator that raising ``--wait-timeout`` will not help.
 
 These are behavioural tests, not source-text assertions: each one extracts the
 shipping function body from ``Makefile.ps1`` and executes it under ``pwsh``
@@ -228,6 +230,44 @@ def _invoke_up_harness() -> str:
     )
 
 
+def _invoke_up_failing_with_status(
+    ps_table: str, *, up_exit: int = 1, ps_exit: int = 0
+) -> str:
+    """Return an Invoke-Up run whose ``up`` fails and whose ``ps -a`` prints ``ps_table``.
+
+    The stub answers ``rm`` with success (so the pre-flight path is skipped),
+    ``ps -a`` with the supplied container status table, and everything else
+    (the ``up`` call) with a generic failure. The status table is a here-string,
+    so multi-line tables survive verbatim.
+
+    The ``ps`` branch requires ``-a``: without it Compose omits exited one-shots,
+    so the ``Exited`` detection would silently stop working. A missing ``-a``
+    therefore returns a distinguishable failure instead of a table.
+    """
+    return _invoke_up_harness() + (
+        "\nfunction docker {\n"
+        "    param([Parameter(ValueFromRemainingArguments=$true)] $CommandArgs)\n"
+        "    if ($CommandArgs -contains 'rm') { $global:LASTEXITCODE = 0; return }\n"
+        "    if ($CommandArgs -contains 'ps') {\n"
+        "        if (-not ($CommandArgs -contains '-a')) {\n"
+        "            Write-Output 'STUB-ERROR: ps called without -a'\n"
+        "            $global:LASTEXITCODE = 1\n"
+        "            return\n"
+        "        }\n"
+        "        Write-Output @'\n"
+        f"{ps_table}\n"
+        "'@\n"
+        f"        $global:LASTEXITCODE = {ps_exit}\n"
+        "        return\n"
+        "    }\n"
+        "    Write-Output 'Container mkobi-app-1 Error dependency failed to start'\n"
+        f"    $global:LASTEXITCODE = {up_exit}\n"
+        "}\n"
+        "Invoke-Up\n"
+        'Write-Output "EXIT=$LASTEXITCODE"\n'
+    )
+
+
 def test_invoke_up_reports_pre_health_interpolation_failure(tmp_path: Path) -> None:
     """A compose failure before the health phase never reports a timeout."""
     script = _invoke_up_harness() + (
@@ -275,23 +315,82 @@ Write-Output "EXIT=$LASTEXITCODE"
 
 
 def test_invoke_up_reports_genuine_health_timeout(tmp_path: Path) -> None:
-    """A stack that started and did not become healthy prints the timeout text."""
-    script = _invoke_up_harness() + (
-        """
-function docker {
-    param([Parameter(ValueFromRemainingArguments=$true)] $a)
-    if ($a -contains 'rm') { $global:LASTEXITCODE = 0; return }
-    Write-Output 'Container mkobi-app-1 Error dependency failed to start'
-    $global:LASTEXITCODE = 1
-}
-Invoke-Up
-Write-Output "EXIT=$LASTEXITCODE"
-"""
+    """A started stack without a startup crash prints the slow-start advice.
+
+    ``migrate`` legitimately exits 0, and a running-but-unhealthy container may
+    still recover, so neither is reported as a startup crash.
+    """
+    script = _invoke_up_failing_with_status(
+        "NAME                 STATUS\n"
+        "mkobi-migrate-1      Exited (0) 2 minutes ago\n"
+        "mkobi-app-1          Up 30 seconds (unhealthy)\n"
     )
     result = _run_pwsh(script, tmp_path)
     combined = result.stdout + result.stderr
     assert "did not become healthy within 180 seconds" in combined, combined
+    assert "mkobi-migrate-1" in combined, combined
+    assert "crashed at startup" not in combined, combined
+    assert "To allow a slow start" in combined, combined
     assert "EXIT=1" in result.stdout, combined
+
+
+def test_invoke_up_reports_restarting_as_startup_crash(tmp_path: Path) -> None:
+    """A Restarting service is a startup crash, not a slow start."""
+    script = _invoke_up_failing_with_status(
+        "NAME                 STATUS\n"
+        "mkobi-rq-worker-1    Restarting (1) 4 seconds ago\n"
+    )
+    result = _run_pwsh(script, tmp_path)
+    combined = result.stdout + result.stderr
+    assert "crashed at startup" in combined, combined
+    assert "not starting slowly" in combined, combined
+    assert "Raising --wait-timeout will not help" in combined, combined
+    assert "did not become healthy within" not in combined, combined
+    assert "To allow a slow start" not in combined, combined
+    assert "EXIT=1" in result.stdout, combined
+
+
+def test_invoke_up_reports_nonzero_exit_as_startup_crash(tmp_path: Path) -> None:
+    """An ``Exited (1)`` service is a startup crash, not a slow start."""
+    script = _invoke_up_failing_with_status(
+        "NAME                 STATUS\n"
+        "mkobi-app-1          Exited (1) 3 seconds ago\n"
+    )
+    result = _run_pwsh(script, tmp_path)
+    combined = result.stdout + result.stderr
+    assert "crashed at startup" in combined, combined
+    assert "Raising --wait-timeout will not help" in combined, combined
+    assert "did not become healthy within" not in combined, combined
+    assert "To allow a slow start" not in combined, combined
+    assert "EXIT=1" in result.stdout, combined
+
+
+def test_invoke_up_reports_unreadable_status(tmp_path: Path) -> None:
+    """A failed ``ps -a`` is reported distinctly, never as a timeout."""
+    script = _invoke_up_failing_with_status(
+        "Cannot connect to the Docker daemon", ps_exit=1
+    )
+    result = _run_pwsh(script, tmp_path)
+    combined = result.stdout + result.stderr
+    assert "Could not read container status" in combined, combined
+    assert "ps exited 1" in combined, combined
+    assert "did not become healthy within" not in combined, combined
+    assert "To allow a slow start" not in combined, combined
+    assert "EXIT=1" in result.stdout, combined
+
+
+def test_invoke_up_propagates_up_exit_code(tmp_path: Path) -> None:
+    """The caller gets ``up``'s own exit code, not a hard-coded 1."""
+    script = _invoke_up_failing_with_status(
+        "NAME                 STATUS\n"
+        "mkobi-app-1          Up 30 seconds (healthy)\n",
+        up_exit=2,
+    )
+    result = _run_pwsh(script, tmp_path)
+    combined = result.stdout + result.stderr
+    assert "docker compose up failed (exit 2)" in combined, combined
+    assert "did not become healthy within 180 seconds" in combined, combined
+    assert "EXIT=2" in result.stdout, combined
 
 
 def test_invoke_up_passes_through_on_success(tmp_path: Path) -> None:

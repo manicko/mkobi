@@ -926,11 +926,20 @@ message that names the exact problem — a missing file, a missing variable, an
 empty or whitespace-only value, or a `CHANGE_ME` placeholder (a warning only, the
 dev tier still starts). Because the check runs first, a broken `.env` is reported
 as the variable that is wrong instead of as a compose interpolation error followed
-by the misleading "did not become healthy within 180 seconds" message. A compose
-failure that happens before the health phase is also now reported as such; the
-health-timeout text is reserved for a stack that actually started and did not come
-up. Teardown targets (`down`, `clean`, `fullclean`) are deliberately not
-gated, so a stack can still be removed while `.env` is broken.
+by the misleading "did not become healthy within 180 seconds" message.
+
+An environment/interpolation failure is reported before the stack is started.
+Any other `up -d --wait` failure prints the project container status
+(`docker compose ps -a`) and distinguishes a startup crash from a genuinely slow
+start. A service that has `Exited` with a non-zero code or is `Restarting`
+crashed at startup, so raising `--wait-timeout` will not help; read the cause with
+`.\Makefile.ps1 logs <service>`. A stack whose containers are running but not yet
+healthy is reported as a genuinely slow start, with the timeout advice; if the
+status cannot be read (for example the Docker daemon is unreachable), that is
+reported instead. For example, an out-of-envelope value such as
+`MANAGED_BATCH__MAX_MEMBERS=700` (above the 657 declaration ceiling) crashes
+`app` and `rq-worker` at startup while `Settings()` is constructed. Teardown targets (`down`, `clean`, `fullclean`) are
+deliberately not gated, so a stack can still be removed while `.env` is broken.
 
 ## Security
 

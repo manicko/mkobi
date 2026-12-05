@@ -40,7 +40,10 @@ invocation remain the entry points.
   the application defaults and the previously implicit container limits.
 - **Application validation is final.** Invalid or incoherent values raise a
   validation error at settings construction; nothing clamps, falls back to a
-  permissive value or disables a bound.
+  permissive value or disables a bound. An out-of-envelope value (for example
+  `MANAGED_BATCH__MAX_MEMBERS=700`, above the **657** declaration ceiling) makes
+  `app` and `rq-worker` restart at startup; `.\Makefile.ps1 up` reports this as a
+  startup crash and `.\Makefile.ps1 logs rq-worker` shows the cause.
 
 ## Managed Batch Keys
 
@@ -363,11 +366,17 @@ DB_CPUS=2.0
   therefore needs a **fresh window**: an actor that already spent part of its
   hour on another batch can still be refused mid-transfer with HTTP 429 and
   `Retry-After`. The floor of 100 and the 3600-second window are internal
-  technical bounds owned by the code — the floor in
+  technical bounds owned by the code - the floor in
   `src/mkobi/models/ingestion_batch.py`, the window at the managed upload call
-  site — and neither is a deployment setting. The legacy single-file upload
+  site - and neither is a deployment setting. The legacy single-file upload
   route keeps its own separate `upload:{actor}` 100-per-hour quota and shares no
   counter with a managed batch.
+- **An out-of-envelope value crashes the stack at startup.** For example,
+  `MANAGED_BATCH__MAX_MEMBERS=700` exceeds the **657** declaration ceiling, so
+  `app` and `rq-worker` fail while `Settings()` is constructed and restart.
+  `.\Makefile.ps1 up` reports that a service crashed at startup (non-zero exit)
+  or is restarting, rather than a slow start; read the cause with
+  `.\Makefile.ps1 logs rq-worker`.
 - **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** For a new admission the cap
   also becomes its version 2 per-member bound, but the managed envelope still
   binds a full import: member/batch compressed and expanded bytes, intermediate
