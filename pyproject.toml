@@ -18,7 +18,7 @@ dependencies = [
     "pydantic>=2.6.4",
     "pydantic-settings[yaml]>=2.2.1",
     "sqlalchemy>=2.0.29",
-    "polars>=0.20.16",
+    "polars==2.2.0",
     "plotly>=5.20.0",
     "bcrypt>=5.0.0",
     "python-jose>=3.3.0",
