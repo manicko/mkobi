@@ -1,34 +1,56 @@
+---
+id: worktree-development
+domain: guides
+tags:
+  - worktree
+  - opencode
+  - worktrunk
+  - docker
+related:
+  - docker-guide
+  - run-guide
+---
+
 # Worktree development environment (Windows)
 
 | Responsibility | Owner |
 | --- | --- |
 | Worktree creation, registration, list refresh and removal | Native OpenCode. Project configuration selects `.worktrees` and disables the `worktrunk` strategy plugin. |
 | Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
-| Branch attachment and local environment | The OpenCode project startup command calls `Makefile.ps1 worktree-init`. It attaches a branch only when the new checkout is detached, then provisions local `.env` and locked dependencies. |
-| Review, commit, optional squash or rebase, pre-merge checks and integration | Git and Worktrunk CLI. The project has one `pre-merge` hook. Use an explicit target and keep the worktree. |
-| Runtime cleanup | Makefile, before OpenCode removes the worktree. `fullclean --yes --worktree-only` checks ownership and removes the associated containers, networks and volumes. |
+| Branch attachment and local environment | Operator or agent, manually after Desktop creates the worktree. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. Run `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. No OpenCode startup command is configured. |
+| Review, commit, optional squash or rebase, pre-merge checks and integration | Git and Worktrunk CLI. The project has one `pre-merge` hook (`Makefile.ps1 check`); there are no `pre-start` or `pre-remove` hooks. Use an explicit target and keep the worktree. |
+| Runtime cleanup | Operator, explicitly before OpenCode removes the worktree; native Desktop removal runs no Makefile cleanup. `fullclean --yes --worktree-only` checks ownership and removes the associated containers, networks and volumes. |
 
 ## OpenCode setup and routine workflow
 
 1. In the primary mkobi checkout, keep the project-level `-worktrunk` entry in
    `.opencode/opencode.jsonc`. The global plugin can serve other repositories.
    `git-wt.exe` remains available for mkobi Git operations.
-2. Set the OpenCode project's workspace startup command to this single line.
+2. There is no OpenCode startup command. `.opencode/opencode.jsonc` has no
+   `commands` or `start` key, so provisioning is a manual step. After Desktop
+   creates the worktree, open a terminal in that worktree and run:
 
    ```powershell
    pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-init
    ```
 
 3. Create a worktree in Desktop and explicitly select the intended starting
-   branch. The selected commit must contain the Makefile target. Check the
-   resulting path, branch and environment with `Makefile.ps1 stack-info --json`.
-   Rerun `worktree-init` from the existing worktree after a recoverable failure.
+   ref. Desktop runs `git worktree add --detach`, so the new checkout starts
+   DETACHED at that commit and has no branch until `worktree-init` attaches one.
+   The selected commit must contain the Makefile target. After `worktree-init`,
+   check the resulting path, branch and environment with
+   `Makefile.ps1 stack-info --json`. Rerun `worktree-init` from the existing
+   worktree after a recoverable failure.
 4. Commit the intended changes. Invoke `/finish feat/react` for the current
    integration branch, or supply another explicit local target. The equivalent
    shell command is `Makefile.ps1 worktree-finish feat/react`. Worktrunk runs
-   the project check and integrates the committed changes with `--no-remove`.
-   An isolated check migrates its test database before checking schema drift.
-   After verifying integration, Makefile cleans the worktree's Docker stacks.
+   the single `pre-merge` hook (`Makefile.ps1 check`) and integrates the
+   committed changes with `--no-remove`; there are no `pre-start` or
+   `pre-remove` hooks. `worktree-finish` resolves Worktrunk from `git-wt` on
+   PATH or `$env:WORKTRUNK_BIN`; both `wt` and `git-wt` v0.83.0 are currently on
+   PATH. An isolated check migrates its test database before checking schema
+   drift. After verifying integration, `worktree-finish` runs
+   `fullclean --yes --worktree-only` and cleans the worktree's Docker stacks.
 5. Move the session to the target checkout and close terminals using the source
    path. Wait for the session move to take effect before removing the worktree
    through OpenCode without force. After removal, verify the source branch is
@@ -36,10 +58,16 @@
    if that branch still exists. A refused branch deletion leaves it available.
 
 `/finish` deliberately uses a second turn or a separate Desktop action for
-removal. Native removal is an explicit operation and has no mkobi Compose
-cleanup hook. For an abandoned worktree, review the Git state and use the
-scoped cleanup command before removing it. The root `.env` is private to that
-checkout. Share individual ignored fixture files only with a reviewed allowlist.
+removal. Native removal is an explicit operation and does not run
+`Makefile.ps1` cleanup. Either complete `worktree-finish`, which runs
+`fullclean` after integration, or, for an abandoned worktree, review the Git
+state and run `fullclean --yes --worktree-only` before removing it through
+Desktop. The root `.env` is private to that checkout. Share individual ignored
+fixture files only with a reviewed allowlist.
+
+The lifecycle is manual: Desktop create (detached) -> `worktree-init` -> work ->
+`worktree-finish` (single `pre-merge` `check`, integrates with `--no-remove`,
+cleans stacks) or `fullclean --yes --worktree-only` -> remove via Desktop.
 
 See the [OpenCode plugin controls](https://opencode.ai/docs/plugins/#control),
 [worktree and session tools](https://opencode.ai/docs/tools/) and
@@ -173,8 +201,10 @@ mounted into a container beyond the environment file Compose already reads.
 - **OpenCode Desktop**: owns `.worktrees` placement and branch lifecycle. The
   Makefile does not read Desktop configuration; run it with the absolute path of
   the worktree's `Makefile.ps1`.
-- **Worktrunk**: runs the `check` hook before CLI merge. OpenCode's startup
-  and explicit cleanup steps own the rest of the lifecycle.
+- **Worktrunk**: runs the single `pre-merge` `check` hook before CLI merge. The
+  operator's manual `worktree-init` and explicit `worktree-finish` or
+  `fullclean --yes --worktree-only` steps own provisioning and cleanup; there
+  are no `pre-start` or `pre-remove` hooks.
 - **Both**: use `stack-info --json` as the identity/readiness record. Do not set
   `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `-p`, ports or `IMAGE_TAG` in a hook.
 - `MKOBI_STACK_NAMESPACE` and `MKOBI_STACK_PORT_BASE` are the only tooling
