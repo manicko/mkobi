@@ -320,7 +320,7 @@ tokens and across workers in one run.
 
 The drain is not a broker wipe, but a run leaves no key of its own.
 Removing the job ids deletes each job's hash (`rq:job:<id>`) and its per-job
-result stream (`rq:results:<id>`). RQ 2.9 additionally records every completed
+result stream (`rq:results:<id>`). RQ additionally records every completed
 job in a **queue-scoped** registry sorted set, `rq:finished:<queue>` (here
 `rq:finished:mkobi_test_<run token>`, one key per queue). RQ writes it without an
 expiry, scores the member ahead of the current time, and prunes it only through

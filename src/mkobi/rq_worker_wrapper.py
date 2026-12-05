@@ -40,6 +40,18 @@ BASE_DELAY_SECONDS = 2
 # worker's heartbeat is refreshed only once per dequeue iteration, whose timeout
 # is ``worker_ttl - 15``, so a legitimately idle worker can present a heartbeat
 # nearly ``worker_ttl`` seconds old.
+#
+# RQ 3 adds a second TTL path while a job executes:
+# ``BaseWorker.maintain_heartbeats`` calls ``heartbeat(job_monitoring_interval +
+# 60)`` (90 s with the default 30 s interval) and refreshes ``last_heartbeat``
+# every ``job_monitoring_interval``. That hash TTL is shorter than
+# ``worker_ttl + 60`` during a job, but it is refreshed far more often, so a live
+# executing worker always presents a heartbeat well inside this bound. RQ 3 also
+# writes a separate ``rq:execution:*`` namespace for in-flight executions, and
+# on 3.0.1 ``maintain_heartbeats`` restores the worker hash
+# (``hset(self.key, mapping=self.serialize())``) when a heartbeat finds it had
+# expired. The 480 s bound therefore remains the correct liveness ceiling for
+# both the idle and the executing path; only this explanation is version-specific.
 WORKER_LIVENESS_TTL_SECONDS = DEFAULT_WORKER_TTL + 60
 
 
@@ -128,12 +140,14 @@ def check_worker_registered() -> bool:
 
     The hash can legitimately contain ``last_heartbeat`` and nothing else. RQ's
     ``Worker.heartbeat`` is a bare single-field ``hset(self.key,
-    'last_heartbeat', ...)`` which recreates the key when it has expired, and the
-    idle path (``dequeue_job_and_maintain_ttl`` -> ``heartbeat``) has no recovery
-    step that rewrites ``state`` or ``queues`` - only ``register_birth`` and
-    ``maintain_heartbeats`` ever write those. So an expired-then-revived live
-    worker has exactly a bare ``{last_heartbeat}`` hash and ``state`` / ``queues``
-    must not be required.
+    'last_heartbeat', ...)`` which recreates the key when it has expired. On
+    RQ 3, ``maintain_heartbeats`` (the executing path) restores the full hash
+    when it finds the key had expired, but the idle path
+    (``dequeue_job_and_maintain_ttl`` -> ``heartbeat``) still has no recovery
+    step, and ``register_birth`` is the only other writer of ``state`` /
+    ``queues``. So an idle worker that outlives its hash can still present a
+    bare ``{last_heartbeat}`` hash and ``state`` / ``queues`` must not be
+    required.
 
     The heartbeat age is judged against ``worker_ttl + 60``: that is the TTL
     ``heartbeat`` itself sets on the key, so a heartbeat older than it proves the

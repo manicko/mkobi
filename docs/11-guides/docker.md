@@ -473,6 +473,35 @@ aggregation). It is part of the base stack, not a production-only service.
 > that enqueues onto Redis. See
 > [Task Queue Migration](./task-queue-migration.md) for the historical plan.
 
+#### Switching the RQ version on a clean queue
+
+The producer (`app`) and the consumer (`rq-worker`) must run the same RQ
+version; a 2.9 producer with a 3.0 worker (or the reverse) is not supported.
+The switch is a lock and image change only, so the queue must be empty first.
+
+1. Confirm no jobs are pending:
+
+   ```powershell
+   docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec redis redis-cli LLEN rq:queue:default
+   ```
+
+   Let the worker drain any non-zero length before switching.
+
+2. Rebuild both Python services from the current `uv.lock` and recreate them:
+
+   ```powershell
+   docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml build app rq-worker
+   docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml up -d app rq-worker
+   ```
+
+   The `rq-worker` healthcheck must report a registered worker with a fresh
+   heartbeat before the queue is used again. `migrate` is unaffected: it runs
+   `alembic upgrade head` and does not import the RQ seam.
+
+3. **Rollback to rq 2.9.1** is the same procedure with the previous lock:
+   restore the `uv.lock` revision that pins `rq 2.9.1`, rebuild `app` and
+   `rq-worker`, and recreate them on an empty queue. No job data is migrated.
+
 ### Nginx Reverse Proxy
 
 Optional production reverse proxy, and the only service gated by the

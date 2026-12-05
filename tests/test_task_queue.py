@@ -23,6 +23,8 @@ from rq.worker import SimpleWorker
 
 import mkobi.core.task_queue as task_queue
 from mkobi.config import clear_config_cache, get_config
+from mkobi.models.enums import ErrorCode, IngestionDeliveryStatus
+from mkobi.models.ingestion_batch import batch_job_id
 from tests.conftest import TEST_RUN_QUEUE_NAME
 
 
@@ -86,7 +88,7 @@ def _drain_owned_jobs(
     touched queue's finished registry so the run leaves no key of its own.
 
     The finished registry is queue-scoped (``rq:finished:<queue>``, one key per
-    queue) and never expires on its own: RQ 2.9 scores each member with the
+    queue) and never expires on its own: RQ scores each member with the
     result TTL in the future and only ``FinishedJobRegistry.cleanup()``, which
     no worker calls, removes it. The id is removed by member, not by score, so
     the future-scored member cannot survive; once emptied, the touched key is
@@ -104,7 +106,7 @@ def _drain_owned_jobs(
             for finished_key in finished_keys:
                 connection.zrem(finished_key, job_id)
             connection.delete(f"rq:job:{job_id}")
-            # RQ 2.9 records the outcome in a per-job result stream.
+            # RQ records the outcome in a per-job result stream.
             connection.delete(f"rq:results:{job_id}")
             connection.execute()
     # Drop the touched keys once they are empty. An empty sorted set is itself
@@ -160,7 +162,7 @@ class TestQueueReceivesJob:
             assert processed is True
             assert queue.get_job_ids() == []
             assert fetched.get_status(refresh=True) == rq.job.JobStatus.FINISHED
-            # RQ 2.9 writes the outcome to a per-job result stream; the return
+            # RQ writes the outcome to a per-job result stream; the return
             # value is read back from it, so this proves the result travelled
             # through the real broker rather than surviving in local state.
             latest = fetched.latest_result()
@@ -263,6 +265,101 @@ class TestDeliveryGraceCoversStatementTimeout:
 
         monkeypatch.setattr(task_queue, "get_config", refuse)
         assert task_queue.delivery_grace_covers(30) is True
+
+
+class TestDeliveryStateNormalization:
+    """RQ 3 added two waiting states; the seam must normalize them, not fail.
+
+    ``_inspect_batch_delivery`` maps a closed ``JobStatus`` set. RQ 3.0.1 adds
+    ``RATE_LIMITED`` and ``READY_TO_ENQUEUE``; both mean "not yet running", so
+    they must normalize to ``PENDING`` instead of raising the unverifiable-state
+    error on the reconciliation path. A state the mapping still does not know
+    must remain an error rather than be silently treated as terminal, and the
+    identity / unavailable-is-never-missing guarantees must not weaken.
+    """
+
+    @staticmethod
+    def _enqueue_identity(
+        queue: rq.Queue,
+        batch_id,
+        generation: int = 1,
+        args: tuple | None = None,
+    ) -> str:
+        """Enqueue a job carrying the managed-batch identity this seam verifies."""
+        job_id = batch_job_id(batch_id, generation)
+        queue.enqueue(
+            task_queue.BATCH_WORKER_FUNCTION,
+            *(args if args is not None else (str(batch_id), generation)),
+            job_id=job_id,
+        )
+        return job_id
+
+    @pytest.mark.parametrize(
+        "status",
+        [rq.job.JobStatus.RATE_LIMITED, rq.job.JobStatus.READY_TO_ENQUEUE],
+    )
+    def test_new_waiting_states_normalize_to_pending(self, coherent_config, status):
+        """Both RQ 3 waiting states are observed as PENDING, not a failure."""
+        queue = task_queue.get_rq_queue()
+        batch_id = uuid4()
+        job_id = self._enqueue_identity(queue, batch_id)
+        try:
+            rq.job.Job.fetch(job_id, connection=queue.connection).set_status(status)
+            observation = task_queue._inspect_batch_delivery(batch_id, 1, job_id)
+            assert observation.status is IngestionDeliveryStatus.PENDING
+        finally:
+            _drain_owned_jobs(
+                queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
+            )
+
+    def test_a_state_the_mapping_does_not_know_stays_unverifiable(self, coherent_config):
+        """A known-but-unmapped state is an error, never a terminal reading."""
+        queue = task_queue.get_rq_queue()
+        batch_id = uuid4()
+        job_id = self._enqueue_identity(queue, batch_id)
+        try:
+            rq.job.Job.fetch(job_id, connection=queue.connection).set_status(
+                rq.job.JobStatus.CREATED
+            )
+            with pytest.raises(task_queue.AppException) as exc_info:
+                task_queue._inspect_batch_delivery(batch_id, 1, job_id)
+            assert exc_info.value.code is ErrorCode.FILE_PROCESSING_ERROR
+        finally:
+            _drain_owned_jobs(
+                queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
+            )
+
+    def test_identity_mismatch_is_still_rejected(self, coherent_config):
+        """A job with the expected id but a different payload is not this batch."""
+        queue = task_queue.get_rq_queue()
+        batch_id = uuid4()
+        job_id = self._enqueue_identity(
+            queue, batch_id, args=("someone-else", 1)
+        )
+        try:
+            with pytest.raises(task_queue.AppException) as exc_info:
+                task_queue._inspect_batch_delivery(batch_id, 1, job_id)
+            assert exc_info.value.code is ErrorCode.INVALID_TRANSITION
+        finally:
+            _drain_owned_jobs(
+                queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
+            )
+
+    @pytest.mark.asyncio
+    async def test_unavailable_broker_is_error_never_missing(
+        self, coherent_config, monkeypatch
+    ):
+        """A broker failure is an unverifiable outcome, never a MISSING reading."""
+        batch_id = uuid4()
+        job_id = batch_job_id(batch_id, 1)
+
+        def unavailable(*_args, **_kwargs):
+            raise redis.exceptions.ConnectionError("broker unreachable")
+
+        monkeypatch.setattr(task_queue.Job, "fetch", unavailable)
+        with pytest.raises(task_queue.AppException) as exc_info:
+            await task_queue.inspect_batch_delivery(batch_id, 1, job_id)
+        assert exc_info.value.code is ErrorCode.FILE_PROCESSING_ERROR
 
 
 class TestEnqueueFailureSurface:
@@ -397,7 +494,7 @@ def test_drain_clears_the_owned_finished_registry_and_spares_the_neighbour(
 ):
     """The drain removes this run's finished-registry key, never another run's.
 
-    RQ 2.9 adds every processed job to the queue-scoped ``rq:finished:<queue>``
+    RQ adds every processed job to the queue-scoped ``rq:finished:<queue>``
     registry and never expires the key (TTL -1; no worker calls
     ``FinishedJobRegistry.cleanup()``), so without an explicit removal a run
     leaves one permanent key per queue it touched. This test observes the real

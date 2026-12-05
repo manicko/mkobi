@@ -649,9 +649,16 @@ app tier. RQ's own `setup_loghandlers` short-circuits on the resulting root
 handler, so no idempotence guard is needed.
 
 **Worker-liveness TTL.** `WORKER_LIVENESS_TTL_SECONDS = DEFAULT_WORKER_TTL + 60`
-= **420 + 60 = 480 s** (rq 2.9.1, `DEFAULT_WORKER_TTL = 420`). The healthcheck
+= **420 + 60 = 480 s** (rq 3.0.1, `DEFAULT_WORKER_TTL = 420`). The healthcheck
 judges a registered worker's `last_heartbeat` against this, so a heartbeat older
-than the hash's own TTL proves the hash has expired.
+than the hash's own TTL proves the hash has expired. RQ 3 also shortens the
+**worker hash** TTL while a job executes: `maintain_heartbeats` calls
+`heartbeat(job_monitoring_interval + 60)` (90 s at the default 30 s interval)
+and refreshes `last_heartbeat` every interval, so the executing hash is renewed
+far inside the 480 s bound. RQ 3 records each in-flight execution under a
+separate `rq:execution:*` namespace and, on 3.0.1, restores an expired worker
+hash during the executing path; the idle path still writes only
+`last_heartbeat`. The 480 s ceiling therefore applies to both paths.
 
 **Published ceiling, with its measurement conditions.** The ceiling is the
 **one replica** above, measured under the `rq-worker` container's applied limit

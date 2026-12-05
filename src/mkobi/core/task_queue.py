@@ -147,7 +147,18 @@ def _inspect_batch_delivery(batch_id: UUID, generation: int, job_id: str) -> Del
             or job.kwargs or job.origin != DEFAULT_QUEUE_NAME):
         raise AppException(code=ErrorCode.INVALID_TRANSITION, detail="Managed batch delivery identity mismatch")
     status = job.get_status(refresh=True)
-    if status in (JobStatus.QUEUED, JobStatus.DEFERRED, JobStatus.SCHEDULED):
+    # RQ 3 added ``RATE_LIMITED`` and ``READY_TO_ENQUEUE``. Both mean the job
+    # exists and is not running yet, exactly like ``QUEUED``/``DEFERRED``, so
+    # they normalize to the waiting state. Any other status (a future RQ
+    # addition, or a known-but-unmapped one) stays unverifiable rather than
+    # being read as terminal.
+    if status in (
+        JobStatus.QUEUED,
+        JobStatus.DEFERRED,
+        JobStatus.SCHEDULED,
+        JobStatus.RATE_LIMITED,
+        JobStatus.READY_TO_ENQUEUE,
+    ):
         normalized = IngestionDeliveryStatus.PENDING
     elif status == JobStatus.STARTED:
         normalized = IngestionDeliveryStatus.RUNNING
@@ -159,7 +170,7 @@ def _inspect_batch_delivery(batch_id: UUID, generation: int, job_id: str) -> Del
 
 
 def _ensure_batch_delivery(batch_id: UUID, generation: int, job_id: str, timeout_seconds: int) -> DeliveryObservation:
-    """RQ2.9 atomically saves/enqueues one persisted unique identity.
+    """RQ atomically saves/enqueues one persisted unique identity.
 
     ``timeout_seconds`` is the worker's *managed* deadline; the broker timeout is
     :func:`managed_delivery_timeout` of it, so RQ fires strictly after the worker
