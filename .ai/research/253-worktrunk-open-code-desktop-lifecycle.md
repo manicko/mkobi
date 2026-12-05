@@ -5,6 +5,12 @@
 - **Evidence root:** `.ai/tmp/253-env/20261205-174105/`
 - **Report date:** 2026-12-05
 
+The operator starts agents in new OpenCode Desktop worktrees and reports that
+branches are created in the normal workflow. Desktop session creation, movement
+and removal are operator actions. This archived task records checks an agent
+can perform in an existing worktree. The Desktop cases below record the limits
+of the original run. They do not require another Desktop verification agent.
+
 ## Revision and environment
 
 **Revision under test:** `5e9242635a9440d7fc57c8023ebd7e096c6fbae0` — "merge: report dev-stack
@@ -45,9 +51,9 @@ Evidence: `preflight.txt`, `step1-config.txt`, `step3-stack-info.json`.
 
 | # | Case (task item / acceptance) | Verdict | Basis |
 |---|-------------------------------|---------|-------|
-| 1 | Versions, Worktrunk plugin mask `["-worktrunk"]`, `worktree.directory=.worktrees`, no `commands.start`, pre-merge hook approval | **PASS** | CLI/Makefile evidence |
+| 1 | Versions, Worktrunk plugin mask `["-worktrunk"]`, `worktree.directory=.worktrees`, pre-merge hook approval | **PASS** | CLI/Makefile evidence. The project startup setting was not inspected. |
 | 2 | Two Desktop-created worktrees: `.worktrees` paths, native creation, attached branches, starting revisions | **BLOCKED** | Desktop UI not driveable by agent |
-| 3 | First command after `worktree-init` / working directory readiness | **BLOCKED** | No `commands.start` configured |
+| 3 | First command after `worktree-init` / working directory readiness | **NOT OBSERVED** | The agent joined an existing worktree. |
 | 4 | `stack-info --json`: `.env`, deps, distinct project names, distinct ports | **PASS** | `stack-info.json` |
 | 5 | `init` idempotency (rerun → unchanged) | **PASS** | hash identical |
 | 6 | Controlled provisioning failure + successful retry | **PASS** | exit 1 then exit 0 |
@@ -88,11 +94,11 @@ produces a **detached HEAD**; a branch is attached only by subsequently running
 3. In that directory run `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-init` to
    attach a branch and provision.
 
-### 3. First command after `worktree-init` / cwd — BLOCKED
-No `commands.start` exists in `.opencode/opencode.jsonc`, so OpenCode does not auto-run any command
-on session start; there is no "first command" to observe for readiness or working directory. This
-case cannot be satisfied by configuration as shipped and is recorded **BLOCKED** pending an explicit
-operator-run command or a configured `commands.start`.
+### 3. First command after `worktree-init` / cwd - NOT OBSERVED
+The agent entered an existing worktree. It verified the working directory and
+readiness with `stack-info --json`. That confirms the state of this checkout at
+the time of the check. The run contains no observation of the first command or
+the timing of the workspace startup hook.
 
 ### 4. `stack-info --json` — PASS
 `step3-stack-info.json`:

@@ -184,8 +184,10 @@ mounted into a container beyond the environment file Compose already reads.
 ## Current limitations
 
 - The bundled OpenCode CLI and Worktrunk passed the two-stack Docker probe.
-  Direct Desktop UI behavior, the full development-stack matrix and THEISS
-  are tracked in [task 247](../../.ai/tasks/todo/247-validate-worktree-development-environment.yaml).
+  The operator creates worktrees and manages sessions in Desktop. Agents
+  verify their environment and Git state from the checkout assigned to them.
+  The [task 253 report](../../.ai/research/253-worktrunk-open-code-desktop-lifecycle.md)
+  records agent-side verification and operator observations.
 - Main keeps its historical project names by design. A second primary clone that
   is not nested inside the live checkout must set `MKOBI_STACK_NAMESPACE` or be
   placed under the live checkout to avoid identity collision; the ownership

@@ -9,7 +9,7 @@
 | [244](../tasks/done/244-evaluate-opencode-native-worktrees_DONE.yaml) | Researcher A, OpenCode native PoC and A evidence | Start alongside 245 and 246 | Official references, Windows lifecycle evidence, PoC files and Makefile hook requirements |
 | [245](../tasks/done/245-evaluate-worktrunk-integration_DONE.yaml) | Researcher B, Worktrunk PoC and B evidence | Start alongside 244 and 246 | Same evidence for B, including the exact Desktop steps and install requirements |
 | [246](../tasks/done/246-implement-worktree-aware-makefile_DONE.yaml) | Implementor, Makefile and supporting project files | Audit and edit in parallel with both researchers | Reviewable candidate revision or patch, stable provisioning interface, command and resource inventory, scoped test evidence |
-| [247](../tasks/done/247-validate-worktree-development-environment_DONE.yaml) | Initial comparison and validation | Archived and superseded by [253](../tasks/todo/253-verify-worktrunk-opencode-desktop-lifecycle.yaml) | Historical evidence and unresolved risks |
+| [247](../tasks/done/247-validate-worktree-development-environment_DONE.yaml) | Initial comparison and validation | Archived and followed by [253](../tasks/done/253-verify-worktrunk-opencode-desktop-lifecycle_DONE.yaml) | Historical evidence and unresolved risks |
 
 ## Risk assessment
 
@@ -55,4 +55,4 @@ For each live check, record the case, tool/version, revision, command or Desktop
 | Lifecycle interface | 246 published a provisional interface in its `.ai/tmp/246-lifecycle-interface.md`. Codex forwarded the same draft to both research clones. Implementation and integration evidence are pending. |
 | Integrated candidate | `f231339` in `.ai/tmp/worktree-evaluation-84/246-candidate`, based on `f60425a`. Both PoCs call the candidate's `init`, `stack-info --json` and `fullclean --yes` interface. |
 | Host test slot | Released after the sequential two-stack Docker probe. Both temporary stacks were removed. The inventory of each primary project matched before and after. |
-| Acceptance | The [244](../research/244-opencode-native-worktrees.md), [245](../research/245-worktrunk-integration.md), [246](../research/246-worktree-aware-makefile.md) and [247](../research/247-worktree-development-validation.md) reports preserve the original evidence. [Task 253](../tasks/todo/253-verify-worktrunk-opencode-desktop-lifecycle.yaml) owns direct Desktop validation of the current workflow. |
+| Acceptance | The [244](../research/244-opencode-native-worktrees.md), [245](../research/245-worktrunk-integration.md), [246](../research/246-worktree-aware-makefile.md) and [247](../research/247-worktree-development-validation.md) reports preserve the original evidence. The [253 report](../research/253-worktrunk-open-code-desktop-lifecycle.md) records agent-side checks. The operator creates worktrees and manages sessions in Desktop through the normal workflow. |
