@@ -66,7 +66,7 @@ jobs:
       - name: Verify the toolchain contract
         run: |
           set -euo pipefail
-          test "$(uv --version)" = "uv ${UV_VERSION}"
+          test "$(uv --version | awk '{print $2}')" = "${UV_VERSION}"
           test "$(node --version)" = "v${NODE_VERSION}"
           test "$(npm --version)" = "${NPM_VERSION}"
           test "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "${PYTHON_VERSION}"
@@ -102,13 +102,6 @@ jobs:
         if: always()
         run: pwsh -NoProfile -File ./Makefile.ps1 fe-build
 
-      - name: Tear down the development stack
-        if: always()
-        run: |
-          docker compose -p mkobi --env-file .env \
-            -f docker/docker-compose.yml -f docker/docker-compose.override.yml \
-            down -v --remove-orphans || true
-
   ci-backend-tests:
     name: ci-backend-tests
     runs-on: ubuntu-24.04
@@ -137,7 +130,7 @@ jobs:
       - name: Verify the toolchain contract
         run: |
           set -euo pipefail
-          test "$(uv --version)" = "uv ${UV_VERSION}"
+          test "$(uv --version | awk '{print $2}')" = "${UV_VERSION}"
           test "$(node --version)" = "v${NODE_VERSION}"
           test "$(npm --version)" = "${NPM_VERSION}"
           test "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "${PYTHON_VERSION}"

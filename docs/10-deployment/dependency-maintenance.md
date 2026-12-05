@@ -355,7 +355,7 @@ The workflow declares the qualified toolchain in top-level `env` and asserts it 
 
 | Variable | Value | Asserted by |
 | --- | --- | --- |
-| `UV_VERSION` | `0.11.16` | `test "$(uv --version)" = "uv $UV_VERSION"` |
+| `UV_VERSION` | `0.11.16` | `test "$(uv --version \| awk '{print $2}')" = "$UV_VERSION"` |
 | `NODE_VERSION` | `24.23.0` | `test "$(node --version)" = "v$NODE_VERSION"` |
 | `NPM_VERSION` | `11.21.3` | `test "$(npm --version)" = "$NPM_VERSION"` |
 | `PYTHON_VERSION` | `3.12` (family, not patch) | `python3 -c "... sys.version_info[:2] ..."` |
@@ -388,9 +388,10 @@ GitHub renders a check as `<workflow name> / <job name>`; the workflow is named 
 ### Compose stacks, image builds and teardown
 
 - A CI clone is a normal checkout, so the Makefile reports `Isolated = false` and uses the documented project names `mkobi` (development/tools) and `mkobi-test` (test stack). The workflow passes those project names explicitly; it does not invent a CI-only project.
-- The development stack builds the `tools` image and the test stack builds `test-app` and `test-migrate` from the checked-out tree, so the gates grade the candidate revision, not a prebuilt image.
+- The static/frontend job runs host-side `uv` and `npm` gates against the frozen locks and does not start a Compose project; its `lint`/`typecheck` tool containers are short-lived `docker compose run --rm` invocations, so there is no stack to tear down.
+- The test stack builds `test-app` and `test-migrate` from the checked-out tree, so the gates grade the candidate revision, not a prebuilt image.
 - `migration-check` runs `alembic check`; on a non-isolated clone that does not migrate `bidb_test`, which is why the explicit `test-migrate` upgrade step precedes it. A lock refusal surfaces as a migration verdict, not a drift verdict.
-- Every job ends with an `if: always()` teardown that removes the project it touched with `down -v --remove-orphans`, including on failure. The development teardown passes `--env-file .env` and `|| true`; the test teardown targets `mkobi-test`.
+- Only the backend job starts the Compose test stack and tears down `mkobi-test`; it ends with an `if: always()` teardown using `down -v --remove-orphans`, including on failure.
 
 ### Local evidence and hosted-pilot criteria
 
