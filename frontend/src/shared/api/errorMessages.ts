@@ -19,6 +19,7 @@ export const sharedErrorMessages: Record<ErrorCode, string> = {
   [ErrorCode.INTERNAL_ERROR]: 'Internal server error',
   [ErrorCode.SERVICE_UNAVAILABLE]: 'Service temporarily unavailable',
   [ErrorCode.RATE_LIMIT_EXCEEDED]: 'Rate limit exceeded. Please try again later.',
+  [ErrorCode.METHOD_NOT_ALLOWED]: 'This action is not supported here',
   // Authentication errors (fallback defaults)
   [ErrorCode.AUTHENTICATION_FAILED]: 'Authentication failed',
   [ErrorCode.TOKEN_REVOKED]: 'Token revoked',

@@ -426,10 +426,10 @@ def create_app() -> FastAPI:
                 "type": "postgresql",
             }
 
-        # Check if static files are mounted. The path and the verdict come from
-        # the one helper the mount itself uses, so this component can never
-        # report a directory the mount does not serve (ART-007). The absolute
-        # path is not disclosed; only the servability verdict.
+        # Check if the frontend bundle is servable. The path and the verdict come
+        # from the one helper the fallback itself uses, so this component can
+        # never report a directory the fallback does not serve (ART-007). The
+        # absolute path is not disclosed; only the servability verdict.
         _bundle_dir, bundle_available = resolve_frontend_bundle()
         components["static_files"] = {
             "status": (
@@ -495,9 +495,10 @@ def create_app() -> FastAPI:
         return health_status
 
     # Root endpoint: API identification, documented in
-    # docs/05-health/health-api.md §3. Registered before the SPA mount so the
-    # exact "/" path returns JSON regardless of bundle presence; the mount
-    # still serves client-side deep links (e.g. /dashboards/42).
+    # docs/05-health/health-api.md §3. It is a registered route, so it is
+    # dispatched before the post-routing SPA fallback and the exact "/" path
+    # returns JSON regardless of bundle presence; the fallback still serves
+    # client-side deep links (e.g. /dashboards/42).
     @application.get("/", tags=["health"])
     async def root() -> dict[str, str]:
         """Return basic API identification information.
@@ -533,11 +534,11 @@ def resolve_frontend_bundle() -> tuple[Path, bool]:
     on this: it sets ``WORKDIR /app`` so the relative default resolves to the
     bundle it copied there. The bundle is servable only when the directory
     exists *and* carries an ``index.html``, which is exactly the condition the
-    catch-all mount below requires.
+    post-routing fallback below requires.
 
-    Both the mount in :func:`_setup_static_files` and the ``static_files``
-    component of ``/health/detailed`` call this one helper, so the route table
-    and the health verdict cannot drift apart (ART-007).
+    Both the fallback installed in :func:`_setup_static_files` and the
+    ``static_files`` component of ``/health/detailed`` call this one helper, so
+    the route table and the health verdict cannot drift apart (ART-007).
 
     Returns:
         tuple[Path, bool]: The resolved bundle directory and whether it is
@@ -548,87 +549,123 @@ def resolve_frontend_bundle() -> tuple[Path, bool]:
     return static_dir, static_dir.is_dir() and index_path.is_file()
 
 
-def _setup_static_files(application: FastAPI) -> None:
-    """Sets up static file serving for React SPA.
+# Marker attribute set on the post-routing SPA fallback so the route table can
+# be inspected without relying on bound-method identity (TOPO-206). The fallback
+# replaces the router's built-in 404 handler only when a bundle is servable.
+_SPA_FALLBACK_MARKER: Final[str] = "_mkobi_spa_fallback"
 
-    Mounts static files from the configured frontend bundle with SPA fallback
-    enabled, but only when the shared bundle predicate reports the bundle
-    servable. Uses custom SPAStaticFiles class to serve index.html for
-    non-existent paths, enabling proper client-side routing for the React
-    application.
+
+def _setup_static_files(application: FastAPI) -> None:
+    """Install the post-routing SPA/static fallback for the React frontend.
+
+    The fallback is installed on ``application.router.default`` rather than as a
+    catch-all ``Mount`` at ``/``. Starlette 1.3.1 runs the router's route loop -
+    including partial (method-mismatch) matches that raise a 405 with an ``Allow``
+    header - *before* it calls ``router.default`` (``starlette/routing.py``
+    ``Router.app``). A ``Mount`` at ``/`` used to full-match every request and
+    outrank a partial API match, so ``POST`` to a ``GET`` route answered 405
+    without the framework ``Allow`` header, or the SPA shell answered where the
+    API should have. Moving the dispatch to ``router.default`` lets real routes
+    and partial API matches complete first, exactly as the finding requires.
+
+    Nothing is installed when the shared ``resolve_frontend_bundle()`` predicate
+    reports the bundle unservable, so the router keeps its built-in 404 handler.
     """
     from starlette.staticfiles import StaticFiles as BaseStaticFiles
     from starlette.responses import FileResponse
     from starlette.exceptions import HTTPException
+    from starlette.types import Receive, Scope, Send
     from mkobi.utils.exceptions import NotFoundException
 
     static_dir, bundle_available = resolve_frontend_bundle()
     index_path = static_dir / "index.html"
 
-    # Only register static files and SPA fallback when the shared predicate
-    # reports the bundle servable - the same predicate /health/detailed reports.
-    if bundle_available:
-        logger.info("Mounting static files from %s", static_dir)
-
-        # Top-level path segments the client-side router (frontend/src/app/routes.tsx)
-        # owns. Real files are served from disk before this list is consulted, so it
-        # enumerates route segments only, never asset prefixes (`/assets/*`,
-        # `/favicon.svg`). Paths in StaticFiles context arrive without a leading slash.
-        SPA_TOP_LEVEL_SEGMENTS = frozenset(
-            {"login", "register", "dashboards", "dashboard", "admin", "profile"}
-        )
-
-        # Custom StaticFiles that falls back to index.html for SPA-owned paths.
-        class SPAStaticFiles(BaseStaticFiles):
-            """StaticFiles subclass that serves index.html for SPA-owned paths.
-
-            This enables proper SPA routing where the React router handles
-            client-side navigation after the initial index.html is served.
-
-            Real files are served first. The SPA shell is reserved for paths
-            whose first segment the client router owns; API paths and any other
-            undeclared path answer an RFC 7807 404 instead.
-            """
-
-            async def get_response(self, path: str, scope: dict[str, Any]) -> Any:
-                """Override to serve index.html for SPA-owned paths.
-
-                Args:
-                    path: Requested file path (no leading slash in StaticFiles).
-                    scope: ASGI scope dictionary.
-
-                Returns:
-                    Response for the requested path or index.html for SPA routes.
-
-                Raises:
-                    NotFoundException: For API paths and undeclared non-file paths.
-                """
-                first_segment = path.split("/", 1)[0]
-
-                # Segment-aware API guard: `api` must be a full first segment, so
-                # `/api` and `/api/v1/...` are API while `/apifoo` is not.
-                if first_segment == "api":
-                    raise NotFoundException()
-
-                try:
-                    return await super().get_response(path, scope)
-                except HTTPException as exc:
-                    if exc.status_code != 404:
-                        raise
-                    # File not found: serve the SPA shell only for SPA-owned
-                    # segments; every other undeclared path is a real 404.
-                    if first_segment in SPA_TOP_LEVEL_SEGMENTS:
-                        return FileResponse(str(index_path))
-                    raise NotFoundException() from None
-
-        application.mount(
-            "/",
-            SPAStaticFiles(directory=str(static_dir), html=True),
-            name="static",
-        )
-    else:
+    # Only register the fallback when the shared predicate reports the bundle
+    # servable - the same predicate /health/detailed reports. With no bundle the
+    # router keeps its built-in not_found, so 404 semantics are unchanged.
+    if not bundle_available:
         logger.warning(
             "Static directory '%s' not found or missing index.html. "
             "React SPA will not be served. Run 'cd frontend && npm run build' first.",
             static_dir,
         )
+        return
+
+    logger.info("Serving static files from %s via the post-routing fallback", static_dir)
+
+    # Top-level path segments the client-side router (frontend/src/app/routes.tsx)
+    # owns. Real files are served from disk before this list is consulted, so it
+    # enumerates route segments only, never asset prefixes (`/assets/*`,
+    # `/favicon.svg`). Paths in StaticFiles context arrive without a leading slash.
+    SPA_TOP_LEVEL_SEGMENTS = frozenset(
+        {"login", "register", "dashboards", "dashboard", "admin", "profile"}
+    )
+
+    # Custom StaticFiles that falls back to index.html for SPA-owned paths.
+    class SPAStaticFiles(BaseStaticFiles):
+        """StaticFiles subclass that serves index.html for SPA-owned paths.
+
+        This enables proper SPA routing where the React router handles
+        client-side navigation after the initial index.html is served.
+
+        Real files are served first. The SPA shell is reserved for paths
+        whose first segment the client router owns; API paths and any other
+        undeclared path answer an RFC 9457 404 instead.
+        """
+
+        async def get_response(self, path: str, scope: Scope) -> Any:
+            """Override to serve index.html for SPA-owned paths.
+
+            Args:
+                path: Requested file path (no leading slash in StaticFiles).
+                scope: ASGI scope dictionary.
+
+            Returns:
+                Response for the requested path or index.html for SPA routes.
+
+            Raises:
+                NotFoundException: For API paths and undeclared non-file paths.
+            """
+            first_segment = path.split("/", 1)[0]
+
+            # Segment-aware API guard: `api` must be a full first segment, so
+            # `/api` and `/api/v1/...` are API while `/apifoo` is not.
+            if first_segment == "api":
+                raise NotFoundException()
+
+            try:
+                return await super().get_response(path, scope)
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                # File not found: serve the SPA shell only for SPA-owned
+                # segments; every other undeclared path is a real 404.
+                if first_segment in SPA_TOP_LEVEL_SEGMENTS:
+                    return FileResponse(str(index_path))
+                raise NotFoundException() from None
+
+    spa_static = SPAStaticFiles(directory=str(static_dir), html=True)
+
+    async def spa_fallback(scope: Scope, receive: Receive, send: Send) -> None:
+        """Serve static files and the SPA shell for unmatched GET/HEAD requests.
+
+        Runs only after the router has dispatched every real route and every
+        partial (method-mismatch) match, so a known API path with an unsupported
+        method has already answered 405 with its ``Allow`` header and never
+        reaches here. Only GET/HEAD can be a static or SPA response; any other
+        method on an unmatched path is treated as an unknown path and answered
+        by the router's built-in 404 handler. Non-HTTP scopes (websockets) are
+        delegated there too.
+        """
+        if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
+            await application.router.not_found(scope, receive, send)
+            return
+
+        # Derive the path through StaticFiles.get_path so normalization, root_path
+        # stripping and separator handling are the framework's, never hand-rolled.
+        path = spa_static.get_path(scope)
+        response = await spa_static.get_response(path, scope)
+        await response(scope, receive, send)
+
+    setattr(spa_fallback, _SPA_FALLBACK_MARKER, True)
+    application.router.default = spa_fallback

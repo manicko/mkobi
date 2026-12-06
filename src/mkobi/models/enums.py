@@ -332,6 +332,9 @@ class ErrorCode(StrEnum):
     INTERNAL_ERROR = "INTERNAL_ERROR"
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
     RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED"
+    # HTTP method errors: the route exists but the request used a method it does
+    # not support. Served with the framework's ``Allow`` header preserved.
+    METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
 
     # Authentication errors
     AUTHENTICATION_FAILED = "AUTHENTICATION_FAILED"

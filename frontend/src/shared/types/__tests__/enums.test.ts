@@ -294,6 +294,7 @@ describe('ErrorCode', () => {
     expect(ErrorCode.INTERNAL_ERROR).toBe('INTERNAL_ERROR')
     expect(ErrorCode.SERVICE_UNAVAILABLE).toBe('SERVICE_UNAVAILABLE')
     expect(ErrorCode.RATE_LIMIT_EXCEEDED).toBe('RATE_LIMIT_EXCEEDED')
+    expect(ErrorCode.METHOD_NOT_ALLOWED).toBe('METHOD_NOT_ALLOWED')
   })
 
   it('has correct values for authentication errors', () => {

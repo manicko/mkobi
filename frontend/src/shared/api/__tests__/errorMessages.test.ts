@@ -53,6 +53,7 @@ describe('sharedErrorMessages', () => {
     expect(sharedErrorMessages[ErrorCode.INTERNAL_ERROR]).toBeDefined()
     expect(sharedErrorMessages[ErrorCode.SERVICE_UNAVAILABLE]).toBeDefined()
     expect(sharedErrorMessages[ErrorCode.RATE_LIMIT_EXCEEDED]).toBeDefined()
+    expect(sharedErrorMessages[ErrorCode.METHOD_NOT_ALLOWED]).toBeDefined()
   })
 
   it('contains all authentication error codes', () => {

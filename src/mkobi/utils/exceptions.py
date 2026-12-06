@@ -9,6 +9,7 @@ from starlette.status import HTTP_400_BAD_REQUEST
 from starlette.status import HTTP_401_UNAUTHORIZED
 from starlette.status import HTTP_403_FORBIDDEN
 from starlette.status import HTTP_404_NOT_FOUND
+from starlette.status import HTTP_405_METHOD_NOT_ALLOWED
 from starlette.status import HTTP_409_CONFLICT
 from starlette.status import HTTP_413_CONTENT_TOO_LARGE
 from starlette.status import HTTP_415_UNSUPPORTED_MEDIA_TYPE
@@ -36,6 +37,7 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     ErrorCode.INTERNAL_ERROR: HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.SERVICE_UNAVAILABLE: HTTP_503_SERVICE_UNAVAILABLE,
     ErrorCode.RATE_LIMIT_EXCEEDED: HTTP_429_TOO_MANY_REQUESTS,
+    ErrorCode.METHOD_NOT_ALLOWED: HTTP_405_METHOD_NOT_ALLOWED,
     # Authentication errors
     ErrorCode.AUTHENTICATION_FAILED: HTTP_401_UNAUTHORIZED,
     ErrorCode.TOKEN_REVOKED: HTTP_401_UNAUTHORIZED,
@@ -85,6 +87,7 @@ _ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
     ErrorCode.INTERNAL_ERROR: "Internal server error",
     ErrorCode.SERVICE_UNAVAILABLE: "Service unavailable",
     ErrorCode.RATE_LIMIT_EXCEEDED: "Rate limit exceeded",
+    ErrorCode.METHOD_NOT_ALLOWED: "Method not allowed",
     # Authentication errors
     ErrorCode.AUTHENTICATION_FAILED: "Authentication failed",
     ErrorCode.TOKEN_REVOKED: "Token revoked",
@@ -441,6 +444,7 @@ def add_exception_handlers(app: FastAPI) -> None:
         # Map common HTTP status codes to error codes
         status_to_code: dict[int, ErrorCode] = {
             HTTP_404_NOT_FOUND: ErrorCode.NOT_FOUND,
+            HTTP_405_METHOD_NOT_ALLOWED: ErrorCode.METHOD_NOT_ALLOWED,
             HTTP_401_UNAUTHORIZED: ErrorCode.AUTHENTICATION_FAILED,
             HTTP_403_FORBIDDEN: ErrorCode.PERMISSION_DENIED,
             HTTP_400_BAD_REQUEST: ErrorCode.VALIDATION_ERROR,
@@ -455,9 +459,17 @@ def add_exception_handlers(app: FastAPI) -> None:
             code=code,
             details=None,
         )
+        # Preserve framework-supplied headers. Starlette's 405 carries the
+        # ``Allow`` header naming the methods the matched route supports; dropping
+        # it here would strip the only machine-readable method contract from the
+        # response while still returning a 405 status.
+        filtered_headers = {
+            k: v for k, v in (exc.headers or {}).items() if v is not None
+        }
         return JSONResponse(
             status_code=exc.status_code,
             content=response.model_dump(),
+            headers=filtered_headers if filtered_headers else None,
             media_type="application/problem+json",
         )
 
