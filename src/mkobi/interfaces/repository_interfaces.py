@@ -202,6 +202,17 @@ class IAccessRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
+    async def get_accessible_dashboard_ids(
+        self, user_id: UUID, dashboard_ids: Sequence[UUID], db: AsyncSession
+    ) -> set[UUID]:
+        """Return the subset of candidate dashboards the user may view or better.
+
+        One query answers a whole candidate set, so a caller resolving a layout's
+        referencing set never issues a grant query per dashboard.
+        """
+        pass
+
+    @abc.abstractmethod
     async def get_all(self, db: AsyncSession) -> list[Any]:
         """Get all access records."""
         pass
@@ -442,6 +453,18 @@ class ILayoutRepository(IRepository):
         self, layout_id: UUID, db: AsyncSession
     ) -> list[UUID]:
         """Enumerate every reference for lock-protected shared-object mutation."""
+        pass
+
+    @abc.abstractmethod
+    async def get_dashboard_ids_by_layout_ids(
+        self, layout_ids: Sequence[UUID], db: AsyncSession
+    ) -> dict[UUID, list[UUID]]:
+        """Map a candidate layout set to every referencing dashboard in one query.
+
+        A layout with no referencing dashboard is absent from the mapping, so a
+        layout bound to many dashboards is resolved without a query per
+        dashboard.
+        """
         pass
 
     @abc.abstractmethod

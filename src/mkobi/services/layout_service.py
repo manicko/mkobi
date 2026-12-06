@@ -213,6 +213,24 @@ class LayoutService(ILayoutService):
         logger.info("Getting dashboard for layout: layout_id=%s", layout_id)
         return await self.layout_repo.get_dashboard_id_for_layout(layout_id, db)
 
+    async def get_referencing_dashboard_ids(
+        self, layout_ids: list[UUID], db: AsyncSession
+    ) -> dict[UUID, list[UUID]]:
+        """Resolve the whole referencing set for candidate layouts in one query.
+
+        Args:
+            layout_ids: Candidate layouts.
+            db: Async database session.
+
+        Returns:
+            ``{layout_id: [dashboard_id, ...]}`` for every layout with at least
+            one referencing dashboard.
+        """
+        logger.info(
+            "Getting referencing dashboards: layout_count=%s", len(layout_ids)
+        )
+        return await self.layout_repo.get_dashboard_ids_by_layout_ids(layout_ids, db)
+
     async def get_layouts_by_dashboard_ids(
         self, dashboard_ids: list[UUID], db: AsyncSession,
         limit: int | None = None, skip: int = 0,

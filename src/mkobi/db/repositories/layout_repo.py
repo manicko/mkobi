@@ -5,6 +5,7 @@ All methods use async session and handle errors.
 """
 
 import logging
+from collections.abc import Sequence
 from uuid import UUID
 from typing import Any, cast
 
@@ -245,6 +246,47 @@ class LayoutRepository(ILayoutRepository):
 
         result = await db.execute(select(Dashboard.id).where(Dashboard.layout_id == layout_id))
         return list(result.scalars().all())
+
+    async def get_dashboard_ids_by_layout_ids(
+        self, layout_ids: Sequence[UUID], db: AsyncSession
+    ) -> dict[UUID, list[UUID]]:
+        """Map a candidate layout set to every referencing dashboard in one query.
+
+        A layout with no referencing dashboard is absent from the mapping. The
+        caller reads the whole referencing set once and intersects it with the
+        principal's accessible dashboards, so a layout bound to many dashboards
+        never costs a query per dashboard.
+
+        Args:
+            layout_ids: Candidate layouts to resolve.
+            db: Async database session.
+
+        Returns:
+            ``{layout_id: [dashboard_id, ...]}`` for every layout with at least
+            one referencing dashboard.
+
+        Raises:
+            SQLAlchemyError: On database error.
+        """
+        if not layout_ids:
+            return {}
+        from mkobi.db.models.dashboard import Dashboard
+
+        try:
+            result = await db.execute(
+                select(Dashboard.layout_id, Dashboard.id).where(
+                    Dashboard.layout_id.in_(list(layout_ids))
+                )
+            )
+        except SQLAlchemyError as e:
+            logger.error("Error getting layout references: %s", e)
+            raise
+        references: dict[UUID, list[UUID]] = {}
+        for layout_id, dashboard_id in result.all():
+            references.setdefault(cast(UUID, layout_id), []).append(
+                cast(UUID, dashboard_id)
+            )
+        return references
 
     async def get_layouts_by_dashboard_ids(
         self, dashboard_ids: list[UUID], db: AsyncSession,

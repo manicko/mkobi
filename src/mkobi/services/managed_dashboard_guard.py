@@ -7,18 +7,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import raiseload
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mkobi.core.permissions import LayoutReadability, resolve_layout_readability
 from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
+from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.layout_repo import LayoutRepository
 from mkobi.interfaces.repository_interfaces import (
-    IDashboardRepository, IFilterRepository, ILayoutRepository,
+    IAccessRepository, IDashboardRepository, IFilterRepository, ILayoutRepository,
 )
 from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
 from mkobi.models.enums import DashboardPermission, ErrorCode, PackageDataStatus, UserRole
@@ -125,12 +127,14 @@ class ManagedDashboardGuard:
         dashboard_filter_repo: DashboardFilterRepository | None = None,
         filter_repo: IFilterRepository | None = None,
         layout_repo: ILayoutRepository | None = None,
+        access_repo: IAccessRepository | None = None,
     ) -> None:
         self.actor_user_id = actor_user_id
         self.dashboard_repo = dashboard_repo or DashboardRepository()
         self.dashboard_filter_repo = dashboard_filter_repo or DashboardFilterRepository()
         self.filter_repo = filter_repo or FilterRepository()
         self.layout_repo = layout_repo or LayoutRepository()
+        self.access_repo = access_repo or AccessRepository()
 
     async def authorize(
         self, db: AsyncSession, dashboard_id: UUID | None = None,
@@ -246,13 +250,59 @@ class ManagedDashboardGuard:
         await self.authorize(db, required=False)
 
     async def attachment(self, object_id: UUID | None, db: AsyncSession, *, layout: bool = False) -> None:
-        """Owned globals cannot be attached through generic dashboard/binding operations."""
+        """Owned globals cannot be attached through generic dashboard/binding operations.
+
+        For a layout the object must exist and the actor must be able to read it
+        against its **whole** referencing set: a global administrator may bind
+        any layout, including an unbound draft, and everyone else needs ``VIEW``
+        on at least one referencing dashboard. The reserved ``pkg.`` namespace is
+        refused first. Package-owned application keeps its own service path and
+        never calls this gate, and the filter-binding contract is unchanged.
+        """
         if object_id is None:
             return
         obj = await (self.layout_repo if layout else self.filter_repo).get(object_id, db)
         if obj is not None:
             await db.refresh(obj)
             self.reject_reserved_name(obj.name)
+        if not layout:
+            return
+        if obj is None:
+            raise AppException(code=ErrorCode.LAYOUT_NOT_FOUND, detail="Layout not found")
+        await self.authorize_layout_reference(object_id, db)
+
+    async def authorize_layout_reference(self, layout_id: UUID, db: AsyncSession) -> None:
+        """Require existing read access before a generic dashboard binds a layout.
+
+        The whole referencing set is read once and intersected with the actor's
+        grant set in one query, so the verdict never costs a query per
+        dashboard. A global administrator passes immediately, including for an
+        unbound draft. For everyone else an unbound layout and a referenced but
+        unreadable layout are both refused: the layout exists, so the refusal is
+        a ``403`` rather than a not-found that would hide it.
+        """
+        if self.actor_user_id is None:
+            raise AppException(
+                code=ErrorCode.PERMISSION_DENIED,
+                detail="Authenticated actor required",
+            )
+        role = await db.scalar(select(User.role).where(User.id == self.actor_user_id))
+        references = set(
+            await self.layout_repo.get_dashboard_ids_for_layout(layout_id, db)
+        )
+        accessible: set[UUID] = set()
+        if role != UserRole.ADMIN and references:
+            accessible = await self.access_repo.get_accessible_dashboard_ids(
+                self.actor_user_id, list(references), db
+            )
+        if (
+            resolve_layout_readability(role, references, accessible)
+            is not LayoutReadability.READABLE
+        ):
+            raise AppException(
+                code=ErrorCode.PERMISSION_DENIED,
+                detail="You do not have read access to this layout",
+            )
 
     async def readable(self, dashboard_id: UUID, db: AsyncSession) -> None:
         """Never serve stale aggregates or options under an incompatible definition.

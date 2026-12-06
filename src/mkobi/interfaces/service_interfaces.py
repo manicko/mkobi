@@ -740,6 +740,22 @@ class ILayoutService(abc.ABC):
         pass
 
     @abc.abstractmethod
+    async def get_referencing_dashboard_ids(
+        self, layout_ids: list[UUID], db: AsyncSession
+    ) -> dict[UUID, list[UUID]]:
+        """Resolve the whole referencing set for candidate layouts in one query.
+
+        Args:
+            layout_ids: Candidate layouts.
+            db: Async database session.
+
+        Returns:
+            ``{layout_id: [dashboard_id, ...]}`` for every layout with at least
+            one referencing dashboard.
+        """
+        pass
+
+    @abc.abstractmethod
     async def get_layouts_by_dashboard_ids(
         self, dashboard_ids: list[UUID], db: AsyncSession,
         limit: int | None = None, skip: int = 0,

@@ -11,6 +11,7 @@ viewer can only read.
 """
 
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
@@ -93,6 +94,47 @@ def resolve_effective_permission(
         permission=DashboardPermission(stored_permission),
         provenance=PermissionProvenance.DASHBOARD_GRANT,
     )
+
+
+# --- Layout readability ---
+
+
+class LayoutReadability(StrEnum):
+    """One principal's read verdict for one layout.
+
+    ``UNBOUND`` is deliberately distinct from ``UNREADABLE``: a layout with no
+    referencing dashboards is a draft that only a global administrator may see,
+    while an ``UNREADABLE`` layout is referenced but by no dashboard this
+    principal can view. The read route answers ``404`` and ``403`` respectively.
+    """
+
+    READABLE = "readable"
+    UNREADABLE = "unreadable"
+    UNBOUND = "unbound"
+
+
+def resolve_layout_readability(
+    role: UserRole | str | None,
+    referencing_dashboard_ids: Collection[UUID],
+    accessible_dashboard_ids: Collection[UUID],
+) -> LayoutReadability:
+    """Classify read access against the layout's whole referencing set.
+
+    This is the single policy shared by the layout detail read and the generic
+    dashboard bind. A global administrator reads every layout, including an
+    unbound draft. Every other principal reads a layout when at least one of the
+    dashboards that reference it is in their accessible set; the collection
+    filter resolves that same set, so the two surfaces cannot disagree for one
+    principal. The caller supplies the whole referencing set and the accessible
+    set, both read once, so the verdict never costs a query per dashboard.
+    """
+    if role == UserRole.ADMIN:
+        return LayoutReadability.READABLE
+    if not referencing_dashboard_ids:
+        return LayoutReadability.UNBOUND
+    if set(referencing_dashboard_ids) & set(accessible_dashboard_ids):
+        return LayoutReadability.READABLE
+    return LayoutReadability.UNREADABLE
 
 
 # --- Exceptions ---

@@ -387,6 +387,80 @@ class TestLayoutsAPI:
         data = response.json()
         assert data["id"] == str(layout.id)
 
+    @pytest.mark.parametrize("granted_position", [0, 1])
+    async def test_get_layout_uses_the_whole_referencing_set(
+        self,
+        async_db_session: AsyncSession,
+        async_client: AsyncClient,
+        granted_position: int,
+    ) -> None:
+        """A layout on two dashboards is readable through either association.
+
+        The old item read resolved one parent with ``LIMIT 1`` and no ordering,
+        so a caller granted only on the association the planner did not return
+        was refused. Granting on the first association and then on the second
+        proves the verdict is the whole-set intersection and does not depend on
+        association order.
+        """
+        from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.access_repo import AccessRepository
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import DashboardPermission
+
+        user_repo = UserRepository()
+        viewer = await user_repo.create(
+            db=async_db_session,
+            email=f"layout_multi_{uuid.uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.flush()
+
+        layout_repo = LayoutRepository()
+        layout = await layout_repo.create(
+            db=async_db_session,
+            name=f"multi-ref-layout-{uuid.uuid4().hex[:8]}",
+            definition={"grid": []},
+        )
+        await async_db_session.flush()
+        assert layout is not None
+
+        dashboard_repo = DashboardRepository()
+        referencing = []
+        for position in (0, 1):
+            dashboard = await dashboard_repo.create(
+                db=async_db_session,
+                name=f"multi-ref-dashboard-{position}-{uuid.uuid4().hex[:8]}",
+                created_by=viewer.id,
+                layout_id=layout.id,
+            )
+            referencing.append(dashboard)
+        await async_db_session.flush()
+
+        await AccessRepository().grant_access(
+            db=async_db_session,
+            user_id=viewer.id,
+            dashboard_id=referencing[granted_position].id,
+            permission=DashboardPermission.VIEW,
+        )
+        await async_db_session.flush()
+
+        token = create_access_token({"user_id": str(viewer.id), "email": viewer.email})
+        async_client.headers["Authorization"] = f"Bearer {token}"
+
+        response = await async_client.get(f"/layouts/{layout.id}")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["id"] == str(layout.id)
+
+    async def test_get_missing_layout_returns_typed_404(
+        self, authenticated_client: AsyncClient
+    ) -> None:
+        """An unknown layout id is the typed RFC 9457 404, not a 500."""
+        response = await authenticated_client.get(f"/layouts/{uuid.uuid4()}")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.json()["code"] == ErrorCode.LAYOUT_NOT_FOUND
+
     # --- Validation error tests ---
 
     async def test_create_layout_missing_name_returns_422(

@@ -12,8 +12,10 @@ from sqlalchemy.exc import IntegrityError
 
 from mkobi.core.permissions import DashboardSubject
 from mkobi.core.security import hash_password
+from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter as FilterModel
 from mkobi.db.models.layout import Layout as LayoutModel
+from mkobi.db.models.user import User as UserModel
 from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
@@ -32,10 +34,11 @@ from mkobi.services.layout_service import LayoutService
 from mkobi.services.processing_config_service import ProcessingConfigService
 from mkobi.services.processing_log_service import ProcessingLogService
 from mkobi.models.graph import GraphCreate
-from mkobi.models.enums import UserRole, GraphType, DashboardPermission
+from mkobi.models.enums import ErrorCode, UserRole, GraphType, DashboardPermission
 from mkobi.models.layout import LayoutUpdate
 from mkobi.models.filters import FilterUpdate
-from mkobi.utils.exceptions import PermissionDeniedException
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+from mkobi.utils.exceptions import AppException, PermissionDeniedException
 
 
 # ========== AuthService Integration Tests ==========
@@ -363,6 +366,205 @@ class TestDashboardServiceIntegration:
             db=async_db_session,
         )
         assert fetched is None
+
+
+# ========== Layout reference race Integration Tests ==========
+
+
+@pytest.mark.asyncio
+class TestDashboardLayoutReferenceRace:
+    """A layout that vanishes mid-bind rolls back and reports the typed 404."""
+
+    async def _seed(self, async_session_maker):
+        """Commit an administrator, a dashboard and an unbound layout."""
+        async with async_session_maker() as seed:
+            admin = await UserRepository().create(
+                db=seed,
+                email=f"race_admin_{uuid4().hex[:8]}@example.com",
+                password_hash=hash_password("TestPass123!"),
+                role="admin",
+            )
+            await seed.flush()
+            layout = LayoutModel(
+                name=f"race-layout-{uuid4().hex[:8]}", definition={"grid": []}
+            )
+            seed.add(layout)
+            await seed.flush()
+            dashboard = await DashboardRepository().create(
+                db=seed,
+                name=f"race-dashboard-{uuid4().hex[:8]}",
+                created_by=admin.id,
+            )
+            await seed.commit()
+            return admin.id, layout.id, dashboard.id
+
+    async def _cleanup(self, async_session_maker, admin_id, layout_id, dashboard_id):
+        async with async_session_maker() as cleanup:
+            await cleanup.execute(delete(Dashboard).where(Dashboard.id == dashboard_id))
+            await cleanup.execute(delete(LayoutModel).where(LayoutModel.id == layout_id))
+            await cleanup.execute(delete(UserModel).where(UserModel.id == admin_id))
+            await cleanup.commit()
+
+    async def _assert_destination_unbound(self, async_session_maker, dashboard_id):
+        async with async_session_maker() as observer:
+            row = await observer.get(Dashboard, dashboard_id)
+            assert row is not None
+            assert row.layout_id is None, "a rolled-back bind must not persist"
+
+    async def test_bind_layout_fk_race_at_flush_rolls_back(
+        self, async_db_session, async_session_maker, monkeypatch
+    ):
+        """The pre-write read succeeds, the layout is deleted before flush."""
+        admin_id, layout_id, dashboard_id = await self._seed(async_session_maker)
+        guard = ManagedDashboardGuard(
+            actor_user_id=admin_id,
+            layout_repo=LayoutRepository(),
+            access_repo=AccessRepository(),
+        )
+
+        async def vanish(layout_id_arg, db):
+            async with async_session_maker() as killer:
+                await killer.execute(
+                    delete(LayoutModel).where(LayoutModel.id == layout_id_arg)
+                )
+                await killer.commit()
+            return []
+
+        monkeypatch.setattr(guard.layout_repo, "get_dashboard_ids_for_layout", vanish)
+        service = DashboardService(DashboardRepository(), AccessRepository(), guard)
+        try:
+            with pytest.raises(AppException) as refusal:
+                await service.update_dashboard(
+                    dashboard_id,
+                    async_db_session,
+                    DashboardSubject(user_id=admin_id, role=UserRole.ADMIN),
+                    update_data={"layout_id": layout_id},
+                )
+            assert refusal.value.code is ErrorCode.LAYOUT_NOT_FOUND
+            await self._assert_destination_unbound(async_session_maker, dashboard_id)
+        finally:
+            await self._cleanup(
+                async_session_maker, admin_id, layout_id, dashboard_id
+            )
+
+    async def test_bind_layout_fk_race_at_commit_rolls_back(
+        self, async_db_session, async_session_maker, monkeypatch
+    ):
+        """The write is deferred to commit, where the layout is already gone."""
+        admin_id, layout_id, dashboard_id = await self._seed(async_session_maker)
+        repo = DashboardRepository()
+
+        async def delete_then_defer_update(id, db, **kwargs):
+            row = await db.get(Dashboard, id)
+            assert row is not None
+            for key, value in kwargs.items():
+                setattr(row, key, value)
+            async with async_session_maker() as killer:
+                await killer.execute(
+                    delete(LayoutModel).where(LayoutModel.id == layout_id)
+                )
+                await killer.commit()
+            return row
+
+        monkeypatch.setattr(repo, "update", delete_then_defer_update)
+        guard = ManagedDashboardGuard(
+            actor_user_id=admin_id,
+            layout_repo=LayoutRepository(),
+            access_repo=AccessRepository(),
+        )
+        service = DashboardService(repo, AccessRepository(), guard)
+        try:
+            with pytest.raises(AppException) as refusal:
+                await service.update_dashboard(
+                    dashboard_id,
+                    async_db_session,
+                    DashboardSubject(user_id=admin_id, role=UserRole.ADMIN),
+                    update_data={"layout_id": layout_id},
+                )
+            assert refusal.value.code is ErrorCode.LAYOUT_NOT_FOUND
+            await self._assert_destination_unbound(async_session_maker, dashboard_id)
+        finally:
+            await self._cleanup(
+                async_session_maker, admin_id, layout_id, dashboard_id
+            )
+
+
+class TestReferenceIntegrityClassifier:
+    """Only the two named reference foreign keys become a typed missing reference."""
+
+    def test_matches_the_named_layout_foreign_key(self) -> None:
+        from types import SimpleNamespace
+
+        from mkobi.services.dashboard_service import _is_named_foreign_key_violation
+
+        target = uuid4()
+        exc = IntegrityError(
+            "UPDATE dashboards SET layout_id=%(layout_id)s",
+            {"layout_id": target},
+            SimpleNamespace(
+                sqlstate="23503", constraint_name="dashboards_layout_id_fkey"
+            ),
+        )
+        assert _is_named_foreign_key_violation(
+            exc,
+            constraint="dashboards_layout_id_fkey",
+            table="dashboards",
+            column="layout_id",
+            target_id=target,
+        )
+
+    def test_an_unrelated_foreign_key_or_check_failure_is_not_matched(self) -> None:
+        from types import SimpleNamespace
+
+        from mkobi.services.dashboard_service import _is_named_foreign_key_violation
+
+        target = uuid4()
+        other_fk = IntegrityError(
+            "INSERT INTO dashboards (created_by) VALUES (%(created_by)s)",
+            {"created_by": target},
+            SimpleNamespace(
+                sqlstate="23503", constraint_name="dashboards_created_by_fkey"
+            ),
+        )
+        assert not _is_named_foreign_key_violation(
+            other_fk,
+            constraint="dashboards_layout_id_fkey",
+            table="dashboards",
+            column="layout_id",
+            target_id=target,
+        )
+
+        check = IntegrityError(
+            "UPDATE dashboards SET layout_id=%(layout_id)s",
+            {"layout_id": target},
+            SimpleNamespace(sqlstate="23514", constraint_name="ck_dashboards"),
+        )
+        assert not _is_named_foreign_key_violation(
+            check,
+            constraint="dashboards_layout_id_fkey",
+            table="dashboards",
+            column="layout_id",
+            target_id=target,
+        )
+
+    def test_statement_and_target_fallback_still_refuses_a_mismatched_value(self) -> None:
+        from types import SimpleNamespace
+
+        from mkobi.services.dashboard_service import _is_named_foreign_key_violation
+
+        target = uuid4()
+        exc = IntegrityError(
+            "UPDATE dashboards SET layout_id=%(layout_id)s",
+            {"layout_id": uuid4()},
+            SimpleNamespace(sqlstate="23503", constraint_name=None),
+        )
+        assert not _is_named_foreign_key_violation(
+            exc,
+            constraint="dashboards_layout_id_fkey",
+            table="dashboards",
+            column="layout_id",
+            target_id=target,
+        )
 
 
 # ========== GraphService Integration Tests ==========

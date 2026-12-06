@@ -10,9 +10,11 @@ Implements IDashboardService interface for dependency injection.
 
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any, cast
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.core.permissions import (
@@ -37,6 +39,54 @@ from mkobi.utils.exceptions import AppException, PermissionDeniedException
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
 logger = logging.getLogger(__name__)
+
+
+# PostgreSQL's ``foreign_key_violation`` SQLSTATE. Only the two named reference
+# constraints below are classified; every other integrity violation keeps its
+# existing mapping (or reaches the central 500 contract).
+_FOREIGN_KEY_VIOLATION_SQLSTATE = "23503"
+_LAYOUT_REFERENCE_CONSTRAINT = "dashboards_layout_id_fkey"
+_USER_REFERENCE_CONSTRAINT = "dashboard_access_user_id_fkey"
+
+
+def _failure_values(exc: IntegrityError) -> tuple[object, ...]:
+    """The bound parameters an integrity failure carries, in either shape."""
+    params = exc.params
+    if isinstance(params, Mapping):
+        return tuple(params.values())
+    if params is None:
+        return ()
+    return tuple(params)
+
+
+def _is_named_foreign_key_violation(
+    exc: IntegrityError,
+    *,
+    constraint: str,
+    table: str,
+    column: str,
+    target_id: UUID,
+) -> bool:
+    """Prove the failure is the named reference foreign key for ``target_id``.
+
+    SQLAlchemy's asyncpg dialect may drop ``constraint_name`` from the wrapped
+    driver error, so the failing statement and its bound parameters are the
+    secondary identity. A different SQLSTATE, table, column or target value is
+    never matched, so an unrelated integrity violation stays visible instead of
+    being reported as a missing reference.
+    """
+    if getattr(exc, "is_disconnect", False):
+        return False
+    orig = exc.orig
+    if getattr(orig, "sqlstate", None) != _FOREIGN_KEY_VIOLATION_SQLSTATE:
+        return False
+    name = getattr(orig, "constraint_name", None)
+    if isinstance(name, str):
+        return name == constraint
+    statement = (exc.statement or "").lstrip().lower()
+    if table not in statement or column not in statement:
+        return False
+    return target_id in _failure_values(exc)
 
 
 def _resolve_permission(permission: DashboardPermission | str) -> DashboardPermission:
@@ -161,6 +211,25 @@ class DashboardService(IDashboardService):
 
         except ValueError:
             # Validation errors don't require rollback (transaction not started)
+            raise
+        except IntegrityError as exc:
+            await db.rollback()
+            if layout_id is not None and _is_named_foreign_key_violation(
+                exc,
+                constraint=_LAYOUT_REFERENCE_CONSTRAINT,
+                table="dashboards",
+                column="layout_id",
+                target_id=layout_id,
+            ):
+                logger.warning(
+                    "Referenced layout vanished while binding: layout_id=%s",
+                    layout_id,
+                )
+                raise AppException(
+                    code=ErrorCode.LAYOUT_NOT_FOUND,
+                    detail="Layout not found",
+                    details={"layout_id": str(layout_id)},
+                ) from exc
             raise
         except Exception as e:
             await db.rollback()
@@ -366,14 +435,38 @@ class DashboardService(IDashboardService):
                 config_to_validate = DashboardConfig(**config_to_validate)
             self._validate_config(config_to_validate)
 
-        updated = await self.dashboard_repo.update(
-            dashboard_id,
-            db,
-            **data,
-        )
-        if updated is None:
-            return None
-        await db.commit()
+        bound_layout_id = data.get("layout_id")
+        try:
+            updated = await self.dashboard_repo.update(
+                dashboard_id,
+                db,
+                **data,
+            )
+            if updated is None:
+                return None
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            # The foreign key stays authoritative: a layout that vanished
+            # between the pre-write read and the flush/commit is reported as the
+            # typed missing reference, never as an unrelated conflict or a 500.
+            if bound_layout_id is not None and _is_named_foreign_key_violation(
+                exc,
+                constraint=_LAYOUT_REFERENCE_CONSTRAINT,
+                table="dashboards",
+                column="layout_id",
+                target_id=bound_layout_id,
+            ):
+                logger.warning(
+                    "Referenced layout vanished while binding: layout_id=%s",
+                    bound_layout_id,
+                )
+                raise AppException(
+                    code=ErrorCode.LAYOUT_NOT_FOUND,
+                    detail="Layout not found",
+                    details={"layout_id": str(bound_layout_id)},
+                ) from exc
+            raise
 
         return await self._dashboard_to_read(updated, db, effective.permission)
 
@@ -457,15 +550,36 @@ class DashboardService(IDashboardService):
         if self.access_repo is None:
             raise ValueError("access_repo is required for grant_access")
 
-        # Grant access through repository
-        await self.access_repo.grant_access(
-            db=db,
-            user_id=user_id,
-            dashboard_id=dashboard_id,
-            permission=resolved_permission,
-        )
-
-        await db.commit()
+        # Grant access through repository. The user foreign key stays
+        # authoritative: an unknown or concurrently removed user is reported as
+        # the typed missing reference, never as an unrelated conflict or a 500.
+        try:
+            await self.access_repo.grant_access(
+                db=db,
+                user_id=user_id,
+                dashboard_id=dashboard_id,
+                permission=resolved_permission,
+            )
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            if _is_named_foreign_key_violation(
+                exc,
+                constraint=_USER_REFERENCE_CONSTRAINT,
+                table="dashboard_access",
+                column="user_id",
+                target_id=user_id,
+            ):
+                logger.warning(
+                    "Referenced user vanished while granting access: user_id=%s",
+                    user_id,
+                )
+                raise AppException(
+                    code=ErrorCode.USER_NOT_FOUND,
+                    detail="User not found",
+                    details={"user_id": str(user_id)},
+                ) from exc
+            raise
 
         logger.info(
             "Access granted: user_id=%s, dashboard_id=%s, permission=%s",

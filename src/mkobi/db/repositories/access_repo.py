@@ -5,6 +5,7 @@ All methods use contextual session management and handle errors.
 """
 
 import logging
+from collections.abc import Sequence
 from uuid import UUID
 from typing import cast
 
@@ -268,6 +269,42 @@ class AccessRepository(IAccessRepository):
                 e,
             )
             raise
+
+    async def get_accessible_dashboard_ids(
+        self, user_id: UUID, dashboard_ids: Sequence[UUID], db: AsyncSession
+    ) -> set[UUID]:
+        """Return the subset of candidate dashboards the user may view or better.
+
+        One query answers a whole candidate set: it reads the stored grants the
+        user holds on the named dashboards at ``VIEW`` or higher. A caller that
+        is resolving a layout's referencing set therefore never issues a grant
+        query per dashboard.
+
+        Args:
+            user_id: User identifier (UUID).
+            dashboard_ids: Candidate dashboards to test.
+            db: Async database session.
+
+        Returns:
+            The candidate dashboard ids the user may read or edit.
+        """
+        candidates = list(dashboard_ids)
+        if not candidates:
+            return set()
+        result = await db.execute(
+            select(access_model.DashboardAccess.dashboard_id).where(
+                access_model.DashboardAccess.user_id == user_id,
+                access_model.DashboardAccess.dashboard_id.in_(candidates),
+                access_model.DashboardAccess.permission.in_(
+                    [
+                        DashboardPermission.VIEW,
+                        DashboardPermission.EDIT,
+                        DashboardPermission.ADMIN,
+                    ]
+                ),
+            )
+        )
+        return {cast(UUID, value) for value in result.scalars().all()}
 
     async def get_all(self, db: AsyncSession) -> list[access_model.DashboardAccess]:
         """Get all access records.

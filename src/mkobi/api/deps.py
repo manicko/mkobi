@@ -834,6 +834,7 @@ def get_managed_dashboard_guard(
     dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
     filter_repo: FilterRepository = Depends(get_filter_repository),
     layout_repo: LayoutRepository = Depends(get_layout_repository),
+    access_repo: AccessRepository = Depends(get_access_repository),
 ) -> ManagedDashboardGuard:
     """Inject actor identity; authorization is freshly queried after coordination."""
     return ManagedDashboardGuard(
@@ -842,6 +843,7 @@ def get_managed_dashboard_guard(
         dashboard_filter_repo=dashboard_filter_repo,
         filter_repo=filter_repo,
         layout_repo=layout_repo,
+        access_repo=access_repo,
     )
 
 

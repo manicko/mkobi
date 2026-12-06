@@ -597,3 +597,78 @@ class TestLayoutsListAccessScope:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json() == []
+
+    async def test_collection_and_detail_agree_for_the_same_principal(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """The detail read answers exactly what the collection filter decides.
+
+        A granted layout is in the collection and readable by detail; an unbound
+        layout is in neither for a non-admin (detail ``404``); a layout bound
+        only to an ungranted dashboard is absent from the collection and detail
+        refuses it (``403``), rather than leaking it through the item path.
+        """
+        user_repo = UserRepository()
+        editor = await user_repo.create(
+            db=async_db_session,
+            email=f"layouts_agree_{uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.EDITOR,
+        )
+        await async_db_session.flush()
+
+        layout_repo = LayoutRepository()
+        granted_layout = await layout_repo.create(
+            db=async_db_session,
+            name=f"agree-granted-{uuid4().hex[:8]}",
+            definition={"grid": []},
+        )
+        unbound_layout = await layout_repo.create(
+            db=async_db_session,
+            name=f"agree-unbound-{uuid4().hex[:8]}",
+            definition={"grid": []},
+        )
+        ungranted_layout = await layout_repo.create(
+            db=async_db_session,
+            name=f"agree-ungranted-{uuid4().hex[:8]}",
+            definition={"grid": []},
+        )
+        await async_db_session.flush()
+        assert granted_layout and unbound_layout and ungranted_layout
+
+        dashboard_repo = DashboardRepository()
+        granted_dashboard = await dashboard_repo.create(
+            db=async_db_session,
+            name=f"agree-granted-dash-{uuid4().hex[:8]}",
+            created_by=editor.id,
+            layout_id=granted_layout.id,
+        )
+        await dashboard_repo.create(
+            db=async_db_session,
+            name=f"agree-ungranted-dash-{uuid4().hex[:8]}",
+            created_by=editor.id,
+            layout_id=ungranted_layout.id,
+        )
+        await async_db_session.flush()
+        await AccessRepository().grant_access(
+            db=async_db_session,
+            user_id=editor.id,
+            dashboard_id=granted_dashboard.id,
+            permission=DashboardPermission.VIEW,
+        )
+        await async_db_session.flush()
+
+        _authenticate(async_client, editor)
+        collected = await _all_layout_ids(async_client)
+        assert str(granted_layout.id) in collected
+        assert str(unbound_layout.id) not in collected
+        assert str(ungranted_layout.id) not in collected
+
+        granted_detail = await async_client.get(f"/layouts/{granted_layout.id}")
+        assert granted_detail.status_code == status.HTTP_200_OK
+
+        unbound_detail = await async_client.get(f"/layouts/{unbound_layout.id}")
+        assert unbound_detail.status_code == status.HTTP_404_NOT_FOUND
+
+        ungranted_detail = await async_client.get(f"/layouts/{ungranted_layout.id}")
+        assert ungranted_detail.status_code == status.HTTP_403_FORBIDDEN

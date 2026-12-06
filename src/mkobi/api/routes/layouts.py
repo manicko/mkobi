@@ -27,8 +27,8 @@ from mkobi.api.schemas.responses import (
     error_429,
     error_500,
 )
-from mkobi.core.permissions import check_dashboard_access
-from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
+from mkobi.core.permissions import LayoutReadability, resolve_layout_readability
+from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.layout import (
     LayoutRead,
@@ -220,25 +220,34 @@ async def get_layout_endpoint(
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db_dependency),
     layout_service: LayoutService = Depends(get_layout_service),
+    accessible_dashboards: list[UUID] | None = Depends(
+        get_accessible_dashboard_ids
+    ),
 ) -> LayoutRead:
-    """Get layout by ID with dashboard access control.
+    """Get layout by ID against the layout's whole referencing set.
 
-    IDOR protection: verifies user has read access to the dashboard(s)
-    associated with the layout. For orphaned layouts (no dashboard association),
-    returns 404 to prevent enumeration.
+    The collection endpoint filters a non-admin through the accessible-dashboard
+    set; this read resolves the same intersection so the two surfaces agree for
+    one principal. A global administrator reads any layout, including an unbound
+    draft. For everyone else an unbound layout is a ``404`` (to prevent
+    enumeration) and a layout referenced only by dashboards they cannot see is a
+    ``403``. The whole referencing set is read once and intersected with the
+    caller's accessible dashboards, never one grant query per dashboard.
 
     Args:
         layout_id: Layout ID.
         current_user: Current authenticated user.
         db: Database session.
         layout_service: Injected layout service.
+        accessible_dashboards: The caller's accessible dashboard ids, or ``None``
+            for a global administrator.
 
     Returns:
         LayoutRead: Layout model.
 
     Raises:
-        AppException 404: If layout not found or no associated dashboard.
-        AppException 403: If user has no read access to the dashboard.
+        AppException 404: If the layout is missing or unbound for a non-admin.
+        AppException 403: If the caller cannot read any referencing dashboard.
         AppException 500: On database error.
     """
     logger.info("Layout request: layout_id=%s, user_id=%s", layout_id, current_user.id)
@@ -252,36 +261,31 @@ async def get_layout_endpoint(
                 detail="Layout not found",
             )
 
-        # Admin bypass: admins can access any layout
-        if current_user.role != UserRole.ADMIN:
-            # Resolve layout's dashboard association
-            dashboard_id = await layout_service.get_dashboard_id_for_layout(layout_id, db)
-            if dashboard_id is None:
-                # Orphaned layout - return 404 to prevent enumeration
-                logger.warning("Orphaned layout (no dashboard) accessed: id=%s", layout_id)
-                raise AppException(
-                    code=ErrorCode.LAYOUT_NOT_FOUND,
-                    detail="Layout not found",
-                )
-
-            # IDOR protection: verify user has read access to the dashboard
-            has_access = await check_dashboard_access(
-                user_id=current_user.id,
-                dashboard_id=dashboard_id,
-                db=db,
-                required_permission=DashboardPermission.VIEW,
+        referencing = await layout_service.get_referencing_dashboard_ids(
+            [layout_id], db
+        )
+        readability = resolve_layout_readability(
+            current_user.role,
+            referencing.get(layout_id, []),
+            accessible_dashboards or [],
+        )
+        if readability is LayoutReadability.UNBOUND:
+            # Unbound layouts are admin-only; a non-admin must not learn they exist.
+            logger.warning("Orphaned layout (no dashboard) accessed: id=%s", layout_id)
+            raise AppException(
+                code=ErrorCode.LAYOUT_NOT_FOUND,
+                detail="Layout not found",
             )
-            if not has_access:
-                logger.warning(
-                    "Access denied to layout: user_id=%s, layout_id=%s, dashboard_id=%s",
-                    current_user.id,
-                    layout_id,
-                    dashboard_id,
-                )
-                raise AppException(
-                    code=ErrorCode.PERMISSION_DENIED,
-                    detail="You do not have read access to this layout",
-                )
+        if readability is LayoutReadability.UNREADABLE:
+            logger.warning(
+                "Access denied to layout: user_id=%s, layout_id=%s",
+                current_user.id,
+                layout_id,
+            )
+            raise AppException(
+                code=ErrorCode.PERMISSION_DENIED,
+                detail="You do not have read access to this layout",
+            )
 
         return layout
     except AppException:
