@@ -4,6 +4,8 @@ import {
   registerSchema,
   createDashboardSchema,
   updateDashboardSchema,
+  updateDashboardFormSchema,
+  dashboardNameSchema,
   grantAccessSchema,
   changePasswordSchema,
 } from '../formSchemas'
@@ -64,6 +66,34 @@ describe('registerSchema', () => {
   })
 })
 
+describe('dashboardNameSchema', () => {
+  it('bounds the name at 3..100 code points', () => {
+    expect(dashboardNameSchema.safeParse('ab').success).toBe(false)
+    expect(dashboardNameSchema.safeParse('abc').success).toBe(true)
+    expect(dashboardNameSchema.safeParse('a'.repeat(100)).success).toBe(true)
+    expect(dashboardNameSchema.safeParse('a'.repeat(101)).success).toBe(false)
+  })
+
+  it('counts a supplementary character once, not two UTF-16 units', () => {
+    // A 100-emoji name is 200 UTF-16 units but 100 code points, so it fits.
+    expect(dashboardNameSchema.safeParse('😀'.repeat(100)).success).toBe(true)
+    expect(dashboardNameSchema.safeParse('😀'.repeat(101)).success).toBe(false)
+    // Two code points are below the floor even though they are four units.
+    expect(dashboardNameSchema.safeParse('😀'.repeat(2)).success).toBe(false)
+  })
+
+  it('accepts punctuation and non-ASCII text verbatim', () => {
+    const name = 'Отчёт — 2026 (итог)!'
+    const result = dashboardNameSchema.safeParse(name)
+    expect(result.success).toBe(true)
+    if (result.success) expect(result.data).toBe(name)
+  })
+
+  it('rejects an unpaired surrogate', () => {
+    expect(dashboardNameSchema.safeParse('ok\uD800').success).toBe(false)
+  })
+})
+
 describe('createDashboardSchema', () => {
   it('accepts valid name', () => {
     const result = createDashboardSchema.safeParse({ name: 'My Dashboard' })
@@ -110,6 +140,19 @@ describe('createDashboardSchema', () => {
   it('accepts optional description as undefined', () => {
     const result = createDashboardSchema.safeParse({ name: 'Valid', description: undefined })
     expect(result.success).toBe(true)
+  })
+
+  it('applies the shared 3..100 code-point matrix to the required name', () => {
+    expect(createDashboardSchema.safeParse({ name: 'ab' }).success).toBe(false)
+    expect(createDashboardSchema.safeParse({ name: 'abc' }).success).toBe(true)
+    expect(createDashboardSchema.safeParse({ name: 'a'.repeat(100) }).success).toBe(true)
+    expect(createDashboardSchema.safeParse({ name: 'a'.repeat(101) }).success).toBe(false)
+  })
+
+  it('accepts Unicode and counts a supplementary character once', () => {
+    expect(createDashboardSchema.safeParse({ name: 'Рынок Москвы' }).success).toBe(true)
+    expect(createDashboardSchema.safeParse({ name: '😀'.repeat(100) }).success).toBe(true)
+    expect(createDashboardSchema.safeParse({ name: '😀'.repeat(101) }).success).toBe(false)
   })
 })
 
@@ -173,6 +216,37 @@ describe('updateDashboardSchema', () => {
   it('rejects empty name', () => {
     const result = updateDashboardSchema.safeParse({ name: '' })
     expect(result.success).toBe(false)
+  })
+
+  it('applies the shared 3..100 code-point matrix to an optional name', () => {
+    expect(updateDashboardSchema.safeParse({ name: 'ab' }).success).toBe(false)
+    expect(updateDashboardSchema.safeParse({ name: 'abc' }).success).toBe(true)
+    expect(updateDashboardSchema.safeParse({ name: 'a'.repeat(100) }).success).toBe(true)
+    expect(updateDashboardSchema.safeParse({ name: 'a'.repeat(101) }).success).toBe(false)
+  })
+
+  it('accepts Unicode and counts a supplementary character once', () => {
+    expect(updateDashboardSchema.safeParse({ name: 'Рынок Москвы' }).success).toBe(true)
+    expect(updateDashboardSchema.safeParse({ name: '😀'.repeat(100) }).success).toBe(true)
+    expect(updateDashboardSchema.safeParse({ name: '😀'.repeat(101) }).success).toBe(false)
+  })
+})
+
+describe('updateDashboardFormSchema', () => {
+  it('accepts a legacy 2-code-point name at the form level', () => {
+    // The lenient edit-form schema must not reject a stored name that predates
+    // the current 3..100 rule; the strict request schema guards the payload.
+    expect(updateDashboardFormSchema.safeParse({ name: 'ab' }).success).toBe(true)
+  })
+
+  it('still rejects malformed Unicode', () => {
+    expect(updateDashboardFormSchema.safeParse({ name: 'ok\uD800' }).success).toBe(false)
+  })
+
+  it('accepts an omitted name and keeps the description rule', () => {
+    expect(updateDashboardFormSchema.safeParse({}).success).toBe(true)
+    expect(updateDashboardFormSchema.safeParse({ description: 'a'.repeat(200) }).success).toBe(true)
+    expect(updateDashboardFormSchema.safeParse({ description: 'a'.repeat(201) }).success).toBe(false)
   })
 })
 

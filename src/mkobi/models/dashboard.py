@@ -1,4 +1,3 @@
-import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -7,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from uuid import UUID
 
 from mkobi.models.enums import DashboardPermission, GraphType
+from mkobi.models.dashboard_name import DashboardName
 from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
 from mkobi.models.layout import LayoutRead
 
@@ -297,21 +297,10 @@ class DashboardWriteConfig(_DashboardConfigBase[DashboardFilterConfig]):
 class DashboardCreate(BaseModel):
     """Model for creating new dashboard."""
 
-    name: str
+    name: DashboardName
     description: str | None = Field(None, max_length=DASHBOARD_DESCRIPTION_MAX_LENGTH)
     config: DashboardWriteConfig = DashboardWriteConfig(graph_types=[GraphType.BAR])
     layout_id: UUID | None = None
-
-    @field_validator('name')
-    @classmethod
-    def validate_name(cls, v: str) -> str:
-        if len(v) < 3:
-            raise ValueError('Name must be at least 3 characters')
-        if len(v) > 100:
-            raise ValueError('Name must be at most 100 characters')
-        if not re.match(r'^[a-zA-Z0-9\s-]+$', v):
-            raise ValueError('Name can only contain letters, numbers, spaces, and hyphens')
-        return v
 
     model_config = ConfigDict(
         from_attributes=True,
@@ -391,10 +380,24 @@ class DashboardRead(BaseModel):
 class DashboardUpdate(BaseModel):
     """Model for updating dashboard."""
 
-    name: str | None = None
+    name: DashboardName | None = None
     description: str | None = Field(None, max_length=DASHBOARD_DESCRIPTION_MAX_LENGTH)
     config: DashboardWriteConfig | None = None
     layout_id: UUID | None = None
+
+    @field_validator('name', mode='before')
+    @classmethod
+    def reject_explicit_null_name(cls, v: object) -> object:
+        """Refuse an explicit ``null`` while an omitted field keeps patch semantics.
+
+        The field is optional so a caller can patch an unrelated attribute, but
+        the ``name`` column is NOT NULL: a provided ``None`` would otherwise be
+        written as null. Defaults are not validated, so this runs only when the
+        caller supplied the key; ``exclude_unset`` then never emits the field.
+        """
+        if v is None:
+            raise ValueError('Dashboard name cannot be null')
+        return v
 
     model_config = ConfigDict(
         extra="forbid",

@@ -14,6 +14,17 @@
 export const DASHBOARD_DESCRIPTION_MAX_LENGTH = 200;
 
 /**
+ * The single published dashboard-name length rule, in Unicode code points.
+ *
+ * Published by `DashboardCreate`, `DashboardUpdate` and
+ * `DashboardPackageApplyRequest` from one backend annotation. The server
+ * measures code points, so a client check must count the same unit, never
+ * UTF-16 code units. Text is kept verbatim; only the length is bounded.
+ */
+export const DASHBOARD_NAME_MIN_LENGTH = 3;
+export const DASHBOARD_NAME_MAX_LENGTH = 100;
+
+/**
  * The public password policy owned by the backend validator
  * (`mkobi.utils.validators.validate_password_or_raise`).
  *

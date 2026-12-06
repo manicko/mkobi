@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
+from mkobi.models.dashboard_name import DashboardName
 from mkobi.models.enums import PackageDataStatus, PackageDiffAction, PackageEntityKind
 
 
@@ -71,7 +72,7 @@ class DashboardPackageApplyRequest(DashboardPackagePreviewRequest):
     metadata), but supplying it explicitly is refused by the service.
     """
 
-    name: str | None = Field(default=None, min_length=3, max_length=100)
+    name: DashboardName | None = None
     description: str | None = Field(default=None, max_length=200)
     acknowledge_data_invalidation: bool = False
 

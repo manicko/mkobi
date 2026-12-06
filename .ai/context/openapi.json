@@ -1675,6 +1675,8 @@
             "title": "Layout Id"
           },
           "name": {
+            "maxLength": 100,
+            "minLength": 3,
             "title": "Name",
             "type": "string"
           }
@@ -2843,6 +2845,8 @@
           "name": {
             "anyOf": [
               {
+                "maxLength": 100,
+                "minLength": 3,
                 "type": "string"
               },
               {

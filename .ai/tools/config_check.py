@@ -167,6 +167,13 @@ MANAGED_BATCH_KEYS: tuple[str, ...] = (
 
 # The projected dashboard description and password policy schemas (task 225).
 DASHBOARD_DESCRIPTION_SCHEMAS: tuple[str, ...] = ("DashboardCreate", "DashboardUpdate")
+# The single published dashboard-name rule (QLT-001): the same neutral
+# annotation backs all three write DTOs, so the projection rejects divergence.
+DASHBOARD_NAME_FIELDS: tuple[tuple[str, str], ...] = (
+    ("DashboardCreate", "name"),
+    ("DashboardUpdate", "name"),
+    ("DashboardPackageApplyRequest", "name"),
+)
 PASSWORD_POLICY_FIELDS: tuple[tuple[str, str], ...] = (
     ("RegisterRequest", "password"),
     ("ChangePasswordRequest", "new_password"),
@@ -390,6 +397,38 @@ def projected_values(document: Any) -> tuple[dict[str, Any], list[str]]:
         )
     if description_lengths:
         values["DASHBOARD_DESCRIPTION_MAX_LENGTH"] = description_lengths[0]
+
+    name_minima: list[int] = []
+    name_maxima: list[int] = []
+    for schema_name, field_name in DASHBOARD_NAME_FIELDS:
+        field = _schema_property(schemas, schema_name, field_name, problems)
+        branch = _string_branch(field, f"{schema_name}.{field_name}", problems)
+        if branch is None:
+            continue
+        minimum = _as_int(
+            branch.get("minLength"), f"{schema_name}.{field_name}.minLength", problems
+        )
+        maximum = _as_int(
+            branch.get("maxLength"), f"{schema_name}.{field_name}.maxLength", problems
+        )
+        if minimum is not None:
+            name_minima.append(minimum)
+        if maximum is not None:
+            name_maxima.append(maximum)
+    if name_minima and len(set(name_minima)) != 1:
+        problems.append(
+            "dashboard name minLength diverged across DTOs: "
+            + ", ".join(str(value) for value in name_minima)
+        )
+    if name_maxima and len(set(name_maxima)) != 1:
+        problems.append(
+            "dashboard name maxLength diverged across DTOs: "
+            + ", ".join(str(value) for value in name_maxima)
+        )
+    if name_minima:
+        values["DASHBOARD_NAME_MIN_LENGTH"] = name_minima[0]
+    if name_maxima:
+        values["DASHBOARD_NAME_MAX_LENGTH"] = name_maxima[0]
 
     policies: list[dict[str, Any]] = []
     for schema_name, field_name in PASSWORD_POLICY_FIELDS:

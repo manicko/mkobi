@@ -2,6 +2,8 @@ import { z } from 'zod'
 
 import {
   DASHBOARD_DESCRIPTION_MAX_LENGTH,
+  DASHBOARD_NAME_MAX_LENGTH,
+  DASHBOARD_NAME_MIN_LENGTH,
   PASSWORD_POLICY,
 } from '../api/generated/constraints'
 
@@ -73,6 +75,27 @@ export function boundedCodePoints(max: number, message: string): z.ZodString {
 }
 
 /**
+ * The single strict dashboard-name rule, published by the backend.
+ *
+ * The bounds come from the generated projection of one backend annotation, and
+ * the unit is Unicode code points, matching Python's `len`. Zod's `.min`/`.max`
+ * count UTF-16 code units, so a supplementary character would be counted twice;
+ * the explicit `countCodePoints`/`isWellFormedUnicode` checks avoid that. Text is
+ * kept verbatim: this is a length rule, not a character-class rule.
+ */
+export const dashboardNameSchema = z
+  .string()
+  .refine((value) => isWellFormedUnicode(value), {
+    error: 'Name contains invalid characters',
+  })
+  .refine((value) => countCodePoints(value) >= DASHBOARD_NAME_MIN_LENGTH, {
+    error: `Name must be at least ${DASHBOARD_NAME_MIN_LENGTH} characters`,
+  })
+  .refine((value) => countCodePoints(value) <= DASHBOARD_NAME_MAX_LENGTH, {
+    error: `Name must be at most ${DASHBOARD_NAME_MAX_LENGTH} characters`,
+  })
+
+/**
  * The server-owned password policy, mirrored from generated metadata.
  *
  * The backend validator remains authoritative; this schema only narrows the
@@ -131,12 +154,7 @@ export type RegisterFormData = z.infer<typeof registerSchema>
 
 // Dashboard creation schema
 export const createDashboardSchema = z.object({
-  name: z.string()
-    .min(3, { error: 'Name must be at least 3 characters' })
-    .max(100, { error: 'Name must be at most 100 characters' })
-    .regex(/^[a-zA-Z0-9\s-]+$/, {
-      error: 'Name can only contain letters, numbers, spaces, and hyphens',
-    }),
+  name: dashboardNameSchema,
   description: boundedCodePoints(
     DASHBOARD_DESCRIPTION_MAX_LENGTH,
     `Description must be at most ${DASHBOARD_DESCRIPTION_MAX_LENGTH} characters`,
@@ -146,9 +164,9 @@ export const createDashboardSchema = z.object({
 
 export type CreateDashboardFormData = z.infer<typeof createDashboardSchema>
 
-// Dashboard update schema
+// Dashboard update schema (the strict request projection)
 export const updateDashboardSchema = z.object({
-  name: z.string().min(1, { error: 'Dashboard name is required' }).max(100, { error: 'Dashboard name is too long' }).optional(),
+  name: dashboardNameSchema.optional(),
   description: boundedCodePoints(
     DASHBOARD_DESCRIPTION_MAX_LENGTH,
     'Description is too long',
@@ -156,6 +174,28 @@ export const updateDashboardSchema = z.object({
 })
 
 export type UpdateDashboardFormData = z.infer<typeof updateDashboardSchema>
+
+/**
+ * The lenient edit-form schema, used only by the edit dialog's resolver.
+ *
+ * The edit form is pre-filled with the stored name, which may predate the
+ * current 3..100 rule. Form-level validation cannot express "unchanged is not
+ * submitted", so a strict bound here would reject a legacy name before the
+ * handler can omit it. The request payload is still validated with the strict
+ * `updateDashboardSchema`; malformed Unicode stays refused at both layers.
+ */
+export const updateDashboardFormSchema = z.object({
+  name: z
+    .string()
+    .refine((value) => isWellFormedUnicode(value), {
+      error: 'Name contains invalid characters',
+    })
+    .optional(),
+  description: boundedCodePoints(
+    DASHBOARD_DESCRIPTION_MAX_LENGTH,
+    'Description is too long',
+  ).optional(),
+})
 
 // Grant dashboard access schema
 export const grantAccessSchema = z.object({

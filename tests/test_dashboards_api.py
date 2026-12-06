@@ -1775,3 +1775,69 @@ class TestDashboardListTotalOrder:
             test_user["id"], async_db_session, is_admin=True
         )
         assert [row[0].id for row in admin_rows] == [row.id for row in first]
+
+
+class TestDashboardNameBoundary:
+    """The single published 3..100 code-point dashboard name rule on the routes."""
+
+    async def test_create_with_101_code_points_is_refused(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A 101-code-point name is a field-level RFC 9457 422, not a stored row."""
+        response = await authenticated_client.post(
+            "/dashboards/",
+            json={"name": "a" * 101},
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert response.headers["content-type"].startswith("application/problem+json")
+        body = response.json()
+        assert body["code"] == ErrorCode.VALIDATION_ERROR
+        assert any(error["loc"][-1] == "name" for error in body["errors"])
+
+    async def test_update_with_explicit_null_is_refused_naming_the_field(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """An explicit ``name: null`` is refused before it reaches the NOT NULL column."""
+        repo = DashboardRepository()
+        dashboard = await repo.create(
+            db=async_db_session,
+            name="null-update-dashboard",
+            created_by=test_user["id"],
+        )
+        await async_db_session.flush()
+
+        response = await authenticated_client.put(
+            f"/dashboards/{dashboard.id}",
+            json={"name": None},
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert response.headers["content-type"].startswith("application/problem+json")
+        body = response.json()
+        assert body["code"] == ErrorCode.VALIDATION_ERROR
+        name_error = next(err for err in body["errors"] if err["loc"][-1] == "name")
+        assert "Dashboard name cannot be null" in name_error["msg"]
+
+    async def test_update_of_a_legacy_name_without_resubmitting_it_succeeds(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A stored 2-code-point name reads unchanged and does not block an edit."""
+        repo = DashboardRepository()
+        dashboard = await repo.create(
+            db=async_db_session,
+            name="ab",
+            created_by=test_user["id"],
+            description="legacy description",
+        )
+        await async_db_session.flush()
+
+        response = await authenticated_client.put(
+            f"/dashboards/{dashboard.id}",
+            json={"description": "unrelated edit"},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["name"] == "ab"
+        assert body["description"] == "unrelated edit"

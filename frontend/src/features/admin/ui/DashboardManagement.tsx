@@ -33,7 +33,7 @@ import { ErrorCode } from '../../../shared/types/enums'
 import { getErrorMessage } from '../../../shared/api/errorMessages'
 import { AuthSessionSupersededError } from '../../../shared/auth/tokenStore'
 import { adminErrorMessages } from '../model/errorMessages'
-import { updateDashboardSchema, type UpdateDashboardFormData } from '../../../shared/types/formSchemas'
+import { updateDashboardFormSchema, updateDashboardSchema, type UpdateDashboardFormData } from '../../../shared/types/formSchemas'
 import type {
   CapturedSessionAuthority,
   DashboardPackageCreateRequest,
@@ -88,6 +88,9 @@ export function DashboardManagement() {
   const [createFormKey, setCreateFormKey] = useState(0)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [selectedDashboard, setSelectedDashboard] = useState<DashboardAdmin | null>(null)
+  // The stored name of the row being edited, remembered so an unchanged value
+  // is never resubmitted (see `handleEdit`).
+  const [editOriginalName, setEditOriginalName] = useState('')
 
   const queryClient = useQueryClient()
   const { invalidateDashboard } = useInvalidateDashboard()
@@ -100,7 +103,11 @@ export function DashboardManagement() {
     reset: resetEditForm,
     formState: { errors: editErrors },
   } = useForm<UpdateDashboardFormData>({
-    resolver: zodResolver(updateDashboardSchema),
+    // The edit form is validated with the lenient schema. A legacy stored name
+    // may predate the current 3..100 rule, and form-level validation cannot
+    // express "unchanged is not submitted"; the strict request rule is applied
+    // to the payload in `handleEdit` after the unchanged name has been dropped.
+    resolver: zodResolver(updateDashboardFormSchema),
     defaultValues: { name: '', description: '' },
   })
 
@@ -256,12 +263,23 @@ export function DashboardManagement() {
   }, [queryClient, refetchDashboards])
 
   const handleEdit = (data: UpdateDashboardFormData) => {
-    if (selectedDashboard) {
-      updateMutation.mutate({
-        id: selectedDashboard.id,
-        data: { name: data.name, description: data.description },
-      })
+    if (!selectedDashboard) return
+    // Omit `name` when it is unchanged: the server contract applies to the
+    // request body, so only a *changed* name must satisfy 3..100. A legacy
+    // stored name therefore never blocks an unrelated edit. The lenient form
+    // resolver validated the form; the strict schema validates the payload.
+    const payload: { name?: string; description?: string } = {
+      description: data.description,
     }
+    if (data.name !== undefined && data.name !== editOriginalName) {
+      payload.name = data.name
+    }
+    const parsed = updateDashboardSchema.safeParse(payload)
+    if (!parsed.success) {
+      toast.error(parsed.error.issues[0]?.message ?? 'The dashboard was not updated.')
+      return
+    }
+    updateMutation.mutate({ id: selectedDashboard.id, data: parsed.data })
   }
 
   const handleDelete = useCallback(
@@ -283,6 +301,7 @@ export function DashboardManagement() {
   const openEditDialog = useCallback(
     (dashboard: DashboardAdmin) => {
       setSelectedDashboard(dashboard)
+      setEditOriginalName(dashboard.name)
       resetEditForm({ name: dashboard.name, description: dashboard.description || '' })
       setEditDialogOpen(true)
     },

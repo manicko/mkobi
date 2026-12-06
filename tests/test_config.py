@@ -5084,6 +5084,8 @@ _CONFIG_CHECK_FIXTURE_DIRECTORIES = (
 
 _CONFIG_CHECK_EXPECTED_EXPORTS = frozenset({
     "DASHBOARD_DESCRIPTION_MAX_LENGTH",
+    "DASHBOARD_NAME_MIN_LENGTH",
+    "DASHBOARD_NAME_MAX_LENGTH",
     "MANAGED_OPTION_PAGE_LIMIT_MIN",
     "MANAGED_OPTION_PAGE_LIMIT_MAX",
     "MANAGED_OPTION_PAGE_LIMIT_DEFAULT",
@@ -5131,6 +5133,11 @@ def _write_generated_modules(directory: Path, expected: dict) -> None:
         "",
         f"export const DASHBOARD_DESCRIPTION_MAX_LENGTH = "
         f"{expected['DASHBOARD_DESCRIPTION_MAX_LENGTH']};",
+        "",
+        f"export const DASHBOARD_NAME_MIN_LENGTH = "
+        f"{expected['DASHBOARD_NAME_MIN_LENGTH']};",
+        f"export const DASHBOARD_NAME_MAX_LENGTH = "
+        f"{expected['DASHBOARD_NAME_MAX_LENGTH']};",
         "",
         "export const PASSWORD_POLICY: PasswordPolicy = {",
         f"  minLength: {password['minLength']},",

@@ -24,6 +24,7 @@ from mkobi.models.dashboard import (
     DashboardUpdate,
     DashboardSummary,
 )
+from mkobi.models.dashboard_package import DashboardPackageApplyRequest
 from mkobi.models.data import (
     DataUpload,
     ProcessingConfig,
@@ -250,6 +251,60 @@ class TestDashboardModels:
         # Test JSON serialization
         json_data = summary.model_dump(mode="json")
         assert json_data["permission"] == "edit"
+
+
+class TestDashboardNameConstraint:
+    """The single published 3..100 code-point dashboard name rule."""
+
+    @pytest.mark.parametrize("length", [2, 101])
+    def test_dashboard_create_rejects_out_of_bounds_code_points(self, length):
+        with pytest.raises(ValidationError) as excinfo:
+            DashboardCreate(name="a" * length)
+        assert "name" in str(excinfo.value)
+
+    @pytest.mark.parametrize("length", [3, 100])
+    def test_dashboard_create_accepts_in_bounds_code_points(self, length):
+        dashboard = DashboardCreate(name="a" * length)
+        assert dashboard.name == "a" * length
+
+    def test_dashboard_create_counts_a_supplementary_character_once(self):
+        # A supplementary character is one code point, not two UTF-16 units: a
+        # 100-emoji name satisfies the 100 ceiling and 101 exceeds it.
+        assert DashboardCreate(name="😀" * 100).name == "😀" * 100
+        with pytest.raises(ValidationError):
+            DashboardCreate(name="😀" * 101)
+        # Two code points are below the floor even though they are four units.
+        with pytest.raises(ValidationError):
+            DashboardCreate(name="😀" * 2)
+
+    def test_dashboard_create_keeps_text_verbatim(self):
+        # Punctuation and non-ASCII text are accepted and never rewritten: the
+        # policy is a length rule, not a character-class rule.
+        name = "Отчёт — 2026 (итог)!"
+        assert DashboardCreate(name=name).name == name
+
+    def test_dashboard_update_refuses_an_explicit_null(self):
+        with pytest.raises(ValidationError) as excinfo:
+            DashboardUpdate(name=None)
+        assert "name" in str(excinfo.value)
+
+    def test_dashboard_update_accepts_an_omitted_name(self):
+        update = DashboardUpdate(description="only the description changes")
+        assert update.name is None
+        # An omitted name is never emitted, so the NOT NULL column is untouched.
+        assert update.model_dump(exclude_unset=True) == {
+            "description": "only the description changes"
+        }
+
+    def test_dashboard_update_accepts_a_provided_in_bounds_name(self):
+        update = DashboardUpdate(name="Renamed board")
+        assert update.model_dump(exclude_unset=True) == {"name": "Renamed board"}
+
+    def test_package_apply_keeps_the_optional_name(self):
+        assert DashboardPackageApplyRequest().name is None
+        assert DashboardPackageApplyRequest(name="Рынок Москвы").name == "Рынок Москвы"
+        with pytest.raises(ValidationError):
+            DashboardPackageApplyRequest(name="ab")
 
 
 class TestDataModels:

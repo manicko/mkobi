@@ -306,6 +306,7 @@ beforeEach(() => {
   beginAuthenticatedSession(accessToken('admin'))
   mockGetDashboards.mockResolvedValue([salesDashboard])
   mockDeleteDashboard.mockResolvedValue(undefined)
+  mockUpdateDashboard.mockResolvedValue(undefined as never)
 })
 
 afterEach(() => {
@@ -871,6 +872,56 @@ describe('DashboardManagement — existing management actions', { timeout: SUITE
     renderAdmin()
     await screen.findByText('Sales')
     expect(screen.getByRole('menuitem', { name: 'Access (coming soon)' })).toBeDisabled()
+  })
+
+  it('omits an unchanged legacy name so an unrelated edit is allowed', async () => {
+    const user = userEvent.setup()
+    const legacy: DashboardAdmin = {
+      id: 'dash-legacy',
+      name: 'ab', // 2 code points: below the current 3..100 rule
+      description: 'Old description',
+      created_at: '2026-01-01T09:00:00Z',
+      updated_at: '2026-01-02T09:00:00Z',
+    }
+    mockGetDashboards.mockResolvedValue([legacy])
+
+    renderAdmin()
+    const row = (await screen.findByText('ab')).closest('[role="row"]') as HTMLElement
+    await user.click(within(row).getByRole('menuitem', { name: 'Edit' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('ab')
+
+    // Change only the description; the legacy name stays untouched.
+    const description = within(dialog).getByLabelText('Description')
+    await user.clear(description)
+    await user.type(description, 'New description')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(mockUpdateDashboard).toHaveBeenCalledTimes(1))
+    const [id, data] = mockUpdateDashboard.mock.calls[0] as [string, Record<string, unknown>]
+    expect(id).toBe('dash-legacy')
+    expect(data).toEqual({ description: 'New description' })
+    expect(Object.keys(data)).not.toContain('name')
+    expect(mockToast.error).not.toHaveBeenCalled()
+  })
+
+  it('refuses a changed out-of-bounds name before sending the request', async () => {
+    const user = userEvent.setup()
+    renderAdmin()
+    const row = (await screen.findByText('Sales')).closest('[role="row"]') as HTMLElement
+    await user.click(within(row).getByRole('menuitem', { name: 'Edit' }))
+
+    const dialog = await screen.findByRole('dialog')
+    const name = within(dialog).getByLabelText('Name')
+    await user.clear(name)
+    await user.type(name, 'ab')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(mockToast.error).toHaveBeenCalledWith('Name must be at least 3 characters'),
+    )
+    expect(mockUpdateDashboard).not.toHaveBeenCalled()
   })
 })
 

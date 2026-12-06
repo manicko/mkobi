@@ -41,6 +41,13 @@ const OUTPUT_CONSTRAINTS = join(GENERATED_DIR, 'constraints.ts')
 
 // Allow-list of the schema/field pairs whose constraints are projected.
 const DASHBOARD_DESCRIPTION_SCHEMAS = ['DashboardCreate', 'DashboardUpdate']
+// The single published dashboard-name rule (QLT-001). All three write DTOs
+// point at the same neutral annotation, so the projection rejects any divergence.
+const DASHBOARD_NAME_FIELDS = [
+  ['DashboardCreate', 'name'],
+  ['DashboardUpdate', 'name'],
+  ['DashboardPackageApplyRequest', 'name'],
+]
 const PASSWORD_POLICY_FIELDS = [
   ['RegisterRequest', 'password'],
   ['ChangePasswordRequest', 'new_password'],
@@ -192,6 +199,40 @@ function projectDashboardDescriptionMaxLength(document) {
   return unique[0]
 }
 
+function projectDashboardNameBounds(document) {
+  const minima = []
+  const maxima = []
+  for (const [schemaName, fieldName] of DASHBOARD_NAME_FIELDS) {
+    const field = componentSchema(document, schemaName).properties?.[fieldName]
+    if (!field) {
+      throw new Error(`schema "${schemaName}" has no ${fieldName} property`)
+    }
+    const { minLength, maxLength } = stringBranch(field, `${schemaName}.${fieldName}`)
+    if (!Number.isInteger(minLength) || minLength < 1) {
+      throw new Error(`schema "${schemaName}".${fieldName} has no integer minLength`)
+    }
+    if (!Number.isInteger(maxLength) || maxLength < minLength) {
+      throw new Error(`schema "${schemaName}".${fieldName} has an invalid maxLength`)
+    }
+    minima.push(minLength)
+    maxima.push(maxLength)
+  }
+
+  const uniqueMinima = [...new Set(minima)]
+  if (uniqueMinima.length !== 1) {
+    throw new Error(
+      `dashboard name minLength diverged across DTOs: ${minima.join(', ')}`,
+    )
+  }
+  const uniqueMaxima = [...new Set(maxima)]
+  if (uniqueMaxima.length !== 1) {
+    throw new Error(
+      `dashboard name maxLength diverged across DTOs: ${maxima.join(', ')}`,
+    )
+  }
+  return { minLength: uniqueMinima[0], maxLength: uniqueMaxima[0] }
+}
+
 function projectPasswordPolicy(document) {
   const policies = PASSWORD_POLICY_FIELDS.map(([schemaName, fieldName]) => {
     const field = componentSchema(document, schemaName).properties?.[fieldName]
@@ -235,6 +276,7 @@ function projectPasswordPolicy(document) {
 
 function renderConstraints(document) {
   const descriptionMaxLength = projectDashboardDescriptionMaxLength(document)
+  const name = projectDashboardNameBounds(document)
   const password = projectPasswordPolicy(document)
   const managed = projectManagedQueryBounds(document)
 
@@ -253,6 +295,17 @@ function renderConstraints(document) {
     ' * the same unit rather than UTF-16 code units.',
     ' */',
     `export const DASHBOARD_DESCRIPTION_MAX_LENGTH = ${descriptionMaxLength};`,
+    '',
+    '/**',
+    ' * The single published dashboard-name length rule, in Unicode code points.',
+    ' *',
+    ' * Published by `DashboardCreate`, `DashboardUpdate` and',
+    ' * `DashboardPackageApplyRequest` from one backend annotation. The server',
+    ' * measures code points, so a client check must count the same unit, never',
+    ' * UTF-16 code units. Text is kept verbatim; only the length is bounded.',
+    ' */',
+    `export const DASHBOARD_NAME_MIN_LENGTH = ${name.minLength};`,
+    `export const DASHBOARD_NAME_MAX_LENGTH = ${name.maxLength};`,
     '',
     '/**',
     ' * The public password policy owned by the backend validator',

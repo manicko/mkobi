@@ -40,14 +40,16 @@ describe('blank mode', () => {
     })
   })
 
-  it('preserves the generic ASCII-only name rule', () => {
+  it('accepts Unicode names under the shared code-point rule', () => {
     const result = validateDashboardCreation(createBlankDraft('Рынок Москвы'))
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.issues).toContainEqual({
-      field: 'name',
-      message: 'Name can only contain letters, numbers, spaces, and hyphens',
-    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.request).toMatchObject({ name: 'Рынок Москвы' })
+  })
+
+  it('accepts "Рынок Москвы" in the package mode too', () => {
+    const result = validateDashboardCreation(createPackageDraft(THEISS, 'Рынок Москвы'))
+    expect(result.ok).toBe(true)
   })
 
   it('keeps the generic length bounds', () => {
@@ -87,7 +89,7 @@ describe('package mode', () => {
     expect(result.request).not.toHaveProperty('dashboard_id')
   })
 
-  it('accepts Unicode instance names the generic rule rejects', () => {
+  it('accepts Unicode instance names under the shared rule', () => {
     const result = validateDashboardCreation(createPackageDraft(THEISS, 'Рынок Москвы (2026)'))
     expect(result.ok).toBe(true)
   })
@@ -117,10 +119,16 @@ describe('package mode', () => {
     })
   })
 
-  it('keeps the package schema distinct from the generic one', () => {
+  it('shares one name rule with the generic schema', () => {
     const unicode = { name: 'Рынок Москвы', description: undefined }
     expect(packageDashboardDraftSchema.safeParse(unicode).success).toBe(true)
-    expect(genericDashboardDraftSchema.safeParse(unicode).success).toBe(false)
+    expect(genericDashboardDraftSchema.safeParse(unicode).success).toBe(true)
+    for (const name of ['ab', 'a'.repeat(100), 'a'.repeat(101), '😀'.repeat(100), '😀'.repeat(101)]) {
+      const input = { name, description: undefined }
+      expect(packageDashboardDraftSchema.safeParse(input).success).toBe(
+        genericDashboardDraftSchema.safeParse(input).success,
+      )
+    }
   })
 })
 
