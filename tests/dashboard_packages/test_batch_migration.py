@@ -422,7 +422,7 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
                 )
             )
             await db.commit()
-        await asyncio.to_thread(command.upgrade, migration, "head")
+        await asyncio.to_thread(command.upgrade, migration, _SUBJECT_REVISION)
         async with engine.connect() as connection:
             tables = await connection.run_sync(lambda c: inspect(c).get_table_names())
             assert {"ingestion_batches", "ingestion_batch_members"} <= set(tables)
@@ -459,7 +459,7 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
             assert not any(e["name"].startswith("ingestion_") for e in enums)
         async with maker() as db:
             assert await db.get(Graph, graph_id) is not None
-        await asyncio.to_thread(command.upgrade, migration, "head")
+        await asyncio.to_thread(command.upgrade, migration, _SUBJECT_REVISION)
     finally:
         await engine.dispose()
         await starter.drop_test_database()
@@ -468,7 +468,7 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
 async def test_fresh_install_publishes_the_relaxed_inventory_contract() -> None:
     """An empty database migrated to head carries the new bounds and column."""
     async with _managed_database("base") as scratch:
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
 
         batch_definition = await _check_definition(
@@ -505,7 +505,7 @@ async def test_upgrade_from_previous_head_retains_legacy_rows_and_null_policy() 
             member_count=64,
             policy_column=False,
         )
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
 
         async with scratch.maker() as db:
@@ -578,7 +578,7 @@ async def test_downgrade_refuses_lossy_inventory_without_any_change(
 ) -> None:
     """A refused downgrade leaves the schema and the retained data identical."""
     async with _managed_database(_PREVIOUS_HEAD) as scratch:
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         if case == "inventory":
             await _insert_batch(
                 scratch.maker, expected_members=65, member_count=65
@@ -614,7 +614,7 @@ async def test_downgrade_restores_the_original_expressions_on_compatible_rows() 
             scratch.engine, _MEMBERS, _MEMBER_ORDINAL_CONSTRAINT
         )
 
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
         assert _unwrap_check(
             await _check_definition(scratch.engine, _BATCHES, _BATCH_COUNT_CONSTRAINT)
@@ -660,7 +660,7 @@ async def test_downgrade_restores_the_original_expressions_on_compatible_rows() 
                 scratch.maker, legacy_ordinal_batch, ordinal=64, reference="too-high"
             )
 
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
         assert (await _column(scratch.engine, _BATCHES, _POLICY_COLUMN))["nullable"] is True
         assert await _member_count(scratch.maker, batch_id) == 3

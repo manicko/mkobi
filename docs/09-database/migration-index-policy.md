@@ -314,7 +314,7 @@ surface as drift. The one index not declared by a model is
 application schema.
 
 The measured census — 15 base tables, 14 application tables, 16 foreign-key
-constraints, 9 PostgreSQL ENUM types, 46 indexes — is recorded in
+constraints, 9 PostgreSQL ENUM types, 47 indexes — is recorded in
 [Database Indexes](./indexes.md#modelchain-index-census).
 
 The drift assertion is still mandatory before every landing, not because it is
@@ -505,6 +505,73 @@ Removing a stored enum label needs either a PostgreSQL enum narrowing (a type re
 - [Plan 13 — client tier](../../.ai/plans/postaudit/dashboard-chart-performance/13-client-tier-remediation-plan.md) owns the compatibility tests.
 
 Until that release lands the member must stay: a stored `range` row still has to round-trip through `FilterType` on the read path, and deleting the label would make the read model assert something the database still allows. The full retirement note lives in [Enums](./enums.md).
+
+---
+
+## 8. The ingestion paging index (`000000000007`)
+
+Revision `000000000007` adds the managed-batch paging access path — a plain
+composite B-tree over `updated_at` and `id`, named `ix_ingestion_paging`. Both
+reconciler keyset sweeps (`IngestionBatchRepository.recovery_candidates` and
+`.cleanup_candidates`) filter a page and order it by `(updated_at, id)`, carrying
+the previous page's last pair as the cursor, so this is the ordered access path
+neither the chain nor the model provided before.
+
+Shape (per 1.3): the revision runs in-transaction and issues
+`CREATE INDEX IF NOT EXISTS`. It never issues the concurrent form (1.1-1.2). It is
+a **state no-op** when the valid index already exists.
+
+### 8.1 Populated deployment: build out of band first
+
+A non-concurrent build on the populated `ingestion_batches` takes a **table-wide
+write lock for the whole build** (1.4). On a populated deployment build the index
+out of band against the live database, outside Alembic, then land the revision
+(a no-op):
+
+```sql
+-- Out of band against the populated database, outside any transaction block:
+CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_ingestion_paging
+  ON ingestion_batches (updated_at, id);
+```
+
+Then assert no model/schema drift:
+
+```powershell
+.\Makefile.ps1 migration-check
+```
+
+The reverse is also out of band:
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS ix_ingestion_paging;
+```
+
+### 8.2 Populated table with the index absent or INVALID: the revision refuses
+
+If an operator skips 8.1 and runs the revision against a populated table, the
+revision **does not build under lock and does not accept an INVALID index**: it
+raises the typed `PagingIndexRequiresOutOfBandBuild` error whose message names
+the exact statement in 8.1. Its probe:
+
+```sql
+SELECT to_regclass('ix_ingestion_paging');
+SELECT i.indisvalid, i.indisready FROM pg_index i
+  JOIN pg_class c ON c.oid = i.indexrelid
+ WHERE c.relname = 'ix_ingestion_paging';
+```
+
+### 8.3 Invalid-index retry (interrupted concurrent build)
+
+An interrupted `CREATE INDEX CONCURRENTLY` leaves the named index with
+`indisvalid = false` (the fingerprint in section 3). The revision refuses that
+state. The retry lives in the operator path — **never accept an invalid index**:
+
+1. Probe `indisvalid` / `indisready` (8.2). Accept only when **both are true**.
+2. Index absent → build with 8.1.
+3. Index present and `indisvalid IS FALSE` → `DROP INDEX CONCURRENTLY IF EXISTS
+   ix_ingestion_paging`, then rebuild with 8.1.
+4. Re-probe; only `indisvalid IS TRUE AND indisready IS TRUE` is acceptance. Then
+   land the revision (`.\Makefile.ps1 migration-check`).
 
 ---
 

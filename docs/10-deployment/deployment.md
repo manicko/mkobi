@@ -682,7 +682,7 @@ PostgreSQL 18 on `postgres_data`**; the dev selection lives only in
   `db:5432`. The test database publishes `${TEST_DB_HOST_PORT:-15434}`.
 - **Bootstrap:** the init scripts create the least-privilege `mkobi_app` role;
   the `migrate` service runs `alembic upgrade head` from an empty cluster to
-  `000000000006`; `migration-check` reports no drift.
+  `000000000007`; `migration-check` reports no drift.
 - **Cleanup status:** the owner-authorised `fullclean` of `mkobi` and
   `mkobi-test` was executed. The old PG 18 containers and the
   `mkobi_postgres_data` / `mkobi-test_test_postgres_data` volumes are gone; the

@@ -22,14 +22,15 @@ related:
 This document lists all indexes defined across the 15 database tables (14
 application tables plus Alembic's own `alembic_version`). Most indexes are created
 in the single baseline migration (`alembic/versions/000000000000_initial_schema.py`);
-revisions `000000000002` and `000000000003` add the remainder (see the
+revisions `000000000002`, `000000000003` and `000000000007` add the remainder (see the
 [Model/chain index census](#modelchain-index-census)). Every index is
 declared in the ORM models under `src/mkobi/db/models/` so `alembic check` stays
 clean.
 
-**Total indexes:** 46 (measured on the migrated schema; see
+**Total indexes:** 47 (measured on the migrated schema; see
 [Model/chain index census](#modelchain-index-census)). The managed audience
-expression index added by revision `000000000003` is among them.
+expression index added by revision `000000000003` is among them, as is the
+ingestion paging B-tree (`ix_ingestion_paging`) added by revision `000000000007`.
 
 ---
 
@@ -206,6 +207,19 @@ The following indexes are also defined in the schema:
 | `idx_aggregated_data_dashboard_graph_audience` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'audience'))` | Managed audience predicate access path (expression index) |
 | `uq_dashboard_filter_values`              | `dashboard_filter_values` | `UNIQUE` | `dashboard_id`, `filter_name`, `filter_value` | Idempotent filter value writes |
 | `idx_dashboard_filter_values_lookup`      | `dashboard_filter_values` | B-tree | `dashboard_id`, `filter_name` | Fast lookup of filter values by dashboard + name |
+| `ix_ingestion_recovery`                   | `ingestion_batches`  | B-tree    | `status`, `expires_at`, `lease_deadline` | Recovery eligibility sweep |
+| `ix_ingestion_dashboard`                  | `ingestion_batches`  | B-tree    | `dashboard_id`, `created_at` | Resolve batches by dashboard |
+| `ix_ingestion_cleanup`                    | `ingestion_batches`  | B-tree    | `cleanup_status`, `cleanup_deadline` | Cleanup eligibility sweep |
+| `ix_ingestion_paging`                     | `ingestion_batches`  | B-tree    | `updated_at`, `id`     | Ordered recovery/cleanup keyset sweep |
+| `uq_ingestion_member_order`               | `ingestion_batch_members` | `UNIQUE` | `batch_id`, `ordinal` | Unique member position per batch |
+| `uq_ingestion_member_original`            | `ingestion_batch_members` | `UNIQUE` | `batch_id`, `original_reference` | Unique original reference per batch |
+| `ingestion_batches_job_id_key`            | `ingestion_batches`  | `UNIQUE`  | `job_id`               | Enforce unique job ids           |
+
+> The ingestion indexes are created by revision `000000000002`
+> (`ix_ingestion_recovery`, `ix_ingestion_dashboard`, `ix_ingestion_cleanup`,
+> `ingestion_batches_job_id_key`, `uq_ingestion_member_order`,
+> `uq_ingestion_member_original`) except `ix_ingestion_paging`, added by revision
+> `000000000007` as the ordered access path for the two reconciler keyset sweeps.
 
 > The join table `dashboard_filters` carries exactly one index,
 > `dashboard_filters_pkey`, over `(dashboard_id, filter_id)`; its composite
@@ -279,13 +293,16 @@ stack (`.\Makefile.ps1 test-up`). The figures are the live ones, not the plan's.
 | Application tables              | 14 |
 | Foreign-key constraints         | 16 |
 | PostgreSQL ENUM types           | 9 |
-| Indexes (all, incl. primary keys) | 46 |
+| Indexes (all, incl. primary keys) | 47 |
 
 The table count includes the two `ingestion_batches` tables added by revision
 `000000000002` (14 application tables plus `alembic_version` is 15). The index
 total includes the managed audience expression index added by revision
 `000000000003` (`idx_aggregated_data_dashboard_graph_audience`), which raises
-`aggregated_data` to seven indexes.
+`aggregated_data` to seven indexes, and the ingestion paging B-tree added by
+revision `000000000007`. The `ingestion_batches` table now carries four B-trees
+(`ix_ingestion_recovery`, `ix_ingestion_dashboard`, `ix_ingestion_cleanup`,
+`ix_ingestion_paging`) plus its primary key and its unique `job_id` key.
 
 Indexes declared by a model versus created by the chain: **every index on an
 application table is both created by the chain and declared in a model**, which
