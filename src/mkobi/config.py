@@ -549,27 +549,6 @@ class DatabaseSettings(BaseModel):
         """
         return self.lock_timeout_ms > 0
 
-    @field_validator("password")
-    @classmethod
-    def validate_password_not_placeholder(cls, v: str | None) -> str | None:
-        """Reject placeholder passwords in production environments.
-
-        In development, allows placeholder passwords for convenience.
-        The environment check happens at Settings level (__init__ reads from env).
-
-        Args:
-            v: The password value to validate.
-
-        Returns:
-            str | None: The validated password value.
-
-        Raises:
-            ValueError: If password is a known placeholder value in production.
-        """
-        # Note: This validator runs before we know the environment.
-        # Placeholder rejection for production is handled in Settings.DATABASE_URL property.
-        return v
-
     @field_validator("admin_password")
     @classmethod
     def validate_admin_password_strength(cls, v: str | None) -> str | None:
@@ -2049,6 +2028,12 @@ class Settings(BaseSettings):
         "case_sensitive": False,
         "extra": "ignore",
         "env_file": ".env",
+        # Keep rejected values out of ValidationError rendering. Settings are
+        # constructed at import (``get_config`` in ``app.py``) before logging is
+        # configured, so an invalid credential would otherwise reach stderr as
+        # pydantic's ``input_value=...`` repr. Field locators and the exception
+        # class are preserved; only the input representation is suppressed.
+        "hide_input_in_errors": True,
         **setting_group_metadata({
             "unit": "text",
             # Most top-level controls never cross the Compose boundary; the six

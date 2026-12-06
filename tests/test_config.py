@@ -1169,6 +1169,130 @@ class TestDatabaseUrlPasswordValidation(TestSettingsBase):
         assert "postgresql" in url or "postgresql+asyncpg" in url
 
 
+class TestSettingsInputRedaction(TestSettingsBase):
+    """CFG-201: rejected settings values never reach a fresh process's stderr.
+
+    Settings are constructed during ``app`` import (through ``get_config``)
+    before logging is configured, so a rejected value would otherwise reach
+    stderr as pydantic's ``input_value=...`` representation. The
+    ``hide_input_in_errors`` model option keeps the field locator and the
+    exception class while suppressing that value.
+
+    A fresh interpreter is the only honest observer here: it reflects exactly
+    what an operator sees at startup, with no test-level monkeypatching and no
+    captured logger. Both a nested field validator (a secret leaf) and a
+    whole-settings after-validator are exercised, because they render through
+    different pydantic code paths.
+    """
+
+    # A minimal bootstrap that mirrors ``mkobi.app``'s import-time construction
+    # without pulling in the web application. It deliberately does not catch the
+    # error, so the process prints the same traceback startup would.
+    _BOOTSTRAP = "from mkobi.config import Settings\nSettings(_env_file=None)\n"
+
+    # Top-level settings names that are not covered by a nested prefix. Ambient
+    # values here (a developer shell, a per-run harness) would otherwise decide
+    # which validator fires, so they are stripped before the synthetic case is
+    # applied.
+    _TOP_LEVEL_NAMES = (
+        "ENV",
+        "DEBUG",
+        "HOST",
+        "PORT",
+        "ADMIN_USERNAME",
+        "ADMIN_PASSWORD",
+        "LOGS_RETENTION_DAYS",
+        "STALE_FILE_THRESHOLD_HOURS",
+        "STALE_PROCESSING_TIMEOUT_MINUTES",
+        "STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS",
+        "RATE_LIMITER_FAIL_CLOSED",
+        "TEMP_PASSWORD_TTL_SECONDS",
+        "AUTO_MIGRATE",
+        "ALEMBIC_INI_PATH",
+        "RECREATE_TEST_DB",
+    )
+
+    @classmethod
+    def _isolated_env(cls, overrides: dict[str, str]) -> dict[str, str]:
+        """Return an environment carrying only the synthetic settings values."""
+        blocked_prefixes = (*_SETTINGS_ENV_PREFIXES, "DATA__", "FRONTEND__", "ADMIN_")
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(blocked_prefixes)
+            and key not in cls._TOP_LEVEL_NAMES
+        }
+        env.update(overrides)
+        return env
+
+    @classmethod
+    def _construct_settings(
+        cls, overrides: dict[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the real settings construction in a fresh interpreter."""
+        return subprocess.run(
+            [sys.executable, "-c", cls._BOOTSTRAP],
+            cwd=_REPO_ROOT,
+            env=cls._isolated_env(overrides),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def test_nested_credential_failure_hides_value_and_keeps_locator(self) -> None:
+        """A rejected nested secret leaf shows its locator, never its value."""
+        submitted_secret = "synthetic-nested-secret-value"
+        result = self._construct_settings({"JWT__SECRET_KEY": submitted_secret})
+
+        assert result.returncode != 0
+        assert "ValidationError" in result.stderr
+        # The nested field path is the useful locator an operator needs.
+        assert "jwt.secret_key" in result.stderr
+        assert submitted_secret not in result.stderr
+        assert submitted_secret not in result.stdout
+
+    def test_after_model_validator_failure_hides_value(self) -> None:
+        """A whole-settings after-validator failure names the rule, not the value.
+
+        The credential guard runs after the model is built, so pydantic renders
+        it at the model root; the message names the offending setting
+        (``DATABASE__PASSWORD``) which is the locator available at that stage.
+        """
+        submitted_password = "change_me_synthetic_after_validator_secret"
+        result = self._construct_settings({
+            "ENV": "production",
+            "ADMIN_USERNAME": "secureoperator",
+            "ADMIN_PASSWORD": "StrongAdm1nPass!",
+            "DATABASE__PASSWORD": submitted_password,
+            "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
+            "CORS_ORIGINS": '["https://deploy.example.org"]',
+        })
+
+        assert result.returncode != 0
+        assert "ValidationError" in result.stderr
+        assert "DATABASE__PASSWORD" in result.stderr
+        assert "known placeholder value" in result.stderr
+        assert submitted_password not in result.stderr
+        assert submitted_password not in result.stdout
+
+    def test_valid_configuration_is_accepted(self, tmp_path: Path) -> None:
+        """A fully valid production configuration still constructs successfully."""
+        result = self._construct_settings({
+            "ENV": "production",
+            "ADMIN_USERNAME": "secureoperator",
+            "ADMIN_PASSWORD": "StrongAdm1nPass!",
+            "DATABASE__PASSWORD": "StrongDbP@ssw0rd123!",
+            "DATABASE__ADMIN_PASSWORD": "Str0ngDbAdm1n!",
+            "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
+            "CORS_ORIGINS": '["https://deploy.example.org"]',
+            "UPLOAD__TEMP_DIR": str(tmp_path / "uploads"),
+        })
+
+        assert result.returncode == 0, result.stderr
+        assert "Traceback" not in result.stderr
+
+
 class TestDebugModeValidation(TestSettingsBase):
     """Tests for debug mode validation in production."""
 
