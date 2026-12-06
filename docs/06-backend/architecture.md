@@ -301,9 +301,9 @@ so a re-added distribution with a real importer fails the suite.
 - Uses the `alembic.ini` configuration with the database URL overridden from settings
 - The migration run is guarded by a **session-scoped** `pg_try_advisory_lock` whose wait is **bounded** (30 attempts at 10 s, ≈4 m 50 s) and **logged at every refusal**. The same guard covers `alembic check` (`.\Makefile.ps1 migration-check`) and `alembic current`: both run `env.py` online and take the lock, so a lock refusal there prints *"refusing to migrate"* — a lock verdict, not a drift verdict.
 - A lock that cannot be acquired in that window is a **refusal to migrate** — the process exits non-zero and the stack does not start
-- **What it does not cover** — everything `DatabaseStarter.startup` does after `alembic upgrade head` returns: the admin user, the development seeders, orphan temp-file cleanup, old-log cleanup and test-database recreation
+- **What it does not cover** — everything `DatabaseStarter.startup` does after `alembic upgrade head` returns: the admin user, the development seeders, old-log cleanup and test-database recreation. It also does not cover the stale temp-file sweep, which is not a startup step at all: it runs on the periodic reconciler loop (see [Stale Processing Log Cleanup](#stale-processing-log-cleanup))
 
-### Step 4: Admin User Creation (after an optional reset — see Step 6)
+### Step 4: Admin User Creation (after an optional reset — see Step 5)
 
 - Idempotent — safe to run on every startup
 - `ensure_admin_user()` opens **one top-level transaction** (`async with db.begin()`) and issues a
@@ -335,20 +335,14 @@ so a re-added distribution with a real importer fails the suite.
 - Because the conflicting insert does nothing, a restart never overwrites an existing admin's
   stored password hash
 
-### Step 5: Stale Temp File Cleanup
-
-- Removes orphaned temporary upload files from previous application runs
-- Threshold controlled by `STALE_FILE_THRESHOLD_HOURS` (default: 24 hours)
-- Sweeps both the legacy flat `upload_temp_dir` and per-user subdirectories under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"`
-
-### Step 6: Test Database Reset (explicit request only)
+### Step 5: Test Database Reset (explicit request only)
 
 - Reached **only** when `RECREATE_TEST_DB=true` is set. The test tier alone no
   longer resets: two test-tier startups with the flag unset preserve the data
   in the configured test database (task 089). Before 089 the tier's
   `env == TEST` disjunct fired unconditionally, so `RECREATE_TEST_DB` was
   decorative under pytest and every test-tier `startup()` dropped the database.
-- The reset runs **before** the admin seed (Step 7) and after the schema check
+- The reset runs **before** the admin seed (Step 6) and after the schema check
   above, so a reset requested this run is applied to the database the process
   serves and the configured admin is seeded after it survives.
 - **Guarded twice before any statement reaches the target**: recreation is
@@ -360,16 +354,30 @@ so a re-added distribution with a real importer fails the suite.
   authorise one anywhere else
   - On success: terminates existing connections, drops and recreates the database,
     then applies Alembic migrations
-  - The entire recreation (drop, create, grant, migrate) is guarded by a Redis-based
-    recreation lock (`db/test_database_lock.py::acquire_test_database_recreate_lock`);
-    the lock is held across `_apply_migrations` as well, so two xdist workers that both
-    resolve the same test database name cannot interleave recreate and migrate.
+  - The entire recreation (terminate, drop, create, grant, migrate) is mutually
+    excluded by a **PostgreSQL session-scoped advisory lock** keyed by the test
+    database name (`db/test_database_lock.py::acquire_test_database_recreate_lock`).
+    It is taken on the autocommit admin connection, because the `DROP`/`CREATE`
+    that follows needs AUTOCOMMIT and cannot run inside a transaction block.
+    Acquisition is a single statement: a transaction-scoped `lock_timeout`
+    (`set_config('lock_timeout', …, true)`) bounds the wait for `pg_advisory_lock`
+    by `DATABASE__LOCK_TIMEOUT_MS` (default 180000 ms; `0` is PostgreSQL's
+    unbounded sentinel). A wait that outlives the bound raises SQLSTATE `55P03`
+    and fails the recreation rather than proceeding. The session lock survives
+    that statement and is held across terminate/drop/create, the schema grants and
+    `_apply_migrations`, so two xdist workers that resolve the same test database
+    name cannot interleave recreate and migrate; differently named test databases
+    use different keys and do not serialise. It is released with
+    `pg_advisory_unlock` in a `finally`, with the admin connection closing as the
+    backstop. While a recreation waits, `pg_locks` is the operator's window on the
+    holder. It is a PostgreSQL lock and is independent of the Redis reconciler
+    lease described below.
 - The pytest session fixture (`setup_test_database`) and the explicit CLI
   (`python -m mkobi.db.starter --recreate-test-db`) still call
   `recreate_test_database()` **directly**; they do not depend on the startup flag
   and are unchanged by 089.
 
-### Step 7: Admin Seed and Application Ready
+### Step 6: Admin Seed and Application Ready
 
 - The configured admin is seeded **after** the optional reset above, so an
   intentional reset cannot destroy the admin it creates in the same startup
@@ -377,7 +385,8 @@ so a re-added distribution with a real importer fails the suite.
 - All API endpoints are available
 - Background work is submitted to the RQ queue and executed by the `rq-worker`
   process; the application process no longer runs a queue worker of its own
-- Stale processing log cleanup is scheduled (see below)
+- The periodic reconciler loop is scheduled (see below): both processing-log
+  sweeps, the stale temp-file sweep and managed-batch reconciliation
 
 ### Stale Processing Log Cleanup
 
@@ -395,6 +404,14 @@ configured one, 30 minutes out of the box**, and the `5` never decides anything.
 
 Both mark the row `FAILED` with a message naming the cleanup, so a crashed or killed worker becomes
 visible instead of leaving a row that reads "processing" forever.
+
+The same loop runs two further operations on every tick. `cleanup_stale_temp_files()` removes
+temporary upload files older than `STALE_FILE_THRESHOLD_HOURS` (default 24 hours), sweeping both the
+legacy flat `upload_temp_dir` and the per-user subdirectories under
+`platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"`; `IngestionBatchReconciler.tick()`
+then reconciles managed batches. The temp-file sweep is **not** part of `DatabaseStarter.startup`: it
+runs here so a removal that fails is retried on the next tick instead of waiting for a process
+restart.
 
 **Why one horizon, and what it fixed.** The `PROCESSING` transition is a **durable commit on its own
 session before the work begins**, so a committed `processing` row now exists for the first time and
@@ -423,7 +440,7 @@ that crosses the horizon is marked `FAILED` on the next tick that holds the leas
 waiting for a process restart. There is therefore no "full horizon plus a restart" window: a
 stranded row is reclaimed within one tick interval of becoming eligible.
 
-The production image runs uvicorn with `--workers 4`, so every worker process executes `lifespan` and would otherwise start its own copy of this loop — and run its own orphan repair. A Redis-backed lease (`core/reconciler_lease.py`) elects a single replica to do both. The lease **fails open**: a replica that cannot reach Redis sweeps anyway, because the cleanup is a monotone, idempotent `UPDATE` and skipping it during an outage would leave nobody sweeping. Only a replica that reached Redis and found the lease held by a live peer suppresses its own sweep. Which replica won the election is published on `/health/detailed`; see [Health API](../05-health/health-api.md).
+The production container runs a single Uvicorn process — `docker/Dockerfile` starts one process with no `--workers` fan-out — so one `lifespan` starts one copy of this loop. The loop remains lease-guarded because a scaled deployment, or a second replica of the app, would otherwise run duplicate copies: a Redis-backed lease (`core/reconciler_lease.py`) elects a single replica to run all four operations. The lease **fails open**: a replica that cannot reach Redis sweeps anyway, because the cleanup is a monotone, idempotent `UPDATE` and skipping it during an outage would leave nobody sweeping. Only a replica that reached Redis and found the lease held by a live peer suppresses its own sweep. Which replica won the election is published on `/health/detailed`; see [Health API](../05-health/health-api.md).
 
 ### Shutdown
 
@@ -694,8 +711,8 @@ than "the rebuild is locked":
   `mkobi:aggregate-rebuild:<dashboard_id>` rendered as a signed int64
   (`dashboard_rebuild_lock_key`). Two rebuilds of *one* dashboard exclude each other; rebuilds of
   different dashboards never wait on each other. It is a digest rather than Python's `hash()`,
-  which is salted per process — under `--workers 4` plus `rq-worker` each replica would otherwise
-  take a *different* lock and the exclusion would not exist at all.
+  which is salted per process — with more than one app process, or the `rq-worker`, each replica
+  would otherwise take a *different* lock and the exclusion would not exist at all.
 - **Transaction-scoped.** The worker takes `pg_advisory_xact_lock` as the **first statement inside
   its own `session.begin()` block**, and the transaction releases it — on commit, on rollback, and
   at session end if the connection dies. There is no explicit unlock to leak. The worker's
