@@ -5,7 +5,7 @@ Defines contracts for all services in the system.
 
 import abc
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, Union
 from collections.abc import AsyncIterable
 from uuid import UUID
 
@@ -33,6 +33,10 @@ from mkobi.models.types import (
     ProcessingSettingsModel,
 )
 from mkobi.models.user import UserRead
+
+
+if TYPE_CHECKING:
+    from mkobi.db.repositories.registration_request_repo import RegistrationTransition
 
 
 class IIngestionBatchService(Protocol):
@@ -98,21 +102,23 @@ class IAuthService(abc.ABC):
         request_id: UUID,
         admin_user_id: UUID,
         db: AsyncSession,
-    ) -> dict[str, Any] | None:
+    ) -> Union[dict[str, Any], "RegistrationTransition"]:
         """Approve a pending registration request.
 
-        Creates the user, sets the force-password-change flag and marks the
-        request approved as ONE transaction, committed exactly once, and only
-        then stores the temporary password, so the credential never becomes
-        durable before the user exists. A failure at or before that single
-        commit leaves nothing durable — no user row and no status change.
+        Claims the pending transition first; only a claimed row is provisioned.
+        Creates the user, sets the force-password-change flag and records the
+        decision as ONE transaction, committed exactly once, and only then
+        stores the temporary password, so the credential never becomes durable
+        before the user exists. A failure at or before that single commit rolls
+        the claim back with the user, so a retry sees the request still pending.
 
         Returns:
             dict with user_id, retrieval_token and credential_stored on success.
             ``credential_stored`` is ``False`` when the post-commit Redis write of
             the temporary password faulted or no store was wired, in which case
             the returned ``retrieval_token`` is not a working handle.
-            None if the request does not exist.
+            A ``RegistrationTransition`` refusal (``ABSENT`` or ``NOT_PENDING``)
+            when this attempt did not claim the request; nothing is provisioned.
         """
         pass
 

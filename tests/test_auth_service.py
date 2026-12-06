@@ -1,18 +1,33 @@
 """Unit tests for AuthService business logic."""
+import asyncio
 import re
 import time
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.core.security import hash_password
+from mkobi.db.repositories.registration_request_repo import (
+    RegistrationTransition,
+    RegistrationTransitionOutcome,
+)
+from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
 from mkobi.services.auth_service import AuthService
+
+
+def _claimed(email: str) -> RegistrationTransition:
+    """Build the typed claimed transition a repository would return."""
+    return RegistrationTransition(
+        outcome=RegistrationTransitionOutcome.CLAIMED, email=email
+    )
 
 
 @pytest.mark.asyncio
@@ -541,7 +556,9 @@ class TestAuthService:
         order: list[str] = []
 
         mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
-        mock_reg_request_repo.update_status = AsyncMock()
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("approve@example.com")
+        )
 
         created = MagicMock(
             id=uuid4(),
@@ -595,7 +612,9 @@ class TestAuthService:
         order: list[str] = []
 
         mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
-        mock_reg_request_repo.update_status = AsyncMock()
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("approve@example.com")
+        )
 
         created = MagicMock(
             id=uuid4(),
@@ -649,7 +668,9 @@ class TestAuthService:
         makes the user real fails, the store must never be called.
         """
         mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
-        mock_reg_request_repo.update_status = AsyncMock()
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("approve@example.com")
+        )
 
         mock_user_repo.get_by_email = AsyncMock(return_value=None)
         mock_user_repo.create = AsyncMock(
@@ -697,7 +718,9 @@ class TestAuthService:
         success as guaranteed, nor let its failure undo the committed user.
         """
         mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
-        mock_reg_request_repo.update_status = AsyncMock()
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("approve@example.com")
+        )
 
         mock_user_repo.get_by_email = AsyncMock(return_value=None)
         mock_user_repo.create = AsyncMock(
@@ -734,11 +757,15 @@ class TestAuthService:
         db.commit.assert_called()
         store.store.assert_called_once()
 
-    async def test_approve_registration_request_nonexistent_returns_none(
+    async def test_approve_registration_request_missing_returns_absent(
         self, mock_user_repo, mock_reg_request_repo
     ):
-        """A missing request returns None and performs no writes."""
-        mock_reg_request_repo.get_by_id = AsyncMock(return_value=None)
+        """A missing request returns the typed ABSENT refusal and writes nothing."""
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=RegistrationTransition(
+                outcome=RegistrationTransitionOutcome.ABSENT
+            )
+        )
         db = AsyncMock(spec=AsyncSession)
         store = AsyncMock()
         auth_service = AuthService(
@@ -749,7 +776,35 @@ class TestAuthService:
             request_id=uuid4(), admin_user_id=uuid4(), db=db
         )
 
-        assert result is None
+        assert isinstance(result, RegistrationTransition)
+        assert result.outcome is RegistrationTransitionOutcome.ABSENT
+        assert result.email is None
+        mock_user_repo.create.assert_not_called()
+        db.commit.assert_not_called()
+        store.store.assert_not_called()
+
+    async def test_approve_registration_request_non_pending_returns_not_pending(
+        self, mock_user_repo, mock_reg_request_repo
+    ):
+        """An already-decided request returns NOT_PENDING, distinct from ABSENT."""
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=RegistrationTransition(
+                outcome=RegistrationTransitionOutcome.NOT_PENDING
+            )
+        )
+        db = AsyncMock(spec=AsyncSession)
+        store = AsyncMock()
+        auth_service = AuthService(
+            mock_user_repo, mock_reg_request_repo, temp_password_store=store
+        )
+
+        result = await auth_service.approve_registration_request(
+            request_id=uuid4(), admin_user_id=uuid4(), db=db
+        )
+
+        assert isinstance(result, RegistrationTransition)
+        assert result.outcome is RegistrationTransitionOutcome.NOT_PENDING
+        assert result.outcome is not RegistrationTransitionOutcome.ABSENT
         mock_user_repo.create.assert_not_called()
         db.commit.assert_not_called()
         store.store.assert_not_called()
@@ -953,7 +1008,9 @@ class TestAuthService:
     ):
         """A successful store on the approval path must report True."""
         mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
-        mock_reg_request_repo.update_status = AsyncMock()
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("approve@example.com")
+        )
 
         mock_user_repo.get_by_email = AsyncMock(return_value=None)
         mock_user_repo.create = AsyncMock(
@@ -1002,7 +1059,9 @@ class TestAuthService:
             password_hash=hash_password("TempPass123!"),
         )
         mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
-        mock_reg_request_repo.update_status = AsyncMock()
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("approve@example.com")
+        )
 
         mock_user_repo.get_by_email = AsyncMock(return_value=None)
         mock_user_repo.create = AsyncMock(return_value=created)
@@ -1105,7 +1164,9 @@ class TestApproveRegistrationRouteOrdering:
                 status=RegistrationStatus.PENDING, email="route_approve@example.com"
             )
         )
-        mock_reg_request_repo.update_status = AsyncMock()
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("approve@example.com")
+        )
         mock_user_repo.get_by_email = AsyncMock(return_value=None)
         mock_user_repo.create = AsyncMock(
             return_value=MagicMock(
@@ -1172,7 +1233,9 @@ class TestApproveRegistrationRouteOrdering:
                 status=RegistrationStatus.PENDING, email="route_approve@example.com"
             )
         )
-        mock_reg_request_repo.update_status = AsyncMock()
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("approve@example.com")
+        )
         mock_user_repo.get_by_email = AsyncMock(return_value=None)
         mock_user_repo.create = AsyncMock(
             return_value=MagicMock(
@@ -1364,3 +1427,495 @@ class TestIdentityLookupsStayOutOfAggregates:
         assert user is not None
         with pytest.raises(InvalidRequestError):
             _ = user.dashboards
+
+
+@pytest.mark.usefixtures("setup_test_database")
+class TestRegistrationTransitionDecisions:
+    """Real-PostgreSQL proof of the pending-only registration transition.
+
+    The approval transaction and its two-session race live here because the
+    decision is a row-level conditional ``UPDATE`` whose semantics only a real
+    database demonstrates. Every test commits its own rows (the ``async_db_session``
+    fixture does not undo committed work), so each one cleans up in ``finally``.
+    """
+
+    @pytest.fixture
+    def mock_user_repo(self):
+        """A user repository double for the mocked mapping tests."""
+        mock = AsyncMock()
+        mock.get_by_email.return_value = None
+        return mock
+
+    @pytest.fixture
+    def mock_reg_request_repo(self):
+        """A registration request repository double for the mocked tests."""
+        return AsyncMock()
+
+    @staticmethod
+    async def _create_reviewer(
+        session_maker, email: str, role=UserRole.ADMIN
+    ) -> UUID:
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        async with session_maker() as session:
+            user = await UserRepository().create(
+                db=session,
+                email=email,
+                password_hash=hash_password("ReviewerPass123!"),
+                role=role,
+            )
+            await session.commit()
+            assert user is not None
+            return user.id
+
+    @staticmethod
+    async def _seed_request(session_maker, email: str) -> UUID:
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
+        async with session_maker() as session:
+            request = await RegistrationRequestRepository().create(
+                email, "127.0.0.1", session
+            )
+            assert request is not None
+            await session.commit()
+            return request.id
+
+    @staticmethod
+    async def _cleanup(
+        session_maker, emails: tuple[str, ...], request_emails: tuple[str, ...]
+    ) -> None:
+        from mkobi.db.models.registration_request import RegistrationRequest
+        from mkobi.db.models.user import User
+
+        async with session_maker() as session:
+            if request_emails:
+                await session.execute(
+                    delete(RegistrationRequest).where(
+                        RegistrationRequest.email.in_(request_emails)
+                    )
+                )
+            if emails:
+                await session.execute(delete(User).where(User.email.in_(emails)))
+            await session.commit()
+
+    @staticmethod
+    async def _approve(session_maker, request_id, admin_id, store):
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        async with session_maker() as session:
+            service = AuthService(
+                UserRepository(),
+                RegistrationRequestRepository(),
+                temp_password_store=store,
+            )
+            return await service.approve_registration_request(
+                request_id=request_id, admin_user_id=admin_id, db=session
+            )
+
+    @staticmethod
+    async def _reject_through_endpoint(session_maker, request_id, admin_id):
+        """Run the real reject endpoint handler on its own session."""
+        from types import SimpleNamespace
+
+        from mkobi.api.routes.admin import (
+            reject_registration_request_admin_endpoint,
+        )
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
+        async with session_maker() as session:
+            return await reject_registration_request_admin_endpoint(
+                request_id=request_id,
+                admin_user=SimpleNamespace(id=admin_id),
+                db=session,
+                repo=RegistrationRequestRepository(),
+            )
+
+    @staticmethod
+    async def _read_decision(session_maker, request_id):
+        from mkobi.db.models.registration_request import RegistrationRequest
+
+        async with session_maker() as session:
+            row = await session.get(RegistrationRequest, request_id)
+            assert row is not None
+            return row.status, row.reviewed_by
+
+    @staticmethod
+    async def _count_users(session_maker, email: str) -> int:
+        from mkobi.db.models.user import User
+
+        async with session_maker() as session:
+            return int(
+                await session.scalar(
+                    select(func.count()).select_from(User).where(User.email == email)
+                )
+            )
+
+    async def test_concurrent_approvals_commit_exactly_one(
+        self, async_session_maker
+    ) -> None:
+        """Two approvals race; exactly one claims, provisions and stores."""
+        email = f"race_approve_{uuid4().hex[:8]}@example.com"
+        reviewer_a_email = f"reviewer_a_{uuid4().hex[:8]}@example.com"
+        reviewer_b_email = f"reviewer_b_{uuid4().hex[:8]}@example.com"
+        request_id = await self._seed_request(async_session_maker, email)
+        admin_a = await self._create_reviewer(async_session_maker, reviewer_a_email)
+        admin_b = await self._create_reviewer(async_session_maker, reviewer_b_email)
+        store_a = AsyncMock()
+        store_b = AsyncMock()
+        store_a.store = AsyncMock(return_value=True)
+        store_b.store = AsyncMock(return_value=True)
+
+        try:
+            results = await asyncio.gather(
+                self._approve(async_session_maker, request_id, admin_a, store_a),
+                self._approve(async_session_maker, request_id, admin_b, store_b),
+                return_exceptions=True,
+            )
+
+            successes = [r for r in results if isinstance(r, dict)]
+            refusals = [r for r in results if isinstance(r, RegistrationTransition)]
+            assert len(successes) == 1, results
+            assert len(refusals) == 1, results
+            assert refusals[0].outcome is RegistrationTransitionOutcome.NOT_PENDING
+
+            status, reviewer = await self._read_decision(async_session_maker, request_id)
+            assert status is RegistrationStatus.APPROVED
+            assert reviewer in {admin_a, admin_b}
+            assert await self._count_users(async_session_maker, email) == 1
+
+            # Exactly one post-commit credential publication.
+            winner_store = store_a if reviewer == admin_a else store_b
+            loser_store = store_b if reviewer == admin_a else store_a
+            winner_store.store.assert_awaited_once()
+            loser_store.store.assert_not_awaited()
+        finally:
+            await self._cleanup(
+                async_session_maker,
+                (email, reviewer_a_email, reviewer_b_email),
+                (email,),
+            )
+
+    async def test_concurrent_approve_and_reject_commit_exactly_one(
+        self, async_session_maker
+    ) -> None:
+        """Approve and reject race; the winner's decision is the only durable one."""
+        await self._assert_approve_reject_race(async_session_maker, approve_first=True)
+
+    async def test_concurrent_reject_and_approve_commit_exactly_one(
+        self, async_session_maker
+    ) -> None:
+        """The same pair with the reject scheduled first."""
+        await self._assert_approve_reject_race(async_session_maker, approve_first=False)
+
+    async def _assert_approve_reject_race(
+        self, session_maker, *, approve_first: bool
+    ) -> None:
+        from mkobi.models.auth import SuccessResponse
+
+        email = f"race_mixed_{uuid4().hex[:8]}@example.com"
+        approver_email = f"approver_{uuid4().hex[:8]}@example.com"
+        rejecter_email = f"rejecter_{uuid4().hex[:8]}@example.com"
+        request_id = await self._seed_request(session_maker, email)
+        approver = await self._create_reviewer(session_maker, approver_email)
+        rejecter = await self._create_reviewer(session_maker, rejecter_email)
+        store = AsyncMock()
+        store.store = AsyncMock(return_value=True)
+
+        approve_call = self._approve(session_maker, request_id, approver, store)
+        reject_call = self._reject_through_endpoint(session_maker, request_id, rejecter)
+        ordered = (approve_call, reject_call) if approve_first else (reject_call, approve_call)
+
+        try:
+            results = await asyncio.gather(*ordered, return_exceptions=True)
+            approve_result, reject_result = (
+                (results[0], results[1]) if approve_first else (results[1], results[0])
+            )
+
+            approve_won = isinstance(approve_result, dict)
+            reject_won = isinstance(reject_result, SuccessResponse)
+            assert approve_won is not reject_won, results
+
+            status, reviewer = await self._read_decision(session_maker, request_id)
+            if approve_won:
+                assert status is RegistrationStatus.APPROVED
+                assert reviewer == approver
+                assert await self._count_users(session_maker, email) == 1
+                store.store.assert_awaited_once()
+            else:
+                assert status is RegistrationStatus.REJECTED
+                assert reviewer == rejecter
+                assert await self._count_users(session_maker, email) == 0
+                store.store.assert_not_awaited()
+        finally:
+            await self._cleanup(
+                session_maker, (email, approver_email, rejecter_email), (email,)
+            )
+
+    async def test_preexisting_user_email_returns_duplicate_and_keeps_pending(
+        self, async_session_maker
+    ) -> None:
+        """A pre-existing user email is the 409 refusal; the request stays pending."""
+        from mkobi.db.models.registration_request import RegistrationRequest
+        from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.utils.exceptions import AppException
+
+        email = f"preexisting_{uuid4().hex[:8]}@example.com"
+        reviewer_email = f"reviewer_{uuid4().hex[:8]}@example.com"
+        request_id = await self._seed_request(async_session_maker, email)
+        reviewer = await self._create_reviewer(async_session_maker, reviewer_email)
+        async with async_session_maker() as session:
+            existing = await UserRepository().create(
+                db=session,
+                email=email,
+                password_hash=hash_password("ExistingPass123!"),
+                role=UserRole.VIEWER,
+            )
+            await session.commit()
+            assert existing is not None
+
+        store = AsyncMock()
+        try:
+            with pytest.raises(AppException) as caught:
+                await self._approve(async_session_maker, request_id, reviewer, store)
+
+            assert caught.value.code.value == "DUPLICATE_RESOURCE"
+            assert caught.value.status_code == 409
+            store.store.assert_not_awaited()
+
+            async with async_session_maker() as session:
+                row = await session.get(RegistrationRequest, request_id)
+                assert row is not None
+                assert row.status is RegistrationStatus.PENDING
+                assert row.reviewed_by is None
+            assert await self._count_users(async_session_maker, email) == 1
+        finally:
+            await self._cleanup(async_session_maker, (email, reviewer_email), (email,))
+
+    async def test_user_creation_race_returns_duplicate_refusal(
+        self, mock_user_repo, mock_reg_request_repo
+    ) -> None:
+        """A losing unique-index race maps to 409, not a 500."""
+        from mkobi.utils.exceptions import AppException
+
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("race@example.com")
+        )
+        mock_user_repo.get_by_email = AsyncMock(return_value=None)
+        mock_user_repo.create = AsyncMock(
+            side_effect=IntegrityError(
+                "INSERT INTO users (email) VALUES ($1)",
+                ("race@example.com",),
+                _Orig("23505", "idx_users_email"),
+            )
+        )
+        db = AsyncMock(spec=AsyncSession)
+        store = AsyncMock()
+        service = AuthService(
+            mock_user_repo, mock_reg_request_repo, temp_password_store=store
+        )
+
+        with pytest.raises(AppException) as caught:
+            await service.approve_registration_request(uuid4(), uuid4(), db)
+
+        assert caught.value.code.value == "DUPLICATE_RESOURCE"
+        assert caught.value.status_code == 409
+        db.rollback.assert_awaited()
+        db.commit.assert_not_awaited()
+        store.store.assert_not_awaited()
+
+    async def test_unrelated_integrity_violation_is_not_a_duplicate(
+        self, mock_user_repo, mock_reg_request_repo
+    ) -> None:
+        """A check-constraint failure keeps propagating to the 500 contract."""
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("check@example.com")
+        )
+        mock_user_repo.get_by_email = AsyncMock(return_value=None)
+        mock_user_repo.create = AsyncMock(
+            side_effect=IntegrityError(
+                "INSERT INTO users (email) VALUES ($1)",
+                ("check@example.com",),
+                _Orig("23514", "users_email_length_check"),
+            )
+        )
+        db = AsyncMock(spec=AsyncSession)
+        service = AuthService(
+            mock_user_repo, mock_reg_request_repo, temp_password_store=AsyncMock()
+        )
+
+        # Not an AppException/409: the unrelated integrity failure keeps its
+        # type and reaches the central server-error handler.
+        with pytest.raises(IntegrityError):
+            await service.approve_registration_request(uuid4(), uuid4(), db)
+
+    async def test_failure_between_claim_and_commit_allows_retry(
+        self, async_session_maker
+    ) -> None:
+        """A failure after the claim rolls it back with the user; retry succeeds."""
+        from mkobi.db.models.registration_request import RegistrationRequest
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
+        email = f"retry_{uuid4().hex[:8]}@example.com"
+        reviewer_email = f"reviewer_{uuid4().hex[:8]}@example.com"
+        request_id = await self._seed_request(async_session_maker, email)
+        reviewer = await self._create_reviewer(async_session_maker, reviewer_email)
+        store = AsyncMock()
+        store.store = AsyncMock(return_value=True)
+
+        failing_repo = _FailingFlagRepository()
+        async with async_session_maker() as session:
+            service = AuthService(
+                failing_repo,
+                RegistrationRequestRepository(),
+                temp_password_store=store,
+            )
+            with pytest.raises(RuntimeError, match="injected failure"):
+                await service.approve_registration_request(request_id, reviewer, session)
+
+        try:
+            # The claim and the user insert were rolled back together.
+            async with async_session_maker() as session:
+                row = await session.get(RegistrationRequest, request_id)
+                assert row is not None
+                assert row.status is RegistrationStatus.PENDING
+                assert row.reviewed_by is None
+            assert await self._count_users(async_session_maker, email) == 0
+            store.store.assert_not_awaited()
+
+            # A retry from PENDING succeeds and creates exactly one user.
+            result = await self._approve(
+                async_session_maker, request_id, reviewer, store
+            )
+            assert isinstance(result, dict)
+            assert await self._count_users(async_session_maker, email) == 1
+            status, recorded = await self._read_decision(
+                async_session_maker, request_id
+            )
+            assert status is RegistrationStatus.APPROVED
+            assert recorded == reviewer
+        finally:
+            await self._cleanup(async_session_maker, (email, reviewer_email), (email,))
+
+    async def test_update_status_on_already_approved_is_not_pending(
+        self, async_session_maker
+    ) -> None:
+        """Rejecting an approved row is NOT_PENDING and changes nothing."""
+        from mkobi.db.models.registration_request import RegistrationRequest
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+            RegistrationTransitionOutcome,
+        )
+
+        email = f"approved_{uuid4().hex[:8]}@example.com"
+        approver_email = f"approver_{uuid4().hex[:8]}@example.com"
+        rejecter_email = f"rejecter_{uuid4().hex[:8]}@example.com"
+        request_id = await self._seed_request(async_session_maker, email)
+        approver = await self._create_reviewer(async_session_maker, approver_email)
+        rejecter = await self._create_reviewer(async_session_maker, rejecter_email)
+        repo = RegistrationRequestRepository()
+
+        async with async_session_maker() as session:
+            claimed = await repo.update_status(
+                request_id,
+                RegistrationStatus.APPROVED,
+                session,
+                reviewed_by=approver,
+            )
+            assert claimed.outcome is RegistrationTransitionOutcome.CLAIMED
+            await session.commit()
+
+        try:
+            async with async_session_maker() as session:
+                result = await repo.update_status(
+                    request_id,
+                    RegistrationStatus.REJECTED,
+                    session,
+                    reviewed_by=rejecter,
+                )
+                await session.rollback()
+                assert result.outcome is RegistrationTransitionOutcome.NOT_PENDING
+
+            async with async_session_maker() as session:
+                row = await session.get(RegistrationRequest, request_id)
+                assert row is not None
+                assert row.status is RegistrationStatus.APPROVED
+                assert row.reviewed_by == approver
+        finally:
+            await self._cleanup(
+                async_session_maker, (email, approver_email, rejecter_email), (email,)
+            )
+
+    async def test_update_status_on_missing_row_is_absent(
+        self, async_session_maker
+    ) -> None:
+        """A missing id is ABSENT, not NOT_PENDING, with no write."""
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+            RegistrationTransitionOutcome,
+        )
+
+        async with async_session_maker() as session:
+            result = await RegistrationRequestRepository().update_status(
+                uuid4(), RegistrationStatus.REJECTED, session
+            )
+            await session.rollback()
+        assert result.outcome is RegistrationTransitionOutcome.ABSENT
+
+    async def test_conflicting_insert_leaves_one_request(
+        self, async_session_maker
+    ) -> None:
+        """Two inserts of one email leave exactly one row; the loser is None."""
+        from mkobi.db.models.registration_request import RegistrationRequest
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
+        email = f"insert_race_{uuid4().hex[:8]}@example.com"
+        repo = RegistrationRequestRepository()
+
+        async with async_session_maker() as first_session:
+            first = await repo.create(email, "127.0.0.1", first_session)
+            assert first is not None
+            await first_session.commit()
+
+        try:
+            async with async_session_maker() as second_session:
+                second = await repo.create(email, "127.0.0.1", second_session)
+                await second_session.commit()
+            assert second is None
+
+            async with async_session_maker() as count_session:
+                count = await count_session.scalar(
+                    select(func.count())
+                    .select_from(RegistrationRequest)
+                    .where(RegistrationRequest.email == email)
+                )
+            assert count == 1
+        finally:
+            await self._cleanup(async_session_maker, (), (email,))
+
+
+class _Orig:
+    """Minimal driver-error double exposing the SQLSTATE the classifier reads."""
+
+    def __init__(self, sqlstate: str, constraint_name: str | None = None) -> None:
+        self.sqlstate = sqlstate
+        self.constraint_name = constraint_name
+
+
+class _FailingFlagRepository(UserRepository):
+    """User repository whose flag write fails after the claim, before commit."""
+
+    async def update(self, id, db, **kwargs):
+        if kwargs.get("force_password_change"):
+            raise RuntimeError("injected failure between claim and commit")
+        return await super().update(id, db, **kwargs)

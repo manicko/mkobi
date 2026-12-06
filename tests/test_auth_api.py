@@ -10,8 +10,15 @@ Also tests for admin password reset endpoint and registration approval flow.
 """
 
 import re
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
 from fastapi import status
 from httpx import AsyncClient
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete
+
+from mkobi.db.repositories.user_repo import UserRepository
 
 
 def _extract_refresh_token(response) -> str:
@@ -971,3 +978,197 @@ class TestIdentityPathStaysBounded:
             status.HTTP_404_NOT_FOUND, status.HTTP_422_UNPROCESSABLE_CONTENT,
         }
         assert [s for s in statements if "aggregated_data" in s.lower()] == []
+
+
+class _Orig:
+    """Minimal driver-error double exposing the SQLSTATE the classifier reads."""
+
+    def __init__(self, sqlstate: str, constraint_name: str | None = None) -> None:
+        self.sqlstate = sqlstate
+        self.constraint_name = constraint_name
+
+
+class _UsersInsertFailingRepository(UserRepository):
+    """User repository whose insert raises a chosen IntegrityError, else delegates."""
+
+    def __init__(self, exc: IntegrityError) -> None:
+        super().__init__()
+        self._exc = exc
+
+    async def create(self, *args, **kwargs):
+        raise self._exc
+
+async def _seed_pending_request(db, email: str):
+    from mkobi.db.repositories.registration_request_repo import (
+        RegistrationRequestRepository,
+    )
+
+    request = await RegistrationRequestRepository().create(email, "127.0.0.1", db)
+    assert request is not None
+    await db.commit()
+    return request.id
+
+
+async def _cleanup_registration(db, email: str) -> None:
+    from mkobi.db.models.registration_request import RegistrationRequest
+    from mkobi.db.models.user import User
+
+    await db.execute(
+        delete(RegistrationRequest).where(RegistrationRequest.email == email)
+    )
+    await db.execute(delete(User).where(User.email == email))
+    await db.commit()
+
+
+class TestRegistrationDecisionEndpoints:
+    """The approve/reject endpoints consume the typed pending-only outcome."""
+
+    async def test_approve_then_reject_commits_only_the_approval(
+        self, async_client: AsyncClient, async_db_session, auth_headers, test_user
+    ) -> None:
+        """One approval commits; the following reject is refused as duplicate."""
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        email = f"pair_{uuid4().hex[:8]}@example.com"
+        request_id = await _seed_pending_request(async_db_session, email)
+        try:
+            approve = await async_client.post(
+                f"/admin/registration-requests/{request_id}/approve",
+                headers=auth_headers,
+            )
+            reject = await async_client.post(
+                f"/admin/registration-requests/{request_id}/reject",
+                headers=auth_headers,
+            )
+
+            assert approve.status_code == status.HTTP_200_OK
+            assert reject.status_code == status.HTTP_409_CONFLICT
+            assert reject.json()["code"] == "DUPLICATE_RESOURCE"
+
+            user = await UserRepository().get_by_email(email, db=async_db_session)
+            assert user is not None
+            request = await RegistrationRequestRepository().get_by_id(
+                request_id, async_db_session
+            )
+            assert request is not None
+            assert request.status.value == "approved"
+            assert request.reviewed_by == test_user["id"]
+        finally:
+            await _cleanup_registration(async_db_session, email)
+
+    async def test_approve_missing_request_returns_not_found(
+        self, async_client: AsyncClient, auth_headers
+    ) -> None:
+        response = await async_client.post(
+            f"/admin/registration-requests/{uuid4()}/approve",
+            headers=auth_headers,
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.json()["code"] == "NOT_FOUND"
+
+    async def test_reject_missing_request_returns_not_found(
+        self, async_client: AsyncClient, auth_headers
+    ) -> None:
+        response = await async_client.post(
+            f"/admin/registration-requests/{uuid4()}/reject",
+            headers=auth_headers,
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.json()["code"] == "NOT_FOUND"
+
+    async def test_approve_non_pending_returns_duplicate_resource(
+        self, async_client: AsyncClient, async_db_session, auth_headers
+    ) -> None:
+        email = f"twice_{uuid4().hex[:8]}@example.com"
+        request_id = await _seed_pending_request(async_db_session, email)
+        try:
+            first = await async_client.post(
+                f"/admin/registration-requests/{request_id}/approve",
+                headers=auth_headers,
+            )
+            second = await async_client.post(
+                f"/admin/registration-requests/{request_id}/approve",
+                headers=auth_headers,
+            )
+            assert first.status_code == status.HTTP_200_OK
+            assert second.status_code == status.HTTP_409_CONFLICT
+            assert second.json()["code"] == "DUPLICATE_RESOURCE"
+        finally:
+            await _cleanup_registration(async_db_session, email)
+
+    async def test_user_creation_race_returns_409_not_500(
+        self, async_client: AsyncClient, async_db_session, auth_headers
+    ) -> None:
+        """A lost users-email unique race reaches the endpoint as 409."""
+        from mkobi.api.deps import get_auth_service
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+        from mkobi.main import app
+        from mkobi.services.auth_service import AuthService
+
+        email = f"http_race_{uuid4().hex[:8]}@example.com"
+        request_id = await _seed_pending_request(async_db_session, email)
+        conflict = IntegrityError(
+            "INSERT INTO users (email) VALUES ($1)",
+            (email,),
+            _Orig("23505", "idx_users_email"),
+        )
+        service = AuthService(
+            _UsersInsertFailingRepository(conflict),
+            RegistrationRequestRepository(),
+            temp_password_store=AsyncMock(),
+        )
+        app.dependency_overrides[get_auth_service] = lambda: service
+        try:
+            response = await async_client.post(
+                f"/admin/registration-requests/{request_id}/approve",
+                headers=auth_headers,
+            )
+            assert response.status_code == status.HTTP_409_CONFLICT
+            assert response.json()["code"] == "DUPLICATE_RESOURCE"
+
+            request = await RegistrationRequestRepository().get_by_id(
+                request_id, async_db_session
+            )
+            assert request is not None
+            assert request.status.value == "pending"
+        finally:
+            await _cleanup_registration(async_db_session, email)
+
+    async def test_unrelated_integrity_failure_returns_500(
+        self, async_client: AsyncClient, async_db_session, auth_headers
+    ) -> None:
+        """A check-constraint failure follows the central server-error contract."""
+        from mkobi.api.deps import get_auth_service
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+        from mkobi.main import app
+        from mkobi.services.auth_service import AuthService
+
+        email = f"http_check_{uuid4().hex[:8]}@example.com"
+        request_id = await _seed_pending_request(async_db_session, email)
+        failure = IntegrityError(
+            "INSERT INTO users (email) VALUES ($1)",
+            (email,),
+            _Orig("23514", "users_email_length_check"),
+        )
+        service = AuthService(
+            _UsersInsertFailingRepository(failure),
+            RegistrationRequestRepository(),
+            temp_password_store=AsyncMock(),
+        )
+        app.dependency_overrides[get_auth_service] = lambda: service
+        try:
+            response = await async_client.post(
+                f"/admin/registration-requests/{request_id}/approve",
+                headers=auth_headers,
+            )
+            assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+            assert response.json()["code"] == "INTERNAL_ERROR"
+        finally:
+            await _cleanup_registration(async_db_session, email)

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from uuid import UUID, uuid4
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.core.logging_config import get_logger
@@ -21,16 +22,55 @@ from mkobi.core.security import (
     hash_password,
     verify_password,
 )
+from mkobi.db.repositories.registration_request_repo import (
+    RegistrationTransition,
+)
 from mkobi.interfaces.repository_interfaces import IRegistrationRequestRepository, IUserRepository
 from mkobi.interfaces.service_interfaces import IAuthService
+from mkobi.utils.exceptions import AppException
 from mkobi.utils.validators import EMAIL_REGEX, validate_password_or_raise
-from mkobi.models.enums import RegistrationStatus, UserRole
+from mkobi.models.enums import ErrorCode, RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
 
 if TYPE_CHECKING:
     from mkobi.core.temp_password_store import TempPasswordStore
 
 logger = get_logger(__name__)
+
+# PostgreSQL's ``unique_violation`` SQLSTATE. A duplicate user email surfaces as
+# this code; every other integrity violation (foreign key, check, not-null) must
+# keep propagating to the central server-error contract.
+_UNIQUE_VIOLATION_SQLSTATE = "23505"
+
+# The users table's email uniqueness is the ``idx_users_email`` unique index, not
+# an inline table constraint. Used only when the driver surfaces a constraint
+# name; the statement prefix is the fallback identity.
+_USERS_EMAIL_UNIQUE_INDEX = "idx_users_email"
+
+
+class DuplicateUserEmailError(ValueError):
+    """A user with the given email already exists.
+
+    Subclasses ``ValueError`` so the legacy direct-registration route keeps its
+    existing validation mapping; the approval path classifies it as a typed
+    duplicate refusal instead.
+    """
+
+
+def _is_users_email_unique_violation(exc: IntegrityError) -> bool:
+    """Prove the integrity error is the users email uniqueness, else fail safe.
+
+    SQLAlchemy's asyncpg dialect may drop ``constraint_name`` from the wrapped
+    driver error, so the failing statement is the secondary identity. A check
+    or foreign-key violation carries a different SQLSTATE and is never matched.
+    """
+    if getattr(exc.orig, "sqlstate", None) != _UNIQUE_VIOLATION_SQLSTATE:
+        return False
+    constraint = getattr(exc.orig, "constraint_name", None)
+    if isinstance(constraint, str):
+        return constraint == _USERS_EMAIL_UNIQUE_INDEX
+    statement = (exc.statement or "").lstrip().lower()
+    return statement.startswith(("insert into users ", "insert into users("))
 
 # Valid cost-12 bcrypt hash of a fixed non-secret dummy string. Its only purpose
 # is to make the non-existent-email login path perform the same key derivation
@@ -118,7 +158,9 @@ class AuthService(IAuthService):
             logger.warning(
                 "Registration attempt with existing email", extra={"email": email}
             )
-            raise ValueError(f"User with email '{email}' already exists")
+            raise DuplicateUserEmailError(
+                f"User with email '{email}' already exists"
+            )
 
     async def register_user(
         self,
@@ -283,7 +325,7 @@ class AuthService(IAuthService):
         *,
         commit: bool = True,
     ) -> UserRead:
-        """Create new user (admin only).
+        """Create new user (admin only), classifying the email duplicate.
 
         Args:
             email: User email.
@@ -298,8 +340,35 @@ class AuthService(IAuthService):
 
         Returns:
             UserRead: Created user model.
+
+        Raises:
+            AppException: ``DUPLICATE_RESOURCE`` (409) when the email is already
+                taken, whether the pre-check saw it or a concurrent writer won
+                the unique-index race. The transaction is rolled back first, so
+                the caller's earlier uncommitted work (the pending claim) is
+                discarded with it and the request returns to ``PENDING``.
+            IntegrityError, SQLAlchemyError: Any other database failure is
+                re-raised unchanged for the central server-error contract.
         """
-        return await self.register_user(email, password, db, role, commit=commit)
+        try:
+            return await self.register_user(email, password, db, role, commit=commit)
+        except DuplicateUserEmailError as exc:
+            await db.rollback()
+            raise self._duplicate_user_refusal(email) from exc
+        except IntegrityError as exc:
+            await db.rollback()
+            if _is_users_email_unique_violation(exc):
+                raise self._duplicate_user_refusal(email) from exc
+            raise
+
+    @staticmethod
+    def _duplicate_user_refusal(email: str) -> AppException:
+        """Build the existing duplicate-user refusal (409, ``DUPLICATE_RESOURCE``)."""
+        logger.warning("User email already exists", extra={"email": email})
+        return AppException(
+            code=ErrorCode.DUPLICATE_RESOURCE,
+            detail="User with this email already exists",
+        )
 
     async def register_request(
         self, email: str, ip: str | None, db: AsyncSession
@@ -366,7 +435,14 @@ class AuthService(IAuthService):
         try:
             req = await self.reg_request_repo.create(email, ip, db)
             if req is None:
-                raise ValueError("Error creating registration request")
+                # The insert is the authority: a concurrent submission of the
+                # same address lost the unique-key race and is refused exactly
+                # as the friendly pre-check above refuses a duplicate.
+                logger.warning(
+                    "Registration request insert conflict",
+                    extra={"email": email},
+                )
+                raise ValueError("Unable to process registration request")
 
             await db.commit()  # Commit the transaction
 
@@ -550,69 +626,80 @@ class AuthService(IAuthService):
         request_id: UUID,
         admin_user_id: UUID,
         db: AsyncSession,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, Any] | RegistrationTransition:
         """Approve a pending registration request and provision the user.
 
-        Owns the whole transaction: create the user, set the
-        force_password_change flag and mark the request approved as ONE unit of
-        work, committed EXACTLY ONCE by the single ``await db.commit()`` below,
-        and only then hand the temporary password to the store. The user row is
-        created with the commit suppressed (``create_user(..., commit=False)``)
-        so it does not commit on its own; the flag update and the status update
-        ride the same transaction. A failure at or before that single commit
-        therefore leaves nothing durable — no users row and no status change —
-        instead of a half-committed orphan account.
+        The conditional status transition is the decision point and runs FIRST:
+        only the caller whose ``UPDATE ... WHERE status = 'PENDING'`` returns a
+        row may provision. A competing approval or rejection therefore stops
+        here with a typed refusal (``ABSENT`` or ``NOT_PENDING``) that the
+        endpoint maps, and provisions nothing.
 
-        The store is a non-transactional side effect, so it must run after the
-        commit that makes the user real; a failure after the commit leaves an
-        existing user with a not-yet-retrievable credential (recoverable)
-        instead of a live retrieval token pointing at a user who does not exist.
+        The winner's user row, password flag and request status are ONE unit of
+        work, committed EXACTLY ONCE by the single ``await db.commit()`` below.
+        The user row is created with the commit suppressed
+        (``create_user(..., commit=False)``). Any failure between the claim and
+        that commit rolls the claim back with the user, so a retry sees the
+        request still ``PENDING`` and no orphan account exists.
 
-        The store fails open by design and never raises, but it reports whether
-        the write was attempted without a Redis fault. This method propagates
-        that verdict as ``credential_stored`` in the result and logs an ERROR
-        naming the affected user and the administrator when it is False.
+        The credential store is a non-transactional side effect, so it runs
+        after the commit that makes both the user and the decision durable. It
+        fails open by design and never raises, but reports whether the write was
+        attempted without a Redis fault as ``credential_stored``.
 
         Returns:
             dict with message, user_id, retrieval_token and credential_stored
-            on success. None if the registration request does not exist.
+            on success. A ``RegistrationTransition`` refusal when the request
+            is ``ABSENT`` or ``NOT_PENDING``; the endpoint maps those to
+            ``NOT_FOUND`` and ``DUPLICATE_RESOURCE`` respectively.
         """
         logger.info(
             "Approving registration request: id=%s, admin_id=%s",
             request_id, admin_user_id,
         )
 
-        req = await self.reg_request_repo.get_by_id(request_id, db=db)
-        if req is None:
-            logger.warning("Registration request not found: %s", request_id)
-            return None
-
-        if req.status != RegistrationStatus.PENDING:
-            logger.warning(
-                "Registration request already %s: id=%s", req.status, request_id,
-            )
-            return None
-
-        temp_password = self._generate_temp_password()
-        user = await self.create_user(
-            email=req.email,
-            password=temp_password,
-            role=UserRole.VIEWER,
-            db=db,
-            commit=False,
-        )
-
-        # User must change the temporary password on first login.
-        await self.user_repo.update(user.id, db, force_password_change=True)
-
-        await self.reg_request_repo.update_status(
+        transition = await self.reg_request_repo.update_status(
             request_id=request_id,
             status=RegistrationStatus.APPROVED,
             db=db,
             reviewed_by=admin_user_id,
         )
-        # The ONE commit for all three rows: user, flag and request status.
-        await db.commit()
+        if not transition.is_claimed:
+            logger.warning(
+                "Registration approval did not claim the request: id=%s outcome=%s",
+                request_id,
+                transition.outcome.value,
+            )
+            return transition
+
+        email = transition.email
+        if email is None:
+            await db.rollback()
+            raise AppException(
+                code=ErrorCode.INTERNAL_ERROR,
+                detail="Registration request has no email",
+            )
+
+        try:
+            temp_password = self._generate_temp_password()
+            user = await self.create_user(
+                email=email,
+                password=temp_password,
+                role=UserRole.VIEWER,
+                db=db,
+                commit=False,
+            )
+
+            # User must change the temporary password on first login.
+            await self.user_repo.update(user.id, db, force_password_change=True)
+
+            # The ONE commit for all three rows: user, flag and request status.
+            await db.commit()
+        except Exception:
+            # Nothing after the claim is durable until the commit. Rolling back
+            # here returns the request to PENDING so a retry can succeed.
+            await db.rollback()
+            raise
 
         # Durable side effect placed after the commit on purpose: only now is
         # the credential tied to a user that exists.

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         AnnualShare, AnnualTotal, FamilyRatio, OptionVocabularyRequest, RowScope,
         SegmentShare, WeeklyTotal,
     )
+    from mkobi.db.repositories.registration_request_repo import RegistrationTransition
     from mkobi.config import ManagedBatchSettings
     from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
     from mkobi.models.ingestion_batch import (
@@ -216,7 +217,11 @@ class IRegistrationRequestRepository(abc.ABC):
     async def create(
         self, email: str, ip: str | None, db: AsyncSession
     ) -> Any | None:
-        """Create new registration request."""
+        """Create new registration request.
+
+        ``None`` means the email already has a request (the insert is
+        conflict-tolerant), not that the write failed.
+        """
         pass
 
     @abc.abstractmethod
@@ -239,8 +244,12 @@ class IRegistrationRequestRepository(abc.ABC):
     @abc.abstractmethod
     async def update_status(
         self, request_id: UUID, status: str, db: AsyncSession, reviewed_by: UUID | None = None
-    ) -> Any | None:
-        """Update registration request status."""
+    ) -> "RegistrationTransition":
+        """Claim a pending registration request transition.
+
+        Returns whether the row was claimed, absent, or present but no longer
+        pending. The claim carries the request email for the winner.
+        """
         pass
 
     @abc.abstractmethod

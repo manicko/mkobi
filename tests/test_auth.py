@@ -93,10 +93,11 @@ class TestRegisterRequest:
         email = "duplicate@example.com"
 
         # First request
-        await async_client.post(
+        first = await async_client.post(
             "/auth/register-request",
             json={"email": email},
         )
+        assert first.status_code == status.HTTP_201_CREATED
 
         # Second request (duplicate)
         response = await async_client.post(
@@ -104,13 +105,18 @@ class TestRegisterRequest:
             json={"email": email},
         )
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["code"] == "VALIDATION_ERROR"
+
+        # Exactly one request row survives the duplicate submission.
+        repo = RegistrationRequestRepository()
+        requests = await repo.get_all(async_db_session)
+        assert len([r for r in requests if r.email == email]) == 1
 
         # Cleanup
-        repo = RegistrationRequestRepository()
         request = await repo.get_by_email(email, async_db_session)
         if request:
             await repo.delete(request.id, async_db_session)
-            await async_db_session.flush()
+            await async_db_session.commit()
 
 
 class TestGetMe:

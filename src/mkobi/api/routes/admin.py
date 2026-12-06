@@ -1,7 +1,7 @@
 """Admin routes for user management and registration requests."""
 
 import logging
-from typing import Any
+from typing import Any, NoReturn
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
@@ -17,7 +17,11 @@ from mkobi.api.deps import (
     get_temp_password_store,
 )
 from mkobi.api.schemas.responses import admin_responses, error_503
-from mkobi.db.repositories.registration_request_repo import RegistrationRequestRepository
+from mkobi.db.repositories.registration_request_repo import (
+    RegistrationRequestRepository,
+    RegistrationTransition,
+    RegistrationTransitionOutcome,
+)
 from mkobi.interfaces import IUserService
 from mkobi.models.enums import ErrorCode, RegistrationStatus
 from mkobi.models.list_pagination import list_limit_query, list_skip_query
@@ -377,6 +381,23 @@ async def get_registration_requests_admin_endpoint(
         ) from e
 
 
+def _raise_for_registration_transition(
+    transition: RegistrationTransition,
+    request_id: UUID,
+) -> NoReturn:
+    """Map a non-claimed registration transition to the endpoint's refusal."""
+    if transition.outcome is RegistrationTransitionOutcome.ABSENT:
+        raise AppException(
+            code=ErrorCode.NOT_FOUND,
+            detail="Registration request not found",
+            details={"request_id": str(request_id)},
+        )
+    raise AppException(
+        code=ErrorCode.DUPLICATE_RESOURCE,
+        detail="Registration request is not pending",
+    )
+
+
 @router.post(
     "/registration-requests/{request_id}/approve",
     response_model=CredentialIssuedResponse,
@@ -390,51 +411,27 @@ async def approve_registration_request_admin_endpoint(
     admin_user: AdminUser,
     db: AsyncSession = Depends(get_db_dependency),
     auth_service: AuthService = Depends(get_auth_service),
-    repo: RegistrationRequestRepository = Depends(get_registration_request_repository),
 ) -> CredentialIssuedResponse:
     """Approve registration request (admin endpoint)."""
     logger.info("Admin: approving registration request: id=%s", request_id)
     try:
-        # Existence check distinguishes a missing request from a non-pending one,
-        # preserving the endpoint's NOT_FOUND vs DUPLICATE_RESOURCE mapping.
-        req = await repo.get_by_id(request_id, db)
-        if not req:
-            raise AppException(
-                code=ErrorCode.NOT_FOUND,
-                detail="Registration request not found",
-                details={"request_id": str(request_id)},
-            )
-
-        if req.status != RegistrationStatus.PENDING:
-            logger.warning(
-                "Approve registration request rejected: not pending: id=%s status=%s",
-                request_id,
-                req.status,
-            )
-            raise AppException(
-                code=ErrorCode.DUPLICATE_RESOURCE,
-                detail="Registration request is not pending",
-            )
-
-        # The service owns the create -> flag -> status -> commit -> Redis write sequence.
+        # The service claims the pending transition before provisioning; a
+        # competing decision comes back as a typed refusal instead of a second
+        # read-then-write in this handler.
         result = await auth_service.approve_registration_request(
             request_id=request_id,
             admin_user_id=admin_user.id,
             db=db,
         )
-        if result is None:
-            logger.warning(
-                "Approve registration request found no pending row: id=%s", request_id
-            )
-            raise AppException(
-                code=ErrorCode.DUPLICATE_RESOURCE,
-                detail="Registration request is not pending",
-            )
+        if isinstance(result, RegistrationTransition):
+            await db.rollback()
+            _raise_for_registration_transition(result, request_id)
 
         return CredentialIssuedResponse(**result)
     except AppException:
         raise
     except Exception as e:
+        await db.rollback()
         logger.error("Error approving registration request: %s", e)
         raise AppException(
             code=ErrorCode.INTERNAL_ERROR,
@@ -459,34 +456,17 @@ async def reject_registration_request_admin_endpoint(
     """Reject registration request (admin endpoint)."""
     logger.info("Admin: rejecting registration request: id=%s", request_id)
     try:
-        req = await repo.get_by_id(request_id, db)
-        if not req:
-            raise AppException(
-                code=ErrorCode.NOT_FOUND,
-                detail="Registration request not found",
-                details={"request_id": str(request_id)},
-            )
-
-        if req.status != RegistrationStatus.PENDING:
-            logger.warning(
-                "Reject registration request rejected: not pending: id=%s status=%s",
-                request_id,
-                req.status,
-            )
-            raise AppException(
-                code=ErrorCode.DUPLICATE_RESOURCE,
-                detail="Registration request is not pending",
-            )
-
-        # Update request status
-        await repo.update_status(
+        transition = await repo.update_status(
             request_id=request_id,
             status=RegistrationStatus.REJECTED,
             db=db,
             reviewed_by=admin_user.id,
         )
-        await db.commit()
+        if not transition.is_claimed:
+            await db.rollback()
+            _raise_for_registration_transition(transition, request_id)
 
+        await db.commit()
         return SuccessResponse(message="Registration request rejected")
     except AppException:
         raise
