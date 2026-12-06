@@ -2,7 +2,7 @@
 
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Final
 
 import bcrypt
 import redis
@@ -44,6 +44,55 @@ COOKIE_HTTPONLY: bool = True
 COOKIE_SAMESITE: str = "strict"
 COOKIE_NAME: str = "mkobi_refresh_token"
 
+# One server-side operation decides admission and establishes the fixed
+# window, so a concurrent burst cannot slip through the read-then-write gap
+# between two round trips. ``KEYS[1]`` is the bucket, ``ARGV[1]`` the ceiling
+# and ``ARGV[2]`` the window in seconds.
+#
+# Semantics:
+#   * blocked (``current >= max_attempts``): never increments; gives a legacy
+#     counter without an expiry a bounded lifetime in the same operation while
+#     retaining its count; returns ``{0, positive_remaining_seconds}``.
+#   * allowed: increments; sets expiry only when the bucket had none (a new
+#     key, or a legacy key that predates the atomic form); returns ``{1, 0}``.
+# An existing live TTL is never refreshed, so the window is fixed rather than
+# sliding. The remaining window is derived from the same PTTL the operation
+# reads, so ``Retry-After`` cannot disagree with the actual deadline.
+ATOMIC_RATE_LIMIT_SCRIPT: Final[str] = """
+local key = KEYS[1]
+local max_attempts = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[2])
+
+local current = tonumber(redis.call('GET', key) or '0')
+
+local function remaining_seconds()
+    local pttl = redis.call('PTTL', key)
+    if pttl and pttl > 0 then
+        local seconds = math.ceil(pttl / 1000)
+        if seconds < 1 then
+            seconds = 1
+        end
+        return seconds
+    end
+    return ttl
+end
+
+if current >= max_attempts then
+    if redis.call('PTTL', key) < 0 then
+        redis.call('EXPIRE', key, ttl)
+    end
+    return {0, remaining_seconds()}
+end
+
+local new_value = redis.call('INCR', key)
+if new_value == 1 then
+    redis.call('EXPIRE', key, ttl)
+elseif redis.call('PTTL', key) < 0 then
+    redis.call('EXPIRE', key, ttl)
+end
+return {1, 0}
+""".strip()
+
 
 class RevocationStoreUnavailableError(Exception):
     """Raised when the token revocation store cannot be read.
@@ -68,6 +117,15 @@ def _generate_jti() -> str:
 
 
 class RateLimiter:
+    """Synchronous fixed-window rate limiter.
+
+    This adapter shares the atomic Lua primitive with
+    :class:`AsyncRateLimiter`, but it has no caller in ``src/`` today: every
+    request path uses the async adapter. It is retained as a documented,
+    tested parity implementation so the two forms cannot drift, not as dead
+    code to delete.
+    """
+
     def __init__(self, redis_client: redis.Redis, fail_closed: bool = True) -> None:
         self._redis = redis_client
         self._fail_closed = fail_closed
@@ -76,6 +134,9 @@ class RateLimiter:
         self, key: str, max_attempts: int, ttl: int
     ) -> tuple[bool, int | None]:
         """Check if request is allowed under rate limit.
+
+        Admission and expiry are decided by a single atomic ``EVAL``, so no
+        burst can pass between a read and a write.
 
         Args:
             key: Unique identifier for rate limiting scope (e.g., user ID or IP).
@@ -87,17 +148,15 @@ class RateLimiter:
             retry_after_seconds contains the remaining TTL for Retry-After header.
         """
         try:
-            attempts = self._redis.get(key)
-            if attempts is not None and int(str(attempts)) >= max_attempts:
-                ttl_remaining = self._redis.ttl(key)
-                logger.warning("Rate limit exceeded for key: %s", key)
-                return False, ttl_remaining if ttl_remaining > 0 else ttl
-
-            pipeline = self._redis.pipeline()
-            pipeline.incr(key)
-            pipeline.expire(key, ttl)
-            pipeline.execute()
-            return True, None
+            result = self._redis.eval(
+                ATOMIC_RATE_LIMIT_SCRIPT, 1, key, max_attempts, ttl
+            )
+            allowed_flag, retry_after = result[0], result[1]
+            if int(allowed_flag) == 1:
+                return True, None
+            logger.warning("Rate limit exceeded for key: %s", key)
+            retry_seconds = int(retry_after)
+            return False, retry_seconds if retry_seconds > 0 else ttl
         except Exception as e:
             logger.error("Rate limiter Redis error for key %s: %s", key, e)
             if self._fail_closed:
@@ -125,6 +184,9 @@ class AsyncRateLimiter:
     ) -> tuple[bool, int | None]:
         """Check if request is allowed under rate limit.
 
+        Admission and expiry are decided by a single atomic ``EVAL``, so no
+        concurrent request can pass between a read and a write.
+
         Args:
             key: Unique identifier for rate limiting scope (e.g., user ID or IP).
             max_attempts: Maximum allowed attempts within the TTL window.
@@ -135,17 +197,15 @@ class AsyncRateLimiter:
             retry_after_seconds contains the remaining TTL for Retry-After header.
         """
         try:
-            attempts = await self._redis.get(key)
-            if attempts is not None and int(str(attempts)) >= max_attempts:
-                ttl_remaining = await self._redis.ttl(key)
-                logger.warning("Rate limit exceeded for key: %s", key)
-                return False, ttl_remaining if ttl_remaining > 0 else ttl
-
-            async with self._redis.pipeline() as pipeline:
-                await pipeline.incr(key)
-                await pipeline.expire(key, ttl)
-                await pipeline.execute()
-            return True, None
+            result = await self._redis.eval(
+                ATOMIC_RATE_LIMIT_SCRIPT, 1, key, max_attempts, ttl
+            )
+            allowed_flag, retry_after = result[0], result[1]
+            if int(allowed_flag) == 1:
+                return True, None
+            logger.warning("Rate limit exceeded for key: %s", key)
+            retry_seconds = int(retry_after)
+            return False, retry_seconds if retry_seconds > 0 else ttl
         except Exception as e:
             logger.error("Rate limiter Redis error for key %s: %s", key, e)
             if self._fail_closed:
