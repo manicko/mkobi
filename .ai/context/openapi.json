@@ -1616,7 +1616,8 @@
         "type": "object"
       },
       "DashboardCreate": {
-        "description": "Model for creating new dashboard.",
+        "additionalProperties": false,
+        "description": "Model for creating new dashboard.\n\nA closed write envelope: ``extra=\"forbid\"`` refuses an undeclared top-level\nkey with a field-level 422 rather than silently dropping it. The nested\n``DashboardWriteConfig`` (filters, charts, aggregations) and the read shape\n``DashboardRead`` stay tolerant -- plan 16 owns presentation extensions.",
         "example": {
           "config": {
             "charts": [
@@ -4295,7 +4296,8 @@
         "type": "string"
       },
       "LayoutCreate": {
-        "description": "Model for creating a new layout.",
+        "additionalProperties": false,
+        "description": "Model for creating a new layout.\n\nA closed write envelope: ``extra=\"forbid\"`` refuses an undeclared top-level\nkey with a field-level 422. ``LayoutBase``/``LayoutRead`` stay tolerant, and\nthe nested ``definition`` map is never narrowed. The example is kept on this\nconfig rather than rebuilt from ``LayoutBase.model_config``.",
         "example": {
           "definition": {
             "grid": [
@@ -4386,7 +4388,8 @@
         "type": "object"
       },
       "LayoutUpdate": {
-        "description": "Model for updating a layout.",
+        "additionalProperties": false,
+        "description": "Model for updating a layout.\n\nA closed write envelope: ``extra=\"forbid\"`` refuses an undeclared top-level\nkey with a field-level 422. The nested ``definition`` map stays tolerant.",
         "example": {
           "definition": {
             "grid": [
@@ -7297,7 +7300,8 @@
         "type": "object"
       },
       "UserCreateRequest": {
-        "description": "Request model for creating a new user.",
+        "additionalProperties": false,
+        "description": "Request model for creating a new user.\n\nA closed write envelope with no open extension map: ``extra=\"forbid\"``\nrefuses an undeclared top-level key with a field-level 422.",
         "example": {
           "email": "user@example.com",
           "password": "secure_password123",
@@ -7409,7 +7413,8 @@
         "type": "string"
       },
       "UserUpdateActiveRequest": {
-        "description": "Request model for updating user active status.",
+        "additionalProperties": false,
+        "description": "Request model for updating user active status.\n\nA closed write envelope: ``extra=\"forbid\"`` refuses an undeclared top-level\nkey with a field-level 422.",
         "example": {
           "is_active": false
         },
@@ -7426,7 +7431,8 @@
         "type": "object"
       },
       "UserUpdateRequest": {
-        "description": "Request model for updating user role.",
+        "additionalProperties": false,
+        "description": "Request model for updating user role.\n\nShared by the deprecated ``PUT /users/{user_id}`` route and\n``PATCH /admin/users/{user_id}/role``; both are closed write envelopes, so\n``extra=\"forbid\"`` applies to both and an undeclared top-level key is a\nfield-level 422.",
         "example": {
           "role": "editor"
         },

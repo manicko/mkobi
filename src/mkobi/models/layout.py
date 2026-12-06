@@ -46,9 +46,16 @@ class LayoutBase(BaseModel):
 
 
 class LayoutCreate(LayoutBase):
-    """Model for creating a new layout."""
+    """Model for creating a new layout.
+
+    A closed write envelope: ``extra="forbid"`` refuses an undeclared top-level
+    key with a field-level 422. ``LayoutBase``/``LayoutRead`` stay tolerant, and
+    the nested ``definition`` map is never narrowed. The example is kept on this
+    config rather than rebuilt from ``LayoutBase.model_config``.
+    """
 
     model_config = ConfigDict(
+        extra="forbid",
         from_attributes=True,
         json_schema_extra={
             "example": {
@@ -64,12 +71,17 @@ class LayoutCreate(LayoutBase):
 
 
 class LayoutUpdate(BaseModel):
-    """Model for updating a layout."""
+    """Model for updating a layout.
+
+    A closed write envelope: ``extra="forbid"`` refuses an undeclared top-level
+    key with a field-level 422. The nested ``definition`` map stays tolerant.
+    """
 
     name: str | None = None
     definition: dict[str, Any] | None = None
 
     model_config = ConfigDict(
+        extra="forbid",
         from_attributes=True,
         json_schema_extra={
             "example": {

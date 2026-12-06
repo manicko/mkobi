@@ -295,7 +295,13 @@ class DashboardWriteConfig(_DashboardConfigBase[DashboardFilterConfig]):
 
 
 class DashboardCreate(BaseModel):
-    """Model for creating new dashboard."""
+    """Model for creating new dashboard.
+
+    A closed write envelope: ``extra="forbid"`` refuses an undeclared top-level
+    key with a field-level 422 rather than silently dropping it. The nested
+    ``DashboardWriteConfig`` (filters, charts, aggregations) and the read shape
+    ``DashboardRead`` stay tolerant -- plan 16 owns presentation extensions.
+    """
 
     name: DashboardName
     description: str | None = Field(None, max_length=DASHBOARD_DESCRIPTION_MAX_LENGTH)
@@ -303,6 +309,7 @@ class DashboardCreate(BaseModel):
     layout_id: UUID | None = None
 
     model_config = ConfigDict(
+        extra="forbid",
         from_attributes=True,
         json_schema_extra={
             "example": {

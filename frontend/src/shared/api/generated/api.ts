@@ -1339,6 +1339,11 @@ export interface components {
     /**
      * DashboardCreate
      * @description Model for creating new dashboard.
+     *
+     * A closed write envelope: ``extra="forbid"`` refuses an undeclared top-level
+     * key with a field-level 422 rather than silently dropping it. The nested
+     * ``DashboardWriteConfig`` (filters, charts, aggregations) and the read shape
+     * ``DashboardRead`` stay tolerant -- plan 16 owns presentation extensions.
      * @example {
      *   "config": {
      *     "charts": [
@@ -2665,6 +2670,11 @@ export interface components {
     /**
      * LayoutCreate
      * @description Model for creating a new layout.
+     *
+     * A closed write envelope: ``extra="forbid"`` refuses an undeclared top-level
+     * key with a field-level 422. ``LayoutBase``/``LayoutRead`` stay tolerant, and
+     * the nested ``definition`` map is never narrowed. The example is kept on this
+     * config rather than rebuilt from ``LayoutBase.model_config``.
      * @example {
      *   "definition": {
      *     "grid": [
@@ -2737,6 +2747,9 @@ export interface components {
     /**
      * LayoutUpdate
      * @description Model for updating a layout.
+     *
+     * A closed write envelope: ``extra="forbid"`` refuses an undeclared top-level
+     * key with a field-level 422. The nested ``definition`` map stays tolerant.
      * @example {
      *   "definition": {
      *     "grid": [
@@ -4075,6 +4088,9 @@ export interface components {
     /**
      * UserCreateRequest
      * @description Request model for creating a new user.
+     *
+     * A closed write envelope with no open extension map: ``extra="forbid"``
+     * refuses an undeclared top-level key with a field-level 422.
      * @example {
      *   "email": "user@example.com",
      *   "password": "secure_password123",
@@ -4143,6 +4159,9 @@ export interface components {
     /**
      * UserUpdateActiveRequest
      * @description Request model for updating user active status.
+     *
+     * A closed write envelope: ``extra="forbid"`` refuses an undeclared top-level
+     * key with a field-level 422.
      * @example {
      *   "is_active": false
      * }
@@ -4154,6 +4173,11 @@ export interface components {
     /**
      * UserUpdateRequest
      * @description Request model for updating user role.
+     *
+     * Shared by the deprecated ``PUT /users/{user_id}`` route and
+     * ``PATCH /admin/users/{user_id}/role``; both are closed write envelopes, so
+     * ``extra="forbid"`` applies to both and an undeclared top-level key is a
+     * field-level 422.
      * @example {
      *   "role": "editor"
      * }

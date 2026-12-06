@@ -148,13 +148,18 @@ class UserUpdate(BaseModel):
 
 
 class UserCreateRequest(BaseModel):
-    """Request model for creating a new user."""
+    """Request model for creating a new user.
+
+    A closed write envelope with no open extension map: ``extra="forbid"``
+    refuses an undeclared top-level key with a field-level 422.
+    """
 
     email: EmailStr
     password: str = Field(json_schema_extra=password_policy_schema_extra)
     role: UserRole
 
     model_config = ConfigDict(
+        extra="forbid",
         from_attributes=True,
         json_schema_extra={
             "example": {
@@ -180,11 +185,18 @@ class UserCreateRequest(BaseModel):
 
 
 class UserUpdateRequest(BaseModel):
-    """Request model for updating user role."""
+    """Request model for updating user role.
+
+    Shared by the deprecated ``PUT /users/{user_id}`` route and
+    ``PATCH /admin/users/{user_id}/role``; both are closed write envelopes, so
+    ``extra="forbid"`` applies to both and an undeclared top-level key is a
+    field-level 422.
+    """
 
     role: UserRole
 
     model_config = ConfigDict(
+        extra="forbid",
         from_attributes=True,
         json_schema_extra={
             "example": {
@@ -195,11 +207,16 @@ class UserUpdateRequest(BaseModel):
 
 
 class UserUpdateActiveRequest(BaseModel):
-    """Request model for updating user active status."""
+    """Request model for updating user active status.
+
+    A closed write envelope: ``extra="forbid"`` refuses an undeclared top-level
+    key with a field-level 422.
+    """
 
     is_active: bool
 
     model_config = ConfigDict(
+        extra="forbid",
         from_attributes=True,
         json_schema_extra={
             "example": {
