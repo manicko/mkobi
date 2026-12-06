@@ -69,18 +69,25 @@ API_PREFIX: Final[str] = "/api/v1"
 def _terminate_process() -> None:
     """Terminate the process after a failed startup, bypassing cleanup handlers.
 
-    A failed startup must not merely unwind the lifespan coroutine: uvicorn
-    treats the resulting exception as a signal to restart the worker in-process,
-    so the process acquires the lease, fails again, and loops forever without
-    ever becoming healthy or reporting why. A non-zero process exit is what
-    actually stops a container restart policy from respawning the worker.
+    The production image runs a single Uvicorn process (the ``prod`` CMD has no
+    ``--workers``), and the default Compose app service declares
+    ``restart: "no"``, so a non-zero exit is a terminal failed deployment rather
+    than a respawn loop. The development override keeps ``--reload`` together
+    with ``restart: unless-stopped``. uvicorn 0.49.0 already treats an uncaught
+    lifespan startup failure as terminal when ``workers == 1`` and reload is
+    disabled: it logs ``Application startup failed. Exiting.`` and exits with
+    its startup-failure code. This explicit exit takes the same non-zero path
+    after the lifespan's fail-isolated teardown has completed, so the failure
+    is visible to Compose and to the operator who corrects the configuration
+    and starts the deployment again.
 
     ``os._exit`` is deliberate over ``sys.exit``: ``sys.exit`` raises
-    ``SystemExit``, which uvicorn's own loop can catch and turn back into a
-    restart, and it would run this process's ``finally``/``atexit`` handlers a
+    ``SystemExit``, which uvicorn's lifespan loop catches as another startup
+    failure, and it would run this process's ``finally``/``atexit`` handlers a
     second time. ``os._exit`` terminates immediately with the given status. The
-    lifespan's fail-isolated teardown has already run by the time this is
-    called, so no resource is left unreleased by the abrupt exit.
+    teardown has already released the database engine, Redis client, reconciler
+    lease and database starter by the time this is called, so no resource is
+    left unreleased by the abrupt exit.
     """
     os._exit(1)
 
@@ -233,13 +240,15 @@ async def lifespan(app: FastAPI) -> Any:
             logger.warning("Failed to shut down database starter: %s", e)
 
         # The fail-isolated teardown above has completed. Only now, on the
-        # startup-failure path, do we terminate the process so a restart policy
-        # cannot respawn a worker that will fail identically forever. This sits
-        # at the end of the ``finally`` block - after every teardown step, never
-        # between them - so a failing release cannot skip the remaining steps
-        # before the exit (the property commit b646ef1 established). On a normal
-        # shutdown ``startup_failed`` is False and the context manager exits
-        # normally.
+        # startup-failure path, do we take the terminal exit. The default
+        # production Compose app service is ``restart: "no"``, so a failed
+        # start stays a failed deployment until an operator corrects the
+        # configuration; the development override keeps ``--reload`` with
+        # ``unless-stopped``. This sits at the end of the ``finally`` block -
+        # after every teardown step, never between them - so a failing release
+        # cannot skip the remaining steps before the exit (the property commit
+        # b646ef1 established). On a normal shutdown ``startup_failed`` is
+        # False and the context manager exits normally.
         if startup_failed:
             logger.critical("Startup failed after teardown; terminating the process")
             _terminate_process()

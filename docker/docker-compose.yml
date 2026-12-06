@@ -237,7 +237,13 @@ services:
       # AUTO_MIGRATE removed - migrations handled by dedicated migrate service
     volumes:
       - app_data:/app/data
-    restart: unless-stopped
+    # Terminal failed-deployment contract: the default production image runs a
+    # single Uvicorn process, so a non-zero startup exit must stay failed
+    # instead of being respawned forever. An operator corrects the
+    # configuration and starts the same deployment again. The development
+    # override deliberately re-declares ``restart: unless-stopped`` so dev
+    # auto-restart is not changed by this production value.
+    restart: "no"
     # Security: read-only root filesystem with explicit writable paths via app_data volume
     read_only: true
     # Security: prevent privilege escalation via setuid/setgid binaries
