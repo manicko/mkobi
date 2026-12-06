@@ -47,7 +47,7 @@ _APPROVED_MANIFEST = _REPO_ROOT / ".ai/plans/codex/29-theiss-b07-approved-bounds
 _ENV_TEMPLATE = _REPO_ROOT / ".env.example"
 _DOCKER_ENV_EXAMPLE = _DOCKER_DIR / ".env.example"
 _DEVELOPMENT_TEMPLATE = _DOCKER_DIR / ".env.development"
-_PRODUCTION_TEMPLATE = _DOCKER_DIR / ".env.production"
+_PRODUCTION_TEMPLATE = _DOCKER_DIR / ".env.production.example"
 _TEMPLATES = (
     _ENV_TEMPLATE,
     _DOCKER_ENV_EXAMPLE,

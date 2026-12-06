@@ -553,7 +553,8 @@ resource variables (`WORKER_*`, `DB_*`) are optional and documented in
 |------|---------|--------|
 | `.env` (repository root) | Development — ready to use | Working development values |
 | `docker/.env.development` | Development template | `CHANGE_ME` placeholders — must be copied |
-| `docker/.env.production` | Production deployment | Commented template — must be filled before deployment |
+| `docker/.env.production.example` | Production template (tracked) | Placeholder-only example — copy to the ignored live file before deployment |
+| `docker/.env.production` | Production deployment (git-ignored) | Fill-in target — never committed |
 
 ```bash
 # Development with the root .env (no setup needed)
@@ -567,7 +568,8 @@ docker compose -p mkobi --env-file docker/.env \
   -f docker/docker-compose.yml \
   -f docker/docker-compose.override.yml up -d
 
-# Production
+# Production: copy the tracked example to the git-ignored live file and fill it
+cp docker/.env.production.example docker/.env.production   # then set real values
 docker compose --env-file docker/.env.production \
   -f docker/docker-compose.yml up -d
 ```
@@ -606,7 +608,7 @@ while `Settings` is being constructed. A production or staging operator must the
 `CORS_ORIGINS` explicitly, to real domains.
 
 The refused origins, the exact error message, the services it surfaces on, the
-`docker/.env.production` template note and a worked example are documented once, in
+`docker/.env.production.example` template note and a worked example are documented once, in
 the [Security Checklist](../10-deployment/security-checklist.md), under *Required in
 Practice but Carrying a Default*. No YAML layer supplies origins: a non-Compose run
 with no `CORS_ORIGINS` resolves to the field default of an empty list, not to any

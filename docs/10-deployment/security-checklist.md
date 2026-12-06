@@ -98,11 +98,12 @@ any of them, including the two that do not serve HTTP. A CORS-settings error on
 `migrate` or `rq-worker` means the *setting* is wrong, not that the service needs
 origins.
 
-> **`docker/.env.production` ships `CORS_ORIGINS` commented out.** It previously
-> shipped `CORS_ORIGINS='["https://your-domain.com"]'`, which was itself a
-> placeholder and was refused by the same guard. The template now carries guidance
-> and an example instead, so an operator copying it must supply real domains, for
-> example `CORS_ORIGINS='["https://app.example.org"]'`.
+> **`docker/.env.production.example` ships `CORS_ORIGINS` commented out.** It
+> previously shipped `CORS_ORIGINS='["https://your-domain.com"]'`, which was itself
+> a placeholder and was refused by the same guard. The template now carries
+> guidance and an example instead, so an operator who copies it to the
+> git-ignored live `docker/.env.production` must supply real domains, for example
+> `CORS_ORIGINS='["https://app.example.org"]'`.
 
 > **Admin password strength is a boot-time failure, not a warning.** `${ADMIN_PASSWORD:?}`
 > checks presence only, so Compose starts and the application then refuses a password

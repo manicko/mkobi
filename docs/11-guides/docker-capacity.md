@@ -233,11 +233,12 @@ defaults, and lowering the approved values would change a product acceptance bou
 
 A variable exported in the invoking shell takes precedence over the env file for
 interpolation. All four tracked templates (`.env.example`,
-`docker/.env.example`, `docker/.env.development`, `docker/.env.production`) carry
-the supported capacity, timing and connection names as **commented**
+`docker/.env.example`, `docker/.env.development`, `docker/.env.production.example`)
+carry the supported capacity, timing and connection names as **commented**
 documentation, plus one delimited approved full-import example in the two
 deployment templates, so "unset" continues to use the single conservative
-defaults.
+defaults. The tracked `docker/.env.production.example` is copied to the
+git-ignored live `docker/.env.production`, which is the file an operator edits.
 
 **Frozen B07 overlay.** `docker/docker-compose.b07.override.yml` remains an
 acceptance fixture. If an operator explicitly adds it as the **last** `-f` file,

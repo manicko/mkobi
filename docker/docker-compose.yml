@@ -2,7 +2,9 @@
 # Docker Compose for mkobi BI Dashboard System
 # Production configuration with multi-stage Dockerfile support
 # Usage:
-#   Production:  docker compose --env-file docker/.env.production -f docker/docker-compose.yml --profile production up -d
+#   Production:  copy docker/.env.production.example to docker/.env.production (git-ignored)
+#                and fill it, then run:
+#                docker compose --env-file docker/.env.production -f docker/docker-compose.yml --profile production up -d
 #   Development: docker compose -f docker/docker-compose.yml -f docker/docker-compose.override.yml up -d
 #   Test:        docker compose -f docker/docker-compose.test.yml up -d
 # =============================================================================

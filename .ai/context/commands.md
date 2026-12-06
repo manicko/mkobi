@@ -162,9 +162,11 @@ stack. Migrations are **Alembic** (`.\Makefile.ps1 migrate`,
 no ORM migration command and no Django admin bootstrap. The admin user is
 bootstrapped from `ADMIN_USERNAME` / `ADMIN_PASSWORD` at application startup.
 
-> **Important:** Use `.env` for development and `docker/.env.production` for
-> production deployments. The `.env` file contains placeholder values and is
-> gitignored. Use `Get-Content` to read `.env` files.
+> **Important:** Use `.env` for development. For production deployments, copy the
+> tracked `docker/.env.production.example` to the git-ignored live
+> docker/.env.production path and fill in real values there — never commit it.
+> Both `.env` and the live production env file are gitignored. Use `Get-Content`
+> to read `.env` files.
 
 ## Database and backup
 

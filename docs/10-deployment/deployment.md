@@ -253,8 +253,18 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/d
 The Makefile targets (`.\Makefile.ps1 up`, `down`, `logs`, `psql`, …) already
 pass `--env-file .env` and both `-f` files; an explicit command line must repeat
 them. Production additionally reads its own values from a production env file —
-copy `docker/.env.production` and fill it, then pass `--env-file
+copy the tracked `docker/.env.production.example` to the git-ignored live
+`docker/.env.production` and fill in the real values there, then pass `--env-file
 docker/.env.production` instead.
+
+> **Upgrading an existing install.** `docker/.env.production` used to be tracked.
+> Before checking out this revision, move your filled live file to a private
+> location (`mv docker/.env.production /secure/location/env.production`). After
+> the checkout, copy the new `docker/.env.production.example` to the ignored
+> `docker/.env.production` and restore the values you moved (or keep pointing
+> `--env-file` at your retained external copy). Never commit the filled file:
+> only the example is version-controlled, and a plain `git status` should not
+> list the live env file.
 
 **Note:** Development mode includes the frontend service running on port 5173 (Vite dev server with hot reload). Access the application at http://localhost:5173.
 

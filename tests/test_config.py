@@ -1608,7 +1608,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
     # the placeholder origins the stack ships.
     _TEMPLATES = (
         "docker/.env.development",
-        "docker/.env.production",
+        "docker/.env.production.example",
         "docker/.env.example",
         ".env.example",
     )
@@ -1951,6 +1951,56 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         clear_config_cache()
         settings = Settings()
         assert settings.database.admin_password == "Str0ngDbAdm1n!"
+
+
+class TestRepositoryEnvBoundary:
+    """CFG-203/CFG-207/VAL-001: the live production env file and rotated logs stay untracked.
+
+    The branch commits only the placeholder ``docker/.env.production.example``;
+    the live path ``docker/.env.production`` and generated runtime logs
+    (``*.log.*``, the ``data/logs/`` tree) must be ignored so an operator never
+    commits real secrets or rotated logs. These assert the resolved
+    ``.gitignore`` behaviour with ``git check-ignore`` instead of restating the
+    patterns, so a future ignore edit that exposes either path fails here.
+    """
+
+    pytestmark = pytest.mark.skipif(
+        shutil.which("git") is None or not (_REPO_ROOT / ".git").exists(),
+        reason="git and a repository checkout are required to read .gitignore semantics",
+    )
+
+    @staticmethod
+    def _check_ignore(path: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603 - fixed argv built by this test
+            ["git", "-C", str(_REPO_ROOT), "check-ignore", "-v", path],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_live_production_env_file_is_ignored(self) -> None:
+        """The operator-filled live path resolves to an ignore rule."""
+        completed = self._check_ignore("docker/.env.production")
+        assert completed.returncode == 0, completed.stderr
+        assert "docker/.env.production" in completed.stdout
+
+    def test_production_env_example_remains_trackable(self) -> None:
+        """The tracked placeholder example is not captured by the anchored ignore."""
+        completed = self._check_ignore("docker/.env.production.example")
+        # Not ignored: check-ignore exits 1 and prints no matching rule.
+        assert completed.returncode == 1, completed.stdout
+        assert completed.stdout.strip() == ""
+
+    def test_rotated_log_suffix_is_ignored(self) -> None:
+        """A rotated ``*.log.*`` suffix resolves to an ignore rule."""
+        completed = self._check_ignore("rotated/app.json.log.2")
+        assert completed.returncode == 0, completed.stderr
+        assert "*.log.*" in completed.stdout
+
+    def test_generated_log_directory_is_ignored(self) -> None:
+        """The generated ``data/logs/`` runtime tree resolves to an ignore rule."""
+        completed = self._check_ignore("data/logs/app.json.log.2")
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout.strip()
 
 
 class TestSecurityWarningSingleSourcing(TestSettingsBase):
