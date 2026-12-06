@@ -12,6 +12,7 @@ over two sessions from ``async_session_maker``: the lock that serializes two
 concurrent admin deletions cannot be exercised against doubles.
 """
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -741,6 +742,41 @@ async def _attempt_transition(
         await session.close()
 
 
+async def _attempt_transition_on_own_session(
+    session_maker: async_sessionmaker[AsyncSession],
+    service: UserService,
+    operation: str,
+    user_id: UUID,
+) -> str:
+    """Run one transition on its own real session and classify the outcome.
+
+    Returns ``"committed"`` when the transition succeeded, ``"refused"`` for the
+    typed last-active-administrator 403 and ``"retryable"`` for the bounded-lock
+    503. Each call opens and closes its own session, so two of them can run under
+    ``asyncio.gather`` against separate physical connections (the test engine is
+    ``NullPool``). Any other outcome propagates and fails the test.
+    """
+    session = session_maker()
+    try:
+        if operation == "delete":
+            await service.delete_user(user_id=user_id, db=session)
+        elif operation == "demote":
+            await service.update_user_role(
+                user_id=user_id, role=UserRole.VIEWER, db=session
+            )
+        else:  # pragma: no cover - test-authoring guard
+            raise AssertionError(f"unknown operation {operation}")
+        return "committed"
+    except AppException as exc:
+        if exc.code == ErrorCode.PERMISSION_DENIED:
+            return "refused"
+        if exc.code == ErrorCode.SERVICE_UNAVAILABLE:
+            return "retryable"
+        raise
+    finally:
+        await session.close()
+
+
 @pytest.mark.asyncio
 class TestLastActiveAdminInvariant:
     """The last-active-administrator rule across role, active and delete paths."""
@@ -789,6 +825,88 @@ class TestLastActiveAdminInvariant:
                 async_session_maker, UserRepository()
             )
             assert len(survivors) == 1
+            assert survivors.issubset({admin_a, admin_b})
+        finally:
+            cleanup = async_session_maker()
+            try:
+                await _delete_by_email_values(cleanup, (email_a, email_b))
+                await _restore_admins(cleanup, parked_admin_ids)
+            finally:
+                await cleanup.close()
+
+    async def test_concurrent_delete_and_demote_keep_one_admin(
+        self, async_session_maker, monkeypatch
+    ) -> None:
+        """Delete(A) and demote(B) issued at once: no hang, one admin survives.
+
+        Both transitions are started together through ``asyncio.gather`` on two
+        real sessions (``NullPool`` gives each its own connection) with the
+        population-lock wait bounded to 500 ms. A rendezvous around the lock
+        acquisition holds each transition until both are in flight, so the order
+        is a genuine race rather than two serial calls. The single global
+        advisory key serializes them, so exactly one transition commits and the
+        loser is the typed 403 or the retryable 503. At least one active
+        administrator always remains. ``asyncio.wait_for`` turns any deadlock or
+        hang into a failure.
+        """
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(
+            "mkobi.db.advisory_lock.get_config",
+            lambda: SimpleNamespace(database=SimpleNamespace(lock_timeout_ms=500)),
+        )
+
+        # Both transitions must reach the population lock before either proceeds,
+        # so the pair is truly simultaneous rather than accidentally serial.
+        arrivals = 0
+        both_attempting = asyncio.Event()
+
+        async def rendezvous_acquire(db) -> None:
+            nonlocal arrivals
+            arrivals += 1
+            if arrivals == 2:
+                both_attempting.set()
+            await asyncio.wait_for(both_attempting.wait(), timeout=5)
+            await acquire_admin_population_lock(db)
+
+        monkeypatch.setattr(
+            "mkobi.services.user_service.acquire_admin_population_lock",
+            rendezvous_acquire,
+        )
+        parked_admin_ids = await _park_admins(async_session_maker)
+        tag = uuid4().hex[:8]
+        email_a = f"concurrent_delete_{tag}@example.com"
+        email_b = f"concurrent_demote_{tag}@example.com"
+        admin_a = await _create_committed_user(
+            async_session_maker, email=email_a, role=UserRole.ADMIN
+        )
+        admin_b = await _create_committed_user(
+            async_session_maker, email=email_b, role=UserRole.ADMIN
+        )
+        service = UserService(UserRepository())
+
+        try:
+            outcomes = await asyncio.wait_for(
+                asyncio.gather(
+                    _attempt_transition_on_own_session(
+                        async_session_maker, service, "delete", admin_a
+                    ),
+                    _attempt_transition_on_own_session(
+                        async_session_maker, service, "demote", admin_b
+                    ),
+                ),
+                timeout=20,
+            )
+
+            assert outcomes.count("committed") == 1, outcomes
+            losers = [outcome for outcome in outcomes if outcome != "committed"]
+            assert len(losers) == 1, outcomes
+            assert losers[0] in {"refused", "retryable"}, outcomes
+
+            survivors = await _read_admin_population(
+                async_session_maker, UserRepository()
+            )
+            assert len(survivors) >= 1
             assert survivors.issubset({admin_a, admin_b})
         finally:
             cleanup = async_session_maker()

@@ -1708,11 +1708,15 @@ class TestRegistrationTransitionDecisions:
             return_value=_claimed("race@example.com")
         )
         mock_user_repo.get_by_email = AsyncMock(return_value=None)
+        # The asyncpg wrapper drops the constraint name, so production reads the
+        # user-email identity from the failing statement. The double mirrors that
+        # shape; the real-driver proof lives in
+        # ``test_real_duplicate_email_is_classified_and_refused``.
         mock_user_repo.create = AsyncMock(
             side_effect=IntegrityError(
                 "INSERT INTO users (email) VALUES ($1)",
                 ("race@example.com",),
-                _Orig("23505", "idx_users_email"),
+                _Orig("23505"),
             )
         )
         db = AsyncMock(spec=AsyncSession)
@@ -1754,6 +1758,116 @@ class TestRegistrationTransitionDecisions:
         # type and reaches the central server-error handler.
         with pytest.raises(IntegrityError):
             await service.approve_registration_request(uuid4(), uuid4(), db)
+
+    async def test_primary_key_unique_violation_is_not_a_duplicate(
+        self, mock_user_repo, mock_reg_request_repo
+    ) -> None:
+        """A named users-primary-key 23505 is not the email duplicate; it propagates.
+
+        When the driver does surface the constraint name, the classifier must
+        trust the name over the shared ``INSERT INTO users`` statement. A users
+        primary-key collision (``users_pkey``) is not the email unique index, so
+        it keeps propagating instead of becoming a false 409. With a dropped
+        name the shared statement prefix cannot separate the two, but a users
+        primary-key collision is a ``uuid4``/``gen_random_uuid`` event, so it is
+        out of practical reach.
+        """
+        mock_reg_request_repo.update_status = AsyncMock(
+            return_value=_claimed("pk@example.com")
+        )
+        mock_user_repo.get_by_email = AsyncMock(return_value=None)
+        mock_user_repo.create = AsyncMock(
+            side_effect=IntegrityError(
+                "INSERT INTO users (id, email) VALUES ($1, $2)",
+                (uuid4(), "pk@example.com"),
+                _Orig("23505", "users_pkey"),
+            )
+        )
+        db = AsyncMock(spec=AsyncSession)
+        service = AuthService(
+            mock_user_repo, mock_reg_request_repo, temp_password_store=AsyncMock()
+        )
+
+        with pytest.raises(IntegrityError):
+            await service.approve_registration_request(uuid4(), uuid4(), db)
+
+    async def test_real_duplicate_email_is_classified_and_refused(
+        self, async_session_maker
+    ) -> None:
+        """A duplicate users email through the real driver is a typed 409.
+
+        The pre-check is blinded (``_PreCheckMissRepository``) so the real unique
+        index is the authority: asyncpg raises the 23505 with no constraint name
+        and an ``INSERT INTO users`` statement, which is exactly the branch the
+        classifier takes in production.
+        """
+        from mkobi.services.auth_service import _is_users_email_unique_violation
+        from mkobi.utils.exceptions import AppException
+
+        email = f"driver_dup_{uuid4().hex[:8]}@example.com"
+        await self._create_reviewer(async_session_maker, email, role=UserRole.VIEWER)
+
+        try:
+            async with async_session_maker() as session:
+                with pytest.raises(IntegrityError) as raised:
+                    await UserRepository().create(
+                        db=session,
+                        email=email,
+                        password_hash=hash_password("Duplicate123!"),
+                        role=UserRole.VIEWER,
+                    )
+                await session.rollback()
+
+            driver_error = raised.value
+            assert getattr(driver_error.orig, "sqlstate", None) == "23505"
+            # The asyncpg wrapper drops the constraint name; the statement is the
+            # identity the operative branch reads.
+            assert getattr(driver_error.orig, "constraint_name", None) is None
+            assert (driver_error.statement or "").lstrip().lower().startswith(
+                "insert into users "
+            )
+            assert _is_users_email_unique_violation(driver_error) is True
+
+            async with async_session_maker() as session:
+                service = AuthService(_PreCheckMissRepository(), AsyncMock())
+                with pytest.raises(AppException) as refusal:
+                    await service.create_user(
+                        email,
+                        "Duplicate123!",
+                        UserRole.VIEWER,
+                        session,
+                    )
+            assert refusal.value.code.value == "DUPLICATE_RESOURCE"
+            assert refusal.value.status_code == 409
+            # No false success: the duplicate never became a second row.
+            assert await self._count_users(async_session_maker, email) == 1
+        finally:
+            await self._cleanup(async_session_maker, (email,), ())
+
+    async def test_real_preexisting_email_preecheck_refuses_as_duplicate(
+        self, async_session_maker
+    ) -> None:
+        """The pre-check path also refuses through a real committed duplicate."""
+        from mkobi.utils.exceptions import AppException
+
+        email = f"driver_precheck_{uuid4().hex[:8]}@example.com"
+        await self._create_reviewer(async_session_maker, email, role=UserRole.VIEWER)
+
+        try:
+            async with async_session_maker() as session:
+                service = AuthService(UserRepository(), AsyncMock())
+                with pytest.raises(AppException) as refusal:
+                    await service.create_user(
+                        email,
+                        "Duplicate123!",
+                        UserRole.VIEWER,
+                        session,
+                    )
+            assert refusal.value.code.value == "DUPLICATE_RESOURCE"
+            assert refusal.value.status_code == 409
+            assert await self._count_users(async_session_maker, email) == 1
+        finally:
+            await self._cleanup(async_session_maker, (email,), ())
 
     async def test_failure_between_claim_and_commit_allows_retry(
         self, async_session_maker
@@ -1908,6 +2022,18 @@ class _Orig:
     def __init__(self, sqlstate: str, constraint_name: str | None = None) -> None:
         self.sqlstate = sqlstate
         self.constraint_name = constraint_name
+
+
+class _PreCheckMissRepository(UserRepository):
+    """Real insert behind a pre-check that always reports no such email.
+
+    Models the lost pre-check/insert race without stubbing the write: the
+    duplicate pre-check sees nothing, so the unique index is the authority and
+    the real driver's ``IntegrityError`` must be classified.
+    """
+
+    async def get_by_email(self, email: str, db: AsyncSession) -> UserRead | None:
+        return None
 
 
 class _FailingFlagRepository(UserRepository):

@@ -51,6 +51,11 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
             this email already exists. ``None`` is the duplicate signal, not an
             error.
 
+        Note:
+            The returned instance is populated only from the ``RETURNING``
+            columns; server defaults such as ``created_at`` and ``reviewed_at``
+            are not loaded, so callers must not read them from this object.
+
         Raises:
             SQLAlchemyError: On any database error other than the email conflict.
         """

@@ -1112,10 +1112,12 @@ class TestRegistrationDecisionEndpoints:
 
         email = f"http_race_{uuid4().hex[:8]}@example.com"
         request_id = await _seed_pending_request(async_db_session, email)
+        # Real asyncpg shape: SQLSTATE 23505 with no constraint name, so the
+        # statement prefix is the identity the classifier reads in production.
         conflict = IntegrityError(
             "INSERT INTO users (email) VALUES ($1)",
             (email,),
-            _Orig("23505", "idx_users_email"),
+            _Orig("23505"),
         )
         service = AuthService(
             _UsersInsertFailingRepository(conflict),
