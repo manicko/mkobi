@@ -1751,6 +1751,10 @@ async def start_stale_processing_cleanup_task(
                 # still not skip the four operations, so it is contained and the
                 # tick proceeds unprotected (fail open).
                 try:
+                    if status is not None:
+                        # A clean stage clears any marker from an earlier tick;
+                        # only an actual raise re-sets it below.
+                        status.clear_lease_error()
                     if holding:
                         # Renew inside this boundary so no renewal failure can
                         # escape into a dead task. A failed renewal does not gate
@@ -1806,6 +1810,9 @@ async def start_stale_processing_cleanup_task(
                 except Exception as e:
                     if status is not None:
                         status.lease_state = ReconcilerLeaseState.UNPROTECTED
+                        # Distinguish "the lease code raised" from the deliberate
+                        # Redis-unreachable fail-open (which returns normally).
+                        status.record_lease_error(e)
                     logger.exception(
                         "Reconciler lease stage failed; sweeping unprotected: %s", e
                     )

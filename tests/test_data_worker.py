@@ -327,6 +327,58 @@ class TestReconcilerLoop:
             finally:
                 await self._stop(task)
 
+    async def test_unexpected_lease_error_fails_open_and_is_marked(
+        self, status, sweep_recorder
+    ):
+        """A non-Redis exception in the lease stage fails open and is marked.
+
+        The marker stores only the exception class name, so plan 10 can tell "the
+        lease code raised" apart from the deliberate Redis-unreachable fail-open.
+        """
+        lease = ReconcilerLease(FakeAsyncRedis())
+
+        with patch.object(
+            lease, "acquire", new=AsyncMock(side_effect=RuntimeError("lease boom"))
+        ):
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=0, lease=lease, status=status
+                )
+            )
+            try:
+                assert await self._run_until(lambda: bool(sweep_recorder))
+                assert sweep_recorder, (
+                    "an unexpected lease-stage error must still sweep (fail open)"
+                )
+                assert status.lease_state == ReconcilerLeaseState.UNPROTECTED
+                assert status.lease_error_category == "RuntimeError"
+            finally:
+                await self._stop(task)
+
+    async def test_redis_unreachable_fail_open_leaves_no_lease_error_marker(
+        self, status, sweep_recorder
+    ):
+        """The deliberate UNREACHABLE fail-open is not reported as a lease error.
+
+        The marker must stay ``None`` so the two ``UNPROTECTED`` causes remain
+        distinguishable on the snapshot.
+        """
+        client = FakeAsyncRedis()
+        client.fail_mode = True
+
+        task = asyncio.create_task(
+            start_stale_processing_cleanup_task(
+                interval_seconds=0, lease=ReconcilerLease(client), status=status
+            )
+        )
+        try:
+            assert await self._run_until(lambda: bool(sweep_recorder))
+            assert sweep_recorder, "UNREACHABLE must fail open and sweep"
+            assert status.lease_state == ReconcilerLeaseState.UNPROTECTED
+            assert status.lease_error_category is None
+        finally:
+            await self._stop(task)
+
     async def test_lost_lease_returns_to_election_and_stops_sweeping(
         self, status, sweep_recorder
     ):

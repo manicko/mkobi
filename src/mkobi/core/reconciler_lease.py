@@ -136,6 +136,12 @@ class ReconcilerStatus:
     last_failed_count: int = 0
     sweep_count: int = 0
     unprotected_ticks: int = 0
+    # Bounded class name of the last unexpected exception raised by the lease
+    # stage, or None when the stage completed without raising. It distinguishes
+    # "the lease code raised" from the deliberate Redis-unreachable fail-open,
+    # which returns normally and never sets this. Only the class name is stored,
+    # never the message (which can carry hosts, ports or queries).
+    lease_error_category: str | None = None
     operations: dict[ReconcilerOperation, OperationOutcome] = field(
         default_factory=dict
     )
@@ -219,6 +225,24 @@ class ReconcilerStatus:
         self.sweep_count += 1
         if self.lease_state == ReconcilerLeaseState.UNPROTECTED:
             self.unprotected_ticks += 1
+
+    def record_lease_error(self, error: BaseException) -> None:
+        """Record that the lease stage raised an unexpected exception.
+
+        Only the exception's bounded class name is stored - never its message,
+        which can carry hosts, ports or queries. This lets the health surface
+        distinguish "the lease code raised" from the deliberate
+        Redis-unreachable fail-open, which returns normally and never sets the
+        marker.
+
+        Args:
+            error: The exception the lease stage raised.
+        """
+        self.lease_error_category = _bound_error_category(type(error).__name__)
+
+    def clear_lease_error(self) -> None:
+        """Clear the lease-stage error marker after a stage that did not raise."""
+        self.lease_error_category = None
 
 
 class ReconcilerLease:
