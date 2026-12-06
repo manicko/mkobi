@@ -43,7 +43,7 @@ from mkobi.models.enums import (
     ReconcilerOperation,
 )
 
-from mkobi.services.file_cleanup import cleanup_stale_temp_files
+from mkobi.services.file_cleanup import CleanupResult, cleanup_stale_temp_files
 from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
@@ -2272,6 +2272,39 @@ async def _publish_reconciler_heartbeat(
         logger.warning("Could not publish reconciler heartbeat: %s", e)
 
 
+async def _sweep_stale_temp_files_off_loop() -> CleanupResult:
+    """Run the synchronous stale-file sweep on a worker thread, exactly once.
+
+    ``cleanup_stale_temp_files`` walks both upload topologies on the local
+    filesystem. Running it inline on the event loop let a slow directory stall
+    the heartbeat and every other coroutine for the whole sweep. It is handed to
+    ``asyncio.to_thread`` and awaited once, so the tick still observes this
+    sweep's result before it reports success.
+
+    Cancellation does not abandon the sweep: a worker thread cannot be
+    interrupted, so this waits for the thread to finish before the cancellation
+    is re-raised. The caller releases the reconciler lease only after this task
+    has completed, which keeps the lease effective until the offloaded work
+    exits. Lease renewal semantics remain with plan 03 TXN-205.
+
+    Returns:
+        CleanupResult: The sweep's own deleted/already_gone/failed counts.
+    """
+    sweep = asyncio.create_task(asyncio.to_thread(cleanup_stale_temp_files))
+    try:
+        return await asyncio.shield(sweep)
+    except asyncio.CancelledError:
+        # The shield keeps the thread's task alive after the outer cancellation.
+        # Wait for it here so shutdown cannot release the lease mid-sweep; a
+        # failure of the abandoned sweep is logged rather than replacing the
+        # cancellation the caller is shutting down with.
+        try:
+            await sweep
+        except Exception:
+            logger.exception("Stale temp file sweep failed during shutdown")
+        raise
+
+
 async def start_stale_processing_cleanup_task(
     interval_seconds: int = 300,  # Run every 5 minutes by default
     timeout_minutes: int = DEFAULT_STALE_PROCESSING_TIMEOUT_MINUTES,
@@ -2287,7 +2320,10 @@ async def start_stale_processing_cleanup_task(
     removing stale temporary upload files and reconciling managed batches. All
     five operations run here, on the same tick, under one horizon and one
     cancellation path; the database sweeps are disjoint by status (PROCESSING,
-    UPLOADED, QUEUED), so they never contend for the same row.
+    UPLOADED, QUEUED), so they never contend for the same row. The temp-file
+    sweep is blocking filesystem work, so it is offloaded to a worker thread and
+    awaited once, rather than blocking the event loop for the duration of the
+    sweep.
 
     The orphan reclamation used to run only once per process, from
     ``app.py::lifespan`` at boot. Moving it onto this loop is what makes a
@@ -2551,7 +2587,7 @@ async def start_stale_processing_cleanup_task(
                 # removal error carried in its own field, never summed into the sweep.
                 _require_ownership(lease)
                 try:
-                    files = cleanup_stale_temp_files()
+                    files = await _sweep_stale_temp_files_off_loop()
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:

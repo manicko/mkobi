@@ -171,6 +171,12 @@ that no `*.csv*` glob survives anywhere in `src/` except this age sweep.
 cancellation path, and the three age-based sweeps' counts are folded into the
 same `record_success` (the settlement sweep keeps its own counters).
 
+The sweep itself is synchronous filesystem work, so it is offloaded with
+`asyncio.to_thread` and awaited exactly once per tick: a slow directory cannot delay the
+heartbeat or another coroutine, while the tick still reports only after the sweep returns.
+Cancellation waits for the worker thread before it propagates, so the reconciler lease is
+never released while a sweep is still running.
+
 It used to run only from `DatabaseStarter.startup`. A removal that failed there was never
 retried until **a human restarted a process**. On the loop it is retried every tick.
 
