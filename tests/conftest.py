@@ -674,20 +674,6 @@ class MockPipeline:
         return results
 
 
-# Store original AuthService.__init__ before any patches are applied
-# This will be used by strict_redis to restore real rate limiting behavior
-_original_auth_init = None
-
-
-def _get_original_auth_init():
-    """Get the original AuthService.__init__ method."""
-    global _original_auth_init
-    if _original_auth_init is None:
-        import mkobi.services.auth_service as auth_service_module
-        _original_auth_init = auth_service_module.AuthService.__init__
-    return _original_auth_init
-
-
 @pytest.fixture(autouse=True)
 def _reset_config_cache():
     """Reset the settings singleton around every test.
@@ -769,13 +755,8 @@ def _auto_mock_redis(monkeypatch):
     It does NOT bypass rate limiting. ``SECB-2`` removed the service-owned
     limiter and this fixture never patches ``check_rate_limit``: route rate
     limiting is built per request from ``get_async_redis_client()``, which this
-    fixture already replaces with the mock. The ``AuthService.__init__``
-    monkeypatch below is a pass-through to the original initialiser, kept only
-    so an early capture of the original is available to ``strict_redis``.
+    fixture already replaces with the mock.
     """
-    # Ensure we capture the original __init__ before patching
-    _ = _get_original_auth_init()
-
     mock_redis_client = MockRedis()
 
     import mkobi.core.redis_client as redis_client_module
@@ -789,19 +770,6 @@ def _auto_mock_redis(monkeypatch):
     monkeypatch.setattr(redis_client_module, "get_async_redis_client", mock_get_async_redis_client)
     monkeypatch.setattr(redis_client_module, "get_redis_client", mock_get_redis_client)
 
-    # The service previously constructed a limiter that no production path read;
-    # it has been removed (SECB-2). Route rate limiting is built per request from
-    # get_async_redis_client(), which this fixture already mocks, so no AuthService
-    # patching is needed to bypass it for ordinary tests.
-    import mkobi.services.auth_service as auth_service_module
-
-    original_init = _get_original_auth_init()
-
-    def patched_init(self, *args, **kwargs):
-        original_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(auth_service_module.AuthService, "__init__", patched_init)
-
 
 @pytest.fixture
 def mock_redis(monkeypatch):
@@ -812,9 +780,8 @@ def mock_redis(monkeypatch):
     rather than the autouse one.
 
     It does NOT bypass rate limiting. The service-owned limiter was removed
-    (SECB-2) and this fixture never patches ``check_rate_limit``; the
-    ``AuthService.__init__`` monkeypatch below is a pass-through to the original
-    initialiser.
+    (SECB-2) and this fixture never patches ``check_rate_limit``; the route's
+    per-request limiter reads the mocked ``get_async_redis_client``.
     """
     mock_redis_client = MockRedis()
 
@@ -825,17 +792,6 @@ def mock_redis(monkeypatch):
         return mock_redis_client
 
     monkeypatch.setattr(redis_client_module, "get_async_redis_client", mock_get_async_redis_client)
-
-    # The AuthService no longer holds a limiter (SECB-2); this fixture only has to
-    # give the route's per-request limiter a mock Redis, which the patch above does.
-    import mkobi.services.auth_service as auth_service_module
-
-    original_init = auth_service_module.AuthService.__init__
-
-    def patched_init(self, *args, **kwargs):
-        original_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(auth_service_module.AuthService, "__init__", patched_init)
 
 
 @pytest.fixture
@@ -844,10 +800,8 @@ def strict_redis(monkeypatch):
 
     Hands the route's per-request limiter a fresh, state-tracking
     :class:`MockRedis` through ``get_async_redis_client`` so counting behaviour
-    can be exercised without a real Redis server. Unlike the autouse
-    ``_auto_mock_redis`` and ``mock_redis``, this fixture restores the original
-    ``AuthService.__init__`` (its pass-through stand-in carries no behaviour of
-    its own) so the service is constructed by its real initialiser.
+    can be exercised without a real Redis server. It patches nothing else: the
+    service and its limiter are constructed by their real code paths.
     """
     mock_redis_client = MockRedis()
 
@@ -858,15 +812,6 @@ def strict_redis(monkeypatch):
         return mock_redis_client
 
     monkeypatch.setattr(redis_client_module, "get_async_redis_client", mock_get_async_redis_client)
-
-    # Restore the original AuthService.__init__. There is no rate-limit bypass
-    # to undo (SECB-2): the stand-in installed by the autouse fixture is a
-    # pass-through, so restoring the original simply means the service is
-    # constructed by its real initialiser.
-    import mkobi.services.auth_service as auth_service_module
-
-    original_init = _get_original_auth_init()
-    monkeypatch.setattr(auth_service_module.AuthService, "__init__", original_init)
 
     yield mock_redis_client
 
