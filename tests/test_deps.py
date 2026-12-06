@@ -3,32 +3,61 @@
 Tests for authentication, authorization, and dependency injection functions.
 """
 
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
+from uuid import uuid4
 
 import pytest
-from fastapi import status
+from fastapi import FastAPI, status
+from httpx import ASGITransport, AsyncClient
 from pytest_mock import MockerFixture
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, event, select, text
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from starlette.requests import Request as StarletteRequest
 
 from mkobi.api.deps import (
     get_auth_service,
+    get_current_user_dependency,
     get_dashboard_service,
     get_data_service,
     get_db_dependency,
     get_filter_service,
     get_graph_service,
+    get_identity_session_factory,
     get_layout_service,
+    get_redis_client_dependency,
+    get_temp_password_store,
 )
-from mkobi.core.security import create_access_token, hash_password
+from mkobi.api.routes.dashboard_queries import router as query_router
+from mkobi.core.security import (
+    create_access_token,
+    hash_password,
+    revoke_all_user_tokens,
+)
+from mkobi.db import session as session_module
+from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.models.filters import Filter
+from mkobi.db.models.layout import Layout
+from mkobi.db.models.user import User
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.registration_request_repo import RegistrationRequestRepository
 from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.models.enums import UserRole
+from mkobi.db.session import (
+    get_dashboard_query_session,
+    get_session,
+    register_dashboard_query_ownership,
+)
+from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.services.graph_service import GraphService
+from mkobi.utils.exceptions import AppException, add_exception_handlers
+from tests.dashboard_packages import query_fixtures as fx
 
 
 class TestGetDbDependency:
@@ -85,6 +114,359 @@ class TestGetCurrentUserDependency:
             headers={"Authorization": "Basic dGVzdDp0ZXN0"},
         )
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+    async def test_missing_account_returns_401(
+        self, async_client
+    ) -> None:
+        """A still-valid token for a deleted account is refused as a credential."""
+        token = create_access_token({"user_id": str(uuid4()), "email": "gone@example.com"})
+
+        response = await async_client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        body = response.json()
+        assert body["code"] == ErrorCode.AUTHENTICATION_FAILED
+        assert body["detail"] == "User not found"
+
+    async def test_inactive_account_returns_401(
+        self, async_client, async_db_session
+    ) -> None:
+        """A deactivated row is refused on the gate through the identity session."""
+        user = await UserRepository().create(
+            db=async_db_session,
+            email="gate_inactive_test@example.com",
+            password_hash=hash_password("TestPass123!"),
+            role=UserRole.VIEWER,
+            is_active=False,
+        )
+        await async_db_session.commit()
+        token = create_access_token({"user_id": str(user.id), "email": user.email})
+
+        response = await async_client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        body = response.json()
+        assert body["code"] == ErrorCode.AUTHENTICATION_FAILED
+        assert body["detail"] == "User account is deactivated"
+
+    async def test_revoked_token_returns_401(
+        self, async_client, async_db_session
+    ) -> None:
+        """The revocation check still precedes the identity lookup."""
+        user = await UserRepository().create(
+            db=async_db_session,
+            email="gate_revoked_test@example.com",
+            password_hash=hash_password("TestPass123!"),
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.commit()
+        token = create_access_token({"user_id": str(user.id), "email": user.email})
+        app = async_client._transport.app  # type: ignore[attr-defined]
+        await revoke_all_user_tokens(
+            app.state.mock_redis, user.id, access_ttl=900, refresh_ttl=604800
+        )
+
+        response = await async_client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.json()["code"] == ErrorCode.TOKEN_REVOKED
+
+    async def test_forced_password_change_returns_403(
+        self, async_client, async_db_session
+    ) -> None:
+        """The forced-password gate still refuses off the allow-list with 403."""
+        user_repo = UserRepository()
+        user = await user_repo.create(
+            db=async_db_session,
+            email="gate_forced_password_test@example.com",
+            password_hash=hash_password("TempPass123!"),
+            role=UserRole.VIEWER,
+        )
+        await user_repo.update(user.id, async_db_session, force_password_change=True)
+        await async_db_session.commit()
+        token = create_access_token({"user_id": str(user.id), "email": user.email})
+
+        response = await async_client.get(
+            f"/users/{user.id}", headers={"Authorization": f"Bearer {token}"}
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+    async def test_authenticated_write_route_commits_through_the_gate(
+        self, async_client, async_db_session, async_session_maker, test_user: dict
+    ) -> None:
+        """A write route keeps its own committing session behind the new gate."""
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name="Gate Write Commit Test Dashboard",
+            created_by=test_user["id"],
+        )
+        await async_db_session.commit()
+
+        response = await async_client.put(
+            f"/dashboards/{dashboard.id}",
+            json={"description": "committed through the gate"},
+            headers={"Authorization": f"Bearer {test_user['token']}"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        try:
+            async with async_session_maker() as observer:
+                stored = await observer.scalar(
+                    select(Dashboard.description).where(Dashboard.id == dashboard.id)
+                )
+            assert stored == "committed through the gate"
+        finally:
+            await async_db_session.execute(
+                delete(Dashboard).where(Dashboard.id == dashboard.id)
+            )
+            await async_db_session.commit()
+
+
+class _UnrevokedRedis:
+    """Minimal revocation store double: no token and no marker are revoked."""
+
+    class _Pipeline:
+        async def __aenter__(self) -> "_UnrevokedRedis._Pipeline":
+            return self
+
+        async def __aexit__(self, *exc_info: object) -> bool:
+            return False
+
+        def exists(self, key: str) -> None:
+            return None
+
+        def get(self, key: str) -> None:
+            return None
+
+        async def execute(self) -> list[object]:
+            return [0, None]
+
+    def pipeline(self, transaction: bool = False) -> "_UnrevokedRedis._Pipeline":
+        return self._Pipeline()
+
+
+class TestIdentitySessionFactory:
+    """The identity-session seam is overridable and resolves to the request source."""
+
+    def test_factory_resolves_to_the_request_session_source(self) -> None:
+        """Production default is the same session source ``get_db_dependency`` uses."""
+        assert get_identity_session_factory() is get_session
+
+    def test_factory_is_exported(self) -> None:
+        """The public seam is part of the module's export contract."""
+        import mkobi.api.deps as deps
+
+        assert "get_identity_session_factory" in deps.__all__
+        assert "IdentitySessionFactory" in deps.__all__
+
+
+class TestIdentitySessionLifetime:
+    """The gate owns exactly the identity session it opens, and nothing else."""
+
+    async def test_lent_fixture_transaction_keeps_fixture_cleanup_ownership(
+        self, async_client, async_db_session, test_user: dict, mocker: MockerFixture
+    ) -> None:
+        """A borrowed transaction is neither committed, rolled back nor closed."""
+        commit = mocker.spy(async_db_session, "commit")
+        rollback = mocker.spy(async_db_session, "rollback")
+        close = mocker.spy(async_db_session, "close")
+
+        uncommitted = User(
+            id=uuid4(),
+            email="lent_transaction_marker@example.com",
+            password_hash="unused",
+            role=UserRole.VIEWER,
+        )
+        async_db_session.add(uncommitted)
+        await async_db_session.flush()
+
+        response = await async_client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {test_user['token']}"}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        commit.assert_not_awaited()
+        rollback.assert_not_awaited()
+        close.assert_not_awaited()
+        # The borrowed session is still open and its open transaction intact:
+        # a close would refuse the query, a rollback would drop the marker row.
+        assert await async_db_session.scalar(text("SELECT 1")) == 1
+        assert await async_db_session.get(User, uncommitted.id) is not None
+
+    async def test_gate_closes_its_session_when_lookup_returns_none(
+        self, async_client
+    ) -> None:
+        """The identity context exits before the missing-user verdict is raised."""
+        app = async_client._transport.app  # type: ignore[attr-defined]
+        steps: list[str] = []
+
+        @asynccontextmanager
+        async def tracking_factory():
+            steps.append("enter")
+            try:
+                yield AsyncSession()
+            finally:
+                steps.append("exit")
+
+        class _MissingUserAuthService:
+            async def get_user_by_id(self, user_id: object, session: object):
+                steps.append("lookup")
+                return None
+
+        request = StarletteRequest(
+            {
+                "type": "http",
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": "/api/v1/dashboards",
+                "raw_path": b"/api/v1/dashboards",
+                "query_string": b"",
+                "headers": [],
+                "server": ("testserver", 80),
+                "client": ("testclient", 123),
+            }
+        )
+        token = create_access_token(
+            {"user_id": str(uuid4()), "email": "missing@example.com"}
+        )
+
+        with pytest.raises(AppException) as error:
+            await get_current_user_dependency(
+                request=request,
+                token=token,
+                identity_session_factory=tracking_factory,  # type: ignore[arg-type]
+                redis_client=app.state.mock_redis,
+                auth_service=_MissingUserAuthService(),  # type: ignore[arg-type]
+            )
+
+        assert error.value.code == ErrorCode.AUTHENTICATION_FAILED
+        assert steps == ["enter", "lookup", "exit"]
+
+
+@pytest.fixture
+async def pooled_session_source(async_test_engine, monkeypatch):
+    """A real bounded pool wired as the production session source.
+
+    The default identity factory and the package snapshot factory both resolve
+    ``get_async_sessionlocal``, so patching it for this test routes both through
+    one real pool whose checkout/check-in activity can be observed.
+    """
+    engine = create_async_engine(
+        async_test_engine.url,
+        pool_size=2,
+        max_overflow=0,
+        pool_pre_ping=True,
+    )
+    register_dashboard_query_ownership(engine)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def sessionlocal():
+        return maker
+
+    monkeypatch.setattr(session_module, "get_async_sessionlocal", sessionlocal)
+    try:
+        yield engine, maker
+    finally:
+        await engine.dispose()
+
+
+async def test_gate_returns_identity_connection_before_package_snapshot(
+    pooled_session_source, async_session_maker
+) -> None:
+    """The gate's connection checks in before the package snapshot checks out.
+
+    The real auth gate and the real package service run over one real bounded
+    pool. A single request must show exactly one identity checkout/check-in pair
+    followed by the Repeatable Read snapshot's pair, and the physical connection
+    handed back by the gate is the one the snapshot then borrows.
+    """
+    engine, _ = pooled_session_source
+    actor = uuid4()
+    email = f"{actor}@gate-pool.example.com"
+    async with async_session_maker() as db:
+        db.add(User(id=actor, email=email, password_hash="unused", role=UserRole.ADMIN))
+        await db.commit()
+    result = await fx.activated(async_session_maker, actor)
+    await fx.seed_bases(async_session_maker, result)
+
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(query_router)
+    app.dependency_overrides[get_redis_client_dependency] = _UnrevokedRedis
+    app.dependency_overrides[get_temp_password_store] = lambda: None
+
+    events: list[tuple[str, object]] = []
+
+    def record_checkout(dbapi_connection, connection_record, connection_proxy):
+        events.append(("checkout", dbapi_connection))
+
+    def record_checkin(dbapi_connection, connection_record):
+        events.append(("checkin", dbapi_connection))
+
+    event.listen(engine.sync_engine, "checkout", record_checkout)
+    event.listen(engine.sync_engine, "checkin", record_checkin)
+    try:
+        token = create_access_token({"user_id": str(actor), "email": email})
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                f"/dashboards/{result.dashboard_id}/package-query",
+                json={
+                    "audience": fx.AUDIENCE,
+                    "entity_scope": fx.entity_scope(entities=["A", "B"]),
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        assert response.status_code == status.HTTP_200_OK
+    finally:
+        event.remove(engine.sync_engine, "checkout", record_checkout)
+        event.remove(engine.sync_engine, "checkin", record_checkin)
+        async with async_session_maker() as db:
+            await db.execute(
+                delete(AggregatedData).where(
+                    AggregatedData.dashboard_id == result.dashboard_id
+                )
+            )
+            await db.execute(
+                delete(Dashboard).where(Dashboard.id == result.dashboard_id)
+            )
+            await db.execute(
+                delete(Filter).where(Filter.name.startswith(f"pkg.{result.dashboard_id}."))
+            )
+            await db.execute(
+                delete(Layout).where(Layout.name.startswith(f"pkg.{result.dashboard_id}."))
+            )
+            await db.execute(delete(User).where(User.id == actor))
+            await db.commit()
+
+    kinds = [kind for kind, _ in events]
+    assert kinds == ["checkout", "checkin", "checkout", "checkin"], (
+        "expected the identity connection to be returned before the snapshot "
+        f"checked out, observed {kinds}"
+    )
+    identity_connection = events[0][1]
+    assert events[1][1] is identity_connection
+    assert events[2][1] is identity_connection
+
+
+async def test_production_package_snapshot_is_still_repeatable_read(
+    pooled_session_source,
+) -> None:
+    """The package snapshot factory still opens at Repeatable Read."""
+    async with get_dashboard_query_session() as db:
+        isolation = await db.scalar(text("SHOW transaction_isolation"))
+
+    assert isolation == "repeatable read"
 
 
 class TestRoleRequirements:

@@ -13,6 +13,8 @@ Typical usage scenarios:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import Depends, Request
@@ -76,6 +78,8 @@ __all__ = [
     "get_session",
     "get_current_user_dependency",
     "get_db_dependency",
+    "get_identity_session_factory",
+    "IdentitySessionFactory",
     "is_password_change_completion_path",
     "require_admin_role",
     "require_editor_role",
@@ -126,6 +130,11 @@ __all__ = [
 
 security = HTTPBearer()
 
+# The identity lookup runs on its own explicitly scoped session, so the factory
+# produces an async context manager rather than a request-long session. The
+# gate owns the context and closes it before the endpoint's own work begins.
+type IdentitySessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
 
 async def get_db_dependency() -> AsyncSession:
     """Database session dependency for FastAPI routes.
@@ -146,6 +155,33 @@ async def get_db_dependency() -> AsyncSession:
     """
     async with get_session() as db:
         yield db
+
+
+def get_identity_session_factory() -> IdentitySessionFactory:
+    """Provide the session factory the auth gate uses for its user lookup.
+
+    The gate needs a detached ``UserRead``, not a request-long transaction. It
+    opens one explicitly scoped session after the token and revocation checks,
+    reads the user, and closes that session before the endpoint starts its own
+    work -- the managed package query, for example, opens a Repeatable Read
+    snapshot afterwards. In production this resolves to the same engine and
+    session source as :func:`get_db_dependency`, so a single connection is
+    checked out and returned by the gate per request.
+
+    It is a factory rather than a yielded dependency on purpose: a yielded
+    session would stay open until the response finished, which is the lifetime
+    this seam exists to avoid.
+
+    Returns:
+        IdentitySessionFactory: An async context manager factory producing the
+            session used for the identity lookup alone.
+
+    Note:
+        Tests override this dependency. An override that lends the route
+        fixture's transaction keeps cleanup ownership with the fixture: the gate
+        never commits, rolls back or closes a borrowed session.
+    """
+    return get_session
 
 
 # --- Redis dependency ---
@@ -407,7 +443,7 @@ def is_password_change_completion_path(method: str, path: str) -> bool:
 async def get_current_user_dependency(
     request: Request,
     token: str = Depends(get_token_from_header),
-    db: AsyncSession = Depends(get_db_dependency),
+    identity_session_factory: IdentitySessionFactory = Depends(get_identity_session_factory),
     redis_client: Any = Depends(get_redis_client_dependency),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> UserRead:
@@ -418,7 +454,8 @@ async def get_current_user_dependency(
 
     Args:
         token: JWT access token.
-        db: Database session.
+        identity_session_factory: Factory for the gate's own short-lived
+            session, opened only after the token and revocation checks.
         redis_client: Async Redis client for token blacklist check.
         auth_service: Injected authentication service that owns the user fetch.
         request: Incoming request, used to apply the forced password change gate.
@@ -475,7 +512,14 @@ async def get_current_user_dependency(
 
         # The user fetch is business behaviour and is owned by AuthService; the
         # service returns the projection (UserRead) the endpoint contract needs.
-        user = await auth_service.get_user_by_id(user_id, db)
+        # It runs on its own explicitly scoped session so the connection is
+        # returned before the endpoint starts its own work. The session context
+        # is closed before any verdict is evaluated: after it closes the gate
+        # only reads the detached DTO and never touches the identity session
+        # again. The context always closes, including on ``None`` and on error.
+        async with identity_session_factory() as identity_session:
+            user = await auth_service.get_user_by_id(user_id, identity_session)
+
         if user is None:
             # A deleted user's still-valid access token is refused with 401, not
             # 404: every other refusal on this gate is a credential verdict, and

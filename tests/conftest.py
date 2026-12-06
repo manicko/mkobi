@@ -865,9 +865,17 @@ async def async_client(async_db_session):
 
     Overrides the get_db_dependency to use the test's session.
     This ensures the API and test use the same session.
+
+    The identity-session factory is overridden too. Its override lends the
+    fixture's transaction to the auth gate, so the gate reads exactly the rows
+    the test can already see; the fixture keeps cleanup ownership and the gate
+    never commits, rolls back or closes the lent session.
     """
+    from contextlib import asynccontextmanager
+
     from mkobi.api.deps import (
         get_db_dependency,
+        get_identity_session_factory,
         get_redis_client_dependency,
         get_temp_password_store,
     )
@@ -882,6 +890,18 @@ async def async_client(async_db_session):
         yield async_db_session
 
     app.dependency_overrides[get_db_dependency] = override_get_db
+
+    @asynccontextmanager
+    async def override_identity_session():
+        """Lend the fixture's transaction; the fixture keeps cleanup ownership."""
+        yield async_db_session
+
+    def override_identity_session_factory():
+        return override_identity_session
+
+    app.dependency_overrides[get_identity_session_factory] = (
+        override_identity_session_factory
+    )
 
     # Create a mock Redis client for testing
     mock_redis = MockRedis()
