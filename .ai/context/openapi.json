@@ -2946,6 +2946,7 @@
           "INTERNAL_ERROR",
           "SERVICE_UNAVAILABLE",
           "RATE_LIMIT_EXCEEDED",
+          "METHOD_NOT_ALLOWED",
           "AUTHENTICATION_FAILED",
           "TOKEN_REVOKED",
           "INVALID_TOKEN",
