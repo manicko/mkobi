@@ -208,11 +208,11 @@ Status legend: `pending | in_progress | done | blocked`.
 
 | Block | Status | Commit | Evidence / notes |
 |---|---|---|---|
-| 1.1 | pending | | |
-| 1.2 | pending | | |
-| 1.3 | pending | | |
-| 1.4 | pending | | |
-| 1.5 | pending | | |
+| 1.1 | done | cfc3dc08 | Single Uvicorn process, base app `restart: "no"`, dev override keeps reload+`unless-stopped`; deploy-contract test added (c0bac954); compose config renders correctly. |
+| 1.2 | done | 0ded89ff, 16653e30 | Per-operation isolation + bounded snapshot (`last_tick_at`, `last_success_at`, `operations`); lease-stage distinct marker `lease_error_category`; 98+ tests pass. |
+| 1.3 | done | bfc12a3e, a71d55fc, c0bac954 | Post-routing SPA fallback on `router.default`; METHOD_NOT_ALLOWED 405 + `Allow` forwarding; OpenAPI/frontend contracts regenerated; validator reviewed (blocker cleared). |
+| 1.4 | done | 4713cf5d | Startup sequence corrected (no stale Step 5), PostgreSQL advisory lock described; single-process topology reflected. |
+| 1.5 | done | 35e46cf2, 041d783f | Canonical template `.codex/templates/audit-findings.md`, zone + taxonomy + disambiguator rules aligned; phase 01 raw locators/scope/grouping fixed; validated reports untouched. |
 | 2.1 | pending | | |
 | 2.2 | pending | | |
 | 2.3 | pending | | |
