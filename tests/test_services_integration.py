@@ -489,82 +489,142 @@ class TestDashboardLayoutReferenceRace:
             )
 
 
+class _FakeAsyncpgForeignKeyError(Exception):
+    """Minimal asyncpg-shaped error carrying the PostgreSQL constraint identity."""
+
+    def __init__(
+        self,
+        *,
+        sqlstate: str = "23503",
+        constraint_name: str | None = None,
+        table_name: str | None = None,
+        column_name: str | None = None,
+    ) -> None:
+        super().__init__("foreign key violation")
+        self.sqlstate = sqlstate
+        self.constraint_name = constraint_name
+        self.table_name = table_name
+        self.column_name = column_name
+
+
+class _FakeAsyncpgAdapterError(Exception):
+    """Minimal SQLAlchemy asyncpg adapter wrapper: only sqlstate/pgcode copied."""
+
+    def __init__(self, asyncpg_error: BaseException, sqlstate: str) -> None:
+        super().__init__("adapter error")
+        self.pgcode = sqlstate
+        self.sqlstate = sqlstate
+        self.__cause__ = asyncpg_error
+
+
+def _foreign_key_integrity_error(
+    *,
+    constraint: str | None,
+    table: str | None,
+    column: str | None = None,
+    sqlstate: str = "23503",
+    statement: str = "INSERT INTO dashboard_access (user_id, dashboard_id) VALUES (...)",
+) -> IntegrityError:
+    """An ``IntegrityError`` in the real adapter shape: identity on the cause."""
+    asyncpg_error = _FakeAsyncpgForeignKeyError(
+        sqlstate=sqlstate,
+        constraint_name=constraint,
+        table_name=table,
+        column_name=column,
+    )
+    adapter_error = _FakeAsyncpgAdapterError(asyncpg_error, sqlstate)
+    return IntegrityError(statement, {}, adapter_error)
+
+
 class TestReferenceIntegrityClassifier:
-    """Only the two named reference foreign keys become a typed missing reference."""
+    """Only the two referenced foreign keys become a typed missing reference.
 
-    def test_matches_the_named_layout_foreign_key(self) -> None:
-        from types import SimpleNamespace
+    Each synthetic failure mirrors the real driver shape: SQLAlchemy wraps an
+    asyncpg adapter error that copies only ``sqlstate``/``pgcode``, and the
+    PostgreSQL constraint identity lives on the asyncpg error the adapter was
+    raised from (``orig.__cause__``).
+    """
 
+    @staticmethod
+    def _classify(exc: IntegrityError, *, layout: bool) -> bool:
         from mkobi.services.dashboard_service import _is_named_foreign_key_violation
 
-        target = uuid4()
-        exc = IntegrityError(
-            "UPDATE dashboards SET layout_id=%(layout_id)s",
-            {"layout_id": target},
-            SimpleNamespace(
-                sqlstate="23503", constraint_name="dashboards_layout_id_fkey"
-            ),
-        )
-        assert _is_named_foreign_key_violation(
+        if layout:
+            return _is_named_foreign_key_violation(
+                exc,
+                constraint="dashboards_layout_id_fkey",
+                table="dashboards",
+                column="layout_id",
+            )
+        return _is_named_foreign_key_violation(
             exc,
-            constraint="dashboards_layout_id_fkey",
-            table="dashboards",
-            column="layout_id",
-            target_id=target,
+            constraint="dashboard_access_user_id_fkey",
+            table="dashboard_access",
+            column="user_id",
         )
 
-    def test_an_unrelated_foreign_key_or_check_failure_is_not_matched(self) -> None:
-        from types import SimpleNamespace
-
-        from mkobi.services.dashboard_service import _is_named_foreign_key_violation
-
-        target = uuid4()
-        other_fk = IntegrityError(
-            "INSERT INTO dashboards (created_by) VALUES (%(created_by)s)",
-            {"created_by": target},
-            SimpleNamespace(
-                sqlstate="23503", constraint_name="dashboards_created_by_fkey"
-            ),
+    def test_a_vanished_dashboard_is_not_the_granted_user(self) -> None:
+        """Granting to a user while the dashboard vanished is not USER_NOT_FOUND."""
+        exc = _foreign_key_integrity_error(
+            constraint="dashboard_access_dashboard_id_fkey",
+            table="dashboard_access",
         )
-        assert not _is_named_foreign_key_violation(
-            other_fk,
-            constraint="dashboards_layout_id_fkey",
-            table="dashboards",
-            column="layout_id",
-            target_id=target,
-        )
+        assert self._classify(exc, layout=False) is False
 
-        check = IntegrityError(
-            "UPDATE dashboards SET layout_id=%(layout_id)s",
-            {"layout_id": target},
-            SimpleNamespace(sqlstate="23514", constraint_name="ck_dashboards"),
+    def test_a_vanished_owner_is_not_the_bound_layout(self) -> None:
+        """Creating with a vanished owner is not LAYOUT_NOT_FOUND."""
+        exc = _foreign_key_integrity_error(
+            constraint="dashboards_created_by_fkey", table="dashboards"
         )
-        assert not _is_named_foreign_key_violation(
-            check,
-            constraint="dashboards_layout_id_fkey",
-            table="dashboards",
-            column="layout_id",
-            target_id=target,
-        )
+        assert self._classify(exc, layout=True) is False
 
-    def test_statement_and_target_fallback_still_refuses_a_mismatched_value(self) -> None:
-        from types import SimpleNamespace
-
-        from mkobi.services.dashboard_service import _is_named_foreign_key_violation
-
-        target = uuid4()
-        exc = IntegrityError(
-            "UPDATE dashboards SET layout_id=%(layout_id)s",
-            {"layout_id": uuid4()},
-            SimpleNamespace(sqlstate="23503", constraint_name=None),
+    def test_a_vanished_user_is_still_the_granted_user(self) -> None:
+        """The real user reference still becomes USER_NOT_FOUND."""
+        exc = _foreign_key_integrity_error(
+            constraint="dashboard_access_user_id_fkey", table="dashboard_access"
         )
-        assert not _is_named_foreign_key_violation(
-            exc,
-            constraint="dashboards_layout_id_fkey",
-            table="dashboards",
-            column="layout_id",
-            target_id=target,
+        assert self._classify(exc, layout=False) is True
+
+    def test_a_vanished_layout_is_still_the_bound_layout(self) -> None:
+        """The real layout reference still becomes LAYOUT_NOT_FOUND."""
+        exc = _foreign_key_integrity_error(
+            constraint="dashboards_layout_id_fkey", table="dashboards"
         )
+        assert self._classify(exc, layout=True) is True
+
+    def test_an_unrelated_or_non_foreign_key_failure_is_not_matched(self) -> None:
+        """Any other integrity failure keeps propagating."""
+        unrelated = _foreign_key_integrity_error(
+            constraint="graphs_dashboard_id_fkey", table="graphs"
+        )
+        assert self._classify(unrelated, layout=True) is False
+        assert self._classify(unrelated, layout=False) is False
+
+        check = _foreign_key_integrity_error(
+            constraint="ck_dashboards", table="dashboards", sqlstate="23514"
+        )
+        assert self._classify(check, layout=True) is False
+
+    def test_a_failure_without_provable_identity_is_not_converted(self) -> None:
+        """Fail-safe: a statement and its parameters alone never prove the FK."""
+        exc = _foreign_key_integrity_error(
+            constraint=None,
+            table=None,
+            statement="INSERT INTO dashboard_access (user_id, dashboard_id) VALUES (...)",
+        )
+        assert self._classify(exc, layout=False) is False
+
+    def test_table_and_column_prove_the_reference_without_a_constraint_name(self) -> None:
+        """A driver that omits the name still identifies the exact reference."""
+        exc = _foreign_key_integrity_error(
+            constraint=None, table="dashboard_access", column="user_id"
+        )
+        assert self._classify(exc, layout=False) is True
+
+        sibling = _foreign_key_integrity_error(
+            constraint=None, table="dashboard_access", column="dashboard_id"
+        )
+        assert self._classify(sibling, layout=False) is False
 
 
 # ========== GraphService Integration Tests ==========

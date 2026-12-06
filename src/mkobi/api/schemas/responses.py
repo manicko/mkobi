@@ -154,11 +154,12 @@ error_404_access_grant = _error_response(
 )
 
 error_422_invalid_role = _error_response(
-    "Unprocessable Content - The requested role is not a UserRole member "
-    "(VALIDATION_ERROR)",
+    "Unprocessable Content - The request body failed validation at the boundary "
+    "(VALIDATION_ERROR); an invalid role is rejected here before the handler"
+    " runs",
     example=_problem_example(
         ErrorCode.VALIDATION_ERROR,
-        "Invalid user role update",
+        "Request validation failed",
         "Validation error",
         422,
     ),

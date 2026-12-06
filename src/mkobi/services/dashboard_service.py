@@ -10,7 +10,6 @@ Implements IDashboardService interface for dependency injection.
 
 import json
 import logging
-from collections.abc import Mapping
 from typing import Any, cast
 from uuid import UUID
 
@@ -41,22 +40,72 @@ from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 logger = logging.getLogger(__name__)
 
 
-# PostgreSQL's ``foreign_key_violation`` SQLSTATE. Only the two named reference
+# PostgreSQL's ``foreign_key_violation`` SQLSTATE. Only the two referenced
 # constraints below are classified; every other integrity violation keeps its
 # existing mapping (or reaches the central 500 contract).
 _FOREIGN_KEY_VIOLATION_SQLSTATE = "23503"
 _LAYOUT_REFERENCE_CONSTRAINT = "dashboards_layout_id_fkey"
+_LAYOUT_REFERENCE_TABLE = "dashboards"
+_LAYOUT_REFERENCE_COLUMN = "layout_id"
 _USER_REFERENCE_CONSTRAINT = "dashboard_access_user_id_fkey"
+_USER_REFERENCE_TABLE = "dashboard_access"
+_USER_REFERENCE_COLUMN = "user_id"
 
 
-def _failure_values(exc: IntegrityError) -> tuple[object, ...]:
-    """The bound parameters an integrity failure carries, in either shape."""
-    params = exc.params
-    if isinstance(params, Mapping):
-        return tuple(params.values())
-    if params is None:
-        return ()
-    return tuple(params)
+def _driver_error_chain(exc: IntegrityError) -> list[object]:
+    """The wrapped driver errors, walking from SQLAlchemy's ``orig`` outward.
+
+    ``sqlalchemy.exc.IntegrityError.orig`` is the DBAPI adapter error. For
+    asyncpg that adapter wrapper copies only ``sqlstate``/``pgcode``; the
+    PostgreSQL ``constraint_name``/``table_name``/``column_name`` fields live on
+    the asyncpg error it was raised from (``orig.__cause__``). The chain is
+    bounded so a cyclic or pathologically deep cause graph cannot loop.
+    """
+    chain: list[object] = []
+    current: object | None = getattr(exc, "orig", None)
+    while current is not None and len(chain) < 8:
+        if any(current is seen for seen in chain):
+            break
+        chain.append(current)
+        current = getattr(current, "__cause__", None)
+    return chain
+
+
+def _driver_text(cause: object, attribute: str) -> str | None:
+    """A non-empty string attribute of a driver error, else ``None``."""
+    value = getattr(cause, attribute, None)
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def _driver_sqlstate(exc: IntegrityError) -> str | None:
+    """The SQLSTATE from the first driver error in the chain that carries one."""
+    for cause in _driver_error_chain(exc):
+        for attribute in ("sqlstate", "pgcode"):
+            value = _driver_text(cause, attribute)
+            if value is not None:
+                return value
+    return None
+
+
+def _reference_identity(
+    exc: IntegrityError,
+) -> tuple[str | None, str | None, str | None]:
+    """The first constraint/table/column identity carried by the driver chain.
+
+    Each field is resolved independently, so a partially populated wrapper still
+    contributes and the asyncpg cause supplies the rest.
+    """
+    constraint = table = column = None
+    for cause in _driver_error_chain(exc):
+        if constraint is None:
+            constraint = _driver_text(cause, "constraint_name")
+        if table is None:
+            table = _driver_text(cause, "table_name")
+        if column is None:
+            column = _driver_text(cause, "column_name")
+    return constraint, table, column
 
 
 def _is_named_foreign_key_violation(
@@ -65,28 +114,31 @@ def _is_named_foreign_key_violation(
     constraint: str,
     table: str,
     column: str,
-    target_id: UUID,
 ) -> bool:
-    """Prove the failure is the named reference foreign key for ``target_id``.
+    """Prove the failure is the named reference foreign key and nothing else.
 
-    SQLAlchemy's asyncpg dialect may drop ``constraint_name`` from the wrapped
-    driver error, so the failing statement and its bound parameters are the
-    secondary identity. A different SQLSTATE, table, column or target value is
-    never matched, so an unrelated integrity violation stays visible instead of
-    being reported as a missing reference.
+    The reference is identified from the driver error itself: the asyncpg
+    exception carries ``constraint_name``/``table_name``/``column_name`` even
+    when the SQLAlchemy adapter dropped the constraint name from its wrapper. A
+    different SQLSTATE, constraint, table or column is never matched.
+
+    Fail-safe: when the specific reference cannot be proven the failure is not
+    converted, so an unrelated integrity violation stays visible instead of
+    being reported as a missing sibling reference.
     """
     if getattr(exc, "is_disconnect", False):
         return False
-    orig = exc.orig
-    if getattr(orig, "sqlstate", None) != _FOREIGN_KEY_VIOLATION_SQLSTATE:
+    if _driver_sqlstate(exc) != _FOREIGN_KEY_VIOLATION_SQLSTATE:
         return False
-    name = getattr(orig, "constraint_name", None)
-    if isinstance(name, str):
-        return name == constraint
-    statement = (exc.statement or "").lstrip().lower()
-    if table not in statement or column not in statement:
+    found_constraint, found_table, found_column = _reference_identity(exc)
+    if found_constraint is not None:
+        return found_constraint == constraint
+    # Without a constraint name the reference is proven only by the exact table
+    # *and* column: a table alone cannot separate sibling foreign keys (for
+    # example ``dashboards.layout_id`` from ``dashboards.created_by``).
+    if found_table is None or found_column is None:
         return False
-    return target_id in _failure_values(exc)
+    return found_table == table and found_column == column
 
 
 def _resolve_permission(permission: DashboardPermission | str) -> DashboardPermission:
@@ -217,9 +269,8 @@ class DashboardService(IDashboardService):
             if layout_id is not None and _is_named_foreign_key_violation(
                 exc,
                 constraint=_LAYOUT_REFERENCE_CONSTRAINT,
-                table="dashboards",
-                column="layout_id",
-                target_id=layout_id,
+                table=_LAYOUT_REFERENCE_TABLE,
+                column=_LAYOUT_REFERENCE_COLUMN,
             ):
                 logger.warning(
                     "Referenced layout vanished while binding: layout_id=%s",
@@ -453,9 +504,8 @@ class DashboardService(IDashboardService):
             if bound_layout_id is not None and _is_named_foreign_key_violation(
                 exc,
                 constraint=_LAYOUT_REFERENCE_CONSTRAINT,
-                table="dashboards",
-                column="layout_id",
-                target_id=bound_layout_id,
+                table=_LAYOUT_REFERENCE_TABLE,
+                column=_LAYOUT_REFERENCE_COLUMN,
             ):
                 logger.warning(
                     "Referenced layout vanished while binding: layout_id=%s",
@@ -566,9 +616,8 @@ class DashboardService(IDashboardService):
             if _is_named_foreign_key_violation(
                 exc,
                 constraint=_USER_REFERENCE_CONSTRAINT,
-                table="dashboard_access",
-                column="user_id",
-                target_id=user_id,
+                table=_USER_REFERENCE_TABLE,
+                column=_USER_REFERENCE_COLUMN,
             ):
                 logger.warning(
                     "Referenced user vanished while granting access: user_id=%s",

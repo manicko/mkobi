@@ -992,6 +992,59 @@ class TestLastActiveAdminInvariant:
             finally:
                 await cleanup.close()
 
+    @pytest.mark.parametrize("operation", ["delete", "demote"])
+    async def test_removing_inactive_admin_without_active_admin_is_allowed(
+        self, async_session_maker, operation: str
+    ) -> None:
+        """O7: an inactive administrator may be removed with no active admin left.
+
+        The API cannot reach this population (parking the last active
+        administrator is itself refused), so it is set up directly: zero active
+        administrators, one *inactive* administrator and another user. Removing
+        an inactive administrator cannot reduce the active-administrator count,
+        so neither deletion nor demotion may be refused by the invariant.
+        """
+        parked_admin_ids = await _park_admins(async_session_maker)
+        tag = uuid4().hex[:8]
+        inactive_email = f"inactive_admin_allowed_{tag}@example.com"
+        other_email = f"remaining_user_{tag}@example.com"
+        inactive_admin = await _create_committed_user(
+            async_session_maker,
+            email=inactive_email,
+            role=UserRole.ADMIN,
+            is_active=False,
+        )
+        await _create_committed_user(
+            async_session_maker, email=other_email, role=UserRole.VIEWER
+        )
+        service = UserService(UserRepository())
+
+        try:
+            assert await _read_admin_population(
+                async_session_maker, UserRepository()
+            ) == set(), "the premise is zero active administrators"
+
+            assert (
+                await _attempt_transition(
+                    async_session_maker, service, operation, inactive_admin
+                )
+                is True
+            )
+            expected_role = None if operation == "delete" else UserRole.VIEWER
+            assert (
+                await _read_role(async_session_maker, inactive_admin)
+                == expected_role
+            )
+        finally:
+            cleanup = async_session_maker()
+            try:
+                await _delete_by_email_values(
+                    cleanup, (inactive_email, other_email)
+                )
+                await _restore_admins(cleanup, parked_admin_ids)
+            finally:
+                await cleanup.close()
+
     async def test_final_user_deletion_is_allowed(self, async_session_maker, monkeypatch) -> None:
         """Deleting the final user is permitted and removes the row.
 

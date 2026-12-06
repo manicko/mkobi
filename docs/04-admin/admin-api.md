@@ -177,15 +177,17 @@ JSON request body (Pydantic `UserUpdateRequest`).
 | `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
 | `404`  | User not found               | `User not found` (`USER_NOT_FOUND`) |
 | `403`  | Demoting the last active admin | `Cannot remove the last active administrator while users remain. Assign another active administrator first.` (`PERMISSION_DENIED`) |
-| `422`  | Invalid role value           | `Invalid user role update` (`VALIDATION_ERROR`) |
+| `422`  | Invalid role value           | `Request validation failed` plus an `errors[]` entry (`VALIDATION_ERROR`) |
 | `503`  | Administrator lock contended | `User management is temporarily unavailable. Try again shortly.` (`SERVICE_UNAVAILABLE`) |
 
 **Valid roles:** `admin`, `editor`, `viewer` (defined by `UserRole` StrEnum)
 
 > The last-active-admin refusal is a typed `PERMISSION_DENIED` shared with
-> `PATCH /api/v1/admin/users/{user_id}/role`; the route keeps the invalid-role
-> `VALIDATION_ERROR` mapping. A contended administrator lock answers the bounded
-> `503`.
+> `PATCH /api/v1/admin/users/{user_id}/role`. An invalid role is rejected by
+> request validation before the handler runs, so the `422` carries the boundary
+> detail `Request validation failed` and an `errors[]` array; the route's own
+> `VALIDATION_ERROR` mapping still covers other service validation failures. A
+> contended administrator lock answers the bounded `503`.
 
 ---
 
@@ -292,13 +294,13 @@ Admin-triggered password reset. Generates a temporary password for the target us
 
 ### 7. Delete Own Account (Self-Deletion)
 
-Allow a non-admin user to delete their own account.
+Any authenticated user, including an administrator, may delete their own account.
 
 | Attribute      | Value                          |
 | -------------- | ------------------------------ |
 | **Method**     | `DELETE`                       |
 | **Path**       | `/api/v1/users/me`             |
-| **Auth level** | Any authenticated user (non-admin only) |
+| **Auth level** | Any authenticated user (including administrators) |
 
 **Response** (`204 No Content`)
 
@@ -306,14 +308,14 @@ Allow a non-admin user to delete their own account.
 
 | Status | Condition                    | Detail                       |
 | ------ | ---------------------------- | ---------------------------- |
-| `403`  | Caller is admin              | Admins cannot self-delete (`PERMISSION_DENIED`) |
 | `404`  | User not found               | `User not found` (`USER_NOT_FOUND`) |
 | `403`  | Removing the last active admin | `Cannot remove the last active administrator while users remain. Assign another active administrator first.` (`PERMISSION_DENIED`) |
 | `503`  | Administrator lock contended | `User management is temporarily unavailable. Try again shortly.` (`SERVICE_UNAVAILABLE`) |
 
-> Self-deletion is subject to the same last-active-administrator invariant as the
-> administrative delete routes: it is refused only when it would create zero
-> active administrators while user records remain, and the refusal is typed
+> Self-deletion is not forbidden by role. It is subject to the same
+> last-active-administrator invariant as the administrative delete routes: an
+> administrator may self-delete unless the removal would leave zero active
+> administrators while other user records remain, and that refusal is typed
 > `PERMISSION_DENIED`.
 
 ---
@@ -365,12 +367,15 @@ Admin-specific role update (alternative to the deprecated `PUT /api/v1/users/:id
 | `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
 | `404`  | User not found               | `User not found` (`USER_NOT_FOUND`) |
 | `403`  | Demoting the last active admin | `Cannot remove the last active administrator while users remain. Assign another active administrator first.` (`PERMISSION_DENIED`) |
-| `422`  | Invalid role value           | `Invalid user role update` (`VALIDATION_ERROR`) |
+| `422`  | Invalid role value           | `Request validation failed` plus an `errors[]` entry (`VALIDATION_ERROR`) |
 | `503`  | Administrator lock contended | `User management is temporarily unavailable. Try again shortly.` (`SERVICE_UNAVAILABLE`) |
 
 > The last-active-admin refusal is a typed `PERMISSION_DENIED` raised by
 > `UserService`; the same refusal and the same bounded `503` apply on the
-> deprecated route. The route keeps the invalid-role `VALIDATION_ERROR` mapping.
+> deprecated route. An invalid role is rejected by request validation before the
+> handler runs, so the `422` carries the boundary detail `Request validation
+> failed`; the route's own `VALIDATION_ERROR` mapping still covers other service
+> validation failures.
 
 ---
 

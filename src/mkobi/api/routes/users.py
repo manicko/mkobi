@@ -305,7 +305,8 @@ async def delete_me_endpoint(
         None: Returns empty response with 204 code.
 
     Raises:
-        AppException 403: If trying to delete admin account.
+        AppException 403: If the deletion would leave no active administrator
+            while other users remain (``PERMISSION_DENIED``).
         AppException 404: If user not found.
         AppException 500: On database error.
     """

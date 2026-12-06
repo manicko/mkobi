@@ -491,9 +491,20 @@ class TestUpdateDashboard:
         self, async_client: AsyncClient, async_db_session
     ) -> None:
         """An unbound draft is bound by a global administrator only."""
-        editor, layout, destination, _source, token = await self._seed_binding_fixture(
-            async_db_session
+        from mkobi.db.repositories.layout_repo import LayoutRepository
+
+        editor, _referenced_layout, destination, _source, token = (
+            await self._seed_binding_fixture(async_db_session)
         )
+        # A genuinely unbound layout: no dashboard references it, so the bind is
+        # a first bind of a draft rather than an existing shared layout.
+        draft_layout = await LayoutRepository().create(
+            db=async_db_session,
+            name=f"draft-layout-{uuid.uuid4().hex[:8]}",
+            definition={"grid": []},
+        )
+        await async_db_session.flush()
+        assert draft_layout is not None
         await AccessRepository().grant_access(
             db=async_db_session,
             user_id=editor.id,
@@ -502,11 +513,12 @@ class TestUpdateDashboard:
         )
         await async_db_session.flush()
 
-        # The editor holds EDIT but the layout has no referencing dashboard.
+        # The editor holds EDIT on the destination, but the draft layout has no
+        # referencing dashboard, so a first bind is reserved for a global admin.
         async_client.headers["Authorization"] = f"Bearer {token}"
         refused = await async_client.put(
             f"/dashboards/{destination.id}",
-            json={"layout_id": str(layout.id)},
+            json={"layout_id": str(draft_layout.id)},
         )
         assert refused.status_code == status.HTTP_403_FORBIDDEN
 
