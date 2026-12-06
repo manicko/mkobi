@@ -27,10 +27,21 @@ module and ``db/repositories/aggregated_data_repo.py`` render through
 filter spelled either way finds the row that was written. A writer-only
 normalisation would split the category on the next append or stop the filter
 from matching.
+
+Dimension width
+---------------
+Every row's ``dims`` document is the ``((dims)::text)`` unique-index key, so an
+unbounded document inflates the index and every upsert touching it. The
+canonical text is measured at the write boundary and a document wider than
+:data:`MAX_CANONICAL_DIMS_BYTES` is refused before any delete or upsert, leaving
+prior rows intact. Reads are unaffected, so pre-existing oversized rows stay
+readable until an operator remediates the board (see the census query in
+``docs/09-database/schema-processing.md``).
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import warnings
 from collections.abc import Mapping
@@ -51,9 +62,10 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.dialects.postgresql import insert
 
 from mkobi.db.models.aggregated_data import AggregatedData
-from mkobi.models.enums import UploadMode
+from mkobi.models.enums import ErrorCode, UploadMode
 from mkobi.models.ingestion_batch import COVERAGE_KEY
 from mkobi.utils.dimension_identity import render_dimension_scalar
+from mkobi.utils.exceptions import AppException
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -186,6 +198,92 @@ def _canonicalize_dims_value(value: Any) -> Any:
     if isinstance(value, list):
         return [_canonicalize_dims_value(item) for item in value]
     return _canonicalize_dim_scalar(value)
+
+
+#: Maximum UTF-8 byte length of one row's canonical ``dims`` JSONB text.
+#:
+#: Row identity is the unique index ``uq_aggregated_data_dashboard_graph_dims``
+#: on ``(dashboard_id, graph_id, dims::text)``, so every stored dimension is
+#: copied into an index key. A single unbounded ``dims`` document therefore
+#: inflates the index and every upsert that touches it. This budget bounds that
+#: key. 1,024 bytes is the conservative start point from plan 11 (PERF-203)
+#: against an 8 KiB block; it is a module constant rather than a setting because
+#: it is an engineering bound on the storage format, not deployment policy.
+MAX_CANONICAL_DIMS_BYTES: int = 1024
+
+
+class DimensionWidthExceededError(AppException):
+    """Refusal for an aggregate whose canonical ``dims`` text is too wide.
+
+    Raised at the storage write boundary before any destructive delete or
+    upsert, so an over-budget overwrite leaves the previous rows intact and
+    readable. It is an ``AppException`` because the failure surfaces as a
+    processing (aggregation) failure: the worker classifies it by its
+    ``ErrorCode`` and records the fixed ``detail`` sentence durably.
+
+    The constructor accepts only the byte budget and builds a fixed sentence
+    from it. The dimension keys, their values and the observed size never enter
+    the message, so no row content can leak into a processing log or an API
+    error response.
+    """
+
+    def __init__(self, limit_bytes: int) -> None:
+        if (
+            not isinstance(limit_bytes, int)
+            or isinstance(limit_bytes, bool)
+            or limit_bytes <= 0
+        ):
+            raise ValueError("limit_bytes must be a positive integer")
+        self.limit_bytes = limit_bytes
+        super().__init__(
+            code=ErrorCode.VALIDATION_ERROR,
+            detail=(
+                "A single row's dimensions exceed the "
+                f"{limit_bytes}-byte canonical limit. Reduce the number or "
+                "length of the dimension values for this chart."
+            ),
+        )
+
+
+def _canonical_dims_text(dims: dict[str, Any]) -> str:
+    """Render canonical ``dims`` as PostgreSQL's JSONB ``::text`` output.
+
+    The ``((dims)::text)`` unique index is evaluated by PostgreSQL on the
+    stored JSONB value, so the byte bound must be measured on exactly that
+    text. Canonical scalarisation (:func:`_canonicalize_dims`) reduces every
+    leaf to a JSON string or ``null``, and PostgreSQL renders such a document
+    with one space after each ``:`` and ``,`` and raw UTF-8 for non-ASCII
+    bytes -- exactly ``json.dumps(..., ensure_ascii=False, separators=(", ",
+    ": "))``. The only remaining difference is object key ordering, which
+    PostgreSQL sorts by length then bytes while this keeps the canonicalised
+    insertion order; key order does not change the byte count, so the measured
+    length equals ``octet_length(canonical_json::jsonb::text)``.
+
+    Args:
+        dims: A raw ``dims`` mapping (validated as a dict by the caller).
+
+    Returns:
+        The canonical JSON text whose UTF-8 length bounds the index key.
+    """
+    return json.dumps(
+        _canonicalize_dims(dims),
+        ensure_ascii=False,
+        separators=(", ", ": "),
+    )
+
+
+def _enforce_dims_byte_budget(dims: dict[str, Any]) -> None:
+    """Refuse a ``dims`` document wider than the canonical byte budget.
+
+    Args:
+        dims: A raw ``dims`` mapping (already known to be a dict).
+
+    Raises:
+        DimensionWidthExceededError: When the canonical JSON text is wider
+            than :data:`MAX_CANONICAL_DIMS_BYTES`.
+    """
+    if len(_canonical_dims_text(dims).encode("utf-8")) > MAX_CANONICAL_DIMS_BYTES:
+        raise DimensionWidthExceededError(MAX_CANONICAL_DIMS_BYTES)
 
 
 # Per-row stored measure-key subquery behind the APPEND contract probe (DP-212).
@@ -831,12 +929,22 @@ class StorageManager:
         dims: dict[str, Any],
         metrics: dict[str, Any],
     ) -> None:
-        """Validate a single aggregate."""
+        """Validate a single aggregate.
+
+        The ``dims`` width guard runs here, on the single validation choke
+        point shared by every write surface: ``save_aggregates`` calls this via
+        ``_validate_aggregates`` *before* its ``clear_old`` delete and before
+        either bulk write, and ``upsert_aggregate`` calls it before its upsert.
+        An over-budget document therefore never reaches the store, so a refused
+        overwrite leaves the previous rows intact.
+        """
         if not isinstance(dims, dict):
             raise ValueError("dims must be a dict")
 
         if not isinstance(metrics, dict):
             raise ValueError("metrics must be a dict")
+
+        _enforce_dims_byte_budget(dims)
 
     # =========================================================================
     # Compatibility API

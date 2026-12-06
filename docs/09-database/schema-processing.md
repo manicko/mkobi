@@ -171,6 +171,48 @@ Consequences:
 
 **Migration:** The baseline revision `000000000000` creates `aggregated_data` and all six of its indexes; no later revision rewrites stored rows, so a fresh database from the head already carries the injective identity and there is no data migration to run. The historical rewrite that normalised existing rows belonged to the pre-consolidation chain and is **omitted** from the baseline; it was **lossy by necessity**: the pre-fix code destroyed the `None`/`""` and `NaN`/`"nan"` distinctions at write time, so a `""` that once came from a `None` is indistinguishable from a genuine empty string and cannot be recovered. That history is why a pre-consolidation volume is unsupported and is reset per SPEC row 3.48 (drop and recreate). See `docs/03-processing/processing-api.md` for the identity behaviour and the APPEND duplicate risk.
 
+### Dimension width budget
+
+Each row's `dims` document is copied into the `((dims)::text)` unique index key,
+so an unbounded document inflates the index and every upsert that touches it.
+The write boundary measures the UTF-8 byte length of the canonical JSONB text
+(the same serialization PostgreSQL stores) and refuses a document wider than
+`MAX_CANONICAL_DIMS_BYTES` (`1024`, a module constant in
+`data/storage/manager.py::MAX_CANONICAL_DIMS_BYTES`). The refusal is a typed
+`DimensionWidthExceededError` raised **before** any destructive delete or upsert,
+so a refused overwrite leaves the previous rows intact. It is surfaced as a
+processing failure (`ErrorCode.VALIDATION_ERROR`) with a fixed, content-free
+detail sentence.
+
+Reads are **not** bounded: a row stored before the guard existed stays readable.
+The guard only refuses to write a new over-budget document.
+
+**Census (read-only).** Run this against a database before enabling new writes
+for a board that may already carry oversized rows. It reports the affected
+`(dashboard_id, graph_id)` pairs; repair the source data and re-ingest, or take
+an explicit operator decision, before re-writing that board. Never delete or
+rewrite the rows blindly -- the census is evidence, not a cleanup command.
+
+```sql
+SELECT dashboard_id,
+       graph_id,
+       count(*)                       AS oversized_rows,
+       max(octet_length(dims::text))  AS widest_bytes
+FROM aggregated_data
+WHERE octet_length(dims::text) > 1024
+GROUP BY dashboard_id, graph_id
+ORDER BY widest_bytes DESC;
+```
+
+For the individual rows behind a pair:
+
+```sql
+SELECT id, dashboard_id, graph_id, octet_length(dims::text) AS dims_bytes
+FROM aggregated_data
+WHERE octet_length(dims::text) > 1024
+ORDER BY dims_bytes DESC;
+```
+
 ### UPSERT Expression Index
 
 The unique index `uq_aggregated_data_dashboard_graph_dims` is defined as an **expression index**:

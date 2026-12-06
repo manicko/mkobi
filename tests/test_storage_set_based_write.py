@@ -32,7 +32,7 @@ from sqlalchemy import event, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from mkobi.data.storage.manager import StorageManager
+from mkobi.data.storage.manager import StorageManager, _canonical_dims_text
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
@@ -756,3 +756,48 @@ async def _new_graph_pair(session: AsyncSession) -> tuple[object, object]:
     )
     await session.commit()
     return dashboard, graph
+
+
+# --- 12. The width bound measures what the index actually stores -----------
+#
+# PERF-203: the canonical ``dims`` document is the ``((dims)::text)`` unique
+# index key. The write guard measures the UTF-8 byte length of
+# ``_canonical_dims_text``; that measurement is only a meaningful bound if it
+# equals the bytes PostgreSQL stores for the same write.
+
+
+@pytest.mark.asyncio
+async def test_canonical_dims_length_matches_stored_index_key(
+    manager: StorageManager,
+    graph_pair: tuple[object, object],
+    async_db_session: AsyncSession,
+) -> None:
+    """The measured bound equals ``octet_length(dims::text)`` for a real write.
+
+    A mismatched measurement would bound the wrong object -- a budget that
+    passes here but exceeds the index key in PostgreSQL, or one that refuses a
+    document the store would keep small. Unicode, escaped quotes/backslashes and
+    a nested document exercise the escaping that changes the byte count.
+    """
+    dashboard, graph = graph_pair
+    dims: dict[str, Any] = {
+        "city": "Москва",
+        "quoted": 'he said "hi" \\ back\\slash',
+        "nested": {"alpha": "True", "beta": ["1", "2", None]},
+    }
+
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[{"graph_id": graph.id, "dims": dims, "metrics": {"v": 1}}],
+        clear_old=False,
+    )
+
+    stored_bytes = (
+        await async_db_session.execute(
+            text("SELECT octet_length(dims::text) FROM aggregated_data"
+                 " WHERE dashboard_id = :dashboard_id"),
+            {"dashboard_id": dashboard.id},
+        )
+    ).scalar_one()
+
+    assert stored_bytes == len(_canonical_dims_text(dims).encode("utf-8"))

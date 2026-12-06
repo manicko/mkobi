@@ -18,9 +18,14 @@ from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
-from mkobi.models.enums import GraphType
+from mkobi.models.enums import ErrorCode, GraphType
 
-from mkobi.data.storage.manager import StorageManager
+from mkobi.data.storage.manager import (
+    MAX_CANONICAL_DIMS_BYTES,
+    DimensionWidthExceededError,
+    StorageManager,
+    _canonical_dims_text,
+)
 from mkobi.services.aggregation_service import AggregationService
 from mkobi.utils.dimension_identity import (
     INTEGER_EXACT_LIMIT,
@@ -1886,6 +1891,270 @@ class TestDistinctDimValues:
         assert bounded_values == full_values
         # The value set is exactly the non-null distinct values, once each.
         assert full_values["region"] == ["north", "south"]
+
+class TestDimensionWidthBudget:
+    """PERF-203: the canonical ``dims`` width is bounded at the write boundary.
+
+    Every row's ``dims`` document is the ``((dims)::text)`` unique-index key, so
+    an unbounded document inflates the index and every upsert touching it. The
+    guard measures the UTF-8 byte length of the canonical JSONB text -- the same
+    serialization the set-based write hands PostgreSQL -- and refuses an
+    over-budget record with :class:`DimensionWidthExceededError` before any
+    destructive delete or upsert.
+    """
+
+    @staticmethod
+    async def _make_graph(
+        async_db_session: AsyncSession, name: str
+    ) -> tuple[object, object]:
+        """Create a dashboard + graph pair; the graph is required by the FK."""
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=name,
+            description="dims width budget",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name=f"{name}_graph",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["region"],
+            metrics=["revenue"],
+        )
+        await async_db_session.commit()
+        return dashboard, graph
+
+    @staticmethod
+    def _agg(graph_id: object, dims: dict, metrics: dict | None = None) -> dict:
+        """Build a hand-built aggregate dict, bypassing the service."""
+        return {
+            "graph_id": graph_id,
+            "dims": dims,
+            "metrics": metrics or {"revenue_sum": 1},
+        }
+
+    @staticmethod
+    def _dims_of_bytes(total: int) -> dict[str, str]:
+        """Build ``dims`` whose canonical JSON text is exactly ``total`` bytes.
+
+        The canonical text of ``{"k": "<fill>"}`` is ``9 + len(fill)`` bytes
+        (``{"k": "`` + fill + ``"}``), so the fill keeps the total exact.
+        """
+        empty_scaffold = len('{"k": ""}')  # 9
+        return {"k": "a" * (total - empty_scaffold)}
+
+    async def test_canonical_length_matches_postgresql_text(
+        self, async_db_session: AsyncSession
+    ) -> None:
+        """The measured length equals PostgreSQL's own ``jsonb::text`` bytes.
+
+        Covers multi-byte Unicode, escaped quotes and backslashes, control
+        characters (short escapes and ``\\u00XX``), an emoji (4-byte UTF-8), a
+        nested document, and numeric values, which canonicalisation reduces to
+        their string form. The measurement must match the store for the bound to
+        bound the real index key.
+        """
+        cases = [
+            {"city": "Москва"},
+            {"quoted": 'he said "hi" \\ back\\slash'},
+            {"controls": "nl\n tab\t cr\r bs\b ff\f soh\x01"},
+            {"emoji": "\U0001F600"},
+            {"nested": {"alpha": "True", "beta": ["1", "2", None]}},
+            {"scientific": 1e-07, "whole": 100, "decimal": 1.0},
+        ]
+        for dims in cases:
+            canonical_json = _canonical_dims_text(dims)
+            pg_bytes = (
+                await async_db_session.execute(
+                    text("SELECT octet_length(CAST(:document AS jsonb)::text)"),
+                    {"document": canonical_json},
+                )
+            ).scalar_one()
+            assert len(canonical_json.encode("utf-8")) == pg_bytes, dims
+
+    async def test_numeric_dimension_is_measured_as_its_string_form(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A numeric dim is stringified, so PG's numeric normalisation never runs.
+
+        PostgreSQL renders a raw JSON number ``1e-07`` as ``0.0000001``; the
+        canonical write stores the string ``"1e-07"`` instead, so the measured
+        bound matches the stored index key rather than the longer numeric form.
+        """
+        dashboard, graph = await self._make_graph(
+            async_db_session, "dims_width_numeric"
+        )
+        dims = {"scientific": 1e-07, "whole": 100, "decimal": 1.0}
+
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, dims, {"revenue_sum": 1})],
+            clear_old=False,
+        )
+
+        stored = (
+            await async_db_session.execute(
+                text(
+                    "SELECT dims::text AS dims_text, octet_length(dims::text) AS bytes"
+                    " FROM aggregated_data WHERE dashboard_id = :dashboard_id"
+                ),
+                {"dashboard_id": dashboard.id},
+            )
+        ).mappings().one()
+
+        assert '"1e-07"' in stored["dims_text"]
+        assert "0.0000001" not in stored["dims_text"]
+        assert stored["bytes"] == len(_canonical_dims_text(dims).encode("utf-8"))
+
+    @pytest.mark.parametrize(
+        ("total_bytes", "accepted"),
+        [
+            (MAX_CANONICAL_DIMS_BYTES - 1, True),
+            (MAX_CANONICAL_DIMS_BYTES, True),
+            (MAX_CANONICAL_DIMS_BYTES + 1, False),
+        ],
+    )
+    async def test_boundary_writes_and_refusals(
+        self,
+        manager: StorageManager,
+        async_db_session: AsyncSession,
+        total_bytes: int,
+        accepted: bool,
+    ) -> None:
+        """Below and at the budget is written; one byte over is refused."""
+        dashboard, graph = await self._make_graph(
+            async_db_session, f"dims_width_boundary_{total_bytes}"
+        )
+        dims = self._dims_of_bytes(total_bytes)
+        assert len(_canonical_dims_text(dims).encode("utf-8")) == total_bytes
+
+        if accepted:
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=[self._agg(graph.id, dims)],
+                clear_old=False,
+            )
+            rows = await manager.get_aggregates(dashboard.id, graph.id)
+            assert len(rows) == 1
+            return
+
+        with pytest.raises(DimensionWidthExceededError) as excinfo:
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=[self._agg(graph.id, dims)],
+                clear_old=False,
+            )
+        assert excinfo.value.code is ErrorCode.VALIDATION_ERROR
+        assert str(MAX_CANONICAL_DIMS_BYTES) in excinfo.value.detail
+        # The refusal never carries the oversized content.
+        assert dims["k"] not in excinfo.value.detail
+        assert await manager.get_aggregates(dashboard.id, graph.id) == []
+
+    @pytest.mark.parametrize("clear_old", [True, False])
+    async def test_refused_overwrite_leaves_previous_rows_intact(
+        self,
+        manager: StorageManager,
+        async_db_session: AsyncSession,
+        clear_old: bool,
+    ) -> None:
+        """A refused write leaves the previous rows readable and unchanged.
+
+        The width guard runs during validation, before the ``clear_old`` delete
+        and before either bulk write, so a refused OVERWRITE must not erase the
+        old rows and a refused APPEND must not update them.
+        """
+        dashboard, graph = await self._make_graph(
+            async_db_session, f"dims_width_refused_{clear_old}"
+        )
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                self._agg(graph.id, {"region": "north"}, {"revenue_sum": 10})
+            ],
+            clear_old=True,
+        )
+        before = await manager.get_aggregates(dashboard.id, graph.id)
+        assert len(before) == 1
+
+        oversized = self._dims_of_bytes(MAX_CANONICAL_DIMS_BYTES + 1)
+        with pytest.raises(DimensionWidthExceededError):
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=[
+                    self._agg(graph.id, oversized, {"revenue_sum": 99})
+                ],
+                clear_old=clear_old,
+            )
+
+        after = await manager.get_aggregates(dashboard.id, graph.id)
+        assert len(after) == 1
+        assert after[0]["id"] == before[0]["id"]
+        assert after[0]["dims"] == {"region": "north"}
+        assert after[0]["metrics"] == {"revenue_sum": 10}
+
+    async def test_single_upsert_refuses_over_budget(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """The single-row UPSERT path enforces the same budget before writing."""
+        dashboard, graph = await self._make_graph(
+            async_db_session, "dims_width_single_upsert"
+        )
+        with pytest.raises(DimensionWidthExceededError):
+            await manager.upsert_aggregate(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims=self._dims_of_bytes(MAX_CANONICAL_DIMS_BYTES + 1),
+                metrics={"revenue_sum": 1},
+            )
+
+    async def test_existing_oversized_rows_remain_readable(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A pre-existing over-budget row still reads; only a rewrite is refused.
+
+        The census (documented in ``docs/09-database/schema-processing.md``)
+        lets an operator find such rows before remediation. Reads must keep
+        serving them, so the guard is applied on the write path only.
+        """
+        dashboard, graph = await self._make_graph(
+            async_db_session, "dims_width_legacy"
+        )
+        oversized = self._dims_of_bytes(MAX_CANONICAL_DIMS_BYTES + 100)
+
+        # Insert directly, bypassing the write surface, to model a row stored
+        # before the guard existed.
+        await async_db_session.execute(
+            text(
+                "INSERT INTO aggregated_data (dashboard_id, graph_id, dims, metrics)"
+                " VALUES (:dashboard_id, :graph_id, CAST(:dims AS jsonb),"
+                " CAST(:metrics AS jsonb))"
+            ),
+            {
+                "dashboard_id": dashboard.id,
+                "graph_id": graph.id,
+                "dims": _canonical_dims_text(oversized),
+                "metrics": '{"revenue_sum": 5}',
+            },
+        )
+        await async_db_session.commit()
+
+        rows = await manager.get_aggregates(dashboard.id, graph.id)
+        assert len(rows) == 1
+        assert rows[0]["dims"] == oversized
+
+        # Rewriting the same row through the canonical write path is refused.
+        with pytest.raises(DimensionWidthExceededError):
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=[
+                    self._agg(graph.id, oversized, {"revenue_sum": 6})
+                ],
+                clear_old=False,
+            )
+        still = await manager.get_aggregates(dashboard.id, graph.id)
+        assert len(still) == 1
+        assert still[0]["metrics"] == {"revenue_sum": 5}
 
 
 class TestFindMeasureKeyMismatches:
