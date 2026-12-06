@@ -105,12 +105,14 @@ class RequestBodyAdmissionMiddleware:
     :func:`mkobi.utils.exceptions.build_problem_response`.
 
     Extension seam for plan 10 (streaming multipart): ``route_limits`` accepts
-    added ``(method, suffix, ceiling, detail)`` entries, including multipart
-    upload routes. The wrapped ``receive`` is the single attach point for byte
-    accounting, parser-slot acquire/release and parser-tempfile tracking, and
-    every ``http.request`` chunk is forwarded unchanged - never buffered and
-    never pre-filled into ``request._body`` - so a multipart parser can spool
-    exactly as it would without this middleware.
+    additional **exact** ``(method, suffix, ceiling, detail)`` entries only.
+    Multipart routes are parameterized, so no table entry can match them: plan
+    10 must extend the matcher (or supply resolved paths) and can then reuse
+    the wrapped ``receive``, which is the genuinely shared seam - the single
+    attach point for byte accounting, parser-slot acquire/release and
+    parser-tempfile tracking. Every ``http.request`` chunk is forwarded
+    unchanged - never buffered and never pre-filled into ``request._body`` - so
+    the parser spools exactly as it would without this middleware.
     """
 
     def __init__(

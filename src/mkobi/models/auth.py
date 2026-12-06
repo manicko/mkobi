@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Final
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from uuid import UUID
 
@@ -14,7 +15,7 @@ from mkobi.utils.validators import password_policy_schema_extra, validate_passwo
 # on one value, so it lives in the module that owns the credential DTOs. Plan 15
 # consumes this bound for the change-password current-password field and must not
 # re-add a second copy.
-MAX_AUTH_ENVELOPE_BYTES = 262144
+MAX_AUTH_ENVELOPE_BYTES: Final[int] = 262144
 
 
 def validate_credential_envelope(value: str, *, field_name: str) -> str:

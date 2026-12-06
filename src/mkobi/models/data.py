@@ -56,12 +56,13 @@ MAX_CLIENT_ERROR_FIELD_LENGTH = 32768
 
 # Ceiling for the whole inbound body of the client-error report (DP-11,
 # option (c)). The scoped request-body admission middleware
-# (``mkobi.core.request_body_admission``) refuses a body that declares a
-# ``Content-Length`` above this, and independently aborts a streamed body once
-# the delivered bytes exceed it -- both before Pydantic model validation runs
-# (VAL-07-009). That is a validation boundary, not the read/parse boundary: a
-# chunked request declares no length, so it is bounded by delivered bytes, and
-# the parsed-value caps below still truncate rather than reject.
+# (``mkobi.core.request_body_admission``) enforces it at the transport
+# boundary, before the application reads the body: a declared
+# ``Content-Length`` above this is refused outright, and a streamed/chunked
+# body that declares no length is aborted while the read is in progress once
+# the delivered bytes exceed it. Both happen before Pydantic model validation
+# and before the route handler runs. The parsed-value caps below are a separate
+# (Pydantic) boundary and still truncate rather than reject (VAL-07-009).
 MAX_CLIENT_ERROR_BODY_BYTES = 262144
 
 # The three fields the one first-party caller (``ErrorBoundary.tsx``) actually

@@ -14,10 +14,10 @@ The dispositions pinned here:
   ``dev testcontainers -> docker -> requests``; it is not declared in ``dev``.
 - ``python-jose`` stays: ``jose`` is the JWT library the application imports.
 
-The import scan is intentionally a line-start regex with no
-distribution-to-import mapping: it mirrors the audit that produced the finding,
-so a re-added distribution with a real importer fails here instead of silently
-re-entering the runtime inventory.
+The import scan is intentionally a line-start regex with a fixed import-name
+list, not a general distribution-to-import resolver: it mirrors the audit that
+produced the finding, so a re-added distribution with a real importer fails here
+instead of silently re-entering the runtime inventory.
 """
 
 import re

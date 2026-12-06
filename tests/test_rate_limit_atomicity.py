@@ -135,7 +135,7 @@ async def test_rate_limit_window_expires_while_traffic_continues() -> None:
     """Traffic does not extend the deadline; expiry starts a fresh window."""
     client = _async_client()
     key = _unique_key("window")
-    max_attempts, ttl = 1000, 2
+    max_attempts, ttl = 1000, 3
     limiter = AsyncRateLimiter(client)
     try:
         allowed, _ = await limiter.check_rate_limit(key, max_attempts, ttl)
@@ -159,6 +159,43 @@ async def test_rate_limit_window_expires_while_traffic_continues() -> None:
         allowed, _ = await limiter.check_rate_limit(key, max_attempts, ttl)
         assert allowed is True
         assert int(await client.get(key)) == 1
+        assert await client.pttl(key) > 0
+    finally:
+        await client.delete(key)
+        await client.aclose()
+
+
+async def test_legacy_counter_without_expiry_gains_a_bounded_lifetime() -> None:
+    """A bucket seeded before the atomic form gains a window, keeping its count.
+
+    This is the rollback property: counters written by the old limiter have no
+    TTL. Both the allowed and the refused decision must give such a bucket the
+    configured lifetime without losing the traffic already recorded.
+    """
+    client = _async_client()
+    key = _unique_key("legacy")
+    max_attempts, ttl = 5, 30
+    limiter = AsyncRateLimiter(client)
+    try:
+        # (a) An allowed decision increments and bounds a legacy bucket.
+        await client.set(key, "3")
+        assert await client.pttl(key) == -1
+
+        allowed, retry = await limiter.check_rate_limit(key, max_attempts, ttl)
+        assert allowed is True
+        assert retry is None
+        assert int(await client.get(key)) == 4
+        assert await client.pttl(key) > 0
+
+        # (b) A refused decision keeps the count and bounds a legacy bucket.
+        await client.delete(key)
+        await client.set(key, str(max_attempts))
+        assert await client.pttl(key) == -1
+
+        allowed, retry = await limiter.check_rate_limit(key, max_attempts, ttl)
+        assert allowed is False
+        assert retry is not None and 0 < retry <= ttl
+        assert int(await client.get(key)) == max_attempts, "refusal must not increment"
         assert await client.pttl(key) > 0
     finally:
         await client.delete(key)

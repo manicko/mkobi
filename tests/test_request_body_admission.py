@@ -147,6 +147,34 @@ def _header(start: dict[str, Any], name: str) -> str | None:
     return None
 
 
+def _limiter_clients(async_client: AsyncClient) -> tuple[Any, ...]:
+    """Return every mock Redis a route could write a limiter counter to.
+
+    Body-bounded routes build their limiter from one of two clients: the
+    dependency-injected client (stored on the app by the fixture) or the
+    module-level factory that the autouse Redis mock replaces. Checking both
+    keeps the assertion honest whichever wiring the route uses.
+    """
+    from mkobi.core import redis_client
+
+    return (
+        async_client._transport.app.state.mock_redis,
+        redis_client.get_async_redis_client(),
+    )
+
+
+def _assert_no_limiter_keys(async_client: AsyncClient, *prefixes: str) -> None:
+    """Assert no mock Redis holds a limiter key under ``prefixes``.
+
+    The handler's first action is the rate limit, so an absent counter proves
+    the handler did not run and the refusal consumed no attempt.
+    """
+    for client in _limiter_clients(async_client):
+        assert not any(
+            key.startswith(prefixes) for key in client._data
+        ), f"a 413 must not consume a rate-limit attempt ({prefixes})"
+
+
 class TestAdmissionTable:
     """The table is exactly the four anonymous body routes."""
 
@@ -298,6 +326,10 @@ class TestClientErrorAdmissionIntegration:
         assert problem["code"] == "FILE_TOO_LARGE"
         assert problem["status"] == status.HTTP_413_CONTENT_TOO_LARGE
 
+        # The handler's first action is the rate limit, so absent counters
+        # prove the handler never ran and the refusal consumed no attempt.
+        _assert_no_limiter_keys(async_client, "client-errors:")
+
     async def test_streamed_over_limit_is_refused(self, async_client: AsyncClient) -> None:
         """Chunked delivery with no declared length is bounded by actual bytes."""
 
@@ -313,6 +345,10 @@ class TestClientErrorAdmissionIntegration:
 
         assert response.status_code == status.HTTP_413_CONTENT_TOO_LARGE
         assert response.json()["code"] == "FILE_TOO_LARGE"
+
+        # The handler's first action is the rate limit, so absent counters
+        # prove the handler never ran and the refusal consumed no attempt.
+        _assert_no_limiter_keys(async_client, "client-errors:")
 
     async def test_streamed_just_under_ceiling_keeps_truncation(
         self, async_client: AsyncClient
@@ -425,6 +461,10 @@ class TestAuthRouteAdmissionIntegration:
 
         assert response.status_code == status.HTTP_413_CONTENT_TOO_LARGE
 
+        # The handler's first action is the rate limit, so absent counters prove
+        # the handler never ran and the refusal consumed no attempt.
+        _assert_no_limiter_keys(async_client, "login:", "login:id:")
+
 
 class TestAuthEnvelopeBound:
     """The DTO byte bound is defence in depth behind the transport ceiling."""
@@ -464,5 +504,4 @@ class TestAuthEnvelopeBound:
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
-        assert response.status_code != status.HTTP_413_CONTENT_TOO_LARGE
         assert response.json()["code"] == "VALIDATION_ERROR"
