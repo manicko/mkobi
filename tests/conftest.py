@@ -406,6 +406,7 @@ from mkobi.core.security import (  # noqa: E402, F401
     hash_password,
 )
 from mkobi.db.repositories.user_repo import UserRepository  # noqa: E402, F401
+from mkobi.models.enums import UserRole  # noqa: E402
 
 
 def build_test_access_token(
@@ -1043,7 +1044,7 @@ async def test_user(async_db_session) -> dict[str, str | object]:
         db=async_db_session,
         email=f"test_{unique_id}@example.com",
         password_hash=hash_password("TestPass123!"),
-        role="admin",
+        role=UserRole.ADMIN,
     )
     # Commit the user so the API can see it
     await async_db_session.commit()

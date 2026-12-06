@@ -18,6 +18,7 @@ class TestRateLimitingIntegration:
         """Test that login endpoint returns 429 when rate limit exceeded."""
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import UserRole
 
         user_repo = UserRepository()
 
@@ -26,7 +27,7 @@ class TestRateLimitingIntegration:
             db=async_db_session,
             email="rate_limit_login_test@example.com",
             password_hash=hash_password("TestPass123!"),
-            role="viewer",
+            role=UserRole.VIEWER,
         )
         await async_db_session.commit()
 
@@ -153,6 +154,7 @@ class TestRateLimitingIntegration:
         from mkobi.api.routes.auth import _identifier_digest, _rate_limit_keys
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import UserRole
 
         user_repo = UserRepository()
 
@@ -161,7 +163,7 @@ class TestRateLimitingIntegration:
             db=async_db_session,
             email="rate_limit_reset_test@example.com",
             password_hash=hash_password("TestPass123!"),
-            role="viewer",
+            role=UserRole.VIEWER,
         )
         await async_db_session.commit()
 
@@ -268,6 +270,7 @@ class TestRateLimitingIntegration:
         from mkobi.api.routes.auth import _identifier_digest, _rate_limit_keys
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import UserRole
 
         user_repo = UserRepository()
         for email in (
@@ -278,7 +281,7 @@ class TestRateLimitingIntegration:
                 db=async_db_session,
                 email=email,
                 password_hash=hash_password("TestPass123!"),
-                role="viewer",
+                role=UserRole.VIEWER,
             )
         await async_db_session.commit()
 
@@ -345,6 +348,7 @@ class TestRateLimitingIntegration:
         from mkobi.api.routes.auth import _identifier_digest, _rate_limit_keys
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import UserRole
 
         user_repo = UserRepository()
         # Ten distinct identifiers, each rotated to at most 5 requests so no
@@ -355,7 +359,7 @@ class TestRateLimitingIntegration:
                 db=async_db_session,
                 email=email,
                 password_hash=hash_password("TestPass123!"),
-                role="viewer",
+                role=UserRole.VIEWER,
             )
         await async_db_session.commit()
 
@@ -407,13 +411,14 @@ class TestRateLimitingIntegration:
         from mkobi.api.routes.auth import _identifier_digest, _rate_limit_keys
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import UserRole
 
         user_repo = UserRepository()
         await user_repo.create(
             db=async_db_session,
             email="ceiling_user@example.com",
             password_hash=hash_password("TestPass123!"),
-            role="viewer",
+            role=UserRole.VIEWER,
         )
         await async_db_session.commit()
 
@@ -460,13 +465,14 @@ class TestRateLimitingIntegration:
         """A non-IP peer must rate-limit, not crash with a 500."""
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import UserRole
 
         user_repo = UserRepository()
         await user_repo.create(
             db=async_db_session,
             email="malformed_peer_test@example.com",
             password_hash=hash_password("TestPass123!"),
-            role="viewer",
+            role=UserRole.VIEWER,
         )
         await async_db_session.commit()
 
@@ -511,6 +517,7 @@ class TestRateLimitingIntegration:
         from mkobi.api.routes.auth import _identifier_digest, _rate_limit_keys
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import UserRole
 
         user_repo = UserRepository()
         # Ten distinct identifiers so no single identifier bucket is what
@@ -522,7 +529,7 @@ class TestRateLimitingIntegration:
                 db=async_db_session,
                 email=email,
                 password_hash=hash_password("TestPass123!"),
-                role="viewer",
+                role=UserRole.VIEWER,
             )
         await async_db_session.commit()
 
