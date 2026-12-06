@@ -318,6 +318,10 @@ async def delete_me_endpoint(
             code=ErrorCode.PERMISSION_DENIED,
             detail="Account cannot be deleted",
         ) from e
+    except AppException:
+        # The last-active-admin refusal is already typed; do not translate it
+        # into the generic server-error contract.
+        raise
     except Exception as e:
         logger.error("Error deleting account id=%s: %s", current_user.id, e)
         raise AppException(

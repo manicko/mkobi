@@ -109,18 +109,21 @@ class IUserRepository(IRepository):
         pass
 
     @abc.abstractmethod
-    async def get_admin_population(self, db: AsyncSession) -> list[UUID]:
-        """Return the identifiers of every administrator as scalars.
+    async def get_active_admin_population(self, db: AsyncSession) -> list[UUID]:
+        """Return the identifiers of every active administrator as scalars.
+
+        "Active administrator" means ``role == ADMIN`` and ``is_active`` true.
+        An inactive administrator does not count toward availability, so the
+        last-active-administrator invariant reads this predicate, not the total
+        administrator population.
 
         No row lock is taken here. Serialization of administrator-population
         transitions comes from the caller's transaction-scoped advisory lock
         (``acquire_admin_population_lock``); the caller must hold that lock
-        before calling this read. An earlier ``SELECT … FOR UPDATE`` form
-        asserted a lock this read does not take and has been renamed away.
-        Note that ``pyproject.toml`` sets ``ignore_errors = true`` for
-        ``mkobi.interfaces.*``, so the type checker does not verify this
-        declaration; the repository-level and service-level tests are the
-        substitute evidence.
+        before calling this read. Note that ``pyproject.toml`` sets
+        ``ignore_errors = true`` for ``mkobi.interfaces.*``, so the type checker
+        does not verify this declaration; the repository-level and service-level
+        tests are the substitute evidence.
         """
         pass
 

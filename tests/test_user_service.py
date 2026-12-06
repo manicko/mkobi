@@ -36,7 +36,7 @@ from mkobi.models.enums import (
     RegistrationStatus,
     UserRole,
 )
-from mkobi.services.user_service import UserService, _check_admin_deletion_allowed
+from mkobi.services.user_service import UserService, _enforce_last_active_admin
 from mkobi.utils.exceptions import AppException
 
 
@@ -62,7 +62,7 @@ async def _read_admin_population(
     """
     session = session_maker()
     try:
-        admin_ids = await repo.get_admin_population(session)
+        admin_ids = await repo.get_active_admin_population(session)
         await session.rollback()
         return set(admin_ids)
     finally:
@@ -134,7 +134,7 @@ class TestUserServiceCommitOwnership:
         repo.get_by_email.return_value = None
         repo.get.return_value = None
         repo.get_all.return_value = []
-        repo.get_admin_population.return_value = []
+        repo.get_active_admin_population.return_value = []
         repo.other_users_exist.return_value = False
         repo.delete.return_value = False
         return repo
@@ -224,7 +224,7 @@ class TestUserServiceCommitOwnership:
         self, user_service: UserService, mock_user_repo: AsyncMock, mock_db
     ) -> None:
         """delete_user still commits exactly once — it must not gain a second one."""
-        mock_user_repo.get_admin_population.return_value = []
+        mock_user_repo.get_active_admin_population.return_value = []
         mock_user_repo.delete.return_value = True
 
         result = await user_service.delete_user(user_id=uuid4(), db=mock_db)
@@ -236,7 +236,7 @@ class TestUserServiceCommitOwnership:
         self, user_service: UserService, mock_user_repo: AsyncMock, mock_db
     ) -> None:
         """delete_user's not-found path returns False and commits nothing."""
-        mock_user_repo.get_admin_population.return_value = []
+        mock_user_repo.get_active_admin_population.return_value = []
         mock_user_repo.delete.return_value = False
 
         result = await user_service.delete_user(user_id=uuid4(), db=mock_db)
@@ -620,8 +620,8 @@ class TestDeleteUserStatementShape:
         event.listen(async_test_engine.sync_engine, "before_cursor_execute", capture)
         session = async_session_maker()
         try:
-            await _check_admin_deletion_allowed(
-                session, repo, target_ids["user_id"]
+            await _enforce_last_active_admin(
+                session, repo, target_ids["user_id"], removing=True
             )
             full = await repo.get_all(session)
             first_page = await repo.get_all(session, limit=1, skip=0)
@@ -665,3 +665,320 @@ class TestDeleteUserStatementShape:
 
         await _cleanup_related(async_session_maker, target_ids)
         await _cleanup_related(async_session_maker, companion_ids)
+
+
+async def _create_committed_user(
+    session_maker: async_sessionmaker[AsyncSession],
+    *,
+    email: str,
+    role: UserRole,
+    is_active: bool = True,
+) -> UUID:
+    """Create one committed user and return its identifier."""
+    session = session_maker()
+    try:
+        user = await UserRepository().create(
+            db=session,
+            email=email,
+            password_hash=hash_password("TestPass123!"),
+            role=role,
+            is_active=is_active,
+        )
+        assert user is not None
+        await session.commit()
+        return user.id
+    finally:
+        await session.close()
+
+
+async def _read_role(
+    session_maker: async_sessionmaker[AsyncSession], user_id: UUID
+) -> UserRole | None:
+    """Read a committed role through a fresh session."""
+    session = session_maker()
+    try:
+        result = await session.execute(
+            select(user_model.User.role).where(user_model.User.id == user_id)
+        )
+        value = result.scalar_one_or_none()
+        await session.rollback()
+        return value
+    finally:
+        await session.close()
+
+
+async def _attempt_transition(
+    session_maker: async_sessionmaker[AsyncSession],
+    service: UserService,
+    operation: str,
+    user_id: UUID,
+) -> bool:
+    """Run one administrative transition; return True when it committed.
+
+    The service owns its transaction: a success commits and a refusal rolls
+    back. The session is closed either way so a held advisory lock cannot leak
+    into the next attempt.
+    """
+    session = session_maker()
+    try:
+        if operation == "delete":
+            await service.delete_user(user_id=user_id, db=session)
+        elif operation == "demote":
+            await service.update_user_role(
+                user_id=user_id, role=UserRole.VIEWER, db=session
+            )
+        elif operation == "deactivate":
+            await service.update_user_active_status(
+                user_id=user_id, is_active=False, db=session
+            )
+        else:  # pragma: no cover - test-authoring guard
+            raise AssertionError(f"unknown operation {operation}")
+        return True
+    except AppException as exc:
+        assert exc.code == ErrorCode.PERMISSION_DENIED, exc
+        return False
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+class TestLastActiveAdminInvariant:
+    """The last-active-administrator rule across role, active and delete paths."""
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            ("delete", "demote"),
+            ("demote", "delete"),
+            ("delete", "deactivate"),
+            ("deactivate", "delete"),
+            ("demote", "deactivate"),
+            ("deactivate", "demote"),
+        ],
+    )
+    async def test_pair_matrix_serial_orders(
+        self, async_session_maker, first: str, second: str
+    ) -> None:
+        """Two admins, two removals: one succeeds, one is refused, one admin stays.
+
+        Each pair is run in both serial orders over two connections. The global
+        population advisory lock serializes the pair, so the second removal sees
+        the first one committed and must not be allowed to empty the active set.
+        """
+        parked_admin_ids = await _park_admins(async_session_maker)
+        tag = uuid4().hex[:8]
+        email_a = f"pair_a_{tag}@example.com"
+        email_b = f"pair_b_{tag}@example.com"
+        admin_a = await _create_committed_user(
+            async_session_maker, email=email_a, role=UserRole.ADMIN
+        )
+        admin_b = await _create_committed_user(
+            async_session_maker, email=email_b, role=UserRole.ADMIN
+        )
+        service = UserService(UserRepository())
+
+        try:
+            assert await _attempt_transition(
+                async_session_maker, service, first, admin_a
+            ) is True
+            assert await _attempt_transition(
+                async_session_maker, service, second, admin_b
+            ) is False
+
+            survivors = await _read_admin_population(
+                async_session_maker, UserRepository()
+            )
+            assert len(survivors) == 1
+            assert survivors.issubset({admin_a, admin_b})
+        finally:
+            cleanup = async_session_maker()
+            try:
+                await _delete_by_email_values(cleanup, (email_a, email_b))
+                await _restore_admins(cleanup, parked_admin_ids)
+            finally:
+                await cleanup.close()
+
+    async def test_self_demotion_allowed_with_second_active_admin(
+        self, async_session_maker
+    ) -> None:
+        """Self-demotion succeeds while another active administrator remains."""
+        parked_admin_ids = await _park_admins(async_session_maker)
+        tag = uuid4().hex[:8]
+        email_a = f"self_demote_{tag}@example.com"
+        email_b = f"self_demote_peer_{tag}@example.com"
+        admin_a = await _create_committed_user(
+            async_session_maker, email=email_a, role=UserRole.ADMIN
+        )
+        await _create_committed_user(
+            async_session_maker, email=email_b, role=UserRole.ADMIN
+        )
+        service = UserService(UserRepository())
+
+        session = async_session_maker()
+        try:
+            updated = await service.update_user_role(
+                user_id=admin_a, role=UserRole.VIEWER, db=session
+            )
+            assert updated is not None
+            assert updated.role == UserRole.VIEWER
+        finally:
+            await session.close()
+
+        try:
+            assert await _read_role(async_session_maker, admin_a) == UserRole.VIEWER
+        finally:
+            cleanup = async_session_maker()
+            try:
+                await _delete_by_email_values(cleanup, (email_a, email_b))
+                await _restore_admins(cleanup, parked_admin_ids)
+            finally:
+                await cleanup.close()
+
+    async def test_inactive_administrator_does_not_satisfy_invariant(
+        self, async_session_maker
+    ) -> None:
+        """An inactive administrator is not availability; demotion is refused."""
+        parked_admin_ids = await _park_admins(async_session_maker)
+        tag = uuid4().hex[:8]
+        email_a = f"sole_active_{tag}@example.com"
+        email_b = f"inactive_admin_{tag}@example.com"
+        admin_a = await _create_committed_user(
+            async_session_maker, email=email_a, role=UserRole.ADMIN
+        )
+        await _create_committed_user(
+            async_session_maker,
+            email=email_b,
+            role=UserRole.ADMIN,
+            is_active=False,
+        )
+        service = UserService(UserRepository())
+
+        session = async_session_maker()
+        try:
+            with pytest.raises(AppException) as exc_info:
+                await service.update_user_role(
+                    user_id=admin_a, role=UserRole.VIEWER, db=session
+                )
+            assert exc_info.value.code == ErrorCode.PERMISSION_DENIED
+            assert exc_info.value.status_code == 403
+        finally:
+            await session.close()
+
+        try:
+            assert await _read_role(async_session_maker, admin_a) == UserRole.ADMIN
+        finally:
+            cleanup = async_session_maker()
+            try:
+                await _delete_by_email_values(cleanup, (email_a, email_b))
+                await _restore_admins(cleanup, parked_admin_ids)
+            finally:
+                await cleanup.close()
+
+    async def test_final_user_deletion_is_allowed(self, async_session_maker, monkeypatch) -> None:
+        """Deleting the final user is permitted and removes the row.
+
+        The shared test database holds committed rows from other tests, so the
+        "installation empty after the delete" predicate is injected while the
+        real delete and commit still run: the target row must disappear.
+        """
+        parked_admin_ids = await _park_admins(async_session_maker)
+        tag = uuid4().hex[:8]
+        email = f"final_user_{tag}@example.com"
+        target_id = await _create_committed_user(
+            async_session_maker, email=email, role=UserRole.ADMIN
+        )
+        repo = UserRepository()
+        service = UserService(repo)
+
+        async def only_target(_db: AsyncSession) -> list[UUID]:
+            return [target_id]
+
+        async def no_other_users(_exclude_id: UUID, _db: AsyncSession) -> bool:
+            return False
+
+        monkeypatch.setattr(repo, "get_active_admin_population", only_target)
+        monkeypatch.setattr(repo, "other_users_exist", no_other_users)
+
+        session = async_session_maker()
+        try:
+            assert await service.delete_user(target_id, session) is True
+        finally:
+            await session.close()
+
+        verify = async_session_maker()
+        try:
+            row = await verify.execute(
+                select(user_model.User.id).where(user_model.User.id == target_id)
+            )
+            assert row.scalar_one_or_none() is None
+        finally:
+            await verify.rollback()
+            await verify.close()
+
+        cleanup = async_session_maker()
+        try:
+            await _delete_by_email_values(cleanup, (email,))
+            await _restore_admins(cleanup, parked_admin_ids)
+        finally:
+            await cleanup.close()
+
+    @pytest.mark.parametrize("operation", ["demote", "deactivate"])
+    async def test_lock_timeout_returns_503_and_leaves_row_unchanged(
+        self, async_session_maker, monkeypatch, operation: str
+    ) -> None:
+        """A held population lock bounds a role/active transition with a 503.
+
+        The contender waits only for the configured bound and then receives the
+        retryable problem; no row is written and no deadlock occurs.
+        """
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(
+            "mkobi.db.advisory_lock.get_config",
+            lambda: SimpleNamespace(database=SimpleNamespace(lock_timeout_ms=400)),
+        )
+        parked_admin_ids = await _park_admins(async_session_maker)
+        tag = uuid4().hex[:8]
+        email_a = f"bound_a_{tag}@example.com"
+        email_b = f"bound_b_{tag}@example.com"
+        admin_a = await _create_committed_user(
+            async_session_maker, email=email_a, role=UserRole.ADMIN
+        )
+        await _create_committed_user(
+            async_session_maker, email=email_b, role=UserRole.ADMIN
+        )
+        service = UserService(UserRepository())
+
+        holder = async_session_maker()
+        contender = async_session_maker()
+        try:
+            await holder.begin()
+            await acquire_admin_population_lock(holder)
+
+            await contender.begin()
+            with pytest.raises(AppException) as exc_info:
+                if operation == "demote":
+                    await service.update_user_role(
+                        user_id=admin_a, role=UserRole.VIEWER, db=contender
+                    )
+                else:
+                    await service.update_user_active_status(
+                        user_id=admin_a, is_active=False, db=contender
+                    )
+            assert exc_info.value.code == ErrorCode.SERVICE_UNAVAILABLE
+            assert exc_info.value.status_code == 503
+        finally:
+            await holder.rollback()
+            await holder.close()
+            await contender.rollback()
+            await contender.close()
+
+        try:
+            assert await _read_role(async_session_maker, admin_a) == UserRole.ADMIN
+        finally:
+            cleanup = async_session_maker()
+            try:
+                await _delete_by_email_values(cleanup, (email_a, email_b))
+                await _restore_admins(cleanup, parked_admin_ids)
+            finally:
+                await cleanup.close()

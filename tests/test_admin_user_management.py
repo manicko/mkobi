@@ -11,6 +11,7 @@ Tests cover:
 
 import uuid
 
+import pytest
 from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import delete, select
@@ -18,8 +19,13 @@ from sqlalchemy import delete, select
 from mkobi.core.security import create_access_token, hash_password
 from mkobi.db.models import user as user_model
 from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.models.enums import UserRole
+from mkobi.models.enums import ErrorCode, UserRole
+from mkobi.utils.exceptions import AppException
 from tests.conftest import MockRedis
+from tests.test_user_service import (
+    _park_admins,
+    _restore_admins,
+)
 
 
 async def _read_is_active_in_new_session(
@@ -1045,3 +1051,223 @@ class TestResetUserPassword:
         assert "second reset" in detail
         # It must not read as if nothing happened.
         assert detail != "error resetting user password"
+
+
+async def _create_committed_user(
+    db, email: str, role: UserRole, *, is_active: bool = True
+):
+    """Create one committed user through the real repository."""
+    user = await UserRepository().create(
+        db=db,
+        email=email,
+        password_hash=hash_password("RoutePass123!"),
+        role=role,
+        is_active=is_active,
+    )
+    await db.commit()
+    assert user is not None
+    return user
+
+
+def _bearer(user) -> dict[str, str]:
+    """Build an authorization header for an already-created user."""
+    return {
+        "Authorization": f"Bearer {create_access_token({'user_id': str(user.id), 'email': user.email})}"
+    }
+
+
+async def _restore_parked(async_session_maker, admin_ids) -> None:
+    """Restore the admins a test parked, if any."""
+    if not admin_ids:
+        return
+    session = async_session_maker()
+    try:
+        await _restore_admins(session, admin_ids)
+    finally:
+        await session.close()
+
+
+class TestLastActiveAdminRoute:
+    """The last-active-administrator refusal over the current admin routes."""
+
+    async def test_singleton_admin_demotion_refused_current_route(
+        self, async_client: AsyncClient, async_db_session, async_session_maker
+    ) -> None:
+        """The only active admin cannot demote itself while other users remain."""
+        from mkobi.main import app
+
+        parked = await _park_admins(async_session_maker)
+        tag = uuid.uuid4().hex[:8]
+        admin_email = f"singleton_role_{tag}@example.com"
+        viewer_email = f"singleton_role_viewer_{tag}@example.com"
+        try:
+            admin = await _create_committed_user(
+                async_db_session, admin_email, UserRole.ADMIN
+            )
+            await _create_committed_user(
+                async_db_session, viewer_email, UserRole.VIEWER
+            )
+            mock_redis = app.state.mock_redis
+            before_data = dict(mock_redis._data)
+            before_ttls = dict(mock_redis._ttls)
+
+            response = await async_client.patch(
+                f"/admin/users/{admin.id}/role",
+                headers=_bearer(admin),
+                json={"role": UserRole.VIEWER},
+            )
+
+            assert response.status_code == status.HTTP_403_FORBIDDEN
+            assert response.json()["code"] == "PERMISSION_DENIED"
+            assert (
+                await _read_role_in_new_session(async_session_maker, admin.id)
+                == UserRole.ADMIN
+            )
+            assert mock_redis._data == before_data
+            assert mock_redis._ttls == before_ttls
+        finally:
+            await _delete_committed_email(async_session_maker, admin_email)
+            await _delete_committed_email(async_session_maker, viewer_email)
+            await _restore_parked(async_session_maker, parked)
+
+    async def test_singleton_admin_deactivation_refused_current_route(
+        self, async_client: AsyncClient, async_db_session, async_session_maker
+    ) -> None:
+        """The only active admin cannot deactivate itself while other users remain."""
+        from mkobi.main import app
+
+        parked = await _park_admins(async_session_maker)
+        tag = uuid.uuid4().hex[:8]
+        admin_email = f"singleton_active_{tag}@example.com"
+        viewer_email = f"singleton_active_viewer_{tag}@example.com"
+        try:
+            admin = await _create_committed_user(
+                async_db_session, admin_email, UserRole.ADMIN
+            )
+            await _create_committed_user(
+                async_db_session, viewer_email, UserRole.VIEWER
+            )
+            mock_redis = app.state.mock_redis
+            before_data = dict(mock_redis._data)
+            before_ttls = dict(mock_redis._ttls)
+
+            response = await async_client.patch(
+                f"/admin/users/{admin.id}/active",
+                headers=_bearer(admin),
+                json={"is_active": False},
+            )
+
+            assert response.status_code == status.HTTP_403_FORBIDDEN
+            assert response.json()["code"] == "PERMISSION_DENIED"
+            assert (
+                await _read_is_active_in_new_session(
+                    async_session_maker, admin.id
+                )
+                is True
+            )
+            # No revocation write: the refused transition stopped before the
+            # route-level withdrawal.
+            assert mock_redis._data == before_data
+            assert mock_redis._ttls == before_ttls
+        finally:
+            await _delete_committed_email(async_session_maker, admin_email)
+            await _delete_committed_email(async_session_maker, viewer_email)
+            await _restore_parked(async_session_maker, parked)
+
+    async def test_self_demotion_allowed_with_second_active_admin(
+        self, async_client: AsyncClient, async_db_session, async_session_maker
+    ) -> None:
+        """Self-demotion succeeds while another active administrator remains."""
+        parked = await _park_admins(async_session_maker)
+        tag = uuid.uuid4().hex[:8]
+        admin_email = f"self_demote_route_{tag}@example.com"
+        peer_email = f"self_demote_route_peer_{tag}@example.com"
+        try:
+            admin = await _create_committed_user(
+                async_db_session, admin_email, UserRole.ADMIN
+            )
+            await _create_committed_user(
+                async_db_session, peer_email, UserRole.ADMIN
+            )
+
+            response = await async_client.patch(
+                f"/admin/users/{admin.id}/role",
+                headers=_bearer(admin),
+                json={"role": UserRole.VIEWER},
+            )
+
+            assert response.status_code == status.HTTP_200_OK
+            assert response.json()["role"] == UserRole.VIEWER
+            assert (
+                await _read_role_in_new_session(async_session_maker, admin.id)
+                == UserRole.VIEWER
+            )
+        finally:
+            await _delete_committed_email(async_session_maker, admin_email)
+            await _delete_committed_email(async_session_maker, peer_email)
+            await _restore_parked(async_session_maker, parked)
+
+    async def test_self_deactivation_allowed_with_second_active_admin(
+        self, async_client: AsyncClient, async_db_session, async_session_maker
+    ) -> None:
+        """Self-deactivation succeeds while another active administrator remains."""
+        parked = await _park_admins(async_session_maker)
+        tag = uuid.uuid4().hex[:8]
+        admin_email = f"self_deactivate_route_{tag}@example.com"
+        peer_email = f"self_deactivate_route_peer_{tag}@example.com"
+        try:
+            admin = await _create_committed_user(
+                async_db_session, admin_email, UserRole.ADMIN
+            )
+            await _create_committed_user(
+                async_db_session, peer_email, UserRole.ADMIN
+            )
+
+            response = await async_client.patch(
+                f"/admin/users/{admin.id}/active",
+                headers=_bearer(admin),
+                json={"is_active": False},
+            )
+
+            assert response.status_code == status.HTTP_200_OK
+            assert response.json()["is_active"] is False
+            assert (
+                await _read_is_active_in_new_session(
+                    async_session_maker, admin.id
+                )
+                is False
+            )
+        finally:
+            await _delete_committed_email(async_session_maker, admin_email)
+            await _delete_committed_email(async_session_maker, peer_email)
+            await _restore_parked(async_session_maker, parked)
+
+
+@pytest.mark.parametrize(
+    ("code", "expected_status"),
+    [
+        (ErrorCode.SERVICE_UNAVAILABLE, status.HTTP_503_SERVICE_UNAVAILABLE),
+        (ErrorCode.PERMISSION_DENIED, status.HTTP_403_FORBIDDEN),
+    ],
+)
+async def test_admin_delete_reraises_typed_refusal(
+    authenticated_client: AsyncClient, code: ErrorCode, expected_status: int
+) -> None:
+    """O1: the admin delete route re-raises a typed AppException unchanged."""
+    from mkobi.api.deps import get_user_service
+    from mkobi.main import app
+
+    class _StubService:
+        async def delete_user(self, **_: object) -> None:
+            raise AppException(code=code, detail="typed refusal")
+
+    app.dependency_overrides[get_user_service] = lambda: _StubService()
+    try:
+        response = await authenticated_client.delete(
+            f"/admin/users/{uuid.uuid4()}"
+        )
+    finally:
+        app.dependency_overrides.pop(get_user_service, None)
+
+    assert response.status_code == expected_status
+    assert response.json()["code"] == code.value

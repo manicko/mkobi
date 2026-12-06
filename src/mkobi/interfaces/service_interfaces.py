@@ -162,7 +162,9 @@ class IUserService(abc.ABC):
 
         On success commits, and only then returns, so the new role is durable
         when this method returns. Returns ``None`` without committing when the
-        user does not exist.
+        user does not exist. A demotion that would remove the last active
+        administrator while users remain raises ``AppException`` with
+        ``PERMISSION_DENIED`` and commits nothing.
         """
         pass
 
@@ -172,7 +174,10 @@ class IUserService(abc.ABC):
 
         On success commits, and only then returns, so the deletion is durable
         when this method returns. Returns ``False`` without committing when the
-        user does not exist.
+        user does not exist. Deleting the last active administrator while users
+        remain raises ``AppException`` with ``PERMISSION_DENIED`` and commits
+        nothing; deleting the final user is allowed and leaves the installation
+        empty.
         """
         pass
 
@@ -184,7 +189,9 @@ class IUserService(abc.ABC):
 
         On success commits, and only then returns, so the new active status is
         durable when this method returns. Returns ``None`` without committing
-        when the user does not exist.
+        when the user does not exist. A deactivation that would remove the last
+        active administrator while users remain raises ``AppException`` with
+        ``PERMISSION_DENIED`` and commits nothing.
         """
         pass
 

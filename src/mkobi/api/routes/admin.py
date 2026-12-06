@@ -104,6 +104,11 @@ async def update_user_role_admin_endpoint(
                 details={"user_id": str(user_id)},
             )
         return updated
+    except AppException:
+        # A typed business refusal (for example the last-active-admin invariant)
+        # must reach the HTTP contract unchanged; the generic arms below are for
+        # unexpected failures only.
+        raise
     except ValueError as e:
         logger.warning("Invalid user role update: %s", e)
         raise AppException(
@@ -141,6 +146,12 @@ async def delete_user_admin_endpoint(
                 detail="User not found",
                 details={"user_id": str(user_id)},
             )
+    except AppException:
+        # O1: re-raise before the generic arm so a typed refusal (the
+        # last-active-admin invariant's PERMISSION_DENIED) and the bounded-lock
+        # SERVICE_UNAVAILABLE problem both reach the HTTP contract unchanged
+        # instead of being re-wrapped as INTERNAL_ERROR.
+        raise
     except ValueError as e:
         logger.warning("Error deleting user: %s", e)
         raise AppException(

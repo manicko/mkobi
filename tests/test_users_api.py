@@ -5,10 +5,11 @@ from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import delete, select
 
-from mkobi.core.security import hash_password
+from mkobi.core.security import create_access_token, hash_password
 from mkobi.db.models import user as user_model
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import UserRole
+from tests.test_user_service import _park_admins, _restore_admins
 
 
 async def _read_role_in_new_session(async_session_maker, user_id: uuid.UUID) -> UserRole | None:
@@ -171,9 +172,10 @@ class TestDeleteAccount:
     ) -> None:
         """Test that admin cannot delete their own account when they are the only admin.
 
-        The _check_admin_deletion_allowed function blocks deletion when:
-        - total users > 1 (other users exist)
-        - admin count <= 1 (this admin is the sole admin)
+        The _enforce_last_active_admin function blocks deletion when:
+        - the target is an active administrator
+        - it is the only active administrator
+        - other users remain after the deletion
         """
         repo = UserRepository()
 
@@ -258,3 +260,163 @@ class TestDeleteAccount:
             "Foreign admin rows were not restored after the savepoint rollback; "
             f"missing={sorted(set(foreign_admin_ids) - restored_ids)}"
         )
+
+
+async def _create_committed_user(
+    db, email: str, role: UserRole, *, is_active: bool = True
+):
+    """Create one committed user through the real repository."""
+    user = await UserRepository().create(
+        db=db,
+        email=email,
+        password_hash=hash_password("RoutePass123!"),
+        role=role,
+        is_active=is_active,
+    )
+    await db.commit()
+    assert user is not None
+    return user
+
+
+def _bearer(user) -> dict[str, str]:
+    """Build an authorization header for an already-created user."""
+    return {
+        "Authorization": f"Bearer {create_access_token({'user_id': str(user.id), 'email': user.email})}"
+    }
+
+
+async def _restore_parked(async_session_maker, admin_ids) -> None:
+    """Restore the admins a test parked, if any."""
+    if not admin_ids:
+        return
+    async with async_session_maker() as session:
+        await _restore_admins(session, admin_ids)
+
+
+async def _read_is_active_in_new_session(
+    async_session_maker, user_id: uuid.UUID
+) -> bool | None:
+    """Re-read a user's active state through a committed-state session."""
+    async with async_session_maker() as session:
+        result = await session.execute(
+            select(user_model.User.is_active).where(user_model.User.id == user_id)
+        )
+        return result.scalar_one_or_none()
+
+
+class TestLastActiveAdminDeprecatedRoutes:
+    """The same last-active-administrator refusal over the deprecated routes."""
+
+    async def test_deprecated_put_singleton_admin_demotion_refused(
+        self,
+        async_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
+    ) -> None:
+        """PUT /users/{id} refuses demoting the only active admin."""
+        from mkobi.main import app
+
+        parked = await _park_admins(async_session_maker)
+        tag = uuid.uuid4().hex[:8]
+        admin_email = f"deprecated_singleton_{tag}@example.com"
+        viewer_email = f"deprecated_singleton_viewer_{tag}@example.com"
+        try:
+            admin = await _create_committed_user(
+                async_db_session, admin_email, UserRole.ADMIN
+            )
+            await _create_committed_user(
+                async_db_session, viewer_email, UserRole.VIEWER
+            )
+            mock_redis = app.state.mock_redis
+            before_data = dict(mock_redis._data)
+            before_ttls = dict(mock_redis._ttls)
+
+            response = await async_client.put(
+                f"/users/{admin.id}",
+                headers=_bearer(admin),
+                json={"role": UserRole.VIEWER},
+            )
+
+            assert response.status_code == status.HTTP_403_FORBIDDEN
+            assert response.json()["code"] == "PERMISSION_DENIED"
+            assert (
+                await _read_role_in_new_session(async_session_maker, admin.id)
+                == UserRole.ADMIN
+            )
+            assert mock_redis._data == before_data
+            assert mock_redis._ttls == before_ttls
+        finally:
+            await _delete_committed_email(async_session_maker, admin_email)
+            await _delete_committed_email(async_session_maker, viewer_email)
+            await _restore_parked(async_session_maker, parked)
+
+    async def test_deprecated_delete_singleton_admin_refused(
+        self,
+        async_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
+    ) -> None:
+        """DELETE /users/{id} refuses deleting the only active admin."""
+        from mkobi.main import app
+
+        parked = await _park_admins(async_session_maker)
+        tag = uuid.uuid4().hex[:8]
+        admin_email = f"deprecated_delete_singleton_{tag}@example.com"
+        viewer_email = f"deprecated_delete_viewer_{tag}@example.com"
+        try:
+            admin = await _create_committed_user(
+                async_db_session, admin_email, UserRole.ADMIN
+            )
+            await _create_committed_user(
+                async_db_session, viewer_email, UserRole.VIEWER
+            )
+            mock_redis = app.state.mock_redis
+            before_data = dict(mock_redis._data)
+
+            response = await async_client.delete(
+                f"/users/{admin.id}", headers=_bearer(admin)
+            )
+
+            assert response.status_code == status.HTTP_403_FORBIDDEN
+            assert response.json()["code"] == "PERMISSION_DENIED"
+            assert await _read_role_in_new_session(
+                async_session_maker, admin.id
+            ) == UserRole.ADMIN
+            assert mock_redis._data == before_data
+        finally:
+            await _delete_committed_email(async_session_maker, admin_email)
+            await _delete_committed_email(async_session_maker, viewer_email)
+            await _restore_parked(async_session_maker, parked)
+
+    async def test_delete_me_singleton_admin_refused(
+        self,
+        async_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
+    ) -> None:
+        """DELETE /users/me refuses removing the only active admin."""
+        parked = await _park_admins(async_session_maker)
+        tag = uuid.uuid4().hex[:8]
+        admin_email = f"self_delete_singleton_{tag}@example.com"
+        viewer_email = f"self_delete_viewer_{tag}@example.com"
+        try:
+            admin = await _create_committed_user(
+                async_db_session, admin_email, UserRole.ADMIN
+            )
+            await _create_committed_user(
+                async_db_session, viewer_email, UserRole.VIEWER
+            )
+
+            response = await async_client.delete(
+                "/users/me", headers=_bearer(admin)
+            )
+
+            assert response.status_code == status.HTTP_403_FORBIDDEN
+            assert response.json()["code"] == "PERMISSION_DENIED"
+            assert await _read_role_in_new_session(
+                async_session_maker, admin.id
+            ) == UserRole.ADMIN
+        finally:
+            await _delete_committed_email(async_session_maker, admin_email)
+            await _delete_committed_email(async_session_maker, viewer_email)
+            await _restore_parked(async_session_maker, parked)

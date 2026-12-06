@@ -17,7 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.core.security import hash_password
 from mkobi.db.advisory_lock import acquire_admin_population_lock, is_lock_timeout_error
-from mkobi.db.models import user as user_model
 from mkobi.interfaces import IUserService
 from mkobi.interfaces.repository_interfaces import IUserRepository
 from mkobi.models.enums import ErrorCode, UserRole
@@ -52,64 +51,100 @@ def _validate_role(role: UserRole) -> None:
         ) from err
 
 
-async def _validate_user_exists(
-    user_id: UUID, db: AsyncSession, user_repo: IUserRepository
-) -> "user_model.User | None":
-    """Check user existence and return its model.
+async def _enforce_last_active_admin(
+    db: AsyncSession,
+    user_repo: IUserRepository,
+    user_id: UUID,
+    *,
+    projected_role: UserRole | None = None,
+    projected_is_active: bool | None = None,
+    removing: bool = False,
+) -> UserRead | None:
+    """Serialize an administrative transition and refuse losing the last active admin.
+
+    Acquires the administrator-population advisory lock **before any read**, so a
+    concurrent administrator transition cannot interleave between this guard and
+    the caller's write. The lock is transaction-scoped and held until the caller
+    commits (or rolls back), so the read and the write it guards are one atomic
+    decision.
+
+    The projected state is the target's state *after* the caller's write:
+    ``projected_role`` for a role change, ``projected_is_active`` for an
+    active-state change, or ``removing=True`` for a deletion. The guard refuses
+    only a transition that actually removes an active administrator; a change
+    that cannot reduce the active-administrator population is always allowed, so
+    ordinary viewer/editor updates are unaffected.
 
     Args:
-        user_id: User identifier.
-        db: Async database session.
+        db: Async database session; the caller's transaction must be open.
         user_repo: Injected user repository.
+        user_id: The target user identifier.
+        projected_role: The role the target will have after the transition.
+        projected_is_active: The active state the target will have after the
+            transition.
+        removing: True when the transition deletes the target.
 
     Returns:
-        User model or None if not found.
-    """
-    user_obj = await user_repo.get(user_id, db)
-    if user_obj is None:
-        logger.warning("User not found: id=%s", user_id)
-    return user_obj
-
-
-async def _check_admin_deletion_allowed(
-    db: AsyncSession, user_repo: IUserRepository, user_id: UUID
-) -> None:
-    """Serialize the deletion guard and refuse an unsafe administrator delete.
-
-    Acquires the administrator-population advisory lock **before any read**, so
-    a concurrent administrator transition cannot interleave between the guard
-    reads and the delete. The current rule (kept unchanged in this block) forbids
-    deleting an administrator while other users exist and it is the only
-    administrator; plan 12 replaces the rule with the last-active-admin
-    invariant.
-
-    All reads are scalars: the administrator identifier set, its size and a
-    single existence probe. Nothing loads a user relationship.
-
-    Args:
-        db: Async database session.
-        user_repo: Injected user repository.
-        user_id: The user being deleted.
+        The current target state, or ``None`` when no such user exists.
 
     Raises:
-        ValueError: If there are other users besides the deleted admin and this
-            admin is the only administrator.
+        AppException: ``PERMISSION_DENIED`` when the transition would remove the
+            last active administrator while user records remain. The transaction
+            is rolled back before the problem is raised, releasing the lock.
     """
     await acquire_admin_population_lock(db)
-    admin_ids = await user_repo.get_admin_population(db)
-    if user_id not in admin_ids:
-        # Not an administrator (or no such user); the delete reports existence.
-        return
-    other_users = await user_repo.other_users_exist(user_id, db)
-    if other_users and len(admin_ids) <= 1:
-        logger.error(
-            "Deletion of last admin is prohibited. Admin count: %s",
-            len(admin_ids),
+    target = cast(UserRead | None, await user_repo.get(user_id, db))
+    if target is None:
+        return None
+
+    active_admin_ids = set(await user_repo.get_active_admin_population(db))
+    target_was_active = user_id in active_admin_ids
+
+    if removing:
+        target_will_be_active = False
+        target_remains = False
+    else:
+        next_role = projected_role if projected_role is not None else target.role
+        next_is_active = (
+            projected_is_active
+            if projected_is_active is not None
+            else target.is_active
         )
-        raise ValueError(
-            "Cannot delete admin if there are other users in the system. "
-            "Assign another admin first."
-        )
+        target_will_be_active = next_role == UserRole.ADMIN and next_is_active
+        target_remains = True
+
+    if not (target_was_active and not target_will_be_active):
+        # The transition does not remove an active administrator.
+        return target
+
+    # Projected active-administrator count after the caller's write.
+    post_active_admin_count = (
+        len(active_admin_ids)
+        - int(target_was_active)
+        + int(target_will_be_active)
+    )
+    if post_active_admin_count > 0:
+        # Another active administrator remains.
+        return target
+
+    users_remaining = target_remains or await user_repo.other_users_exist(user_id, db)
+    if not users_remaining:
+        # Deleting the final user is allowed and leaves the installation empty.
+        return target
+
+    logger.error(
+        "Refusing administrator transition that would leave no active "
+        "administrator: id=%s",
+        user_id,
+    )
+    await db.rollback()
+    raise AppException(
+        code=ErrorCode.PERMISSION_DENIED,
+        detail=(
+            "Cannot remove the last active administrator while users remain. "
+            "Assign another active administrator first."
+        ),
+    )
 
 
 class UserService(IUserService):
@@ -242,8 +277,8 @@ class UserService(IUserService):
     ) -> UserRead | None:
         """Update user role.
 
-        Checks validity of new role and user existence,
-        then updates role in database.
+        Acquires the administrator-population lock, refuses a demotion that would
+        leave no active administrator while users remain, then updates the role.
 
         Args:
             user_id: User identifier.
@@ -255,36 +290,63 @@ class UserService(IUserService):
             committed before the method returns on the success path.
 
         Raises:
-            ValueError: If role is invalid.
-            SQLAlchemyError: On database error.
+            AppException: ``PERMISSION_DENIED`` when the demotion would leave no
+                active administrator while users remain; ``SERVICE_UNAVAILABLE``
+                when the bounded population-lock wait elapses (SQLSTATE
+                ``55P03``); the transaction is rolled back before either problem
+                is raised.
+            SQLAlchemyError: On any other database error.
         """
         logger.info("Updating user role: id=%s, new_role=%s", user_id, role)
 
-        # Check user existence
-        user_obj = await _validate_user_exists(user_id, db, self.user_repo)
-        if user_obj is None:
-            return None
-
-        # Update role through repository
-        updated_user = await self.user_repo.update(id=user_id, db=db, role=role)
-
-        if updated_user:
-            await db.commit()
-            logger.info(
-                "User role updated: id=%s, old_role=%s, new_role=%s",
-                user_id,
-                user_obj.role,
-                role,
+        try:
+            target = await _enforce_last_active_admin(
+                db, self.user_repo, user_id, projected_role=role
             )
-            return cast(UserRead, UserRead.model_validate(updated_user))
-        else:
+            if target is None:
+                logger.warning("User not found: id=%s", user_id)
+                return None
+
+            updated_user = await self.user_repo.update(id=user_id, db=db, role=role)
+
+            if updated_user:
+                await db.commit()
+                logger.info(
+                    "User role updated: id=%s, old_role=%s, new_role=%s",
+                    user_id,
+                    target.role,
+                    role,
+                )
+                return cast(UserRead, UserRead.model_validate(updated_user))
             logger.warning("Failed to update user role: id=%s", user_id)
             return None
+        except DBAPIError as exc:
+            if is_lock_timeout_error(exc):
+                # The aborted transaction must be rolled back before the retryable
+                # problem is raised, so the caller is not handed a poisoned session.
+                await db.rollback()
+                logger.warning(
+                    "Timed out waiting for the administrator lock during a role "
+                    "update: id=%s",
+                    user_id,
+                )
+                raise AppException(
+                    code=ErrorCode.SERVICE_UNAVAILABLE,
+                    detail=(
+                        "User management is temporarily unavailable. "
+                        "Try again shortly."
+                    ),
+                ) from exc
+            raise
 
     async def update_user_active_status(
         self, user_id: UUID, is_active: bool, db: AsyncSession
     ) -> UserRead | None:
         """Update user active status (deactivate/reactivate user).
+
+        Acquires the administrator-population lock, refuses a deactivation that
+        would leave no active administrator while users remain, then updates the
+        active state.
 
         Args:
             user_id: User identifier.
@@ -296,38 +358,63 @@ class UserService(IUserService):
             status is committed before the method returns on the success path.
 
         Raises:
-            SQLAlchemyError: On database error.
+            AppException: ``PERMISSION_DENIED`` when the deactivation would leave
+                no active administrator while users remain; ``SERVICE_UNAVAILABLE``
+                when the bounded population-lock wait elapses (SQLSTATE
+                ``55P03``); the transaction is rolled back before either problem
+                is raised.
+            SQLAlchemyError: On any other database error.
         """
         logger.info("Updating user active status: id=%s, is_active=%s", user_id, is_active)
 
-        # Check user existence
-        user_obj = await _validate_user_exists(user_id, db, self.user_repo)
-        if user_obj is None:
-            return None
-
-        # Update is_active through repository
-        updated_user = await self.user_repo.update(
-            id=user_id, db=db, is_active=is_active
-        )
-
-        if updated_user:
-            await db.commit()
-            logger.info(
-                "User active status updated: id=%s, is_active=%s",
-                user_id,
-                is_active,
+        try:
+            target = await _enforce_last_active_admin(
+                db, self.user_repo, user_id, projected_is_active=is_active
             )
-            return cast(UserRead, UserRead.model_validate(updated_user))
-        else:
+            if target is None:
+                logger.warning("User not found: id=%s", user_id)
+                return None
+
+            updated_user = await self.user_repo.update(
+                id=user_id, db=db, is_active=is_active
+            )
+
+            if updated_user:
+                await db.commit()
+                logger.info(
+                    "User active status updated: id=%s, is_active=%s",
+                    user_id,
+                    is_active,
+                )
+                return cast(UserRead, UserRead.model_validate(updated_user))
             logger.warning("Failed to update user active status: id=%s", user_id)
             return None
+        except DBAPIError as exc:
+            if is_lock_timeout_error(exc):
+                # The aborted transaction must be rolled back before the retryable
+                # problem is raised, so the caller is not handed a poisoned session.
+                await db.rollback()
+                logger.warning(
+                    "Timed out waiting for the administrator lock during an "
+                    "active-status update: id=%s",
+                    user_id,
+                )
+                raise AppException(
+                    code=ErrorCode.SERVICE_UNAVAILABLE,
+                    detail=(
+                        "User management is temporarily unavailable. "
+                        "Try again shortly."
+                    ),
+                ) from exc
+            raise
 
     async def delete_user(self, user_id: UUID, db: AsyncSession) -> bool:
         """Delete user from system.
 
         Serializes the administrator-population guard through the transaction
-        advisory lock and deletes with one database-level statement whose
-        foreign keys supply the related-row dispositions.
+        advisory lock, refuses a deletion that would remove the last active
+        administrator while users remain, and deletes with one database-level
+        statement whose foreign keys supply the related-row dispositions.
 
         Args:
             user_id: User identifier to delete.
@@ -337,16 +424,19 @@ class UserService(IUserService):
             True if deletion successful, False if user not found.
 
         Raises:
-            ValueError: If attempting to delete admin when other users exist.
-            AppException: ``SERVICE_UNAVAILABLE`` when the bounded lock wait
-                elapses (SQLSTATE ``55P03``); the transaction is rolled back
-                before the problem is raised.
+            AppException: ``PERMISSION_DENIED`` when the deletion would remove
+                the last active administrator while users remain;
+                ``SERVICE_UNAVAILABLE`` when the bounded lock wait elapses
+                (SQLSTATE ``55P03``); the transaction is rolled back before
+                either problem is raised.
             SQLAlchemyError: On any other database error.
         """
         logger.info("Deleting user: id=%s", user_id)
 
         try:
-            await _check_admin_deletion_allowed(db, self.user_repo, user_id)
+            await _enforce_last_active_admin(
+                db, self.user_repo, user_id, removing=True
+            )
             result: bool = await self.user_repo.delete(user_id, db)
         except DBAPIError as exc:
             if is_lock_timeout_error(exc):

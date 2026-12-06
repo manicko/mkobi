@@ -167,33 +167,41 @@ class UserRepository(IUserRepository):
             logger.error("Error getting users list: %s", e)
             raise
 
-    async def get_admin_population(self, db: AsyncSession) -> list[UUID]:
-        """Return the identifiers of every administrator as scalars.
+    async def get_active_admin_population(self, db: AsyncSession) -> list[UUID]:
+        """Return the identifiers of every active administrator as scalars.
+
+        "Active administrator" means ``role == ADMIN`` and ``is_active`` true.
+        An inactive administrator does not count toward availability, so the
+        last-active-administrator invariant reads this predicate rather than the
+        total administrator population.
 
         No row lock is taken here. Serialization of administrator-population
         transitions comes from the caller's transaction-scoped advisory lock
         (``acquire_admin_population_lock``); the caller must hold that lock
         before calling this read. An earlier ``SELECT … FOR UPDATE`` form
-        asserted a lock this read does not take, so the method no longer carries
-        a name that promises one.
+        asserted a lock this read does not take, so the method does not carry a
+        name that promises one.
 
         Args:
             db: Async database session.
 
         Returns:
-            List of administrator user identifiers (UUIDs).
+            List of active administrator user identifiers (UUIDs).
         """
         try:
             result = await db.execute(
                 select(user_model.User.id)
                 .where(user_model.User.role == UserRole.ADMIN)
+                .where(user_model.User.is_active.is_(True))
                 .order_by(user_model.User.id)
             )
             admin_ids = list(result.scalars().all())
-            logger.info("Administrator population read, count: %s", len(admin_ids))
+            logger.info(
+                "Active administrator population read, count: %s", len(admin_ids)
+            )
             return admin_ids
         except SQLAlchemyError as e:
-            logger.error("Error reading administrator population: %s", e)
+            logger.error("Error reading active administrator population: %s", e)
             raise
 
     async def other_users_exist(self, exclude_id: UUID, db: AsyncSession) -> bool:
