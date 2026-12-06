@@ -23,6 +23,7 @@ from mkobi.api.deps import require_admin_role
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
 from mkobi.core.redis_client import get_async_redis_client, close_async_redis_client
+from mkobi.core.request_body_admission import RequestBodyAdmissionMiddleware
 from mkobi.core.security_headers import SecurityHeadersMiddleware
 from mkobi.core.reconciler_lease import (
     DEFAULT_LEASE_TTL_SECONDS,
@@ -295,6 +296,17 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if documents_enabled else None,
         redirect_slashes=False,
         lifespan=lifespan,
+    )
+
+    # Bound the anonymous body routes before FastAPI parses them. This is
+    # registered before the CORS/GZip/SecurityHeaders layers because Starlette
+    # inserts each new middleware at the front, so the runtime order is
+    # SecurityHeaders -> GZip -> CORS -> admission -> ExceptionMiddleware ->
+    # router: the 413 this produces still gets the security and CORS layers.
+    # The middleware renders its own RFC 9457 document because it sits outside
+    # ExceptionMiddleware and cannot raise AppException.
+    application.add_middleware(
+        RequestBodyAdmissionMiddleware, api_prefix=API_PREFIX
     )
 
     # Configure CORS middleware

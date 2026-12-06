@@ -301,6 +301,57 @@ def get_error_title(code: ErrorCode) -> str:
     return _ERROR_CODE_TITLE_MAP.get(code, "Error")
 
 
+def build_problem_response(
+    code: ErrorCode,
+    *,
+    detail: str = "",
+    details: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    status_code: int | None = None,
+) -> JSONResponse:
+    """Build an RFC 9457 Problem Details response from an :class:`ErrorCode`.
+
+    The single rendering path for every error the application produces. The
+    exception handlers below call it, and the request-body admission middleware
+    - which sits outside ``ExceptionMiddleware`` and therefore cannot raise an
+    ``AppException`` - calls it directly to emit its 413. Sharing the builder
+    keeps the wire shape (type URI, title, status, detail, code, details and the
+    ``application/problem+json`` media type) identical across every producer.
+
+    Args:
+        code: Machine-readable error code; it selects the status and title.
+        detail: Human-readable message for the problem document.
+        details: Optional structured context (column names, field names, ...).
+        headers: Optional response headers; ``None`` values are filtered out so
+            a caller can pass an optional header mapping without branching.
+        status_code: Status override; defaults to the ``ErrorCode`` mapping.
+
+    Returns:
+        JSONResponse: The problem document with the RFC 9457 media type.
+    """
+    resolved_status = (
+        status_code
+        if status_code is not None
+        else _ERROR_CODE_STATUS_MAP.get(code, HTTP_500_INTERNAL_SERVER_ERROR)
+    )
+    problem = ErrorResponse(
+        type=f"https://api.mkobi.com/errors/{code.value.lower()}",
+        title=get_error_title(code),
+        status=resolved_status,
+        detail=detail,
+        code=code,
+        details=details,
+    )
+    # Filter out None header values.
+    filtered_headers = {k: v for k, v in (headers or {}).items() if v is not None}
+    return JSONResponse(
+        status_code=resolved_status,
+        content=problem.model_dump(),
+        headers=filtered_headers if filtered_headers else None,
+        media_type="application/problem+json",
+    )
+
+
 def add_exception_handlers(app: FastAPI) -> None:
     """Register exception handlers for custom exceptions in FastAPI app.
 
@@ -319,21 +370,12 @@ def add_exception_handlers(app: FastAPI) -> None:
             exc.code.value,
             exc.detail,
         )
-        response = ErrorResponse(
-            type=f"https://api.mkobi.com/errors/{exc.code.value.lower()}",
-            title=get_error_title(exc.code),
-            status=exc.status_code,
+        return build_problem_response(
+            exc.code,
             detail=exc.detail,
-            code=exc.code,
             details=exc.details,
-        )
-        # Filter out None header values
-        filtered_headers = {k: v for k, v in (exc.headers or {}).items() if v is not None}
-        return JSONResponse(
+            headers=exc.headers,
             status_code=exc.status_code,
-            content=response.model_dump(),
-            headers=filtered_headers if filtered_headers else None,
-            media_type="application/problem+json",
         )
 
     @app.exception_handler(RequestValidationError)
