@@ -454,10 +454,13 @@ function Show-Help {
     Write-Host ""
     Write-Host "Tests:" -ForegroundColor Yellow
     Write-Host "  test-fast      Host Python smoke tests without services or coverage (run uv-sync once)"
-    Write-Host "  test           Default gate: full suite, DB auto-recreated by conftest"
-    Write-Host "  test-all       Full suite with live coverage gate"
-    Write-Host "  test-fresh     Wipe test volumes, recreate schema, run full suite"
-    Write-Host "  test-select    Forward arbitrary args to pytest (verbatim)"
+    Write-Host "  test           Default gate: full suite with the coverage floor (65%, DB auto-recreated)"
+    Write-Host "  test-all       Same covered full suite and floor as 'test' (one coverage authority)"
+    Write-Host "  test-fresh     Wipe test volumes, recreate schema, then the covered full suite"
+    Write-Host "                 (inherits 'test', including the 65% floor)"
+    Write-Host "  test-select    Forward arbitrary args to pytest (verbatim); collects no coverage"
+    Write-Host "                 unless the caller passes --cov. A focused --cov run must add"
+    Write-Host "                 --cov-fail-under=0 because one module cannot reach the 65% floor."
     Write-Host "  test-shadow [--plan] [--base <ref>] [--candidate <ref>] [--paths <p1,p2>]"
     Write-Host "                 Advisory changed-path plan: merge base, changed paths, reviewed"
     Write-Host "                 selection, per-selection runner (host/container) and the complete"
@@ -1345,7 +1348,8 @@ function Invoke-TestFast {
 function Invoke-Test {
     Initialize-RedisSecrets -Target 'test'
     docker compose @TestCompose up -d --wait --wait-timeout $UpTimeout test-db test-redis
-    Invoke-TestAppPytest
+    if ($LASTEXITCODE -ne 0) { return }
+    Invoke-TestAppPytest -PyArgs @('--cov=src/mkobi', '--cov-report=term-missing')
 }
 
 function Invoke-TestAll {

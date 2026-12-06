@@ -182,7 +182,7 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
-addopts = "--import-mode=importlib -ra -v --strict-markers -m 'not release' --cov-fail-under=65"
+addopts = "--import-mode=importlib -ra -v --strict-markers -m 'not release'"
 console_output_style = "classic"
 pythonpath = ["src"]
 asyncio_default_fixture_loop_scope = "session"
