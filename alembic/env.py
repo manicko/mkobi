@@ -147,6 +147,14 @@ async def run_async_migrations() -> None:
 
         logger.info("Acquired migration advisory lock %s", MIGRATION_ADVISORY_LOCK_KEY)
 
+        # ``pg_try_advisory_lock`` autobegins a transaction on this connection.
+        # Commit it before ``run_sync`` so Alembic owns the migration
+        # transaction: ``context.begin_transaction()`` becomes real, and a
+        # Python-level migration failure rolls back every earlier revision
+        # instead of being committed by the ``finally`` below. The lock is
+        # session-scoped and survives this commit.
+        await connection.commit()
+
         try:
             await connection.run_sync(do_run_migrations)
         finally:
