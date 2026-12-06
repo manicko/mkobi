@@ -1285,7 +1285,7 @@ export interface components {
      *     },
      *     {
      *       "field": "sales",
-     *       "type": "avg"
+     *       "type": "mean"
      *     }
      *   ],
      *   "charts": [
@@ -3378,7 +3378,7 @@ export interface components {
      *   "id": "550e8400-e29b-41d4-a716-446655440000",
      *   "message": "Processing completed successfully",
      *   "started_at": "2026-04-24T16:02:46+03:00",
-     *   "status": "success"
+     *   "status": "completed"
      * }
      */
     ProcessingLogRead: {

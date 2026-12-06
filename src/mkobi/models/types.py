@@ -77,33 +77,6 @@ class ChartFilterConfig(TypedDict):
     filters: dict[str, list[str | int]]  # Additional filters
 
 
-# ==================== Transformation Types ====================
-
-
-class TransformationConfig(TypedDict):
-    """Data transformation configuration."""
-
-    type: str  # "filter", "map", "derive", etc.
-    condition: dict[str, dict[str, int | float | str]]  # Example: {"year": {"$gte": 2020}}
-
-
-class AggregationConfig(TypedDict):
-    """Aggregation configuration."""
-
-    type: str  # "sum", "avg", "count", "min", "max"
-    field: str
-
-
-class ProcessingConfigData(TypedDict):
-    """Data processing configuration."""
-
-    transformations: list[TransformationConfig] | None
-    aggregations: list[AggregationConfig] | None
-    groupby: list[str] | None
-    filters: list[FilterCondition] | None
-    metrics: list[dict[str, str]] | None  # {"name": "...", "type": "...", "field": "..."}
-
-
 # ==================== Graph Config Types ====================
 
 

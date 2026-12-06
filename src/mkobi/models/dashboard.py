@@ -5,7 +5,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from uuid import UUID
 
-from mkobi.models.enums import DashboardPermission, GraphType
+from mkobi.models.enums import AggregationFunctionEnum, DashboardPermission, GraphType
 from mkobi.models.dashboard_name import DashboardName
 from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
 from mkobi.models.layout import LayoutRead
@@ -264,7 +264,7 @@ class DashboardConfig(_DashboardConfigBase[dict[str, Any]]):
                 ],
                 "aggregations": [
                     {"type": "sum", "field": "revenue"},
-                    {"type": "avg", "field": "sales"},
+                    {"type": AggregationFunctionEnum.MEAN, "field": "sales"},
                 ],
                 "charts": [
                     {

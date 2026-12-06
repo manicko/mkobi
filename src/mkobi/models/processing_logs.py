@@ -101,7 +101,7 @@ class ProcessingLogRead(BaseModel):
                 "id": "550e8400-e29b-41d4-a716-446655440000",
                 "dashboard_id": "550e8400-e29b-41d4-a716-446655440001",
                 "dashboard_name": "Sales Dashboard",
-                "status": "success",
+                "status": ProcessingStatus.COMPLETED,
                 "message": "Processing completed successfully",
                 "started_at": "2026-04-24T16:02:46+03:00",
                 "finished_at": "2026-04-24T16:03:15+03:00",
