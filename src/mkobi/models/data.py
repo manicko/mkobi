@@ -633,13 +633,17 @@ class GraphDataResponse(BaseModel):
     row dicts, each merging the row's dimension keys and metric keys. It is not
     a list of Plotly.js traces -- the client builds traces from these records.
 
-    ``layout`` is the graph's stored ``config["layout"]``, served as stored and
-    validated as ``ChartLayoutConfig``. It is ``None`` when the graph stored no
-    layout. It is **not** a merge of ``config.title`` / ``config.showlegend`` /
-    ``config.xaxis`` / ``config.yaxis``: those config-level twins stay RESERVED
-    and unwired (recorded on ``models/types.py::GraphConfigDict``). The
-    ``json_schema_extra`` example's ``layout`` is exactly such a stored
-    ``config["layout"]``.
+    ``layout`` is the graph's served layout, projected by
+    ``api/routes/data.py::_chart_layout`` and validated as
+    ``ChartLayoutConfig``. The nested ``config["layout"]`` is authoritative; the
+    legacy top-level ``config["title"]`` and ``config["showlegend"]`` are lifted
+    into it **only** when the corresponding nested member is genuinely absent
+    (an explicit nested ``showlegend: false`` or ``title: ""`` wins). Config-level
+    ``xaxis`` / ``yaxis`` stay RESERVED and are never lifted (recorded on
+    ``models/types.py::GraphConfigDict``). ``layout`` is ``None`` when there is
+    no nested layout and no liftable fallback. The stored ``config`` is served
+    unchanged in ``config``. The ``json_schema_extra`` example's ``layout`` is
+    such a projected value.
 
     ``total_rows`` is the graph's **true, untruncated** row count, reported
     from a ``COUNT(*)`` query rather than the length of the (possibly bounded)

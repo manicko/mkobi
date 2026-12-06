@@ -110,13 +110,17 @@ class ProcessingConfigData(TypedDict):
 class AxisConfig(TypedDict, total=False):
     """Chart axis configuration.
 
-    ``label`` is RESERVED: the client's converter reads ``title`` only
-    (``chartConversion.ts::toLayoutAxis`` builds ``{title, type, range}``), so a
-    stored ``label`` survives the wire and is dropped by the converter.
+    The **active** axis caption key is ``title``: the client's converter reads
+    it (``chartConversion.ts::toLayoutAxis`` builds ``{title, type, range}``).
+
+    ``label`` is a **reserved compatibility field**. It is declared, validated,
+    stored and returned on the wire, but the converter never reads it, so a
+    stored ``label`` has no effect on the rendered axis. ``title`` already
+    represents the same setting; write ``title`` to caption an axis.
     """
 
     title: str
-    label: str  # RESERVED: converter reads title only
+    label: str  # RESERVED compatibility field: the converter reads title only
     range: list[float] | None
     type: str | None  # "linear", "log", "date", etc.
 
@@ -164,9 +168,12 @@ class GraphConfigDict(TypedDict, total=False):
     are read by ``ChartRenderer`` as named above. ``y`` names the metric column
     the renderer's ``config.metrics?.[0] ?? 'y'`` fallback falls back to.
     ``title`` and ``showlegend`` are the config-level twins of
-    ``ChartLayoutConfig.title`` / ``ChartLayoutConfig.showlegend``, which the
-    renderer reads off the response's ``layout`` field; they are **not** lifted
-    into that field either.
+    ``ChartLayoutConfig.title`` / ``ChartLayoutConfig.showlegend``. They act as
+    **layout fallbacks**: ``api/routes/data.py::_chart_layout`` lifts them into
+    the served ``layout`` only when the corresponding nested
+    ``config["layout"]`` member is genuinely absent (membership, not
+    falsiness). An explicit nested value -- ``showlegend: false`` or
+    ``title: ""`` -- wins, and the stored ``config`` is never mutated.
 
     RESERVED (adjudication ``D-16-1``): ``yoy``, ``secondary_y``, ``xaxis``,
     ``yaxis``, ``sort_x``, ``sort_color``. These keys are declared, validated at
@@ -174,15 +181,18 @@ class GraphConfigDict(TypedDict, total=False):
     ``src/`` or ``frontend/src/`` today. By that ruling they are deliberately
     neither deleted nor silently ignored.
 
-    ``layout`` has left the RESERVED set. Its consumer is
-    ``api/routes/data.py::get_aggregated_data_endpoint`` ->
-    ``models/data.py::GraphDataResponse.layout``, read by the client in
-    ``ChartRenderer.tsx::convertChartLayoutToPlotly``.
+    ``layout`` is the authored layout object. ``api/routes/data.py::_chart_layout``
+    projects it into ``models/data.py::GraphDataResponse.layout``, which the
+    client reads in ``ChartRenderer.tsx::convertChartLayoutToPlotly``.
 
     ``xaxis`` / ``yaxis`` stay reserved, deliberately unwired (Decision 1 of
     residual block ``R2``): the renderer reads the response's ``layout`` field
     only, nothing in this repository writes a config-level axis, and lifting
     would create a second naming path for the same value with no producer.
+
+    The axis caption inside ``xaxis`` / ``yaxis`` is ``AxisConfig.title``; its
+    sibling ``AxisConfig.label`` is a **reserved compatibility field** (see
+    ``AxisConfig``), so ``title`` remains the active caption key.
 
     ``GraphConfigModel`` (below) mirrors this vocabulary; when one gains a key
     the other must too.

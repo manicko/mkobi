@@ -125,15 +125,29 @@ than letting a blank-named graph reach the store.
 | `orientation` | `ChartRenderer` | Bar trace orientation, `"v"` (default) or `"h"` |
 | `barmode` | `ChartRenderer` | Bar grouping mode; defaults to `group` |
 | `y` | — | Names the column the renderer's `config.metrics?.[0] ?? 'y'` fallback falls back to. Not read directly |
-| `layout` | `api/routes/data.py` → `GraphDataResponse.layout` | Served to the client as stored and read by `ChartRenderer::convertChartLayoutToPlotly` |
+| `layout` | `api/routes/data.py` → `GraphDataResponse.layout` | The served layout: the nested `layout` is authoritative and the `title` / `showlegend` twins are fallbacks. Read by `ChartRenderer::convertChartLayoutToPlotly` |
 
-### Config-level twins, not lifted
+### Layout precedence: nested wins, legacy twins are fallbacks
 
-`title` and `showlegend` are the config-level twins of `ChartLayoutConfig.title` and
-`ChartLayoutConfig.showlegend`. The renderer reads the **layout** field off the
-response, not these keys, and they are **not** lifted into `layout` either. Writing
-`config.title` therefore has no effect on the rendered chart; write
-`config.layout.title`.
+`title` and `showlegend` are the config-level twins of `ChartLayoutConfig.title`
+and `ChartLayoutConfig.showlegend`. The nested `config.layout` object is
+authoritative. The server (`api/routes/data.py::_chart_layout`) lifts these two
+top-level twins into the served `layout` **only** when the corresponding nested
+member is absent:
+
+| Stored config | Served `layout` |
+| ------------- | --------------- |
+| `{"layout": {"title": "A"}, "title": "B"}` | `{"title": "A"}` — the nested title wins |
+| `{"layout": {"showlegend": false}, "showlegend": true}` | `{"showlegend": false}` — `false` is a value |
+| `{"layout": {"title": ""}, "title": "B"}` | `{"title": ""}` — an empty title is a value |
+| `{"title": "B", "showlegend": false}` | `{"title": "B", "showlegend": false}` — no layout, so both lift |
+
+Absence is decided by **key membership**, never by truthiness, so `showlegend:
+false` and `title: ""` are explicit values that win. The stored `config` is
+never mutated: `GraphDataResponse.config` still carries the full round trip.
+`xaxis` / `yaxis` at the config level are **not** lifted (see the reserved set
+below). This is a served-view change only: a graph that previously stored
+`config.title` with no nested layout now renders that title.
 
 ### Reserved keys
 
@@ -156,6 +170,12 @@ boundary accepts it, not that anything reads it.
 wired**, because the renderer reads axis configuration from the **served `layout` field
 only** and nothing in this repository can write a config-level axis. Lifting them into
 `layout` would create a second naming path for the same value with no producer.
+
+The axis caption inside a `layout` `xaxis` / `yaxis` object is `AxisConfig.title`.
+Its sibling `AxisConfig.label` is a **reserved compatibility field**: it is accepted,
+stored and returned on the wire, but `chartConversion.ts::toLayoutAxis` reads only
+`title` / `type` / `range`, so a stored `label` has no effect on the rendered axis.
+`title` is the active caption key; write `title` to caption an axis.
 
 ### The axis and measure rules, stated correctly
 

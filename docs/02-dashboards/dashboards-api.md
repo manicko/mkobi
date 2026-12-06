@@ -710,9 +710,13 @@ untruncated counts alongside the bounded rows:
   empty default, so neither is in the OpenAPI `required` list. These are **not**
   `config["metrics"]` / `config["x"]`, which are the operator's pre-alias input; a
   client reading the served names applies no `_{metric_agg}` suffix rule to them.
-- `GraphDataResponse.layout` — the graph's stored `config["layout"]`, served as
-  stored, or `null` when none was stored. **Not** a merge of the config-level
-  `title` / `showlegend` / `xaxis` / `yaxis` twins.
+- `GraphDataResponse.layout` — the graph's served layout. The nested
+  `config["layout"]` is authoritative; the legacy top-level `config["title"]` and
+  `config["showlegend"]` are lifted **only** when the corresponding nested
+  member is absent, so an explicit nested `showlegend: false` or `title: ""`
+  wins. Config-level `xaxis` / `yaxis` are never lifted. `null` when there is no
+  nested layout and no liftable fallback. The stored `config` is served
+  unchanged in `GraphDataResponse.config`.
 - `GraphDataResponse.config` — the graph's stored `config` object, unchanged.
 - `AggregatedDataResponse.total_rows` — the dashboard-wide true row count.
 - `AggregatedDataResponse.truncated` — true when any graph was bounded.

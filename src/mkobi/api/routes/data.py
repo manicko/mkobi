@@ -58,19 +58,39 @@ def _flatten_points(
 
 
 def _chart_layout(config: dict[str, object]) -> ChartLayoutConfig | None:
-    """Return the graph's stored ``config["layout"]``, or ``None``.
+    """Project the graph's served ``layout`` from its stored ``config``.
 
-    The stored value is served as stored: only the container shape is checked
-    here, and member types are left to Pydantic. ``GraphDataResponse`` validates
-    the members, and the identical stored value is already validated by
-    ``GraphRead`` on the graph read path, so this check cannot newly reject a
-    value the product accepts elsewhere. The one ``cast`` is therefore a
-    documented narrowing of the container, not a blind pass-through.
+    The nested ``config["layout"]`` is authoritative. The legacy top-level
+    ``config["title"]`` and ``config["showlegend"]`` are lifted into the served
+    layout **only** when the corresponding nested member is genuinely absent.
+    Absence is a membership test on the mapping, never a truthiness test: an
+    explicit nested ``showlegend: false`` or ``title: ""`` is a value and wins.
+    A top-level fallback whose value is ``None`` is not lifted, because
+    ``None`` is not a layout member the ``ChartLayoutConfig`` contract declares.
+
+    The stored ``config`` is never mutated: a fresh projection dict is built and
+    returned. When the projection is empty -- no nested layout and no liftable
+    fallback -- ``None`` is served.
+
+    Member types are left to Pydantic: ``GraphDataResponse`` validates the
+    returned members, and the identical stored layout value is already validated
+    by ``GraphRead`` on the graph read path, so this cannot newly reject a value
+    the product accepts elsewhere. The final ``cast`` is therefore a documented
+    narrowing of the container, not a blind pass-through.
     """
-    layout = config.get("layout")
-    if isinstance(layout, dict):
-        return cast(ChartLayoutConfig, layout)
-    return None
+    nested = config.get("layout")
+    projected: dict[str, object] = {}
+    if isinstance(nested, dict):
+        projected.update(nested)
+
+    if "title" not in projected and config.get("title") is not None:
+        projected["title"] = config["title"]
+    if "showlegend" not in projected and config.get("showlegend") is not None:
+        projected["showlegend"] = config["showlegend"]
+
+    if not projected:
+        return None
+    return cast(ChartLayoutConfig, projected)
 
 
 @router.get(
@@ -115,9 +135,11 @@ async def get_aggregated_data_endpoint(
               "returned_rows": 1,
               "total_rows": 5000,
               "rows_truncated": True,
-              # The graph's stored ``config["layout"]``, served as stored, or
-              # None. NOT a merge of the config-level title/showlegend/xaxis/
-              # yaxis twins, which stay RESERVED and unwired.
+              # The graph's served layout. The stored ``config["layout"]`` is
+              # authoritative; the legacy top-level ``config["title"]`` and
+              # ``config["showlegend"]`` are lifted only when the nested member
+              # is absent. Config-level ``xaxis`` / ``yaxis`` stay RESERVED and
+              # are never lifted.
               "layout": {"title": "Sales by Category"},
               # The graph's stored ``config``, unchanged.
               "config": {"x": "category", "metrics": ["revenue"]}

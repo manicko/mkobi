@@ -40,7 +40,7 @@ from mkobi.models.enums import DashboardPermission
 from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.graph_service import GraphService
 from mkobi.db.repositories.graph_repo import GraphRepository
-from mkobi.models.graph import GraphCreate, GraphRead
+from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
 from mkobi.utils.exceptions import AppException
 
 
@@ -194,6 +194,88 @@ async def _setup_dashboard_with_two_layout_graphs(
     await async_db_session.commit()
 
     return dashboard.id, graph_a.id, graph_b.id
+
+
+async def _setup_dashboard_with_layout_precedence_graphs(
+    async_db_session, owner_id: UUID
+) -> tuple[UUID, dict[str, UUID]]:
+    """Create a dashboard with one graph per layout-precedence case.
+
+    Each graph stores a distinct ``config`` so the served ``layout`` can be
+    asserted against the documented precedence rule. No aggregate rows are
+    stored: the projection in ``_chart_layout`` does not depend on them.
+
+    Returns ``(dashboard_id, graph_ids)`` keyed by case name.
+    """
+    ds = DashboardService(DashboardRepository(), AccessRepository())
+    dashboard = await ds.create_dashboard(
+        name=f"layout-precedence-{uuid4().hex[:8]}",
+        config={"graph_types": ["bar"]},
+        owner_id=owner_id,
+        db=async_db_session,
+    )
+
+    graph_service = GraphService(GraphRepository())
+    configs: dict[str, dict[str, object]] = {
+        # Both nested members win over the top-level twins, including a false
+        # nested showlegend.
+        "nested_wins": {
+            "title": "Top-level title",
+            "showlegend": True,
+            "layout": {"title": "Nested title", "showlegend": False},
+        },
+        # An explicit empty nested title is a value and wins over the fallback.
+        "nested_empty_title": {
+            "title": "Top-level title",
+            "layout": {"title": ""},
+        },
+        # A config-level axis key is never lifted; the nested axis is served and
+        # its reserved ``label`` does not displace the active ``title``.
+        "reserved_label": {
+            "layout": {
+                "title": "Active title",
+                "xaxis": {"title": "Active x", "label": "Reserved label"},
+            },
+        },
+        # No nested layout at all: both top-level fallbacks are lifted.
+        "layout_free_fallback": {
+            "title": "Fallback title",
+            "showlegend": False,
+        },
+        # A partial nested layout keeps its members and receives only the
+        # absent fallbacks.
+        "partial_nested_fallback": {
+            "title": "Fallback title",
+            "showlegend": True,
+            "layout": {"height": 300},
+        },
+    }
+
+    graph_ids: dict[str, UUID] = {}
+    for case, config in configs.items():
+        graph = await graph_service.create(
+            GraphCreate(
+                name=f"layout-{case}-{uuid4().hex[:8]}",
+                type="bar",
+                dashboard_id=dashboard.id,
+                config=config,
+                dimensions=["category"],
+                metrics=["revenue"],
+            ),
+            db=async_db_session,
+        )
+        graph_ids[case] = graph.id
+
+    await AccessRepository().grant_access(
+        db=async_db_session,
+        user_id=owner_id,
+        dashboard_id=dashboard.id,
+        permission=DashboardPermission.VIEW,
+    )
+    await async_db_session.commit()
+
+    return dashboard.id, graph_ids
+
 
 
 # Graph A's stored layout, written out by hand rather than derived from
@@ -527,9 +609,8 @@ class TestAggregateResponseShape:
 
         Structural comparison against the expected keys, not an incidental
         ordering snapshot. This fixture's graph stores ``config={"title":
-        "Revenue"}`` with no ``layout`` key, so ``layout`` stays ``None`` even
-        though the field is now populated from the stored config on every
-        response.
+        "Revenue"}`` with no nested ``layout``, so the top-level ``title`` is
+        lifted into the served ``layout`` while the raw ``config`` is unchanged.
         """
         dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
             async_db_session, test_user["id"], rows=2
@@ -556,7 +637,8 @@ class TestAggregateResponseShape:
         assert graph["metrics"] == ["revenue"]
         assert graph["dimensions"] == ["category"]
         assert graph["config"] == {"title": "Revenue"}
-        assert graph["layout"] is None
+        # No nested layout: the legacy top-level title is lifted.
+        assert graph["layout"] == {"title": "Revenue"}
         # Two stored rows: under both caps, so nothing is truncated.
         assert body["truncated"] is False
         assert body["total_rows"] == 2
@@ -932,13 +1014,16 @@ class TestServedRowKeys:
 
 
 class TestServedGraphLayout:
-    """CHT-006: the served ``layout`` is the graph's stored ``config["layout"]``.
+    """The served ``layout`` is a precedence projection of the stored config.
 
-    Both construction sites in ``get_aggregated_data_endpoint`` pass it, so a
-    stored layout reaches the client. Decision 1 of residual block ``R2`` serves
-    that column **verbatim**: config-level ``xaxis`` / ``yaxis`` / ``title`` /
-    ``showlegend`` are not lifted into it, and that non-lifting is pinned here
-    so a later block that does lift fails loudly.
+    Both construction sites in ``get_aggregated_data_endpoint`` project the
+    layout through ``_chart_layout``. The nested ``config["layout"]`` is
+    authoritative; the legacy top-level ``config["title"]`` and
+    ``config["showlegend"]`` are lifted **only** when the corresponding nested
+    member is genuinely absent, with membership (not truthiness) deciding
+    absence. An explicit nested ``showlegend: false`` or ``title: ""`` wins.
+    Config-level ``xaxis`` / ``yaxis`` stay reserved and are never lifted. The
+    stored ``config`` is always served unchanged.
     """
 
     async def test_single_graph_branch_serves_the_stored_layout_verbatim(
@@ -985,7 +1070,12 @@ class TestServedGraphLayout:
     async def test_config_level_axis_keys_are_not_lifted_into_layout(
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
     ) -> None:
-        """Graph B's ``config["xaxis"]`` is served in ``config`` but not lifted."""
+        """Graph B's config-level ``xaxis`` / ``yaxis`` stay out of ``layout``.
+
+        Axis keys remain deliberately unwired (Decision 1 of residual block
+        ``R2``): graph B stores only config-level axes and no title/showlegend,
+        so the projection has nothing to lift and stays ``None``.
+        """
         dashboard_id, _graph_a_id, graph_b_id = (
             await _setup_dashboard_with_two_layout_graphs(
                 async_db_session, test_user["id"]
@@ -1004,8 +1094,169 @@ class TestServedGraphLayout:
             "title": "Config X",
             "type": "category",
         }
-        # ... and Decision 1 means it is deliberately not lifted into layout.
+        # ... and it is deliberately not lifted into layout.
         assert graph["layout"] is None
+
+    async def test_nested_layout_wins_over_top_level_twins(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A nested title and ``showlegend: false`` win over the top-level twins."""
+        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
+            async_db_session, test_user["id"]
+        )
+        graph_id = graph_ids["nested_wins"]
+
+        response = await authenticated_client.get(
+            "/data/aggregated",
+            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        graph = response.json()["graphs"][0]
+
+        assert graph["layout"] == {"title": "Nested title", "showlegend": False}
+        # The raw config still carries the overridden top-level twins untouched.
+        assert graph["config"] == {
+            "title": "Top-level title",
+            "showlegend": True,
+            "layout": {"title": "Nested title", "showlegend": False},
+        }
+
+    async def test_empty_nested_title_wins_over_top_level_title(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """An explicit empty nested title is a value, not an absence."""
+        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
+            async_db_session, test_user["id"]
+        )
+        graph_id = graph_ids["nested_empty_title"]
+
+        response = await authenticated_client.get(
+            "/data/aggregated",
+            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        graph = response.json()["graphs"][0]
+
+        assert graph["layout"] == {"title": ""}
+        assert graph["config"] == {
+            "title": "Top-level title",
+            "layout": {"title": ""},
+        }
+
+    async def test_layout_free_config_lifts_title_and_showlegend(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """With no nested layout, both top-level fallbacks are lifted."""
+        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
+            async_db_session, test_user["id"]
+        )
+        graph_id = graph_ids["layout_free_fallback"]
+
+        response = await authenticated_client.get(
+            "/data/aggregated",
+            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        graph = response.json()["graphs"][0]
+
+        assert graph["layout"] == {"title": "Fallback title", "showlegend": False}
+        assert graph["config"] == {
+            "title": "Fallback title",
+            "showlegend": False,
+        }
+
+    async def test_partial_nested_layout_receives_only_absent_fallbacks(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A nested layout keeps its members and gains only the absent fallbacks."""
+        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
+            async_db_session, test_user["id"]
+        )
+        graph_id = graph_ids["partial_nested_fallback"]
+
+        response = await authenticated_client.get(
+            "/data/aggregated",
+            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        graph = response.json()["graphs"][0]
+
+        assert graph["layout"] == {
+            "height": 300,
+            "title": "Fallback title",
+            "showlegend": True,
+        }
+
+    async def test_reserved_axis_label_leaves_active_title_unchanged(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A reserved axis ``label`` never displaces the active axis ``title``."""
+        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
+            async_db_session, test_user["id"]
+        )
+        graph_id = graph_ids["reserved_label"]
+
+        response = await authenticated_client.get(
+            "/data/aggregated",
+            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        graph = response.json()["graphs"][0]
+
+        # The reserved label survives the wire ...
+        assert graph["layout"]["xaxis"]["label"] == "Reserved label"
+        # ... and the active caption is still the layout/axis ``title``.
+        assert graph["layout"]["title"] == "Active title"
+        assert graph["layout"]["xaxis"]["title"] == "Active x"
+        assert graph["layout"] == {
+            "title": "Active title",
+            "xaxis": {"title": "Active x", "label": "Reserved label"},
+        }
+
+    async def test_config_round_trip_serves_precedence_and_preserves_raw_config(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """Write/read/update/read: the served layout follows the rule, config round-trips."""
+        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
+            async_db_session, test_user["id"]
+        )
+        graph_id = graph_ids["nested_wins"]
+        params = {"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)}
+
+        first = await authenticated_client.get("/data/aggregated", params=params)
+        assert first.status_code == status.HTTP_200_OK
+        first_graph = first.json()["graphs"][0]
+        assert first_graph["layout"] == {
+            "title": "Nested title",
+            "showlegend": False,
+        }
+        assert first_graph["config"] == {
+            "title": "Top-level title",
+            "showlegend": True,
+            "layout": {"title": "Nested title", "showlegend": False},
+        }
+
+        # Replace the nested layout as the client's read-modify-write would,
+        # keeping the legacy twins that must remain inert.
+        updated_config: dict[str, object] = {
+            "title": "Top-level title",
+            "showlegend": True,
+            "layout": {"title": "Updated nested title", "showlegend": True},
+        }
+        await GraphService(GraphRepository()).update(
+            graph_id,
+            GraphUpdate(config=updated_config),
+            db=async_db_session,
+        )
+
+        second = await authenticated_client.get("/data/aggregated", params=params)
+        assert second.status_code == status.HTTP_200_OK
+        second_graph = second.json()["graphs"][0]
+        assert second_graph["layout"] == {
+            "title": "Updated nested title",
+            "showlegend": True,
+        }
+        assert second_graph["config"] == updated_config
 
 
 class TestAggregateGraphScoping:
