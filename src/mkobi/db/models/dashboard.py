@@ -164,4 +164,4 @@ class Dashboard(Base):
         return f"<Dashboard id={self.id} name={self.name}>"
 
     def __str__(self) -> str:
-        return self.name
+        return str(self.name)

@@ -1,7 +1,7 @@
 """Global filters model."""
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4, UUID
 
 from sqlalchemy import (
@@ -19,6 +19,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mkobi.db.base import Base
 from mkobi.models.enums import FilterType
+
+if TYPE_CHECKING:
+    from mkobi.db.models.dashboard import Dashboard
 
 
 class Filter(Base):
@@ -65,7 +68,7 @@ class Filter(Base):
     )
 
     # Relationship with dashboards through intermediate table
-    dashboards: Mapped[list["Dashboard"]] = relationship(  # type: ignore[name-defined]
+    dashboards: Mapped[list["Dashboard"]] = relationship(
         "Dashboard",
         secondary="dashboard_filters",
         back_populates="filters",
@@ -76,7 +79,7 @@ class Filter(Base):
         return f"<Filter id={self.id} name={self.name} type={self.type.value}>"
 
     def __str__(self) -> str:
-        return self.name
+        return str(self.name)
 
 
 # Intermediate table for many-to-many relationship between dashboards and filters

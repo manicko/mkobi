@@ -114,4 +114,4 @@ class User(Base):
         return f"<User id={self.id} email={self.email} role={self.role.value}>"
 
     def __str__(self) -> str:
-        return self.email
+        return str(self.email)

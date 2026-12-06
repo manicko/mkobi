@@ -1,7 +1,7 @@
 """Processing configuration model for dashboards."""
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -13,6 +13,9 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mkobi.db.base import Base
+
+if TYPE_CHECKING:
+    from mkobi.db.models.dashboard import Dashboard
 
 
 class ProcessingConfig(Base):
@@ -43,7 +46,7 @@ class ProcessingConfig(Base):
     )
 
     # Relationship with dashboard
-    dashboard: Mapped["Dashboard"] = relationship(  # type: ignore[name-defined]
+    dashboard: Mapped["Dashboard"] = relationship(
         "Dashboard",
         back_populates="processing_config",
         lazy="selectin",
