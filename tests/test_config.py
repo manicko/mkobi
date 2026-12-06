@@ -1353,7 +1353,7 @@ class TestStagingParityWithProduction(TestSettingsBase):
     """CFG-112: staging is refused exactly as production by every posture guard.
 
     ``staging`` is a declared, reachable tier and now inherits the production
-    guard set through the single ``_requires_production_guards`` predicate. Each
+    guard set through the single ``requires_production_guards`` predicate. Each
     test mirrors its production counterpart, setting the SAME required variables
     so the only difference is the ``ENV`` tier.
     """
@@ -1396,6 +1396,68 @@ class TestStagingParityWithProduction(TestSettingsBase):
         clear_config_cache()
         with pytest.raises(ValueError, match="Placeholder CORS origins not allowed in production"):
             Settings()
+
+
+class TestCreateAppCorsGuard(TestSettingsBase):
+    """CFG-202: the app factory refuses an empty origin list in guarded tiers.
+
+    The emptiness refusal is an application-factory concern, not a Settings one:
+    ``TestProductionServiceSettingsSurface.test_production_settings_without_cors_origins_fail_closed``
+    pins that model-only construction with ``cors_origins == []`` still succeeds
+    for a guarded tier. Only ``create_app`` upgrades that deny-all default to a
+    startup refusal, and it does so for staging exactly as for production via the
+    same public predicate the Settings validators use.
+    """
+
+    # Values strong enough for every guarded-tier validator, so a CORS refusal
+    # is never shadowed by a credential refusal when the rest of the process
+    # environment (including an ignored ``.env``) is not under test control.
+    _GUARDED_TIER_ENVIRONMENT = {
+        "DEBUG": "false",
+        "DATABASE__PASSWORD": "StrongDbP@ssw0rd123!",
+        "DATABASE__ADMIN_PASSWORD": "StrongAdminP@ss123!",
+        "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
+        "ADMIN_USERNAME": "prodadmin",
+        "ADMIN_PASSWORD": "StrongP@ss1",
+    }
+
+    def _build_app(self, monkeypatch, environment: str, cors_origins: str):
+        """Build the app through the real factory at the requested tier."""
+        from mkobi.app import create_app
+        from mkobi.config import clear_config_cache
+
+        monkeypatch.setenv("ENV", environment)
+        for name, value in self._GUARDED_TIER_ENVIRONMENT.items():
+            monkeypatch.setenv(name, value)
+        # The empty-list case is passed explicitly rather than by deleting the
+        # variable: an ambient CORS_ORIGINS must not be able to turn a refusal
+        # test green.
+        monkeypatch.setenv("CORS_ORIGINS", cors_origins)
+        clear_config_cache()
+        return create_app()
+
+    @pytest.mark.parametrize("environment", ["staging", "production"])
+    def test_empty_origins_refused(self, monkeypatch, environment):
+        """Empty origins are refused at every guarded tier, not only production."""
+        with pytest.raises(
+            ValueError,
+            match=f"CORS origins must be configured for {environment}",
+        ):
+            self._build_app(monkeypatch, environment, "[]")
+
+    @pytest.mark.parametrize("environment", ["staging", "production"])
+    def test_explicit_origin_accepted(self, monkeypatch, environment):
+        """An explicitly configured origin satisfies the guarded-tier gate."""
+        application = self._build_app(
+            monkeypatch, environment, '["https://service.example.com"]'
+        )
+        assert application is not None
+
+    @pytest.mark.parametrize("environment", ["development", "test"])
+    def test_unguarded_tiers_accept_empty_origins(self, monkeypatch, environment):
+        """Development and test keep their deny-all default and still start."""
+        application = self._build_app(monkeypatch, environment, "[]")
+        assert application is not None
 
 
 class TestCORsOriginUrlValidation(TestSettingsBase):

@@ -340,7 +340,7 @@ honoured.
 
 The application **refuses to start in production and staging** if known-weak
 credentials are detected. Every guard below is gated on the resolved tier being
-`production` or `staging` (see `_requires_production_guards` in `config.py`); outside
+`production` or `staging` (see `requires_production_guards` in `config.py`); outside
 those tiers the same values are permitted and only a warning is logged.
 
 The base compose file (`docker/docker-compose.yml`) pins `ENV: production` as a
@@ -362,7 +362,7 @@ The predicates live in `config.py` as `is_weak_admin_username()` and
 `is_weak_admin_password()`, and the bootstrap path in
 `DatabaseStarter.ensure_admin_user()` now calls the same two functions, so the two
 copies cannot drift apart. They do **not** behave identically, by design: the config-level
-guard uses `_requires_production_guards()` (both `PRODUCTION` and `STAGING`), while the
+guard uses `requires_production_guards()` (both `PRODUCTION` and `STAGING`), while the
 starter guard checks `== EnvironmentEnum.PRODUCTION` directly, so only the config-level
 guard raises in staging; the starter's defense-in-depth raise fires only in production.
 
@@ -414,7 +414,7 @@ In development and test, default credentials are permitted but a warning is logg
   cannot be reached.
 - `Settings.validate_production_credentials()` adds a refusal for a
   `change_me` prefix on the same field in production **and staging** (both are
-  covered by `_requires_production_guards`).
+  covered by `requires_production_guards`).
 - The base compose file uses `${JWT__SECRET_KEY:?...}`, which aborts interpolation when
   the variable is absent.
 

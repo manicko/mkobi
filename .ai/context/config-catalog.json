@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-04T02:46:50Z",
+  "generated_at": "2026-12-06T18:47:52Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -3250,7 +3250,7 @@
       "reason": "Read-only aliases of upload.temp_dir, upload.lazy_threshold_mb and logging.level / logging.log_file; the field record is authoritative."
     },
     {
-      "concept": "Settings internal predicates (has_finite_lock_wait, _requires_production_guards)",
+      "concept": "Settings internal predicates (has_finite_lock_wait, requires_production_guards)",
       "classification": "internal",
       "owner": "mkobi.config",
       "source": "src/mkobi/config.py",

@@ -271,11 +271,17 @@ def create_app() -> FastAPI:
         logger.error("JWT secret key is not configured. Set JWT__SECRET_KEY environment variable.")
         raise ValueError("JWT_SECRET_KEY must be set")
 
-    # Validate CORS configuration for production
-    if config.environment == EnvironmentEnum.PRODUCTION:
-        if not config.cors_origins:
-            logger.error("CORS origins must be set in production environment")
-            raise ValueError("CORS origins must be configured for production")
+    # Refuse an empty CORS origin list in every guarded tier. The predicate is
+    # the same one the Settings validators use, so staging cannot drift below
+    # production for this posture rule (CFG-202).
+    if config.requires_production_guards and not config.cors_origins:
+        logger.error(
+            "CORS origins must be set in %s environment",
+            config.environment.value,
+        )
+        raise ValueError(
+            f"CORS origins must be configured for {config.environment.value}"
+        )
 
     # The three document URLs are gated together in the production tier. They
     # share one condition so the machine-readable /openapi.json cannot be left

@@ -242,7 +242,7 @@ _EXCLUSIONS: tuple[dict[str, str], ...] = (
         "reason": "Lowercase aliases of TEST_DATABASE_URL / TEST_ADMIN_DATABASE_URL.",
     },
     {
-        "concept": "Settings internal predicates (has_finite_lock_wait, _requires_production_guards)",
+        "concept": "Settings internal predicates (has_finite_lock_wait, requires_production_guards)",
         "classification": "internal",
         "owner": "mkobi.config",
         "source": "src/mkobi/config.py",

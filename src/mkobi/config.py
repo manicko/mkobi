@@ -1767,12 +1767,16 @@ class Settings(BaseSettings):
     )
 
     @property
-    def _requires_production_guards(self) -> bool:
+    def requires_production_guards(self) -> bool:
         """Return True when the resolved tier must carry the production guard set.
 
         `staging` is a declared, reachable tier that must be guarded exactly as
         production: it is a deployment step below production and inherits the same
         posture requirements. Defined once so the gate sites cannot drift apart.
+
+        Public because the application factory has to apply the same tier decision
+        the validators use; a private spelling would force it to re-implement the
+        membership test or reach across the underscore.
         """
         return self.environment in (
             EnvironmentEnum.PRODUCTION,
@@ -1804,7 +1808,7 @@ class Settings(BaseSettings):
         In production, default credentials are a security risk.
         This validator ensures they are explicitly set via environment variables.
         """
-        if self._requires_production_guards:
+        if self.requires_production_guards:
             # Reject an unusable username without echoing the value. The
             # exact-weak-member case keeps its established diagnosis; the
             # unset/placeholder case gets a distinct one that names the real
@@ -1861,7 +1865,7 @@ class Settings(BaseSettings):
         Debug mode exposes sensitive information and should never be enabled
         in production environments for security reasons.
         """
-        if self.debug and self._requires_production_guards:
+        if self.debug and self.requires_production_guards:
             raise ValueError("debug=True is not allowed in production environment")
         return self
 
@@ -1873,7 +1877,7 @@ class Settings(BaseSettings):
         lead to misconfigured CORS and should be rejected with an error.
         Development and test environments allow these for local workflows.
         """
-        if self._requires_production_guards:
+        if self.requires_production_guards:
             invalid_origins = [
                 origin for origin in self.cors_origins
                 if origin in CorsOriginsPlaceholder.values()
@@ -1893,7 +1897,7 @@ class Settings(BaseSettings):
         database passwords and JWT secrets. Fails fast on startup rather
         than allowing a production deployment with compromised credentials.
         """
-        if self._requires_production_guards:
+        if self.requires_production_guards:
             # Check database password against known-weak values.
             # The exact-set membership test stays first so an exact weak member
             # keeps its established message.
@@ -2116,7 +2120,7 @@ class Settings(BaseSettings):
         drift from the production guards; the placeholder prefix clause is applied
         too, which is what makes the shipped CHANGE_ME_* values visible here.
         """
-        if self._requires_production_guards:
+        if self.requires_production_guards:
             return
 
         # Check database password against known-weak and placeholder values.
@@ -2160,13 +2164,13 @@ class Settings(BaseSettings):
         Raises ValueError in production if password is missing or is a placeholder.
         """
         if not self.database.password:
-            if self._requires_production_guards:
+            if self.requires_production_guards:
                 raise ValueError(
                     "DATABASE__PASSWORD is required in production. "
                     "Set DATABASE__PASSWORD environment variable."
                 )
             return None
-        if self._requires_production_guards:
+        if self.requires_production_guards:
             if is_weak_credential(self.database.password, WEAK_PASSWORDS):
                 raise ValueError(
                     "DATABASE__PASSWORD is a known placeholder value. "
