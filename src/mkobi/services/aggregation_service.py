@@ -84,6 +84,59 @@ def _coerce_dim_value(value: Any) -> str | int | float | bool | None:
     return str(value)
 
 
+# Bounds for the declared-field preflight detail. The durable column is
+# ``processing_logs.detail`` (``String(1000)``); both the chart list and each
+# chart's field list are capped so the composed detail stays small before the
+# write-time cap.
+_MAX_MISSING_CHART_NAMES = 20
+_MAX_MISSING_FIELD_NAMES_PER_GRAPH = 10
+
+
+def _missing_declared_fields_detail(
+    missing_by_graph: list[tuple[str, list[str]]],
+) -> str:
+    """Build the failure detail for charts whose declared fields are absent.
+
+    A declared graph dimension or metric that does not exist in the
+    post-transform frame is a configuration/data mismatch: the chart cannot be
+    built from this upload as it is configured. The run fails before either
+    write table is cleared, so the previously published aggregate rows and
+    filter options are preserved, and this detail names every affected chart and
+    the fields each one is missing. It carries identifiers only -- never file
+    contents.
+
+    The output is deterministic: charts are listed in sorted name order and each
+    chart's fields are sorted. Both lists are bounded so the composed detail
+    fits ``processing_logs.detail`` (``String(1000)``).
+
+    Args:
+        missing_by_graph: ``(graph_name, missing_field_names)`` pairs, one per
+            chart that declares at least one absent field.
+
+    Returns:
+        A bounded, human-readable detail naming the affected charts and fields.
+    """
+    ordered = sorted(missing_by_graph, key=lambda item: item[0])
+    shown_charts = ordered[:_MAX_MISSING_CHART_NAMES]
+    parts: list[str] = []
+    for graph_name, fields in shown_charts:
+        ordered_fields = sorted(fields)
+        shown_fields = ordered_fields[:_MAX_MISSING_FIELD_NAMES_PER_GRAPH]
+        field_text = ", ".join(f"'{name}'" for name in shown_fields)
+        remaining_fields = len(ordered_fields) - len(shown_fields)
+        if remaining_fields > 0:
+            field_text = f"{field_text}, and {remaining_fields} more"
+        parts.append(f"chart '{graph_name}' is missing {field_text}")
+    summary = "; ".join(parts)
+    remaining_charts = len(ordered) - len(shown_charts)
+    if remaining_charts > 0:
+        summary = f"{summary}; and {remaining_charts} more chart(s)"
+    return (
+        "Declared chart fields are absent from the transformed data: "
+        f"{summary}. The upload was not applied; existing data was kept."
+    )
+
+
 class AggregationService:
     """Service for aggregating data for dashboard graphs.
 
@@ -149,12 +202,6 @@ class AggregationService:
             if missing:
                 missing_by_graph.append((graph.name, missing))
         if missing_by_graph:
-            # Imported lazily: the worker owns the durable failure detail and
-            # imports this module lazily in turn, so a module-level import here
-            # would form a cycle. Mirrors the lazy worker import in
-            # ``services/file_processing.py``.
-            from mkobi.workers.data_worker import _missing_declared_fields_detail
-
             raise AppException(
                 code=ErrorCode.PROCESSING_EMPTY_SELECTION,
                 detail=_missing_declared_fields_detail(missing_by_graph),

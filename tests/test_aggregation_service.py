@@ -10,7 +10,13 @@ import pytest
 
 from mkobi.models.enums import AggregationFunctionEnum, ErrorCode
 from mkobi.models.filters import FilterRead
-from mkobi.services.aggregation_service import AggregationService, _coerce_dim_value
+from mkobi.services.aggregation_service import (
+    _MAX_MISSING_CHART_NAMES,
+    _MAX_MISSING_FIELD_NAMES_PER_GRAPH,
+    AggregationService,
+    _coerce_dim_value,
+    _missing_declared_fields_detail,
+)
 from mkobi.utils.exceptions import AppException
 
 
@@ -847,3 +853,75 @@ class TestCoerceDimValue:
             AggregationService.extract_filter_values
         )
         assert hints["return"] == dict[str, list[str | int | float | bool]]
+
+
+class TestMissingDeclaredFieldsDetail:
+    """DP-202: the declared-field preflight detail is deterministic and bounded.
+
+    The service composes the durable failure detail for charts whose declared
+    dimensions or metrics are absent from the transformed frame. It must name
+    charts and fields deterministically (sorted), cap both lists, and carry only
+    identifiers -- never file contents.
+    """
+
+    def test_charts_and_fields_are_sorted(self) -> None:
+        """Unsorted input yields sorted chart names and sorted field names."""
+        detail = _missing_declared_fields_detail(
+            [
+                ("Zeta Chart", ["sales", "category"]),
+                ("Alpha Chart", ["profit"]),
+            ]
+        )
+
+        assert detail.index("Alpha Chart") < detail.index("Zeta Chart")
+        assert detail.index("'category'") < detail.index("'sales'")
+        # The deterministic ORDER of the two named fields is preserved.
+        assert "chart 'Zeta Chart' is missing 'category', 'sales'" in detail
+
+    def test_per_chart_field_cap(self) -> None:
+        """Only the first N fields per chart are shown; the remainder is counted."""
+        fields = [f"field_{i:02d}" for i in range(_MAX_MISSING_FIELD_NAMES_PER_GRAPH + 3)]
+
+        detail = _missing_declared_fields_detail([("Capped Chart", fields)])
+
+        shown = fields[:_MAX_MISSING_FIELD_NAMES_PER_GRAPH]
+        # Every shown field is named; the last field is not.
+        assert all(f"'{name}'" in detail for name in shown)
+        assert f"'{fields[-1]}'" not in detail
+        assert "and 3 more" in detail
+
+    def test_chart_cap(self) -> None:
+        """Only the first N charts are shown; the remainder is counted."""
+        charts = [
+            (f"chart_{i:02d}", ["sales"])
+            for i in range(_MAX_MISSING_CHART_NAMES + 2)
+        ]
+
+        detail = _missing_declared_fields_detail(charts)
+
+        assert f"chart '{charts[0][0]}'" in detail
+        assert f"chart '{charts[_MAX_MISSING_CHART_NAMES - 1][0]}'" in detail
+        assert f"chart '{charts[_MAX_MISSING_CHART_NAMES][0]}'" not in detail
+        assert "and 2 more chart(s)" in detail
+
+    def test_identifiers_only_and_bounded(self) -> None:
+        """The detail carries identifiers only and is bounded by the caps."""
+        charts = [
+            (f"Chart {i}", [f"field_{j}" for j in range(20)]) for i in range(30)
+        ]
+        detail = _missing_declared_fields_detail(charts)
+
+        # Fixed framing sentences; identifiers only, never file contents.
+        assert detail.startswith(
+            "Declared chart fields are absent from the transformed data:"
+        )
+        assert detail.endswith(
+            "The upload was not applied; existing data was kept."
+        )
+        assert "\n" not in detail
+        # Bounded by the caps: exactly the chart cap of chart entries is named,
+        # and each names the field cap followed by a counted remainder (plus the
+        # single chart-level "and N more chart(s)" summary).
+        assert detail.count("chart '") == _MAX_MISSING_CHART_NAMES
+        assert detail.count("and 10 more") == _MAX_MISSING_CHART_NAMES + 1
+        assert detail.count("and 10 more chart(s)") == 1
