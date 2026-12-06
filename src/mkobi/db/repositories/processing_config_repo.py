@@ -11,11 +11,36 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from mkobi.db.models import processing_configs as processing_config_model
 from mkobi.interfaces.repository_interfaces import IProcessingConfigRepository
 
 logger = logging.getLogger(__name__)
+
+#: ProcessingConfig relationships no caller of this repository reads.
+#:
+#: ``dashboard`` is ``lazy="selectin"`` on the model, so an unadorned entity
+#: read materialises the owning ``Dashboard``, which is itself ``selectin`` on
+#: ``aggregated_data`` and ``graphs`` -- one settings read cascades into the
+#: retained aggregate volume. No caller reads it: ``ProcessingConfigRead``
+#: declares scalars only and the dashboard identifier is the primary key of
+#: this table. It is refused by name, matching
+#: ``dashboard_repo._metadata_only``.
+_UNUSED_RELATIONSHIPS = ("dashboard",)
+
+
+def _metadata_only() -> list[Any]:
+    """Loader options for a processing-settings metadata read.
+
+    Refuses ``ProcessingConfig.dashboard`` (see ``_UNUSED_RELATIONSHIPS``), so
+    the read stays at the settings statement and is independent of the stored
+    aggregate volume. The option is scoped to the select it decorates.
+    """
+    return [
+        raiseload(getattr(processing_config_model.ProcessingConfig, name))
+        for name in _UNUSED_RELATIONSHIPS
+    ]
 
 
 class ProcessingConfigRepository(IProcessingConfigRepository):
@@ -29,7 +54,11 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
     async def get(
         self, id: UUID, db: AsyncSession
     ) -> processing_config_model.ProcessingConfig | None:
-        """Get processing config by dashboard ID.
+        """Get processing config by dashboard ID, refusing the dashboard entity.
+
+        ``ProcessingConfigRead`` declares scalars only, so the owning dashboard
+        -- and, through it, the retained aggregate volume -- is refused (see
+        ``_metadata_only``).
 
         Args:
             id: Dashboard identifier (UUID).
@@ -40,10 +69,12 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
         """
         try:
             result = await db.execute(
-                select(processing_config_model.ProcessingConfig).where(
+                select(processing_config_model.ProcessingConfig)
+                .where(
                     processing_config_model.ProcessingConfig.dashboard_id
                     == id
                 )
+                .options(*_metadata_only())
             )
             config = result.scalar_one_or_none()
             if config:
@@ -99,10 +130,12 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
         """
         try:
             result = await db.execute(
-                select(processing_config_model.ProcessingConfig).where(
+                select(processing_config_model.ProcessingConfig)
+                .where(
                     processing_config_model.ProcessingConfig.dashboard_id
                     == id
                 )
+                .options(*_metadata_only())
             )
             config_obj = result.scalar_one_or_none()
             if not config_obj:
@@ -134,10 +167,12 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
         """
         try:
             result = await db.execute(
-                select(processing_config_model.ProcessingConfig).where(
+                select(processing_config_model.ProcessingConfig)
+                .where(
                     processing_config_model.ProcessingConfig.dashboard_id
                     == id
                 )
+                .options(*_metadata_only())
             )
             config_obj = result.scalar_one_or_none()
             if not config_obj:
@@ -168,7 +203,9 @@ class ProcessingConfigRepository(IProcessingConfigRepository):
             List of processing configs.
         """
         try:
-            query = select(processing_config_model.ProcessingConfig)
+            query = select(processing_config_model.ProcessingConfig).options(
+                *_metadata_only()
+            )
             if limit is not None:
                 query = query.offset(skip).limit(limit)
             result = await db.execute(query)

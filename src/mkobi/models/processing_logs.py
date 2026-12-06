@@ -80,6 +80,9 @@ class ProcessingLogRead(BaseModel):
 
     id: UUID
     dashboard_id: UUID | None = None
+    # Served from a joined ``dashboards.name`` scalar on every log read (see
+    # ``ProcessingLogRepository._log_projection``); the ``ProcessingLog.dashboard``
+    # entity is refused, so this is a projection, not a relationship load.
     dashboard_name: str | None = None
     status: ProcessingStatus
     message: str | None = None

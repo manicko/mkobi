@@ -11,6 +11,7 @@ from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import raiseload
 
 from mkobi.db.models import layout as layout_model
 from mkobi.interfaces.repository_interfaces import ILayoutRepository
@@ -18,6 +19,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 logger = logging.getLogger(__name__)
+
+#: Layout relationships no caller of this repository reads.
+#:
+#: ``dashboards`` is ``lazy="selectin"`` on the model, so an unadorned entity
+#: read fires a batched select for the owning dashboards. Each loaded
+#: ``Dashboard`` is itself ``selectin`` on ``aggregated_data`` and ``graphs``, so
+#: one layout read cascades into the whole retained aggregate volume. No caller
+#: reads the back-reference: ``LayoutRead`` declares scalars only, and the
+#: dashboard side of the link is queried through
+#: ``get_dashboard_ids_for_layout`` (a scalar identifier select). It is refused
+#: by name, matching ``dashboard_repo._metadata_only``, so an accidental access
+#: raises ``InvalidRequestError`` instead of silently loading.
+_UNUSED_RELATIONSHIPS = ("dashboards",)
+
+
+def _metadata_only() -> list[Any]:
+    """Loader options for a layout metadata read.
+
+    Refuses ``Layout.dashboards`` (see ``_UNUSED_RELATIONSHIPS``), so the read
+    stays at the layout statement and is independent of the stored aggregate
+    volume. The option is scoped to the select it decorates; command methods
+    keep their own refresh semantics.
+    """
+    return [
+        raiseload(getattr(layout_model.Layout, name))
+        for name in _UNUSED_RELATIONSHIPS
+    ]
 
 
 class LayoutRepository(ILayoutRepository):
@@ -29,7 +57,11 @@ class LayoutRepository(ILayoutRepository):
     """
 
     async def get(self, layout_id: UUID, db: AsyncSession) -> layout_model.Layout | None:
-        """Get layout by ID.
+        """Get layout by ID, refusing the ``dashboards`` back-reference.
+
+        ``LayoutRead`` declares scalars only, so the owning dashboards -- and,
+        through them, the retained aggregate volume -- are refused (see
+        ``_metadata_only``).
 
         Args:
             layout_id: Layout identifier (UUID).
@@ -43,7 +75,9 @@ class LayoutRepository(ILayoutRepository):
         """
         try:
             result = await db.execute(
-                select(layout_model.Layout).where(layout_model.Layout.id == layout_id)
+                select(layout_model.Layout)
+                .where(layout_model.Layout.id == layout_id)
+                .options(*_metadata_only())
             )
             layout = result.scalar_one_or_none()
             if layout:
@@ -70,7 +104,9 @@ class LayoutRepository(ILayoutRepository):
         """
         try:
             result = await db.execute(
-                select(layout_model.Layout).where(layout_model.Layout.name == name)
+                select(layout_model.Layout)
+                .where(layout_model.Layout.name == name)
+                .options(*_metadata_only())
             )
             layout = result.scalar_one_or_none()
             if layout:
@@ -87,6 +123,9 @@ class LayoutRepository(ILayoutRepository):
     ) -> list[layout_model.Layout]:
         """Get layouts, optionally bounded.
 
+        The owning dashboards are refused (see ``_metadata_only``); callers
+        serialise layout scalars only.
+
         Args:
             db: Async database session.
             limit: Optional maximum number of rows; ``None`` returns all.
@@ -99,7 +138,7 @@ class LayoutRepository(ILayoutRepository):
             SQLAlchemyError: On database error.
         """
         try:
-            query = select(layout_model.Layout)
+            query = select(layout_model.Layout).options(*_metadata_only())
             if limit is not None:
                 query = query.offset(skip).limit(limit)
             result = await db.execute(query)
@@ -141,6 +180,10 @@ class LayoutRepository(ILayoutRepository):
     ) -> layout_model.Layout | None:
         """Update layout data.
 
+        The lookup refuses ``Layout.dashboards`` and the ``refresh`` after the
+        flush re-applies the loader options recorded on the instance, so the
+        write path keeps the back-reference refused (see ``_metadata_only``).
+
         Args:
             id: Layout identifier (UUID).
             db: Async database session.
@@ -154,7 +197,9 @@ class LayoutRepository(ILayoutRepository):
         """
         try:
             result = await db.execute(
-                select(layout_model.Layout).where(layout_model.Layout.id == id)
+                select(layout_model.Layout)
+                .where(layout_model.Layout.id == id)
+                .options(*_metadata_only())
             )
             layout_obj = result.scalar_one_or_none()
             if not layout_obj:
@@ -186,7 +231,9 @@ class LayoutRepository(ILayoutRepository):
         """
         try:
             result = await db.execute(
-                select(layout_model.Layout).where(layout_model.Layout.id == id)
+                select(layout_model.Layout)
+                .where(layout_model.Layout.id == id)
+                .options(*_metadata_only())
             )
             layout_obj = result.scalar_one_or_none()
             if not layout_obj:
@@ -294,6 +341,10 @@ class LayoutRepository(ILayoutRepository):
     ) -> list[layout_model.Layout]:
         """Get layouts by dashboard IDs, optionally bounded.
 
+        The join selects the layout rows only; the ``Layout.dashboards``
+        back-reference is refused (see ``_metadata_only``), so the read does not
+        load the dashboards or their retained aggregates.
+
         Args:
             dashboard_ids: List of dashboard IDs.
             db: Async database session.
@@ -312,6 +363,7 @@ class LayoutRepository(ILayoutRepository):
                 select(layout_model.Layout)
                 .join(Dashboard, layout_model.Layout.id == Dashboard.layout_id)
                 .where(Dashboard.id.in_(dashboard_ids))
+                .options(*_metadata_only())
             )
             if limit is not None:
                 query = query.offset(skip).limit(limit)

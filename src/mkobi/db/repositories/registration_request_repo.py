@@ -5,12 +5,13 @@ registration requests in the database.
 """
 
 from uuid import UUID
-from typing import cast
+from typing import Any, cast
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from mkobi.core.logging_config import get_logger
 from mkobi.db.models.registration_request import RegistrationRequest
@@ -23,6 +24,29 @@ from mkobi.models.enums import RegistrationStatus
 from mkobi.utils.validators import canonical_email
 
 logger = get_logger(__name__)
+
+#: RegistrationRequest relationships no caller of this repository reads.
+#:
+#: ``reviewer`` is ``lazy="selectin"`` on the model, so an unadorned entity read
+#: materialises the reviewing ``User``; that ``User`` is itself ``selectin`` on
+#: its dashboards and accesses, which reach the retained aggregate volume.
+#: ``RegistrationRequestItem`` serialises the ``reviewed_by`` scalar (the
+#: foreign key), never the related user, so the relationship is refused by name,
+#: matching ``dashboard_repo._metadata_only``.
+_UNUSED_RELATIONSHIPS = ("reviewer",)
+
+
+def _metadata_only() -> list[Any]:
+    """Loader options for a registration-request metadata read.
+
+    Refuses ``RegistrationRequest.reviewer`` (see ``_UNUSED_RELATIONSHIPS``), so
+    the read stays at the request statement and is independent of the reviewer's
+    dashboard/aggregate tree. The option is scoped to the select it decorates.
+    """
+    return [
+        raiseload(getattr(RegistrationRequest, name))
+        for name in _UNUSED_RELATIONSHIPS
+    ]
 
 
 class RegistrationRequestRepository(IRegistrationRequestRepository):
@@ -104,7 +128,10 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
     async def get_by_email(
         self, email: str, db: AsyncSession
     ) -> RegistrationRequest | None:
-        """Get registration request by email.
+        """Get registration request by email, refusing the reviewer entity.
+
+        The reviewer user -- and, through it, its dashboard/aggregate tree -- is
+        refused (see ``_metadata_only``); callers read scalars only.
 
         The argument is normalized to the canonical account identity (stripped
         and lower-cased) and compared exactly with the stored canonical value
@@ -122,9 +149,9 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
         canonical = canonical_email(email)
         try:
             result = await db.execute(
-                select(RegistrationRequest).where(
-                    RegistrationRequest.email == canonical
-                )
+                select(RegistrationRequest)
+                .where(RegistrationRequest.email == canonical)
+                .options(*_metadata_only())
             )
             req = result.scalar_one_or_none()
             if req is None:
@@ -163,7 +190,10 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
     async def get_by_id(
         self, request_id: UUID, db: AsyncSession
     ) -> RegistrationRequest | None:
-        """Get registration request by ID.
+        """Get registration request by ID, refusing the reviewer entity.
+
+        The reviewer user -- and, through it, its dashboard/aggregate tree -- is
+        refused (see ``_metadata_only``); callers read scalars only.
 
         Args:
             request_id: Request identifier (UUID).
@@ -174,7 +204,9 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
         """
         try:
             result = await db.execute(
-                select(RegistrationRequest).where(RegistrationRequest.id == request_id)
+                select(RegistrationRequest)
+                .where(RegistrationRequest.id == request_id)
+                .options(*_metadata_only())
             )
             req = result.scalar_one_or_none()
             if req:
@@ -210,7 +242,9 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
         """
         try:
             result = await db.execute(
-                select(RegistrationRequest).where(RegistrationRequest.id == request_id)
+                select(RegistrationRequest)
+                .where(RegistrationRequest.id == request_id)
+                .options(*_metadata_only())
             )
             req = result.scalar_one_or_none()
             if not req:
@@ -238,6 +272,9 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
     ) -> list[RegistrationRequest]:
         """Get registration requests, optionally bounded.
 
+        The reviewer user is refused (see ``_metadata_only``); the admin item
+        serialises the ``reviewed_by`` scalar only.
+
         Args:
             db: Async database session.
             limit: Optional maximum number of rows; ``None`` returns all.
@@ -247,7 +284,7 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
             List of registration requests.
         """
         try:
-            query = select(RegistrationRequest)
+            query = select(RegistrationRequest).options(*_metadata_only())
             if limit is not None:
                 query = query.offset(skip).limit(limit)
             result = await db.execute(query)
@@ -300,6 +337,11 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
                 values["reviewed_by"] = reviewed_by
                 values["reviewed_at"] = func.now()
 
+            # The atomic claim. This conditional UPDATE ... RETURNING is the
+            # single decision point: an entity is never loaded, so the reviewer
+            # join tree is inherently not materialised here (the B18
+            # ``_metadata_only`` raiseload guards the entity SELECTs elsewhere;
+            # this path returns the claimed email as a scalar only).
             statement = (
                 update(RegistrationRequest)
                 .where(

@@ -11,11 +11,36 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from mkobi.db.models import filters as filter_model
 from mkobi.interfaces.repository_interfaces import IFilterRepository
 
 logger = logging.getLogger(__name__)
+
+#: Filter relationships no caller of this repository reads.
+#:
+#: ``dashboards`` is a ``lazy="selectin"`` many-to-many, so an unadorned entity
+#: read fires a batched select for every dashboard the filter is bound to, and
+#: each loaded ``Dashboard`` is itself ``selectin`` on ``aggregated_data`` and
+#: ``graphs`` -- one filter read cascades into the retained aggregate volume. No
+#: caller reads it: ``FilterRead`` declares scalars only, and the dashboard side
+#: of the binding is queried through ``DashboardFilterRepository`` (scalar id
+#: selects). It is refused by name, matching ``dashboard_repo._metadata_only``.
+_UNUSED_RELATIONSHIPS = ("dashboards",)
+
+
+def _metadata_only() -> list[Any]:
+    """Loader options for a filter metadata read.
+
+    Refuses ``Filter.dashboards`` (see ``_UNUSED_RELATIONSHIPS``), so the read
+    stays at the filter statement and is independent of the stored aggregate
+    volume. The option is scoped to the select it decorates.
+    """
+    return [
+        raiseload(getattr(filter_model.Filter, name))
+        for name in _UNUSED_RELATIONSHIPS
+    ]
 
 
 class FilterRepository(IFilterRepository):
@@ -27,7 +52,11 @@ class FilterRepository(IFilterRepository):
     Implements IFilterRepository interface.
     """
     async def get(self, id: UUID, db: AsyncSession) -> filter_model.Filter | None:
-        """Get filter by ID.
+        """Get filter by ID, refusing the ``dashboards`` back-reference.
+
+        ``FilterRead`` declares scalars only, so the bound dashboards -- and,
+        through them, the retained aggregate volume -- are refused (see
+        ``_metadata_only``).
 
         Args:
             id: Filter identifier (UUID).
@@ -40,7 +69,7 @@ class FilterRepository(IFilterRepository):
             result = await db.execute(
                 select(filter_model.Filter).where(
                     filter_model.Filter.id == id
-                )
+                ).options(*_metadata_only())
             )
             filter_obj = result.scalar_one_or_none()
             if filter_obj:
@@ -67,7 +96,7 @@ class FilterRepository(IFilterRepository):
             result = await db.execute(
                 select(filter_model.Filter).where(
                     filter_model.Filter.name == name
-                )
+                ).options(*_metadata_only())
             )
             filter_obj = result.scalar_one_or_none()
             if filter_obj:
@@ -105,6 +134,10 @@ class FilterRepository(IFilterRepository):
     ) -> filter_model.Filter | None:
         """Update filter data.
 
+        The lookup refuses ``Filter.dashboards`` and the ``refresh`` after the
+        flush re-applies the loader options recorded on the instance, so the
+        write path keeps the back-reference refused (see ``_metadata_only``).
+
         Args:
             id: Filter identifier (UUID).
             db: Async database session.
@@ -117,7 +150,7 @@ class FilterRepository(IFilterRepository):
             result = await db.execute(
                 select(filter_model.Filter).where(
                     filter_model.Filter.id == id
-                )
+                ).options(*_metadata_only())
             )
             filter_obj = result.scalar_one_or_none()
             if not filter_obj:
@@ -147,7 +180,7 @@ class FilterRepository(IFilterRepository):
             result = await db.execute(
                 select(filter_model.Filter).where(
                     filter_model.Filter.id == id
-                )
+                ).options(*_metadata_only())
             )
             filter_obj = result.scalar_one_or_none()
             if not filter_obj:
@@ -165,6 +198,9 @@ class FilterRepository(IFilterRepository):
     ) -> list[filter_model.Filter]:
         """Get filters, optionally bounded.
 
+        The bound dashboards are refused (see ``_metadata_only``); callers
+        serialise filter scalars only.
+
         Args:
             db: Async database session.
             limit: Optional maximum number of rows; ``None`` returns all.
@@ -174,7 +210,7 @@ class FilterRepository(IFilterRepository):
             List of filters.
         """
         try:
-            query = select(filter_model.Filter)
+            query = select(filter_model.Filter).options(*_metadata_only())
             if limit is not None:
                 query = query.offset(skip).limit(limit)
             result = await db.execute(query)

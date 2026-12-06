@@ -24,6 +24,7 @@ the ceiling named in that test's docstring.
 
 import re
 from datetime import datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -2122,4 +2123,224 @@ class TestDashboardUpdateMetadataReads:
                     )
                     await db.execute(delete(User).where(User.id == actor))
                     await db.commit()
+
+
+class TestSiblingMetadataRelationshipRefusals:
+    """The five sibling metadata/status reads stay bounded as aggregates grow.
+
+    ``Layout.dashboards``, ``Filter.dashboards``, ``ProcessingConfig.dashboard``,
+    ``ProcessingLog.dashboard`` and ``RegistrationRequest.reviewer`` are all
+    ``lazy="selectin"``. An unadorned read of any of these rows therefore loads
+    the related ``Dashboard`` (or ``User``) and, through its own eager tree, the
+    retained aggregate volume -- so the statement count and identity map grew
+    with stored rows. Each repository now refuses the relationship no DTO reads
+    (the ``dashboard_repo._metadata_only`` convention); ``ProcessingLog`` still
+    serves ``dashboard_name``, but from a joined scalar.
+
+    These tests pin the fix at the repository boundary: the read stays at one
+    statement, no ``Dashboard``/``Graph``/``AggregatedData`` entity is
+    materialised, the statement count and identity-map contents do not move
+    between 2 and 40 aggregate rows, the refused attribute raises
+    ``InvalidRequestError``, and the log reads still return the dashboard name.
+    """
+
+    AGGREGATE_ENTITIES = ("Dashboard", "Graph", "AggregatedData")
+
+    async def _seed(
+        self, async_db_session, owner_id: UUID, *, rows: int
+    ) -> dict[str, UUID]:
+        """One dashboard of ``rows`` aggregates plus one row per metadata table."""
+        from mkobi.db.models.filters import Filter
+        from mkobi.db.models.layout import Layout
+        from mkobi.db.models.processing_configs import ProcessingConfig
+        from mkobi.db.models.processing_logs import ProcessingLog
+        from mkobi.db.models.registration_request import RegistrationRequest
+        from mkobi.db.repositories.dashboard_filter_repo import (
+            DashboardFilterRepository,
+        )
+        from mkobi.models.enums import FilterType, ProcessingStatus, RegistrationStatus
+
+        dashboard_id, _graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, owner_id, rows=rows
+        )
+
+        suffix = uuid4().hex[:8]
+        layout = Layout(name=f"meta-layout-{suffix}", definition={"grid": []})
+        filter_obj = Filter(
+            name=f"meta-filter-{suffix}",
+            type=FilterType.SELECT,
+            config={"field": "category"},
+        )
+        config = ProcessingConfig(
+            dashboard_id=dashboard_id, settings={"loader": "meta"}
+        )
+        log = ProcessingLog(
+            dashboard_id=dashboard_id,
+            status=ProcessingStatus.COMPLETED,
+            message="meta log",
+            started_at=datetime.now(),
+        )
+        request = RegistrationRequest(
+            email=f"meta-{suffix}@example.com",
+            status=RegistrationStatus.PENDING,
+            reviewed_by=owner_id,
+        )
+        async_db_session.add_all([layout, filter_obj])
+        await async_db_session.flush()
+        async_db_session.add_all([config, log, request])
+        await DashboardFilterRepository().bind_filter(
+            dashboard_id, filter_obj.id, async_db_session
+        )
+        await async_db_session.execute(
+            update(Dashboard)
+            .where(Dashboard.id == dashboard_id)
+            .values(layout_id=layout.id)
+        )
+        await async_db_session.commit()
+        return {
+            "dashboard_id": dashboard_id,
+            "layout_id": layout.id,
+            "filter_id": filter_obj.id,
+            "log_id": log.id,
+            "request_id": request.id,
+        }
+
+    @staticmethod
+    def _reads(ids: dict[str, UUID], session) -> dict[str, Any]:
+        from mkobi.db.repositories.filter_repo import FilterRepository
+        from mkobi.db.repositories.layout_repo import LayoutRepository
+        from mkobi.db.repositories.processing_config_repo import (
+            ProcessingConfigRepository,
+        )
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
+        return {
+            "layout": lambda: LayoutRepository().get(ids["layout_id"], session),
+            "filter": lambda: FilterRepository().get(ids["filter_id"], session),
+            "processing_config": lambda: ProcessingConfigRepository().get(
+                ids["dashboard_id"], session
+            ),
+            "processing_log": lambda: ProcessingLogRepository().get_by_id(
+                ids["log_id"], session
+            ),
+            "registration_request": lambda: RegistrationRequestRepository().get_by_id(
+                ids["request_id"], session
+            ),
+        }
+
+    @staticmethod
+    def _loaded_types(session) -> set[str]:
+        return {type(obj).__name__ for obj in session.identity_map.values()}
+
+    @staticmethod
+    def _assert_no_aggregate_statements(counter: "_StatementCounter") -> None:
+        assert counter.count_matching("from aggregated_data") == 0, counter.statements
+        assert counter.count_matching("from graphs") == 0, counter.statements
+
+    async def test_statement_count_and_identity_map_stay_flat_as_rows_grow(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """The same read issues one statement with 2 and with 40 aggregate rows."""
+        observed: dict[int, dict[str, tuple[int, frozenset[str]]]] = {}
+        for rows in (2, 40):
+            ids = await self._seed(async_db_session, test_user["id"], rows=rows)
+            connection = (await async_db_session.connection()).sync_connection
+            per_read: dict[str, tuple[int, frozenset[str]]] = {}
+            for name, read in self._reads(ids, async_db_session).items():
+                async_db_session.expunge_all()
+                with _StatementCounter(connection) as counter:
+                    result = await read()
+                assert result is not None
+                self._assert_no_aggregate_statements(counter)
+                assert len(counter.statements) == 1, (name, counter.statements)
+                loaded = self._loaded_types(async_db_session)
+                assert loaded.isdisjoint(self.AGGREGATE_ENTITIES), (name, loaded)
+                per_read[name] = (len(counter.statements), frozenset(loaded))
+            observed[rows] = per_read
+
+        for name in observed[2]:
+            assert observed[2][name] == observed[40][name], (
+                name,
+                observed[2][name],
+                observed[40][name],
+            )
+
+    async def test_refused_relationships_raise_instead_of_loading(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """Touching a refused relationship raises ``InvalidRequestError``."""
+        from sqlalchemy.exc import InvalidRequestError
+
+        from mkobi.db.repositories.filter_repo import FilterRepository
+        from mkobi.db.repositories.layout_repo import LayoutRepository
+        from mkobi.db.repositories.processing_config_repo import (
+            ProcessingConfigRepository,
+        )
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
+        ids = await self._seed(async_db_session, test_user["id"], rows=2)
+        async_db_session.expunge_all()
+
+        layout = await LayoutRepository().get(ids["layout_id"], async_db_session)
+        with pytest.raises(InvalidRequestError):
+            _ = layout.dashboards
+
+        filter_obj = await FilterRepository().get(ids["filter_id"], async_db_session)
+        with pytest.raises(InvalidRequestError):
+            _ = filter_obj.dashboards
+
+        config = await ProcessingConfigRepository().get(
+            ids["dashboard_id"], async_db_session
+        )
+        with pytest.raises(InvalidRequestError):
+            _ = config.dashboard
+
+        request = await RegistrationRequestRepository().get_by_id(
+            ids["request_id"], async_db_session
+        )
+        with pytest.raises(InvalidRequestError):
+            _ = request.reviewer
+
+    async def test_log_reads_serve_the_joined_dashboard_name_without_the_entity(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """All four log reads return ``dashboard_name`` from ``dashboards.name``."""
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.models.processing_logs import ProcessingLogFilter
+
+        ids = await self._seed(async_db_session, test_user["id"], rows=2)
+        dashboard_name = await async_db_session.scalar(
+            select(Dashboard.name).where(Dashboard.id == ids["dashboard_id"])
+        )
+        repo = ProcessingLogRepository()
+        reads = {
+            "get_by_id": lambda: repo.get_by_id(ids["log_id"], async_db_session),
+            "get_by_dashboard": lambda: repo.get_by_dashboard(
+                ids["dashboard_id"], async_db_session
+            ),
+            "get_filtered": lambda: repo.get_filtered(
+                ProcessingLogFilter(dashboard_id=ids["dashboard_id"]),
+                async_db_session,
+            ),
+            "get_latest_by_dashboard": lambda: repo.get_latest_by_dashboard(
+                ids["dashboard_id"], async_db_session
+            ),
+        }
+        connection = (await async_db_session.connection()).sync_connection
+        for name, read in reads.items():
+            async_db_session.expunge_all()
+            with _StatementCounter(connection) as counter:
+                result = await read()
+            self._assert_no_aggregate_statements(counter)
+            assert "Dashboard" not in self._loaded_types(
+                async_db_session
+            ), (name, counter.statements)
+            entries = result if isinstance(result, list) else [result]
+            target = next(entry for entry in entries if entry.id == ids["log_id"])
+            assert target.dashboard_name == dashboard_name, (name, counter.statements)
 

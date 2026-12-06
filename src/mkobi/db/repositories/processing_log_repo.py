@@ -12,15 +12,60 @@ from typing import Any, cast
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import raiseload
 
 from mkobi.db.models import processing_logs as processing_log_model
+from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.interfaces.repository_interfaces import IProcessingLogRepository
 from mkobi.models.enums import ProcessingStatus
 from mkobi.models.processing_logs import ProcessingLogFilter, ProcessingLogRead
 
 logger = logging.getLogger(__name__)
+
+#: ProcessingLog relationships no read in this file traverses as an entity.
+#:
+#: ``dashboard`` is ``lazy="selectin"`` on the model, so an unadorned log read
+#: materialises the owning ``Dashboard``, which is itself ``selectin`` on its
+#: whole tree -- including the retained aggregate volume. ``ProcessingLogRead``
+#: needs a single value from that entity, ``dashboard_name``, so the log reads
+#: project it as a joined scalar and refuse the relationship. It is refused by
+#: name, matching ``dashboard_repo._metadata_only``.
+_UNUSED_RELATIONSHIPS = ("dashboard",)
+
+
+def _metadata_only() -> list[Any]:
+    """Loader options for a processing-log read.
+
+    Refuses ``ProcessingLog.dashboard`` (see ``_UNUSED_RELATIONSHIPS``) so the
+    read never instantiates the dashboard entity; ``dashboard_name`` comes from
+    the joined scalar in ``_log_projection``.
+    """
+    return [
+        raiseload(getattr(ProcessingLog, name))
+        for name in _UNUSED_RELATIONSHIPS
+    ]
+
+
+def _log_projection():
+    """Log entity plus the joined dashboard name, with the dashboard refused.
+
+    ``ProcessingLogRead.dashboard_name`` is served from ``dashboards.name``
+    through an outer join; the join projects the name column only, so no
+    dashboard entity (and no aggregate row behind it) is materialised.
+    """
+    return (
+        select(ProcessingLog, Dashboard.name)
+        .outerjoin(Dashboard, ProcessingLog.dashboard_id == Dashboard.id)
+        .options(*_metadata_only())
+    )
+
+
+def _to_read(log: ProcessingLog, dashboard_name: str | None) -> ProcessingLogRead:
+    """Build the read DTO with the joined dashboard name."""
+    log_read: ProcessingLogRead = ProcessingLogRead.model_validate(log)
+    log_read.dashboard_name = dashboard_name
+    return log_read
 
 
 class ProcessingLogRepository(IProcessingLogRepository):
@@ -226,6 +271,9 @@ class ProcessingLogRepository(IProcessingLogRepository):
     ) -> list[ProcessingLogRead]:
         """Get all processing logs for dashboard.
 
+        The dashboard name is served from a joined scalar; the dashboard entity
+        is refused (see ``_log_projection``).
+
         Args:
             dashboard_id: Dashboard identifier (can be None).
             db: Async database session.
@@ -234,10 +282,7 @@ class ProcessingLogRepository(IProcessingLogRepository):
             List of processing logs for dashboard as Pydantic models.
         """
         try:
-            query = (
-                select(processing_log_model.ProcessingLog)
-                .options(selectinload(processing_log_model.ProcessingLog.dashboard))
-            )
+            query = _log_projection()
             if dashboard_id is not None:
                 query = query.where(
                     processing_log_model.ProcessingLog.dashboard_id == dashboard_id
@@ -248,18 +293,13 @@ class ProcessingLogRepository(IProcessingLogRepository):
                 )
             query = query.order_by(processing_log_model.ProcessingLog.started_at.desc())
             result = await db.execute(query)
-            logs = list(result.scalars().all())
+            rows = result.all()
             logger.info(
                 "Logs retrieved for dashboard_id=%s, count: %s",
                 dashboard_id,
-                len(logs),
+                len(rows),
             )
-            result_logs: list[ProcessingLogRead] = []
-            for log in logs:
-                log_read = ProcessingLogRead.model_validate(log)
-                log_read.dashboard_name = log.dashboard.name if log.dashboard else None
-                result_logs.append(log_read)
-            return result_logs
+            return [_to_read(log, dashboard_name) for log, dashboard_name in rows]
         except SQLAlchemyError as e:
             logger.error("Error getting logs dashboard_id=%s: %s", dashboard_id, e)
             raise
@@ -270,6 +310,9 @@ class ProcessingLogRepository(IProcessingLogRepository):
     ) -> list[ProcessingLogRead]:
         """Get processing logs with filtering.
 
+        The dashboard name is served from a joined scalar; the dashboard entity
+        is refused (see ``_log_projection``).
+
         Args:
             filters: Filter parameters.
             db: Async database session.
@@ -278,10 +321,7 @@ class ProcessingLogRepository(IProcessingLogRepository):
             List of processing logs as Pydantic models.
         """
         try:
-            query = (
-                select(processing_log_model.ProcessingLog)
-                .options(selectinload(processing_log_model.ProcessingLog.dashboard))
-            )
+            query = _log_projection()
 
             if filters.dashboard_id is not None:
                 query = query.where(
@@ -315,17 +355,12 @@ class ProcessingLogRepository(IProcessingLogRepository):
                 query = query.limit(filters.limit)
 
             result = await db.execute(query)
-            logs = list(result.scalars().all())
+            rows = result.all()
             logger.info(
                 "Filtered logs retrieved, count: %s",
-                len(logs),
+                len(rows),
             )
-            result_logs: list[ProcessingLogRead] = []
-            for log in logs:
-                log_read = ProcessingLogRead.model_validate(log)
-                log_read.dashboard_name = log.dashboard.name if log.dashboard else None
-                result_logs.append(log_read)
-            return result_logs
+            return [_to_read(log, dashboard_name) for log, dashboard_name in rows]
         except SQLAlchemyError as e:
             logger.error("Error getting filtered logs: %s", e)
             raise
@@ -336,6 +371,9 @@ class ProcessingLogRepository(IProcessingLogRepository):
     ) -> ProcessingLogRead | None:
         """Get latest processing log for dashboard.
 
+        The dashboard name is served from a joined scalar; the dashboard entity
+        is refused (see ``_log_projection``).
+
         Args:
             dashboard_id: Dashboard identifier.
             db: Async database session.
@@ -345,22 +383,20 @@ class ProcessingLogRepository(IProcessingLogRepository):
         """
         try:
             result = await db.execute(
-                select(processing_log_model.ProcessingLog)
-                .options(selectinload(processing_log_model.ProcessingLog.dashboard))
+                _log_projection()
                 .where(processing_log_model.ProcessingLog.dashboard_id == dashboard_id)
                 .order_by(processing_log_model.ProcessingLog.started_at.desc())
                 .limit(1)
             )
-            log = result.scalar_one_or_none()
-            if log:
+            row = result.one_or_none()
+            if row is not None:
+                log, dashboard_name = row
                 logger.info(
                     "Latest log retrieved for dashboard_id=%s: id=%s",
                     dashboard_id,
                     log.id,
                 )
-                log_read: ProcessingLogRead = ProcessingLogRead.model_validate(log)
-                log_read.dashboard_name = log.dashboard.name if log.dashboard else None
-                return cast(ProcessingLogRead | None, log_read)
+                return _to_read(log, dashboard_name)
             else:
                 logger.info("No logs found for dashboard_id=%s", dashboard_id)
                 return None
@@ -378,6 +414,9 @@ class ProcessingLogRepository(IProcessingLogRepository):
     ) -> ProcessingLogRead | None:
         """Get log by ID.
 
+        The dashboard name is served from a joined scalar; the dashboard entity
+        is refused (see ``_log_projection``).
+
         Args:
             log_id: Log identifier.
             db: Async database session.
@@ -387,16 +426,14 @@ class ProcessingLogRepository(IProcessingLogRepository):
         """
         try:
             result = await db.execute(
-                select(processing_log_model.ProcessingLog)
-                .options(selectinload(processing_log_model.ProcessingLog.dashboard))
+                _log_projection()
                 .where(processing_log_model.ProcessingLog.id == log_id)
             )
-            log = result.scalar_one_or_none()
-            if log:
+            row = result.one_or_none()
+            if row is not None:
+                log, dashboard_name = row
                 logger.info("Log retrieved: id=%s", log_id)
-                log_read: ProcessingLogRead = ProcessingLogRead.model_validate(log)
-                log_read.dashboard_name = log.dashboard.name if log.dashboard else None
-                return cast(ProcessingLogRead | None, log_read)
+                return _to_read(log, dashboard_name)
             else:
                 logger.info("Log not found: id=%s", log_id)
                 return None
