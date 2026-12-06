@@ -348,7 +348,7 @@ async def _fingerprint(engine: AsyncEngine) -> SchemaFingerprint:
 
 
 async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_access():
-    """Existing dashboard data survives the whole chain in both directions."""
+    """Existing dashboard data survives through revision ``000000000006``, both directions."""
     config = get_config()
     name = "bidb_test_b03" + uuid4().hex[:12]
     url = (
@@ -466,7 +466,7 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
 
 
 async def test_fresh_install_publishes_the_relaxed_inventory_contract() -> None:
-    """An empty database migrated to head carries the new bounds and column."""
+    """An empty database migrated to revision ``000000000006`` carries the new bounds and column."""
     async with _managed_database("base") as scratch:
         await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
