@@ -4,13 +4,21 @@ Tests for authentication, authorization, and dependency injection functions.
 """
 
 from contextlib import aclosing, asynccontextmanager
+from datetime import datetime
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI, status
+from fastapi import Depends, FastAPI, status
 from httpx import ASGITransport, AsyncClient
 from pytest_mock import MockerFixture
 from sqlalchemy import delete, event, select, text
+from sqlalchemy.exc import (
+    InterfaceError,
+    InvalidRequestError,
+    OperationalError,
+    StatementError,
+)
+from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -55,6 +63,7 @@ from mkobi.db.session import (
     register_dashboard_query_ownership,
 )
 from mkobi.models.enums import ErrorCode, UserRole
+from mkobi.models.user import UserRead
 from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException, add_exception_handlers
 from tests.dashboard_packages import query_fixtures as fx
@@ -350,6 +359,297 @@ class TestIdentitySessionLifetime:
 
         assert error.value.code == ErrorCode.AUTHENTICATION_FAILED
         assert steps == ["enter", "lookup", "exit"]
+
+
+class _RevokedRedis:
+    """Revocation double that reports the presented token as revoked."""
+
+    class _Pipeline:
+        async def __aenter__(self) -> "_RevokedRedis._Pipeline":
+            return self
+
+        async def __aexit__(self, *exc_info: object) -> bool:
+            return False
+
+        def exists(self, key: str) -> None:
+            return None
+
+        def get(self, key: str) -> None:
+            return None
+
+        async def execute(self) -> list[object]:
+            return [1, "1"]
+
+    def pipeline(self, transaction: bool = False) -> "_RevokedRedis._Pipeline":
+        return self._Pipeline()
+
+
+class _UnreachableRedis:
+    """Revocation double whose store cannot be read at all."""
+
+    def pipeline(self, transaction: bool = False) -> object:
+        raise ConnectionError("revocation store unreachable")
+
+
+class _RaisingSessionContext:
+    """Async context manager whose session acquisition fails with ``exc``."""
+
+    def __init__(self, exc: BaseException) -> None:
+        self._exc = exc
+
+    async def __aenter__(self) -> object:
+        raise self._exc
+
+    async def __aexit__(self, *exc_info: object) -> bool:
+        return False
+
+
+@asynccontextmanager
+async def _yield_borrowed_session():
+    """Async context manager that lends an inert object to the lookup."""
+    yield object()
+
+
+class _StubAuthService:
+    """Auth service double: returns a fixed user or raises a fixed error."""
+
+    def __init__(self, result: object) -> None:
+        self._result = result
+
+    async def get_user_by_id(self, user_id: object, session: object) -> object:
+        if isinstance(self._result, BaseException):
+            raise self._result
+        return self._result
+
+
+class TestGateDependencyClassification:
+    """The gate separates dependency availability from credential verdicts.
+
+    Availability failures while opening the identity session or fetching the
+    user must surface as a retryable 503 problem without a Bearer challenge.
+    Statement construction, mapping and unrelated defects must reach the
+    central 500 handler. Every credential outcome keeps its 401/403 challenge.
+    """
+
+    def _valid_token(self) -> str:
+        return create_access_token(
+            {"user_id": str(uuid4()), "email": "gate-classification@example.com"}
+        )
+
+    def _probe_client(
+        self,
+        *,
+        identity_session_factory: object | None = None,
+        auth_service: object | None = None,
+        redis_client: object | None = None,
+    ) -> AsyncClient:
+        app = FastAPI()
+        add_exception_handlers(app)
+        app.dependency_overrides[get_redis_client_dependency] = (
+            (lambda: redis_client) if redis_client is not None else _UnrevokedRedis
+        )
+        app.dependency_overrides[get_temp_password_store] = lambda: None
+        if identity_session_factory is not None:
+            app.dependency_overrides[get_identity_session_factory] = (
+                lambda: identity_session_factory
+            )
+        if auth_service is not None:
+            app.dependency_overrides[get_auth_service] = lambda: auth_service
+
+        @app.get("/__probe__/gate")
+        async def _probe(
+            user: UserRead = Depends(get_current_user_dependency),
+        ) -> dict[str, str]:
+            return {"user_id": str(user.id)}
+
+        return AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        )
+
+    async def _get(self, client: AsyncClient, token: str):
+        return await client.get(
+            "/__probe__/gate", headers={"Authorization": f"Bearer {token}"}
+        )
+
+    async def test_operational_error_during_session_acquisition_returns_503(
+        self,
+    ) -> None:
+        """A connection-acquisition failure is a 503 dependency problem."""
+        error = OperationalError("SELECT 1", {}, Exception("connection refused"))
+        client = self._probe_client(
+            identity_session_factory=lambda: _RaisingSessionContext(error),
+        )
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.headers.get("www-authenticate") is None
+        assert response.json()["code"] == ErrorCode.SERVICE_UNAVAILABLE.value
+
+    async def test_pool_timeout_during_session_acquisition_returns_503(self) -> None:
+        """Exhausting the pool's checkout timeout is a 503, not a credential."""
+        error = SATimeoutError("QueuePool limit reached")
+        client = self._probe_client(
+            identity_session_factory=lambda: _RaisingSessionContext(error),
+        )
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.headers.get("www-authenticate") is None
+        assert response.json()["code"] == ErrorCode.SERVICE_UNAVAILABLE.value
+
+    async def test_interface_error_during_user_fetch_returns_503(self) -> None:
+        """An interface failure during the fetch is a 503 dependency problem."""
+        error = InterfaceError("SELECT 1", {}, Exception("connection closed"))
+        client = self._probe_client(
+            identity_session_factory=lambda: _yield_borrowed_session(),
+            auth_service=_StubAuthService(error),
+        )
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.headers.get("www-authenticate") is None
+        assert response.json()["code"] == ErrorCode.SERVICE_UNAVAILABLE.value
+
+    async def test_revocation_store_outage_keeps_its_503_without_challenge(
+        self,
+    ) -> None:
+        """The Redis revocation fault keeps its 503 and gains no challenge."""
+        client = self._probe_client(redis_client=_UnreachableRedis())
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.headers.get("www-authenticate") is None
+        assert response.json()["code"] == ErrorCode.SERVICE_UNAVAILABLE.value
+
+    async def test_statement_error_from_fetch_reaches_central_500(self) -> None:
+        """Statement construction faults are programming errors, not 401/503."""
+        error = StatementError("bad bind", "SELECT 1", None, ValueError("x"))
+        client = self._probe_client(
+            identity_session_factory=lambda: _yield_borrowed_session(),
+            auth_service=_StubAuthService(error),
+        )
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.headers.get("www-authenticate") is None
+        assert response.json()["code"] == ErrorCode.INTERNAL_ERROR.value
+
+    async def test_invalid_request_error_from_fetch_reaches_central_500(self) -> None:
+        """ORM misuse is a programming error, not a credential or availability."""
+        error = InvalidRequestError("ORM misuse")
+        client = self._probe_client(
+            identity_session_factory=lambda: _yield_borrowed_session(),
+            auth_service=_StubAuthService(error),
+        )
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.headers.get("www-authenticate") is None
+        assert response.json()["code"] == ErrorCode.INTERNAL_ERROR.value
+
+    async def test_unrelated_service_error_from_fetch_reaches_central_500(
+        self,
+    ) -> None:
+        """An unrelated service failure is not masked as a credential verdict."""
+        client = self._probe_client(
+            identity_session_factory=lambda: _yield_borrowed_session(),
+            auth_service=_StubAuthService(RuntimeError("unexpected service failure")),
+        )
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.headers.get("www-authenticate") is None
+        assert response.json()["code"] == ErrorCode.INTERNAL_ERROR.value
+
+    async def test_malformed_token_keeps_401_with_challenge(self) -> None:
+        """An undecodable token stays a credential verdict with a challenge."""
+        client = self._probe_client()
+        async with client:
+            response = await self._get(client, "invalid.token.here")
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.headers.get("www-authenticate") == "Bearer"
+        assert response.json()["code"] == ErrorCode.INVALID_TOKEN.value
+
+    async def test_revoked_token_keeps_401_with_challenge(self) -> None:
+        """A revoked token stays a credential verdict with a challenge."""
+        client = self._probe_client(redis_client=_RevokedRedis())
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.headers.get("www-authenticate") == "Bearer"
+        assert response.json()["code"] == ErrorCode.TOKEN_REVOKED.value
+
+    async def test_missing_account_keeps_401_with_challenge(self) -> None:
+        """A still-valid token for a deleted account keeps 401 with a challenge."""
+        client = self._probe_client(
+            identity_session_factory=lambda: _yield_borrowed_session(),
+            auth_service=_StubAuthService(None),
+        )
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.headers.get("www-authenticate") == "Bearer"
+        assert response.json()["code"] == ErrorCode.AUTHENTICATION_FAILED.value
+
+    async def test_inactive_account_keeps_401_with_challenge(self) -> None:
+        """A deactivated account keeps its 401 credential verdict."""
+        inactive = UserRead(
+            id=uuid4(),
+            email="inactive-gate@example.com",
+            role=UserRole.VIEWER,
+            is_active=False,
+            force_password_change=False,
+            created_at=datetime.now(),
+        )
+        client = self._probe_client(
+            identity_session_factory=lambda: _yield_borrowed_session(),
+            auth_service=_StubAuthService(inactive),
+        )
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.headers.get("www-authenticate") == "Bearer"
+        assert response.json()["code"] == ErrorCode.AUTHENTICATION_FAILED.value
+
+    async def test_forced_password_change_keeps_403_without_challenge(self) -> None:
+        """The forced-password refusal stays a 403 with no Bearer challenge."""
+        forced = UserRead(
+            id=uuid4(),
+            email="forced-gate@example.com",
+            role=UserRole.VIEWER,
+            is_active=True,
+            force_password_change=True,
+            created_at=datetime.now(),
+        )
+        client = self._probe_client(
+            identity_session_factory=lambda: _yield_borrowed_session(),
+            auth_service=_StubAuthService(forced),
+        )
+        async with client:
+            response = await self._get(client, self._valid_token())
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.headers.get("www-authenticate") is None
+        assert response.json()["code"] == ErrorCode.PERMISSION_DENIED.value
 
 
 @pytest.fixture

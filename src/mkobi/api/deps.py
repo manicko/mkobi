@@ -23,6 +23,8 @@ from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.services.dashboard_package_service import DashboardPackageService
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 
@@ -440,6 +442,26 @@ def is_password_change_completion_path(method: str, path: str) -> bool:
     return (method, path) in _PASSWORD_CHANGE_EXEMPT_PATHS
 
 
+# Availability failures the auth gate may publish as a retryable 503 instead of a
+# credential verdict. Each member is a transient dependency failure, not a defect
+# in the statement or the caller:
+#   * ``OperationalError`` -- the driver could not operate the connection
+#     (connect/read/write failure, server shutdown, too many connections).
+#   * ``InterfaceError`` -- the driver/connection interface broke mid-flight
+#     (the connection was dropped or closed underneath the statement).
+#   * ``sqlalchemy.exc.TimeoutError`` -- pool checkout exhausted its timeout, so
+#     the dependency is unavailable. Aliased to ``SATimeoutError`` so it does not
+#     shadow the builtin ``TimeoutError``.
+# Statement construction and mapping defects (``StatementError``,
+# ``InvalidRequestError``) and every other ``SQLAlchemyError`` are deliberately
+# excluded: they are programming faults and must reach the central 500 handler.
+_AUTH_GATE_AVAILABILITY_ERRORS: tuple[type[BaseException], ...] = (
+    OperationalError,
+    InterfaceError,
+    SATimeoutError,
+)
+
+
 async def get_current_user_dependency(
     request: Request,
     token: str = Depends(get_token_from_header),
@@ -465,7 +487,10 @@ async def get_current_user_dependency(
 
     Raises:
         AppException: If token is invalid, revoked, user not found, or the user
-            must complete a forced password change on a non-exempt route.
+            must complete a forced password change on a non-exempt route. An
+            unavailable identity dependency is reported as a retryable 503 with
+            no credential challenge; every other defect from the lookup escapes
+            unchanged to the central 500 handler.
     """
     try:
         payload = decode_token(token)
@@ -509,60 +534,6 @@ async def get_current_user_dependency(
                 detail="Token has been revoked",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-
-        # The user fetch is business behaviour and is owned by AuthService; the
-        # service returns the projection (UserRead) the endpoint contract needs.
-        # It runs on its own explicitly scoped session so the connection is
-        # returned before the endpoint starts its own work. The session context
-        # is closed before any verdict is evaluated: after it closes the gate
-        # only reads the detached DTO and never touches the identity session
-        # again. The context always closes, including on ``None`` and on error.
-        async with identity_session_factory() as identity_session:
-            user = await auth_service.get_user_by_id(user_id, identity_session)
-
-        if user is None:
-            # A deleted user's still-valid access token is refused with 401, not
-            # 404: every other refusal on this gate is a credential verdict, and
-            # the refresh route answers the identical condition with
-            # AUTHENTICATION_FAILED. A 404 would neither match the gate nor be a
-            # resource-shaped answer for an authentication failure.
-            logger.warning("User not found: user_id=%s", user_id)
-            raise AppException(
-                code=ErrorCode.AUTHENTICATION_FAILED,
-                detail="User not found",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        if not user.is_active:
-            logger.warning("User account deactivated: user_id=%s", user_id)
-            raise AppException(
-                code=ErrorCode.AUTHENTICATION_FAILED,
-                detail="User account is deactivated",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        # Server-side enforcement of the forced password change. The flag is
-        # already on the loaded UserRead, so this adds no query. A refused user
-        # receives 403 PERMISSION_DENIED rather than 401: the SPA's axios
-        # interceptor answers any 401 with a silent refresh and, on failure,
-        # signs the user out through the login page, which would turn a refusal
-        # into a redirect loop. The allow-list keeps the completion path, the
-        # silent refresh, logout, and the flag-carrying /auth/me reachable.
-        if user.force_password_change and not is_password_change_completion_path(
-            request.method, request.url.path
-        ):
-            logger.warning(
-                "Password change required: user_id=%s path=%s",
-                user_id,
-                request.url.path,
-            )
-            raise AppException(
-                code=ErrorCode.PERMISSION_DENIED,
-                detail="Password change required",
-            )
-
-        logger.info("User authenticated: user_id=%s", user_id)
-        return user
     except AppException:
         raise
     except AuthenticationError as e:
@@ -582,12 +553,83 @@ async def get_current_user_dependency(
             detail="Authentication service is temporarily unavailable",
         ) from e
     except Exception as e:
+        # Token decoding, claim extraction and the revocation lookup are all
+        # credential processing: anything unexpected here is still a credential
+        # verdict. This blanket arm deliberately does not cover the identity
+        # lookup below, whose failures are classified separately.
         logger.error("Error getting current user: %s", e, exc_info=True)
         raise AppException(
             code=ErrorCode.AUTHENTICATION_FAILED,
             detail="Authentication failed",
             headers={"WWW-Authenticate": "Bearer"},
         ) from e
+
+    # The user fetch is business behaviour and is owned by AuthService; the
+    # service returns the projection (UserRead) the endpoint contract needs.
+    # It runs on its own explicitly scoped session so the connection is
+    # returned before the endpoint starts its own work. The session context
+    # is closed before any verdict is evaluated: after it closes the gate
+    # only reads the detached DTO and never touches the identity session
+    # again. The context always closes, including on ``None`` and on error.
+    #
+    # Only availability failures are classified here: a database that cannot be
+    # reached or has exhausted its pool is a retryable 503 without a credential
+    # challenge. Statement construction, mapping and unrelated defects from the
+    # lookup are not credential verdicts and escape unchanged to the central 500
+    # handler -- they must not be masked as a 401 or a 503.
+    try:
+        async with identity_session_factory() as identity_session:
+            user = await auth_service.get_user_by_id(user_id, identity_session)
+    except _AUTH_GATE_AVAILABILITY_ERRORS as e:
+        logger.error("Identity lookup dependency unavailable: %s", e)
+        raise AppException(
+            code=ErrorCode.SERVICE_UNAVAILABLE,
+            detail="Authentication service is temporarily unavailable",
+        ) from e
+
+    if user is None:
+        # A deleted user's still-valid access token is refused with 401, not
+        # 404: every other refusal on this gate is a credential verdict, and
+        # the refresh route answers the identical condition with
+        # AUTHENTICATION_FAILED. A 404 would neither match the gate nor be a
+        # resource-shaped answer for an authentication failure.
+        logger.warning("User not found: user_id=%s", user_id)
+        raise AppException(
+            code=ErrorCode.AUTHENTICATION_FAILED,
+            detail="User not found",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if not user.is_active:
+        logger.warning("User account deactivated: user_id=%s", user_id)
+        raise AppException(
+            code=ErrorCode.AUTHENTICATION_FAILED,
+            detail="User account is deactivated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Server-side enforcement of the forced password change. The flag is
+    # already on the loaded UserRead, so this adds no query. A refused user
+    # receives 403 PERMISSION_DENIED rather than 401: the SPA's axios
+    # interceptor answers any 401 with a silent refresh and, on failure,
+    # signs the user out through the login page, which would turn a refusal
+    # into a redirect loop. The allow-list keeps the completion path, the
+    # silent refresh, logout, and the flag-carrying /auth/me reachable.
+    if user.force_password_change and not is_password_change_completion_path(
+        request.method, request.url.path
+    ):
+        logger.warning(
+            "Password change required: user_id=%s path=%s",
+            user_id,
+            request.url.path,
+        )
+        raise AppException(
+            code=ErrorCode.PERMISSION_DENIED,
+            detail="Password change required",
+        )
+
+    logger.info("User authenticated: user_id=%s", user_id)
+    return user
 
 
 # --- Role checks ---
