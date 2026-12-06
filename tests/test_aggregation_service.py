@@ -33,14 +33,26 @@ class TestAggregationService:
         })
 
     def _make_graph_read(
-        self, graph_id=None, dashboard_id=None, dimensions=None, metrics=None
+        self,
+        graph_id=None,
+        dashboard_id=None,
+        name="Test Graph",
+        dimensions=None,
+        metrics=None,
     ):
-        """Create a mock GraphRead-like object for testing."""
+        """Create a mock GraphRead-like object for testing.
+
+        ``dimensions``/``metrics`` default to one valid column each but an
+        explicit empty list is preserved (a dimensionless chart is a valid
+        configuration), so the caller must pass ``[]`` rather than rely on
+        truthiness.
+        """
         obj = MagicMock()
         obj.id = graph_id or uuid4()
         obj.dashboard_id = dashboard_id or uuid4()
-        obj.dimensions = dimensions or ["category"]
-        obj.metrics = metrics or ["sales"]
+        obj.name = name
+        obj.dimensions = ["category"] if dimensions is None else dimensions
+        obj.metrics = ["sales"] if metrics is None else metrics
         return obj
 
     def _make_filter_read(self, name, filter_id=None):
@@ -214,46 +226,95 @@ class TestAggregationService:
         for r in results:
             assert list(r["dims"].keys()) == ["category", "region"]
 
-    async def test_aggregate_for_dashboard_skips_missing_columns(
+    async def test_aggregate_for_dashboard_raises_for_absent_declared_dimension(
         self, aggregation_service, sample_dataframe
     ):
-        """Test graph with columns not in DataFrame is skipped."""
+        """A declared dimension absent from the frame fails, not skips (DP-202).
+
+        Re-derived from ``..._skips_missing_columns``: a declared graph
+        dimension that is absent is a configuration/data mismatch. The service
+        now raises ``PROCESSING_EMPTY_SELECTION`` naming the graph and the
+        missing field before any aggregation, so the caller fails the run
+        instead of silently shrinking the chart's grain.
+        """
         dashboard_id = uuid4()
         graph = self._make_graph_read(
             graph_id=uuid4(),
             dashboard_id=dashboard_id,
+            name="Sales by Missing",
             dimensions=["nonexistent_column"],
             metrics=["sales"],
         )
 
-        results = await aggregation_service.aggregate_for_dashboard(
-            df=sample_dataframe,
-            graphs=[graph],
-            dashboard_filters=[],
-        )
+        with pytest.raises(AppException) as exc_info:
+            await aggregation_service.aggregate_for_dashboard(
+                df=sample_dataframe,
+                graphs=[graph],
+                dashboard_filters=[],
+            )
 
-        # Should skip graph with no valid columns
-        assert results == []
+        assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
+        assert "Sales by Missing" in exc_info.value.detail
+        assert "nonexistent_column" in exc_info.value.detail
 
-    async def test_aggregate_for_dashboard_skips_no_metrics(
+    async def test_aggregate_for_dashboard_raises_for_absent_declared_metric(
         self, aggregation_service, sample_dataframe
     ):
-        """Test graph with no valid metric columns is skipped."""
+        """A declared metric absent from the frame fails, not skips (DP-202).
+
+        Re-derived from ``..._skips_no_metrics``: a declared graph metric that
+        is absent raises ``PROCESSING_EMPTY_SELECTION`` naming the graph and the
+        missing field.
+        """
         dashboard_id = uuid4()
         graph = self._make_graph_read(
             graph_id=uuid4(),
             dashboard_id=dashboard_id,
+            name="Metric Missing",
             dimensions=["category"],
             metrics=["nonexistent_metric"],
         )
 
+        with pytest.raises(AppException) as exc_info:
+            await aggregation_service.aggregate_for_dashboard(
+                df=sample_dataframe,
+                graphs=[graph],
+                dashboard_filters=[],
+            )
+
+        assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
+        assert "Metric Missing" in exc_info.value.detail
+        assert "nonexistent_metric" in exc_info.value.detail
+
+    async def test_dimensionless_graph_uses_filter_grain(
+        self, aggregation_service, sample_dataframe
+    ):
+        """A chart with no declared dimensions aggregates by filter columns.
+
+        An empty declared dimension list is valid for validation (DP-202). When
+        a bound dashboard filter supplies the effective grouping, the chart
+        aggregates by it instead of being skipped.
+        """
+        dashboard_id = uuid4()
+        graph = self._make_graph_read(
+            graph_id=uuid4(),
+            dashboard_id=dashboard_id,
+            name="Total by Category",
+            dimensions=[],
+            metrics=["sales"],
+        )
+        dashboard_filter = self._make_filter_read(name="category")
+
         results = await aggregation_service.aggregate_for_dashboard(
             df=sample_dataframe,
             graphs=[graph],
-            dashboard_filters=[],
+            dashboard_filters=[dashboard_filter],
         )
 
-        assert results == []
+        # Grouped by the filter column: A, B, C in the sample frame.
+        assert len(results) == 3
+        for r in results:
+            assert list(r["dims"].keys()) == ["category"]
 
     async def test_aggregate_for_dashboard_returns_proper_structure(
         self, aggregation_service, sample_dataframe

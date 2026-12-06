@@ -1362,34 +1362,47 @@ class TestWorkerStoresAllThreeFields:
 
     @pytest.fixture
     async def agg_dashboard(self, async_db_session):
-        """Dashboard with a year/region graph over the config's output columns.
+        """Dashboard for the three tripwire runs.
 
-        The graph names every derived column this class asserts (``yoy``,
-        ``share``, ``double``) plus the config's ``revenue_sum``. A metric absent
-        from a given run's frame is dropped by ``AggregationService`` rather than
-        failing, so one graph serves all three tripwires. Each stored metric is
-        named ``<column>_sum``.
+        Only the dashboard is created here. Each test creates its own graph with
+        exactly the derived metric column(s) its run produces. The preflight in
+        ``AggregationService.aggregate_for_dashboard`` now fails a run whose
+        declared metric is absent from the frame (DP-202), so a single shared
+        graph declaring all four derived metrics would fail two of the three
+        runs before their tripwire is exercised.
         """
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
-        from mkobi.db.repositories.graph_repo import GraphRepository
-        from mkobi.models.enums import GraphType
 
         dashboard = await DashboardRepository().create(
             db=async_db_session,
             name=f"tripwire_{uuid.uuid4().hex[:8]}",
             description="DP-009 tripwire",
         )
+        await async_db_session.commit()
+        return {"dashboard": dashboard}
+
+    @staticmethod
+    async def _create_graph(async_db_session, dashboard_id, metrics):
+        """Create a year/region graph declaring exactly ``metrics``.
+
+        Each test names the derived column(s) its run produces so the DP-202
+        preflight is exercised intentionally rather than tripped by a metric the
+        run does not emit.
+        """
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import GraphType
+
         graph = await GraphRepository().create(
             db=async_db_session,
-            dashboard_id=dashboard.id,
+            dashboard_id=dashboard_id,
             name=f"tripwire_graph_{uuid.uuid4().hex[:8]}",
             type=GraphType.TABLE,
             dimensions=["year", "region"],
-            metrics=["revenue_sum", "yoy", "share", "double"],
+            metrics=metrics,
             config={},
         )
         await async_db_session.commit()
-        return {"dashboard": dashboard, "graph": graph}
+        return graph
 
     @staticmethod
     def _csv() -> bytes:
@@ -1446,15 +1459,19 @@ class TestWorkerStoresAllThreeFields:
         self, async_db_session, agg_dashboard
     ) -> None:
         """Red before the fix: ``TypeError: argument after ** must be a mapping``."""
+        dashboard_id = agg_dashboard["dashboard"].id
+        # This run emits ``revenue_sum`` and ``yoy``; declare both so the
+        # DP-202 preflight passes and the tripwire is what is exercised.
+        await self._create_graph(
+            async_db_session, dashboard_id, metrics=["revenue_sum", "yoy"]
+        )
         settings = {
             "groupby": ["year", "region"],
             "aggregations": [{"column": "revenue", "function": "sum"}],
             "yoy_config": {"year_column": "year", "value_column": "revenue_sum"},
         }
 
-        records = await self._run(
-            async_db_session, agg_dashboard["dashboard"].id, settings
-        )
+        records = await self._run(async_db_session, dashboard_id, settings)
 
         by_entity = {
             (record["dims"]["year"], record["dims"]["region"]): record["metrics"]
@@ -1469,15 +1486,18 @@ class TestWorkerStoresAllThreeFields:
         self, async_db_session, agg_dashboard
     ) -> None:
         """Red before the fix: ``TypeError`` from ``**share_config``."""
+        dashboard_id = agg_dashboard["dashboard"].id
+        # This run emits ``revenue_sum`` and ``share``.
+        await self._create_graph(
+            async_db_session, dashboard_id, metrics=["revenue_sum", "share"]
+        )
         settings = {
             "groupby": ["year", "region"],
             "aggregations": [{"column": "revenue", "function": "sum"}],
             "share_config": {"value_column": "revenue_sum"},
         }
 
-        records = await self._run(
-            async_db_session, agg_dashboard["dashboard"].id, settings
-        )
+        records = await self._run(async_db_session, dashboard_id, settings)
 
         total = sum(record["metrics"]["revenue_sum_sum"] for record in records)
         for record in records:
@@ -1488,15 +1508,18 @@ class TestWorkerStoresAllThreeFields:
         self, async_db_session, agg_dashboard
     ) -> None:
         """Red before the fix: ``AttributeError: 'CustomMetricConfig' has no .get``."""
+        dashboard_id = agg_dashboard["dashboard"].id
+        # This run emits ``revenue_sum`` and ``double``.
+        await self._create_graph(
+            async_db_session, dashboard_id, metrics=["revenue_sum", "double"]
+        )
         settings = {
             "groupby": ["year", "region"],
             "aggregations": [{"column": "revenue", "function": "sum"}],
             "custom_metrics": [{"name": "double", "expr": "revenue_sum * 2"}],
         }
 
-        records = await self._run(
-            async_db_session, agg_dashboard["dashboard"].id, settings
-        )
+        records = await self._run(async_db_session, dashboard_id, settings)
 
         for record in records:
             assert record["metrics"]["double_sum"] == pytest.approx(

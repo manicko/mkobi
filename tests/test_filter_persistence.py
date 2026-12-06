@@ -314,10 +314,12 @@ class TestFilterStatePersistence:
         upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
 
-        # First upload with regions: North, South, East
-        first_csv = b"""category,region,sales
-Electronics,North,100
-Clothing,South,200
+        # First upload with regions: North, South. The graph declares
+        # ``sales`` and ``profit`` as measures, so both must be present in the
+        # frame (a declared measure absent from the upload now fails the run).
+        first_csv = b"""category,region,sales,profit
+Electronics,North,100,25
+Clothing,South,200,50
 """
         import tempfile
 

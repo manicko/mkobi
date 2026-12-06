@@ -106,22 +106,60 @@ class AggregationService:
         """Aggregate data for each graph in dashboard.
 
         Args:
-            df: Polars DataFrame with source data.
+            df: Polars DataFrame with source data (post-transform frame).
             graphs: List of GraphRead models for the dashboard.
             dashboard_filters: List of FilterRead models for the dashboard.
             metric_agg: Aggregation function as an AggregationFunctionEnum
                 member or its string value (default: "sum").
+            canonical_fields: Optional canonical filter name -> frame column map.
+                Applied only to dashboard filter names when they supply the
+                effective grouping; graph dimensions are never alias-mapped.
 
         Returns:
             List of dicts with {dashboard_id, graph_id, dims: {native types}, metrics: {}}.
 
         Raises:
-            AppException: If ``metric_agg`` is not a recognised function.
+            AppException: If ``metric_agg`` is not a recognised function, or if a
+                declared graph dimension or metric is absent from ``df``. The
+                latter fails with ``PROCESSING_EMPTY_SELECTION`` naming every
+                affected graph and the fields it is missing, before any write.
         """
         agg_enum = _resolve_metric_agg(metric_agg)
         agg_name = agg_enum.value
         field_names = canonical_fields or {}
-        dashboard_filter_dim_names = [field_names.get(f.name, f.name) for f in dashboard_filters]
+        dashboard_filter_dim_names = [
+            field_names.get(f.name, f.name) for f in dashboard_filters
+        ]
+
+        # Preflight: every declared graph dimension and metric must exist in the
+        # post-transform frame before any intersection. A declared field that is
+        # absent is a configuration/data mismatch -- the chart cannot be built
+        # from this upload as configured -- so the run fails here, naming every
+        # affected graph and the fields it is missing, BEFORE either write table
+        # is cleared. An empty declared dimension list and an empty declared
+        # metric list are both valid for validation and never raise. Dashboard
+        # filter names are resolved only for the effective grouping below and
+        # introduce no failure class here; graph dimensions are never
+        # alias-mapped.
+        frame_columns = set(df.columns)
+        missing_by_graph: list[tuple[str, list[str]]] = []
+        for graph in graphs:
+            declared = list(dict.fromkeys([*graph.dimensions, *graph.metrics]))
+            missing = sorted(f for f in declared if f not in frame_columns)
+            if missing:
+                missing_by_graph.append((graph.name, missing))
+        if missing_by_graph:
+            # Imported lazily: the worker owns the durable failure detail and
+            # imports this module lazily in turn, so a module-level import here
+            # would form a cycle. Mirrors the lazy worker import in
+            # ``services/file_processing.py``.
+            from mkobi.workers.data_worker import _missing_declared_fields_detail
+
+            raise AppException(
+                code=ErrorCode.PROCESSING_EMPTY_SELECTION,
+                detail=_missing_declared_fields_detail(missing_by_graph),
+            )
+
         results: list[dict[str, Any]] = []
 
         for graph in graphs:
@@ -133,14 +171,23 @@ class AggregationService:
                 dict.fromkeys(
                     d
                     for d in (graph.dimensions + dashboard_filter_dim_names)
-                    if d in df.columns
+                    if d in frame_columns
                 )
             )
 
-            # Collect metric columns that exist in DataFrame
-            metric_cols = [m for m in graph.metrics if m in df.columns]
+            # Collect metric columns that exist in the frame. De-duplicate in
+            # first-seen order (a metric declared twice must not alias twice) but
+            # never merge with the group-by list: a column may legitimately be
+            # both a dimension and a metric.
+            metric_cols = list(
+                dict.fromkeys(m for m in graph.metrics if m in frame_columns)
+            )
 
-            # Skip graph if no valid columns
+            # Skip the chart when the effective grouping is empty (no declared
+            # dimension and no filter supplies a grain). This is not a failure
+            # here: the worker guard turns a chart that produced no rows into a
+            # refused run, which also covers this shape and any other empty
+            # selection.
             if not groupby_cols or not metric_cols:
                 logger.warning(
                     "Skipping graph %s - no valid groupby or metric columns", graph.id

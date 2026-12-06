@@ -3146,11 +3146,13 @@ class TestStoreAggregatesDtypeMatrix:
 
 @pytest.mark.asyncio
 class TestEmptySelectionGuard:
-    """DP-004 / D-05-N(a): an empty overwrite selection fails, keeping state.
+    """DP-004 / D-05-N(a): a zero-row selection fails the run, keeping state.
 
-    An upload that matches no graph dimension must not silently succeed: the
-    previous aggregate rows and the filter values are preserved, the run is
-    written FAILED, and the message names the skipped graphs.
+    The guard here covers the shape where a chart's declared fields are all
+    present but the transformed/filtered frame yields no rows for it (the
+    declared-field-absent preflight is a separate, earlier failure). The run is
+    written FAILED, the previous aggregate rows and filter values are preserved,
+    and the message names the skipped charts via ``_empty_selection_detail``.
     """
 
     async def test_empty_overwrite_selection_fails_and_preserves_state(
@@ -3223,11 +3225,16 @@ class TestEmptySelectionGuard:
         await async_db_session.commit()
         task_id = str(log.id)
 
-        # A frame whose columns match no graph dimension or metric.
+        # A frame that carries the graph's declared columns (so the declared-field
+        # preflight passes) but whose rows are all removed by a configured filter,
+        # so the aggregation produces zero records for the graph. This keeps
+        # ``_empty_selection_detail`` as the exercised guard path (declared fields
+        # present, zero post-filter rows), distinct from the declared-field-absent
+        # preflight.
         with tempfile.NamedTemporaryFile(
             mode="wb", suffix=".csv", delete=False
         ) as handle:
-            handle.write(b"region,amount\nNorth,10\n")
+            handle.write(b"category,sales\nAlpha,10\n")
             csv_path = Path(handle.name)
 
         try:
@@ -3236,7 +3243,15 @@ class TestEmptySelectionGuard:
                     file_path_str=str(csv_path),
                     task_id=task_id,
                     dashboard_id_str=str(dashboard.id),
-                    processing_config_dict=None,
+                    processing_config_dict={
+                        "filters": [
+                            {
+                                "column": "category",
+                                "operator": "==",
+                                "value": "__no_match__",
+                            }
+                        ]
+                    },
                     mode="overwrite",
                     db_session=async_db_session,
                 )
@@ -3329,7 +3344,9 @@ class TestEmptySelectionGuard:
         with tempfile.NamedTemporaryFile(
             mode="wb", suffix=".csv", delete=False
         ) as handle:
-            handle.write(b"region,amount\nNorth,10\n")
+            # Declared columns present; a configured filter removes every row so
+            # the graph produces zero records and the empty-selection guard runs.
+            handle.write(b"category,sales\nAlpha,10\n")
             csv_path = Path(handle.name)
 
         try:
@@ -3338,7 +3355,15 @@ class TestEmptySelectionGuard:
                     file_path_str=str(csv_path),
                     task_id=task_id,
                     dashboard_id_str=str(dashboard.id),
-                    processing_config_dict=None,
+                    processing_config_dict={
+                        "filters": [
+                            {
+                                "column": "category",
+                                "operator": "==",
+                                "value": "__no_match__",
+                            }
+                        ]
+                    },
                     mode="overwrite",
                     db_session=async_db_session,
                 )
@@ -3425,6 +3450,328 @@ class TestEmptySelectionGuard:
                 )
             )
             assert list(stored.scalars().all()) == []
+        finally:
+            csv_path.unlink(missing_ok=True)
+
+
+class TestGraphPreflightBeforePersistence:
+    """DP-202: declared graph grain and measures are a precondition of persistence.
+
+    A declared dimension or metric absent from the transformed frame fails the
+    run with ``PROCESSING_EMPTY_SELECTION`` naming the chart and the missing
+    fields, before either write table is cleared. A chart with no declared
+    dimensions is valid; when no filter supplies a grain it is skipped and the
+    worker guard refuses publication both as the only chart and alongside a
+    chart that does produce rows.
+    """
+
+    @pytest.mark.parametrize("mode", ["overwrite", "append"])
+    async def test_graph_dimension_absent_from_frame_fails_the_run(
+        self, async_db_session, mode
+    ):
+        """A declared dimension absent from the frame fails before any write.
+
+        Proves both write modes fail before the previous aggregate rows and the
+        filter values are touched: a prior aggregate row and a prior filter value
+        survive the failed run.
+        """
+        import tempfile
+        from pathlib import Path
+
+        from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+        from mkobi.db.models.dashboard_filter_values import DashboardFilterValue
+        from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.filter_repo import FilterRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.models.enums import FilterType, GraphType
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"preflight_dim_{uuid4().hex[:8]}",
+            description="declared dimension preflight",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Declared Dimension Chart",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        # Bind a filter whose column IS present, so a clear_dashboard_values call
+        # would run if the guard were reached.
+        region_filter = await FilterRepository().get_by_name("region", async_db_session)
+        if region_filter is None:
+            region_filter = await FilterRepository().create(
+                db=async_db_session,
+                name="region",
+                type=FilterType.SELECT,
+                config={"field": "region"},
+            )
+        await DashboardFilterRepository().bind_filter(
+            dashboard_id=dashboard.id,
+            filter_id=region_filter.id,
+            db=async_db_session,
+        )
+
+        # Previous state that must survive the failed run.
+        async_db_session.add(
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"category": "Alpha"},
+                metrics={"sales_sum": 100},
+            )
+        )
+        async_db_session.add(
+            DashboardFilterValue(
+                dashboard_id=dashboard.id,
+                filter_name="region",
+                filter_value="North",
+            )
+        )
+        log = await ProcessingLogRepository().create_log(
+            dashboard_id=dashboard.id,
+            status=ProcessingStatus.UPLOADED,
+            message="Uploaded",
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+        task_id = str(log.id)
+
+        # The declared dimension `category` is absent; `region` and `sales` are
+        # present.
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"region,sales\nNorth,10\n")
+            csv_path = Path(handle.name)
+
+        try:
+            with pytest.raises(AppException) as exc_info:
+                await process_csv_background(
+                    file_path_str=str(csv_path),
+                    task_id=task_id,
+                    dashboard_id_str=str(dashboard.id),
+                    processing_config_dict=None,
+                    mode=mode,
+                    db_session=async_db_session,
+                )
+
+            assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
+            assert "Declared Dimension Chart" in exc_info.value.detail
+            assert "category" in exc_info.value.detail
+
+            refreshed = await ProcessingLogRepository().get_by_id(
+                log.id, async_db_session
+            )
+            assert refreshed is not None
+            assert refreshed.status == ProcessingStatus.FAILED
+            assert refreshed.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION.value
+            assert "Declared Dimension Chart" in (refreshed.detail or "")
+
+            # Previous aggregate rows are untouched.
+            stored = await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
+            )
+            stored_rows = list(stored.scalars().all())
+            assert len(stored_rows) == 1
+            assert stored_rows[0].dims == {"category": "Alpha"}
+
+            # Previous filter values are untouched (the clear was never reached).
+            stored_filters = await async_db_session.execute(
+                select(DashboardFilterValue).where(
+                    DashboardFilterValue.dashboard_id == dashboard.id
+                )
+            )
+            filter_rows = list(stored_filters.scalars().all())
+            assert len(filter_rows) == 1
+            assert filter_rows[0].filter_value == "North"
+        finally:
+            csv_path.unlink(missing_ok=True)
+
+    async def test_graph_metric_absent_from_frame_fails_the_run(
+        self, async_db_session
+    ):
+        """A declared metric absent from the frame fails before any write."""
+        import tempfile
+        from pathlib import Path
+
+        from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.models.enums import GraphType
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"preflight_metric_{uuid4().hex[:8]}",
+            description="declared metric preflight",
+        )
+        await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Declared Metric Chart",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        log = await ProcessingLogRepository().create_log(
+            dashboard_id=dashboard.id,
+            status=ProcessingStatus.UPLOADED,
+            message="Uploaded",
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+        task_id = str(log.id)
+
+        # The declared metric `sales` is absent; `category` is present.
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"category,amount\nAlpha,10\n")
+            csv_path = Path(handle.name)
+
+        try:
+            with pytest.raises(AppException) as exc_info:
+                await process_csv_background(
+                    file_path_str=str(csv_path),
+                    task_id=task_id,
+                    dashboard_id_str=str(dashboard.id),
+                    processing_config_dict=None,
+                    mode="overwrite",
+                    db_session=async_db_session,
+                )
+
+            assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
+            assert "Declared Metric Chart" in exc_info.value.detail
+            assert "sales" in exc_info.value.detail
+
+            refreshed = await ProcessingLogRepository().get_by_id(
+                log.id, async_db_session
+            )
+            assert refreshed is not None
+            assert refreshed.status == ProcessingStatus.FAILED
+            assert refreshed.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION.value
+
+            # Nothing was stored for the dashboard.
+            stored = await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
+            )
+            assert list(stored.scalars().all()) == []
+        finally:
+            csv_path.unlink(missing_ok=True)
+
+    @pytest.mark.parametrize("include_producing_chart", [False, True])
+    async def test_dimensionless_graph_without_grouping_is_refused(
+        self, async_db_session, include_producing_chart
+    ):
+        """A chart with no effective grouping is skipped and the run is refused.
+
+        Covers both the "only chart" shape and the "alongside a chart that
+        produces rows" shape: the worker guard fails the run whenever ANY
+        configured chart produces no rows, and does so before the overwrite
+        clear (a prior producing-chart aggregate row survives).
+        """
+        import tempfile
+        from pathlib import Path
+
+        from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.models.enums import GraphType
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"dimensionless_{uuid4().hex[:8]}",
+            description="dimensionless without grouping",
+        )
+        await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Dimensionless Chart",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=[],
+            metrics=["sales"],
+        )
+        producing_graph = None
+        if include_producing_chart:
+            producing_graph = await GraphRepository().create(
+                db=async_db_session,
+                dashboard_id=dashboard.id,
+                name="Producing Chart",
+                type=GraphType.TABLE,
+                config={},
+                dimensions=["category"],
+                metrics=["sales"],
+            )
+            # A prior aggregate row that must survive the refused overwrite.
+            async_db_session.add(
+                AggregatedData(
+                    dashboard_id=dashboard.id,
+                    graph_id=producing_graph.id,
+                    dims={"category": "Alpha"},
+                    metrics={"sales_sum": 100},
+                )
+            )
+        log = await ProcessingLogRepository().create_log(
+            dashboard_id=dashboard.id,
+            status=ProcessingStatus.UPLOADED,
+            message="Uploaded",
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+        task_id = str(log.id)
+
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"category,sales\nAlpha,10\nBeta,20\n")
+            csv_path = Path(handle.name)
+
+        try:
+            with pytest.raises(AppException) as exc_info:
+                await process_csv_background(
+                    file_path_str=str(csv_path),
+                    task_id=task_id,
+                    dashboard_id_str=str(dashboard.id),
+                    processing_config_dict=None,
+                    mode="overwrite",
+                    db_session=async_db_session,
+                )
+
+            assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
+            assert "Dimensionless Chart" in exc_info.value.detail
+
+            stored = await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
+            )
+            stored_rows = list(stored.scalars().all())
+            if producing_graph is not None:
+                # The producing chart's prior row survived the refused run.
+                assert len(stored_rows) == 1
+                assert stored_rows[0].graph_id == producing_graph.id
+                assert stored_rows[0].dims == {"category": "Alpha"}
+            else:
+                assert stored_rows == []
         finally:
             csv_path.unlink(missing_ok=True)
 

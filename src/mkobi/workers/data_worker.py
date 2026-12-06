@@ -1259,6 +1259,59 @@ def _empty_selection_detail(skipped_graph_names: list[str]) -> str:
     )
 
 
+# Upper bound on the number of missing declared field names listed per chart in
+# a declared-field preflight detail. The durable column is ``String(1000)``; the
+# chart list is bounded by ``_MAX_SKIPPED_GRAPH_NAMES`` and each chart's field
+# list is bounded here so the composed detail stays small before the write-time
+# cap.
+_MAX_MISSING_FIELD_NAMES_PER_GRAPH = 10
+
+
+def _missing_declared_fields_detail(
+    missing_by_graph: list[tuple[str, list[str]]],
+) -> str:
+    """Build the failure detail for charts whose declared fields are absent.
+
+    A declared graph dimension or metric that does not exist in the
+    post-transform frame is a configuration/data mismatch: the chart cannot be
+    built from this upload as it is configured. The run fails before either
+    write table is cleared, so the previously published aggregate rows and
+    filter options are preserved, and this detail names every affected chart and
+    the fields each one is missing. It carries identifiers only -- never file
+    contents.
+
+    The output is deterministic: charts are listed in sorted name order and each
+    chart's fields are sorted. Both lists are bounded so the composed detail
+    fits ``processing_logs.detail`` (``String(1000)``).
+
+    Args:
+        missing_by_graph: ``(graph_name, missing_field_names)`` pairs, one per
+            chart that declares at least one absent field.
+
+    Returns:
+        A bounded, human-readable detail naming the affected charts and fields.
+    """
+    ordered = sorted(missing_by_graph, key=lambda item: item[0])
+    shown_graphs = ordered[:_MAX_SKIPPED_GRAPH_NAMES]
+    parts: list[str] = []
+    for graph_name, fields in shown_graphs:
+        ordered_fields = sorted(fields)
+        shown_fields = ordered_fields[:_MAX_MISSING_FIELD_NAMES_PER_GRAPH]
+        field_text = ", ".join(f"'{name}'" for name in shown_fields)
+        remaining_fields = len(ordered_fields) - len(shown_fields)
+        if remaining_fields > 0:
+            field_text = f"{field_text}, and {remaining_fields} more"
+        parts.append(f"chart '{graph_name}' is missing {field_text}")
+    summary = "; ".join(parts)
+    remaining_graphs = len(ordered) - len(shown_graphs)
+    if remaining_graphs > 0:
+        summary = f"{summary}; and {remaining_graphs} more chart(s)"
+    return (
+        "Declared chart fields are absent from the transformed data: "
+        f"{summary}. The upload was not applied; existing data was kept."
+    )
+
+
 async def _store_aggregates(
     df: pl.DataFrame,
     dashboard_id: UUID,
@@ -1297,8 +1350,9 @@ async def _store_aggregates(
 
     Raises:
         AppException: If the aggregation produced no records for one or more
-            dashboard graphs (an empty selection), or the dashboard has no
-            graphs at all (a graph-less dashboard). Both shapes fail with
+            dashboard graphs (an empty selection), the dashboard has no graphs at
+            all (a graph-less dashboard), or a declared graph dimension/metric is
+            absent from the transformed frame. All shapes fail with
             ``ErrorCode.PROCESSING_EMPTY_SELECTION``. The run is failed before
             either clear, so the previous aggregate rows and filter values are
             preserved rather than silently mixed with an empty rebuild.

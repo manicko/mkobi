@@ -151,6 +151,17 @@ matches no graph is a **failed run**, not a silent success — the worker raises
 either** clear, names the skipped graphs in the `detail`, and the previous rows and
 filter values survive intact.
 
+Before any aggregation, every **declared** graph dimension and metric is validated
+against the post-transform frame. A declared field that is absent is a configuration/data
+mismatch that would otherwise silently shrink the chart's grain, so it fails the run with
+`PROCESSING_EMPTY_SELECTION` — naming every affected chart and the fields each is missing,
+deterministically, and never carrying file contents — again **before either** clear. An
+**empty declared dimension list is valid**: the effective grouping still includes the
+declared dimensions and the resolved dashboard-filter columns (a filter name is resolved
+through the package alias map when one is bound; graph dimensions are never alias-mapped).
+When that effective grouping is empty the chart is skipped, and the unconditional guard
+above still fails the run for any chart that produces no rows.
+
 ### Aggregation Architecture
 
 The `AggregationService` (`src/mkobi/services/aggregation_service.py`) performs per-chart Polars GROUP BY aggregation. Key characteristics:
