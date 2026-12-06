@@ -6,13 +6,18 @@ import { toast } from 'react-hot-toast'
 
 // The established admin-UI idiom: a hoisted module mock of the admin API client
 // plus a mocked toast renderer. No MSW / axios-mock-adapter is used anywhere in
-// this suite.
-vi.mock('../api/adminApi', () => ({
-  getRegistrationRequests: vi.fn(),
-  approveRequest: vi.fn(),
-  rejectRequest: vi.fn(),
-  retrieveTempPassword: vi.fn(),
-}))
+// this suite. The real key factories stay live so the invalidation assertions
+// below pin the key the production module owns.
+vi.mock('../api/adminApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/adminApi')>()
+  return {
+    ...actual,
+    getRegistrationRequests: vi.fn(),
+    approveRequest: vi.fn(),
+    rejectRequest: vi.fn(),
+    retrieveTempPassword: vi.fn(),
+  }
+})
 
 vi.mock('react-hot-toast', () => ({
   toast: { error: vi.fn(), success: vi.fn() },
@@ -23,6 +28,7 @@ import {
   approveRequest,
   rejectRequest,
   retrieveTempPassword,
+  adminUsersQueryKey,
 } from '../api/adminApi'
 import { RegistrationRequests } from '../ui/RegistrationRequests'
 import type { RegistrationRequestItem } from '../../../shared/types/api.types'
@@ -68,11 +74,12 @@ function renderAdmin() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <RegistrationRequests />
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 describe('RegistrationRequests', { timeout: SUITE_TIMEOUT_MS }, () => {
@@ -155,7 +162,9 @@ describe('RegistrationRequests', { timeout: SUITE_TIMEOUT_MS }, () => {
     mockListRequests.mockResolvedValue([pendingRequest])
     mockApproveRequest.mockRejectedValue(new Error('boom'))
 
-    renderAdmin()
+    const { queryClient } = renderAdmin()
+    // An open user list from before the attempt: a failure must not refresh it.
+    queryClient.setQueryData(adminUsersQueryKey, [])
 
     await user.click(await screen.findByRole('menuitem', { name: 'Approve' }))
     const confirmDialog = await screen.findByRole('dialog')
@@ -164,8 +173,36 @@ describe('RegistrationRequests', { timeout: SUITE_TIMEOUT_MS }, () => {
     await waitFor(() => {
       expect(mockToast.error).toHaveBeenCalledWith('Failed to approve request')
     })
-    // No retrieval offered on failure.
+    // No retrieval offered on failure, and neither list was invalidated.
     expect(screen.queryByText('Retrieve Password')).not.toBeInTheDocument()
+    expect(queryClient.getQueryState(adminUsersQueryKey)?.isInvalidated).toBe(false)
+    expect(mockListRequests).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes the request list and an already-open user list after an approval', async () => {
+    const user = userEvent.setup()
+    mockListRequests.mockResolvedValue([pendingRequest])
+    mockApproveRequest.mockResolvedValue({
+      message: 'ok',
+      user_id: 'user-1',
+      retrieval_token: RETRIEVAL_TOKEN,
+    })
+
+    const { queryClient } = renderAdmin()
+    // The user list is already open somewhere in Admin when the request is approved.
+    queryClient.setQueryData(adminUsersQueryKey, [])
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Approve' }))
+    const confirmDialog = await screen.findByRole('dialog')
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Approve' }))
+
+    // An approval creates a user: the open user list is refetched...
+    await waitFor(() => expect(queryClient.getQueryState(adminUsersQueryKey)?.isInvalidated).toBe(true))
+    // ...and the request list loses its pending row (initial read + refetch).
+    await waitFor(() => expect(mockListRequests).toHaveBeenCalledTimes(2))
+    // The retrieval-token flow is unchanged: the same token opens the dialog.
+    expect(await screen.findByText('Retrieve Password')).toBeInTheDocument()
+    expect(mockToast.success).toHaveBeenCalledWith('Request approved successfully')
   })
 
   it('reports the retrieval failure inline when the temp password cannot be fetched', async () => {

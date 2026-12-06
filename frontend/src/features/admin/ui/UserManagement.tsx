@@ -6,7 +6,7 @@ import { Box, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActio
 // icon module and costs ~100 s of test-module graph in this environment.
 import DeleteIcon from '@mui/icons-material/Delete'
 import ResetPasswordIcon from '@mui/icons-material/Key'
-import { getUsers, changeUserRole, deleteUser, resetUserPassword, retrieveTempPassword } from '../api/adminApi'
+import { getUsers, changeUserRole, deleteUser, resetUserPassword, retrieveTempPassword, adminUsersQueryKey } from '../api/adminApi'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useConfirmDialog } from '../../../shared/hooks/useConfirmDialog'
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog'
@@ -92,14 +92,14 @@ export function UserManagement() {
   const [showPasswordMode, setShowPasswordMode] = useState(false)
 
   const { data: users = [], isLoading } = useQuery({
-    queryKey: ['admin', 'users'],
+    queryKey: adminUsersQueryKey,
     queryFn: getUsers,
   })
 
   const roleMutation = useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: string }) => changeUserRole(userId, role),
     onSuccess: (_, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      void queryClient.invalidateQueries({ queryKey: adminUsersQueryKey })
       setSavingRows((prev) => prev.filter((id) => id !== variables.userId))
       toast.success('Role updated successfully')
     },
@@ -112,7 +112,7 @@ export function UserManagement() {
   const deleteMutation = useMutation({
     mutationFn: deleteUser,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      void queryClient.invalidateQueries({ queryKey: adminUsersQueryKey })
       toast.success('User deleted successfully')
     },
     onError: () => {
@@ -123,7 +123,7 @@ export function UserManagement() {
   const resetPasswordMutation = useMutation({
     mutationFn: resetUserPassword,
     onSuccess: (data, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      void queryClient.invalidateQueries({ queryKey: adminUsersQueryKey })
       const user = users.find((u) => u.id === variables)
       setPendingRetrievalToken(data.retrieval_token)
       setPendingUserEmail(user?.email ?? '')

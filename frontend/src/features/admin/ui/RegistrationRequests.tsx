@@ -6,13 +6,16 @@ import { Box, Chip, Dialog, DialogTitle, DialogContent, DialogContentText, Dialo
 // icon module and costs ~100 s of test-module graph in this environment.
 import ApproveIcon from '@mui/icons-material/Check'
 import RejectIcon from '@mui/icons-material/Close'
-import { getRegistrationRequests, approveRequest, rejectRequest, retrieveTempPassword } from '../api/adminApi'
+import { getRegistrationRequests, approveRequest, rejectRequest, retrieveTempPassword, adminUsersQueryKey } from '../api/adminApi'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog'
 import { ResetPasswordResultDialog } from './ResetPasswordResultDialog'
 import { formatDate } from '../../../shared/utils/formatDate'
 import { toast } from 'react-hot-toast'
 import type { RegistrationRequestItem } from '../../../shared/types/api.types'
+
+/** The registration-request list: one key for the query and both decisions. */
+const REGISTRATION_REQUESTS_QUERY_KEY = ['admin', 'registration-requests'] as const
 
 interface RetrievePasswordDialogProps {
   open: boolean
@@ -85,7 +88,7 @@ export function RegistrationRequests() {
   const queryClient = useQueryClient()
 
   const { data: requests = [], isLoading } = useQuery({
-    queryKey: ['admin', 'registration-requests'],
+    queryKey: REGISTRATION_REQUESTS_QUERY_KEY,
     queryFn: getRegistrationRequests,
     refetchOnMount: 'always',
   })
@@ -93,7 +96,10 @@ export function RegistrationRequests() {
   const approveMutation = useMutation({
     mutationFn: approveRequest,
     onSuccess: (data) => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'registration-requests'] })
+      // An approval creates a user: the request list loses its pending row and
+      // an already-open user list must show the new account.
+      void queryClient.invalidateQueries({ queryKey: REGISTRATION_REQUESTS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: adminUsersQueryKey })
       setPendingRetrievalToken(data.retrieval_token)
       setApprovedEmail(selectedRequest?.email ?? '')
       setShowPasswordMode(true)
@@ -108,7 +114,7 @@ export function RegistrationRequests() {
   const rejectMutation = useMutation({
     mutationFn: rejectRequest,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'registration-requests'] })
+      void queryClient.invalidateQueries({ queryKey: REGISTRATION_REQUESTS_QUERY_KEY })
       setConfirmDialogOpen(false)
       toast.success('Request rejected successfully')
     },

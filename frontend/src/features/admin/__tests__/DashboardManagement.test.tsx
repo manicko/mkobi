@@ -71,7 +71,7 @@ vi.mock('@mui/x-data-grid', () => ({
   ),
 }))
 
-import { getDashboardsAdmin, createDashboard, deleteDashboard } from '../api/adminApi'
+import { getDashboardsAdmin, createDashboard, updateDashboard, deleteDashboard } from '../api/adminApi'
 import { DashboardManagement } from '../ui/DashboardManagement'
 import { axiosInstance } from '../../../shared/api/axiosInstance'
 import {
@@ -81,6 +81,7 @@ import {
 
 const mockGetDashboards = vi.mocked(getDashboardsAdmin)
 const mockCreateDashboard = vi.mocked(createDashboard)
+const mockUpdateDashboard = vi.mocked(updateDashboard)
 const mockDeleteDashboard = vi.mocked(deleteDashboard)
 const mockToast = vi.mocked(toast)
 
@@ -850,5 +851,63 @@ describe('DashboardManagement — existing management actions', { timeout: SUITE
     renderAdmin()
     await screen.findByText('Sales')
     expect(screen.getByRole('menuitem', { name: 'Access (coming soon)' })).toBeDisabled()
+  })
+})
+
+describe('DashboardManagement — edit invalidation', { timeout: SUITE_TIMEOUT_MS }, () => {
+  // Two detail entries under one authority. Only the edited dashboard's family
+  // may be invalidated; the sibling dashboard (and the my-dashboards list) must
+  // stay valid, which is what "refresh exactly the affected family" means.
+  const editedId = 'dash-1'
+  const otherId = 'dash-2'
+  const detailKey = (id: string) => ['dashboards', id, 'admin', 1]
+
+  async function openEditDialogForSales(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+    const row = (await screen.findByText('Sales')).closest('[role="row"]') as HTMLElement
+    await user.click(within(row).getByRole('menuitem', { name: 'Edit' }))
+    return screen.findByRole('dialog')
+  }
+
+  it('refreshes both lists and only the edited dashboard detail family', async () => {
+    const user = userEvent.setup()
+    mockUpdateDashboard.mockResolvedValue({ id: editedId, name: 'Sales renamed' } as never)
+    const { queryClient } = renderAdmin()
+    queryClient.setQueryData(detailKey(editedId), { id: editedId })
+    queryClient.setQueryData(detailKey(otherId), { id: otherId })
+    queryClient.setQueryData(['dashboards', 'my'], [])
+
+    const dialog = await openEditDialogForSales(user)
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(mockUpdateDashboard).toHaveBeenCalledTimes(1))
+    // The edited id comes from the mutation's own variables, not a stale closure.
+    expect(mockUpdateDashboard.mock.calls[0]?.[0]).toBe(editedId)
+    expect(invalidated).toContainEqual(['admin', 'dashboards'])
+    expect(invalidated).toContainEqual(['dashboards', 'my'])
+    expect(invalidated).toContainEqual(['dashboards', editedId])
+    // The edited dashboard's detail family is refetched...
+    await waitFor(() => expect(queryClient.getQueryState(detailKey(editedId))?.isInvalidated).toBe(true))
+    // ...while the sibling dashboard's detail and the untouched families stay valid.
+    expect(invalidated).not.toContainEqual(['dashboards', otherId])
+    expect(queryClient.getQueryState(detailKey(otherId))?.isInvalidated).toBe(false)
+    expect(mockToast.success).toHaveBeenCalledWith('Dashboard updated successfully')
+  })
+
+  it('invalidates nothing when the edit is refused', async () => {
+    const user = userEvent.setup()
+    mockUpdateDashboard.mockRejectedValue({
+      response: { status: 400, data: { code: 'VALIDATION_ERROR', detail: 'bad name' } },
+    })
+    const { queryClient } = renderAdmin()
+    queryClient.setQueryData(detailKey(editedId), { id: editedId })
+
+    const dialog = await openEditDialogForSales(user)
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Administrative data validation error'))
+    // The form keeps the input, nothing was refreshed and no detail was dropped.
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(invalidated).toHaveLength(0)
+    expect(queryClient.getQueryState(detailKey(editedId))?.isInvalidated).toBe(false)
   })
 })

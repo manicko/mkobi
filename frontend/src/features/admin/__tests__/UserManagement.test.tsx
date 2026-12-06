@@ -8,13 +8,19 @@ import type { AdminUser } from '../../../shared/types/api.types'
 
 // The established admin-UI idiom: hoisted module mocks of the API client and the
 // toast renderer. No MSW / axios-mock-adapter is used anywhere in this suite.
-vi.mock('../api/adminApi', () => ({
-  getUsers: vi.fn(),
-  changeUserRole: vi.fn(),
-  deleteUser: vi.fn(),
-  resetUserPassword: vi.fn(),
-  retrieveTempPassword: vi.fn(),
-}))
+// The real key factories stay live so the list and its invalidations are pinned
+// to the one key the production module owns.
+vi.mock('../api/adminApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/adminApi')>()
+  return {
+    ...actual,
+    getUsers: vi.fn(),
+    changeUserRole: vi.fn(),
+    deleteUser: vi.fn(),
+    resetUserPassword: vi.fn(),
+    retrieveTempPassword: vi.fn(),
+  }
+})
 
 vi.mock('react-hot-toast', () => ({
   toast: { error: vi.fn(), success: vi.fn() },
@@ -83,7 +89,14 @@ vi.mock('@mui/x-data-grid', async (importOriginal) => {
   }
 })
 
-import { getUsers, changeUserRole, deleteUser, resetUserPassword, retrieveTempPassword } from '../api/adminApi'
+import {
+  getUsers,
+  changeUserRole,
+  deleteUser,
+  resetUserPassword,
+  retrieveTempPassword,
+  adminUsersQueryKey,
+} from '../api/adminApi'
 import { UserManagement } from '../ui/UserManagement'
 
 /**
@@ -125,11 +138,12 @@ function renderUsers() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <UserManagement />
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 function rowFor(email: string): HTMLElement {
@@ -170,6 +184,21 @@ describe('UserManagement', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(mockChangeUserRole.mock.calls[0]?.[0]).toBe('user-2')
     expect(mockChangeUserRole.mock.calls[0]?.[1]).toBe('admin')
     expect(mockToast.success).toHaveBeenCalledWith('Role updated successfully')
+  })
+
+  it('registers the list and its role invalidation on the exported admin users key', async () => {
+    mockGetUsers.mockResolvedValue([editorUser])
+    mockChangeUserRole.mockResolvedValue({ ...editorUser, role: 'admin' })
+
+    const { queryClient } = renderUsers()
+    await screen.findByText('editor@example.com')
+    // The list is registered under the key the admin API exports.
+    expect(queryClient.getQueryCache().find({ queryKey: adminUsersQueryKey })).toBeDefined()
+
+    await gridProps.processRowUpdate!({ ...editorUser, role: 'admin' }, editorUser)
+
+    // The success invalidated that exact family, so the open list refetched.
+    await waitFor(() => expect(mockGetUsers).toHaveBeenCalledTimes(2))
   })
 
   it('does not call changeUserRole when the role is unchanged', async () => {

@@ -26,6 +26,15 @@ export function dashboardDetailQueryKey(dashboardId: string, authority: Dashboar
   return ['dashboards', dashboardId, authority?.actorId ?? null, authority?.sessionRevision ?? null] as const
 }
 
+/**
+ * The regular "my dashboards" list.
+ *
+ * This is the one owner of the key: the admin view refreshes the list through
+ * it after a creation, an edit or a deletion, so an open list can never stay
+ * pinned to an answer that a write already replaced.
+ */
+export const myDashboardsQueryKey = ['dashboards', 'my'] as const
+
 interface ReservedDetail {
   accepted: DashboardDetail | undefined
   validated?: DashboardDetail
@@ -198,7 +207,7 @@ export async function readDashboardDetail(
 export function useMyDashboards() {
   const accessToken = useAuthToken()
   return useQuery({
-    queryKey: ['dashboards', 'my'],
+    queryKey: myDashboardsQueryKey,
     queryFn: () => dashboardApi.getMyDashboards(),
     enabled: !!accessToken,
   })

@@ -20,6 +20,7 @@ import EditIcon from '@mui/icons-material/Edit'
 import DeleteIcon from '@mui/icons-material/Delete'
 import AccessIcon from '@mui/icons-material/ManageAccounts'
 import { getDashboardsAdmin, createDashboard, updateDashboard, deleteDashboard } from '../api/adminApi'
+import { myDashboardsQueryKey, useInvalidateDashboard } from '../../dashboards/api/dashboardApi'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useConfirmDialog } from '../../../shared/hooks/useConfirmDialog'
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog'
@@ -47,8 +48,6 @@ import { DASHBOARD_CREATION_MODES } from '../model/dashboardCreation'
 
 /** The admin dashboard list; a creation must be visible here immediately. */
 const ADMIN_DASHBOARDS_QUERY_KEY = ['admin', 'dashboards'] as const
-/** The regular "my dashboards" list (`dashboardApi.useMyDashboards`). */
-const MY_DASHBOARDS_QUERY_KEY = ['dashboards', 'my'] as const
 
 /** The wording for a creation whose dispatching session is gone. */
 const SESSION_ENDED_MESSAGE = 'Your session ended before the dashboard could be created.'
@@ -91,6 +90,7 @@ export function DashboardManagement() {
   const [selectedDashboard, setSelectedDashboard] = useState<DashboardAdmin | null>(null)
 
   const queryClient = useQueryClient()
+  const { invalidateDashboard } = useInvalidateDashboard()
   const confirmDialog = useConfirmDialog()
   const navigate = useNavigate()
 
@@ -114,7 +114,7 @@ export function DashboardManagement() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
       // A created dashboard is immediately mine: the regular list must show it.
-      void queryClient.invalidateQueries({ queryKey: MY_DASHBOARDS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: myDashboardsQueryKey })
       setCreateDialogOpen(false)
     },
     onError: (error: unknown) => {
@@ -131,8 +131,13 @@ export function DashboardManagement() {
   const updateMutation = useMutation({
     mutationFn: ({ id, data }: { id: string; data: { name?: string; description?: string } }) =>
       updateDashboard(id, data),
-    onSuccess: () => {
+    onSuccess: (_updated, variables) => {
+      // An edit is visible on both lists and on the edited dashboard's detail
+      // family alone; the id comes from the mutation's own variables, and the
+      // family prefix is the one `dashboardDetailQueryKey` already uses.
       void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: myDashboardsQueryKey })
+      void invalidateDashboard(variables.id)
       setEditDialogOpen(false)
       resetEditForm()
       toast.success('Dashboard updated successfully')
@@ -152,7 +157,7 @@ export function DashboardManagement() {
     mutationFn: deleteDashboard,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
-      void queryClient.invalidateQueries({ queryKey: MY_DASHBOARDS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: myDashboardsQueryKey })
       toast.success('Dashboard deleted successfully')
     },
     onError: (error: unknown) => {
@@ -221,7 +226,7 @@ export function DashboardManagement() {
       // A confirmed create: refresh the admin list and the regular list so both
       // show the new dashboard on the next render.
       void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
-      void queryClient.invalidateQueries({ queryKey: MY_DASHBOARDS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: myDashboardsQueryKey })
       setCreateDialogOpen(false)
       if (created.mode === DASHBOARD_CREATION_MODES.FROM_PACKAGE) {
         // A packaged dashboard is immediately usable: open it exactly once.
@@ -246,7 +251,7 @@ export function DashboardManagement() {
 
   const refreshDashboards = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
-    void queryClient.invalidateQueries({ queryKey: MY_DASHBOARDS_QUERY_KEY })
+    void queryClient.invalidateQueries({ queryKey: myDashboardsQueryKey })
     void refetchDashboards()
   }, [queryClient, refetchDashboards])
 

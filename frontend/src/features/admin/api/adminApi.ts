@@ -14,6 +14,16 @@ import type {
 } from '../../../shared/types/api.types'
 
 // User Management API
+
+/**
+ * The admin user list.
+ *
+ * One owner for the key: the list query below registers under it, and every
+ * admin write that changes a user — including an approved registration request
+ * — refreshes this exact family rather than an ad-hoc literal.
+ */
+export const adminUsersQueryKey = ['admin', 'users'] as const
+
 export async function getUsers(): Promise<AdminUser[]> {
   const response = await axiosInstance.get<AdminUser[]>('/admin/users')
   return response.data

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { AggregatedDataResponse, DashboardDetail, FilterValuesResponse, UserProfile } from '../../../shared/types/api.types'
+import type { AggregatedDataResponse, DashboardDetail, DashboardSummary, FilterValuesResponse, UserProfile } from '../../../shared/types/api.types'
 import { authIdentityQueryKey, getIdentityLoader, registerIdentityLoader } from '../../../shared/auth/identity'
 import { beginAuthenticatedSession } from '../../../shared/auth/tokenStore'
 import { UserRole } from '../../../shared/types/enums'
@@ -11,7 +11,7 @@ import { UserRole } from '../../../shared/types/enums'
 // fetches for one dashboard with identical filters must land on two distinct
 // cache entries; otherwise the second graph renders the first graph's data.
 
-const { aggregatedGet, filterValuesGet, detailGet } = vi.hoisted(() => ({
+const { aggregatedGet, filterValuesGet, detailGet, myDashboardsGet } = vi.hoisted(() => ({
   detailGet: vi.fn<(url: string, config: { signal?: AbortSignal; authSessionRevision?: number }) => Promise<{ data: DashboardDetail }>>(),
   aggregatedGet: vi.fn<
     (url: string, config: { params: { graph_id?: string } }) => Promise<{
@@ -23,6 +23,7 @@ const { aggregatedGet, filterValuesGet, detailGet } = vi.hoisted(() => ({
       data: FilterValuesResponse
     }>
   >(),
+  myDashboardsGet: vi.fn<() => Promise<{ data: DashboardSummary[] }>>(),
 }))
 
 vi.mock('../../../shared/api/axiosInstance', () => ({
@@ -31,9 +32,10 @@ vi.mock('../../../shared/api/axiosInstance', () => ({
       url: string,
       config: { params: { graph_id?: string; filter_name?: string }; signal?: AbortSignal; authSessionRevision?: number }
     ) =>
-      url.endsWith('/filter-values')
-        ? filterValuesGet(url, config)
-        : url.startsWith('/dashboards/') ? detailGet(url, config) : aggregatedGet(url, config),
+      url === '/dashboards/my' ? myDashboardsGet()
+        : url.endsWith('/filter-values')
+          ? filterValuesGet(url, config)
+          : url.startsWith('/dashboards/') ? detailGet(url, config) : aggregatedGet(url, config),
   },
 }))
 
@@ -43,10 +45,12 @@ vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
 
 import {
   dashboardDetailQueryKey,
+  myDashboardsQueryKey,
   useAggregatedData,
   useDashboard,
   useFilterValues,
   useInvalidateDashboard,
+  useMyDashboards,
 } from '../api/dashboardApi'
 
 describe('useDashboard actor and revision detail key', () => {
@@ -317,5 +321,59 @@ describe('filter-values invalidation matches the registered key', () => {
       .findAll({ queryKey: ['filterValues', 'dash-1'] })
     expect(invalidated).toHaveLength(1)
     expect(invalidated[0].queryKey).toEqual(key)
+  })
+})
+
+// FE-005: the admin view may only refresh the regular list through the key the
+// dashboards feature owns; a hand-written duplicate is the drift this pins.
+describe('my-dashboards list key', () => {
+  it('registers the list under the exported my-dashboards key', async () => {
+    myDashboardsGet.mockResolvedValue({ data: [] })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    renderHook(() => useMyDashboards(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    })
+
+    await waitFor(() => expect(myDashboardsGet).toHaveBeenCalledTimes(1))
+    expect(myDashboardsQueryKey).toEqual(['dashboards', 'my'])
+    expect(queryClient.getQueryCache().find({ queryKey: myDashboardsQueryKey })).toBeDefined()
+  })
+})
+
+// FE-005: an edit refreshes the edited dashboard's whole authority-scoped detail
+// family and nothing else. The negative half is the assertion that matters: a
+// sibling dashboard and the list keep their accepted answers.
+describe('dashboard detail-family invalidation', () => {
+  it('invalidates the edited dashboard family and leaves other details valid', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const editedFamily = ['dashboards', 'dash-1', 'actor', 1]
+    const siblingDetail = ['dashboards', 'dash-2', 'actor', 1]
+    queryClient.setQueryData(editedFamily, { id: 'dash-1' })
+    queryClient.setQueryData(siblingDetail, { id: 'dash-2' })
+    queryClient.setQueryData(myDashboardsQueryKey, [])
+
+    const { result } = renderHook(() => useInvalidateDashboard(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    })
+
+    await act(async () => {
+      await result.current.invalidateDashboard('dash-1')
+    })
+
+    // The prefix the helper already used covers every authority revision of the
+    // edited dashboard...
+    expect(queryClient.getQueryState(editedFamily)?.isInvalidated).toBe(true)
+    // ...and stops at the id: a sibling detail and the list stay valid.
+    expect(queryClient.getQueryState(siblingDetail)?.isInvalidated).toBe(false)
+    expect(queryClient.getQueryState(myDashboardsQueryKey)?.isInvalidated).toBe(false)
   })
 })
