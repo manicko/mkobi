@@ -93,6 +93,7 @@ export const SERVER_ONLY_FAMILIES = [
   'IngestionDeliveryStatus',
   'LeaseAcquisitionResult',
   'ReconcilerLeaseState',
+  'ReconcilerOperation',
   'EnvironmentEnum',
   'MimeTypeEnum',
   'ButtonVariant',
