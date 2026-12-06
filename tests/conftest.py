@@ -2,6 +2,7 @@
 import os
 import re
 import tempfile
+import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import timedelta
 from pathlib import Path
@@ -467,13 +468,41 @@ TEST_ASYNC_DB_URL = _build_isolated_test_db_url()
 
 
 class MockRedis:
-    """Mock Redis client for testing rate limiter without real Redis."""
+    """In-memory Redis double that models expiry against an injectable clock.
 
-    def __init__(self):
-        self._data = {}
-        self._ttls = {}
+    Every command that can observe a key (``get``, ``exists``, ``ttl``,
+    ``incr``, ``delete``) prunes an expired key first, so a deadline is
+    observable without sleeping. ``_deadlines`` holds absolute expiry instants on
+    the injected clock and is the expiry authority; ``_ttls`` keeps the
+    configured duration that consumers assert on, and neither replaces the other.
+    A key written straight into ``_data`` by a test has no deadline and is
+    therefore persistent, exactly like a real Redis key without a TTL.
+
+    ``clock`` defaults to ``time.monotonic``. A test that needs a deterministic
+    deadline injects a controllable callable; zero-argument construction stays
+    valid for the many consumers that only need counting behaviour.
+    """
+
+    def __init__(self, clock: Callable[[], float] | None = None) -> None:
+        self._clock: Callable[[], float] = clock or time.monotonic
+        self._data: dict[str, object] = {}
+        self._ttls: dict[str, float] = {}
+        self._deadlines: dict[str, float] = {}
+
+    def _prune(self, key: str) -> None:
+        """Drop ``key`` once its absolute deadline has been reached.
+
+        The comparison is ``>=`` because a key expires at the instant its
+        deadline arrives, not one tick later.
+        """
+        deadline = self._deadlines.get(key)
+        if deadline is not None and self._clock() >= deadline:
+            self._data.pop(key, None)
+            self._ttls.pop(key, None)
+            self._deadlines.pop(key, None)
 
     async def get(self, key):
+        self._prune(key)
         return self._data.get(key)
 
     async def getdel(self, key):
@@ -491,11 +520,22 @@ class MockRedis:
         return value
 
     async def set(self, key, value, ex=None):
-        """Set a key with optional TTL (TTL not enforced in mock)."""
+        """Set a value, replacing any previous deadline.
+
+        A plain ``SET`` clears the key's TTL; ``ex`` installs a fresh one,
+        mirroring Redis where ``SET`` without ``KEEPTTL`` discards the old
+        expiry.
+        """
         self._data[key] = value
+        self._deadlines.pop(key, None)
+        self._ttls.pop(key, None)
+        if ex is not None:
+            self._deadlines[key] = self._clock() + ex
+            self._ttls[key] = ex
 
     async def exists(self, key):
         """Check if key exists in mock Redis."""
+        self._prune(key)
         return 1 if key in self._data else 0
 
     async def delete(self, key):
@@ -503,18 +543,22 @@ class MockRedis:
 
         Mirrors redis-py: ``DEL`` returns the count of keys that existed. The
         token-revocation clear path uses this directly, so the double must expose
-        it, not only the queued ``MockPipeline.delete``.
+        it, not only the queued ``MockPipeline.delete``. An expired key is pruned
+        first, so deleting it reports ``0`` as a real server would.
         """
-        if key in self._data:
-            del self._data[key]
-            self._ttls.pop(key, None)
-            return 1
-        return 0
+        self._prune(key)
+        if key not in self._data:
+            return 0
+        del self._data[key]
+        self._ttls.pop(key, None)
+        self._deadlines.pop(key, None)
+        return 1
 
     async def setex(self, key, ttl, value):
-        """Set key with TTL in mock Redis."""
+        """Set key with TTL in mock Redis: value plus absolute deadline."""
         self._data[key] = value
         self._ttls[key] = ttl
+        self._deadlines[key] = self._clock() + ttl
 
     async def eval(self, script, numkeys, *keys_and_args):
         """Execute the server-side scripts the application uses.
@@ -584,16 +628,33 @@ class MockRedis:
         return MockPipeline(self)
 
     async def incr(self, key):
+        """Increment a counter, keeping any deadline the key already has."""
+        self._prune(key)
         val = int(self._data.get(key, 0)) + 1
         self._data[key] = str(val)
         return val
 
     async def expire(self, key, ttl):
+        """Install a deadline on an existing key; a missing key is unchanged."""
+        self._prune(key)
+        if key not in self._data:
+            return
         self._ttls[key] = ttl
+        self._deadlines[key] = self._clock() + ttl
 
     async def ttl(self, key):
-        """Return TTL for key."""
-        return self._ttls.get(key, 300)
+        """Return the remaining lifetime with the Redis TTL sentinels.
+
+        ``-2`` means the key is missing, ``-1`` that it exists without a TTL.
+        Otherwise the remaining whole seconds are returned rounded down.
+        """
+        self._prune(key)
+        if key not in self._data:
+            return -2
+        deadline = self._deadlines.get(key)
+        if deadline is None:
+            return -1
+        return int(deadline - self._clock())
 
     async def execute(self):
         pass
@@ -602,9 +663,14 @@ class MockRedis:
         pass
 
     def clear(self):
-        """Clear all stored data for test isolation."""
+        """Clear all stored data and expiry state for test isolation.
+
+        The deadline map is reset with the data: a residual deadline would prune
+        a key re-seeded after the reset and make the isolation time-dependent.
+        """
         self._data = {}
         self._ttls = {}
+        self._deadlines = {}
 
 
 class MockPipeline:
@@ -657,7 +723,9 @@ class MockPipeline:
         are replayed against the underlying client rather than reading its store
         directly, so a test that monkeypatches ``get``/``exists`` to fault (as
         ``tests/test_revocation_store_outage.py`` does) injects the fault through
-        a pipeline exactly as it does through a direct call.
+        a pipeline exactly as it does through a direct call. ``delete`` is
+        replayed the same way, so it shares the client's value, duration and
+        deadline bookkeeping instead of removing ``_data`` alone.
         """
         results = []
         for cmd_type, key in self._commands:
@@ -666,11 +734,7 @@ class MockPipeline:
             elif cmd_type == "exists":
                 results.append(await self._redis.exists(key))
             elif cmd_type == "delete":
-                if key in self._redis._data:
-                    del self._redis._data[key]
-                    results.append(1)
-                else:
-                    results.append(0)
+                results.append(await self._redis.delete(key))
         self._commands.clear()
         return results
 
