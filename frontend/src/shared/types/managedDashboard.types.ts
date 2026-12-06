@@ -449,3 +449,23 @@ export interface DashboardPackageQueryResponse {
   output_limit_reached: boolean
   entity_scope?: QueryEntityScope
 }
+
+/**
+ * The data-action refusals a managed dashboard can state about its imported
+ * data, in precedence order.
+ *
+ * This is deliberately not a wire type: it is the shared client contract
+ * between the dashboard presentation (`managedDataActionsState.ts`, which owns
+ * the user-facing sentences) and the managed upload dialog
+ * (`ManagedBatchUploadModal.tsx`, which states why Start is unavailable). It
+ * lives in `shared/` so `upload/` can name a reason without importing a
+ * dashboard module, which keeps the feature boundary one-way
+ * (dashboards → upload).
+ */
+export type DataActionReason =
+  | 'authority_expired'
+  | 'owner_unavailable'
+  | 'data_state_unknown'
+  | 'import_in_progress'
+  | 'previous_import_unresolved'
+  | 'preparing_for_confirmation'

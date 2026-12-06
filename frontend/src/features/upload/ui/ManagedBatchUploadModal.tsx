@@ -49,7 +49,7 @@ import type {
   ManagedBatchPhase,
   ManagedBatchSnapshot,
 } from '../model/useManagedBatchController'
-import type { DataActionReason } from '../../dashboards/ui/managed/managedDataActionsState'
+import type { DataActionReason } from '../../../shared/types/managedDashboard.types'
 import { BatchFileDropzone } from './BatchFileDropzone'
 import { BatchProgress } from './BatchProgress'
 

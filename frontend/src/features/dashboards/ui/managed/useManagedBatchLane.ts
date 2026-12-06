@@ -27,17 +27,15 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { batchCapabilitiesApi } from '../../../upload/api/batchCapabilitiesApi'
 import {
+  batchCapabilitiesApi,
   createManagedBatchController,
+  resolveBatchWriteIntent,
+  type BatchWriteIntentResolution,
   type ManagedBatchClearEvent,
   type ManagedBatchController,
   type ManagedBatchControllerIdentity,
-} from '../../../upload/model/useManagedBatchController'
-import {
-  resolveBatchWriteIntent,
-  type BatchWriteIntentResolution,
-} from '../../../upload/model/managedBatchPersistence'
+} from '../../../upload'
 
 /** The scope the mounted lane belongs to. */
 export interface ManagedBatchLaneScope {

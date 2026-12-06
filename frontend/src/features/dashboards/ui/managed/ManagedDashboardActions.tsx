@@ -29,12 +29,12 @@ import { Alert, Button, Typography } from '@mui/material'
 import { DashboardPermission, PackageDataStatus } from '../../../../shared/types/enums'
 import type { DashboardPackageDataState } from '../../../../shared/types/ingestionBatch.types'
 import { isAuthenticatedSessionCurrent } from '../../../../shared/auth/tokenStore'
-import type {
-  ManagedBatchCommandResult,
-  ManagedBatchController,
-} from '../../../upload/model/useManagedBatchController'
-import type { BatchWriteIntentResolution } from '../../../upload/model/managedBatchPersistence'
-import { ManagedBatchUploadModal } from '../../../upload/ui/ManagedBatchUploadModal'
+import {
+  ManagedBatchUploadModal,
+  type BatchWriteIntentResolution,
+  type ManagedBatchCommandResult,
+  type ManagedBatchController,
+} from '../../../upload'
 import { clearManagedV2Selections, type ManagedSavedControlStorage } from '../../model/managedDashboardState'
 import type { ManagedHeaderSeamContext } from './managedDashboardViewState'
 import { ClearDashboardDataDialog } from './ClearDashboardDataDialog'

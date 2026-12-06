@@ -27,8 +27,7 @@ import type {
 } from '../../api/managedDashboardApi'
 import type { DashboardDetailAuthority } from '../../api/dashboardApi'
 import type { ManagedV2ApplyOutcome } from '../../model/managedDashboardState'
-import type { ManagedBatchController } from '../../../upload/model/useManagedBatchController'
-import type { BatchWriteIntentResolution } from '../../../upload/model/managedBatchPersistence'
+import type { BatchWriteIntentResolution, ManagedBatchController } from '../../../upload'
 
 /** Shown when a binding is present but its fingerprint is blank/absent. */
 export const UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE =

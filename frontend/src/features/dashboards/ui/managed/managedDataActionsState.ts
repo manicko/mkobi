@@ -12,11 +12,13 @@
  */
 
 import { DashboardPermission, IngestionBatchStatus, PackageDataStatus } from '../../../../shared/types/enums'
+import type { DataActionReason } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedSavedControlStorage } from '../../model/managedDashboardState'
-import type {
-  ManagedBatchPhase,
-  ManagedBatchSnapshot,
-} from '../../../upload/model/useManagedBatchController'
+import type { ManagedBatchPhase, ManagedBatchSnapshot } from '../../../upload'
+
+// Re-exported so dashboard modules and tests keep one import site while the
+// definition itself lives in the shared typed contract.
+export type { DataActionReason }
 
 // ---------------------------------------------------------------------------
 // Permission gate
@@ -90,15 +92,6 @@ export function isAwaitingAuthority(snapshot: ManagedBatchSnapshot): boolean {
     snapshot.view.terminal &&
     snapshot.observation.stop === 'revoked'
 }
-
-/** The data-action refusals a user can be told about, in precedence order. */
-export type DataActionReason =
-  | 'authority_expired'
-  | 'owner_unavailable'
-  | 'data_state_unknown'
-  | 'import_in_progress'
-  | 'previous_import_unresolved'
-  | 'preparing_for_confirmation'
 
 /** The plain sentences the surface shows beside an unavailable action. */
 export const DATA_ACTION_REASONS: Readonly<Record<DataActionReason, string>> = Object.freeze({
