@@ -23,7 +23,11 @@ from datetime import UTC, datetime
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
 
-from mkobi.models.enums import LeaseAcquisitionResult, ReconcilerLeaseState
+from mkobi.models.enums import (
+    LeaseAcquisitionResult,
+    ReconcilerLeaseState,
+    ReconcilerOperation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,26 +66,126 @@ _LEASE_SCRIPTS: dict[str, str] = {
 }
 
 
+# Bound the per-operation error category carried in the snapshot. Only the
+# exception's class name is ever stored (never its text, which can carry paths,
+# hosts or queries); the cap keeps the health snapshot small even for an
+# unusually long class name.
+MAX_OPERATION_ERROR_CATEGORY_LENGTH = 64
+
+
+def _bound_error_category(error_category: str | None) -> str | None:
+    """Trim an error category to a safe, bounded length.
+
+    Args:
+        error_category: A short, value-free category (typically an exception
+            class name).
+
+    Returns:
+        str | None: The category truncated to
+            :data:`MAX_OPERATION_ERROR_CATEGORY_LENGTH`, or ``None``.
+    """
+    if error_category is None:
+        return None
+    return error_category[:MAX_OPERATION_ERROR_CATEGORY_LENGTH]
+
+
+@dataclass(frozen=True)
+class OperationOutcome:
+    """Bounded result of one reconciler operation on its most recent tick.
+
+    Only safe, bounded data is retained so the snapshot can later be published on
+    the health surface without leaking exception text: the operation name, an
+    ok/failure flag, the counts the operation reported and the tick timestamp.
+    On failure ``error_category`` carries the exception's class name - a short,
+    value-free category - and never the message.
+    """
+
+    operation: ReconcilerOperation
+    ok: bool
+    count: int
+    failed_count: int
+    observed_at: datetime
+    error_category: str | None = None
+
+
 @dataclass
 class ReconcilerStatus:
     """Mutable snapshot of the reconciler's observable state.
 
     ``lifespan`` creates one instance per process, hands it to the loop, and
-    reads it from the health endpoint. ``last_success_at`` advances whenever a
-    sweep completes - including a tick that marked zero rows - so a dead loop is
-    distinguishable from an idle one.
+    reads it from the health endpoint. The snapshot separates two timestamps:
+
+    * ``last_tick_at`` advances on every attempted tick, even a partial one, so a
+      live loop is distinguishable from a dead one regardless of any single
+      operation's failure.
+    * ``last_success_at`` advances only when a tick completes every operation, so
+      it keeps meaning "the last time all operations succeeded" rather than "the
+      loop woke up".
+
+    ``operations`` carries a bounded, per-operation outcome keyed by
+    :class:`ReconcilerOperation` for the most recent attempt. A partial tick
+    records the failed operation(s) and the attempt timestamp but leaves
+    ``last_success_at`` and the full-success totals untouched.
     """
 
     lease_state: ReconcilerLeaseState = ReconcilerLeaseState.UNKNOWN
     last_success_at: datetime | None = None
+    last_tick_at: datetime | None = None
     last_swept_count: int = 0
     last_failed_count: int = 0
     sweep_count: int = 0
     unprotected_ticks: int = 0
+    operations: dict[ReconcilerOperation, OperationOutcome] = field(
+        default_factory=dict
+    )
     _last_warning_at: datetime | None = field(default=None, repr=False)
 
-    def record_success(self, swept_count: int, failed_count: int = 0) -> None:
-        """Record a completed sweep tick.
+    def record_operation(
+        self,
+        operation: ReconcilerOperation,
+        *,
+        ok: bool,
+        count: int = 0,
+        failed_count: int = 0,
+        observed_at: datetime | None = None,
+        error_category: str | None = None,
+    ) -> None:
+        """Record one operation's bounded outcome and mark the tick attempt.
+
+        Args:
+            operation: Which operation this outcome belongs to.
+            ok: Whether the operation completed without raising.
+            count: Bounded count the operation reports (rows disposed of, files
+                removed, batches reconciled).
+            failed_count: Bounded failure count the operation reports (file
+                removals that raised). Never folded into ``count``.
+            observed_at: Timestamp for this tick; defaults to now.
+            error_category: On failure, a short, value-free category (normally
+                the exception class name). Never the exception message.
+        """
+        observed = observed_at or datetime.now(UTC)
+        self.last_tick_at = observed
+        self.operations[operation] = OperationOutcome(
+            operation=operation,
+            ok=ok,
+            count=count,
+            failed_count=failed_count,
+            observed_at=observed,
+            error_category=_bound_error_category(error_category),
+        )
+
+    def record_success(
+        self,
+        swept_count: int,
+        failed_count: int = 0,
+        *,
+        observed_at: datetime | None = None,
+    ) -> None:
+        """Record a fully-successful tick.
+
+        This is called only after every operation completed; a partial tick
+        records per-operation outcomes and the attempt timestamp via
+        :meth:`record_operation` instead.
 
         Args:
             swept_count: Work items the tick disposed of, possibly 0. This is
@@ -97,8 +201,13 @@ class ReconcilerStatus:
                 its own ``last_failed_count`` field, published beside
                 ``last_swept_count``, and deliberately **never** summed into
                 ``swept_count``.
+            observed_at: Timestamp for this tick; defaults to now. Passed by the
+                loop so every operation and the success marker share one tick
+                timestamp.
         """
-        self.last_success_at = datetime.now(UTC)
+        timestamp = observed_at or datetime.now(UTC)
+        self.last_success_at = timestamp
+        self.last_tick_at = timestamp
         self.last_swept_count = swept_count
         self.last_failed_count = failed_count
         self.sweep_count += 1

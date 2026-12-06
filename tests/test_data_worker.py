@@ -13,17 +13,20 @@ from mkobi.models.enums import (
     LeaseAcquisitionResult,
     ProcessingStatus,
     ReconcilerLeaseState,
+    ReconcilerOperation,
     FilterType,
 )
 from mkobi.models.data import ProcessingConfig
 from mkobi.models.types import ProcessingSettingsModel
 from mkobi.core.reconciler_lease import (
     LEASE_KEY,
+    MAX_OPERATION_ERROR_CATEGORY_LENGTH,
     ReconcilerLease,
     ReconcilerStatus,
 )
 from mkobi.db.advisory_lock import LOCK_TIMEOUT_SQLSTATE
 from mkobi.services.file_cleanup import CleanupResult
+from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
 from mkobi.utils.exceptions import AppException, ErrorCode
 from mkobi.workers.data_worker import (
     DEFAULT_STALE_PROCESSING_TIMEOUT_MINUTES,
@@ -531,6 +534,250 @@ class TestReconcilerLoop:
                         assert contender_status.lease_state == ReconcilerLeaseState.NOT_HOLDER
                     finally:
                         await self._stop(task)
+
+    async def test_one_failing_sweep_does_not_skip_the_others(self, status):
+        """TOPO-204: an earlier failure must not skip the operations after it."""
+        calls: list[str] = []
+
+        async def failing_sweep(timeout_minutes=5, session=None):
+            # The message carries a path-like value on purpose: it must never
+            # reach the stored outcome.
+            raise RuntimeError("db sweep failed at /tmp/secret-path")
+
+        async def orphan_sweep(timeout_minutes=None, session=None):
+            calls.append("orphan")
+            return 0
+
+        def file_sweep(max_age_hours=None):
+            calls.append("files")
+            return CleanupResult()
+
+        async def managed_tick(self_, maker=None):
+            calls.append("managed")
+            return (0, 0)
+
+        lease = ReconcilerLease(FakeAsyncRedis())
+        with patch(
+            "mkobi.workers.data_worker.cleanup_stale_processing_logs",
+            new=failing_sweep,
+        ):
+            with patch(
+                "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                new=orphan_sweep,
+            ):
+                with patch(
+                    "mkobi.workers.data_worker.cleanup_stale_temp_files",
+                    new=file_sweep,
+                ):
+                    with patch.object(
+                        IngestionBatchReconciler, "tick", new=managed_tick
+                    ):
+                        task = asyncio.create_task(
+                            start_stale_processing_cleanup_task(
+                                interval_seconds=0, lease=lease, status=status
+                            )
+                        )
+                        try:
+                            assert await self._run_until(
+                                lambda: "managed" in calls
+                            ), "the last operation must run despite an earlier failure"
+                            await self._run_for(10)
+                        finally:
+                            await self._stop(task)
+
+        # In order, on the tick whose first operation failed.
+        assert calls[:3] == ["orphan", "files", "managed"]
+
+        processing = status.operations[
+            ReconcilerOperation.CLEANUP_STALE_PROCESSING_LOGS
+        ]
+        assert processing.ok is False
+        assert processing.error_category == "RuntimeError"
+        assert "secret-path" not in (processing.error_category or "")
+        for succeeded in (
+            ReconcilerOperation.MARK_ORPHANED_UPLOADED_LOGS_FAILED,
+            ReconcilerOperation.CLEANUP_STALE_TEMP_FILES,
+            ReconcilerOperation.RECONCILE_MANAGED_BATCHES,
+        ):
+            assert status.operations[succeeded].ok is True
+        # The attempt advanced but no tick fully succeeded.
+        assert status.last_tick_at is not None
+        assert status.last_success_at is None
+        assert status.sweep_count == 0
+
+    async def test_partial_tick_advances_attempt_but_not_full_success(self, status):
+        """A partial tick advances the attempt marker, not full success.
+
+        The first tick fails the PROCESSING operation after the file sweep has
+        already counted work; the snapshot must show the attempt and the failed
+        operation without advancing ``last_success_at`` or the totals. The next
+        fully-successful (idle) tick then advances full success and publishes the
+        totals established during the partial tick.
+        """
+        state = {"fail_once": True}
+        file_calls = {"n": 0}
+        managed_calls = {"n": 0}
+        partial_gate = asyncio.Event()
+        partial_release = asyncio.Event()
+        success_gate = asyncio.Event()
+        success_release = asyncio.Event()
+
+        async def processing_sweep(timeout_minutes=5, session=None):
+            if state["fail_once"]:
+                state["fail_once"] = False
+                raise RuntimeError("transient statement failure")
+            return 0
+
+        async def orphan_sweep(timeout_minutes=None, session=None):
+            return 0
+
+        def file_sweep(max_age_hours=None):
+            file_calls["n"] += 1
+            if file_calls["n"] == 1:
+                return CleanupResult(deleted=3, failed=1)
+            return CleanupResult()
+
+        async def managed_tick(self_, maker=None):
+            managed_calls["n"] += 1
+            call = managed_calls["n"]
+            if call == 1:
+                # Hold the first tick open after its first three operations have
+                # run, so the partial state can be observed deterministically.
+                partial_gate.set()
+                await partial_release.wait()
+            elif call == 3:
+                # Hold the third tick open after full success has been recorded,
+                # so the retained totals can be observed without being overwritten.
+                success_gate.set()
+                await success_release.wait()
+            return (0, 0)
+
+        lease = ReconcilerLease(FakeAsyncRedis())
+        with patch(
+            "mkobi.workers.data_worker.cleanup_stale_processing_logs",
+            new=processing_sweep,
+        ):
+            with patch(
+                "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                new=orphan_sweep,
+            ):
+                with patch(
+                    "mkobi.workers.data_worker.cleanup_stale_temp_files",
+                    new=file_sweep,
+                ):
+                    with patch.object(
+                        IngestionBatchReconciler, "tick", new=managed_tick
+                    ):
+                        task = asyncio.create_task(
+                            start_stale_processing_cleanup_task(
+                                interval_seconds=0, lease=lease, status=status
+                            )
+                        )
+                        try:
+                            assert await self._run_until(partial_gate.is_set)
+                            assert status.last_tick_at is not None
+                            assert status.last_success_at is None
+                            assert status.sweep_count == 0
+                            assert status.last_swept_count == 0
+                            assert status.last_failed_count == 0
+                            assert (
+                                status.operations[
+                                    ReconcilerOperation.CLEANUP_STALE_PROCESSING_LOGS
+                                ].ok
+                                is False
+                            )
+                            partial_release.set()
+
+                            assert await self._run_until(success_gate.is_set), (
+                                "a fully-successful tick must advance full success"
+                            )
+                            assert status.last_success_at is not None
+                            assert status.sweep_count == 1
+                            # The counts established during the partial tick are
+                            # retained, not reset by the idle successful tick.
+                            assert status.last_swept_count == 3
+                            assert status.last_failed_count == 1
+                        finally:
+                            success_release.set()
+                            await self._stop(task)
+
+    async def test_cancellation_propagates_during_an_operation(self, status):
+        """Shutdown cancellation must propagate through the failure boundaries."""
+        started = asyncio.Event()
+        never = asyncio.Event()
+
+        async def blocking_sweep(timeout_minutes=5, session=None):
+            started.set()
+            await never.wait()
+            return 0
+
+        lease = ReconcilerLease(FakeAsyncRedis())
+        with patch(
+            "mkobi.workers.data_worker.cleanup_stale_processing_logs",
+            new=blocking_sweep,
+        ):
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=0, lease=lease, status=status
+                )
+            )
+            try:
+                assert await self._run_until(started.is_set)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            finally:
+                await self._stop(task)
+
+
+class TestReconcilerStatusSnapshot:
+    """The bounded per-operation snapshot plan 10 will serialize."""
+
+    def test_record_operation_marks_attempt_only(self):
+        """A per-operation outcome advances the attempt, never full success."""
+        observed = datetime(2024, 1, 1, tzinfo=UTC)
+        status = ReconcilerStatus()
+        status.record_operation(
+            ReconcilerOperation.CLEANUP_STALE_TEMP_FILES,
+            ok=False,
+            observed_at=observed,
+            error_category="OSError",
+        )
+
+        assert status.last_tick_at == observed
+        assert status.last_success_at is None
+        assert status.sweep_count == 0
+        outcome = status.operations[ReconcilerOperation.CLEANUP_STALE_TEMP_FILES]
+        assert outcome.ok is False
+        assert outcome.error_category == "OSError"
+        assert outcome.count == 0
+        assert outcome.failed_count == 0
+
+    def test_record_success_advances_full_success_and_totals(self):
+        """record_success keeps its totals semantics for current consumers."""
+        observed = datetime(2024, 1, 1, tzinfo=UTC)
+        status = ReconcilerStatus()
+        status.record_success(2, 1, observed_at=observed)
+
+        assert status.last_success_at == observed
+        assert status.last_tick_at == observed
+        assert status.last_swept_count == 2
+        assert status.last_failed_count == 1
+        assert status.sweep_count == 1
+
+    def test_error_category_is_bounded(self):
+        """The stored error category is capped so it stays safe and small."""
+        status = ReconcilerStatus()
+        status.record_operation(
+            ReconcilerOperation.CLEANUP_STALE_PROCESSING_LOGS,
+            ok=False,
+            error_category="X" * (MAX_OPERATION_ERROR_CATEGORY_LENGTH + 20),
+        )
+        outcome = status.operations[
+            ReconcilerOperation.CLEANUP_STALE_PROCESSING_LOGS
+        ]
+        assert outcome.error_category is not None
+        assert len(outcome.error_category) == MAX_OPERATION_ERROR_CATEGORY_LENGTH
 
 
 @pytest.mark.asyncio

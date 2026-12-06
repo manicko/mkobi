@@ -37,6 +37,7 @@ from mkobi.models.enums import (
     LeaseAcquisitionResult,
     ProcessingStatus,
     ReconcilerLeaseState,
+    ReconcilerOperation,
 )
 
 from mkobi.services.file_cleanup import cleanup_stale_temp_files
@@ -1634,6 +1635,44 @@ async def _sleep_with_lease_renewal(
         await asyncio.sleep(0)
 
 
+def _record_operation_outcome(
+    status: ReconcilerStatus | None,
+    operation: ReconcilerOperation,
+    *,
+    ok: bool,
+    observed_at: datetime,
+    count: int = 0,
+    failed_count: int = 0,
+    error: BaseException | None = None,
+) -> None:
+    """Publish one operation's bounded outcome to the shared snapshot.
+
+    Only the operation name, an ok flag, the bounded counts, the tick timestamp
+    and - on failure - the exception's class name are retained. The exception
+    text is never stored: it can carry paths, hosts or queries, and this
+    snapshot is destined for the health surface.
+
+    Args:
+        status: Shared snapshot, or ``None`` when the loop runs without one.
+        operation: Which operation this outcome belongs to.
+        ok: Whether the operation completed without raising.
+        observed_at: Timestamp of the tick this outcome belongs to.
+        count: Bounded count the operation reports.
+        failed_count: Bounded failure count the operation reports.
+        error: The caught exception, when the operation failed.
+    """
+    if status is None:
+        return
+    status.record_operation(
+        operation,
+        ok=ok,
+        count=count,
+        failed_count=failed_count,
+        observed_at=observed_at,
+        error_category=type(error).__name__ if error is not None else None,
+    )
+
+
 async def start_stale_processing_cleanup_task(
     interval_seconds: int = 300,  # Run every 5 minutes by default
     timeout_minutes: int = DEFAULT_STALE_PROCESSING_TIMEOUT_MINUTES,
@@ -1644,10 +1683,10 @@ async def start_stale_processing_cleanup_task(
 
     This function runs indefinitely on each tick, marking stale PROCESSING
     entries as FAILED, reclaiming orphaned UPLOADED entries whose job never
-    materialised, and removing stale temporary upload files. All three sweeps
-    run here, on the same tick, under one horizon and one cancellation path; the
-    two database sweeps are disjoint by status, so they never contend for the
-    same row.
+    materialised, removing stale temporary upload files and reconciling managed
+    batches. All four operations run here, on the same tick, under one horizon
+    and one cancellation path; the two database sweeps are disjoint by status,
+    so they never contend for the same row.
 
     The orphan reclamation used to run only once per process, from
     ``app.py::lifespan`` at boot. Moving it onto this loop is what makes a
@@ -1657,14 +1696,28 @@ async def start_stale_processing_cleanup_task(
     until a human restarted a process. It now shares this loop, so a failed
     removal is retried on the next tick.
 
+    Each operation - and the lease stage itself - has its own failure boundary.
+    A failure in one operation is logged, recorded on the snapshot, and does not
+    skip the operations that follow it, so the independently recoverable sweeps
+    are never coupled by one exception. Only ``asyncio.CancelledError`` is
+    allowed to abort the tick: an operational ``Exception`` is contained here.
+
     When a ``lease`` is supplied the loop is guarded so that, among several
     replicas, only the single lease holder sweeps. The guard fails **open**: an
     unreachable Redis still sweeps (Redis is a load-and-observability
     optimisation, never a correctness gate), while a reachable Redis holding
     another replica's lease is the only case that skips - it is proof a live
-    sweeper exists. All three sweeps inherit this guard, so under a lease
+    sweeper exists. All four operations inherit this guard, so under a lease
     exactly one replica reclaims orphans and stale files; when Redis is
     unreachable every replica does, which is the fail-open direction.
+
+    The ``status`` snapshot separates the attempt from full success. Every tick
+    that runs the operations advances ``last_tick_at`` and records a bounded
+    per-operation outcome; only a tick in which all four operations succeed
+    advances ``last_success_at`` and the published totals. Counts produced by
+    operations that succeeded during a partial tick are held and published by
+    the next fully-successful tick, so a sibling's failure never hides work that
+    was actually disposed of.
 
     Args:
         interval_seconds: Interval between cleanup runs in seconds.
@@ -1684,84 +1737,217 @@ async def start_stale_processing_cleanup_task(
     from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
     managed_reconciler = IngestionBatchReconciler()
     holding = lease.is_holder if lease is not None else False
+    # Counts produced since the last fully-successful tick. A partial tick holds
+    # its succeeded operations' counts here instead of publishing them; the next
+    # fully-successful tick publishes the accumulated total, so the established
+    # swept/failed totals are retained rather than reset by a sibling failure.
+    pending_swept = 0
+    pending_failed = 0
     while True:
         try:
             if lease is not None:
-                if holding:
-                    # Renew inside the existing try/except so no renewal failure
-                    # can escape into a dead task. A failed renewal does not gate
-                    # the sweep, but it is also not ignored: ``renew_or_reelect``
-                    # resolves whether this replica still owns the lease, so a
-                    # replica whose lease lapsed and was taken by another goes
-                    # back through the election instead of believing it is still
-                    # the holder forever.
-                    lease_state = await lease.renew_or_reelect()
-                    if lease_state == ReconcilerLeaseState.NOT_HOLDER:
-                        holding = False
-                        if status is not None:
-                            status.lease_state = ReconcilerLeaseState.NOT_HOLDER
-                        logger.critical(
-                            "Reconciler lease lost to another replica; returning to election"
-                        )
-                    elif lease_state == ReconcilerLeaseState.UNPROTECTED:
-                        if status is not None:
-                            status.lease_state = ReconcilerLeaseState.UNPROTECTED
-                        logger.critical(
-                            "Reconciler lease renewal failed; continuing to sweep unprotected"
-                        )
-                    elif status is not None:
-                        status.lease_state = ReconcilerLeaseState.HOLDER
-                else:
-                    outcome = await lease.acquire()
-                    if outcome == LeaseAcquisitionResult.NOT_ACQUIRED:
-                        # Redis was reached and another replica holds the lease.
-                        # Normal state, not an error - do not sweep.
-                        if status is not None:
-                            status.lease_state = ReconcilerLeaseState.NOT_HOLDER
-                        logger.info(
-                            "Stale processing reconciler lease held by another replica; skipping sweep"
-                        )
-                        await asyncio.sleep(interval_seconds)
-                        continue
-                    if outcome == LeaseAcquisitionResult.UNREACHABLE:
-                        # Fail open: without Redis we cannot prove a holder
-                        # exists, and skipping would silently disable the only
-                        # sweeper of PROCESSING rows. Sweep unprotected and
-                        # report loudly.
-                        if status is not None:
-                            status.lease_state = ReconcilerLeaseState.UNPROTECTED
-                        logger.critical(
-                            "Reconciler lease unreachable; sweeping without protection"
-                        )
-                    else:
-                        holding = True
-                        if status is not None:
+                # The lease stage is its own failure boundary. Its helpers
+                # already absorb Redis errors; an unexpected failure here must
+                # still not skip the four operations, so it is contained and the
+                # tick proceeds unprotected (fail open).
+                try:
+                    if holding:
+                        # Renew inside this boundary so no renewal failure can
+                        # escape into a dead task. A failed renewal does not gate
+                        # the sweep, but it is also not ignored:
+                        # ``renew_or_reelect`` resolves whether this replica still
+                        # owns the lease, so a replica whose lease lapsed and was
+                        # taken by another goes back through the election instead
+                        # of believing it is still the holder forever.
+                        lease_state = await lease.renew_or_reelect()
+                        if lease_state == ReconcilerLeaseState.NOT_HOLDER:
+                            holding = False
+                            if status is not None:
+                                status.lease_state = ReconcilerLeaseState.NOT_HOLDER
+                            logger.critical(
+                                "Reconciler lease lost to another replica; returning to election"
+                            )
+                        elif lease_state == ReconcilerLeaseState.UNPROTECTED:
+                            if status is not None:
+                                status.lease_state = ReconcilerLeaseState.UNPROTECTED
+                            logger.critical(
+                                "Reconciler lease renewal failed; continuing to sweep unprotected"
+                            )
+                        elif status is not None:
                             status.lease_state = ReconcilerLeaseState.HOLDER
+                    else:
+                        outcome = await lease.acquire()
+                        if outcome == LeaseAcquisitionResult.NOT_ACQUIRED:
+                            # Redis was reached and another replica holds the
+                            # lease. Normal state, not an error - do not sweep.
+                            if status is not None:
+                                status.lease_state = ReconcilerLeaseState.NOT_HOLDER
+                            logger.info(
+                                "Stale processing reconciler lease held by another replica; skipping sweep"
+                            )
+                            await asyncio.sleep(interval_seconds)
+                            continue
+                        if outcome == LeaseAcquisitionResult.UNREACHABLE:
+                            # Fail open: without Redis we cannot prove a holder
+                            # exists, and skipping would silently disable the only
+                            # sweeper of PROCESSING rows. Sweep unprotected and
+                            # report loudly.
+                            if status is not None:
+                                status.lease_state = ReconcilerLeaseState.UNPROTECTED
+                            logger.critical(
+                                "Reconciler lease unreachable; sweeping without protection"
+                            )
+                        else:
+                            holding = True
+                            if status is not None:
+                                status.lease_state = ReconcilerLeaseState.HOLDER
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    if status is not None:
+                        status.lease_state = ReconcilerLeaseState.UNPROTECTED
+                    logger.exception(
+                        "Reconciler lease stage failed; sweeping unprotected: %s", e
+                    )
 
-            count = await cleanup_stale_processing_logs(timeout_minutes=timeout_minutes)
-            # Reclaim orphaned UPLOADED rows on the same tick and under the same
-            # guard. This ran only at boot before; a row stranded by a process
-            # that died an hour after boot waited for the next restart. It shares
-            # the sweep's horizon so "too old" cannot diverge between the two
-            # disjoint-by-status sweeps. Run second: a row a consumer is still
-            # about to pick up stays QUEUED, while a genuinely stuck consumer's
-            # row is now failed on a clock, which the system never did for this
-            # class before.
-            orphaned = await mark_orphaned_uploaded_logs_failed(
-                timeout_minutes=timeout_minutes
-            )
-            # Remove stale temp upload files on the same tick and under the same
-            # guard. This ran only from DatabaseStarter.startup before, so a
-            # removal that failed was retried only by a human restarting a
-            # process; here it is retried every tick. The result carries three
-            # counts: ``deleted`` is the sweep's count contract (only files this
-            # replica won; concurrent sweepers' ``deleted`` values sum to the
-            # files removed exactly once), ``already_gone`` is a benign lost
-            # race, and ``failed`` is a real removal error.
-            files = cleanup_stale_temp_files()
-            await managed_reconciler.tick()
-            if status is not None:
-                status.record_success(count + orphaned + files.deleted, files.failed)
+            # One timestamp for the whole tick so every operation's outcome and
+            # the success marker share one observation time.
+            tick_at = datetime.now(UTC)
+            tick_complete = True
+
+            # 1. Stale PROCESSING rows -> FAILED.
+            try:
+                count = await cleanup_stale_processing_logs(
+                    timeout_minutes=timeout_minutes
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                tick_complete = False
+                _record_operation_outcome(
+                    status,
+                    ReconcilerOperation.CLEANUP_STALE_PROCESSING_LOGS,
+                    ok=False,
+                    observed_at=tick_at,
+                    error=e,
+                )
+                logger.exception(
+                    "Stale PROCESSING sweep failed; continuing with the remaining sweeps: %s",
+                    e,
+                )
+            else:
+                pending_swept += count
+                _record_operation_outcome(
+                    status,
+                    ReconcilerOperation.CLEANUP_STALE_PROCESSING_LOGS,
+                    ok=True,
+                    observed_at=tick_at,
+                    count=count,
+                )
+
+            # 2. Orphaned UPLOADED rows on the same tick and under the same guard.
+            # It shares the sweep's horizon so "too old" cannot diverge between
+            # the two disjoint-by-status sweeps.
+            try:
+                orphaned = await mark_orphaned_uploaded_logs_failed(
+                    timeout_minutes=timeout_minutes
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                tick_complete = False
+                _record_operation_outcome(
+                    status,
+                    ReconcilerOperation.MARK_ORPHANED_UPLOADED_LOGS_FAILED,
+                    ok=False,
+                    observed_at=tick_at,
+                    error=e,
+                )
+                logger.exception(
+                    "Orphaned UPLOADED sweep failed; continuing with the remaining sweeps: %s",
+                    e,
+                )
+            else:
+                pending_swept += orphaned
+                _record_operation_outcome(
+                    status,
+                    ReconcilerOperation.MARK_ORPHANED_UPLOADED_LOGS_FAILED,
+                    ok=True,
+                    observed_at=tick_at,
+                    count=orphaned,
+                )
+
+            # 3. Stale temp upload files on the same tick and under the same
+            # guard. The result carries three counts: ``deleted`` is the sweep's
+            # count contract (only files this replica won; concurrent sweepers'
+            # ``deleted`` values sum to the files removed exactly once),
+            # ``already_gone`` is a benign lost race, and ``failed`` is a real
+            # removal error carried in its own field, never summed into the sweep.
+            try:
+                files = cleanup_stale_temp_files()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                tick_complete = False
+                _record_operation_outcome(
+                    status,
+                    ReconcilerOperation.CLEANUP_STALE_TEMP_FILES,
+                    ok=False,
+                    observed_at=tick_at,
+                    error=e,
+                )
+                logger.exception(
+                    "Stale temp-file sweep failed; continuing with the remaining sweeps: %s",
+                    e,
+                )
+            else:
+                pending_swept += files.deleted
+                pending_failed += files.failed
+                _record_operation_outcome(
+                    status,
+                    ReconcilerOperation.CLEANUP_STALE_TEMP_FILES,
+                    ok=True,
+                    observed_at=tick_at,
+                    count=files.deleted,
+                    failed_count=files.failed,
+                )
+
+            # 4. Managed-batch reconciliation, last so a failure in any precursor
+            # no longer skips it.
+            try:
+                recovered, cleaned = await managed_reconciler.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                tick_complete = False
+                _record_operation_outcome(
+                    status,
+                    ReconcilerOperation.RECONCILE_MANAGED_BATCHES,
+                    ok=False,
+                    observed_at=tick_at,
+                    error=e,
+                )
+                logger.exception(
+                    "Managed batch reconciliation failed; continuing: %s", e
+                )
+            else:
+                _record_operation_outcome(
+                    status,
+                    ReconcilerOperation.RECONCILE_MANAGED_BATCHES,
+                    ok=True,
+                    observed_at=tick_at,
+                    count=recovered + cleaned,
+                )
+
+            if tick_complete:
+                if status is not None:
+                    status.record_success(
+                        pending_swept, pending_failed, observed_at=tick_at
+                    )
+                pending_swept = 0
+                pending_failed = 0
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.exception("Error during stale processing cleanup: %s", e)
         if lease is not None and holding:
