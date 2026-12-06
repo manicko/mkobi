@@ -111,7 +111,7 @@ Grade by **effect and blast radius**, not by mechanism name; rate what is true n
 ## Report Output
 
 - Findings path: `.ai/audit/05-ad-lifecycle/findings.md`
-- Template: `.ai/audit/templates/audit-findings.md` — follow it for front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
+- Template: `.codex/templates/audit-findings.md` — follow it for front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
 - Finding-ID prefix: `AD-`
 - Incremental append, ≤100 lines per pass
 - `problems-only: true` — findings only, omit passing checks; every finding needs runtime evidence and the exact consequence; empty state, exactly: `No problems found in this phase.`

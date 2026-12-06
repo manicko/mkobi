@@ -126,7 +126,7 @@ beside it does not implement; a declared exemption wider than the surface it was
 ## Report Output
 
 - Findings path: `.ai/audit/14-i18n/findings.md`
-- Template: `.ai/audit/templates/audit-findings.md` — follow it for front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
+- Template: `.codex/templates/audit-findings.md` — follow it for front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
 - Finding-ID prefix: `I18N-` — **already in use** in the specification and project-rules documents from a prior cycle, with several identifiers already resolving to two
 different findings; report the collision rather than minting a second namespace
 - Incremental append, ≤100 lines per pass
