@@ -13,11 +13,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.core.security import hash_password
-from mkobi.db.repositories.registration_request_repo import (
+from mkobi.db.repositories.user_repo import UserRepository
+from mkobi.interfaces.repository_interfaces import (
     RegistrationTransition,
     RegistrationTransitionOutcome,
 )
-from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
 from mkobi.services.auth_service import AuthService
@@ -1812,7 +1812,6 @@ class TestRegistrationTransitionDecisions:
         from mkobi.db.models.registration_request import RegistrationRequest
         from mkobi.db.repositories.registration_request_repo import (
             RegistrationRequestRepository,
-            RegistrationTransitionOutcome,
         )
 
         email = f"approved_{uuid4().hex[:8]}@example.com"
@@ -1860,7 +1859,6 @@ class TestRegistrationTransitionDecisions:
         """A missing id is ABSENT, not NOT_PENDING, with no write."""
         from mkobi.db.repositories.registration_request_repo import (
             RegistrationRequestRepository,
-            RegistrationTransitionOutcome,
         )
 
         async with async_session_maker() as session:

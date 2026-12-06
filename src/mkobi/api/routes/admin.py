@@ -19,10 +19,12 @@ from mkobi.api.deps import (
 from mkobi.api.schemas.responses import admin_responses, error_503
 from mkobi.db.repositories.registration_request_repo import (
     RegistrationRequestRepository,
+)
+from mkobi.interfaces import IUserService
+from mkobi.interfaces.repository_interfaces import (
     RegistrationTransition,
     RegistrationTransitionOutcome,
 )
-from mkobi.interfaces import IUserService
 from mkobi.models.enums import ErrorCode, RegistrationStatus
 from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.utils.exceptions import AppException

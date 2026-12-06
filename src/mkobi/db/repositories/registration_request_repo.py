@@ -4,8 +4,6 @@ Provides methods for creating, reading, updating and deleting
 registration requests in the database.
 """
 
-from dataclasses import dataclass
-from enum import StrEnum
 from uuid import UUID
 from typing import cast
 
@@ -16,42 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.core.logging_config import get_logger
 from mkobi.db.models.registration_request import RegistrationRequest
-from mkobi.interfaces.repository_interfaces import IRegistrationRequestRepository
+from mkobi.interfaces.repository_interfaces import (
+    IRegistrationRequestRepository,
+    RegistrationTransition,
+    RegistrationTransitionOutcome,
+)
 from mkobi.models.enums import RegistrationStatus
 
 logger = get_logger(__name__)
-
-
-class RegistrationTransitionOutcome(StrEnum):
-    """Result of a pending-only registration status transition.
-
-    Three-valued on purpose: a zero-row ``UPDATE`` cannot tell a missing row
-    from a row that is present but no longer pending, and the two must reach
-    different refusals (``NOT_FOUND`` versus ``DUPLICATE_RESOURCE``). A
-    boolean return would collapse them.
-    """
-
-    CLAIMED = "claimed"
-    ABSENT = "absent"
-    NOT_PENDING = "not_pending"
-
-
-@dataclass(frozen=True, slots=True)
-class RegistrationTransition:
-    """Outcome of claiming a pending registration request transition.
-
-    ``email`` is populated only when ``outcome`` is ``CLAIMED``: the claim
-    statement returns it so the caller can provision the user from the same
-    decision that won the race, without a second read.
-    """
-
-    outcome: RegistrationTransitionOutcome
-    email: str | None = None
-
-    @property
-    def is_claimed(self) -> bool:
-        """True when this attempt won the pending transition."""
-        return self.outcome is RegistrationTransitionOutcome.CLAIMED
 
 
 class RegistrationRequestRepository(IRegistrationRequestRepository):

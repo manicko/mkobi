@@ -6,7 +6,9 @@ Used for dependency injection and breaking cyclic imports.
 
 import abc
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
@@ -20,7 +22,6 @@ if TYPE_CHECKING:
         AnnualShare, AnnualTotal, FamilyRatio, OptionVocabularyRequest, RowScope,
         SegmentShare, WeeklyTotal,
     )
-    from mkobi.db.repositories.registration_request_repo import RegistrationTransition
     from mkobi.config import ManagedBatchSettings
     from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
     from mkobi.models.ingestion_batch import (
@@ -210,6 +211,38 @@ class IAccessRepository(abc.ABC):
         pass
 
 
+class RegistrationTransitionOutcome(StrEnum):
+    """Result of a pending-only registration status transition.
+
+    Three-valued on purpose: a zero-row ``UPDATE`` cannot tell a missing row
+    from a row that is present but no longer pending, and the two must reach
+    different refusals (``NOT_FOUND`` versus ``DUPLICATE_RESOURCE``). A
+    boolean return would collapse them.
+    """
+
+    CLAIMED = "claimed"
+    ABSENT = "absent"
+    NOT_PENDING = "not_pending"
+
+
+@dataclass(frozen=True, slots=True)
+class RegistrationTransition:
+    """Outcome of claiming a pending registration request transition.
+
+    ``email`` is populated only when ``outcome`` is ``CLAIMED``: the claim
+    statement returns it so the caller can provision the user from the same
+    decision that won the race, without a second read.
+    """
+
+    outcome: RegistrationTransitionOutcome
+    email: str | None = None
+
+    @property
+    def is_claimed(self) -> bool:
+        """True when this attempt won the pending transition."""
+        return self.outcome is RegistrationTransitionOutcome.CLAIMED
+
+
 class IRegistrationRequestRepository(abc.ABC):
     """Registration request repository interface."""
 
@@ -244,7 +277,7 @@ class IRegistrationRequestRepository(abc.ABC):
     @abc.abstractmethod
     async def update_status(
         self, request_id: UUID, status: str, db: AsyncSession, reviewed_by: UUID | None = None
-    ) -> "RegistrationTransition":
+    ) -> RegistrationTransition:
         """Claim a pending registration request transition.
 
         Returns whether the row was claimed, absent, or present but no longer

@@ -22,10 +22,11 @@ from mkobi.core.security import (
     hash_password,
     verify_password,
 )
-from mkobi.db.repositories.registration_request_repo import (
+from mkobi.interfaces.repository_interfaces import (
+    IRegistrationRequestRepository,
+    IUserRepository,
     RegistrationTransition,
 )
-from mkobi.interfaces.repository_interfaces import IRegistrationRequestRepository, IUserRepository
 from mkobi.interfaces.service_interfaces import IAuthService
 from mkobi.utils.exceptions import AppException
 from mkobi.utils.validators import EMAIL_REGEX, validate_password_or_raise

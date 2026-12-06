@@ -5,7 +5,7 @@ Defines contracts for all services in the system.
 
 import abc
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, Union
+from typing import Any, Protocol
 from collections.abc import AsyncIterable
 from uuid import UUID
 
@@ -33,10 +33,7 @@ from mkobi.models.types import (
     ProcessingSettingsModel,
 )
 from mkobi.models.user import UserRead
-
-
-if TYPE_CHECKING:
-    from mkobi.db.repositories.registration_request_repo import RegistrationTransition
+from mkobi.interfaces.repository_interfaces import RegistrationTransition
 
 
 class IIngestionBatchService(Protocol):
@@ -102,7 +99,7 @@ class IAuthService(abc.ABC):
         request_id: UUID,
         admin_user_id: UUID,
         db: AsyncSession,
-    ) -> Union[dict[str, Any], "RegistrationTransition"]:
+    ) -> dict[str, Any] | RegistrationTransition:
         """Approve a pending registration request.
 
         Claims the pending transition first; only a claimed row is provisioned.
