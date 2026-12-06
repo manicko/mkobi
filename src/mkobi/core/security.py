@@ -492,6 +492,29 @@ def delete_secure_cookie(response: Response, key: str) -> None:
 
 # --- Token Revocation Functions ---
 
+# The per-user withdrawal cutoff is a timestamped marker. Moving it backwards
+# re-admits credentials issued between the old and new marks, so the write must
+# be a single compare-and-set: a candidate at or before the stored value is
+# ignored, and the TTL is never shortened below the value it is called with.
+# Redis has no native "set-if-greater", so this runs as one atomic Lua script.
+_REVOKE_ALL_USER_TOKENS_SCRIPT = """
+local current = redis.call('GET', KEYS[1])
+local candidate = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[2])
+if current then
+  local existing = tonumber(current)
+  if existing and candidate <= existing then
+    local remaining = redis.call('TTL', KEYS[1])
+    if remaining < ttl then
+      redis.call('EXPIRE', KEYS[1], ttl)
+    end
+    return 0
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ttl)
+return 1
+"""
+
 
 async def revoke_token(redis_client: aioredis.Redis, jti: str, expires_in_seconds: int) -> None:
     """Revoke a token by adding its jti to the Redis blacklist.
@@ -500,9 +523,20 @@ async def revoke_token(redis_client: aioredis.Redis, jti: str, expires_in_second
         redis_client: Async Redis client.
         jti: JWT ID to revoke.
         expires_in_seconds: TTL for the blacklist entry in seconds.
+
+    Raises:
+        RevocationStoreUnavailableError: If the revocation store cannot be
+            written. The caller must report a dependency outage rather than
+            assert that revocation succeeded.
     """
     key = f"{BLACKLIST_PREFIX}{jti}"
-    await redis_client.setex(key, expires_in_seconds, "revoked")
+    try:
+        await redis_client.setex(key, expires_in_seconds, "revoked")
+    except Exception as e:
+        logger.error("Revocation store unavailable revoking token jti=%s: %s", jti, e)
+        raise RevocationStoreUnavailableError(
+            "Token revocation store is unavailable"
+        ) from e
     logger.info("Token revoked in blacklist: jti=%s", jti)
 
 
@@ -513,9 +547,22 @@ async def revoke_refresh_token(redis_client: aioredis.Redis, jti: str, expires_i
         redis_client: Async Redis client.
         jti: JWT ID to revoke.
         expires_in_seconds: TTL for the blacklist entry in seconds.
+
+    Raises:
+        RevocationStoreUnavailableError: If the revocation store cannot be
+            written. The caller must report a dependency outage rather than
+            assert that revocation succeeded.
     """
     key = f"{REFRESH_TOKEN_BLACKLIST_PREFIX}{jti}"
-    await redis_client.setex(key, expires_in_seconds, "revoked")
+    try:
+        await redis_client.setex(key, expires_in_seconds, "revoked")
+    except Exception as e:
+        logger.error(
+            "Revocation store unavailable revoking refresh token jti=%s: %s", jti, e
+        )
+        raise RevocationStoreUnavailableError(
+            "Refresh token revocation store is unavailable"
+        ) from e
     logger.info("Refresh token revoked in blacklist: jti=%s", jti)
 
 
@@ -667,6 +714,13 @@ async def revoke_all_user_tokens(
     and be rejected by the fail-closed comparison, so the two clocks must agree
     at a finer resolution than the requests they span.
 
+    The write is monotonic for the same user: two revocations that race cannot
+    rewind the marker to the older instant, which would re-admit credentials
+    issued between the two. The compare-and-set and the TTL update run as one
+    atomic Lua script. The TTL is the longer of the two token lifetimes, so the
+    marker outlives the oldest still-presentable refresh credential; the write
+    never shortens an existing longer TTL.
+
     This is what distinguishes credential rotation from deactivation, where
     every future token is blocked by the ``is_active`` checks instead.
 
@@ -692,7 +746,13 @@ async def revoke_all_user_tokens(
     # is raised as the typed error so the caller can distinguish it from any
     # other failure and answer a dependency-outage response.
     try:
-        await redis_client.setex(key, ttl, revoked_at)
+        await redis_client.eval(
+            _REVOKE_ALL_USER_TOKENS_SCRIPT,
+            1,
+            key,
+            str(revoked_at),
+            ttl,
+        )
     except Exception as e:
         logger.error(
             "Revocation store unavailable writing revocation marker user_id=%s: %s",
@@ -703,31 +763,6 @@ async def revoke_all_user_tokens(
             "Token revocation store is unavailable"
         ) from e
     logger.info("All tokens revoked for user: id=%s", user_id)
-
-
-async def clear_user_tokens_revocation(
-    redis_client: aioredis.Redis, user_id: UUID
-) -> None:
-    """Clear a user's revocation marker, re-admitting already-issued tokens.
-
-    ``revoke_all_user_tokens`` writes a timestamped marker that withdraws every
-    credential dated at or before it. That is the right tool for credential
-    rotation and for deactivation, but it must be undone when an administrator
-    reactivates a deactivated account: an active user whose marker survives is
-    still refused on every request that carries a pre-marker ``iat``. Deleting
-    the marker restores the ordinary ``is_active``-only verdict for that user.
-
-    A missing marker is not an error: clearing is idempotent, so a reactivation
-    of a user who was never deactivated (or whose marker already expired) is a
-    no-op rather than a fault.
-
-    Args:
-        redis_client: Async Redis client.
-        user_id: User ID whose revocation marker should be removed.
-    """
-    key = f"user_tokens_revoked:{user_id}"
-    await redis_client.delete(key)
-    logger.info("User token revocation marker cleared for user: id=%s", user_id)
 
 
 async def is_user_tokens_revoked(

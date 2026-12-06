@@ -42,7 +42,7 @@ from mkobi.models.auth import (
     TempPasswordRetrievalRequest,
 )
 from mkobi.services.auth_service import AuthService
-from mkobi.core.security import clear_user_tokens_revocation, revoke_all_user_tokens
+from mkobi.core.security import RevocationStoreUnavailableError, revoke_all_user_tokens
 from mkobi.core.temp_password_store import (
     TempPasswordStore,
     TempPasswordStoreUnavailableError,
@@ -179,7 +179,11 @@ async def delete_user_admin_endpoint(
     response_model=UserRead,
     status_code=status.HTTP_200_OK,
     summary="Update user active status (admin)",
-    description="Deactivates or reactivates a user. Revokes all tokens on deactivation. Admin only.",
+    description=(
+        "Deactivates or reactivates a user. Deactivation withdraws every "
+        "existing session; reactivation requires a fresh sign-in because the "
+        "withdrawal cutoff is preserved. Admin only."
+    ),
     responses={
         **admin_responses,
         403: error_403_permission_denied,
@@ -201,9 +205,39 @@ async def update_user_active_admin_endpoint(
         user_id,
         user_data.is_active,
     )
+    settings = get_config()
     try:
-        # First update the user status in database. The service commits on success,
-        # so once this returns the new is_active is durable.
+        if user_data.is_active:
+            # A true inactive-to-active transition: establish the cutoff before
+            # the service commits the active state. The pre-read decides whether
+            # this is a transition; an already-active account is left untouched.
+            current = await user_service.get_user_by_id(user_id=user_id, db=db)
+            if current is not None and current.is_active is False:
+                try:
+                    await revoke_all_user_tokens(
+                        redis_client=redis_client,
+                        user_id=user_id,
+                        access_ttl=settings.jwt.access_token_expire_minutes * 60,
+                        refresh_ttl=settings.jwt.refresh_token_expire_minutes * 60,
+                    )
+                except RevocationStoreUnavailableError as cutoff_error:
+                    logger.error(
+                        "Reactivation refused: withdrawal cutoff could not be "
+                        "established, account left inactive: id=%s: %s",
+                        user_id,
+                        cutoff_error,
+                    )
+                    raise AppException(
+                        code=ErrorCode.SERVICE_UNAVAILABLE,
+                        detail=(
+                            "User could not be reactivated because the token "
+                            "revocation store is unavailable, so the withdrawal "
+                            "cutoff could not be confirmed. The account remains "
+                            "inactive; retry the activation."
+                        ),
+                    ) from cutoff_error
+
+        # The service commits the new active state on success.
         updated = await user_service.update_user_active_status(
             user_id=user_id, is_active=user_data.is_active, db=db
         )
@@ -214,11 +248,11 @@ async def update_user_active_admin_endpoint(
                 details={"user_id": str(user_id)},
             )
 
-        # On deactivation, revoke all user tokens via Redis. Guarded separately:
-        # a Redis fault must be reported as a committed deactivation with a failed
-        # revocation, not conflated with a database error.
         if not user_data.is_active:
-            settings = get_config()
+            # Deactivation: the inactive state is already durable. The
+            # withdrawal write is a separate, non-transactional step; its fault
+            # is reported as a partial state rather than a database error, and
+            # the committed deactivation stands.
             try:
                 await revoke_all_user_tokens(
                     redis_client=redis_client,
@@ -226,56 +260,32 @@ async def update_user_active_admin_endpoint(
                     access_ttl=settings.jwt.access_token_expire_minutes * 60,
                     refresh_ttl=settings.jwt.refresh_token_expire_minutes * 60,
                 )
-            except Exception as revoke_error:
+            except RevocationStoreUnavailableError as revoke_error:
                 logger.error(
                     "Deactivation committed but token revocation failed: id=%s: %s",
                     user_id,
                     revoke_error,
                 )
                 raise AppException(
-                    code=ErrorCode.INTERNAL_ERROR,
+                    code=ErrorCode.SERVICE_UNAVAILABLE,
                     detail=(
                         "User was deactivated successfully, but revoking the "
-                        "user's tokens failed"
+                        "user's tokens failed because the token revocation store "
+                        "is unavailable. The account is inactive, but existing "
+                        "sessions could not be confirmed revoked; retry the "
+                        "deactivation."
                     ),
                 ) from revoke_error
             logger.info("All tokens revoked for deactivated user: id=%s", user_id)
-        else:
-            # Reactivation must undo the marker the deactivation wrote: an active
-            # user whose marker survives is still refused on every credential
-            # dated before it, even though the account is no longer disabled.
-            # Guarded separately for the same reason as the deactivation write:
-            # a Redis fault must be reported as a committed reactivation with a
-            # failed marker clear, not conflated with a database error.
-            try:
-                await clear_user_tokens_revocation(
-                    redis_client=redis_client,
-                    user_id=user_id,
-                )
-            except Exception as clear_error:
-                logger.error(
-                    "Reactivation committed but clearing the revocation marker "
-                    "failed: id=%s: %s",
-                    user_id,
-                    clear_error,
-                )
-                raise AppException(
-                    code=ErrorCode.INTERNAL_ERROR,
-                    detail=(
-                        "User was reactivated successfully, but clearing the "
-                        "revocation marker failed"
-                    ),
-                ) from clear_error
-            logger.info("Revocation marker cleared for reactivated user: id=%s", user_id)
 
         return updated
     except AppException:
         raise
     except Exception as e:
         # This rollback can only undo work done before the service's commit. Once
-        # update_user_active_status has committed, the deactivation stands and this
-        # rollback cannot take it back; it is still correct for a failure inside the
-        # service before that commit, where the session may need one.
+        # update_user_active_status has committed, the change stands and this
+        # rollback cannot take it back; it is still correct for a failure inside
+        # the service before that commit, where the session may need one.
         await db.rollback()
         logger.error("Error updating user active status: %s", e)
         raise AppException(
@@ -290,7 +300,7 @@ async def update_user_active_admin_endpoint(
     status_code=status.HTTP_200_OK,
     summary="Reset user password (admin)",
     description="Generates a temporary password, sets force_password_change flag.",
-    responses=admin_responses,
+    responses={**admin_responses, 503: error_503},
 )
 async def reset_user_password_admin_endpoint(
     user_id: UUID,
@@ -342,17 +352,18 @@ async def reset_user_password_admin_endpoint(
                 access_ttl=settings.jwt.access_token_expire_minutes * 60,
                 refresh_ttl=settings.jwt.refresh_token_expire_minutes * 60,
             )
-        except Exception as revoke_error:
+        except RevocationStoreUnavailableError as revoke_error:
             logger.error(
                 "Password reset committed but token revocation failed: id=%s: %s",
                 user_id,
                 revoke_error,
             )
             raise AppException(
-                code=ErrorCode.INTERNAL_ERROR,
+                code=ErrorCode.SERVICE_UNAVAILABLE,
                 detail=(
                     "Password was reset successfully, but revoking the user's "
-                    "sessions failed; a second reset is required."
+                    "sessions failed because the token revocation store is "
+                    "unavailable; a second reset is required."
                 ),
             ) from revoke_error
         logger.info("All tokens revoked for password-reset user: id=%s", user_id)

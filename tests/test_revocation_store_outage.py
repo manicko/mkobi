@@ -13,6 +13,8 @@ Tests cover:
 - A genuine revocation over a healthy store still answers 401 TOKEN_REVOKED
 - An absent marker over a healthy store lets the request proceed
 - A healthy ``POST /auth/change-password`` answers 200 and writes the marker
+- Each ``POST /auth/logout`` writer fault answers 503 with an expiry
+  ``Set-Cookie`` on the error response; a healthy logout revokes both tokens
 """
 
 from fastapi import status
@@ -21,6 +23,7 @@ from httpx import AsyncClient
 from mkobi.core.security import (
     create_access_token,
     create_refresh_token,
+    decode_token,
     hash_password,
     revoke_all_user_tokens,
     verify_password,
@@ -62,6 +65,42 @@ async def _create_user(async_db_session, email: str):
     )
     await async_db_session.commit()
     return user
+
+
+def _fault_marker_writer(app) -> None:
+    """Make the user-level revocation marker write raise.
+
+    ``revoke_all_user_tokens`` writes the timestamped marker through one atomic
+    ``EVAL`` script, so that is the operation to fault. The admin gate for the
+    same request only reads revocation state, so faulting the writer isolates the
+    post-commit withdrawal step from the caller's own authentication.
+    """
+    mock_redis = app.state.mock_redis
+
+    async def failing(*args, **kwargs):
+        raise ConnectionError("Redis connection failed")
+
+    mock_redis.eval = failing
+
+
+def _extract_refresh_cookie(response) -> str:
+    """Pull the refresh cookie value out of a login response."""
+    set_cookie = response.headers.get("set-cookie", "")
+    for part in set_cookie.split(";"):
+        part = part.strip()
+        if part.startswith("mkobi_refresh_token="):
+            return part.split("=", 1)[1]
+    return ""
+
+
+async def _login_tokens(async_client, user) -> tuple[str, str]:
+    """Log a user in and return the access token and the refresh cookie value."""
+    login = await async_client.post(
+        "/auth/login",
+        json={"email": user.email, "password": "TestPass123!"},
+    )
+    assert login.status_code == status.HTTP_200_OK
+    return login.json()["access_token"], _extract_refresh_cookie(login)
 
 
 class TestRevocationStoreOutage:
@@ -131,11 +170,7 @@ class TestRevocationStoreOutage:
 
         # Fault only the user-level revocation marker write; other writes (the
         # rate limiter's counters) key under a different prefix and pass through.
-        _fault_store(
-            async_client._transport.app,  # type: ignore[attr-defined]
-            "setex",
-            "user_tokens_revoked:",
-        )
+        _fault_marker_writer(async_client._transport.app)  # type: ignore[attr-defined]
 
         response = await async_client.post(
             "/auth/change-password",
@@ -224,3 +259,102 @@ class TestHealthyStoreUnaffected:
         app = async_client._transport.app  # type: ignore[attr-defined]
         marker = await app.state.mock_redis.get(f"user_tokens_revoked:{user.id}")
         assert marker is not None
+
+
+class TestLogoutRevocationOutage:
+    """Logout must fail loudly when either per-token writer cannot be confirmed.
+
+    Both revocations are attempted; a fault on either one turns the request into
+    the RFC 9457 503 and the error response carries a ``Set-Cookie`` that expires
+    the refresh cookie, so the browser is not left holding a credential the
+    server could not revoke.
+    """
+
+    async def test_refresh_writer_fault_returns_503_with_expiry_cookie(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        user = await _create_user(async_db_session, "logout_refresh_fault@example.com")
+        access_token, refresh_token = await _login_tokens(async_client, user)
+        assert refresh_token
+
+        _fault_store(
+            async_client._transport.app,  # type: ignore[attr-defined]
+            "setex",
+            "refresh_token_blacklist:",
+        )
+
+        response = await async_client.post(
+            "/auth/logout",
+            headers={"Authorization": f"Bearer {access_token}"},
+            cookies={"mkobi_refresh_token": refresh_token},
+        )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.headers["content-type"].startswith(
+            "application/problem+json"
+        )
+        body = response.json()
+        assert body["code"] == "SERVICE_UNAVAILABLE"
+        assert "revocation could not be confirmed" in body["detail"].lower()
+        set_cookie = response.headers.get("set-cookie", "")
+        assert "mkobi_refresh_token" in set_cookie
+        assert (
+            "max-age=0" in set_cookie.lower()
+            or "mkobi_refresh_token=;" in set_cookie.lower()
+        )
+
+    async def test_access_writer_fault_returns_503_with_expiry_cookie(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        user = await _create_user(async_db_session, "logout_access_fault@example.com")
+        access_token, refresh_token = await _login_tokens(async_client, user)
+        assert refresh_token
+
+        _fault_store(
+            async_client._transport.app,  # type: ignore[attr-defined]
+            "setex",
+            "token_blacklist:",
+        )
+
+        response = await async_client.post(
+            "/auth/logout",
+            headers={"Authorization": f"Bearer {access_token}"},
+            cookies={"mkobi_refresh_token": refresh_token},
+        )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        body = response.json()
+        assert body["code"] == "SERVICE_UNAVAILABLE"
+        assert "revocation could not be confirmed" in body["detail"].lower()
+        set_cookie = response.headers.get("set-cookie", "")
+        assert "mkobi_refresh_token" in set_cookie
+        assert (
+            "max-age=0" in set_cookie.lower()
+            or "mkobi_refresh_token=;" in set_cookie.lower()
+        )
+
+    async def test_success_revokes_both_and_expires_cookie(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        user = await _create_user(async_db_session, "logout_success@example.com")
+        access_token, refresh_token = await _login_tokens(async_client, user)
+        access_jti = decode_token(access_token)["jti"]
+        refresh_jti = decode_token(refresh_token)["jti"]
+
+        response = await async_client.post(
+            "/auth/logout",
+            headers={"Authorization": f"Bearer {access_token}"},
+            cookies={"mkobi_refresh_token": refresh_token},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        app = async_client._transport.app  # type: ignore[attr-defined]
+        mock_redis = app.state.mock_redis
+        assert await mock_redis.exists(f"token_blacklist:{access_jti}") == 1
+        assert await mock_redis.exists(f"refresh_token_blacklist:{refresh_jti}") == 1
+        set_cookie = response.headers.get("set-cookie", "")
+        assert "mkobi_refresh_token" in set_cookie
+        assert (
+            "max-age=0" in set_cookie.lower()
+            or "mkobi_refresh_token=;" in set_cookie.lower()
+        )

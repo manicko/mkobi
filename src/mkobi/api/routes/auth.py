@@ -582,12 +582,35 @@ async def get_current_user_info(
     return current_user
 
 
+def _expired_refresh_cookie_set_cookie() -> str:
+    """Build the ``Set-Cookie`` value that expires the refresh cookie.
+
+    Reuses :func:`delete_secure_cookie` so the attributes (``HttpOnly``,
+    ``SameSite``, ``Secure``) are exactly the ones the success path writes. The
+    header is produced on a throwaway response only because raising
+    ``AppException`` replaces the temporary success response that
+    ``delete_secure_cookie`` was given; the value is attached to the error
+    response explicitly by the caller.
+    """
+    probe = Response()
+    delete_secure_cookie(probe, COOKIE_NAME)
+    value = probe.headers.get("set-cookie")
+    if not isinstance(value, str):
+        raise RuntimeError(
+            "refresh cookie deletion did not produce a Set-Cookie header"
+        )
+    return value
+
+
 @router.post(
     "/logout",
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="User logout",
-    description="Logout current user by revoking tokens and clearing refresh token cookie.",
+    description=(
+        "Logout current user by revoking tokens and clearing refresh token "
+        "cookie. Supports 503 when the revocation store is unreachable."
+    ),
     responses=auth_protected_responses,
 )
 async def logout(
@@ -598,19 +621,30 @@ async def logout(
 ) -> SuccessResponse:
     """Logout endpoint.
 
-    Revokes the current access token and refresh token cookie,
-    then clears the refresh token cookie.
+    Revokes the current access token and the refresh token cookie, then clears
+    the refresh token cookie. Both revocations are attempted even when the first
+    fails, so a second write is never skipped merely because the first one
+    faulted.
 
     Args:
         request: Request object to get tokens from header and cookies.
-        response: FastAPI Response object to set/delete cookies.
+        response: FastAPI Response object to delete the cookie from.
         current_user: Currently authenticated user.
         redis_client: Async Redis client for token revocation.
 
     Returns:
         SuccessResponse: Success message.
+
+    Raises:
+        AppException 503: If either revocation write could not be confirmed.
+            The response is the RFC 9457 ``SERVICE_UNAVAILABLE`` problem and it
+            carries a ``Set-Cookie`` that expires the refresh cookie, so the
+            browser is not left holding a credential the server could not
+            revoke.
     """
     logger.info("User logging out", extra={"email": current_user.email})
+
+    revocation_failed = False
 
     # Revoke refresh token from cookie
     refresh_token_value = request.cookies.get(COOKIE_NAME)
@@ -620,7 +654,16 @@ async def logout(
             refresh_jti = refresh_payload.get("jti")
             if refresh_jti:
                 refresh_ttl = get_config().jwt.refresh_token_expire_minutes * 60
-                await revoke_refresh_token(redis_client, refresh_jti, refresh_ttl)
+                try:
+                    await revoke_refresh_token(redis_client, refresh_jti, refresh_ttl)
+                except RevocationStoreUnavailableError as exc:
+                    revocation_failed = True
+                    logger.error(
+                        "Logout: refresh token revocation could not be "
+                        "confirmed: jti=%s: %s",
+                        refresh_jti,
+                        exc,
+                    )
 
     # Revoke access token from Authorization header
     auth_header = request.headers.get("Authorization")
@@ -631,7 +674,27 @@ async def logout(
             access_jti = access_payload.get("jti")
             if access_jti:
                 access_ttl = get_config().jwt.access_token_expire_minutes * 60
-                await revoke_token(redis_client, access_jti, access_ttl)
+                try:
+                    await revoke_token(redis_client, access_jti, access_ttl)
+                except RevocationStoreUnavailableError as exc:
+                    revocation_failed = True
+                    logger.error(
+                        "Logout: access token revocation could not be "
+                        "confirmed: jti=%s: %s",
+                        access_jti,
+                        exc,
+                    )
+
+    if revocation_failed:
+        raise AppException(
+            code=ErrorCode.SERVICE_UNAVAILABLE,
+            detail=(
+                "Logout revocation could not be confirmed because the token "
+                "revocation store is unavailable. The refresh cookie has been "
+                "expired; sign in again to obtain a fresh session."
+            ),
+            headers={"Set-Cookie": _expired_refresh_cookie_set_cookie()},
+        )
 
     delete_secure_cookie(response, COOKIE_NAME)
     return SuccessResponse(message="Logged out successfully")
@@ -706,16 +769,15 @@ async def change_password(
 
     # The service has committed the new password, so the old credential is now
     # stale. Revoke every outstanding token for this user. The marker is a
-    # non-transactional Redis write and is therefore placed after the commit,
-    # following the pattern in admin.py::update_user_active_admin_endpoint: a
+    # non-transactional Redis write and is therefore placed after the commit: a
     # revocation before the commit would leave a live marker on a password
     # change that could still roll back.
     settings = get_config()
-    # Guarded separately from the service ``try`` above: a Redis fault here
-    # must be reported as a committed password change with a failed revocation,
-    # not conflated with a database error. This mirrors the admin siblings in
-    # admin.py and reuses the 503 mapping the three revocation readers already
-    # use, so the writer is honest about the partial state.
+    # Guarded separately from the service ``try`` above. The password change has
+    # already committed, so a store fault here is NOT a failed password change:
+    # it is the typed ``SERVICE_UNAVAILABLE`` 503 that names the partial state
+    # (password changed, sessions could not be confirmed revoked). The same
+    # convention is used by the deactivation and admin-reset routes.
     try:
         await revoke_all_user_tokens(
             redis_client=redis_client,

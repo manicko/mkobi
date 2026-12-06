@@ -664,9 +664,9 @@ class TestDeactivateUser:
             app.dependency_overrides.pop(get_redis_client_dependency, None)
             await _delete_committed_email(async_session_maker, target_email)
 
-        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         payload = response.json()
-        assert payload["code"] == "INTERNAL_ERROR"
+        assert payload["code"] == "SERVICE_UNAVAILABLE"
         detail = payload["detail"].lower()
         assert "deactivated successfully" in detail
         assert "revoking the user's tokens failed" in detail
@@ -674,45 +674,41 @@ class TestDeactivateUser:
 
 
 class _FaultingRevocationRedis(MockRedis):
-    """Redis double that faults only on the revocation write.
+    """Redis double that faults only on the user-wide withdrawal write.
 
     The reset/deactivation endpoints call ``revoke_all_user_tokens`` after the
-    service has already committed, and that call writes the user-level marker
-    with ``setex``. The admin gate for the same request also reads revocation
+    service has already committed (or, for reactivation, before the active-state
+    commit), and that call writes the user-level marker through one atomic
+    ``EVAL`` script. The admin gate for the same request also reads revocation
     state, so a double that faults on *every* operation would break the caller's
     own authentication first and answer 503 before the endpoint runs. Inheriting
-    the healthy in-memory reads and faulting only ``setex`` isolates the
-    post-commit revocation step, which is the step under test.
+    the healthy in-memory reads and faulting only ``eval`` isolates the
+    withdrawal write, which is the step under test.
     """
 
-    async def setex(self, key: str, ttl: int, value: object) -> None:
+    async def eval(self, *args: object, **kwargs: object) -> object:
         raise RuntimeError("Redis revocation store unreachable")
 
 
 class TestReactivateUser:
-    """Tests that reactivation clears the token revocation marker.
+    """Reactivation preserves the withdrawal cutoff and requires a fresh login.
 
-    AZ-9: the reactivate branch previously had no ``else``, so the
-    ``user_tokens_revoked`` marker written by the deactivation survived the
-    reactivation and kept refusing the user's own sessions. These tests pin the
-    deletion: removing the ``else`` branch makes both fail.
+    AUTH-007 / D4: the deactivation writes the ``user_tokens_revoked`` marker,
+    and a reactivation must NOT delete it. The cutoff is established *before* the
+    inactive-to-active commit, so a pre-cutoff credential stays refused after
+    reactivation while a fresh login is admitted. These tests replace the two
+    deletion-pinning tests; removing the cutoff (or deleting the marker) makes
+    them fail.
     """
 
-    async def test_reactivation_restores_authentication(
+    async def test_pre_cutoff_credential_refused_after_reactivation(
         self,
         async_client: AsyncClient,
         async_db_session,
         async_session_maker,
         test_user: dict,
     ) -> None:
-        """A deactivated-then-reactivated user can authenticate again.
-
-        Behavioural: the user logs in before deactivation, its account is
-        deactivated and reactivated through the admin endpoint, and the *same*
-        pre-deactivation token must work again. Without the marker clear, the
-        token's ``iat`` still predates the surviving marker and the request is
-        refused as revoked.
-        """
+        """A credential issued before the cutoff stays refused; fresh login works."""
         target_email = f"reactivate_auth_{uuid.uuid4().hex[:8]}@example.com"
         user_repo = UserRepository()
         target_user = await user_repo.create(
@@ -737,7 +733,7 @@ class TestReactivateUser:
                 await async_client.get("/auth/me", headers=token_headers)
             ).status_code == status.HTTP_200_OK
 
-            # Deactivate: the marker is written, so the pre-existing token is refused.
+            # Deactivate: the cutoff is written, so the pre-existing token is refused.
             deactivate = await async_client.patch(
                 f"/admin/users/{target_user.id}/active",
                 headers={"Authorization": f"Bearer {test_user['token']}"},
@@ -745,7 +741,7 @@ class TestReactivateUser:
             )
             assert deactivate.status_code == status.HTTP_200_OK
 
-            # Reactivate: the marker must be cleared, so the token works again.
+            # Reactivate: the cutoff is preserved, so the old token stays refused.
             reactivate = await async_client.patch(
                 f"/admin/users/{target_user.id}/active",
                 headers={"Authorization": f"Bearer {test_user['token']}"},
@@ -754,29 +750,42 @@ class TestReactivateUser:
             assert reactivate.status_code == status.HTTP_200_OK
             assert reactivate.json()["is_active"] is True
 
-            me = await async_client.get("/auth/me", headers=token_headers)
-            assert me.status_code == status.HTTP_200_OK
-            assert me.json()["email"] == target_email
+            stale_me = await async_client.get("/auth/me", headers=token_headers)
+            assert stale_me.status_code == status.HTTP_401_UNAUTHORIZED
+            assert stale_me.json()["code"] == "TOKEN_REVOKED"
+
+            # A fresh login after reactivation is newer than the cutoff and works.
+            fresh_login = await async_client.post(
+                "/auth/login",
+                json={"email": target_email, "password": "TargetPass123!"},
+            )
+            assert fresh_login.status_code == status.HTTP_200_OK
+            fresh_headers = {
+                "Authorization": f"Bearer {fresh_login.json()['access_token']}"
+            }
+            assert (
+                await async_client.get("/auth/me", headers=fresh_headers)
+            ).status_code == status.HTTP_200_OK
         finally:
             await _delete_committed_email(async_session_maker, target_email)
 
-    async def test_reactivation_removes_the_marker_key(
+    async def test_repeated_activate_on_already_active_account_leaves_sessions_alone(
         self,
         async_client: AsyncClient,
         async_db_session,
         async_session_maker,
         test_user: dict,
     ) -> None:
-        """The marker key is gone from the store after reactivation.
+        """The cutoff survives a repeated activate on an already-active account.
 
-        Store-level: the deactivation writes ``user_tokens_revoked:<id>`` and the
-        reactivation must delete exactly that key. This is the direct assertion
-        on the deletion the ``else`` branch performs.
+        After the reactivation establishes the cutoff, a second activate call on
+        the now-active account must perform no withdrawal write: the marker is
+        byte-identical, its TTL is unchanged, and a session minted after the
+        reactivation keeps working.
         """
-        from mkobi.core.security import is_user_tokens_revoked
         from mkobi.main import app
 
-        target_email = f"reactivate_marker_{uuid.uuid4().hex[:8]}@example.com"
+        target_email = f"reactivate_repeat_{uuid.uuid4().hex[:8]}@example.com"
         user_repo = UserRepository()
         target_user = await user_repo.create(
             db=async_db_session,
@@ -787,17 +796,12 @@ class TestReactivateUser:
         await async_db_session.commit()
 
         try:
-            # The async_client fixture installs a MockRedis on app.state.
-            mock_redis = app.state.mock_redis
-
             deactivate = await async_client.patch(
                 f"/admin/users/{target_user.id}/active",
                 headers={"Authorization": f"Bearer {test_user['token']}"},
                 json={"is_active": False},
             )
             assert deactivate.status_code == status.HTTP_200_OK
-            marker_key = f"user_tokens_revoked:{target_user.id}"
-            assert await mock_redis.exists(marker_key) == 1
 
             reactivate = await async_client.patch(
                 f"/admin/users/{target_user.id}/active",
@@ -806,8 +810,141 @@ class TestReactivateUser:
             )
             assert reactivate.status_code == status.HTTP_200_OK
 
-            assert await mock_redis.exists(marker_key) == 0
-            assert await is_user_tokens_revoked(mock_redis, target_user.id) is False
+            # A session minted after the reactivation is newer than the cutoff.
+            fresh_login = await async_client.post(
+                "/auth/login",
+                json={"email": target_email, "password": "TargetPass123!"},
+            )
+            assert fresh_login.status_code == status.HTTP_200_OK
+            fresh_headers = {
+                "Authorization": f"Bearer {fresh_login.json()['access_token']}"
+            }
+            assert (
+                await async_client.get("/auth/me", headers=fresh_headers)
+            ).status_code == status.HTTP_200_OK
+
+            mock_redis = app.state.mock_redis
+            marker_key = f"user_tokens_revoked:{target_user.id}"
+            marker_before = await mock_redis.get(marker_key)
+            ttl_before = mock_redis._ttls[marker_key]
+
+            # Repeated activate on the already-active account: no withdrawal work.
+            repeat = await async_client.patch(
+                f"/admin/users/{target_user.id}/active",
+                headers={"Authorization": f"Bearer {test_user['token']}"},
+                json={"is_active": True},
+            )
+            assert repeat.status_code == status.HTTP_200_OK
+            assert repeat.json()["is_active"] is True
+
+            assert await mock_redis.get(marker_key) == marker_before
+            assert mock_redis._ttls[marker_key] == ttl_before
+            # The live session is left alone.
+            assert (
+                await async_client.get("/auth/me", headers=fresh_headers)
+            ).status_code == status.HTTP_200_OK
+        finally:
+            await _delete_committed_email(async_session_maker, target_email)
+
+    async def test_failed_deactivation_then_failed_reactivation_cutoff_stays_inactive(
+        self,
+        async_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
+        test_user: dict,
+    ) -> None:
+        """A failed cutoff leaves the account inactive; a retry needs a fresh login.
+
+        The deactivation commits but its withdrawal write faults. The reactivation
+        then tries to establish the cutoff before committing active; that write
+        also faults, so the account stays inactive. Once the store recovers the
+        retry succeeds and the pre-deactivation credential is still refused.
+        """
+        from mkobi.api.deps import get_redis_client_dependency
+        from mkobi.main import app
+
+        target_email = f"reactivate_fault_{uuid.uuid4().hex[:8]}@example.com"
+        user_repo = UserRepository()
+        target_user = await user_repo.create(
+            db=async_db_session,
+            email=target_email,
+            password_hash=hash_password("TargetPass123!"),
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.commit()
+
+        try:
+            login = await async_client.post(
+                "/auth/login",
+                json={"email": target_email, "password": "TargetPass123!"},
+            )
+            assert login.status_code == status.HTTP_200_OK
+            old_headers = {
+                "Authorization": f"Bearer {login.json()['access_token']}"
+            }
+
+            saved_override = app.dependency_overrides.get(
+                get_redis_client_dependency
+            )
+            app.dependency_overrides[get_redis_client_dependency] = (
+                lambda: _FaultingRevocationRedis()
+            )
+            try:
+                deactivate = await async_client.patch(
+                    f"/admin/users/{target_user.id}/active",
+                    headers={"Authorization": f"Bearer {test_user['token']}"},
+                    json={"is_active": False},
+                )
+                assert deactivate.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+                assert deactivate.json()["code"] == "SERVICE_UNAVAILABLE"
+                assert (
+                    await _read_is_active_in_new_session(
+                        async_session_maker, target_user.id
+                    )
+                    is False
+                )
+
+                reactivate = await async_client.patch(
+                    f"/admin/users/{target_user.id}/active",
+                    headers={"Authorization": f"Bearer {test_user['token']}"},
+                    json={"is_active": True},
+                )
+                assert reactivate.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+                assert reactivate.json()["code"] == "SERVICE_UNAVAILABLE"
+                assert "remains inactive" in reactivate.json()["detail"].lower()
+                assert (
+                    await _read_is_active_in_new_session(
+                        async_session_maker, target_user.id
+                    )
+                    is False
+                )
+            finally:
+                if saved_override is not None:
+                    app.dependency_overrides[get_redis_client_dependency] = (
+                        saved_override
+                    )
+                else:
+                    app.dependency_overrides.pop(
+                        get_redis_client_dependency, None
+                    )
+
+            # The retry now succeeds and establishes the cutoff before the commit.
+            retry = await async_client.patch(
+                f"/admin/users/{target_user.id}/active",
+                headers={"Authorization": f"Bearer {test_user['token']}"},
+                json={"is_active": True},
+            )
+            assert retry.status_code == status.HTTP_200_OK
+            assert retry.json()["is_active"] is True
+
+            # The pre-deactivation credential is refused; a fresh login is admitted.
+            stale_me = await async_client.get("/auth/me", headers=old_headers)
+            assert stale_me.status_code == status.HTTP_401_UNAUTHORIZED
+            fresh_login = await async_client.post(
+                "/auth/login",
+                json={"email": target_email, "password": "TargetPass123!"},
+            )
+            assert fresh_login.status_code == status.HTTP_200_OK
         finally:
             await _delete_committed_email(async_session_maker, target_email)
 
@@ -1038,17 +1175,26 @@ class TestResetUserPassword:
                 f"/admin/users/{target_user.id}/reset-password",
                 headers={"Authorization": f"Bearer {test_user['token']}"},
             )
+            # The committed primary write must survive the failed withdrawal.
+            committed = await UserRepository().get_with_hash(
+                target_user.id, async_db_session
+            )
+            committed_force_change = (
+                committed.force_password_change if committed is not None else None
+            )
         finally:
             app.dependency_overrides.pop(get_redis_client_dependency, None)
             await _delete_committed_email(async_session_maker, target_email)
 
-        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         payload = response.json()
-        assert payload["code"] == "INTERNAL_ERROR"
+        assert payload["code"] == "SERVICE_UNAVAILABLE"
         detail = payload["detail"].lower()
         # The operator is told the reset landed and must be repeated.
         assert "reset successfully" in detail
         assert "second reset" in detail
+        # The reset committed: the temporary credential forces a change.
+        assert committed_force_change is True
         # It must not read as if nothing happened.
         assert detail != "error resetting user password"
 
@@ -1150,6 +1296,14 @@ class TestLastActiveAdminRoute:
             mock_redis = app.state.mock_redis
             before_data = dict(mock_redis._data)
             before_ttls = dict(mock_redis._ttls)
+            marker_write_calls: list[tuple[object, ...]] = []
+            original_eval = mock_redis.eval
+
+            async def recording_eval(*args, **kwargs):
+                marker_write_calls.append(args)
+                return await original_eval(*args, **kwargs)
+
+            mock_redis.eval = recording_eval
 
             response = await async_client.patch(
                 f"/admin/users/{admin.id}/active",
@@ -1166,7 +1320,8 @@ class TestLastActiveAdminRoute:
                 is True
             )
             # No revocation write: the refused transition stopped before the
-            # route-level withdrawal.
+            # route-level withdrawal, so the marker script is never invoked.
+            assert marker_write_calls == []
             assert mock_redis._data == before_data
             assert mock_redis._ttls == before_ttls
         finally:

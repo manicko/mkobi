@@ -26,6 +26,13 @@ from mkobi.core.security import (
 from tests.conftest import MockRedis
 
 
+def _now_ms() -> int:
+    """Return the current epoch time in milliseconds (the marker's unit)."""
+    from datetime import UTC, datetime
+
+    return int(datetime.now(UTC).timestamp() * 1000)
+
+
 async def _marker_value(redis_client, user_id):
     """Read the raw value stored under the user's revocation key."""
     return await redis_client.get(f"user_tokens_revoked:{user_id}")
@@ -56,6 +63,52 @@ class TestRevokeAllUserTokensMarker:
         )
 
         assert redis_client._ttls[f"user_tokens_revoked:{user_id}"] == 604800
+
+
+class TestRevokeAllUserTokensMonotonic:
+    """The cutoff never moves backwards and always outlives a refresh credential."""
+
+    async def test_stale_cutoff_cannot_move_the_marker_backwards(self) -> None:
+        redis_client = MockRedis()
+        user_id = uuid4()
+        key = f"user_tokens_revoked:{user_id}"
+        future = _now_ms() + 10_000_000
+        redis_client._data[key] = str(future)
+        # A short TTL lets the test prove the write still extends coverage.
+        redis_client._ttls[key] = 60
+
+        await revoke_all_user_tokens(
+            redis_client, user_id, access_ttl=900, refresh_ttl=604800
+        )
+
+        # The later-in-time marker survives; the older candidate is ignored.
+        assert int(redis_client._data[key]) == future
+        # Coverage is extended to the refresh lifetime rather than shortened.
+        assert redis_client._ttls[key] >= 604800
+
+    async def test_forward_cutoff_advances_the_marker(self) -> None:
+        redis_client = MockRedis()
+        user_id = uuid4()
+        key = f"user_tokens_revoked:{user_id}"
+        past = _now_ms() - 10_000_000
+        redis_client._data[key] = str(past)
+        redis_client._ttls[key] = 604800
+
+        await revoke_all_user_tokens(
+            redis_client, user_id, access_ttl=900, refresh_ttl=604800
+        )
+
+        assert int(redis_client._data[key]) > past
+
+
+class TestMarkerRemovalHelpers:
+    """The deletion helper that re-admitted withdrawn sessions is gone."""
+
+    def test_clear_user_tokens_revocation_has_no_importer(self) -> None:
+        """A marker-deleting helper must not exist on the module surface."""
+        import mkobi.core.security as security
+
+        assert not hasattr(security, "clear_user_tokens_revocation")
 
 
 class TestIsUserTokensRevokedOrdering:

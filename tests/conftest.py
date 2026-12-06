@@ -439,6 +439,44 @@ class MockRedis:
         self._data[key] = value
         self._ttls[key] = ttl
 
+    async def eval(self, script, numkeys, *keys_and_args):
+        """Execute the one server-side script the application uses.
+
+        The only Lua script in the codebase is the monotonic user-revocation
+        marker write (``core.security._REVOKE_ALL_USER_TOKENS_SCRIPT``). It is a
+        compare-and-set that must be atomic against concurrent writers, so the
+        double reproduces exactly that contract in memory: a candidate at or
+        before the stored value is ignored (its TTL may only be extended), a
+        later candidate replaces the value. Any other script raises rather than
+        silently doing the wrong thing.
+        """
+        from mkobi.core.security import _REVOKE_ALL_USER_TOKENS_SCRIPT
+
+        if script.strip() != _REVOKE_ALL_USER_TOKENS_SCRIPT.strip():
+            raise NotImplementedError(
+                "MockRedis.eval only supports the monotonic revocation marker script"
+            )
+        keys = keys_and_args[:numkeys]
+        argv = keys_and_args[numkeys:]
+        key = keys[0]
+        candidate = int(argv[0])
+        ttl = int(argv[1])
+        current = self._data.get(key)
+        if current is not None:
+            try:
+                existing = int(current)
+            except (TypeError, ValueError):
+                # A legacy unparseable value reads as fail-closed; overwrite it
+                # with the timestamped value, exactly as the script's SET does.
+                existing = None
+            if existing is not None and candidate <= existing:
+                if self._ttls.get(key, -1) < ttl:
+                    self._ttls[key] = ttl
+                return 0
+        self._data[key] = str(candidate)
+        self._ttls[key] = ttl
+        return 1
+
     def pipeline(self, transaction=True):
         return MockPipeline(self)
 
