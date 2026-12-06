@@ -15,8 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 from mkobi.db.advisory_lock import (
+    ADMIN_POPULATION_DEFAULT_BOUND_MS,
     LOCK_TIMEOUT_SQLSTATE,
+    acquire_admin_population_lock,
     acquire_dashboard_rebuild_lock,
+    admin_population_lock_key,
     dashboard_rebuild_lock_key,
 )
 
@@ -47,6 +50,111 @@ class TestDashboardRebuildLockKey:
         for _ in range(64):
             key = dashboard_rebuild_lock_key(uuid4())
             assert -2**63 <= key <= 2**63 - 1
+
+
+class TestAdminPopulationLockKey:
+    """The administrator-population key is stable, in range and namespaced."""
+
+    def test_key_is_stable_across_calls(self):
+        assert admin_population_lock_key() == admin_population_lock_key()
+
+    def test_key_is_within_signed_int64_range(self):
+        key = admin_population_lock_key()
+        assert -2**63 <= key <= 2**63 - 1
+
+    def test_key_is_distinct_from_the_rebuild_namespace(self):
+        """The global population key must not alias a per-dashboard rebuild key."""
+        assert admin_population_lock_key() != dashboard_rebuild_lock_key(uuid4())
+
+
+@pytest.mark.asyncio
+class TestAdminPopulationLockBound:
+    """The population lock always installs a positive, bounded wait."""
+
+    async def test_positive_configured_bound_is_installed(
+        self, async_session_maker, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(
+            "mkobi.db.advisory_lock.get_config",
+            lambda: SimpleNamespace(database=SimpleNamespace(lock_timeout_ms=2500)),
+        )
+        session = async_session_maker()
+        try:
+            await acquire_admin_population_lock(session)
+            value = await session.scalar(
+                text("SELECT current_setting('lock_timeout')::interval")
+            )
+            assert value.total_seconds() == 2.5
+        finally:
+            await session.rollback()
+            await session.close()
+
+    async def test_unbounded_config_falls_back_with_one_sanitized_warning(
+        self, async_session_maker, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        import mkobi.db.advisory_lock as advisory_lock_module
+
+        monkeypatch.setattr(
+            "mkobi.db.advisory_lock.get_config",
+            lambda: SimpleNamespace(database=SimpleNamespace(lock_timeout_ms=0)),
+        )
+        # ``mkobi.*`` loggers run with ``propagate=False``, so pytest's caplog
+        # root handler never sees the record. Capture the module logger directly.
+        warnings: list[str] = []
+
+        def record_warning(message: str, *args: object, **kwargs: object) -> None:
+            warnings.append(message % args if args else message)
+
+        monkeypatch.setattr(advisory_lock_module.logger, "warning", record_warning)
+
+        session = async_session_maker()
+        try:
+            await acquire_admin_population_lock(session)
+            value = await session.scalar(
+                text("SELECT current_setting('lock_timeout')::interval")
+            )
+            assert value.total_seconds() == ADMIN_POPULATION_DEFAULT_BOUND_MS / 1000
+        finally:
+            await session.rollback()
+            await session.close()
+
+        assert len(warnings) == 1
+        message = warnings[0]
+        assert str(admin_population_lock_key()) not in message
+        assert "0ms" not in message
+
+    async def test_bound_elapses_when_lock_is_held(
+        self, async_session_maker, monkeypatch
+    ):
+        import time
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(
+            "mkobi.db.advisory_lock.get_config",
+            lambda: SimpleNamespace(database=SimpleNamespace(lock_timeout_ms=400)),
+        )
+        holder = async_session_maker()
+        waiter = async_session_maker()
+        try:
+            await holder.begin()
+            await acquire_admin_population_lock(holder)
+
+            await waiter.begin()
+            started = time.monotonic()
+            with pytest.raises(DBAPIError) as exc_info:
+                await acquire_admin_population_lock(waiter)
+            elapsed = time.monotonic() - started
+            assert getattr(exc_info.value.orig, "sqlstate", None) == LOCK_TIMEOUT_SQLSTATE
+            assert 0.3 <= elapsed < 8
+        finally:
+            await waiter.rollback()
+            await waiter.close()
+            await holder.rollback()
+            await holder.close()
 
 
 @pytest.mark.asyncio
@@ -248,6 +356,17 @@ class TestLockTimeoutDoesNotLeak:
             assert await self._read_lock_timeout(waiter) == "0"
         finally:
             await waiter.close()
+
+    async def test_admin_population_lock_no_leak_after_commit(self, pooled_session_maker):
+        """The administrator-population bound must not survive COMMIT either."""
+        session = pooled_session_maker()()
+        await session.begin()
+        await acquire_admin_population_lock(session)
+        await session.commit()
+        try:
+            assert await self._read_lock_timeout(session) == "0"
+        finally:
+            await session.close()
 
 
 @pytest.mark.asyncio

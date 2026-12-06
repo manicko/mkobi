@@ -43,7 +43,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.config import get_config
+from mkobi.config import DatabaseSettings, get_config
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +51,19 @@ logger = logging.getLogger(__name__)
 # the same 2^64 advisory key space, so an unprefixed derivation could collide with it;
 # naming the purpose keeps the two key spaces apart.
 REBUILD_LOCK_NAMESPACE = "mkobi:aggregate-rebuild"
+
+# Namespace for the single global advisory lock that serializes administrator
+# population transitions. It is deliberately distinct from the rebuild namespace:
+# the two key spaces must never alias, because one lock is per dashboard and the
+# other is per installation.
+ADMIN_POPULATION_LOCK_NAMESPACE = "mkobi:admin-population"
+
+# The wait bound used when ``DATABASE__LOCK_TIMEOUT_MS`` is configured as ``0``
+# (PostgreSQL's unbounded sentinel) or otherwise non-positive. Derived from the
+# settings default so the value cannot drift away from ``DatabaseSettings``.
+ADMIN_POPULATION_DEFAULT_BOUND_MS = int(
+    DatabaseSettings.model_fields["lock_timeout_ms"].default
+)
 
 # PostgreSQL's ``lock_not_available`` SQLSTATE, raised when a ``lock_timeout`` elapses
 # while waiting for a lock. Classification keys on this value rather than on the
@@ -153,6 +166,110 @@ async def acquire_dashboard_rebuild_lock(
                 dashboard_id,
                 task_id,
                 lock_key,
+            )
+        raise
+
+
+def admin_population_lock_key() -> int:
+    """Derive the single advisory-lock key for the administrator population.
+
+    Every administrator-population transition (deletion here; role and
+    active-state changes in plan 12) must serialize on one installation-wide
+    key, so the derivation hashes a fixed namespace with no per-entity input.
+    It is a stable digest rather than ``hash()``, whose per-process salt would
+    make each ``uvicorn`` worker take a different key and remove the exclusion.
+
+    Returns:
+        int: A signed int64-range advisory-lock key for the administrator
+            population.
+
+    Note:
+        ``signed=True`` is load-bearing: asyncpg raises a hard ``DataError`` on
+        an unsigned value above 2**63 - 1 rather than truncating it.
+    """
+    payload = ADMIN_POPULATION_LOCK_NAMESPACE.encode()
+    return int.from_bytes(
+        hashlib.blake2b(payload, digest_size=8).digest(),
+        byteorder="big",
+        signed=True,
+    )
+
+
+def _admin_population_lock_bound_ms() -> int:
+    """Resolve a strictly positive wait bound for the population lock.
+
+    ``DATABASE__LOCK_TIMEOUT_MS`` has the PostgreSQL unbounded sentinel ``0`` as
+    a legal value for consumers that deliberately choose it. The administrator
+    population lock is not one of them: an unbounded wait on a mutation path is
+    the defect this module exists to remove. A configured ``0`` or negative value
+    therefore falls back to the project default, and the fallback is announced
+    once here so operators can see the deviation without it repeating for every
+    statement the lock issues.
+
+    Returns:
+        int: The configured positive bound, or the ``DatabaseSettings`` default.
+    """
+    configured_ms = get_config().database.lock_timeout_ms
+    if configured_ms > 0:
+        return configured_ms
+    # Deliberately omits the configured value, the advisory key and any
+    # credential material; this line may reach an aggregated log sink.
+    logger.warning(
+        "Administrator population lock wait is configured as unbounded; "
+        "using the project default bound instead."
+    )
+    return ADMIN_POPULATION_DEFAULT_BOUND_MS
+
+
+async def acquire_admin_population_lock(session: AsyncSession) -> None:
+    """Take the transaction-scoped administrator-population exclusion, bounded.
+
+    Issues exactly two statements, in this order, inside the caller's already-open
+    transaction: a transaction-scoped ``lock_timeout`` and then the global
+    advisory lock. It never opens, commits or rolls back a transaction and never
+    consumes either statement's return value.
+
+    The ``lock_timeout`` is transaction-wide by design, because PostgreSQL has no
+    per-lock timeout: it also bounds a later wait in the same transaction, such
+    as the cascading foreign-key work of a ``DELETE``. A wait that outlives the
+    bound raises SQLSTATE ``55P03``, which the caller maps to the retryable
+    service-unavailable problem.
+
+    Args:
+        session: The caller's session, already inside a transaction.
+
+    Raises:
+        DBAPIError: If the bound elapses (SQLSTATE ``55P03``) or any other
+            database error occurs while acquiring the lock.
+    """
+    bound_ms = _admin_population_lock_bound_ms()
+    lock_key = admin_population_lock_key()
+
+    # ``set_config(..., true)`` is transaction-scoped. A bare ``SET lock_timeout``
+    # survives COMMIT on the pooled connection and would then bound every unrelated
+    # lock wait in this process. ``SET LOCAL`` cannot take a bind parameter, which is
+    # the only reason ``set_config`` is used.
+    await session.execute(
+        text("SELECT set_config('lock_timeout', :value, true)"),
+        {"value": f"{bound_ms}ms"},
+    )
+
+    logger.info(
+        "Acquiring administrator population lock: lock_key=%s, bound_ms=%s",
+        lock_key,
+        bound_ms,
+    )
+
+    try:
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(:lock_key)"),
+            {"lock_key": lock_key},
+        )
+    except DBAPIError as exc:
+        if is_lock_timeout_error(exc):
+            logger.warning(
+                "Timed out waiting for administrator population lock after %sms",
+                bound_ms,
             )
         raise
 

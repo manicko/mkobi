@@ -12,15 +12,17 @@ import logging
 from uuid import UUID
 from typing import cast
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.core.security import hash_password
+from mkobi.db.advisory_lock import acquire_admin_population_lock, is_lock_timeout_error
 from mkobi.db.models import user as user_model
 from mkobi.interfaces import IUserService
 from mkobi.interfaces.repository_interfaces import IUserRepository
-from mkobi.models.enums import UserRole
+from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.models.user import UserRead
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -70,33 +72,39 @@ async def _validate_user_exists(
 
 
 async def _check_admin_deletion_allowed(
-    db: AsyncSession, user_repo: IUserRepository
+    db: AsyncSession, user_repo: IUserRepository, user_id: UUID
 ) -> None:
-    """Check if admin deletion is allowed.
+    """Serialize the deletion guard and refuse an unsafe administrator delete.
 
-    Prohibits deleting admins if there are other users in the system.
-    This protects against a situation where all admins are deleted and access
-    to user management is lost.
+    Acquires the administrator-population advisory lock **before any read**, so
+    a concurrent administrator transition cannot interleave between the guard
+    reads and the delete. The current rule (kept unchanged in this block) forbids
+    deleting an administrator while other users exist and it is the only
+    administrator; plan 12 replaces the rule with the last-active-admin
+    invariant.
+
+    All reads are scalars: the administrator identifier set, its size and a
+    single existence probe. Nothing loads a user relationship.
 
     Args:
         db: Async database session.
         user_repo: Injected user repository.
+        user_id: The user being deleted.
 
     Raises:
-        ValueError: If there are other users besides the deleted one.
+        ValueError: If there are other users besides the deleted admin and this
+            admin is the only administrator.
     """
-    all_users = await user_repo.get_all(db)
-    # Read the admin set through the repository's locked read so the
-    # count-then-delete is serialized: a concurrent deleter blocks on the
-    # locked admin rows until this transaction ends, then re-reads the
-    # post-commit count. Keeping both reads and the delete+commit in the same
-    # transaction is what makes the guard correct.
-    admin_users = await user_repo.get_admins_for_update(db)
-    if len(all_users) > 1 and len(admin_users) <= 1:
+    await acquire_admin_population_lock(db)
+    admin_ids = await user_repo.get_admin_population(db)
+    if user_id not in admin_ids:
+        # Not an administrator (or no such user); the delete reports existence.
+        return
+    other_users = await user_repo.other_users_exist(user_id, db)
+    if other_users and len(admin_ids) <= 1:
         logger.error(
-            "Deletion of last admin is prohibited. Total users: %s, admins: %s",
-            len(all_users),
-            len(admin_users),
+            "Deletion of last admin is prohibited. Admin count: %s",
+            len(admin_ids),
         )
         raise ValueError(
             "Cannot delete admin if there are other users in the system. "
@@ -317,9 +325,9 @@ class UserService(IUserService):
     async def delete_user(self, user_id: UUID, db: AsyncSession) -> bool:
         """Delete user from system.
 
-        Checks user existence and prohibits deleting
-        admins if there are other users in the system.
-        On deletion, also cleans up all user access rights.
+        Serializes the administrator-population guard through the transaction
+        advisory lock and deletes with one database-level statement whose
+        foreign keys supply the related-row dispositions.
 
         Args:
             user_id: User identifier to delete.
@@ -330,29 +338,37 @@ class UserService(IUserService):
 
         Raises:
             ValueError: If attempting to delete admin when other users exist.
-            SQLAlchemyError: On database error.
+            AppException: ``SERVICE_UNAVAILABLE`` when the bounded lock wait
+                elapses (SQLSTATE ``55P03``); the transaction is rolled back
+                before the problem is raised.
+            SQLAlchemyError: On any other database error.
         """
         logger.info("Deleting user: id=%s", user_id)
 
-        # Check user existence
-        user_obj = await _validate_user_exists(user_id, db, self.user_repo)
-        if user_obj is None:
-            return False
-
-        # Check admin deletion prohibition
-        if user_obj.role == UserRole.ADMIN:
-            await _check_admin_deletion_allowed(db, self.user_repo)
-
-        # Delete through repository
-        result: bool = await self.user_repo.delete(user_id, db)
+        try:
+            await _check_admin_deletion_allowed(db, self.user_repo, user_id)
+            result: bool = await self.user_repo.delete(user_id, db)
+        except DBAPIError as exc:
+            if is_lock_timeout_error(exc):
+                # The aborted transaction must be rolled back before the retryable
+                # problem is raised, so the caller is not handed a poisoned session.
+                await db.rollback()
+                logger.warning(
+                    "Timed out waiting for the administrator lock during deletion: id=%s",
+                    user_id,
+                )
+                raise AppException(
+                    code=ErrorCode.SERVICE_UNAVAILABLE,
+                    detail=(
+                        "User management is temporarily unavailable. "
+                        "Try again shortly."
+                    ),
+                ) from exc
+            raise
 
         if result:
             await db.commit()
-            logger.info(
-                "User deleted successfully: id=%s, email=%s",
-                user_id,
-                user_obj.email,
-            )
+            logger.info("User deleted successfully: id=%s", user_id)
         else:
             logger.warning("Failed to delete user: id=%s", user_id)
 

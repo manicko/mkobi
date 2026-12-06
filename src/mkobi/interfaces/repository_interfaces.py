@@ -107,19 +107,24 @@ class IUserRepository(IRepository):
         pass
 
     @abc.abstractmethod
-    async def get_admins_for_update(self, db: AsyncSession) -> list[Any]:
-        """Get admin users with a row lock (SELECT … FOR UPDATE).
+    async def get_admin_population(self, db: AsyncSession) -> list[UUID]:
+        """Return the identifiers of every administrator as scalars.
 
-        The implementation must lock the admin rows for the caller's
-        transaction so a concurrent last-admin deletion serializes behind this
-        read. Return raw user rows, not a read model: the lock and the caller's
-        subsequent count-then-delete must run in the same transaction, and a
-        read model would discard the ORM identity the lock is attached to.
+        No row lock is taken here. Serialization of administrator-population
+        transitions comes from the caller's transaction-scoped advisory lock
+        (``acquire_admin_population_lock``); the caller must hold that lock
+        before calling this read. An earlier ``SELECT … FOR UPDATE`` form
+        asserted a lock this read does not take and has been renamed away.
         Note that ``pyproject.toml`` sets ``ignore_errors = true`` for
         ``mkobi.interfaces.*``, so the type checker does not verify this
         declaration; the repository-level and service-level tests are the
         substitute evidence.
         """
+        pass
+
+    @abc.abstractmethod
+    async def other_users_exist(self, exclude_id: UUID, db: AsyncSession) -> bool:
+        """Return True when at least one user other than ``exclude_id`` exists."""
         pass
 
 

@@ -8,7 +8,7 @@ import logging
 from uuid import UUID
 from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
@@ -156,7 +156,7 @@ class UserRepository(IUserRepository):
             List of UserRead models.
         """
         try:
-            query = select(user_model.User)
+            query = _identity_select()
             if limit is not None:
                 query = query.offset(skip).limit(limit)
             result = await db.execute(query)
@@ -167,36 +167,59 @@ class UserRepository(IUserRepository):
             logger.error("Error getting users list: %s", e)
             raise
 
-    async def get_admins_for_update(self, db: AsyncSession) -> list[user_model.User]:
-        """Get admin users with a row lock (SELECT … FOR UPDATE).
+    async def get_admin_population(self, db: AsyncSession) -> list[UUID]:
+        """Return the identifiers of every administrator as scalars.
 
-        The FOR UPDATE clause is query construction, so it lives here in the
-        repository. It locks every admin row for the caller's transaction so a
-        concurrent last-admin deletion serializes behind this read: the second
-        deleter blocks on the locked rows until the first transaction ends, then
-        re-reads the post-commit admin set. Rows are ordered by id so two
-        deleters acquire the admin set in the same order and are less likely to
-        deadlock. Raw ORM rows are returned (not a read model) so the caller's
-        session keeps the locks and can inspect ``role`` directly.
+        No row lock is taken here. Serialization of administrator-population
+        transitions comes from the caller's transaction-scoped advisory lock
+        (``acquire_admin_population_lock``); the caller must hold that lock
+        before calling this read. An earlier ``SELECT … FOR UPDATE`` form
+        asserted a lock this read does not take, so the method no longer carries
+        a name that promises one.
 
         Args:
             db: Async database session.
 
         Returns:
-            List of locked User DB models with ``role == UserRole.ADMIN``.
+            List of administrator user identifiers (UUIDs).
         """
         try:
             result = await db.execute(
-                select(user_model.User)
+                select(user_model.User.id)
                 .where(user_model.User.role == UserRole.ADMIN)
                 .order_by(user_model.User.id)
-                .with_for_update()
             )
-            admins = list(result.scalars().all())
-            logger.info("Admin users locked for update, count: %s", len(admins))
-            return admins
+            admin_ids = list(result.scalars().all())
+            logger.info("Administrator population read, count: %s", len(admin_ids))
+            return admin_ids
         except SQLAlchemyError as e:
-            logger.error("Error locking admin users: %s", e)
+            logger.error("Error reading administrator population: %s", e)
+            raise
+
+    async def other_users_exist(self, exclude_id: UUID, db: AsyncSession) -> bool:
+        """Return True when at least one user other than ``exclude_id`` exists.
+
+        A scalar existence probe with no row lock and no relationship load; the
+        caller holds the administrator-population advisory lock.
+
+        Args:
+            exclude_id: The user being deleted, excluded from the probe.
+            db: Async database session.
+
+        Returns:
+            bool: True if any other user row exists.
+        """
+        try:
+            result = await db.execute(
+                select(user_model.User.id)
+                .where(user_model.User.id != exclude_id)
+                .limit(1)
+            )
+            exists = result.first() is not None
+            logger.info("Other users exist (excluding %s): %s", exclude_id, exists)
+            return exists
+        except SQLAlchemyError as e:
+            logger.error("Error checking for other users: %s", e)
             raise
 
     async def create(
@@ -253,25 +276,30 @@ class UserRepository(IUserRepository):
             logger.error("Error updating user id=%s: %s", id, e)
             raise
     async def delete(self, id: UUID, db: AsyncSession) -> bool:
-        """Delete user.
+        """Delete user with a single database-level statement.
+
+        Issues ``DELETE FROM users WHERE id = :id RETURNING id``. The database
+        foreign keys supply the row dispositions: ``dashboard_access`` rows
+        ``CASCADE``, and the nullable attribution columns (dashboard creator,
+        registration reviewer, ingestion uploader) are ``SET NULL``. No Python
+        cascade and no relationship loading are involved.
 
         Args:
             id: User identifier (UUID).
             db: Async database session.
 
         Returns:
-            True if deletion successful, False if user not found.
+            True if a row was deleted, False if the user was not found.
         """
         try:
             result = await db.execute(
-                select(user_model.User).where(user_model.User.id == id)
+                sa_delete(user_model.User)
+                .where(user_model.User.id == id)
+                .returning(user_model.User.id)
             )
-            user_obj = result.scalar_one_or_none()
-            if not user_obj:
+            if result.scalar_one_or_none() is None:
                 logger.warning("User not found for deletion: id=%s", id)
                 return False
-            await db.delete(user_obj)
-            await db.flush()
             logger.info("User deleted: id=%s", id)
             return True
         except SQLAlchemyError as e:
