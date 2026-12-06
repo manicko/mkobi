@@ -547,6 +547,22 @@ class IngestionBatchService(IIngestionBatchService):
                                             detail="Managed batch compressed input limit exceeded",
                                         )
                                     output.write(chunk)
+                        # ``validate_file`` now raises typed ``AppException``
+                        # codes instead of the bare ``ValueError`` this arm used
+                        # to translate. The managed refusal class stays
+                        # deliberate: every non-file-type validation fault (empty
+                        # content, size, missing input) is still reported as the
+                        # batch's single admission class, ``VALIDATION_ERROR``
+                        # with the fixed "Invalid batch input" detail, so a
+                        # managed member never leaks a different class than the
+                        # batch contract documents. The content-type verdict is
+                        # NOT remapped: it keeps ``INVALID_FILE_TYPE`` (415) for a
+                        # spoofed or mismatched upload. A filename-extension fault
+                        # also surfaces as ``INVALID_FILE_TYPE``, but a declared
+                        # member name is already constrained to an allowed
+                        # extension at admission, so that arm is unreachable on
+                        # this path (pinned by the managed-admission
+                        # refusal-class test).
                         try:
                             _, detected = validate_file(
                                 path,
@@ -555,7 +571,9 @@ class IngestionBatchService(IIngestionBatchService):
                                 member_compressed_limit,
                                 csv_separator=separator,
                             )
-                        except ValueError as exc:
+                        except AppException as exc:
+                            if exc.code is ErrorCode.INVALID_FILE_TYPE:
+                                raise
                             raise AppException(
                                 ErrorCode.VALIDATION_ERROR, detail="Invalid batch input"
                             ) from exc

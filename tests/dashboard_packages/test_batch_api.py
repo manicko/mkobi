@@ -684,6 +684,33 @@ async def test_actual_admission_limits_mime_and_rate_policy(
     assert (await client.get(path)).json()["uploaded_members"] == 0
 
 
+async def test_empty_member_upload_keeps_the_managed_validation_refusal_class(api_case):
+    """An empty member keeps the batch's deliberate admission refusal class.
+
+    ``validate_file`` now raises typed ``AppException`` codes. The managed
+    admission arm deliberately still reports the non-file-type validation faults
+    (empty content here) as ``VALIDATION_ERROR`` with the fixed "Invalid batch
+    input" detail, so the batch contract does not silently change class when the
+    source became typed. The content-type verdict is covered separately by the
+    spoof case above, which keeps ``INVALID_FILE_TYPE`` (415).
+    """
+    client, base, case = api_case
+    created = await _create_one_member(client, base)
+    path = base + "/ingestion-batches/" + created["id"]
+
+    response = await client.put(
+        path + "/members/" + created["members"][0]["id"],
+        files={"file": ("empty.csv", b"", "text/csv")},
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["code"] == ErrorCode.VALIDATION_ERROR
+    assert body["detail"] == "Invalid batch input"
+    assert (await client.get(path)).json()["uploaded_members"] == 0
+
+
 def test_managed_upload_attempt_allowance_is_the_max_of_floor_inventory_and_cap():
     """The derivation is pure: no Redis, no settings object, no I/O."""
     from mkobi.models.ingestion_batch import (

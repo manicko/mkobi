@@ -56,7 +56,14 @@ def _is_structurally_csv(file_path: Path, csv_separator: str = ",") -> bool:
     return bool(df.shape[1] >= 2)
 
 def validate_mime_type(file_path: Path, *, csv_separator: str = ",") -> MimeTypeEnum:
-    """Detect content using libmagic; allow plain text only with valid CSV structure."""
+    """Detect content using libmagic; allow plain text only with valid CSV structure.
+
+    Raises:
+        AppException: With ``ErrorCode.INVALID_FILE_TYPE`` when the detected
+            MIME type is not allowed (and plain text is not a structurally valid
+            CSV). The verdict is decided here and carried by the exception, so a
+            boundary never re-derives it from message text.
+    """
     detected_mime = detect_mime_type_from_content(file_path)
     allowed_mime_types = MimeTypeEnum.allowed_values()
     if detected_mime not in allowed_mime_types:
@@ -92,18 +99,24 @@ def validate_file(
             the MIME type, not from ``filename``.
 
     Raises:
-        AppException: If the detected MIME type is not allowed.
-        ValueError: If any other validation check fails.
+        AppException: With a typed code per failure class, decided here rather
+            than left for a boundary to guess from message text (DP-209):
+            ``FILE_UPLOAD_ERROR`` when the file is absent, ``VALIDATION_ERROR``
+            when the content is empty, ``INVALID_FILE_TYPE`` when the MIME
+            verdict or the filename extension is not allowed, and
+            ``FILE_TOO_LARGE`` when the content exceeds ``max_file_size``.
     """
     # 1. Check file exists and get size
     if not file_path.exists():
-        raise ValueError("File not found")
+        raise AppException(code=ErrorCode.FILE_UPLOAD_ERROR, detail="File not found")
 
     file_size = file_path.stat().st_size
 
     # Check file content is not empty
     if file_size == 0:
-        raise ValueError("File content is empty")
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR, detail="File content is empty"
+        )
 
     # 2. Check MIME-type from file content (prevents spoofing)
     detected_mime = (validate_mime_type(file_path) if csv_separator == ","
@@ -120,9 +133,12 @@ def validate_file(
             filename,
             allowed_extensions,
         )
-        raise ValueError(
-            f"Invalid file format: '{filename}'. "
-            f"Allowed formats: {', '.join(allowed_extensions)}"
+        raise AppException(
+            code=ErrorCode.INVALID_FILE_TYPE,
+            detail=(
+                f"Invalid file format: '{filename}'. "
+                f"Allowed formats: {', '.join(allowed_extensions)}"
+            ),
         )
 
     # 4. Check file size
@@ -133,9 +149,12 @@ def validate_file(
             file_size,
             max_file_size,
         )
-        raise ValueError(
-            f"File '{filename}' exceeds maximum size "
-            f"({file_size} > {max_file_size} bytes)"
+        raise AppException(
+            code=ErrorCode.FILE_TOO_LARGE,
+            detail=(
+                f"File '{filename}' exceeds maximum size "
+                f"({file_size} > {max_file_size} bytes)"
+            ),
         )
 
     logger.info("File validated successfully: %s (%d bytes)", filename, file_size)
@@ -176,8 +195,9 @@ async def process_upload_with_session(
         UUID: The processing log ID (task ID).
 
     Raises:
-        AppException: If the detected MIME type is not allowed.
-        ValueError: If file validation fails.
+        AppException: If file validation fails; the raised exception carries
+            the typed code decided by :func:`validate_file` (for example
+            ``INVALID_FILE_TYPE`` or ``FILE_TOO_LARGE``).
         OSError: If file cannot be moved to final location.
     """
     # Validate file at temp path. The detector's verdict is returned so the

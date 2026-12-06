@@ -129,9 +129,10 @@ class CSVLoader:
 
         Raises:
             FileNotFoundError: If file does not exist.
-            AppException: If the file (decompressed, for .csv.gz) is too large,
-                or if a mislabelled file makes the reader panic.
-            ValueError: If the file cannot be read.
+            AppException: If the file (decompressed, for .csv.gz) is too large
+                (``FILE_TOO_LARGE``), if a mislabelled file makes the reader
+                panic (``INVALID_FILE_TYPE``), or if the content cannot be
+                decoded or parsed as CSV (``FILE_PROCESSING_ERROR``).
         """
         logger.info("Loading CSV file: %s", file_path)
 
@@ -181,8 +182,9 @@ class CSVLoader:
             return df
 
         except (AppException, FileNotFoundError):
-            # The byte ceiling (FILE_TOO_LARGE) and the existence contract keep
-            # their own meaning; the boundary must not relabel them "bad file".
+            # The byte ceiling (FILE_TOO_LARGE), the file-type verdict
+            # (INVALID_FILE_TYPE) and the existence contract keep their own
+            # meaning; the boundary must not relabel them.
             raise
         except _PolarsPanicException as e:
             # A mislabelled file (non-gzip bytes under a .gz name) makes the
@@ -212,9 +214,29 @@ class CSVLoader:
                 code=ErrorCode.INVALID_FILE_TYPE,
                 detail=f"Failed to load file {file_path}: {e}",
             ) from e
+        except UnicodeDecodeError as e:
+            # The content is not valid text in the declared encoding. This is a
+            # read failure with its own domain code, decided here rather than
+            # left for a boundary to guess from the message text (DP-209).
+            logger.error("Encoding error loading file %s: %s", file_path, e)
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail="Could not read the upload: invalid text encoding",
+            ) from e
+        except pl.exceptions.PolarsError as e:
+            # A CSV structural fault (ragged rows, a duplicate/empty header, a
+            # non-UTF-8 payload surfaced as a Polars compute error) is the same
+            # domain class as an encoding fault: the upload could not be read.
+            logger.error("CSV parse error loading file %s: %s", file_path, e)
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail="Could not read the upload: invalid encoding or CSV structure",
+            ) from e
         except Exception as e:
+            # An unexpected fault (e.g. the required-column contract's own
+            # ValueError) propagates as-is; classification is not invented here.
             logger.error("Error loading file %s: %s", file_path, e)
-            raise ValueError(f"Failed to load file {file_path}: {e}") from e
+            raise
 
     def checked_scan(
         self,
@@ -491,12 +513,21 @@ class CSVLoader:
     def _read_csv(self, file_path: Path, config: dict[str, Any] | None = None) -> pl.DataFrame:
         """Read CSV file (supports gzip compression).
 
+        A read that fails because the bytes cannot be decoded or parsed raises
+        the module's own typed ``AppException`` (``FILE_PROCESSING_ERROR``), so
+        the failure class is decided at the reader rather than inferred later
+        from message text (DP-209). Any other fault propagates unchanged.
+
         Args:
             file_path: Path to CSV file.
             config: Optional configuration for reading CSV.
 
         Returns:
             pl.DataFrame: Read data.
+
+        Raises:
+            AppException: If the content cannot be decoded or parsed as CSV
+                (``ErrorCode.FILE_PROCESSING_ERROR``).
         """
         try:
             read_kwargs = {}
@@ -519,6 +550,18 @@ class CSVLoader:
             else:
                 logger.debug("Reading normal CSV file: %s", file_path)
                 return pl.read_csv(file_path, **read_kwargs)
+        except UnicodeDecodeError as e:
+            logger.error("Encoding error reading CSV file %s: %s", file_path, e)
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail="Could not read the upload: invalid text encoding",
+            ) from e
+        except pl.exceptions.PolarsError as e:
+            logger.error("CSV parse error reading file %s: %s", file_path, e)
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail="Could not read the upload: invalid encoding or CSV structure",
+            ) from e
         except Exception as e:
             logger.error("Error reading CSV file %s: %s", file_path, e)
             raise

@@ -8,7 +8,8 @@ from typing import Any
 
 import polars as pl
 
-from mkobi.models.enums import FilterOperatorEnum
+from mkobi.models.enums import ErrorCode, FilterOperatorEnum
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -19,12 +20,21 @@ def _apply_filters(
 ) -> pl.DataFrame:
     """Apply filters to DataFrame.
 
+    A configured filter that names a column absent from the frame is an invalid
+    configuration, not a no-op: it raises a typed ``VALIDATION_ERROR`` naming the
+    column (DP-204) instead of logging a warning and continuing with unfiltered
+    rows. The detail names the field only and never carries file contents.
+
     Args:
         df: Source DataFrame.
         filters: List of filter conditions (FilterConfig objects or dicts with keys: column, operator, value).
 
     Returns:
         pl.DataFrame: Filtered DataFrame.
+
+    Raises:
+        AppException: With ``ErrorCode.VALIDATION_ERROR`` naming a filter column
+            that is not present in ``df``.
     """
     result = df
     for condition in filters:
@@ -41,10 +51,20 @@ def _apply_filters(
         if not column or not operator:
             continue
 
-        # Skip if column doesn't exist in DataFrame
+        # A configured filter naming an absent column is a configuration defect:
+        # fail with the column named rather than storing unfiltered rows.
         if column not in df.columns:
-            logger.warning("Column %s not found in DataFrame, skipping filter", column)
-            continue
+            logger.error(
+                "Filter references column '%s' which is not present in the frame",
+                column,
+            )
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail=(
+                    f"Configured filter references column '{column}' which is "
+                    "not present in the data"
+                ),
+            )
 
         # Handle operator from FilterOperatorEnum or string
         op_value = operator.value if hasattr(operator, 'value') else operator

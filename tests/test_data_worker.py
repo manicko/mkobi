@@ -1884,32 +1884,46 @@ class TestProcessingErrorClassification:
             # The finding: _validate_processing_config raises this AppException,
             # and the subclass's default detail ("Validation error") carries no
             # substring the old table matched, so it was overwritten with
-            # PROCESSING_FAILED. Code-first must report the code it carries.
+            # PROCESSING_FAILED. Type-first must report the code it carries.
             pytest.param(
                 AppException(code=ErrorCode.VALIDATION_ERROR, detail="Processing config has empty groupby column name"),
                 ErrorCode.VALIDATION_ERROR,
                 id="app_exception_validation_error",
             ),
-            # A missing file is raised before CSVLoader.load_csv's blanket try:
-            # block, so it reaches the mapper unwrapped as FileNotFoundError and
-            # maps to FILE_UPLOAD_ERROR -- not "encoding" as the audit states.
+            # Typed file failures decided at the source keep their code.
+            pytest.param(
+                AppException(code=ErrorCode.FILE_TOO_LARGE, detail="nope"),
+                ErrorCode.FILE_TOO_LARGE,
+                id="app_exception_file_too_large",
+            ),
+            pytest.param(
+                AppException(code=ErrorCode.FILE_PROCESSING_ERROR, detail="bad text"),
+                ErrorCode.FILE_PROCESSING_ERROR,
+                id="app_exception_file_processing_error",
+            ),
+            pytest.param(
+                AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="png"),
+                ErrorCode.INVALID_FILE_TYPE,
+                id="app_exception_invalid_file_type",
+            ),
+            # A missing file is a typed structural case, not a text match.
             pytest.param(
                 FileNotFoundError("File not found: /tmp/x.csv"),
                 ErrorCode.FILE_UPLOAD_ERROR,
                 id="file_not_found_error",
             ),
-            # Code-less exception: the substring fallback still classifies it.
+            # A code-less exception no longer selects a class from its text: size
+            # and encoding are typed at the source, so a bare ``ValueError`` (even
+            # one whose text says "File too large") is the generic fallback.
             pytest.param(
                 ValueError("File too large: 200MB exceeds limit"),
-                ErrorCode.FILE_TOO_LARGE,
-                id="value_error_too_large_fallback",
+                ErrorCode.PROCESSING_FAILED,
+                id="value_error_size_text_not_classified",
             ),
-            # An AppException carrying FILE_TOO_LARGE is classified by its code,
-            # independent of message text.
             pytest.param(
-                AppException(code=ErrorCode.FILE_TOO_LARGE, detail="nope"),
-                ErrorCode.FILE_TOO_LARGE,
-                id="app_exception_file_too_large",
+                ValueError("encoding problem while reading csv"),
+                ErrorCode.PROCESSING_FAILED,
+                id="value_error_encoding_text_not_classified",
             ),
             # Nothing to go on: default.
             pytest.param(
@@ -1928,21 +1942,42 @@ class TestProcessingErrorClassification:
 
         Every code the mapper can emit is enumerated here explicitly; the test
         fails if the classifier grows a branch that returns a string which is
-        not a member of ErrorCode.
+        not a member of ErrorCode. The set is the typed source vocabulary plus
+        the lock-timeout, missing-file and generic cases.
         """
         emitted = [
             _map_processing_error_to_code(self._dbapi_error(LOCK_TIMEOUT_SQLSTATE)),
             _map_processing_error_to_code(AppException(code=ErrorCode.VALIDATION_ERROR, detail="x")),
+            _map_processing_error_to_code(AppException(code=ErrorCode.FILE_TOO_LARGE, detail="x")),
+            _map_processing_error_to_code(AppException(code=ErrorCode.FILE_PROCESSING_ERROR, detail="x")),
+            _map_processing_error_to_code(AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="x")),
             _map_processing_error_to_code(FileNotFoundError("x")),
-            _map_processing_error_to_code(ValueError("File too large: x")),
-            _map_processing_error_to_code(ValueError("encoding problem")),
-            _map_processing_error_to_code(ValueError("failed to read csv parse")),
-            _map_processing_error_to_code(ValueError("missing required columns")),
-            _map_processing_error_to_code(ValueError("validation failed")),
+            _map_processing_error_to_code(ValueError("unclassified text")),
             _map_processing_error_to_code(RuntimeError("unknown")),
         ]
         valid = {code.value for code in ErrorCode}
         assert set(emitted) <= valid, f"Unmapped codes emitted: {set(emitted) - valid}"
+
+    def test_every_emitted_non_generic_code_has_a_class_sentence(self):
+        """No typed code degrades to the bare "Processing failed" sentence.
+
+        The durable message is chosen per class; a code with no sentence would
+        fall back to the generic text and hide the failure class from operators.
+        """
+        emitted_codes = [
+            ErrorCode.VALIDATION_ERROR,
+            ErrorCode.FILE_TOO_LARGE,
+            ErrorCode.FILE_PROCESSING_ERROR,
+            ErrorCode.INVALID_FILE_TYPE,
+            ErrorCode.FILE_UPLOAD_ERROR,
+            ErrorCode.PROCESSING_IN_PROGRESS,
+        ]
+        for code in emitted_codes:
+            message = _durable_failure_message(
+                AppException(code=code, detail="x")
+            )
+            assert message != "Processing failed", code
+            assert code.value not in message
 
 
 class TestDurableFailureMessage:
@@ -1968,9 +2003,14 @@ class TestDurableFailureMessage:
         assert _durable_failure_message(FileNotFoundError("x")) == (
             "Processing failed: upload file not found"
         )
-        assert _durable_failure_message(ValueError("File too large: 999MB")) == (
-            "Processing failed: file too large"
-        )
+        # The loader now raises FILE_TOO_LARGE typed at the source, so the
+        # durable sentence is chosen by the carried code, not by message text.
+        assert _durable_failure_message(
+            AppException(code=ErrorCode.FILE_TOO_LARGE, detail="999MB")
+        ) == "Processing failed: file too large"
+        assert _durable_failure_message(
+            AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="png")
+        ) == "Processing failed: the upload is not a supported file type"
         assert _durable_failure_message(
             AppException(code=ErrorCode.PROCESSING_IN_PROGRESS, detail="lock")
         ) == "Processing failed: another run holds the dashboard"
@@ -2015,7 +2055,15 @@ class TestDurableFailureMessage:
             db=async_db_session,
         )
 
-        raw_error = ValueError("failed to read csv parse at /tmp/leaky/path.csv")
+        # The loader now raises a typed FILE_PROCESSING_ERROR; its detail can
+        # still carry internal context (a path), which is exactly what must stay
+        # out of the durable message. Classification no longer depends on the
+        # text, so a typed exception carries the same class the old substring
+        # table inferred.
+        raw_error = AppException(
+            code=ErrorCode.FILE_PROCESSING_ERROR,
+            detail="failed to read csv parse at /tmp/leaky/path.csv",
+        )
         raw_text = str(raw_error)
         error_code = _map_processing_error_to_code(raw_error)
 

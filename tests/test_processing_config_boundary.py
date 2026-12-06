@@ -25,7 +25,7 @@ from httpx import AsyncClient
 
 from mkobi.models.enums import DashboardPermission, ProcessingStatus, UserRole
 from mkobi.models.types import ProcessingSettingsModel
-from mkobi.utils.exceptions import ErrorCode
+from mkobi.utils.exceptions import AppException, ErrorCode
 
 # The nineteen keys the worker reads. Listed explicitly so the OpenAPI property
 # assertion fails loudly if the model gains or loses a detail.
@@ -212,17 +212,20 @@ class TestWorkerMutationOrder:
         finally:
             Path(csv_path).unlink(missing_ok=True)
 
-    async def test_t2_absent_column_type_logs_warning_and_continues(
+    async def test_t2_absent_column_type_fails_the_run_naming_the_column_and_type(
         self, async_db_session
     ) -> None:
-        """T2: a ``column_types`` key naming an absent column warns and continues.
+        """T2: a ``column_types`` key naming an absent column fails the run.
 
-        The guard has no ``else``, so today the miss leaves no record at all and
-        the run continues silently. The asserted outcome is the log record for
-        the absent column.
+        Re-derived from ``test_t2_absent_column_type_logs_warning_and_continues``
+        (DP-208): the run no longer continues silently. It refuses with
+        ``VALIDATION_ERROR`` naming the column and its declared type, and the
+        same safe detail is persisted on the FAILED row.
         """
         import tempfile
         from pathlib import Path
+
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
 
         dashboard, _graph, task_id = await self._seed_dashboard(async_db_session)
         settings = {"column_types": {"ghost_column": "int"}}
@@ -232,22 +235,106 @@ class TestWorkerMutationOrder:
             handle.write(b"category,revenue\nAlpha,10\n")
             csv_path = handle.name
 
-        records = _capture_logs("mkobi.workers.data_worker")
         try:
-            await _run_processing(
-                csv_path=csv_path,
-                task_id=task_id,
-                dashboard_id=dashboard.id,
-                settings=settings,
-                db_session=async_db_session,
-            )
-            assert any(
-                record.levelno == logging.WARNING
-                and "ghost_column" in record.getMessage()
-                for record in records
-            ), "an absent column_types key must be logged at warning level"
+            with pytest.raises(AppException) as exc_info:
+                await _run_processing(
+                    csv_path=csv_path,
+                    task_id=task_id,
+                    dashboard_id=dashboard.id,
+                    settings=settings,
+                    db_session=async_db_session,
+                )
+
+            assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+            assert "ghost_column" in exc_info.value.detail
+            assert "int" in exc_info.value.detail
+
+            log = await ProcessingLogRepository().get_by_id(task_id, async_db_session)
+            assert log is not None
+            assert log.status == ProcessingStatus.FAILED
+            assert log.error_code == ErrorCode.VALIDATION_ERROR.value
+            assert "ghost_column" in (log.detail or "")
         finally:
-            _release_logs("mkobi.workers.data_worker", records)
+            Path(csv_path).unlink(missing_ok=True)
+
+    async def test_declared_type_cast_failure_names_the_column(
+        self, async_db_session
+    ) -> None:
+        """DP-208: a failed declared cast names the column and declared type.
+
+        The run refuses instead of leaving the column uncast. The detail carries
+        the field name and declared type only -- never the offending values.
+        """
+        import tempfile
+        from pathlib import Path
+
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+
+        dashboard, _graph, task_id = await self._seed_dashboard(async_db_session)
+        settings = {"column_types": {"revenue": "int"}}
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"category,revenue\nAlpha,not-a-number\n")
+            csv_path = handle.name
+
+        try:
+            with pytest.raises(AppException) as exc_info:
+                await _run_processing(
+                    csv_path=csv_path,
+                    task_id=task_id,
+                    dashboard_id=dashboard.id,
+                    settings=settings,
+                    db_session=async_db_session,
+                )
+
+            assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+            assert "revenue" in exc_info.value.detail
+            assert "int" in exc_info.value.detail
+            assert "not-a-number" not in exc_info.value.detail
+
+            log = await ProcessingLogRepository().get_by_id(task_id, async_db_session)
+            assert log is not None
+            assert log.status == ProcessingStatus.FAILED
+            assert log.error_code == ErrorCode.VALIDATION_ERROR.value
+            assert "revenue" in (log.detail or "")
+        finally:
+            Path(csv_path).unlink(missing_ok=True)
+
+    async def test_declared_date_without_format_fails_the_run(
+        self, async_db_session
+    ) -> None:
+        """DP-208: a declared date with no ``date_format`` fails the run.
+
+        A date cannot be parsed without a format, so the run refuses naming the
+        column and stating that a format is required, instead of storing an
+        uncast column.
+        """
+        import tempfile
+        from pathlib import Path
+
+        dashboard, _graph, task_id = await self._seed_dashboard(async_db_session)
+        settings = {"column_types": {"revenue": "date"}}
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"category,revenue\nAlpha,2024-01-01\n")
+            csv_path = handle.name
+
+        try:
+            with pytest.raises(AppException) as exc_info:
+                await _run_processing(
+                    csv_path=csv_path,
+                    task_id=task_id,
+                    dashboard_id=dashboard.id,
+                    settings=settings,
+                    db_session=async_db_session,
+                )
+
+            assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+            assert "revenue" in exc_info.value.detail
+            assert "date_format" in exc_info.value.detail
+        finally:
             Path(csv_path).unlink(missing_ok=True)
 
     async def test_t5_column_types_check_record_still_present(

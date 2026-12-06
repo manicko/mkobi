@@ -29,6 +29,8 @@ from mkobi.data.processing.transformations import (
     apply_transformations,
     calculate_aggregations,
 )
+from mkobi.models.enums import ErrorCode
+from mkobi.utils.exceptions import AppException
 
 
 class TestIsNumericLiteral:
@@ -372,11 +374,34 @@ class TestApplyFilters:
         ])
         assert result.shape[0] == 1  # Only A with value > 15
 
-    def test_filter_missing_column_skipped(self):
-        """Test filter with missing column is skipped."""
+    def test_filter_missing_column_fails(self):
+        """A present filter naming an absent column is a typed failure (DP-204).
+
+        Re-derived from the old ``test_filter_missing_column_skipped``: the
+        filter no longer warn-and-continues, because that stored unfiltered rows
+        under a configuration the operator believed was filtering.
+        """
         df = pl.DataFrame({"value": [10, 20, 30]})
-        result = _apply_filters(df, [{"column": "missing", "operator": "==", "value": "A"}])
-        assert result.shape[0] == 3  # No filtering
+        with pytest.raises(AppException) as exc_info:
+            _apply_filters(df, [{"column": "missing", "operator": "==", "value": "A"}])
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert "missing" in exc_info.value.detail
+
+    def test_configured_filter_on_absent_column_fails_the_run(self):
+        """A configured filter on an absent column fails the transformation.
+
+        ``apply_transformations`` is the entry point the worker runs inside its
+        transaction; raising here means the run fails instead of persisting rows
+        computed from an unfiltered frame. The detail names the field only.
+        """
+        df = pl.DataFrame({"value": [10, 20, 30]})
+        with pytest.raises(AppException) as exc_info:
+            apply_transformations(
+                df,
+                filters=[{"column": "ghost_column", "operator": "==", "value": "A"}],
+            )
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert "ghost_column" in exc_info.value.detail
 
 
 class TestAddComputedFields:

@@ -10,7 +10,9 @@ Three contracts are pinned here.
   warning summary truncates by a defined, tested rule.
 * **The never-true check.** The ``column_types`` ``float`` check warned on every
   run because the worker's cast loop skipped ``float``. A declared float column
-  is now cast and no longer warns, while a genuinely mistyped column still does.
+  is now cast and no longer warns. A declared cast that genuinely cannot be
+  honoured (a ``date`` with no ``date_format``, a value that will not convert)
+  now fails the run with a typed error rather than completing with a warning.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import Any
 import pytest
 
 from mkobi.models.enums import ProcessingStatus
+from mkobi.utils.exceptions import AppException, ErrorCode
 from mkobi.workers.data_worker import (
     PROCESSING_LOG_MESSAGE_MAX_LENGTH,
     _compose_completion_message,
@@ -222,13 +225,15 @@ class TestFloatCastFix:
             _release_logs("mkobi.data.loaders.validator", records)
             Path(csv_path).unlink(missing_ok=True)
 
-    async def test_genuinely_mistyped_column_still_warns(self, async_db_session) -> None:
-        """A genuinely mistyped column still produces a warning.
+    async def test_declared_date_without_format_fails_instead_of_warning(
+        self, async_db_session
+    ) -> None:
+        """A declared ``date`` with no ``date_format`` fails, not just warns.
 
-        Guard against removing the signal rather than fixing it: a column
-        declared ``date`` with no ``date_format`` cannot be cast, so the
-        validator's type check must still warn and that warning must reach the
-        stored message.
+        Re-derived (DP-208): the old behaviour left the column uncast and let the
+        validator warn, so the run completed with mis-typed data. The run now
+        refuses with ``VALIDATION_ERROR`` naming the column and stating that a
+        date format is required; the safe detail is persisted on the FAILED row.
         """
         from pathlib import Path
 
@@ -239,16 +244,21 @@ class TestFloatCastFix:
         csv_path = _write_csv(b"category,revenue\nAlpha,10\nBeta,20\n")
 
         try:
-            await _run_processing(
-                csv_path=csv_path,
-                task_id=task_id,
-                dashboard_id=dashboard.id,
-                settings=settings,
-                db_session=async_db_session,
-            )
+            with pytest.raises(AppException) as exc_info:
+                await _run_processing(
+                    csv_path=csv_path,
+                    task_id=task_id,
+                    dashboard_id=dashboard.id,
+                    settings=settings,
+                    db_session=async_db_session,
+                )
+            assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+            assert "revenue" in exc_info.value.detail
+            assert "date_format" in exc_info.value.detail
+
             log = await ProcessingLogRepository().get_by_id(task_id, async_db_session)
             assert log is not None
-            assert log.status == ProcessingStatus.COMPLETED
-            assert "expected type 'date'" in (log.message or "")
+            assert log.status == ProcessingStatus.FAILED
+            assert log.error_code == ErrorCode.VALIDATION_ERROR.value
         finally:
             Path(csv_path).unlink(missing_ok=True)

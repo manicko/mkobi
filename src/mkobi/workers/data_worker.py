@@ -72,26 +72,21 @@ _TRUNCATION_MARKER = "...[truncated]"
 
 
 def _map_processing_error_to_code(error: BaseException) -> str:
-    """Map processing exception to ErrorCode string.
+    """Map a processing exception to an ``ErrorCode`` string.
 
-    Accepts ``BaseException`` because the worker's failure handlers now catch
+    Accepts ``BaseException`` because the worker's failure handlers catch
     ``BaseException`` (to reclaim the input file on cancellation) and still
-    classify the caught value. The body reads only ``code``/``str``/``isinstance``,
-    all of which are defined on ``BaseException``.
+    classify the caught value. The body reads only ``code``/``isinstance``, both
+    defined on ``BaseException``.
 
-    Classifies by the exception's own code where one is available: an
-    ``AppException`` (or any exception exposing a ``code`` that is a member of
-    the project's :class:`ErrorCode`) is reported as that code, never by its
-    message text. This keeps a deliberate ``AppException`` -- such as the
-    ``VALIDATION_ERROR`` raised by :func:`_validate_processing_config` -- from
-    being overwritten by a substring match.
-
-    Exceptions with no usable code fall through to a substring table that
-    exists **only as a fallback** for code-less driver and library exceptions
-    (a ``SQLAlchemyError``, a Polars exception, a bare ``ValueError``), then to
-    the ``PROCESSING_FAILED`` default. A rebuild that contended for the
-    dashboard's exclusion and timed out is reported as in-progress rather than
-    failed.
+    Classification is type-first, never text-first (DP-209): every known failure
+    site now raises a typed ``AppException``, so the code that site decided is
+    the code reported here. A rebuild that contended for the dashboard's
+    exclusion and timed out is reported as in-progress rather than failed. Any
+    other code-less exception -- a driver error, a Polars fault, a bare
+    ``ValueError`` -- degrades to the single generic ``PROCESSING_FAILED``
+    fallback; a missing input file is the one typed ``isinstance`` special case.
+    No substring table over exception text remains.
 
     Args:
         error: The exception that occurred during processing.
@@ -99,9 +94,7 @@ def _map_processing_error_to_code(error: BaseException) -> str:
     Returns:
         str: Error code string for error classification.
     """
-    # Code-first: an exception carrying a usable ErrorCode is classified by it.
-    # This must come before any message inspection so a deliberate AppException
-    # is never overwritten by the substring fallback below.
+    # Type-first: an exception carrying a usable ErrorCode is classified by it.
     code = getattr(error, "code", None)
     if isinstance(code, ErrorCode):
         return str(code.value)
@@ -117,32 +110,11 @@ def _map_processing_error_to_code(error: BaseException) -> str:
     if is_lock_timeout_error(error):
         return str(ErrorCode.PROCESSING_IN_PROGRESS.value)
 
-    # --- Substring fallback for code-less driver and library exceptions ---
-    # Not the primary classifier: this table exists only for exceptions that
-    # carry no ErrorCode.
-    error_msg = str(error).lower()
-
-    # File not found errors
+    # A missing input file is a typed structural case, not text matching.
     if isinstance(error, FileNotFoundError):
         return str(ErrorCode.FILE_UPLOAD_ERROR.value)
 
-    # File format/encoding errors
-    if "encoding" in error_msg:
-        return str(ErrorCode.FILE_PROCESSING_ERROR.value)
-    if "csv" in error_msg and ("read" in error_msg or "parse" in error_msg):
-        return str(ErrorCode.FILE_PROCESSING_ERROR.value)
-
-    # Validation errors
-    if "missing required columns" in error_msg:
-        return str(ErrorCode.VALIDATION_ERROR.value)
-    if "validation failed" in error_msg:
-        return str(ErrorCode.VALIDATION_ERROR.value)
-
-    # File too large errors (caught earlier but just in case)
-    if "too large" in error_msg or "size" in error_msg:
-        return str(ErrorCode.FILE_TOO_LARGE.value)
-
-    # Default to processing failed for all other errors
+    # One generic contextual fallback for every other code-less exception.
     return str(ErrorCode.PROCESSING_FAILED.value)
 
 
@@ -160,6 +132,7 @@ _FAILURE_MESSAGE_BY_CODE: dict[ErrorCode, str] = {
     ErrorCode.FILE_UPLOAD_ERROR: "Processing failed: upload file not found",
     ErrorCode.FILE_PROCESSING_ERROR: "Processing failed: could not read the upload",
     ErrorCode.FILE_TOO_LARGE: "Processing failed: file too large",
+    ErrorCode.INVALID_FILE_TYPE: "Processing failed: the upload is not a supported file type",
     ErrorCode.NOT_FOUND: "Processing failed: processing log not found",
 }
 _DEFAULT_FAILURE_MESSAGE = "Processing failed"
@@ -774,34 +747,47 @@ async def _process_csv_file_async(
                         )
                         logger.debug("Applied decimal separator transformation to column: %s", col_name)
 
-        # Apply column type casting from processing config
+        # Apply column type casting from processing config. A declared cast is a
+        # contract with the operator: when it cannot be honoured the run fails
+        # with the offending column and declared type named in the detail rather
+        # than silently leaving the column uncast and storing mis-typed rows
+        # (DP-208). The detail names the field only and never carries file
+        # contents; the raw exception text stays in the operator log.
         if column_types:
             date_format = settings.get("date_format") if settings else None
             for col_name, col_type in column_types.items():
                 if col_name not in df.columns:
-                    # A column_types key naming a column absent from the frame is
-                    # a settings-shape problem: name it and continue. Raising
-                    # here would create a new failure class for a configuration
-                    # that is merely inert today.
-                    logger.warning(
-                        "column_types key '%s' does not match any loaded column; skipping cast",
+                    logger.error(
+                        "column_types key '%s' (declared type '%s') matches no loaded column",
+                        col_name,
+                        col_type,
+                    )
+                    raise AppException(
+                        code=ErrorCode.VALIDATION_ERROR,
+                        detail=(
+                            f"Declared column type names column '{col_name}' "
+                            f"(declared type '{col_type}') which is not present in the data"
+                        ),
+                    )
+                if col_type == "date" and not date_format:
+                    logger.error(
+                        "column '%s' declared as date but no date_format configured",
                         col_name,
                     )
-                    continue
+                    raise AppException(
+                        code=ErrorCode.VALIDATION_ERROR,
+                        detail=(
+                            f"Column '{col_name}' is declared as date but no "
+                            "date_format is configured; a date format is required"
+                        ),
+                    )
                 try:
-                    if col_type == "date" and date_format:
+                    if col_type == "date":
                         # Parse date string with explicit format
                         df = df.with_columns(
                             pl.col(col_name).str.strptime(pl.Date, date_format).alias(col_name)
                         )
                         logger.debug("Cast column '%s' to Date with format '%s'", col_name, date_format)
-                    elif col_type == "date":
-                        # A declared date without a format cannot be parsed; the
-                        # validator will report the uncast dtype as a warning.
-                        logger.debug(
-                            "column '%s' declared as date but no date_format configured; skipping cast",
-                            col_name,
-                        )
                     elif col_type == "float":
                         # Cast declared floats so the validator's float check can
                         # become true. The decimal-separator block above casts to
@@ -814,7 +800,19 @@ async def _process_csv_file_async(
                     elif col_type == "bool":
                         df = df.with_columns(pl.col(col_name).cast(pl.Boolean))
                 except Exception as e:
-                    logger.warning("Failed to cast column '%s' to %s: %s", col_name, col_type, e)
+                    logger.error(
+                        "Failed to cast column '%s' to declared type %s: %s",
+                        col_name,
+                        col_type,
+                        e,
+                    )
+                    raise AppException(
+                        code=ErrorCode.VALIDATION_ERROR,
+                        detail=(
+                            f"Failed to cast column '{col_name}' to declared "
+                            f"type '{col_type}'"
+                        ),
+                    ) from e
 
         # Apply column renames from processing config
         if settings and settings.get("renames"):
@@ -852,7 +850,10 @@ async def _process_csv_file_async(
                 session=session,
                 error_code=ErrorCode.VALIDATION_ERROR.value,
             )
-            raise ValueError(error_msg)
+            # Typed at the source so the failure keeps one domain code through
+            # the boundary classifier (DP-209); the detail stays the validator's
+            # safe, identifier-only summary.
+            raise AppException(code=ErrorCode.VALIDATION_ERROR, detail=error_msg)
 
         # Apply computed fields from processing config
         if settings and settings.get("computed_fields"):
