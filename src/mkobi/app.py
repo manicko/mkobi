@@ -74,6 +74,18 @@ logger = logging.getLogger(__name__)
 # cross-language parity test in env.test.ts (CFG-113).
 API_PREFIX: Final[str] = "/api/v1"
 
+# Top-level path segments the client-side router owns. This is the published
+# SPA fallback vocabulary: real files are served from disk before it is
+# consulted, so it enumerates route segments only, never asset prefixes
+# (`/assets/*`, `/favicon.svg`). Its counterpart is the route declaration in
+# `frontend/src/app/routes.tsx`; the offline ``offline.spa-route-segments``
+# guard in ``.ai/tools/config_check.py`` compares the two, so a declared deep
+# link cannot silently start 404ing. Paths in StaticFiles context arrive
+# without a leading slash.
+SPA_TOP_LEVEL_SEGMENTS: Final[frozenset[str]] = frozenset(
+    {"login", "register", "dashboards", "dashboard", "admin", "profile"}
+)
+
 
 def _terminate_process() -> None:
     """Terminate the process after a failed startup, bypassing cleanup handlers.
@@ -763,13 +775,8 @@ def _setup_static_files(application: FastAPI) -> None:
 
     logger.info("Serving static files from %s via the post-routing fallback", static_dir)
 
-    # Top-level path segments the client-side router (frontend/src/app/routes.tsx)
-    # owns. Real files are served from disk before this list is consulted, so it
-    # enumerates route segments only, never asset prefixes (`/assets/*`,
-    # `/favicon.svg`). Paths in StaticFiles context arrive without a leading slash.
-    SPA_TOP_LEVEL_SEGMENTS = frozenset(
-        {"login", "register", "dashboards", "dashboard", "admin", "profile"}
-    )
+    # The SPA-owned segment vocabulary is the module-level constant above, so the
+    # offline route-parity reader and this fallback cannot disagree.
 
     # Custom StaticFiles that falls back to index.html for SPA-owned paths.
     class SPAStaticFiles(BaseStaticFiles):

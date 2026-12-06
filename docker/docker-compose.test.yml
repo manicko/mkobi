@@ -217,6 +217,16 @@ services:
       # same way Makefile.ps1 and docs/ are mounted.
       - ../AGENTS.md:/app/AGENTS.md:ro
       - ../.ai:/app/.ai:ro
+      # .ai/tools/config_check.py reads frontend/src/app/routes.tsx for the
+      # offline.spa-route-segments guard, and tests/test_config.py copies the
+      # route source into its fixture. The test image carries no frontend/ tree
+      # (the Dockerfile test stage never copies it), so without this mount the
+      # fixture builder raises FileNotFoundError and the offline lane on the
+      # real checkout reports missing projections. All of frontend/src is
+      # mounted read-only rather than frontend/src/app alone so the committed
+      # generated modules and upload sources are copied instead of synthesised;
+      # frontend/node_modules is deliberately not mounted.
+      - ../frontend/src:/app/frontend/src:ro
     ports:
       # Host port configurable for parallel checkouts (default 8001).
       - "${TEST_APP_HOST_PORT:-8001}:8000"

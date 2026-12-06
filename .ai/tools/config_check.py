@@ -67,6 +67,16 @@ findings.
 * ``offline.ui-limits`` - the upload feature in ``frontend/src`` must not
   reintroduce a hardcoded policy copy: ``MAX_BATCH_MEMBERS``, the fixed
   ``110_000`` admission budget, or a fictitious "maximum 100 MB" sentence.
+* ``offline.spa-route-segments`` - the published SPA fallback vocabulary
+  (``SPA_TOP_LEVEL_SEGMENTS`` in ``src/mkobi/app.py``) must equal, case
+  sensitively and exactly, the first path segments the ``AppRoutes`` component
+  declares in ``frontend/src/app/routes.tsx``. Both sides are read as source:
+  the constant with :mod:`ast` and ``ast.literal_eval`` (never by importing the
+  FastAPI application), the route module with a bracket-aware reader for
+  literal ``path="..."`` attributes. Element-only containers, the root ``/``
+  and the catch-all ``*`` are not segments; a ``path={expression}``, a path
+  attribute outside ``AppRoutes`` or any construct the reader cannot classify is
+  a finding, never a silent pass. Missing inputs are unavailable.
 
 Exceptions (documented, never silently skipped):
 
@@ -88,6 +98,7 @@ Exceptions (documented, never silently skipped):
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import logging
 import re
@@ -130,6 +141,9 @@ API_MODULE = Path("frontend/src/shared/api/generated/api.ts")
 UPLOAD_DIR = Path("frontend/src/features/upload")
 BASE_COMPOSE = Path("docker/docker-compose.yml")
 BATCH_DTO = Path("src/mkobi/models/ingestion_batch.py")
+SPA_APP_MODULE = Path("src/mkobi/app.py")
+SPA_ROUTES_MODULE = Path("frontend/src/app/routes.tsx")
+SPA_SEGMENTS_SYMBOL = "SPA_TOP_LEVEL_SEGMENTS"
 NODE_CHECK_SCRIPT = Path("frontend/scripts/generate-api-types.mjs")
 TEST_COMPOSE = Path("docker/docker-compose.test.yml")
 
@@ -1022,13 +1036,373 @@ def _ui_limits_check(root: Path) -> Check:
     )
 
 
+_SPA_ROUTES_COMPONENT = re.compile(
+    r"\bfunction\s+AppRoutes\b|\b(?:const|let|var)\s+AppRoutes\b"
+)
+_SPA_ROUTE_TAG = re.compile(r"<Route(?=[\s/>])")
+_JS_ATTRIBUTE_NAME = re.compile(r"[A-Za-z_$][\w$]*")
+_JS_QUOTES = frozenset({'"', "'", "`"})
+
+
+def _skip_string(text: str, start: int) -> int | None:
+    """Return the index just past the quoted string that starts at ``start``."""
+    quote = text[start]
+    index = start + 1
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == quote:
+            return index + 1
+        index += 1
+    return None
+
+
+def _matching_brace(text: str, start: int) -> int | None:
+    """Return the index of the ``}`` that closes the ``{`` at ``start``."""
+    if start >= len(text) or text[start] != "{":
+        return None
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char in _JS_QUOTES:
+            close = _skip_string(text, index)
+            if close is None:
+                return None
+            index = close
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _opening_tag_end(text: str, start: int) -> int | None:
+    """Return the index just past the ``>`` that closes the tag at ``start``."""
+    depth = 0
+    index = start + 1
+    while index < len(text):
+        char = text[index]
+        if char in _JS_QUOTES:
+            close = _skip_string(text, index)
+            if close is None:
+                return None
+            index = close
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif char == ">" and depth == 0:
+            return index + 1
+        index += 1
+    return None
+
+
+def _tag_attributes(fragment: str) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Return ``(name, kind, value)`` triples and problems for a tag body.
+
+    ``kind`` is ``literal`` (a quoted string), ``expression`` (a braced value)
+    or ``bare`` (a JSX boolean shorthand). A spread attribute is refused: it
+    could carry a ``path`` the reader never sees.
+    """
+    attributes: list[tuple[str, str, str]] = []
+    problems: list[str] = []
+    index = 0
+    length = len(fragment)
+    while index < length:
+        if fragment[index].isspace():
+            index += 1
+            continue
+        if fragment[index] == "/":
+            index += 1
+            continue
+        if fragment[index] == "{":
+            end = _matching_brace(fragment, index)
+            if end is None:
+                problems.append("a spread attribute could not be read")
+                return attributes, problems
+            problems.append(
+                f"the spread attribute {fragment[index:end + 1]!r} is not classifiable"
+            )
+            return attributes, problems
+        name_match = _JS_ATTRIBUTE_NAME.match(fragment, index)
+        if name_match is None:
+            problems.append(f"cannot parse the attribute text {fragment[index:index + 24]!r}")
+            return attributes, problems
+        name = name_match.group(0)
+        index = name_match.end()
+        while index < length and fragment[index].isspace():
+            index += 1
+        if index >= length or fragment[index] != "=":
+            attributes.append((name, "bare", ""))
+            continue
+        index += 1
+        while index < length and fragment[index].isspace():
+            index += 1
+        if index >= length:
+            problems.append(f"the {name} attribute has no value")
+            return attributes, problems
+        char = fragment[index]
+        if char in {'"', "'"}:
+            close = fragment.find(char, index + 1)
+            if close < 0:
+                problems.append(f"the {name} attribute has an unterminated string")
+                return attributes, problems
+            attributes.append((name, "literal", fragment[index + 1:close]))
+            index = close + 1
+        elif char == "{":
+            end = _matching_brace(fragment, index)
+            if end is None:
+                problems.append(f"the {name} attribute has an unreadable expression")
+                return attributes, problems
+            attributes.append((name, "expression", fragment[index:end + 1]))
+            index = end + 1
+        else:
+            problems.append(
+                f"the {name} attribute value {fragment[index:index + 24]!r} is "
+                "neither a literal nor an expression"
+            )
+            return attributes, problems
+    return attributes, problems
+
+
+def _string_set_literal(node: ast.expr) -> tuple[frozenset[str] | None, str]:
+    """Return the string set a constant is bound to, or a refusal sentence."""
+    target = node
+    if isinstance(node, ast.Call):
+        function = node.func
+        if not (
+            isinstance(function, ast.Name)
+            and function.id in {"frozenset", "set"}
+            and len(node.args) == 1
+            and not node.keywords
+        ):
+            return None, "the value is not a frozenset(...) or set(...) call"
+        target = node.args[0]
+    try:
+        value = ast.literal_eval(target)
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+        return None, "the value is not a literal"
+    if not isinstance(value, (set, frozenset)):
+        return None, f"the value is a {type(value).__name__}, not a set of strings"
+    if not all(isinstance(item, str) for item in value):
+        return None, "the set carries a member that is not a string"
+    return frozenset(value), ""
+
+
+def _module_string_set(tree: ast.Module) -> tuple[frozenset[str] | None, str]:
+    """Return the module-level fallback vocabulary declared in ``app.py``."""
+    bindings: list[ast.expr] = []
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign):
+            targets = list(statement.targets)
+        elif isinstance(statement, ast.AnnAssign):
+            targets = [statement.target]
+        else:
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == SPA_SEGMENTS_SYMBOL
+            for target in targets
+        ):
+            continue
+        if statement.value is None:
+            return None, f"{SPA_SEGMENTS_SYMBOL} is declared without a value"
+        bindings.append(statement.value)
+    if not bindings:
+        return (
+            None,
+            f"{SPA_SEGMENTS_SYMBOL} is not declared at module scope; the fallback "
+            "vocabulary must stay inspectable",
+        )
+    if len(bindings) > 1:
+        return (
+            None,
+            f"{SPA_SEGMENTS_SYMBOL} is declared {len(bindings)} times at module "
+            "scope, so its value is ambiguous",
+        )
+    return _string_set_literal(bindings[0])
+
+
+def _app_routes_body(text: str, problems: list[str]) -> tuple[int, int] | None:
+    """Return the span of the ``AppRoutes`` component body, recording refusals."""
+    matches = list(_SPA_ROUTES_COMPONENT.finditer(text))
+    if not matches:
+        problems.append("the AppRoutes component is not declared")
+        return None
+    if len(matches) > 1:
+        problems.append(f"AppRoutes is declared {len(matches)} times")
+        return None
+    brace = text.find("{", matches[0].end())
+    if brace < 0:
+        problems.append("the AppRoutes component has no body")
+        return None
+    end = _matching_brace(text, brace)
+    if end is None:
+        problems.append("the AppRoutes component body could not be read")
+        return None
+    return brace, end
+
+
+def _route_first_segment(kind: str, value: str, problems: list[str]) -> str | None:
+    """Return the first segment of a Route path, or ``None`` (skip or refusal)."""
+    if kind == "expression":
+        problems.append(f"a Route declares path={value}; a literal path is required")
+        return None
+    if kind == "bare":
+        problems.append("a Route declares a path attribute without a value")
+        return None
+    path = value.strip()
+    if path in {"/", "*"}:
+        return None
+    if not path:
+        problems.append("a Route declares an empty path")
+        return None
+    segment = path.lstrip("/").split("/", 1)[0]
+    if not segment:
+        problems.append(f"the Route path {value!r} has no first segment")
+        return None
+    return segment
+
+
+def parse_spa_route_segments(text: str) -> tuple[frozenset[str], list[str]]:
+    """Return the first path segments ``AppRoutes`` declares and any refusal.
+
+    Element-only container routes, the root ``/`` and the catch-all ``*`` are
+    not segments. A ``path={expression}``, a path attribute outside
+    ``AppRoutes``, a spread attribute or any other unclassifiable construct is
+    reported rather than skipped, so the guard can never pass a route it failed
+    to understand.
+    """
+    problems: list[str] = []
+    body = _app_routes_body(text, problems)
+    if body is None:
+        return frozenset(), problems
+    body_start, body_end = body
+    segments: set[str] = set()
+    declared_routes = 0
+    for match in _SPA_ROUTE_TAG.finditer(text):
+        inside = body_start < match.start() < body_end
+        where = "AppRoutes" if inside else "outside AppRoutes"
+        tag_end = _opening_tag_end(text, match.start())
+        if tag_end is None:
+            problems.append(f"the Route element {where} could not be read")
+            continue
+        attributes, tag_problems = _tag_attributes(text[match.end():tag_end - 1])
+        if tag_problems:
+            problems.extend(f"{where}: {problem}" for problem in tag_problems)
+            continue
+        path_attribute = next(
+            (attribute for attribute in attributes if attribute[0] == "path"), None
+        )
+        if path_attribute is None:
+            if inside:
+                declared_routes += 1
+            continue
+        if not inside:
+            problems.append("a Route declares a path attribute outside AppRoutes")
+            continue
+        declared_routes += 1
+        segment = _route_first_segment(
+            path_attribute[1], path_attribute[2], problems
+        )
+        if segment is not None:
+            segments.add(segment)
+    if declared_routes == 0:
+        problems.append(
+            "no Route element is declared inside AppRoutes; update this guard if "
+            "the routes moved"
+        )
+    return frozenset(segments), problems
+
+
+def _spa_route_parity_check(root: Path) -> Check:
+    """Compare the server SPA fallback vocabulary with the declared routes."""
+    app_path = root / SPA_APP_MODULE
+    routes_path = root / SPA_ROUTES_MODULE
+    missing = [
+        relative.as_posix()
+        for relative, path in ((SPA_APP_MODULE, app_path), (SPA_ROUTES_MODULE, routes_path))
+        if not path.is_file()
+    ]
+    if missing:
+        return Check(
+            "offline.spa-route-segments",
+            STATUS_UNAVAILABLE,
+            "the route parity guard cannot read " + ", ".join(missing),
+        )
+    try:
+        tree = ast.parse(
+            app_path.read_text(encoding="utf-8"), filename=SPA_APP_MODULE.as_posix()
+        )
+    except SyntaxError as exc:
+        return Check(
+            "offline.spa-route-segments",
+            STATUS_UNAVAILABLE,
+            f"{SPA_APP_MODULE.as_posix()} cannot be parsed: {exc}",
+        )
+    fallback, refusal = _module_string_set(tree)
+    if fallback is None:
+        return Check(
+            "offline.spa-route-segments",
+            STATUS_FAIL,
+            f"{SPA_APP_MODULE.as_posix()}: {refusal}",
+        )
+    segments, problems = parse_spa_route_segments(
+        _normalise_text(routes_path.read_text(encoding="utf-8"))
+    )
+    if problems:
+        return Check(
+            "offline.spa-route-segments",
+            STATUS_FAIL,
+            _detail(
+                f"the route declarations in {SPA_ROUTES_MODULE.as_posix()} could "
+                "not be classified",
+                " | ".join(problems),
+            ),
+        )
+    frontend_only = sorted(segments - fallback)
+    server_only = sorted(fallback - segments)
+    if frontend_only or server_only:
+        drift: list[str] = []
+        if frontend_only:
+            drift.append(
+                "declared by AppRoutes but missing from the SPA fallback: "
+                + ", ".join(frontend_only)
+            )
+        if server_only:
+            drift.append(
+                "in the SPA fallback but not declared by AppRoutes: "
+                + ", ".join(server_only)
+            )
+        return Check(
+            "offline.spa-route-segments",
+            STATUS_FAIL,
+            _detail("SPA fallback and route declarations disagree", " | ".join(drift)),
+        )
+    return Check(
+        "offline.spa-route-segments",
+        STATUS_PASS,
+        f"AppRoutes and the SPA fallback agree on {len(segments)} segments: "
+        + ", ".join(sorted(segments)),
+    )
+
+
 def run_offline(root: Path, runner: ProcessRunner) -> list[Check]:
     """Run the offline lane and return one :class:`Check` per probe.
 
     This lane never invokes Docker: it reads tracked files and starts task 229's
     host-runnable generator through ``runner``, which is its only process. A
-    partial checkout (for example the ``test-app`` image, which does not mount
-    ``frontend/``) is unavailable, never clean.
+    partial checkout (for example a tree without ``frontend/``) is unavailable,
+    never clean.
     """
     missing = _missing_directories(root)
     if missing:
@@ -1049,6 +1423,7 @@ def run_offline(root: Path, runner: ProcessRunner) -> list[Check]:
         _compose_projection_check(root),
         _batch_dto_check(root),
         _ui_limits_check(root),
+        _spa_route_parity_check(root),
     ]
 
 

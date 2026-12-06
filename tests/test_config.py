@@ -5069,15 +5069,19 @@ _CONFIG_CHECK_FIXTURE_FILES = (
     "docs/06-backend/configuration.md",
     "docs/99-reference/configuration-reference.md",
     "docker/docker-compose.yml",
+    "src/mkobi/app.py",
     "src/mkobi/models/ingestion_batch.py",
+    "frontend/src/app/routes.tsx",
 )
 
 _CONFIG_CHECK_FIXTURE_DIRECTORIES = (
+    "src/mkobi",
     "src/mkobi/models",
     "docs/06-backend",
     "docs/99-reference",
     "docker",
     ".ai/context",
+    "frontend/src/app",
     "frontend/src/shared/api/generated",
     "frontend/src/features/upload/model",
 )
@@ -5109,11 +5113,11 @@ def _load_config_check() -> types.ModuleType:
 def _write_generated_modules(directory: Path, expected: dict) -> None:
     """Write the two generated modules a complete fixture needs.
 
-    The ``test-app`` image does not mount ``frontend/``, so the container run
-    cannot copy the committed modules. The fixture is written from the current
-    OpenAPI artifact through the checker's own projection parser, and the
-    expected export set is asserted so an empty projection cannot make the
-    fixture vacuous. The host lane always copies the real committed modules.
+    A checkout without ``frontend/`` cannot copy the committed modules. The
+    fixture is then written from the current OpenAPI artifact through the
+    checker's own projection parser, and the expected export set is asserted so
+    an empty projection cannot make the fixture vacuous. A tree that carries
+    ``frontend/`` always copies the real committed modules.
     """
     assert set(expected) == _CONFIG_CHECK_EXPECTED_EXPORTS, expected
     password = expected["PASSWORD_POLICY"]
@@ -5450,6 +5454,181 @@ class TestConfigCheckLanes:
         assert exit_code == 1
         assert "max_length" in output
 
+    def test_offline_route_parity_agrees_and_starts_one_process(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """The fixture copy of the route source agrees with the fallback vocabulary.
+
+        The check is pure Python: the recorded process inventory is still
+        exactly the host catalog generator.
+        """
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        calls: list = []
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner(calls),
+            repo_root=root,
+        )
+
+        assert exit_code == 0
+        _catalog_generator_invocation(calls)
+        assert "[pass] offline.spa-route-segments" in capsys.readouterr().out
+
+    def test_offline_route_parity_reports_a_frontend_only_route(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A declared route the server fallback omits is a finding naming it."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        routes = root / "frontend" / "src" / "app" / "routes.tsx"
+        text = routes.read_text(encoding="utf-8")
+        anchor = '<Route path="/" element={<RootRedirect />} />'
+        assert anchor in text
+        routes.write_text(
+            text.replace(
+                anchor,
+                '<Route path="/billing" element={<NotFound />} />\n          '
+                + anchor,
+                1,
+            ),
+            encoding="utf-8",
+        )
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        output = capsys.readouterr().out
+        assert exit_code == 1
+        assert "[fail] offline.spa-route-segments" in output
+        assert "missing from the SPA fallback: billing" in output
+
+    def test_offline_route_parity_reports_a_server_only_segment(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A fallback segment no route declares is a finding naming it."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        app_module = root / "src" / "mkobi" / "app.py"
+        text = app_module.read_text(encoding="utf-8")
+        assert '"profile"}' in text
+        app_module.write_text(
+            text.replace('"profile"}', '"profile", "reports"}', 1),
+            encoding="utf-8",
+        )
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        output = capsys.readouterr().out
+        assert exit_code == 1
+        assert "[fail] offline.spa-route-segments" in output
+        assert "in the SPA fallback but not declared by AppRoutes: reports" in output
+
+    def test_offline_route_parity_refuses_a_path_expression(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A computed route path cannot be classified, so it fails closed."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        routes = root / "frontend" / "src" / "app" / "routes.tsx"
+        text = routes.read_text(encoding="utf-8")
+        assert 'path="/dashboards"' in text
+        routes.write_text(
+            text.replace('path="/dashboards"', "path={dashboardPath}", 1),
+            encoding="utf-8",
+        )
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        output = capsys.readouterr().out
+        assert exit_code == 1
+        assert "[fail] offline.spa-route-segments" in output
+        assert "path={dashboardPath}" in output
+
+    def test_offline_route_parity_reads_a_plain_assignment(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A plain ``NAME = frozenset({...})`` binding is read like the annotation."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        app_module = root / "src" / "mkobi" / "app.py"
+        annotated = "SPA_TOP_LEVEL_SEGMENTS: Final[frozenset[str]] = frozenset("
+        text = app_module.read_text(encoding="utf-8")
+        assert annotated in text
+        app_module.write_text(
+            text.replace(
+                annotated, "SPA_TOP_LEVEL_SEGMENTS = frozenset(", 1
+            ),
+            encoding="utf-8",
+        )
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        assert exit_code == 0
+        assert "[pass] offline.spa-route-segments" in capsys.readouterr().out
+
+    def test_offline_route_parity_refuses_a_non_literal_constant(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A constant bound to a name instead of a literal is a finding."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        app_module = root / "src" / "mkobi" / "app.py"
+        literal = (
+            '{"login", "register", "dashboards", "dashboard", "admin", "profile"}'
+        )
+        text = app_module.read_text(encoding="utf-8")
+        assert literal in text
+        app_module.write_text(
+            text.replace(literal, "ROUTE_SEGMENTS", 1), encoding="utf-8"
+        )
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        output = capsys.readouterr().out
+        assert exit_code == 1
+        assert "[fail] offline.spa-route-segments" in output
+        assert "the value is not a literal" in output
+
+    def test_offline_route_parity_without_the_route_module_is_unavailable(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A missing route source is ``2``: an unperformed check is never clean."""
+        module = _load_config_check()
+        root = _build_offline_fixture(tmp_path)
+        (root / "frontend" / "src" / "app" / "routes.tsx").unlink()
+
+        exit_code = module.main(
+            ["--offline"],
+            process_runner=_catalog_runner([]),
+            repo_root=root,
+        )
+
+        output = capsys.readouterr().out
+        assert exit_code == 2
+        assert "[unavailable] offline.spa-route-segments" in output
+        assert "frontend/src/app/routes.tsx" in output
+
     def test_offline_without_a_full_checkout_is_unavailable(self, tmp_path: Path) -> None:
         """A partial checkout is ``2``: the lane never reports clean after skipping."""
         module = _load_config_check()
@@ -5474,8 +5653,8 @@ class TestConfigCheckLanes:
         """
         if not (_REPO_ROOT / "frontend").is_dir():
             pytest.skip(
-                "the test-app image does not mount frontend/; the offline lane is "
-                "proven by gate G231-A on the host"
+                "this checkout carries no frontend/ tree, so the committed route "
+                "source cannot be read; the offline lane is proven on the host"
             )
         module = _load_config_check()
         calls: list = []
