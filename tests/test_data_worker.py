@@ -2825,9 +2825,11 @@ class TestStoreAggregates:
         worker. Before the fix the worker read ``["settings"]["metric_agg"]``,
         which never exists, so ``_agg_fn_map`` always received ``"sum"`` and a
         dashboard configured for ``mean`` stored a sum under ``revenue_mean``.
-        This asserts both the key and the value.
+        This asserts both the key and the value: the stored value is resolved
+        through the aggregation service's own module-level resolver, so the
+        worker never builds an inline enum of its own.
         """
-        from mkobi.models.enums import GraphType
+        from mkobi.models.enums import AggregationFunctionEnum, GraphType
 
         df = pl.DataFrame({"category": ["A", "A", "B"], "sales": [100, 200, 400]})
         dashboard_id = uuid4()
@@ -2896,9 +2898,69 @@ class TestStoreAggregates:
 
             agg_call = mock_service_instance.aggregate_for_dashboard.call_args
             assert agg_call is not None, "aggregate_for_dashboard should have been called"
-            assert agg_call[1]["metric_agg"] == "mean", (
+            handed = agg_call[1]["metric_agg"]
+            assert handed == "mean", (
                 "metric_agg must be read from the top-level producer shape, not ['settings']"
             )
+            assert type(handed) is AggregationFunctionEnum, (
+                "the stored name is resolved through the service's module-level "
+                "resolver, not by an inline enum built in the worker"
+            )
+            assert handed is AggregationFunctionEnum.MEAN
+
+    async def test_store_aggregates_invalid_metric_agg_fails_typed_by_the_service(
+        self, mock_session
+    ):
+        """An invalid stored ``metric_agg`` fails through the service resolver.
+
+        The worker owns no normalisation of ``metric_agg``: it hands the stored
+        value to the aggregation service's module-level ``_resolve_metric_agg``,
+        which raises ``AppException`` with ``VALIDATION_ERROR`` for an
+        unrecognised name. The worker never inspects or translates the value,
+        and the existing code-first classifier reports ``validation_error`` for
+        it. The typed classification owned by plan 05 is absent; this pins
+        today's code-first path only.
+        """
+        from mkobi.models.enums import GraphType
+
+        df = pl.DataFrame({"category": ["A"], "sales": [10]})
+        dashboard_id = uuid4()
+        task_id = str(uuid4())
+
+        mock_graph = MagicMock()
+        mock_graph.id = uuid4()
+        mock_graph.name = "Test Graph"
+        mock_graph.type = GraphType.BAR
+        mock_graph.dashboard_id = dashboard_id
+        mock_graph.config = {}
+        mock_graph.dimensions = ["category"]
+        mock_graph.metrics = ["sales"]
+
+        mock_graph_result = MagicMock()
+        mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
+
+        mock_filter_result = MagicMock()
+        mock_filter_result.scalars.return_value.all.return_value = []
+
+        mock_session.execute.side_effect = [mock_graph_result, mock_filter_result]
+
+        with pytest.raises(AppException) as exc_info:
+            await _store_aggregates(
+                df=df,
+                dashboard_id=dashboard_id,
+                task_id=task_id,
+                mode="overwrite",
+                db_session=mock_session,
+                processing_config_dict={"metric_agg": "not_a_function"},
+            )
+
+        # The failure is the service resolver's own typed error, not text the
+        # worker produced.
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert "Unsupported aggregation function" in exc_info.value.detail
+        assert _map_processing_error_to_code(exc_info.value) == (
+            ErrorCode.VALIDATION_ERROR.value
+        )
 
     async def test_store_aggregates_logs_processed_count(
         self, mock_session
@@ -5174,7 +5236,7 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
     nullable-key class: ``ProcessingSettingsModel.model_validate({})`` derives a
     mapping whose ``metric_agg`` is PRESENT and ``None``. Read through
     ``.get("metric_agg", "sum")`` the present ``None`` bypasses the default and
-    reaches ``AggregationFunctionEnum(str(None).strip().lower())``, which raises.
+    would reach the service resolver, which raises.
     """
 
     @pytest.fixture
@@ -5188,7 +5250,7 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
         self, mock_session
     ):
         """A model-derived mapping with ``metric_agg=None`` uses the ``sum`` default."""
-        from mkobi.models.enums import GraphType
+        from mkobi.models.enums import AggregationFunctionEnum, GraphType
 
         settings = dict(ProcessingSettingsModel.model_validate({}))
         assert settings.get("metric_agg", "SENTINEL") is None, (
@@ -5251,9 +5313,15 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
 
             agg_call = mock_service_instance.aggregate_for_dashboard.call_args
             assert agg_call is not None
-            assert agg_call[1]["metric_agg"] == AggregationFunctionEnum.SUM, (
+            handed = agg_call[1]["metric_agg"]
+            assert handed == "sum", (
                 "a present-None metric_agg must fall back to the sum default"
             )
+            assert type(handed) is AggregationFunctionEnum, (
+                "the fallback is resolved through the service's module-level "
+                "resolver, not by an inline enum built in the worker"
+            )
+            assert handed is AggregationFunctionEnum.SUM
 
 
 
