@@ -380,6 +380,34 @@ class TestSpaFallbackRequestMatrix:
         )
         assert response.json()["code"] == "NOT_FOUND"
 
+    @pytest.mark.parametrize(
+        ("path", "expected_status", "expected_media"),
+        [
+            # Canonical slash behavior: the app disables redirect_slashes, so no
+            # trailing-slash 307 is emitted. The fallback normalises the path, so
+            # an owned deep link resolves to the SPA shell with or without the
+            # trailing slash.
+            ("/dashboards/42/", 200, "text/html"),
+            # An API path's canonical shape has no trailing slash; the slash form
+            # matches no route and is an RFC 9457 404, never a redirect.
+            ("/api/v1/auth/me/", 404, "application/problem+json"),
+        ],
+    )
+    async def test_trailing_slash_follows_canonical_policy(
+        self, client_for_state, path, expected_status, expected_media
+    ) -> None:
+        """Trailing-slash requests follow the app's actual (redirect-disabled) policy."""
+        application, client = await client_for_state("correct")
+        # The configured policy this behavior is measured against (EB-4/EXT-006):
+        # redirect_slashes is disabled, so neither direction yields a 307.
+        assert application.router.redirect_slashes is False
+
+        response = await client.get(path, follow_redirects=False)
+
+        assert response.status_code == expected_status
+        assert response.headers["content-type"].startswith(expected_media)
+        assert "location" not in response.headers
+
 
 class TestNoBundleSemantics:
     """Without a bundle the fallback is absent and 404 semantics hold."""

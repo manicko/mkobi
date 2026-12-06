@@ -2618,6 +2618,55 @@ class TestBuildInputPinning:
             assert len(values) == 1, f"{name}: UV_VERSION diverges across services: {values}"
 
 
+class TestDeploymentProcessContract:
+    """Block 1.1: one production Uvicorn process with an explicit restart policy.
+
+    The Dockerfile half is source-text (the ``prod`` ``CMD`` is only observable by
+    reading the build instructions); the compose half reads the parsed
+    ``restart``/``command`` values the stack resolves. Together they pin the
+    contract: the production image runs a single process, the default Compose app
+    service does not respawn a failed deployment, and the dev override keeps its
+    reload + auto-restart workflow.
+    """
+
+    @staticmethod
+    def _prod_cmd_line() -> str:
+        """Return the ``CMD`` line of the final ``prod`` Dockerfile stage."""
+        text = (_DOCKER_DIR / "Dockerfile").read_text(encoding="utf-8")
+        # ``prod`` is the last stage and is the default build target, so
+        # everything after its ``FROM`` belongs to the production image.
+        _, marker, prod_stage = text.partition("FROM prod-base AS prod")
+        assert marker, "the production Dockerfile stage 'prod' is missing"
+        cmd_lines = [
+            line.strip()
+            for line in prod_stage.splitlines()
+            if line.strip().upper().startswith("CMD ")
+        ]
+        assert cmd_lines, "the production stage declares no CMD"
+        return cmd_lines[-1]
+
+    def test_prod_cmd_has_no_workers_flag(self) -> None:
+        """The production image starts a single Uvicorn process (no ``--workers``)."""
+        cmd = self._prod_cmd_line()
+        assert "--workers" not in cmd, cmd
+
+    def test_base_app_restart_is_no(self) -> None:
+        """The default Compose app service does not respawn a failed deployment."""
+        assert _service("base", "app")["restart"] == "no"
+
+    def test_dev_override_keeps_restart_and_reload(self) -> None:
+        """The dev override preserves auto-restart and hot reload."""
+        service = _service("override", "app")
+        assert service["restart"] == "unless-stopped"
+        command = service.get("command")
+        joined = (
+            command
+            if isinstance(command, str)
+            else " ".join(str(part) for part in command or [])
+        )
+        assert "--reload" in joined, joined
+
+
 class TestEdgeLogStreamAndSizeBound:
     """OPS-006/OPS-013: the edge streams its logs and its size bound resolves.
 
