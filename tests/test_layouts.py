@@ -45,6 +45,7 @@ class TestLayoutsAPI:
             json={"name": "test_layout", "definition": {"grid": []}},
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.json()["code"] == ErrorCode.INSUFFICIENT_PERMISSIONS.value
 
     async def test_create_layout_admin_success(
         self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
@@ -142,6 +143,7 @@ class TestLayoutsAPI:
             json={"name": "hacked_layout"},
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.json()["code"] == ErrorCode.INSUFFICIENT_PERMISSIONS.value
 
     async def test_update_layout_admin_success(
         self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
@@ -194,6 +196,7 @@ class TestLayoutsAPI:
 
         response = await viewer_client.delete(f"/layouts/{layout.id}")
         assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.json()["code"] == ErrorCode.INSUFFICIENT_PERMISSIONS.value
 
     async def test_delete_layout_admin_success(
         self,

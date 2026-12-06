@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
     get_db_dependency,
+    AdminUser,
     CurrentUser,
     get_layout_service,
     get_accessible_dashboard_ids,
@@ -20,15 +21,16 @@ from mkobi.api.deps import (
 from mkobi.api.schemas.responses import (
     auth_protected_responses,
     error_401,
-    error_403,
-    error_404,
+    error_403_insufficient_permissions,
+    error_403_permission_denied,
+    error_404_layout,
     error_409,
     error_422,
     error_429,
     error_500,
 )
 from mkobi.core.permissions import LayoutReadability, resolve_layout_readability
-from mkobi.models.enums import ErrorCode, UserRole
+from mkobi.models.enums import ErrorCode
 from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.layout import (
     LayoutRead,
@@ -51,7 +53,7 @@ router = APIRouter(prefix="/layouts", tags=["layouts"])
     description="Creates a new layout. Admin only.",
     responses={
         401: error_401,
-        403: error_403,
+        403: error_403_insufficient_permissions,
         409: error_409,
         422: error_422,
         429: error_429,
@@ -60,7 +62,7 @@ router = APIRouter(prefix="/layouts", tags=["layouts"])
 )
 async def create_layout_endpoint(
     layout: LayoutCreate,
-    current_user: CurrentUser,
+    admin_user: AdminUser,
     db: AsyncSession = Depends(get_db_dependency),
     layout_service: LayoutService = Depends(get_layout_service),
 ) -> LayoutRead:
@@ -68,7 +70,7 @@ async def create_layout_endpoint(
 
     Args:
         layout: Model with layout creation data.
-        current_user: Current authenticated user.
+        admin_user: Current authenticated user, admitted only with the admin role.
         db: Database session.
         layout_service: Injected layout service.
 
@@ -76,27 +78,15 @@ async def create_layout_endpoint(
         LayoutRead: Model of the created layout.
 
     Raises:
-        AppException 403: If user is not an admin.
+        AppException 403: If user is not an admin (``INSUFFICIENT_PERMISSIONS``).
         AppException 409: If a layout with this name already exists.
         AppException 422: If data validation failed.
         AppException 500: On database error.
     """
-    # Check admin permissions
-    if current_user.role != UserRole.ADMIN:
-        logger.warning(
-            "Insufficient permissions to create layout: user_id=%s, role=%s",
-            current_user.id,
-            current_user.role,
-        )
-        raise AppException(
-            code=ErrorCode.PERMISSION_DENIED,
-            detail="Only admins can create layouts",
-        )
-
     logger.info(
         "Creating layout: name=%s, user_id=%s",
         layout.name,
-        current_user.id,
+        admin_user.id,
     )
 
     try:
@@ -208,8 +198,8 @@ async def get_layouts_endpoint(
     description="Returns layout data by ID. Requires read access to associated dashboard.",
     responses={
         401: error_401,
-        403: error_403,
-        404: error_404,
+        403: error_403_permission_denied,
+        404: error_404_layout,
         422: error_422,
         429: error_429,
         500: error_500,
@@ -306,8 +296,8 @@ async def get_layout_endpoint(
     description="Updates layout data. Admin only.",
     responses={
         401: error_401,
-        403: error_403,
-        404: error_404,
+        403: error_403_insufficient_permissions,
+        404: error_404_layout,
         409: error_409,
         422: error_422,
         429: error_429,
@@ -317,7 +307,7 @@ async def get_layout_endpoint(
 async def update_layout_endpoint(
     layout_id: UUID,
     layout_update: LayoutUpdate,
-    current_user: CurrentUser,
+    admin_user: AdminUser,
     db: AsyncSession = Depends(get_db_dependency),
     layout_service: LayoutService = Depends(get_layout_service),
 ) -> LayoutRead:
@@ -328,7 +318,7 @@ async def update_layout_endpoint(
     Args:
         layout_id: Layout ID to update.
         layout_update: Model with new data.
-        current_user: Current authenticated user.
+        admin_user: Current authenticated user, admitted only with the admin role.
         db: Database session.
         layout_service: Injected layout service.
 
@@ -336,28 +326,16 @@ async def update_layout_endpoint(
         LayoutRead: Model of the updated layout.
 
     Raises:
-        AppException 403: If user is not an admin.
+        AppException 403: If user is not an admin (``INSUFFICIENT_PERMISSIONS``).
         AppException 404: If layout not found.
         AppException 409: If a layout with this name already exists.
         AppException 422: If data validation failed.
         AppException 500: On database error.
     """
-    # Check admin permissions
-    if current_user.role != UserRole.ADMIN:
-        logger.warning(
-            "Insufficient permissions to update layout: user_id=%s, role=%s",
-            current_user.id,
-            current_user.role,
-        )
-        raise AppException(
-            code=ErrorCode.PERMISSION_DENIED,
-            detail="Only admins can update layouts",
-        )
-
     logger.info(
         "Updating layout: layout_id=%s, user_id=%s",
         layout_id,
-        current_user.id,
+        admin_user.id,
     )
 
     try:
@@ -410,8 +388,8 @@ async def update_layout_endpoint(
     description="Deletes a layout. Admin only.",
     responses={
         401: error_401,
-        403: error_403,
-        404: error_404,
+        403: error_403_insufficient_permissions,
+        404: error_404_layout,
         422: error_422,
         429: error_429,
         500: error_500,
@@ -419,7 +397,7 @@ async def update_layout_endpoint(
 )
 async def delete_layout_endpoint(
     layout_id: UUID,
-    current_user: CurrentUser,
+    admin_user: AdminUser,
     db: AsyncSession = Depends(get_db_dependency),
     layout_service: LayoutService = Depends(get_layout_service),
 ) -> None:
@@ -429,31 +407,19 @@ async def delete_layout_endpoint(
 
     Args:
         layout_id: Layout ID to delete.
-        current_user: Current authenticated user.
+        admin_user: Current authenticated user, admitted only with the admin role.
         db: Database session.
         layout_service: Injected layout service.
 
     Raises:
-        AppException 403: If user is not an admin.
+        AppException 403: If user is not an admin (``INSUFFICIENT_PERMISSIONS``).
         AppException 404: If layout not found.
         AppException 500: On database error.
     """
-    # Check admin permissions
-    if current_user.role != UserRole.ADMIN:
-        logger.warning(
-            "Insufficient permissions to delete layout: user_id=%s, role=%s",
-            current_user.id,
-            current_user.role,
-        )
-        raise AppException(
-            code=ErrorCode.PERMISSION_DENIED,
-            detail="Only admins can delete layouts",
-        )
-
     logger.info(
         "Deleting layout: layout_id=%s, user_id=%s",
         layout_id,
-        current_user.id,
+        admin_user.id,
     )
 
     try:

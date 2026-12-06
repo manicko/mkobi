@@ -202,6 +202,7 @@ class DashboardRead(BaseModel):
                     "graph_types": ["bar", "line"],
                     "filters": [{"field": "year", "type": "select"}],
                 },
+                "permission": "admin",
                 "layout_id": "550e8400-e29b-41d4-a716-446655440001",
                 "layout": {
                     "id": "550e8400-e29b-41d4-a716-446655440001",
@@ -242,7 +243,12 @@ class DashboardUpdate(BaseModel):
 
 
 class DashboardSummary(BaseModel):
-    """Model for dashboard list view with user's access permission."""
+    """Model for dashboard list view with the caller's effective permission.
+
+    ``permission`` is resolved once by the service layer: a global administrator
+    reports the ``admin`` override without a stored access row, and every other
+    principal reports exactly its stored dashboard grant.
+    """
 
     id: UUID
     name: str
@@ -252,6 +258,15 @@ class DashboardSummary(BaseModel):
 
     model_config = ConfigDict(
         from_attributes=True,
+        json_schema_extra={
+            "example": {
+                "id": "550e8400-e29b-41d4-a716-446655440000",
+                "name": "Sales Dashboard",
+                "description": "Overview of sales performance",
+                "permission": "admin",
+                "created_at": "2026-04-24T16:02:46+03:00",
+            }
+        },
     )
 
 

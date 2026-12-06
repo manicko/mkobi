@@ -16,7 +16,12 @@ from mkobi.api.deps import (
     get_redis_client_dependency,
     get_temp_password_store,
 )
-from mkobi.api.schemas.responses import admin_responses, error_503
+from mkobi.api.schemas.responses import (
+    admin_responses,
+    error_403_permission_denied,
+    error_422_invalid_role,
+    error_503,
+)
 from mkobi.db.repositories.registration_request_repo import (
     RegistrationRequestRepository,
 )
@@ -84,7 +89,12 @@ async def get_users_admin_endpoint(
     status_code=status.HTTP_200_OK,
     summary="Update user role (admin)",
     description="Updates user role. Admin only.",
-    responses=admin_responses,
+    responses={
+        **admin_responses,
+        403: error_403_permission_denied,
+        422: error_422_invalid_role,
+        503: error_503,
+    },
 )
 async def update_user_role_admin_endpoint(
     user_id: UUID,
@@ -128,7 +138,11 @@ async def update_user_role_admin_endpoint(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete user (admin)",
     description="Deletes a user. Admin only.",
-    responses=admin_responses,
+    responses={
+        **admin_responses,
+        403: error_403_permission_denied,
+        503: error_503,
+    },
 )
 async def delete_user_admin_endpoint(
     user_id: UUID,
@@ -152,12 +166,6 @@ async def delete_user_admin_endpoint(
         # SERVICE_UNAVAILABLE problem both reach the HTTP contract unchanged
         # instead of being re-wrapped as INTERNAL_ERROR.
         raise
-    except ValueError as e:
-        logger.warning("Error deleting user: %s", e)
-        raise AppException(
-            code=ErrorCode.ACCESS_DENIED,
-            detail="User cannot be deleted",
-        ) from e
     except Exception as e:
         logger.error("Error deleting user: %s", e)
         raise AppException(
@@ -172,7 +180,11 @@ async def delete_user_admin_endpoint(
     status_code=status.HTTP_200_OK,
     summary="Update user active status (admin)",
     description="Deactivates or reactivates a user. Revokes all tokens on deactivation. Admin only.",
-    responses=admin_responses,
+    responses={
+        **admin_responses,
+        403: error_403_permission_denied,
+        503: error_503,
+    },
 )
 async def update_user_active_admin_endpoint(
     user_id: UUID,

@@ -22,6 +22,23 @@ For dashboard CRUD, access management, and bindings, see
 [Dashboards API](dashboards-api.md). For managed queries and the data-invalidating
 upgrade runbook, see [Managed Dashboard Query API](dashboards-managed-query-api.md).
 
+## Dashboard Permission Reporting
+
+Dashboard list (`GET /api/v1/dashboards/my`), detail (`GET /api/v1/dashboards/:id`)
+and update (`PUT /api/v1/dashboards/:id`) each report a `permission` field resolved
+by one function, `resolve_effective_permission`:
+
+| Principal | Reported `permission` |
+| --- | --- |
+| Global `admin` role | `admin` (role override, even with no access row) |
+| Non-admin with a stored grant | the stored `view`/`edit`/`admin` |
+
+On update, the response permission is derived from the **authenticated subject**
+(the caller's id and role), not from a client-supplied label: the request body
+carries no permission field and a caller cannot influence the reported grant. The
+hard-coded summary `view` fallback and update `edit` label were removed so the
+list, detail and update surfaces cannot disagree for one principal.
+
 ## Layout Endpoints
 
 Layouts define the UI composition (grid, graph positions, filter bindings) without data bindings. They are reusable across dashboards.
@@ -79,6 +96,13 @@ Layouts define the UI composition (grid, graph positions, filter bindings) witho
 
 **Response** (`200 OK`): Single layout object.
 
+**Error responses:**
+
+| Status | Condition                                      | Detail                            |
+| ------ | ---------------------------------------------- | --------------------------------- |
+| `403`  | Layout is referenced, but only by dashboards the caller cannot view | `You do not have read access to this layout` (`PERMISSION_DENIED`) |
+| `404`  | Layout is missing, or is an unbound draft read by a non-admin | `Layout not found` (`LAYOUT_NOT_FOUND`) |
+
 ---
 
 ### 8. Create Layout
@@ -118,7 +142,7 @@ Admin only.
 
 | Status | Condition                    | Detail                              |
 | ------ | ---------------------------- | ----------------------------------- |
-| `403`  | Caller is not admin          | `Only admins can create layouts`    |
+| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
 | `409`  | Duplicate name               | `A layout with the name '<name>' already exists` |
 | `422`  | Invalid request body         | `Request validation failed`         |
 
@@ -142,8 +166,8 @@ Admin only.
 
 | Status | Condition                    | Detail                            |
 | ------ | ---------------------------- | --------------------------------- |
-| `403`  | Caller is not admin          | `Only admins can update layouts`  |
-| `404`  | Layout not found             | `Layout not found`                |
+| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
+| `404`  | Layout not found             | `Layout not found` (`LAYOUT_NOT_FOUND`) |
 | `409`  | Duplicate name               | `A layout with the name '<name>' already exists` |
 | `422`  | Invalid request body         | `Request validation failed`       |
 
@@ -161,7 +185,33 @@ Admin only.
 
 **Response** (`204 No Content`)
 
+**Error responses:**
+
+| Status | Condition                    | Detail                            |
+| ------ | ---------------------------- | --------------------------------- |
+| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
+| `404`  | Layout not found             | `Layout not found` (`LAYOUT_NOT_FOUND`) |
+
 ---
+
+## Layout Authorization and Binding
+
+The layout **write** routes (`POST`/`PUT`/`DELETE`) require the global `admin`
+role and answer `403 INSUFFICIENT_PERMISSIONS` through the single
+`require_admin_role` dependency. The layout **read** routes authorize against the
+layout's whole referencing set: a global admin reads any layout, including an
+unbound draft; a non-admin reads a layout only if at least one referencing
+dashboard is in its accessible set. A non-admin reading an unbound draft gets
+`404 LAYOUT_NOT_FOUND` (drafts are not enumerated) and a layout referenced only
+by unreadable dashboards gets `403 PERMISSION_DENIED`.
+
+Binding a layout is a dashboard write, not a layout write. The destination still
+needs its own authorization — editing an existing dashboard needs edit access to
+it, and creating a dashboard is global-admin-only. The layout itself must already
+exist and be readable through its whole referencing set, so a non-admin may bind
+only a layout it can read and a draft bind requires the global admin role.
+Setting `layout_id: null` detaches the layout and needs no layout-read check. A
+layout removed before the write commits is `404 LAYOUT_NOT_FOUND`.
 
 ## Graph Endpoints
 

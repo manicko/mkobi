@@ -22,10 +22,13 @@ from mkobi.api.schemas.responses import (
     auth_protected_responses,
     error_401,
     error_403,
+    error_403_permission_denied,
     error_404,
     error_422,
+    error_422_invalid_role,
     error_429,
     error_500,
+    error_503,
 )
 from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.models.list_pagination import list_limit_query, list_skip_query
@@ -214,7 +217,12 @@ async def get_user_endpoint(
     status_code=status.HTTP_200_OK,
     summary="Update user role",
     description="Updates user role. Admin only.",
-    responses=admin_responses,
+    responses={
+        **admin_responses,
+        403: error_403_permission_denied,
+        422: error_422_invalid_role,
+        503: error_503,
+    },
     deprecated=True,
 )
 async def update_user_endpoint(
@@ -312,12 +320,6 @@ async def delete_me_endpoint(
                 detail="User not found",
                 details={"user_id": str(current_user.id)},
             )
-    except ValueError as e:
-        logger.warning("Error deleting account: %s", e)
-        raise AppException(
-            code=ErrorCode.PERMISSION_DENIED,
-            detail="Account cannot be deleted",
-        ) from e
     except AppException:
         # The last-active-admin refusal is already typed; do not translate it
         # into the generic server-error contract.
@@ -335,7 +337,11 @@ async def delete_me_endpoint(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete user",
     description="Deletes a user from the system. Admin only.",
-    responses=admin_responses,
+    responses={
+        **admin_responses,
+        403: error_403_permission_denied,
+        503: error_503,
+    },
 )
 async def delete_user_endpoint(
     user_id: UUID,
@@ -370,12 +376,6 @@ async def delete_user_endpoint(
                 detail="User not found",
                 details={"user_id": str(user_id)},
             )
-    except ValueError as e:
-        logger.warning("Error deleting user: %s", e)
-        raise AppException(
-            code=ErrorCode.PERMISSION_DENIED,
-            detail="User cannot be deleted",
-        ) from e
     except AppException:
         raise
     except Exception as e:

@@ -142,14 +142,16 @@ Directly create a new user account with a specified role. Admin only. This endpo
 
 ---
 
-### 4. Update User Role (via /users)
+### 4. Update User Role (deprecated route)
 
-Change the role of an existing user. Admin only. This endpoint accepts a JSON request body (Pydantic `UserUpdateRequest`).
+Change the role of an existing user. Admin only. This is the deprecated route;
+use [Admin: Update User Role](#9-admin-update-user-role) instead. It accepts a
+JSON request body (Pydantic `UserUpdateRequest`).
 
 | Attribute      | Value                          |
 | -------------- | ------------------------------ |
-| **Method**     | `PATCH`                        |
-| **Path**       | `/api/v1/users/{user_id}/role` |
+| **Method**     | `PUT` (deprecated)             |
+| **Path**       | `/api/v1/users/{user_id}`      |
 | **Auth level** | Admin                          |
 
 **Path parameters:**
@@ -172,10 +174,18 @@ Change the role of an existing user. Admin only. This endpoint accepts a JSON re
 
 | Status | Condition                    | Detail                       |
 | ------ | ---------------------------- | ---------------------------- |
-| `404`  | User not found               | `User not found`             |
-| `422`  | Invalid role value           | Validation error             |
+| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
+| `404`  | User not found               | `User not found` (`USER_NOT_FOUND`) |
+| `403`  | Demoting the last active admin | `Cannot remove the last active administrator while users remain. Assign another active administrator first.` (`PERMISSION_DENIED`) |
+| `422`  | Invalid role value           | `Invalid user role update` (`VALIDATION_ERROR`) |
+| `503`  | Administrator lock contended | `User management is temporarily unavailable. Try again shortly.` (`SERVICE_UNAVAILABLE`) |
 
 **Valid roles:** `admin`, `editor`, `viewer` (defined by `UserRole` StrEnum)
+
+> The last-active-admin refusal is a typed `PERMISSION_DENIED` shared with
+> `PATCH /api/v1/admin/users/{user_id}/role`; the route keeps the invalid-role
+> `VALIDATION_ERROR` mapping. A contended administrator lock answers the bounded
+> `503`.
 
 ---
 
@@ -201,17 +211,24 @@ Delete a user account. Admin only.
 
 | Status | Condition                    | Detail                       |
 | ------ | ---------------------------- | ---------------------------- |
-| `403`  | Caller is not admin          | Forbidden                    |
-| `404`  | User not found               | `User not found`             |
-| `403`  | Deleting the last admin      | `User cannot be deleted`     |
+| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
+| `404`  | User not found               | `User not found` (`USER_NOT_FOUND`) |
+| `403`  | Deleting the last active admin | `Cannot remove the last active administrator while users remain. Assign another active administrator first.` (`PERMISSION_DENIED`) |
+| `503`  | Administrator lock contended | `User management is temporarily unavailable. Try again shortly.` (`SERVICE_UNAVAILABLE`) |
 
-> Deleting the last remaining administrator is refused. The deletion path locks the
-> admin user set with `SELECT ... FOR UPDATE` (via `UserRepository.get_admins_for_update`)
-> and rejects the request when no other admin would remain, preventing an
-> accidental lockout of the administrative interface. The service raises
-> `ValueError("Cannot delete admin if there are other users in the system.
-> Assign another admin first.")`, which the endpoint maps to a `403 PERMISSION_DENIED`
-> with detail `"User cannot be deleted"`.
+> Deleting a user is refused when the deletion would **create** zero active
+> administrators while user records remain. The deletion path takes the
+> administrator-population **transaction advisory lock** (not
+> `SELECT ... FOR UPDATE`; `UserRepository.get_admins_for_update` no longer
+> exists) and evaluates the post-transition active-administrator set, so a
+> concurrent demotion, deactivation or deletion cannot interleave between the
+> guard and the write. `UserService` raises a typed `PERMISSION_DENIED` refusal;
+> the route no longer translates a generic `ValueError`. A self-delete is allowed
+> **unless** it would leave no active administrator, and deleting the final user
+> may leave the installation empty. A lock wait that exceeds
+> `DATABASE__LOCK_TIMEOUT_MS` (SQLSTATE `55P03`) answers the retryable `503`
+> after rollback. The same typed refusal is shared by the deprecated
+> `DELETE /api/v1/users/:id` and `DELETE /api/v1/users/me` routes.
 
 ---
 
@@ -289,7 +306,15 @@ Allow a non-admin user to delete their own account.
 
 | Status | Condition                    | Detail                       |
 | ------ | ---------------------------- | ---------------------------- |
-| `403`  | Caller is admin              | Admins cannot self-delete    |
+| `403`  | Caller is admin              | Admins cannot self-delete (`PERMISSION_DENIED`) |
+| `404`  | User not found               | `User not found` (`USER_NOT_FOUND`) |
+| `403`  | Removing the last active admin | `Cannot remove the last active administrator while users remain. Assign another active administrator first.` (`PERMISSION_DENIED`) |
+| `503`  | Administrator lock contended | `User management is temporarily unavailable. Try again shortly.` (`SERVICE_UNAVAILABLE`) |
+
+> Self-deletion is subject to the same last-active-administrator invariant as the
+> administrative delete routes: it is refused only when it would create zero
+> active administrators while user records remain, and the refusal is typed
+> `PERMISSION_DENIED`.
 
 ---
 
@@ -315,7 +340,7 @@ Admin-specific user listing (alternative to `/api/v1/users/`).
 
 ### 9. Admin: Update User Role
 
-Admin-specific role update (alternative to `/api/v1/users/:id/role`).
+Admin-specific role update (alternative to the deprecated `PUT /api/v1/users/:id`).
 
 | Attribute      | Value                          |
 | -------------- | ------------------------------ |
@@ -333,11 +358,25 @@ Admin-specific role update (alternative to `/api/v1/users/:id/role`).
 
 **Response** (`200 OK`): Updated user detail object.
 
+**Error responses:**
+
+| Status | Condition                    | Detail                       |
+| ------ | ---------------------------- | ---------------------------- |
+| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
+| `404`  | User not found               | `User not found` (`USER_NOT_FOUND`) |
+| `403`  | Demoting the last active admin | `Cannot remove the last active administrator while users remain. Assign another active administrator first.` (`PERMISSION_DENIED`) |
+| `422`  | Invalid role value           | `Invalid user role update` (`VALIDATION_ERROR`) |
+| `503`  | Administrator lock contended | `User management is temporarily unavailable. Try again shortly.` (`SERVICE_UNAVAILABLE`) |
+
+> The last-active-admin refusal is a typed `PERMISSION_DENIED` raised by
+> `UserService`; the same refusal and the same bounded `503` apply on the
+> deprecated route. The route keeps the invalid-role `VALIDATION_ERROR` mapping.
+
 ---
 
 ### 10. Admin: Delete User
 
-Admin-specific user deletion (alternative to `/api/v1/users/:id`).
+Admin-specific user deletion (alternative to the deprecated `DELETE /api/v1/users/:id`). Shares the same typed last-active-admin refusal as [Delete User](#5-delete-user).
 
 | Attribute      | Value                          |
 | -------------- | ------------------------------ |
@@ -346,6 +385,15 @@ Admin-specific user deletion (alternative to `/api/v1/users/:id`).
 | **Auth level** | Admin                          |
 
 **Response** (`204 No Content`)
+
+**Error responses:**
+
+| Status | Condition                    | Detail                       |
+| ------ | ---------------------------- | ---------------------------- |
+| `403`  | Caller is not admin          | `Admin access required` (`INSUFFICIENT_PERMISSIONS`) |
+| `404`  | User not found               | `User not found` (`USER_NOT_FOUND`) |
+| `403`  | Deleting the last active admin | `Cannot remove the last active administrator while users remain. Assign another active administrator first.` (`PERMISSION_DENIED`) |
+| `503`  | Administrator lock contended | `User management is temporarily unavailable. Try again shortly.` (`SERVICE_UNAVAILABLE`) |
 
 ---
 
@@ -907,7 +955,12 @@ Provides endpoints for binding filters to dashboards.
 | `editor`   | None      | None              | None            | None           |
 | `viewer`   | None      | None              | None            | None           |
 
-All admin API endpoints enforce role-based access control. Requests without the `admin` role receive a `403 Forbidden` response.
+All admin API endpoints enforce role-based access control. Requests without the
+`admin` role receive a `403 Forbidden` with `INSUFFICIENT_PERMISSIONS`; a
+last-active-administrator refusal is `403 PERMISSION_DENIED`; and a contended
+administrator lock is a bounded `503 SERVICE_UNAVAILABLE`. The current `/admin`
+routes and their deprecated `/users` counterparts share the same typed service
+refusal and the same wire codes.
 
 ---
 

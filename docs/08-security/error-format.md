@@ -75,7 +75,7 @@ response body schema remains a `$ref` to the shared `ErrorResponse` model.
   "title": "Permission denied",
   "status": 403,
   "detail": "Access denied to dashboard",
-  "code": "ACCESS_DENIED"
+  "code": "PERMISSION_DENIED"
 }
 ```
 
@@ -119,6 +119,43 @@ response body schema remains a `$ref` to the shared `ErrorResponse` model.
 }
 ```
 
+## Stable 403 Codes by Refusal Reason
+
+HTTP `403` is one status but two different refusal classes. The `code` field is
+stable per class, so a client can branch without parsing `detail`:
+
+| Code | Refusal reason | Typical producers |
+| --- | --- | --- |
+| `INSUFFICIENT_PERMISSIONS` | **Role prerequisite.** The caller's global role does not meet the minimum the route requires. Status stays `403`; the caller is authenticated but under-privileged for the operation. | `require_admin_role` (admin-only routes) and `require_editor_role` (editor+ routes), including layout `POST`/`PUT`/`DELETE` and the `/admin` and `/users` administrative surfaces. |
+| `PERMISSION_DENIED` | **Authorization policy.** A resource-level decision or business invariant refused the transition: dashboard read/write/delete access, a layout whose referencing dashboards are all unreadable, and the last-active-administrator invariant on role, active-state and deletion. | `check_dashboard_access` and its route dependencies, the layout referencing-set read, and `UserService`'s last-active-admin guard. |
+| `ACCESS_DENIED` | Retained in the `ErrorCode` enum for wire compatibility only. After the refusal-code normalization **no route emits it**; treat a sighting as legacy. | None. |
+
+The two live classes are deliberately not interchangeable. A role prerequisite is
+fixed by the caller's account role; a policy denial is fixed by a grant or by a
+mutable resource state. The same 403 can therefore mean "you are the wrong kind
+of user" or "you cannot act on this resource", and the stable code keeps those
+apart for the client.
+
+## Auth Gate: 503 Without a Challenge vs 401 With One
+
+The protected-route gate (`get_current_user_dependency`) distinguishes a
+**credential verdict** from a **dependency outage**:
+
+| Condition | Status | `WWW-Authenticate` | Code |
+| --- | --- | --- | --- |
+| Missing/invalid/revoked credential, deleted account, deactivated account, forced password change | `401` (or `403` for the forced-password gate) | `Bearer` **present** on the `401` arms | `INVALID_TOKEN`, `TOKEN_REVOKED`, `AUTHENTICATION_FAILED`, `PERMISSION_DENIED` |
+| Identity lookup or revocation store unreachable (connection acquisition, pool exhaustion/timeout, `OperationalError`/`InterfaceError`) | `503` | **absent** — this is not a credential challenge | `SERVICE_UNAVAILABLE` |
+
+A `503` from the gate means "retry shortly"; a `401` means "the credential is
+not acceptable". A database fault is never published as a mass `401`, and
+statement-construction or mapping defects are not swallowed as `503` — they
+escape to the central `500` handler.
+
+The bounded administrative lock (`DATABASE__LOCK_TIMEOUT_MS`, SQLSTATE `55P03`)
+also answers the same RFC 9457 `503 SERVICE_UNAVAILABLE` shape after rollback, so
+a contended user-management write is a retryable outage rather than a server
+error.
+
 ## ErrorCode Reference Table
 
 | ErrorCode | HTTP Status | Description | Category |
@@ -129,9 +166,9 @@ response body schema remains a `$ref` to the shared `ErrorResponse` model.
 | `AUTHENTICATION_FAILED` | 401 | Authentication failed | Authentication |
 | `TOKEN_REVOKED` | 401 | Token revoked | Authentication |
 | `INVALID_TOKEN` | 401 | Invalid token | Authentication |
-| `PERMISSION_DENIED` | 403 | Permission denied | Authorization |
-| `INSUFFICIENT_PERMISSIONS` | 403 | Insufficient permissions | Authorization |
-| `ACCESS_DENIED` | 403 | Access denied | Authorization |
+| `PERMISSION_DENIED` | 403 | Authorization policy denied (resource access, layout referencing set, last-active-admin) | Authorization |
+| `INSUFFICIENT_PERMISSIONS` | 403 | Role prerequisite not met (`require_admin_role` / `require_editor_role`) | Authorization |
+| `ACCESS_DENIED` | 403 | Retained for compatibility only; no route emits it after normalization | Authorization |
 | `NOT_FOUND` | 404 | Resource not found | Resource |
 | `DASHBOARD_NOT_FOUND` | 404 | Dashboard not found | Resource |
 | `USER_NOT_FOUND` | 404 | User not found | Resource |

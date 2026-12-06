@@ -1,10 +1,54 @@
 """Shared OpenAPI response schemas for error documentation.
 
 Provides reusable response dictionaries for documenting common error responses
-in FastAPI route decorators following RFC 7807 Problem Details format.
+in FastAPI route decorators following RFC 9457 Problem Details format.
+
+The generic ``error_*`` entries carry only a description and the shared
+``ErrorResponse`` model. Where an operation answers a *stable* refusal code that
+a client may branch on, the targeted entries below add a ``code`` example while
+keeping the same RFC 9457 wire shape: a JSON ``example`` is merged beside the
+``$ref`` schema, and the ``install_problem_json_openapi`` hook renames the media
+type to ``application/problem+json`` at document-generation time.
 """
 
+from typing import Any
+
+from mkobi.models.enums import ErrorCode
 from mkobi.models.error_response import ErrorResponse
+
+
+def _problem_example(
+    code: ErrorCode,
+    detail: str,
+    title: str,
+    status: int,
+) -> dict[str, Any]:
+    """Build one RFC 9457 problem-details example for a stable error code."""
+    return {
+        "type": f"https://api.mkobi.com/errors/{code.value.lower()}",
+        "title": title,
+        "status": status,
+        "detail": detail,
+        "code": code.value,
+    }
+
+
+def _error_response(
+    description: str,
+    *,
+    example: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a FastAPI ``responses`` entry that keeps the shared error model.
+
+    ``model`` lets FastAPI inject the ``ErrorResponse`` ``$ref``; ``content``
+    supplies the code example beside it, which the media-type hook then serves
+    under ``application/problem+json``.
+    """
+    response: dict[str, Any] = {"description": description, "model": ErrorResponse}
+    if example is not None:
+        response["content"] = {"application/json": {"example": example}}
+    return response
+
 
 # Reusable error response schema for OpenAPI documentation
 error_400 = {
@@ -61,6 +105,64 @@ error_415 = {
     "description": "Unsupported Media Type - Invalid file type",
     "model": ErrorResponse,
 }
+
+# Targeted 403/404 entries for operations whose refusal code is stable enough
+# that a client branches on it. The status stays 403/404; only the code differs.
+
+error_403_insufficient_permissions = _error_response(
+    "Forbidden - The caller's role does not satisfy the route prerequisite "
+    "(INSUFFICIENT_PERMISSIONS)",
+    example=_problem_example(
+        ErrorCode.INSUFFICIENT_PERMISSIONS,
+        "Admin access required",
+        "Insufficient permissions",
+        403,
+    ),
+)
+
+error_403_permission_denied = _error_response(
+    "Forbidden - Authorization policy denied the request or an administrative "
+    "invariant refused the transition (PERMISSION_DENIED)",
+    example=_problem_example(
+        ErrorCode.PERMISSION_DENIED,
+        "You do not have access to this resource",
+        "Permission denied",
+        403,
+    ),
+)
+
+error_404_layout = _error_response(
+    "Not Found - The layout does not exist, or (for a non-administrator) it is "
+    "an unbound draft that must not be enumerated (LAYOUT_NOT_FOUND)",
+    example=_problem_example(
+        ErrorCode.LAYOUT_NOT_FOUND,
+        "Layout not found",
+        "Layout not found",
+        404,
+    ),
+)
+
+error_404_access_grant = _error_response(
+    "Not Found - The dashboard does not exist, or the referenced user was "
+    "removed before the grant committed (DASHBOARD_NOT_FOUND / USER_NOT_FOUND)",
+    example=_problem_example(
+        ErrorCode.USER_NOT_FOUND,
+        "User not found",
+        "User not found",
+        404,
+    ),
+)
+
+error_422_invalid_role = _error_response(
+    "Unprocessable Content - The requested role is not a UserRole member "
+    "(VALIDATION_ERROR)",
+    example=_problem_example(
+        ErrorCode.VALIDATION_ERROR,
+        "Invalid user role update",
+        "Validation error",
+        422,
+    ),
+)
 
 # Auth endpoints - public endpoints (no auth required for some, but can return 401/422).
 # Only ``POST /auth/refresh`` can answer 503 when the revocation store is
@@ -121,6 +223,11 @@ __all__ = [
     "error_429",
     "error_500",
     "error_503",
+    "error_403_insufficient_permissions",
+    "error_403_permission_denied",
+    "error_404_layout",
+    "error_404_access_grant",
+    "error_422_invalid_role",
     "auth_public_responses",
     "auth_protected_responses",
     "admin_responses",

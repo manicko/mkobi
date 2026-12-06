@@ -234,3 +234,68 @@ class TestRevokeMissClassification:
                 dashboard_id=dashboard.id,
                 user_ids=(owner.id, target.id),
             )
+
+
+class TestLayoutWriteRefusalCode:
+    """The three layout writes share one role-prerequisite code.
+
+    ``create``/``update``/``delete`` all resolve ``require_admin_role``, so a
+    non-administrator must see ``403 INSUFFICIENT_PERMISSIONS`` on every one and
+    no write may occur. The last-active-administrator business refusals are the
+    separate ``PERMISSION_DENIED`` class, pinned on both route families in
+    ``tests/test_admin_user_management.py`` and ``tests/test_users_api.py``.
+    """
+
+    @pytest.mark.parametrize("method", ["post", "put", "delete"])
+    async def test_viewer_layout_write_is_insufficient_permissions(
+        self, async_client: AsyncClient, async_db_session, method: str
+    ) -> None:
+        """A viewer receives INSUFFICIENT_PERMISSIONS and modifies nothing."""
+        from mkobi.db.models import layout as layout_model
+        from mkobi.db.repositories.layout_repo import LayoutRepository
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        user_repo = UserRepository()
+        layout_repo = LayoutRepository()
+        viewer = await user_repo.create(
+            db=async_db_session,
+            email=f"norm_layout_viewer_{uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.VIEWER,
+        )
+        layout = await layout_repo.create(
+            db=async_db_session,
+            name=f"norm-layout-{uuid4().hex[:8]}",
+            definition={"grid": []},
+        )
+        assert viewer is not None and layout is not None
+        original_name = layout.name
+        await async_db_session.flush()
+
+        await _impersonate(async_client, viewer)
+
+        try:
+            if method == "post":
+                response = await async_client.post(
+                    "/layouts",
+                    json={"name": "forbidden_layout", "definition": {"grid": []}},
+                )
+            elif method == "put":
+                response = await async_client.put(
+                    f"/layouts/{layout.id}", json={"name": "hacked_layout"}
+                )
+            else:
+                response = await async_client.delete(f"/layouts/{layout.id}")
+
+            assert response.status_code == 403
+            assert response.json()["code"] == "INSUFFICIENT_PERMISSIONS"
+
+            # No write occurred: the layout still exists with its original name.
+            refreshed = await layout_repo.get(layout.id, async_db_session)
+            assert refreshed is not None
+            assert refreshed.name == original_name
+        finally:
+            await async_db_session.execute(
+                delete(layout_model.Layout).where(layout_model.Layout.id == layout.id)
+            )
+            await _cleanup(async_db_session, user_ids=(viewer.id,))

@@ -643,3 +643,114 @@ class TestFormContractConstraintProjectionOpenAPI:
         ):
             policy = schemas[name]["properties"][field]["x-password-policy"]
             assert policy == expected
+
+
+class TestStableRefusalCodesInOpenAPI:
+    """Each touched operation advertises its stable refusal code as an example.
+
+    The wire keeps the shared RFC 9457 ``ErrorResponse`` shape; the stable code
+    is the machine-readable part a client branches on. These assertions read the
+    operation's ``responses`` map (the media type and the ``example.code``), not
+    the prose description, so a code that drifts from the handler fails here.
+    """
+
+    @staticmethod
+    def _example_code(path: str, method: str, status: str) -> str:
+        from mkobi.app import API_PREFIX
+        from mkobi.main import app
+
+        schema = app.openapi()
+        full_path = f"{API_PREFIX}{path}"
+        responses = schema["paths"][full_path][method]["responses"]
+        assert status in responses, (
+            f"{method.upper()} {full_path} does not declare a {status} response"
+        )
+        content = responses[status]["content"]
+        assert "application/problem+json" in content, (
+            f"{method.upper()} {full_path} {status} is not problem+json"
+        )
+        example = content["application/problem+json"].get("example")
+        assert example is not None, (
+            f"{method.upper()} {full_path} {status} carries no code example"
+        )
+        return example["code"]
+
+    def test_layout_writes_advertise_insufficient_permissions(self) -> None:
+        """POST/PUT/DELETE /layouts carry 403 INSUFFICIENT_PERMISSIONS."""
+        assert (
+            self._example_code("/layouts", "post", "403") == "INSUFFICIENT_PERMISSIONS"
+        )
+        assert (
+            self._example_code("/layouts/{layout_id}", "put", "403")
+            == "INSUFFICIENT_PERMISSIONS"
+        )
+        assert (
+            self._example_code("/layouts/{layout_id}", "delete", "403")
+            == "INSUFFICIENT_PERMISSIONS"
+        )
+
+    def test_layout_detail_advertises_policy_403_and_unbound_404(self) -> None:
+        """GET /layouts/{id} separates policy 403 from unbound 404."""
+        assert (
+            self._example_code("/layouts/{layout_id}", "get", "403")
+            == "PERMISSION_DENIED"
+        )
+        assert (
+            self._example_code("/layouts/{layout_id}", "get", "404")
+            == "LAYOUT_NOT_FOUND"
+        )
+
+    def test_admin_role_advertises_policy_denial_and_invalid_role(self) -> None:
+        """PATCH role advertises 403 PERMISSION_DENIED, 422 VALIDATION_ERROR, 503."""
+        from mkobi.app import API_PREFIX
+        from mkobi.main import app
+
+        responses = app.openapi()["paths"][
+            f"{API_PREFIX}/admin/users/{{user_id}}/role"
+        ]["patch"]["responses"]
+        assert "503" in responses
+        assert (
+            self._example_code("/admin/users/{user_id}/role", "patch", "403")
+            == "PERMISSION_DENIED"
+        )
+        assert (
+            self._example_code("/admin/users/{user_id}/role", "patch", "422")
+            == "VALIDATION_ERROR"
+        )
+
+    def test_admin_active_and_delete_advertise_policy_denial(self) -> None:
+        """Active and delete refusals are the PERMISSION_DENIED policy class."""
+        assert (
+            self._example_code("/admin/users/{user_id}/active", "patch", "403")
+            == "PERMISSION_DENIED"
+        )
+        assert (
+            self._example_code("/admin/users/{user_id}", "delete", "403")
+            == "PERMISSION_DENIED"
+        )
+
+    def test_deprecated_user_routes_share_the_same_codes(self) -> None:
+        """The deprecated PUT/DELETE advertise the same refusal classes."""
+        assert (
+            self._example_code("/users/{user_id}", "put", "403")
+            == "PERMISSION_DENIED"
+        )
+        assert (
+            self._example_code("/users/{user_id}", "delete", "403")
+            == "PERMISSION_DENIED"
+        )
+
+    def test_access_grant_advertises_user_reference_404(self) -> None:
+        """The grant operation documents the USER_NOT_FOUND reference."""
+        assert (
+            self._example_code("/dashboards/{dashboard_id}/access", "post", "404")
+            == "USER_NOT_FOUND"
+        )
+
+    def test_dashboard_responses_publish_an_effective_permission_example(self) -> None:
+        """Read and summary examples show the global-admin effective grant."""
+        from mkobi.main import app
+
+        schemas = app.openapi()["components"]["schemas"]
+        assert schemas["DashboardRead"]["example"]["permission"] == "admin"
+        assert schemas["DashboardSummary"]["example"]["permission"] == "admin"

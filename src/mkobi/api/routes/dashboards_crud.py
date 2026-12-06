@@ -202,7 +202,12 @@ async def create_dashboard_endpoint(
     response_model=list[DashboardSummary],
     status_code=status.HTTP_200_OK,
     summary="Get user dashboards",
-    description="Returns list of dashboards available to current user.",
+    description=(
+        "Returns list of dashboards available to current user. Each row's "
+        "`permission` is the effective grant: a global administrator reports "
+        "`admin` even without a stored access row, and every other principal "
+        "reports exactly its stored dashboard grant."
+    ),
     responses=auth_protected_responses,
 )
 async def get_my_dashboards_endpoint(
@@ -257,7 +262,11 @@ async def get_my_dashboards_endpoint(
     response_model=DashboardRead,
     status_code=status.HTTP_200_OK,
     summary="Get dashboard by ID",
-    description="Returns dashboard data by its ID with access check.",
+    description=(
+        "Returns dashboard data by its ID with access check. The response "
+        "`permission` is the effective grant: a global administrator reports "
+        "`admin`, and every other principal reports its stored dashboard grant."
+    ),
     responses={
         401: error_401,
         403: error_403,
@@ -338,7 +347,11 @@ async def get_dashboard_endpoint(
     response_model=DashboardRead,
     status_code=status.HTTP_200_OK,
     summary="Update dashboard",
-    description="Updates dashboard configuration. Available to admins or editors with edit access.",
+    description=(
+        "Updates dashboard configuration. Available to admins or editors with "
+        "edit access. The response `permission` is the effective grant resolved "
+        "from the authenticated subject (a global administrator reports `admin`)."
+    ),
     responses={
         401: error_401,
         403: error_403,

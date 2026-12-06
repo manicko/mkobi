@@ -83,6 +83,91 @@ The bypass is implemented at the repository level: `DashboardRepository.get_by_u
 
 > Non-admin users continue to see only dashboards with explicit `dashboard_access` entries. The bypass applies only to the `admin` role.
 
+### Effective Dashboard Permission and Provenance
+
+The permission a dashboard surface reports is resolved once by
+`resolve_effective_permission` in `src/mkobi/core/permissions.py`, shared by the
+list, detail and update surfaces so one principal cannot be reported a different
+grant on different surfaces:
+
+| Principal | Reported `permission` | Provenance |
+| --- | --- | --- |
+| Global `admin` role | `admin` | `global_admin` role override |
+| Non-admin with a stored grant | the stored `view`/`edit`/`admin` | `dashboard_grant` |
+| Non-admin without a stored grant | none in the list; detail/update refuse | — |
+
+A global administrator therefore reports `admin` on a dashboard with **no**
+`dashboard_access` row, and an editor or viewer reports exactly the value stored
+for it. The update endpoint derives the response from the same resolver and the
+authenticated subject rather than a caller-supplied or hard-coded label.
+
+### Global Role vs Dashboard-Scoped Grants
+
+Two axes are deliberately separate:
+
+- **Global role** (`users.role`: `admin`, `editor`, `viewer`) gates the routes
+  that require a role, such as the `/admin` and `/users` administrative surfaces,
+  layout writes, and **dashboard creation**.
+- **Dashboard grant** (`dashboard_access.permission`: `view`, `edit`, `admin`)
+  gates one dashboard's resources: reads, uploads/processing, and — at the
+  `admin` level — graph/filter writes, access management and dashboard deletion.
+
+A dashboard-scoped `admin` grant is **not** the global `admin` role. It
+authorizes that dashboard's management operations through
+`require_dashboard_admin_access`, but it does not open admin-only routes and it
+does not permit dashboard creation. Conversely, the global `admin` role bypasses
+the per-dashboard grant check everywhere. Dashboard creation is global-admin-only
+(`AdminUser`); a dashboard-scoped admin may create graphs, bind filters and manage
+access on the dashboard it administers.
+
+### Layout Read and Bind Policy
+
+A layout is reusable and may be referenced by several dashboards. Both the read
+route and the bind check authorize against the layout's **whole referencing set**
+in one query, never one grant lookup per dashboard.
+
+Read (`GET /layouts/{id}`):
+
+| Caller / state | Result |
+| --- | --- |
+| Global admin, any layout (including an unbound draft) | `200` |
+| Non-admin, at least one referencing dashboard is accessible | `200` |
+| Non-admin, layout bound to no dashboard (draft) | `404 LAYOUT_NOT_FOUND` — drafts are not enumerated |
+| Non-admin, referenced only by dashboards it cannot see | `403 PERMISSION_DENIED` |
+| Layout does not exist | `404 LAYOUT_NOT_FOUND` |
+
+The collection listing (`GET /layouts`) filters a non-admin to layouts reachable
+through its accessible dashboards and leaves a global admin unrestricted.
+
+Bind (setting `layout_id` on dashboard create/update):
+
+- The destination still needs its own authorization: dashboard **update** needs
+  edit access to that dashboard; dashboard **create** is global-admin-only.
+- The layout must already exist and be readable through its whole referencing
+  set. A global admin may bind a draft; a non-admin may not bind a draft or a
+  layout it cannot read (`403 PERMISSION_DENIED`).
+- `layout_id: null` detaches the layout and needs no layout-read check.
+- A layout that vanished before the write commits is `404 LAYOUT_NOT_FOUND`.
+
+### Last-Active-Administrator Invariant
+
+Administrative transitions — role change, active-state change and deletion — are
+serialized on one administrator-population advisory lock and evaluated against
+the **post-transition** active-administrator set. The invariant is:
+
+> A transition must not **create** zero active administrators while user records
+> remain.
+
+A transition that removes an already-inactive administrator, or otherwise cannot
+reduce the active-administrator population, is allowed even if the installation
+already reports zero active administrators, because it does not *create* that
+state and refusing cleanup cannot restore availability. Deleting the final user
+may leave the installation empty. A demotion or deactivation that would leave no
+active administrator while other users remain is refused with `403
+PERMISSION_DENIED` on both the current and the deprecated administrative routes;
+the refusal is typed and shared, not translated per route. Concurrent transitions
+that contend for the lock answer the bounded `503 SERVICE_UNAVAILABLE`.
+
 ---
 
 ## 403/404 Dual-Signal for Dashboard Access [HIGH-RISK]
@@ -131,6 +216,21 @@ Access control is enforced on **all** dashboard-related endpoints, not just data
 | `GET /api/v1/graphs/:id` | Any authenticated | Validates access to the parent dashboard |
 | `GET /api/v1/layouts` | Any authenticated | Layout definitions are filtered by dashboard access; an `admin`-role caller is unrestricted |
 
+### Layout Endpoints
+
+| Endpoint | Auth Level | Access Check |
+| --- | --- | --- |
+| `GET /api/v1/layouts` | Any authenticated | Non-admin sees layouts reachable through its accessible dashboards; admin unrestricted |
+| `GET /api/v1/layouts/:id` | Any authenticated | Whole referencing set: unbound draft is `404` for a non-admin, referenced-but-unreadable is `403 PERMISSION_DENIED`; admin reads any |
+| `POST /api/v1/layouts` | Admin only | `require_admin_role` → `403 INSUFFICIENT_PERMISSIONS` |
+| `PUT /api/v1/layouts/:id` | Admin only | `require_admin_role` → `403 INSUFFICIENT_PERMISSIONS` |
+| `DELETE /api/v1/layouts/:id` | Admin only | `require_admin_role` → `403 INSUFFICIENT_PERMISSIONS` |
+
+Binding a layout to a dashboard is a dashboard write: the caller needs edit
+access to the destination (global admin for creation), and the layout itself must
+already be readable through its whole referencing set (a draft needs global
+admin). See [Layout Read and Bind Policy](#layout-read-and-bind-policy).
+
 ### Access Management Endpoints
 
 | Endpoint | Auth Level | Access Check |
@@ -173,7 +273,9 @@ The `check_dashboard_access` function is the central enforcement mechanism:
    - If the user has the `admin` role → access granted (short-circuit)
    - Otherwise, query the `dashboard_access` table for the `(user_id, dashboard_id)` pair
    - Verify the permission level meets or exceeds the required level
-3. **Failure:** Returns HTTP 403 Forbidden with an appropriate error message
+3. **Failure:** Returns HTTP 403 Forbidden with the stable `PERMISSION_DENIED`
+   code. A route that instead requires a global role answers `INSUFFICIENT_PERMISSIONS`
+   — see [Stable 403 Codes by Refusal Reason](error-format.md#stable-403-codes-by-refusal-reason).
 
 ---
 

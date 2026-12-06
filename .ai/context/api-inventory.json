@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-04T00:11:35Z",
+  "generated_at": "2026-12-06T18:17:49Z",
   "generator": "See docs/99-reference/api-capability-inventory.md > Maintenance",
   "operations": [
     {
@@ -519,7 +519,7 @@
       ]
     },
     {
-      "auth": "authenticated",
+      "auth": "admin",
       "method": "POST",
       "path": "/api/v1/layouts",
       "response_model": "LayoutRead",
@@ -528,7 +528,7 @@
       ]
     },
     {
-      "auth": "authenticated",
+      "auth": "admin",
       "method": "DELETE",
       "path": "/api/v1/layouts/{layout_id}",
       "response_model": null,
@@ -546,7 +546,7 @@
       ]
     },
     {
-      "auth": "authenticated",
+      "auth": "admin",
       "method": "PUT",
       "path": "/api/v1/layouts/{layout_id}",
       "response_model": "LayoutRead",

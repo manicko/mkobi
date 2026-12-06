@@ -16,7 +16,7 @@ from mkobi.api.deps import (
     get_dashboard_service,
     require_dashboard_admin_access,
 )
-from mkobi.api.schemas.responses import admin_responses
+from mkobi.api.schemas.responses import admin_responses, error_404_access_grant
 from mkobi.models.access import AccessGrant, AccessGrantResponse
 from mkobi.models.auth import SuccessResponse
 from mkobi.models.enums import ErrorCode
@@ -37,7 +37,7 @@ router = APIRouter(tags=["dashboards"])
     status_code=status.HTTP_200_OK,
     summary="Grant dashboard access",
     description="Grants user access to dashboard. Managing access to a dashboard requires an `admin` permission on that dashboard or the `admin` role, which bypasses the per-dashboard check; an administrator who is neither owner nor grantee may manage access.",
-    responses=admin_responses,
+    responses={**admin_responses, 404: error_404_access_grant},
 )
 async def grant_dashboard_access_endpoint(
     dashboard_id: UUID,
