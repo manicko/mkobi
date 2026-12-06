@@ -1,9 +1,10 @@
 """Redis-backed lease for the stale-processing reconciler.
 
-Production runs the application with several uvicorn workers, so every worker
-executes ``lifespan`` and would otherwise start its own copy of the periodic
-reconciler and its own boot-time orphan repair. This lease elects a single
-holder so exactly one replica sweeps.
+The production app runs a single uvicorn process, so the default topology starts
+exactly one reconciler. The lease keeps that guarantee if the deployment is
+scaled to several application replicas: any process that runs ``lifespan`` would
+otherwise start its own copy of the periodic reconciler and its own boot-time
+orphan repair. This lease elects a single holder so exactly one replica sweeps.
 
 The lease is a load-and-observability optimisation, never a correctness gate.
 It fails **open**: a worker that cannot reach Redis still sweeps, because
@@ -188,14 +189,19 @@ class ReconcilerStatus:
         :meth:`record_operation` instead.
 
         Args:
-            swept_count: Work items the tick disposed of, possibly 0. This is
-                the **sum** of two distinct kinds of item: processing rows the
-                sweep moved to a terminal state (``FAILED``), plus stale temp
-                files removed on the same tick. It is published verbatim as the
-                client-visible ``last_swept_count`` on ``/health/detailed``, so
-                the published integer does **not** mean "rows failed": a tick
-                reporting ``137`` may have failed 0 rows and removed 137 files.
-                Its meaning is unchanged by the addition below.
+            swept_count: Work items disposed of since the last fully-successful
+                tick, possibly 0. This is the loop's accumulated
+                ``pending_swept``, not only the current tick's count: counts
+                produced by operations that succeeded during a partial tick are
+                held and published here on the next fully-successful tick, so a
+                sibling's failure never hides work that was actually disposed
+                of. It is the **sum** of two distinct kinds of item: processing
+                rows the sweep moved to a terminal state (``FAILED``), plus stale
+                temp files removed over that window. It is published verbatim as
+                the client-visible ``last_swept_count`` on ``/health/detailed``,
+                so the published integer does **not** mean "rows failed": a
+                value of ``137`` may include 0 failed rows and 137 removed
+                files. Its meaning is unchanged by the addition below.
             failed_count: Stale temp files whose removal raised a real
                 ``OSError`` (``CleanupResult.failed``), possibly 0. Carried in
                 its own ``last_failed_count`` field, published beside

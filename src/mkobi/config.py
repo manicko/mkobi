@@ -1342,7 +1342,7 @@ class DataSettings(BaseModel):
 
     Derivation of the defaults: ``20,000 rows x 3,402 B/row`` is roughly **68
     MB** for one dashboard response, which leaves comfortable headroom inside
-    the 1 GiB application limit while ``--workers 4`` serve concurrently. The
+    the 1 GiB limit of the single production application process. The
     per-graph cap (``2,000``) keeps any single chart's payload small; the total
     cap (``20,000``) bounds the whole response. Truncation is never silent: the
     true, untruncated counts travel alongside the rows in the response.

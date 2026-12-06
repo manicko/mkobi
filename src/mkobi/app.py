@@ -563,10 +563,11 @@ def _setup_static_files(application: FastAPI) -> None:
     including partial (method-mismatch) matches that raise a 405 with an ``Allow``
     header - *before* it calls ``router.default`` (``starlette/routing.py``
     ``Router.app``). A ``Mount`` at ``/`` used to full-match every request and
-    outrank a partial API match, so ``POST`` to a ``GET`` route answered 405
-    without the framework ``Allow`` header, or the SPA shell answered where the
-    API should have. Moving the dispatch to ``router.default`` lets real routes
-    and partial API matches complete first, exactly as the finding requires.
+    outrank the router's own handling: an API path called with the wrong method
+    answered 404 (the mount's API segment guard raised before any method check),
+    and a non-API path answered 405 without the framework ``Allow`` header.
+    Moving the dispatch to ``router.default`` lets real routes and partial API
+    matches complete first, exactly as the finding requires.
 
     Nothing is installed when the shared ``resolve_frontend_bundle()`` predicate
     reports the bundle unservable, so the router keeps its built-in 404 handler.

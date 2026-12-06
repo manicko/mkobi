@@ -15,8 +15,9 @@ prefixing a namespace into the hashed payload.
 
 Rejected alternatives, one clause each:
 
-- ``hash()`` - unseeded, so each process (four ``uvicorn --workers 4`` replicas plus
-  ``rq-worker``) would take a *different* key and the exclusion would not exist.
+- ``hash()`` - unseeded, so each process (the single ``uvicorn`` application
+  process plus ``rq-worker``) would take a *different* key and the exclusion
+  would not exist.
 - SQL-side ``hashtextextended`` - undocumented, collation-sensitive, and it disagrees
   with a Python-side derivation anyway.
 - UUID truncation - lossy on the least-uniform bits of a v4 UUID, so distinct
@@ -63,9 +64,9 @@ LOCK_TIMEOUT_SQLSTATE = "55P03"
 def dashboard_rebuild_lock_key(dashboard_id: UUID) -> int:
     """Derive the advisory-lock key for a dashboard's aggregate rebuild.
 
-    The key must be identical in every process (four ``uvicorn --workers 4`` replicas
-    plus ``rq-worker``), so it is a stable digest and not ``hash()``, whose per-process
-    salt would make each replica take a different lock.
+    The key must be identical in every process (the ``uvicorn`` application
+    process plus ``rq-worker``), so it is a stable digest and not ``hash()``,
+    whose per-process salt would make each replica take a different lock.
 
     Args:
         dashboard_id: The dashboard whose rebuild is to be excluded.

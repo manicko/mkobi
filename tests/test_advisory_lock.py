@@ -28,10 +28,11 @@ class TestDashboardRebuildLockKey:
         """The same UUID must yield the same key every time.
 
         The regression guard against ``hash()``: an unseeded hash is stable within a
-        process but differs across the four ``uvicorn --workers 4`` replicas, so a
-        derivation that is only stable in-process would also pass a naive equality
-        assertion. Determinism across processes is exercised by the signed-range and
-        distinctness checks below; this test pins within-process stability only.
+        process but differs across separate processes (the application and
+        ``rq-worker``), so a derivation that is only stable in-process would also
+        pass a naive equality assertion. Determinism across processes is exercised
+        by the signed-range and distinctness checks below; this test pins
+        within-process stability only.
         """
         dashboard_id = UUID("12345678-1234-5678-1234-567812345678")
         first = dashboard_rebuild_lock_key(dashboard_id)
