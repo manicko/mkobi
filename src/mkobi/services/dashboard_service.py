@@ -15,6 +15,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mkobi.core.permissions import (
+    PERMISSION_LEVELS,
+    DashboardSubject,
+    resolve_effective_permission,
+)
 from mkobi.db.models import dashboard as dashboard_model
 from mkobi.interfaces.service_interfaces import IDashboardService
 from mkobi.interfaces.repository_interfaces import (
@@ -180,7 +185,7 @@ class DashboardService(IDashboardService):
             dashboard_id: UUID of the dashboard to retrieve.
             user_id: UUID of the requesting user.
             db: Async database session.
-            user_role: Role of the requesting user (for admin bypass).
+            user_role: Role of the requesting user (for the admin override).
 
         Returns:
             DashboardRead if the dashboard exists and access is allowed.
@@ -190,27 +195,19 @@ class DashboardService(IDashboardService):
             PermissionDeniedException: If the dashboard exists but the user
                 does not have access to it.
         """
-        # Check dashboard existence
         dashboard_obj = await self.dashboard_repo.get(dashboard_id, db)
         if dashboard_obj is None:
             logger.warning("Dashboard not found: id=%s", dashboard_id)
             return None
 
-        # Admin bypass: admins can access any dashboard
-        if user_role == UserRole.ADMIN:
-            logger.info(
-                "Dashboard accessed by admin: id=%s, user_id=%s",
-                dashboard_id,
-                user_id,
-            )
-            return await self._dashboard_to_read(dashboard_obj, db, DashboardPermission.ADMIN)
-
-        # Check user access if access_repo is available
-        permission = None
+        stored_permission = None
         if self.access_repo is not None:
-            permission = await self.access_repo.check_access(user_id, dashboard_id, db)
+            stored_permission = await self.access_repo.check_access(
+                user_id, dashboard_id, db
+            )
 
-        if permission is None:
+        effective = resolve_effective_permission(user_role, stored_permission)
+        if effective is None:
             logger.warning(
                 "Access denied: user_id=%s, dashboard_id=%s",
                 user_id,
@@ -219,18 +216,17 @@ class DashboardService(IDashboardService):
             raise PermissionDeniedException("Access denied")
 
         logger.info(
-            "Dashboard accessed: id=%s, user_id=%s, permission=%s",
+            "Dashboard accessed: id=%s, user_id=%s, permission=%s, provenance=%s",
             dashboard_id,
             user_id,
-            permission,
+            effective.permission,
+            effective.provenance,
         )
 
-        # Convert to Pydantic model with layout data
         try:
-            dashboard_read = await self._dashboard_to_read(
-                dashboard_obj, db, permission
+            return await self._dashboard_to_read(
+                dashboard_obj, db, effective.permission
             )
-            return dashboard_read
         except Exception as e:
             logger.error(
                 "Error in get_dashboard for dashboard_id=%s: %s",
@@ -240,25 +236,6 @@ class DashboardService(IDashboardService):
             )
             raise
 
-    async def get_dashboard_by_name(
-        self,
-        name: str,
-        db: AsyncSession,
-    ) -> DashboardRead | None:
-        """Get dashboard by name.
-
-        Args:
-            name: Dashboard name.
-            db: Async database session.
-
-        Returns:
-            DashboardRead or None if not found.
-        """
-        dashboard = await self.dashboard_repo.get_by_name(name, db)
-        if dashboard is None:
-            return None
-        return await self._dashboard_to_read(dashboard, db, DashboardPermission.VIEW)
-
     async def get_user_dashboards(
         self,
         user_id: UUID,
@@ -267,12 +244,17 @@ class DashboardService(IDashboardService):
         limit: int | None = None,
         skip: int = 0,
     ) -> list[DashboardSummary]:
-        """Get user dashboards with their access permission.
+        """Get user dashboards with their resolved access permission.
+
+        Every row reports the same effective grant the detail and update
+        surfaces resolve for this principal: a global administrator reports the
+        ``ADMIN`` override even without a stored access row, and everyone else
+        reports exactly the stored dashboard grant.
 
         Args:
             user_id: User ID.
             db: Async database session.
-            user_role: User role (for admin bypass).
+            user_role: User role (for the admin override).
             limit: Optional maximum number of rows; ``None`` returns all.
             skip: Number of rows to skip (offset).
 
@@ -285,16 +267,25 @@ class DashboardService(IDashboardService):
             user_id, db, is_admin=is_admin, limit=limit, skip=skip
         )
         result: list[DashboardSummary] = []
-        for dashboard, permission in dashboards_with_permission:
-            # For admin bypass, use VIEW as default permission
-            # (admin has full access to all dashboards)
-            perm_value = permission if permission else DashboardPermission.VIEW
+        for dashboard, stored_permission in dashboards_with_permission:
+            effective = resolve_effective_permission(user_role, stored_permission)
+            if effective is None:
+                # The access query only returns dashboards with a stored grant
+                # for non-admins, so this is unreachable; skipping rather than
+                # inventing a permission keeps the resolver the only authority.
+                logger.warning(
+                    "Skipping dashboard without a resolved grant: "
+                    "dashboard_id=%s, user_id=%s",
+                    dashboard.id,
+                    user_id,
+                )
+                continue
             result.append(
                 DashboardSummary(
                     id=dashboard.id,
                     name=dashboard.name,
                     description=dashboard.description,
-                    permission=DashboardPermission(perm_value),
+                    permission=effective.permission,
                     created_at=dashboard.created_at,
                 )
             )
@@ -304,22 +295,46 @@ class DashboardService(IDashboardService):
         self,
         dashboard_id: UUID,
         db: AsyncSession,
+        subject: DashboardSubject,
         update_data: dict[str, Any] | None = None,
         config: dict[str, Any] | None = None,
-        permission: DashboardPermission | None = None,
     ) -> DashboardRead | None:
-        """Update dashboard.
+        """Update dashboard for an authenticated subject.
+
+        Authorization is resolved from the subject *before* the dashboard row is
+        read, so a caller without edit rights is refused whether or not the
+        dashboard exists. The response reports the same effective grant the list
+        and detail surfaces resolve for this principal. There is no
+        caller-supplied permission label anywhere on this path.
 
         Args:
             dashboard_id: Dashboard ID.
             db: Async database session.
+            subject: Authenticated principal (identity and role).
             update_data: Data for update (config, layout_id, etc.).
             config: Configuration (optional, for backward compatibility).
-            permission: User's permission level for response (optional).
 
         Returns:
             DashboardRead or None if not found.
         """
+        stored_permission = None
+        if self.access_repo is not None:
+            stored_permission = await self.access_repo.check_access(
+                subject.user_id, dashboard_id, db
+            )
+        effective = resolve_effective_permission(subject.role, stored_permission)
+        if (
+            effective is None
+            or PERMISSION_LEVELS[effective.permission]
+            < PERMISSION_LEVELS[DashboardPermission.EDIT]
+        ):
+            logger.warning(
+                "Update denied: user_id=%s, dashboard_id=%s",
+                subject.user_id,
+                dashboard_id,
+            )
+            raise PermissionDeniedException("Access denied")
+
         await self.guard.mutation(dashboard_id, db, DashboardPermission.EDIT)
         if update_data is None:
             data = {}
@@ -360,8 +375,7 @@ class DashboardService(IDashboardService):
             return None
         await db.commit()
 
-        perm = permission if permission is not None else DashboardPermission.VIEW
-        return await self._dashboard_to_read(updated, db, perm)
+        return await self._dashboard_to_read(updated, db, effective.permission)
 
     async def delete_dashboard(
         self,

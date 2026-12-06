@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm.attributes import set_committed_value
 
+from mkobi.core.permissions import DashboardSubject
 from mkobi.db.advisory_lock import dashboard_rebuild_lock_key
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.user import User
@@ -116,5 +117,10 @@ async def test_unmanaged_editor_permission_is_preserved(package_env):
         await package_service.access_repo.grant_access(db, actor, dashboard.id, DashboardPermission.EDIT)
         await db.commit()
         service = DashboardService(DashboardRepository(), AccessRepository(), package_service.guard)
-        updated = await service.update_dashboard(dashboard.id, db, update_data={"description": "Allowed"})
+        updated = await service.update_dashboard(
+            dashboard.id,
+            db,
+            DashboardSubject(user_id=actor, role=UserRole.EDITOR),
+            update_data={"description": "Allowed"},
+        )
         assert updated.description == "Allowed"

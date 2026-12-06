@@ -33,6 +33,7 @@ from mkobi.models.types import (
     ProcessingSettingsModel,
 )
 from mkobi.models.user import UserRead
+from mkobi.core.permissions import DashboardSubject
 from mkobi.interfaces.repository_interfaces import RegistrationTransition
 
 
@@ -231,15 +232,6 @@ class IDashboardService(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def get_dashboard_by_name(
-        self,
-        name: str,
-        db: AsyncSession,
-    ) -> DashboardRead | None:
-        """Get dashboard by name."""
-        pass
-
-    @abc.abstractmethod
     async def get_user_dashboards(
         self,
         user_id: UUID,
@@ -256,11 +248,17 @@ class IDashboardService(abc.ABC):
         self,
         dashboard_id: UUID,
         db: AsyncSession,
+        subject: DashboardSubject,
         update_data: dict[str, Any] | None = None,
         config: dict[str, Any] | None = None,
-        permission: DashboardPermission | None = None,
     ) -> DashboardRead | None:
-        """Update dashboard."""
+        """Update dashboard for an authenticated subject.
+
+        The caller supplies the authenticated principal, never a permission
+        label. The service resolves the effective grant itself, refuses a caller
+        without edit rights before reading the dashboard, and reports that
+        resolved grant in the result.
+        """
         pass
 
     @abc.abstractmethod

@@ -915,3 +915,142 @@ class TestDashboardFilterTypeBoundary:
         served = detail.json()["config"]["filters"][0]
         assert served["options"] == ["a", "b"]
         assert served["min"] == 0
+
+
+class TestEffectiveDashboardPermission:
+    """One resolved effective grant on the list, detail and update surfaces."""
+
+    async def test_admin_list_reports_the_override_not_view(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A global admin without a stored row reports ADMIN, not VIEW."""
+        repo = DashboardRepository()
+        dashboard = await repo.create(
+            db=async_db_session,
+            name=f"admin-override-list-{uuid.uuid4().hex[:8]}",
+            created_by=test_user["id"],
+        )
+        await async_db_session.flush()
+
+        response = await authenticated_client.get(
+            "/dashboards/my", params={"limit": 1000}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        row = next(
+            (d for d in response.json() if d["id"] == str(dashboard.id)), None
+        )
+        assert row is not None
+        assert row["permission"] == DashboardPermission.ADMIN.value
+
+    async def test_admin_update_reports_the_override_not_edit(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """The update response carries the resolved override, not a hardcoded EDIT."""
+        repo = DashboardRepository()
+        dashboard = await repo.create(
+            db=async_db_session,
+            name=f"admin-override-update-{uuid.uuid4().hex[:8]}",
+            created_by=test_user["id"],
+        )
+        await async_db_session.flush()
+
+        response = await authenticated_client.put(
+            f"/dashboards/{dashboard.id}", json={"description": "override"}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["permission"] == DashboardPermission.ADMIN.value
+
+    async def test_client_supplied_permission_field_is_rejected(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """The request contract has no permission field to inject."""
+        repo = DashboardRepository()
+        dashboard = await repo.create(
+            db=async_db_session,
+            name=f"no-permission-field-{uuid.uuid4().hex[:8]}",
+            created_by=test_user["id"],
+        )
+        await async_db_session.flush()
+
+        response = await authenticated_client.put(
+            f"/dashboards/{dashboard.id}",
+            json={"name": "still_forbidden", "permission": "admin"},
+        )
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+    async def test_unauthorized_update_is_refused_before_dashboard_read(
+        self, async_client: AsyncClient, async_db_session, monkeypatch
+    ) -> None:
+        """A non-admin without a grant is refused before any dashboard read."""
+        from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        user_repo = UserRepository()
+        viewer = await user_repo.create(
+            db=async_db_session,
+            email=f"viewer_before_read_{uuid.uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.flush()
+        token = create_access_token(
+            {"user_id": str(viewer.id), "email": viewer.email}
+        )
+        async_client.headers["Authorization"] = f"Bearer {token}"
+
+        dashboard_reads: list = []
+        original_get = DashboardRepository.get
+
+        async def spy_get(self, dashboard_id, db):
+            dashboard_reads.append(dashboard_id)
+            return await original_get(self, dashboard_id, db)
+
+        monkeypatch.setattr(DashboardRepository, "get", spy_get)
+
+        missing_id = uuid.uuid4()
+        response = await async_client.put(
+            f"/dashboards/{missing_id}", json={"name": "nope"}
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert dashboard_reads == []
+
+    async def test_dashboard_scoped_admin_can_delete(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """A dashboard-scoped admin keeps its documented management operations."""
+        from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        user_repo = UserRepository()
+        dash_admin = await user_repo.create(
+            db=async_db_session,
+            email=f"dash_admin_{uuid.uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.flush()
+
+        repo = DashboardRepository()
+        dashboard = await repo.create(
+            db=async_db_session,
+            name=f"dash-admin-delete-{uuid.uuid4().hex[:8]}",
+            created_by=dash_admin.id,
+        )
+        await async_db_session.flush()
+
+        access_repo = AccessRepository()
+        await access_repo.grant_access(
+            db=async_db_session,
+            user_id=dash_admin.id,
+            dashboard_id=dashboard.id,
+            permission=DashboardPermission.ADMIN,
+        )
+        await async_db_session.flush()
+
+        token = create_access_token(
+            {"user_id": str(dash_admin.id), "email": dash_admin.email}
+        )
+        async_client.headers["Authorization"] = f"Bearer {token}"
+
+        response = await async_client.delete(f"/dashboards/{dashboard.id}")
+        assert response.status_code == status.HTTP_204_NO_CONTENT

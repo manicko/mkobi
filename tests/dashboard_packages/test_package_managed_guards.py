@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import InvalidRequestError
 
+from mkobi.core.permissions import DashboardSubject
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
@@ -14,7 +15,7 @@ from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.processing_config_repo import ProcessingConfigRepository
-from mkobi.models.enums import ErrorCode, GraphType
+from mkobi.models.enums import ErrorCode, GraphType, UserRole
 from mkobi.models.filters import FilterUpdate
 from mkobi.models.layout import LayoutUpdate
 from mkobi.services.dashboard_service import DashboardService
@@ -34,13 +35,19 @@ async def test_generic_managed_mutation_rejected(package_env, operation):
     maker, _, service = package_env
     result = await activate(package_env)
     guard = service.guard
+    assert guard.actor_user_id is not None
     graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
     filter_id = next(iter(result.binding.runtime_ids.filters.values()))
     layout_id = result.binding.runtime_ids.layouts["layout"]
     async with maker() as db:
         with pytest.raises(AppException):
             if operation == "dashboard":
-                await DashboardService(DashboardRepository(), AccessRepository(), guard).update_dashboard(result.dashboard_id, db, config={"graph_types": ["bar"]})
+                await DashboardService(DashboardRepository(), AccessRepository(), guard).update_dashboard(
+                    result.dashboard_id,
+                    db,
+                    DashboardSubject(user_id=guard.actor_user_id, role=UserRole.ADMIN),
+                    config={"graph_types": ["bar"]},
+                )
             elif operation == "graph_create":
                 await GraphService(GraphRepository(), guard).create_graph(result.dashboard_id, "New", "bar", {}, db, dimensions=[], metrics=[])
             elif operation == "graph_update":

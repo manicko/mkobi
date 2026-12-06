@@ -8,11 +8,64 @@ from uuid import uuid4
 import pytest
 
 from mkobi.core.permissions import (
+    PermissionProvenance,
     check_dashboard_access,
     check_role,
+    resolve_effective_permission,
 )
 from mkobi.db.session import get_db
-from mkobi.models.enums import UserRole
+from mkobi.models.enums import DashboardPermission, UserRole
+
+
+class TestResolveEffectivePermission:
+    """The single effective-grant resolver shared by list, detail and update."""
+
+    def test_global_admin_override_without_stored_grant(self):
+        """An administrator resolves to the override, never an invented VIEW."""
+        effective = resolve_effective_permission(UserRole.ADMIN, None)
+        assert effective is not None
+        assert effective.permission is DashboardPermission.ADMIN
+        assert effective.provenance is PermissionProvenance.GLOBAL_ADMIN
+
+    def test_global_admin_override_ignores_stored_grant(self):
+        """A stored VIEW grant cannot downgrade the administrator override."""
+        effective = resolve_effective_permission(
+            UserRole.ADMIN, DashboardPermission.VIEW
+        )
+        assert effective is not None
+        assert effective.permission is DashboardPermission.ADMIN
+        assert effective.provenance is PermissionProvenance.GLOBAL_ADMIN
+
+    def test_stored_admin_grant_is_reported_as_a_grant(self):
+        effective = resolve_effective_permission(
+            UserRole.VIEWER, DashboardPermission.ADMIN
+        )
+        assert effective is not None
+        assert effective.permission is DashboardPermission.ADMIN
+        assert effective.provenance is PermissionProvenance.DASHBOARD_GRANT
+
+    def test_editor_and_viewer_report_their_stored_grant(self):
+        editor = resolve_effective_permission(
+            UserRole.EDITOR, DashboardPermission.EDIT
+        )
+        viewer = resolve_effective_permission(
+            UserRole.VIEWER, DashboardPermission.VIEW
+        )
+        assert editor is not None and editor.permission is DashboardPermission.EDIT
+        assert viewer is not None and viewer.permission is DashboardPermission.VIEW
+        assert editor.provenance is PermissionProvenance.DASHBOARD_GRANT
+        assert viewer.provenance is PermissionProvenance.DASHBOARD_GRANT
+
+    def test_non_admin_without_a_grant_resolves_to_none(self):
+        assert resolve_effective_permission(UserRole.VIEWER, None) is None
+        assert resolve_effective_permission(UserRole.EDITOR, None) is None
+
+    def test_string_role_and_grant_are_normalised(self):
+        """A stored string label resolves to the typed member."""
+        effective = resolve_effective_permission("editor", "edit")
+        assert effective is not None
+        assert effective.permission is DashboardPermission.EDIT
+        assert effective.provenance is PermissionProvenance.DASHBOARD_GRANT
 
 
 class TestCheckRole:

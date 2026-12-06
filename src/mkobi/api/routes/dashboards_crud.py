@@ -38,9 +38,10 @@ from mkobi.models.dashboard import (
     DashboardUpdate,
     DashboardSummary,
 )
-from mkobi.models.enums import ErrorCode, DashboardPermission
+from mkobi.models.enums import ErrorCode
 from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.user import UserRead
+from mkobi.core.permissions import DashboardSubject
 from mkobi.services.dashboard_service import DashboardService
 from mkobi.utils.exceptions import AppException
 
@@ -381,18 +382,19 @@ async def update_dashboard_endpoint(
     )
 
     try:
-        # The write-access gate above is the single home for the update refusal.
-        # Every caller that reaches this point therefore holds edit access: an
-        # admin bypasses the resource check and an editor holds the edit grant.
-        # The response permission is recomputed here, after the gate, rather
-        # than before it.
-        user_permission = DashboardPermission.EDIT
-
+        # The write-access gate above is the single home for the update
+        # refusal: an unauthorized caller is refused there, before this handler
+        # (and therefore before any dashboard read). Every caller that reaches
+        # this point holds edit access, and the service resolves that same grant
+        # again from the subject so the response permission is the effective one
+        # rather than a hardcoded label.
         updated = await dashboard_service.update_dashboard(
             dashboard_id=dashboard_id,
-            update_data=dashboard_update.model_dump(exclude_unset=True),
             db=db,
-            permission=user_permission,
+            subject=DashboardSubject(
+                user_id=current_user.id, role=current_user.role
+            ),
+            update_data=dashboard_update.model_dump(exclude_unset=True),
         )
         if updated is None:
             logger.warning("Dashboard not found for update: id=%s", dashboard_id)

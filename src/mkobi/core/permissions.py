@@ -11,12 +11,12 @@ viewer can only read.
 """
 
 import logging
+from dataclasses import dataclass
+from enum import StrEnum
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.db.repositories.access_repo import AccessRepository
-from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, UserRole
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,65 @@ PERMISSION_LEVELS: dict[DashboardPermission, int] = {
     DashboardPermission.EDIT: 2,
     DashboardPermission.ADMIN: 3,
 }
+
+
+# --- Effective dashboard permission ---
+
+
+class PermissionProvenance(StrEnum):
+    """Where an effective dashboard grant comes from."""
+
+    GLOBAL_ADMIN = "global_admin"
+    DASHBOARD_GRANT = "dashboard_grant"
+
+
+@dataclass(frozen=True, slots=True)
+class EffectivePermission:
+    """A resolved dashboard grant together with the reason it was granted."""
+
+    permission: DashboardPermission
+    provenance: PermissionProvenance
+
+
+@dataclass(frozen=True, slots=True)
+class DashboardSubject:
+    """The authenticated principal the dashboard surfaces authorize.
+
+    This is deliberately the minimum typed value an update needs: who is acting
+    and the role the role-based override consults. It carries no permission
+    label, so a caller cannot supply one.
+    """
+
+    user_id: UUID
+    role: UserRole
+
+
+def resolve_effective_permission(
+    role: UserRole | str | None,
+    stored_permission: DashboardPermission | str | None,
+) -> EffectivePermission | None:
+    """Resolve one principal's effective grant on one dashboard.
+
+    A global administrator always receives the full ``ADMIN`` grant, whether or
+    not a dashboard access row exists; the provenance records that the role
+    override, not a stored grant, produced it. Every other principal receives
+    exactly the stored dashboard grant, or ``None`` when none is stored.
+
+    This is the single decision point shared by the list, detail and update
+    surfaces, so the same principal can never be reported a different
+    permission on a different surface.
+    """
+    if role == UserRole.ADMIN:
+        return EffectivePermission(
+            permission=DashboardPermission.ADMIN,
+            provenance=PermissionProvenance.GLOBAL_ADMIN,
+        )
+    if stored_permission is None:
+        return None
+    return EffectivePermission(
+        permission=DashboardPermission(stored_permission),
+        provenance=PermissionProvenance.DASHBOARD_GRANT,
+    )
 
 
 # --- Exceptions ---
@@ -166,6 +225,12 @@ async def _check_access_with_session(
     Returns:
         True if access exists, False otherwise.
     """
+    # Concrete repositories are imported here, not at module load: this module
+    # holds the effective-permission vocabulary the interface layer imports, and
+    # a module-level repository import would cycle through the interfaces package.
+    from mkobi.db.repositories.access_repo import AccessRepository
+    from mkobi.db.repositories.user_repo import UserRepository
+
     try:
         # Admin bypass: admins can access any dashboard
         user_repo = UserRepository()

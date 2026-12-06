@@ -10,6 +10,7 @@ from uuid import uuid4
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
+from mkobi.core.permissions import DashboardSubject
 from mkobi.core.security import hash_password
 from mkobi.db.models.filters import Filter as FilterModel
 from mkobi.db.models.layout import Layout as LayoutModel
@@ -31,9 +32,10 @@ from mkobi.services.layout_service import LayoutService
 from mkobi.services.processing_config_service import ProcessingConfigService
 from mkobi.services.processing_log_service import ProcessingLogService
 from mkobi.models.graph import GraphCreate
-from mkobi.models.enums import UserRole, GraphType
+from mkobi.models.enums import UserRole, GraphType, DashboardPermission
 from mkobi.models.layout import LayoutUpdate
 from mkobi.models.filters import FilterUpdate
+from mkobi.utils.exceptions import PermissionDeniedException
 
 
 # ========== AuthService Integration Tests ==========
@@ -231,16 +233,114 @@ class TestDashboardServiceIntegration:
         )
         assert len(results) >= 2
 
-    async def test_update_dashboard_with_db(self, dashboard_service, async_db_session, dashboard):
+    async def test_update_dashboard_with_db(self, dashboard_service, async_db_session, dashboard, owner_id):
         """Test updating dashboard."""
         unique_name = f"Updated Dashboard {uuid4().hex[:8]}"
         result = await dashboard_service.update_dashboard(
             dashboard_id=dashboard.id,
-            update_data={"name": unique_name},
             db=async_db_session,
+            subject=DashboardSubject(user_id=owner_id, role=UserRole.ADMIN),
+            update_data={"name": unique_name},
         )
         assert result is not None
         assert result.name == unique_name
+        assert result.permission == DashboardPermission.ADMIN
+
+    async def test_update_signature_accepts_a_subject_not_a_permission(self) -> None:
+        """The permission label is structurally impossible to supply."""
+        import inspect
+
+        params = inspect.signature(DashboardService.update_dashboard).parameters
+        assert "subject" in params
+        assert "permission" not in params
+
+    async def test_repository_name_lookup_remains(self, async_db_session, dashboard):
+        """``DashboardRepository.get_by_name`` stays for internal workflows."""
+        found = await DashboardRepository().get_by_name(
+            dashboard.name, async_db_session
+        )
+        assert found is not None
+        assert found.id == dashboard.id
+
+    async def test_unrestricted_name_service_read_is_gone(self, dashboard_service):
+        """The service-level, unchecked name read was removed."""
+        assert not hasattr(dashboard_service, "get_dashboard_by_name")
+
+    async def test_effective_grant_is_consistent_across_surfaces(
+        self, dashboard_service, async_db_session, dashboard
+    ):
+        """Global admin, dashboard admin, editor and viewer resolve one grant."""
+        user_repo = UserRepository()
+        access_repo = AccessRepository()
+
+        async def make_user(role):
+            user = await user_repo.create(
+                db=async_db_session,
+                email=f"grant_{uuid4().hex[:8]}@example.com",
+                password_hash=hash_password("TestPass123!"),
+                role=role,
+            )
+            await async_db_session.flush()
+            return user
+
+        global_admin = await make_user(UserRole.ADMIN)
+        dashboard_admin = await make_user(UserRole.VIEWER)
+        editor = await make_user(UserRole.EDITOR)
+        viewer = await make_user(UserRole.VIEWER)
+
+        for user, permission in (
+            (dashboard_admin, DashboardPermission.ADMIN),
+            (editor, DashboardPermission.EDIT),
+            (viewer, DashboardPermission.VIEW),
+        ):
+            await access_repo.grant_access(
+                db=async_db_session,
+                user_id=user.id,
+                dashboard_id=dashboard.id,
+                permission=permission,
+            )
+        await async_db_session.flush()
+
+        principals = (
+            (global_admin, UserRole.ADMIN, DashboardPermission.ADMIN),
+            (dashboard_admin, UserRole.VIEWER, DashboardPermission.ADMIN),
+            (editor, UserRole.EDITOR, DashboardPermission.EDIT),
+            (viewer, UserRole.VIEWER, DashboardPermission.VIEW),
+        )
+        for user, role, expected in principals:
+            listed = await dashboard_service.get_user_dashboards(
+                user_id=user.id, db=async_db_session, user_role=role
+            )
+            listed_row = next(
+                (row for row in listed if row.id == dashboard.id), None
+            )
+            assert listed_row is not None, f"{role} cannot see the dashboard"
+            assert listed_row.permission is expected
+
+            detail = await dashboard_service.get_dashboard(
+                dashboard.id, user_id=user.id, user_role=role, db=async_db_session
+            )
+            assert detail is not None
+            assert detail.permission is expected
+
+            subject = DashboardSubject(user_id=user.id, role=role)
+            if expected is DashboardPermission.VIEW:
+                with pytest.raises(PermissionDeniedException):
+                    await dashboard_service.update_dashboard(
+                        dashboard.id,
+                        async_db_session,
+                        subject,
+                        update_data={"description": "viewer refused"},
+                    )
+            else:
+                updated = await dashboard_service.update_dashboard(
+                    dashboard.id,
+                    async_db_session,
+                    subject,
+                    update_data={"description": f"by-{expected.value}"},
+                )
+                assert updated is not None
+                assert updated.permission is expected
 
     async def test_delete_dashboard_with_db(self, dashboard_service, async_db_session, owner_id):
         """Test deleting dashboard."""
