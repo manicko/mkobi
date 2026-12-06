@@ -575,6 +575,18 @@ state. The retry lives in the operator path — **never accept an invalid index*
 
 ---
 
+## 9. The rollback floor while `scatter` graphs exist
+
+Revision `000000000001` added the `scatter` label to the `graph_type` enum. PostgreSQL cannot remove an enum label in place, so the reverse of that revision can only move the stamp: the label is retained. The chain's rollback floor is therefore `000000000001` while any row still uses the label.
+
+`000000000001`'s `downgrade` takes `ACCESS EXCLUSIVE` on `graphs`, probes `SELECT count(*) FROM graphs WHERE type = 'scatter'`, and raises a revision-local `IncompatibleDowngradeRefused` **before any reversing statement** when the count is not zero. The migration transaction then rolls back, so the stamp and every object are unchanged and the process exits non-zero. The refusal is covered by that transaction because `alembic/env.py` commits the lock-acquisition transaction before `run_sync`, so a Python-level refusal rolls back every earlier reverse.
+
+- `alembic downgrade base` fails while a `graphs.type = 'scatter'` row exists and succeeds when none does. Target `base`, not revision `000000000000`: targeting the baseline stops above it and leaves the baseline schema in place.
+- The remedy is a deliberate data decision taken outside a migration: delete or retype the scatter graphs, then downgrade. The refusal does not do it for the operator, and nothing is truncated or deleted.
+- Offline `alembic downgrade ... --sql` rendering stays available and renders the stamp-only reverse: the guard returns without probing, and Alembic still emits its `UPDATE alembic_version`.
+
+---
+
 ## Cross-References
 
 - [Database Indexes](./indexes.md) — index inventory

@@ -1010,6 +1010,8 @@ consequence are owned by
 
 Use Alembic to revert schema changes. **Warning:** Downgrading may cause data loss if the migration included column drops or data removal.
 
+**The chain's rollback floor is `000000000001` while any `graphs.type = 'scatter'` row exists.** PostgreSQL cannot remove the enum label in place, so a downgrade that crosses `000000000001` exits non-zero with `IncompatibleDowngradeRefused` and changes nothing. A single-step `alembic downgrade -1` from the current head remains valid because it does not cross `000000000001`; resetting below that revision requires deleting or retyping the scatter graphs first, which is a deliberate data decision taken outside the migration.
+
 ```bash
 # Revert the last migration
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml exec app /app/.venv/bin/alembic downgrade -1
