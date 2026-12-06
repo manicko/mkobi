@@ -663,3 +663,164 @@ jobs:
               --profile production down -v --remove-orphans || true
           fi
           docker rm -f mkobi-edge-smoke >/dev/null 2>&1 || true
+
+  # The four Makefile contract modules are host-native and cannot run in the
+  # Linux jobs or in the test-app image: `test_makefile_test_shadow.py` writes a
+  # Windows `.cmd` uv recorder (`@echo off`, `%*`, `%COVERAGE_FILE%`, `exit /b`),
+  # the guards execute Makefile.ps1 fragments under pwsh 7, and the worktree
+  # modules depend on real git worktree semantics. On a POSIX host or inside the
+  # container every one of them skips and exits 0, which is the silent-skip
+  # defect this job closes: a case may not be skipped here, and the assertion on
+  # collected == passed > 0 with zero skips fails the job otherwise.
+  #
+  # This job is required. Marking it required is a branch protection / ruleset
+  # action outside this file. The container jobs above remain the backend
+  # product gate; this job is the host contract gate.
+  ci-host-contracts:
+    name: ci-host-contracts
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # Fail fast: a runner without pwsh 7, git or the pinned uv cannot execute
+      # the modules honestly, and must not reach pytest and skip.
+      - name: Verify the Windows host prerequisites
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -lt 7) {
+            throw "pwsh $($PSVersionTable.PSVersion) is older than the required major 7"
+          }
+          if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+            throw 'git is missing; the worktree contract modules need a real checkout'
+          }
+          $uvVersion = ((uv --version) -split '\s+')[1]
+          if ($uvVersion -ne $env:UV_VERSION) {
+            throw "uv $uvVersion does not match the pinned $env:UV_VERSION"
+          }
+          "pwsh $($PSVersionTable.PSVersion)"
+          git --version
+          uv --version
+
+      - name: Provision the local .env file
+        run: Copy-Item .env.example .env
+
+      - name: Install the locked Python environment
+        run: pwsh -NoProfile -File ./Makefile.ps1 uv-sync
+
+      # The collection is the source of the expected count; nothing is hard-coded.
+      - name: Count the collected host contract cases
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $modules = @(
+            'tests/test_makefile_dev_env_guard.py',
+            'tests/test_makefile_test_shadow.py',
+            'tests/test_makefile_worktree_isolation.py',
+            'tests/test_makefile_worktree_provisioning.py'
+          )
+          $ErrorActionPreference = 'Continue'
+          $output = (& uv run --no-sync pytest @modules -q --no-cov --collect-only 2>&1 |
+            Out-String)
+          $exitCode = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          if ($exitCode -ne 0) {
+            Write-Host $output
+            throw "pytest --collect-only exited with $exitCode"
+          }
+          $match = [regex]::Match($output, '(\d+) tests? collected')
+          if (-not $match.Success) {
+            Write-Host $output
+            throw 'pytest --collect-only printed no "N tests collected" summary'
+          }
+          $collected = [int]$match.Groups[1].Value
+          if ($collected -le 0) {
+            Write-Host $output
+            throw 'pytest --collect-only collected no cases'
+          }
+          "HOST_CONTRACT_COLLECTED=$collected" |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Collected $collected host contract cases."
+
+      # A skip is a failure here: it means the host prerequisites are absent and
+      # the modules were never exercised.
+      - name: Run the host contract modules
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $modules = @(
+            'tests/test_makefile_dev_env_guard.py',
+            'tests/test_makefile_test_shadow.py',
+            'tests/test_makefile_worktree_isolation.py',
+            'tests/test_makefile_worktree_provisioning.py'
+          )
+          $ErrorActionPreference = 'Continue'
+          $output = (& uv run --no-sync pytest @modules -q --no-cov 2>&1 | Out-String)
+          $exitCode = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          Write-Host $output
+          $collected = $env:HOST_CONTRACT_COLLECTED
+          if (-not $collected) {
+            throw 'HOST_CONTRACT_COLLECTED is unset; the collect-only step did not run'
+          }
+          if ($exitCode -ne 0) {
+            throw "pytest exited with $exitCode"
+          }
+          if ($output -match '(\d+) skipped') {
+            throw "pytest skipped $($Matches[1]) cases; this lane must execute every case"
+          }
+          if ($output -notmatch '(\d+) passed') {
+            throw 'pytest printed no "N passed" summary'
+          }
+          $passed = [int]$Matches[1]
+          if ($passed -ne [int]$collected) {
+            throw "pytest passed $passed of $collected collected cases"
+          }
+          "HOST_CONTRACT_PASSED=$passed" |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Executed $passed of $collected collected cases with no skips."
+
+      - name: Summarise the host contract evidence
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $modules = @(
+            'tests/test_makefile_dev_env_guard.py',
+            'tests/test_makefile_test_shadow.py',
+            'tests/test_makefile_worktree_isolation.py',
+            'tests/test_makefile_worktree_provisioning.py'
+          )
+          foreach ($module in $modules) {
+            $ErrorActionPreference = 'Continue'
+            $output = (& uv run --no-sync pytest $module -q --no-cov --collect-only 2>&1 |
+              Out-String)
+            $exitCode = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            if ($exitCode -ne 0) {
+              Write-Host $output
+              throw "per-module collect-only failed for $module"
+            }
+            $match = [regex]::Match($output, '(\d+) tests? collected')
+            if ($match.Success) {
+              Write-Host ("{0} -> {1} collected" -f $module, $match.Groups[1].Value)
+            } else {
+              Write-Host ("{0} -> count unavailable" -f $module)
+            }
+          }
+          Write-Host ("total collected={0} executed={1} skipped=0" -f `
+            $env:HOST_CONTRACT_COLLECTED, $env:HOST_CONTRACT_PASSED)
+          "pwsh $($PSVersionTable.PSVersion)"
+          git --version
+          uv --version
+          uv run --no-sync python --version
