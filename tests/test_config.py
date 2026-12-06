@@ -1152,6 +1152,201 @@ class TestUploadSweepContainment:
         assert harness._sweep_is_confined() == (False, str(link))
 
 
+class TestOwnedStagingRootRemoval:
+    """The harness removes exactly the staging tree this process owns."""
+
+    @staticmethod
+    def _create_root(base: Path, name: str) -> Path:
+        root = base / name
+        (root / "legacy").mkdir(parents=True)
+        (root / "cache" / "uploads").mkdir(parents=True)
+        (root / "legacy" / "staged.csv").write_text("staged", encoding="utf-8")
+        return root
+
+    @staticmethod
+    def _bind_staging(
+        monkeypatch: pytest.MonkeyPatch, base: Path, root: Path
+    ) -> None:
+        from mkobi.services import file_cleanup
+
+        from tests import conftest as harness
+
+        monkeypatch.setattr(harness, "HARNESS_STAGING_BASE", base)
+        monkeypatch.setattr(harness, "TEST_RUN_ROOT", root)
+        monkeypatch.setattr(harness, "_sweep_is_confined", lambda: (True, ""))
+        monkeypatch.setattr(harness, "_owned_database_drop", None)
+        monkeypatch.setattr(
+            file_cleanup,
+            "cleanup_stale_temp_files",
+            lambda max_age_hours=None: types.SimpleNamespace(deleted=0),
+        )
+
+    def test_graceful_session_removes_its_own_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tests import conftest as harness
+
+        base = tmp_path / "staging"
+        base.mkdir()
+        name = harness._staging_directory_name(harness.RUN_TOKEN, harness.WORKER_SUFFIX)
+        root = self._create_root(base, name)
+        self._bind_staging(monkeypatch, base, root)
+
+        harness.pytest_sessionfinish(None, 0)
+
+        assert not root.exists()
+        assert base.is_dir()
+
+    def test_failing_session_removes_root_and_drops_database(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tests import conftest as harness
+
+        dropped: list[bool] = []
+
+        async def _drop() -> None:
+            dropped.append(True)
+
+        base = tmp_path / "staging"
+        base.mkdir()
+        name = harness._staging_directory_name(harness.RUN_TOKEN, harness.WORKER_SUFFIX)
+        root = self._create_root(base, name)
+        self._bind_staging(monkeypatch, base, root)
+        monkeypatch.setattr(harness, "_owned_database_drop", _drop)
+
+        harness.pytest_sessionfinish(None, 1)
+
+        assert not root.exists()
+        assert dropped == [True]
+
+    def test_sibling_with_matching_prefix_survives(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tests import conftest as harness
+
+        base = tmp_path / "staging"
+        base.mkdir()
+        name = harness._staging_directory_name(harness.RUN_TOKEN, harness.WORKER_SUFFIX)
+        root = self._create_root(base, name)
+        sibling = self._create_root(base, f"{name}_gw0")
+        self._bind_staging(monkeypatch, base, root)
+
+        harness.pytest_sessionfinish(None, 0)
+
+        assert not root.exists()
+        assert (sibling / "legacy" / "staged.csv").exists()
+
+    def test_redirected_root_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tests import conftest as harness
+
+        base = tmp_path / "staging"
+        base.mkdir()
+        name = harness._staging_directory_name(harness.RUN_TOKEN, harness.WORKER_SUFFIX)
+        target = self._create_root(base, name)
+        # A lexically different path that resolves onto the owned tree.
+        redirected = base / ".." / base.name / name
+        self._bind_staging(monkeypatch, base, redirected)
+
+        refusal = harness._staging_root_removal_refusal()
+        harness._remove_owned_staging_root()
+
+        assert "redirected" in refusal
+        assert target.exists()
+
+    def test_concurrent_roots_are_independent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tests import conftest as harness
+
+        base = tmp_path / "staging"
+        base.mkdir()
+        first = self._create_root(
+            base, harness._staging_directory_name("shared", "_gw0")
+        )
+        second = self._create_root(
+            base, harness._staging_directory_name("shared", "_gw1")
+        )
+        monkeypatch.setattr(harness, "RUN_TOKEN", "shared")
+        self._bind_staging(monkeypatch, base, first)
+        monkeypatch.setattr(harness, "WORKER_SUFFIX", "_gw0")
+
+        harness._remove_owned_staging_root()
+
+        assert not first.exists()
+        assert second.exists()
+
+        monkeypatch.setattr(harness, "WORKER_SUFFIX", "_gw1")
+        monkeypatch.setattr(harness, "TEST_RUN_ROOT", second)
+
+        harness._remove_owned_staging_root()
+
+        assert not second.exists()
+
+    def test_removal_error_is_logged_and_keeps_database_drop(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from tests import conftest as harness
+
+        dropped: list[bool] = []
+
+        async def _drop() -> None:
+            dropped.append(True)
+
+        def _fail_removal(*args: object, **kwargs: object) -> None:
+            raise OSError("locked by another process")
+
+        base = tmp_path / "staging"
+        base.mkdir()
+        name = harness._staging_directory_name(harness.RUN_TOKEN, harness.WORKER_SUFFIX)
+        root = self._create_root(base, name)
+        self._bind_staging(monkeypatch, base, root)
+        monkeypatch.setattr(harness, "_owned_database_drop", _drop)
+        monkeypatch.setattr(shutil, "rmtree", _fail_removal)
+
+        with caplog.at_level(logging.WARNING, logger="tests.conftest"):
+            harness.pytest_sessionfinish(None, 0)
+
+        assert root.exists()
+        assert "Failed to remove upload staging root" in caplog.text
+        assert str(root) in caplog.text
+        assert dropped == [True]
+
+    def test_session_start_announces_the_owned_root(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from tests import conftest as harness
+
+        lines: list[str] = []
+
+        class _Terminal:
+            def write_line(self, message: str) -> None:
+                lines.append(message)
+
+        class _PluginManager:
+            def getplugin(self, name: str) -> _Terminal | None:
+                return _Terminal() if name == "terminalreporter" else None
+
+        session = types.SimpleNamespace(
+            config=types.SimpleNamespace(pluginmanager=_PluginManager())
+        )
+        monkeypatch.setattr(config_module, "clear_config_cache", lambda: None)
+        monkeypatch.setattr(config_module, "get_config", lambda: harness._config)
+
+        with caplog.at_level(logging.INFO, logger="tests.conftest"):
+            harness.pytest_sessionstart(session)
+
+        root = str(harness.TEST_RUN_ROOT)
+        assert any(root in line for line in lines)
+        assert root in caplog.text
+
+
 class TestEmailSettings(TestSettingsBase):
     """Tests for EmailSettings."""
 

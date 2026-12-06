@@ -93,7 +93,11 @@ TEST_DB_NAME = _compute_test_db_name(RUN_TOKEN, WORKER_SUFFIX)
 # the developer's real application directories. The session-end sweep and every
 # upload test read paths under it, which is what stops a host-side pytest run
 # from deleting files the running dev app staged for upload.
-TEST_RUN_ROOT = Path(tempfile.gettempdir()) / _staging_directory_name(RUN_TOKEN, WORKER_SUFFIX)
+#
+# The base is a module-level symbol so the ownership guard below can be tested
+# with a monkeypatched base next to monkeypatched roots.
+HARNESS_STAGING_BASE = Path(tempfile.gettempdir())
+TEST_RUN_ROOT = HARNESS_STAGING_BASE / _staging_directory_name(RUN_TOKEN, WORKER_SUFFIX)
 
 # Per-run broker queue the real-broker tests enqueue onto. The production queue
 # name (`DEFAULT_QUEUE_NAME`) is shared by every process on the broker, so a
@@ -247,6 +251,7 @@ def pytest_sessionstart(session):
     
     This hook runs after conftest.py is loaded but before any tests run,
     ensuring all imports have access to the correct test configuration.
+    It also announces the upload staging root this process owns.
     """
     from mkobi.config import clear_config_cache, get_config
     
@@ -259,6 +264,34 @@ def pytest_sessionstart(session):
             "JWT__SECRET_KEY must be set in environment before tests run. "
             f"Current value: {repr(config.jwt.secret_key)}"
         )
+
+    _announce_owned_staging_root(session)
+
+
+def _announce_owned_staging_root(session) -> None:
+    """Announce this process's staging root through every available channel.
+
+    The terminal reporter is used when it is registered because it is the only
+    channel that is visible on a passing run; the logger line still reaches the
+    captured log when the reporter is absent or captures the output.
+    """
+    import logging
+
+    logger = logging.getLogger(__name__)
+    message = (
+        f"Test run {RUN_TOKEN} (worker {WORKER_SUFFIX or 'controller'}) owns "
+        f"upload staging root {TEST_RUN_ROOT}"
+    )
+    logger.info(message)
+
+    plugin_manager = getattr(getattr(session, "config", None), "pluginmanager", None)
+    terminal = (
+        plugin_manager.getplugin("terminalreporter")
+        if plugin_manager is not None
+        else None
+    )
+    if terminal is not None:
+        terminal.write_line(message)
 
 
 def _resolve_sweep_bases() -> tuple[Path, Path]:
@@ -303,13 +336,80 @@ def _sweep_is_confined() -> tuple[bool, str]:
     return True, ""
 
 
+def _staging_root_removal_refusal() -> str:
+    """Return why this run's staging root must not be removed, or ``""``.
+
+    The removal is destructive and recursive, so it is allowed only when the
+    configured base and the owned root are exactly what this process expects:
+
+    - the staging base still resolves to itself (a redirected temp directory is
+      refused, because its real target is unknown);
+    - the root still resolves to itself (a link or redirection is refused);
+    - the resolved root is a direct child of the resolved base (no component
+      escapes the base);
+    - the root's name is exactly ``_staging_directory_name(RUN_TOKEN,
+      WORKER_SUFFIX)``, so a sibling or another process's root is never a
+      candidate.
+    """
+    base = HARNESS_STAGING_BASE
+    root = TEST_RUN_ROOT
+
+    resolved_base = base.resolve()
+    if resolved_base != base:
+        return f"staging base {base} is redirected to {resolved_base}"
+
+    resolved_root = root.resolve()
+    if resolved_root != root:
+        return f"staging root {root} is redirected to {resolved_root}"
+
+    if resolved_root.parent != resolved_base:
+        return f"staging root {root} is not a direct child of {base}"
+
+    expected_name = _staging_directory_name(RUN_TOKEN, WORKER_SUFFIX)
+    if resolved_root.name != expected_name:
+        return f"staging root {root} is not named {expected_name}"
+
+    return ""
+
+
+def _remove_owned_staging_root() -> None:
+    """Remove exactly this process's staging tree, or refuse and log why.
+
+    Best-effort by design: a removal failure is logged and swallowed so the
+    database teardown that follows still runs. A hard kill never reaches this
+    code, so a leftover root remains a manual-recovery case.
+    """
+    import logging
+    import shutil
+
+    logger = logging.getLogger(__name__)
+
+    refusal = _staging_root_removal_refusal()
+    if refusal:
+        logger.warning("Refusing to remove upload staging root: %s", refusal)
+        return
+
+    try:
+        shutil.rmtree(TEST_RUN_ROOT)
+    except FileNotFoundError:
+        return
+    except Exception as error:
+        logger.warning(
+            "Failed to remove upload staging root %s: %s", TEST_RUN_ROOT, error
+        )
+        return
+
+    logger.info("Removed upload staging root %s", TEST_RUN_ROOT)
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Clean up temporary files after all tests complete.
 
     This hook ensures that temp files created during tests are cleaned up
     even if tests fail or are interrupted. Deletes all CSV files from the
     upload temp directory, but only after the guard proves both bases the
-    sweep reads are confined to this run's staging root.
+    sweep reads are confined to this run's staging root. The owned root itself
+    is then removed, and the database drop runs regardless of that outcome.
     """
     import logging
 
@@ -341,6 +441,7 @@ def pytest_sessionfinish(session, exitstatus):
         # Log cleanup failures but don't fail the test session
         logger.warning("Failed to clean up temp files after test session: %s", e)
 
+    _remove_owned_staging_root()
     _drop_test_database_if_owned()
 
 
