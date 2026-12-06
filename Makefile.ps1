@@ -1295,10 +1295,22 @@ function Invoke-ConfigCheck {
         $global:LASTEXITCODE = 1
         return
     }
+    # `--guarded` switches from the configuration/contract wrapper to the
+    # deployment verifier's guarded settings-resolution mode. It stays a host
+    # Python invocation: the mode reports `2` (unavailable) when libmagic is
+    # absent, which is the honest result on a host without the app dependency.
+    $guarded = ($Argv -contains '--guarded') -or ($Argv -contains '-Guarded')
     $scriptPath = Join-Path $PSScriptRoot '.ai/tools/config_check.py'
+    $guardedScriptPath = Join-Path $PSScriptRoot '.ai/tools/verify_deployment_config.py'
     Push-Location -LiteralPath $CheckoutRoot
     try {
-        uv run --no-sync python $scriptPath @Argv
+        if ($guarded) {
+            $forward = @($Argv | Where-Object { $_ -ne '--guarded' -and $_ -ne '-Guarded' })
+            uv run --no-sync python $guardedScriptPath guarded @forward
+        }
+        else {
+            uv run --no-sync python $scriptPath @Argv
+        }
     }
     finally {
         Pop-Location

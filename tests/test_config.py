@@ -4403,6 +4403,8 @@ class TestConfigCheckMakefileEntry:
         assert "'config-check'     { Invoke-ConfigCheck -Argv $Rest }" in makefile
         body = _function_body(makefile, "Invoke-ConfigCheck")
         assert "config_check.py" in body
+        assert "verify_deployment_config.py" in body
+        assert "--guarded" in body
         assert "uv run --no-sync python" in body
         assert "docker" not in body.lower()
 

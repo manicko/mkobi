@@ -1,8 +1,9 @@
-"""Read-only verification of configuration across three deployment layers.
+"""Read-only verification of configuration across four deployment layers.
 
-The configuration chain (tasks 217-229) has three distinguishable layers, and
+The configuration chain (tasks 217-229) has four distinguishable layers, and
 they fail differently: the *selected local inputs* can be invalid, the *rendered
-Compose document* can disagree between the API and the worker, and a *running
+Compose document* can disagree between the API and the worker, a *guarded tier*
+can refuse at settings resolution or application construction, and a *running
 deployment* can drift from the values that were rendered. This single command
 answers one question per layer and never writes to a deployment:
 
@@ -18,6 +19,11 @@ rendered
       `--env-file`; the sanitized API/worker policy, the derived member
       envelope, container resource bindings, and the same source-level schema
       targets
+guarded
+      the real ``Settings`` projection and the application factory for the
+      production and staging tiers: each sanitized environment is resolved in
+      its own subprocess with a temporary upload directory, positive cases must
+      be accepted and intentional negative cases must be refused
 runtime
       the actual containers of one **owned disposable** Compose project on the
       host: resource limits, projected policy, and PostgreSQL connection
@@ -27,7 +33,10 @@ runtime
 A render is a static projection of the tracked files plus synthetic inputs. It
 is *never* evidence of what a deployment is running, and the rendered report says
 so in its own words. Only ``runtime`` inspects a real deployment, and it inspects
-it read-only: nothing is started, stopped, created or changed.
+it read-only: nothing is started, stopped, created or changed. ``guarded`` does
+not touch a deployment either: it constructs the real settings object and the
+application factory against synthetic, sanitized environments inside subprocesses
+whose filesystem effects are confined to per-case temporary directories.
 
 Exit contract (the same one ``.ai/tools/run_dependency_scan.py`` exposes, L-13):
 
@@ -83,8 +92,9 @@ EXIT_USAGE = 3
 
 MODE_LOCAL = "local"
 MODE_RENDERED = "rendered"
+MODE_GUARDED = "guarded"
 MODE_RUNTIME = "runtime"
-MODES = (MODE_LOCAL, MODE_RENDERED, MODE_RUNTIME)
+MODES = (MODE_LOCAL, MODE_RENDERED, MODE_GUARDED, MODE_RUNTIME)
 
 STATUS_PASS = "pass"
 STATUS_FAIL = "fail"
@@ -118,6 +128,12 @@ _REDACTION_NOTE = (
     "Only MANAGED_BATCH__*, DATA__* and the six DATABASE__ connection controls are "
     "compared and reported. No secret value, no digest of a secret, no rendered "
     "document body and no capacity inferred from a RAM ratio is recorded."
+)
+
+_GUARDED_REDACTION_NOTE = (
+    "Guarded mode records only each case's decision, the stage that made it and "
+    "the tier. Synthetic credentials, resolved values, raw service environments "
+    "and rejected input values are never recorded."
 )
 
 # The two shared stacks that must never be inspected or addressed (R-13).
@@ -188,8 +204,9 @@ _SECRET_MARKERS: tuple[str, ...] = (
 )
 
 # Settings groups resolved by local mode, keyed by ENV prefix. Only the model
-# validators run; ``Settings()`` is never constructed (it would create the upload
-# directory and resolve secrets).
+# validators run here; local mode never constructs ``Settings`` (which would
+# create the upload directory and resolve secrets). Guarded mode is the only
+# mode that constructs the real object, and it does so in an isolated subprocess.
 SETTINGS_GROUPS: Mapping[str, tuple[str, str]] = {
     "MANAGED_BATCH__": ("managed_batch", "ManagedBatchSettings"),
     "DATABASE__": ("database", "DatabaseSettings"),
@@ -211,6 +228,143 @@ SYNTHETIC_INTERPOLATION: Mapping[str, str] = {
 }
 
 _CONTAINER_ORIGINS = (list, tuple, set, frozenset, dict)
+
+# --- Guarded mode vocabulary ------------------------------------------------
+
+GUARDED_ACCEPTED = "accepted"
+GUARDED_REFUSED = "refused"
+GUARDED_OUTCOMES = (GUARDED_ACCEPTED, GUARDED_REFUSED)
+GUARDED_TIERS = ("production", "staging")
+
+_GUARDED_RESULT_PREFIX = "MKOBI_GUARDED_PROBE="
+
+# Settings families whose ambient values are removed before a guarded probe, so
+# neither a developer shell nor the test image environment can change what the
+# real ``Settings`` object resolves. The list names the top-level groups, not a
+# regex, so an unrelated variable such as ``__PYVENV_LAUNCHER__`` survives.
+_GUARDED_NESTED_PREFIXES = (
+    "APP",
+    "EMAIL",
+    "DATABASE",
+    "JWT",
+    "UPLOAD",
+    "MANAGED_BATCH",
+    "DATA",
+    "FRONTEND",
+    "REDIS",
+    "LOGGING",
+    "CHARTS",
+)
+
+_GUARDED_TOP_LEVEL_NAMES = frozenset({
+    "ENV",
+    "DEBUG",
+    "CORS_ORIGINS",
+    "ADMIN_USERNAME",
+    "ADMIN_PASSWORD",
+    "LOGS_RETENTION_DAYS",
+    "STALE_FILE_THRESHOLD_HOURS",
+    "STALE_PROCESSING_TIMEOUT_MINUTES",
+    "STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS",
+    "RATE_LIMITER_FAIL_CLOSED",
+    "TEMP_PASSWORD_TTL_SECONDS",
+    "AUTO_MIGRATE",
+    "ALEMBIC_INI_PATH",
+    "RECREATE_TEST_DB",
+})
+
+# Synthetic, strong-looking credentials. They are not secrets and are never
+# recorded in the report; every per-case environment receives them so the
+# guarded validators are exercised rather than bypassed.
+_GUARDED_SYNTHETIC_CREDENTIALS: Mapping[str, str] = {
+    "DATABASE__PASSWORD": "G7nQ4wR2tY9uI5oP1aS8dF",
+    "DATABASE__ADMIN_PASSWORD": "H3jK6lZ9xC2vB5nM8qW1",
+    "JWT__SECRET_KEY": "guarded-verify-jwt-secret-0123456789abcdefABCDEF",
+    "ADMIN_USERNAME": "guarded-verify@mkobi.invalid",
+    "ADMIN_PASSWORD": "T5yU8iO2pA6sD9fG3hJ7",
+}
+
+_GUARDED_BASE_ENVIRONMENT: Mapping[str, str] = {
+    "CORS_ORIGINS": '["https://app.mkobi.invalid", "https://admin.mkobi.invalid"]',
+    "DEBUG": "false",
+    "LOGGING__LEVEL": "WARNING",
+    "LOGGING__JSON_LOGGING": "false",
+    **_GUARDED_SYNTHETIC_CREDENTIALS,
+}
+
+# Values that must never appear in a report even if a diagnostic echoed one.
+_GUARDED_REDACTED_VALUES: tuple[str, ...] = tuple(
+    _GUARDED_SYNTHETIC_CREDENTIALS.values()
+)
+
+# The probe runs in a fresh interpreter. It resolves the real settings object
+# first, then imports the application module and calls the factory. A dependency
+# that cannot be imported is ``unavailable``; only a settings/validator or
+# factory refusal is ``refused``. The only output is one prefixed JSON line with
+# no value from the resolved configuration.
+_GUARDED_PROBE_SCRIPT = '''
+import json
+import sys
+
+_PREFIX = "MKOBI_GUARDED_PROBE="
+
+
+def _emit(payload):
+    sys.stdout.write(_PREFIX + json.dumps(payload) + "\\n")
+    sys.stdout.flush()
+
+
+def _describe(exc):
+    return {"error_type": type(exc).__name__, "detail": str(exc)[:400]}
+
+
+def _run(tier):
+    payload = {"tier": tier}
+    try:
+        from mkobi.config import Settings
+
+        settings = Settings()
+    except ImportError as exc:
+        return {"outcome": "unavailable", "stage": "import", **_describe(exc)}
+    except Exception as exc:
+        return {"outcome": "refused", "stage": "settings", **_describe(exc)}
+
+    payload["environment"] = settings.environment.value
+    payload["requires_production_guards"] = bool(settings.requires_production_guards)
+    payload["cors_origins"] = len(settings.cors_origins)
+
+    try:
+        from mkobi.app import create_app
+    except ImportError as exc:
+        return {"outcome": "unavailable", "stage": "import", **_describe(exc)}
+    except Exception as exc:
+        return {"outcome": "unavailable", "stage": "import", **_describe(exc)}
+
+    try:
+        application = create_app()
+    except ImportError as exc:
+        return {"outcome": "unavailable", "stage": "factory", **payload, **_describe(exc)}
+    except Exception as exc:
+        return {"outcome": "refused", "stage": "factory", **payload, **_describe(exc)}
+
+    return {
+        "outcome": "accepted",
+        "stage": "factory",
+        "route_count": len(getattr(application, "routes", [])),
+        **payload,
+    }
+
+
+try:
+    _emit(_run(sys.argv[1] if len(sys.argv) > 1 else ""))
+except BaseException as exc:  # noqa: BLE001 - the probe must always answer
+    _emit({
+        "outcome": "unavailable",
+        "stage": "probe",
+        "error_type": type(exc).__name__,
+        "detail": str(exc)[:400],
+    })
+'''
 
 
 class UsageError(Exception):
@@ -264,6 +418,67 @@ class RuntimeExpectations:
     def has_capacity_expectation(self) -> bool:
         """Whether the PostgreSQL connection-capacity check was requested."""
         return self.app_replicas is not None and self.worker_replicas is not None
+
+
+@dataclass(frozen=True)
+class GuardedCase:
+    """One sanitized guarded-tier environment and the decision it must produce."""
+
+    id: str
+    tier: str
+    expectation: str
+    overlay: Mapping[str, str]
+
+    @property
+    def directory_name(self) -> str:
+        """Return a filesystem-safe per-case directory name."""
+        return self.id.replace(".", "-")
+
+
+# The matrix CI must prove for both guarded tiers. A positive case must be
+# accepted; each negative case must be refused. The empty-origin cases reach the
+# application factory (``Settings`` still accepts an empty list by design), so
+# they exercise the factory gate rather than only the model validators.
+_GUARDED_CASES: tuple[GuardedCase, ...] = (
+    GuardedCase(
+        "production.accept-explicit-origins", "production", GUARDED_ACCEPTED, {}
+    ),
+    GuardedCase(
+        "staging.accept-explicit-origins", "staging", GUARDED_ACCEPTED, {}
+    ),
+    GuardedCase(
+        "production.refuse-empty-origins",
+        "production",
+        GUARDED_REFUSED,
+        {"CORS_ORIGINS": "[]"},
+    ),
+    GuardedCase(
+        "staging.refuse-empty-origins",
+        "staging",
+        GUARDED_REFUSED,
+        {"CORS_ORIGINS": "[]"},
+    ),
+    GuardedCase(
+        "production.refuse-weak-database-password",
+        "production",
+        GUARDED_REFUSED,
+        {"DATABASE__PASSWORD": "postgres"},
+    ),
+    GuardedCase(
+        "staging.refuse-placeholder-jwt-secret",
+        "staging",
+        GUARDED_REFUSED,
+        {"JWT__SECRET_KEY": "change_me_use_openssl_rand_hex_32"},
+    ),
+    GuardedCase(
+        "production.refuse-placeholder-admin-password",
+        "production",
+        GUARDED_REFUSED,
+        {"ADMIN_PASSWORD": "CHANGE_ME_ADMIN_PASSWORD"},
+    ),
+)
+
+_GUARDED_CASE_IDS = tuple(case.id for case in _GUARDED_CASES)
 
 
 # ---------------------------------------------------------------------------
@@ -1161,6 +1376,242 @@ def _rendered_checks(
 
 
 # ---------------------------------------------------------------------------
+# Guarded mode: real settings resolution and application construction
+# ---------------------------------------------------------------------------
+
+
+def _is_application_environment_name(name: str) -> bool:
+    """Whether an ambient variable belongs to the application's configuration."""
+    upper = name.upper()
+    if upper in _GUARDED_TOP_LEVEL_NAMES or upper.endswith("_FILE"):
+        return True
+    if upper.startswith("COMPOSE_"):
+        return True
+    prefix, separator, _ = upper.partition("__")
+    return bool(separator) and prefix in _GUARDED_NESTED_PREFIXES
+
+
+def _guarded_environment(case: GuardedCase, upload_dir: Path) -> dict[str, str]:
+    """Return a clean per-case environment with synthetic settings and paths.
+
+    The ambient copy is filtered down to non-configuration variables (``PATH``,
+    the interpreter's own environment, terminal settings) so every case is
+    independent of the caller's shell. The upload directory and the working
+    directory are per-case temporary paths, which keeps both the settings
+    construction and the application factory from writing into the checkout.
+    """
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not _is_application_environment_name(name)
+    }
+    environment.update(_GUARDED_BASE_ENVIRONMENT)
+    environment["ENV"] = case.tier
+    environment["UPLOAD__TEMP_DIR"] = str(upload_dir)
+    environment.update(case.overlay)
+    return environment
+
+
+def _redact_guarded_detail(text: str) -> str:
+    """Strip synthetic credentials from one diagnostic and bound its length."""
+    redacted = " ".join(text.split())
+    for value in _GUARDED_REDACTED_VALUES:
+        redacted = redacted.replace(value, "[redacted]")
+    return redacted[:400]
+
+
+def _guarded_reason(result: Mapping[str, Any]) -> str:
+    """Summarise a probe result without ever echoing a resolved value."""
+    pieces: list[str] = []
+    if result.get("error_type"):
+        pieces.append(str(result["error_type"]))
+    if result.get("detail"):
+        pieces.append(_redact_guarded_detail(str(result["detail"])))
+    if result.get("exit_code") is not None:
+        pieces.append(f"exit {result['exit_code']}")
+    return "; ".join(pieces)
+
+
+def _parse_guarded_result(stdout: str) -> dict[str, Any] | None:
+    """Return the last prefixed probe payload, or ``None`` when none exists."""
+    for line in reversed(stdout.splitlines()):
+        if not line.startswith(_GUARDED_RESULT_PREFIX):
+            continue
+        try:
+            payload = json.loads(line[len(_GUARDED_RESULT_PREFIX) :])
+        except json.JSONDecodeError:
+            return None
+        return payload if isinstance(payload, dict) else None
+    return None
+
+
+def _guarded_evidence(
+    case: GuardedCase, expectation: str, result: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return the sanitized evidence record for one case; no values are copied."""
+    return {
+        "case": case.id,
+        "tier": case.tier,
+        "expected": expectation,
+        "outcome": str(result.get("outcome") or "unknown"),
+        "stage": str(result.get("stage") or "unknown"),
+        "requires_production_guards": result.get("requires_production_guards"),
+    }
+
+
+def _evaluate_guarded_case(
+    case: GuardedCase, result: Mapping[str, Any], *, expectation: str
+) -> Check:
+    """Turn one probe payload into a verdict against the required decision."""
+    check_id = f"guarded.{case.id}"
+    outcome = str(result.get("outcome") or "")
+    stage = str(result.get("stage") or "unknown")
+
+    if outcome == "unavailable":
+        reason = _guarded_reason(result)
+        return Check(
+            check_id,
+            STATUS_UNAVAILABLE,
+            "not evaluated: "
+            + (reason or "a required dependency is unavailable"),
+        )
+    if outcome not in GUARDED_OUTCOMES:
+        return Check(
+            check_id,
+            STATUS_UNAVAILABLE,
+            f"not evaluated: the probe returned an unknown outcome at {stage}",
+        )
+
+    environment = result.get("environment")
+    guards = result.get("requires_production_guards")
+    if outcome == GUARDED_ACCEPTED:
+        if environment != case.tier:
+            return Check(
+                check_id,
+                STATUS_FAIL,
+                f"the factory accepted the {environment!r} tier, expected {case.tier}",
+            )
+        if guards is not True:
+            return Check(
+                check_id,
+                STATUS_FAIL,
+                "the factory accepted a guarded tier with the runtime guards disabled",
+            )
+    elif stage == "factory":
+        # Settings resolved before the factory decided; the posture it selected
+        # must still be the guarded one, or the refusal proved the wrong thing.
+        if environment != case.tier:
+            return Check(
+                check_id,
+                STATUS_FAIL,
+                f"the factory decided for the {environment!r} tier, expected {case.tier}",
+            )
+        if guards is not True:
+            return Check(
+                check_id,
+                STATUS_FAIL,
+                "the factory decided for a guarded tier with the runtime guards disabled",
+            )
+
+    if outcome != expectation:
+        reason = _guarded_reason(result)
+        detail = f"required {expectation} but the {stage} stage was {outcome}"
+        return Check(
+            check_id, STATUS_FAIL, detail + (f" ({reason})" if reason else "")
+        )
+
+    if expectation == GUARDED_REFUSED:
+        detail = f"the {stage} stage refused the sanitized {case.tier} environment"
+        reason = _guarded_reason(result)
+        if reason:
+            detail += f" ({reason})"
+        return Check(check_id, STATUS_PASS, detail)
+    origins = result.get("cors_origins")
+    return Check(
+        check_id,
+        STATUS_PASS,
+        f"the factory accepted the sanitized {case.tier} environment"
+        + (f" with {origins} origin(s)" if isinstance(origins, int) else ""),
+    )
+
+
+def _run_guarded_case(
+    case: GuardedCase,
+    *,
+    expectation: str,
+    runner: ProcessRunner,
+    root: Path,
+) -> tuple[Check, dict[str, Any]]:
+    """Run one case in its own subprocess and evaluate the observed decision."""
+    directory = root / case.directory_name
+    directory.mkdir(parents=True, exist_ok=True)
+    environment = _guarded_environment(case, directory / "uploads")
+    try:
+        code, stdout, _stderr = runner(
+            [sys.executable, "-c", _GUARDED_PROBE_SCRIPT, case.tier],
+            env=environment,
+            cwd=directory,
+        )
+    except OSError as exc:
+        result: dict[str, Any] = {
+            "outcome": "unavailable",
+            "stage": "spawn",
+            "error_type": exc.__class__.__name__,
+        }
+    else:
+        parsed = _parse_guarded_result(stdout)
+        result = (
+            parsed
+            if parsed is not None
+            else {"outcome": "unavailable", "stage": "spawn", "exit_code": code}
+        )
+    return (
+        _evaluate_guarded_case(case, result, expectation=expectation),
+        _guarded_evidence(case, expectation, result),
+    )
+
+
+def _selected_guarded_cases(options: argparse.Namespace) -> list[GuardedCase]:
+    """Return the cases selected by the optional tier and case filters."""
+    return [
+        case
+        for case in _GUARDED_CASES
+        if (options.guarded_tier is None or case.tier == options.guarded_tier)
+        and (options.guarded_case is None or case.id == options.guarded_case)
+    ]
+
+
+def _guarded_checks(
+    options: argparse.Namespace, *, runner: ProcessRunner
+) -> tuple[list[Check], list[str], dict[str, Any]]:
+    """Resolve real settings and build the application for every guarded case."""
+    checks: list[Check] = []
+    cases: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="mkobi-guarded-verify-") as directory:
+        root = Path(directory)
+        for case in _selected_guarded_cases(options):
+            expectation = options.guarded_require or case.expectation
+            check, evidence = _run_guarded_case(
+                case,
+                expectation=expectation,
+                runner=runner,
+                root=root,
+            )
+            checks.append(check)
+            cases.append(evidence)
+    observations = [
+        "Each case ran in its own subprocess with a clean environment, a per-case "
+        "temporary working directory and a temporary upload directory; no "
+        "deployment was inspected and nothing in the checkout was written.",
+        "Synthetic credentials, resolved values and raw service environments are "
+        "never recorded: only the decision, its stage and the tier are reported.",
+        "A missing application dependency (for example libmagic) or a probe that "
+        "cannot start is unavailable, never a pass.",
+    ]
+    return checks, observations, {"cases": cases}
+
+
+# ---------------------------------------------------------------------------
 # Runtime mode
 # ---------------------------------------------------------------------------
 
@@ -1586,11 +2037,39 @@ def _build_parser() -> _UsageParser:
         prog="verify_deployment_config.py",
         description=(
             "Read-only verification of deployment configuration "
-            "(local, rendered, runtime)."
+            "(local, rendered, guarded, runtime)."
         ),
         allow_abbrev=False,
     )
     parser.add_argument("mode", choices=MODES, help="Verification layer to inspect.")
+    parser.add_argument(
+        "-Tier",
+        "--tier",
+        dest="guarded_tier",
+        choices=GUARDED_TIERS,
+        default=None,
+        help="Restrict guarded mode to one tier.",
+    )
+    parser.add_argument(
+        "-Case",
+        "--case",
+        dest="guarded_case",
+        choices=_GUARDED_CASE_IDS,
+        default=None,
+        metavar="CASE",
+        help="Run one guarded case from the matrix.",
+    )
+    parser.add_argument(
+        "-Require",
+        "--require",
+        dest="guarded_require",
+        choices=GUARDED_OUTCOMES,
+        default=None,
+        help=(
+            "Diagnostic override: require the selected guarded case(s) to be "
+            "accepted or refused regardless of their declared expectation."
+        ),
+    )
     parser.add_argument(
         "-Output",
         "--output",
@@ -1694,6 +2173,21 @@ def _parse_expected_environment(entries: Sequence[str]) -> dict[str, str]:
     return expectations
 
 
+def _validate_guarded_selection(options: argparse.Namespace) -> None:
+    """Refuse a guarded selection that names no case or crosses tiers."""
+    if _selected_guarded_cases(options):
+        return
+    if options.guarded_case is not None and options.guarded_tier is not None:
+        case_tier = {case.id: case.tier for case in _GUARDED_CASES}.get(
+            options.guarded_case
+        )
+        raise UsageError(
+            f"-Case {options.guarded_case!r} belongs to the {case_tier!r} tier, "
+            f"not {options.guarded_tier!r}"
+        )
+    raise UsageError("no guarded case matches the requested selection")
+
+
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     """Parse ``argv`` and validate mode-specific requirements."""
     options = _build_parser().parse_args(argv)
@@ -1708,6 +2202,24 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "pool_size": options.pool_size,
         "max_overflow": options.max_overflow,
     }
+    guarded_flags = [
+        flag
+        for flag, value in (
+            ("-Tier", options.guarded_tier),
+            ("-Case", options.guarded_case),
+            ("-Require", options.guarded_require),
+        )
+        if value is not None
+    ]
+    if options.mode != MODE_GUARDED:
+        if guarded_flags:
+            raise UsageError(
+                f"{options.mode} mode does not resolve guarded tiers; remove "
+                + ", ".join(guarded_flags)
+            )
+    else:
+        _validate_guarded_selection(options)
+
     if options.mode != MODE_RUNTIME:
         supplied = sorted(name for name, value in runtime_only.items() if value is not None)
         if options.expected_env or supplied:
@@ -1782,6 +2294,12 @@ def _scope_note(mode: str) -> str:
     """Return the honest scope statement for one mode."""
     if mode == MODE_RENDERED:
         return _RENDER_SCOPE_NOTE
+    if mode == MODE_GUARDED:
+        return (
+            "Constructs the real Settings projection and exercises the application "
+            "factory for the production and staging tiers, each case in its own "
+            "clean subprocess with synthetic inputs. No deployment was inspected."
+        )
     if mode == MODE_RUNTIME:
         return (
             "The named owned project's actual containers were inspected read-only; "
@@ -1813,7 +2331,11 @@ def _build_report(
         "generated_at": _utc_stamp(now),
         "git_revision": revision,
         "scope": _scope_note(options.mode),
-        "redaction": _REDACTION_NOTE,
+        "redaction": (
+            _GUARDED_REDACTION_NOTE
+            if options.mode == MODE_GUARDED
+            else _REDACTION_NOTE
+        ),
         "checks": [
             {"id": check.id, "status": check.status, "detail": check.detail}
             for check in checks
@@ -1831,6 +2353,8 @@ def _run(
         checks, observations, evidence = _local_checks(repo_root)
     elif options.mode == MODE_RENDERED:
         checks, observations, evidence = _rendered_checks(repo_root, runner=runner)
+    elif options.mode == MODE_GUARDED:
+        checks, observations, evidence = _guarded_checks(options, runner=runner)
     else:
         checks, observations, evidence = _runtime_checks(options, runner=runner)
 

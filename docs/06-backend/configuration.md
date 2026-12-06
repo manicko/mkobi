@@ -232,17 +232,20 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 
 `.\Makefile.ps1 config-check` is a standalone drift check. It is deliberately
 **not** part of the `check` aggregate, whose composition is frozen, and it adds
-no required development variable. Both lanes share the exit contract of `scan`
+no required development variable. The lanes share the exit contract of `scan`
 and `verify_deployment_config.py`.
 
 Run every command from the repository root. The Makefile wrapper calls
-`uv run --no-sync python .ai/tools/config_check.py`; the product — lane
-semantics, guard inventory and exit codes — lives in that host-runnable tool.
+`uv run --no-sync python .ai/tools/config_check.py` for the offline and contracts
+lanes, and `uv run --no-sync python .ai/tools/verify_deployment_config.py
+guarded` for `--guarded`; the product — lane semantics, guard inventory and exit
+codes — lives in those host-runnable tools.
 
 | Lane | Command | Environment | Proves |
 | --- | --- | --- | --- |
 | Offline | `.\Makefile.ps1 config-check --offline` | Host only: no Docker, no services, no `.env`. Needs Python with the locked dependencies (the worktree `.venv`) and a full checkout. | Task 229's catalog/ENV-reference `--check`, the committed `.ai/context/openapi.json` (canonical form and projected bounds), the committed `constraints.ts` projection, generated-module headers, the `MANAGED_BATCH__*` consumer projection in `docker/docker-compose.yml`, the batch DTO member bound, and the known hardcoded upload limits. |
 | Contracts | `.\Makefile.ps1 config-check --contracts` | Docker engine plus the pinned `test-app` image; host Node 24 / npm 11 with the frontend dependencies installed (`.\Makefile.ps1 fe-install`). | `.ai/context/openapi.json` equals the live application (export check inside `test-app`), and `frontend/src/shared/api/generated/api.ts` plus `constraints.ts` equal what the committed document generates (`npm --prefix frontend run check`). The `test-app` image carries no Node runtime, so the export half runs in the image and the projection half runs on the host Node toolchain. |
+| Guarded | `.\Makefile.ps1 config-check --guarded` | A Python environment where the application imports, including its hard `libmagic` dependency (the `test-app` image in CI; the mode reports `2`, never a pass, when the dependency is absent). | The real `Settings` projection and the application factory decide the production and staging tiers: sanitized strong synthetic credentials and an explicit origin list are accepted, while empty origins, a weak database password and shipped placeholder secrets are refused. Each case runs in a clean subprocess with a temporary upload directory; no secret or resolved value is recorded. |
 
 Guards are scoped to the policy copies and projections made configurable by
 tasks 217–235; there is no blanket numeric-literal ban. Documented exceptions:
@@ -259,27 +262,35 @@ base deployment file is a required consumer projection.
 | `0` | Every requested check completed and found no drift. |
 | `1` | Every requested check completed and at least one drift/finding was reported. |
 | `2` | Unavailable: a required check could not be performed, so the result is never clean. Includes a missing Docker engine, missing image, missing host Node/`frontend/node_modules`, or a partial checkout for the offline lane. |
-| `3` | Usage error (no lane, both lanes, or an unknown argument). |
+| `3` | Usage error (no lane, conflicting lanes, or an unknown argument). |
 
 Precedence is `2 -> 1 -> 0`. The tool has no "skipped" status: a lane that
 cannot run is `2`, and a skipped required step is never counted as a pass.
 
 ### Handoff for hosted qualification (tasks 210 and 234)
 
-Both lanes are read-only and publish their verdict on stdout, one line per
-check, followed by `verdict: <clean|findings|unavailable> (exit <code>)`.
+Every lane is read-only. The offline and contracts lanes publish their verdict
+on stdout, one line per check, followed by
+`verdict: <clean|findings|unavailable> (exit <code>)`; the guarded lane publishes
+the deployment verifier's sanitized JSON report.
 
-- **Commands and working directory.** Run `.\Makefile.ps1 config-check --offline`
-  and `.\Makefile.ps1 config-check --contracts` from the repository root. The
-  equivalent direct form is
-  `uv run --no-sync python .ai/tools/config_check.py <lane>`.
+- **Commands and working directory.** Run `.\Makefile.ps1 config-check --offline`,
+  `.\Makefile.ps1 config-check --contracts` and
+  `.\Makefile.ps1 config-check --guarded` from the repository root. The
+  equivalent direct forms are
+  `uv run --no-sync python .ai/tools/config_check.py <lane>` for the first two and
+  `uv run --no-sync python .ai/tools/verify_deployment_config.py guarded`.
 - **Required tools.** Offline: the repository `.venv` (locked dependencies,
   including `PyYAML`) and a full checkout. Contracts: the Docker engine, the
   pinned `test-app` image built from `docker/docker-compose.test.yml`, Node 24 /
-  npm 11 and `frontend/node_modules`.
+  npm 11 and `frontend/node_modules`. Guarded: a Python environment that can
+  import the application, including its hard `libmagic` dependency (the
+  `test-app` image in CI).
 - **Lane split.** Offline needs no Docker. Contracts requires Docker and is `2`
   when the engine is unavailable; the OpenAPI export must run in `test-app`
-  because the Windows host cannot import `mkobi.main` (no `libmagic`).
+  because the Windows host cannot import `mkobi.main` (no `libmagic`). Guarded is
+  the only lane that constructs real `Settings` and the app factory; without
+  `libmagic` it is `2`, never a pass.
 - **Outcome vocabulary for CI receipts.** `1` is a genuine drift/finding with
   actionable output; `2` is an environment or input problem (never a clean
   result); `3` is a caller error. There is no skip/pass conflation: do not treat

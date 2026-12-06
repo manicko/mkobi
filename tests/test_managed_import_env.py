@@ -797,12 +797,16 @@ def test_shipped_capacity_values_fit_the_loader_ceiling() -> None:
 
 # --- deployment configuration verification (task 230) -----------------------
 #
-# ``.ai/tools/verify_deployment_config.py`` has three modes whose exit codes are
-# the product. The offline cases below inject one process seam (the same
+# ``.ai/tools/verify_deployment_config.py`` has four modes whose exit codes are
+# the product: ``local``, ``rendered``, ``guarded`` and ``runtime``. The offline
+# cases below inject one process seam (the same
 # ``(argv, env=..., cwd=...) -> (code, stdout, stderr)`` shape the scan wrapper
-# uses), so rendering and runtime inspection are distinguished without a Docker
-# daemon. The one real-CLI case is skipped where ``docker`` is absent, and a skip
-# is never counted as a pass.
+# uses), so rendering, guarded settings resolution and runtime inspection are
+# distinguished without a Docker daemon. ``guarded`` runs the real settings
+# object and application factory in a subprocess, so its offline cases answer
+# the probe with synthetic payloads; the real matrix runs in CI (and in the
+# ``test-app`` image where libmagic is present). The one real-CLI case is
+# skipped where ``docker`` is absent, and a skip is never counted as a pass.
 
 _VERIFIER_PATH = _REPO_ROOT / ".ai" / "tools" / "verify_deployment_config.py"
 
@@ -1353,3 +1357,218 @@ def test_verifier_rendered_uses_the_real_compose_cli() -> None:
     verifier = _load_verifier()
 
     assert verifier.main(["rendered"], repo_root=_REPO_ROOT) == 0
+
+
+class _GuardedRunner:
+    """Answer the guarded probe from the sanitized per-case environment.
+
+    It reproduces the contract of the real subprocess: a strong sanitized
+    environment is accepted; an empty origin list, a weak database password or a
+    shipped placeholder secret is refused. ``unavailable`` simulates the missing
+    libmagic import the host reports, so the unavailable path is exercised
+    without the dependency.
+    """
+
+    def __init__(
+        self, *, unavailable: bool = False, accept_everything: bool = False
+    ) -> None:
+        self.unavailable = unavailable
+        self.accept_everything = accept_everything
+        self.arguments: list[list[str]] = []
+        self.calls: list[dict[str, str]] = []
+        self.directories: list[Path] = []
+
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+    ) -> tuple[int, str, str]:
+        environment = dict(env or {})
+        self.arguments.append(list(argv))
+        self.calls.append(environment)
+        self.directories.append(Path(cwd) if cwd is not None else Path())
+        tier = str(environment.get("ENV", ""))
+        if self.unavailable:
+            payload: dict[str, Any] = {
+                "outcome": "unavailable",
+                "stage": "import",
+                "error_type": "ImportError",
+                "detail": "failed to find libmagic",
+            }
+        elif self.accept_everything or self._accepted(environment):
+            payload = {
+                "outcome": "accepted",
+                "stage": "factory",
+                "environment": tier,
+                "requires_production_guards": True,
+                "cors_origins": 2,
+            }
+        else:
+            payload = {
+                "outcome": "refused",
+                "stage": self._stage(environment),
+                "environment": tier,
+                "requires_production_guards": True,
+                "error_type": "ValidationError",
+                "detail": "the sanitized value was refused",
+            }
+        line = f"MKOBI_GUARDED_PROBE={json.dumps(payload)}\n"
+        return 0, line, ""
+
+    @staticmethod
+    def _accepted(environment: dict[str, str]) -> bool:
+        jwt = str(environment.get("JWT__SECRET_KEY", "")).lower()
+        admin = str(environment.get("ADMIN_PASSWORD", "")).lower()
+        return (
+            environment.get("CORS_ORIGINS") != "[]"
+            and environment.get("DATABASE__PASSWORD") != "postgres"
+            and not jwt.startswith("change_me")
+            and not admin.startswith("change_me")
+        )
+
+    @staticmethod
+    def _stage(environment: dict[str, str]) -> str:
+        return "factory" if environment.get("CORS_ORIGINS") == "[]" else "settings"
+
+
+def test_verifier_guarded_runs_the_matrix_in_clean_per_case_environments(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Both guarded tiers are accepted and every intentional negative refused."""
+    runner = _GuardedRunner()
+
+    exit_code = verifier.main(["guarded"], process_runner=runner, repo_root=_REPO_ROOT)
+
+    report = _report(capsys)
+    assert exit_code == 0
+    assert report["verdict"] == "clean"
+    statuses = _statuses(report)
+    assert statuses["guarded.production.accept-explicit-origins"] == "pass"
+    assert statuses["guarded.staging.accept-explicit-origins"] == "pass"
+    assert statuses["guarded.production.refuse-empty-origins"] == "pass"
+    assert statuses["guarded.staging.refuse-empty-origins"] == "pass"
+    assert statuses["guarded.production.refuse-weak-database-password"] == "pass"
+    probe_indices = [
+        index
+        for index, arguments in enumerate(runner.arguments)
+        if arguments[0] == sys.executable
+    ]
+    assert len(probe_indices) == len(verifier._GUARDED_CASES)
+    for index in probe_indices:
+        environment = runner.calls[index]
+        directory = runner.directories[index]
+        assert environment["ENV"] in {"production", "staging"}
+        assert environment["UPLOAD__TEMP_DIR"] == str(directory / "uploads")
+        assert set(environment) >= {"CORS_ORIGINS", "DEBUG"}
+
+
+def test_verifier_guarded_scrubs_ambient_configuration_and_secrets(
+    verifier: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No caller configuration or secret reaches a case subprocess or the report."""
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("DATABASE__PASSWORD", "caller-db-secret-value")
+    monkeypatch.setenv("JWT__SECRET_KEY", "caller-jwt-secret-value")
+    monkeypatch.setenv("ADMIN_PASSWORD", "caller-admin-secret-value")
+    runner = _GuardedRunner()
+
+    exit_code = verifier.main(
+        ["guarded", "-Tier", "production"],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+
+    printed = capsys.readouterr().out
+    assert exit_code == 0
+    assert "caller-db-secret-value" not in printed
+    assert "caller-jwt-secret-value" not in printed
+    assert "caller-admin-secret-value" not in printed
+    synthetic = verifier._GUARDED_SYNTHETIC_CREDENTIALS
+    probe_environments = [
+        environment
+        for arguments, environment in zip(
+            runner.arguments, runner.calls, strict=True
+        )
+        if arguments[0] == sys.executable
+    ]
+    # Each negative case is allowed to overlay exactly its own credential.
+    deliberate_overlays = {
+        "DATABASE__PASSWORD": "postgres",
+        "JWT__SECRET_KEY": "change_me_use_openssl_rand_hex_32",
+        "ADMIN_PASSWORD": "CHANGE_ME_ADMIN_PASSWORD",
+    }
+    assert probe_environments
+    for environment in probe_environments:
+        assert environment["ENV"] == "production"
+        for key, value in synthetic.items():
+            assert environment[key] in {value, deliberate_overlays.get(key)}, key
+
+
+def test_verifier_guarded_a_wrongly_accepted_negative_case_is_a_finding(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A negative case the factory accepts is a finding, not a pass."""
+    runner = _GuardedRunner(accept_everything=True)
+
+    exit_code = verifier.main(
+        ["guarded", "-Case", "production.refuse-empty-origins"],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+
+    report = _report(capsys)
+    assert exit_code == 1
+    assert report["verdict"] == "findings"
+    check = next(
+        item
+        for item in report["checks"]
+        if item["id"] == "guarded.production.refuse-empty-origins"
+    )
+    assert check["status"] == "fail"
+    assert "required refused" in check["detail"]
+
+
+def test_verifier_guarded_a_missing_dependency_is_unavailable(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A probe that cannot import the application is unavailable, never clean."""
+    runner = _GuardedRunner(unavailable=True)
+
+    exit_code = verifier.main(["guarded"], process_runner=runner, repo_root=_REPO_ROOT)
+
+    report = _report(capsys)
+    assert exit_code == 2
+    assert report["verdict"] == "unavailable"
+    assert set(_statuses(report).values()) == {"unavailable"}
+    assert "libmagic" in next(iter(report["checks"]))["detail"]
+
+
+def test_verifier_guarded_refuses_a_cross_tier_selection(
+    verifier: types.ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A case cannot be run outside its own tier; the selection is a usage error."""
+    runner = _GuardedRunner()
+
+    exit_code = verifier.main(
+        [
+            "guarded",
+            "-Tier",
+            "staging",
+            "-Case",
+            "production.accept-explicit-origins",
+        ],
+        process_runner=runner,
+        repo_root=_REPO_ROOT,
+    )
+
+    assert exit_code == 3
+    assert runner.calls == []
+    assert capsys.readouterr().out == ""

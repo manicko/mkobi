@@ -311,23 +311,31 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/d
 ## Verify Configuration Across Deployment Layers (Read-Only)
 
 `.ai/tools/verify_deployment_config.py` is the single verification entry point.
-It has three modes, one exit contract and no write path: a render is parsed and
-discarded, and runtime mode only reads container metadata and one
+It has four modes, one exit contract and no write path: a render is parsed and
+discarded, guarded mode builds settings and the app factory only inside
+temporary subprocesses, and runtime mode only reads container metadata and one
 `SHOW max_connections`. It never mutates Compose state.
 
 | Mode | Runs on | Inspects |
 | --- | --- | --- |
 | `local` | host (or any Python env where `mkobi` is importable) | the selected `MANAGED_BATCH__*`/`DATABASE__*`/`DATA__*`/`UPLOAD__*` values from the process environment and `.env`, the pinned migration head, the migration-vs-ORM CHECK targets, and the broker delivery-grace relation |
 | `rendered` | host with the Docker Compose CLI (no daemon) | the base, base+dev and base+production renders with synthetic interpolation values and an empty `--env-file`: API/worker policy agreement, the derived member envelope, container resource bindings and the same schema targets |
+| `guarded` | host or container **with libmagic** | the real `Settings` projection and the application factory for production and staging, each case in a clean subprocess with synthetic credentials, an explicit origin list and a temporary upload directory. Positive cases must be accepted; intentional negative cases must be refused. A missing dependency is `2`, never a pass |
 | `runtime` | **host only**, against one owned disposable project | that project's actual containers: resource limits, projected policy, and PostgreSQL connection capacity when replica/pool inputs are supplied |
 
 ```powershell
 uv run --no-sync python .ai/tools/verify_deployment_config.py local
 uv run --no-sync python .ai/tools/verify_deployment_config.py rendered
+uv run --no-sync python .ai/tools/verify_deployment_config.py guarded
 uv run --no-sync python .ai/tools/verify_deployment_config.py runtime `
   -Project mkobi-config-verify -Service rq-worker `
   -ExpectedMemoryBytes 536870912 -ExpectedMemorySwapBytes 1073741824 -ExpectedCpus 0.5
 ```
+
+On a host without libmagic (for example the Windows development host) the
+guarded mode reports `2` (unavailable) for every case that must construct the
+application; the CI `ci-config` job runs it in the pinned `test-app` image, where
+the dependency is present.
 
 Exit codes are the scan contract: `0` every requested check passed, `1` at least
 one finding, `2` unavailable (a required check could not run, so the result is
@@ -341,9 +349,11 @@ container (it has `network_mode: none` and no Docker socket), and compares the
 containers against expectations you supply (the rendered report's sanitized
 policy, the B07 table, or `-ExpectedEnv KEY=VALUE`).
 
-Redaction: only `MANAGED_BATCH__*`, `DATA__*` and the six `DATABASE__` connection
-controls are compared or reported. No secret, no digest of a secret, no rendered
-document body and no capacity derived from a RAM ratio is recorded.
+Redaction: `local`, `rendered` and `runtime` compare or report only
+`MANAGED_BATCH__*`, `DATA__*` and the six `DATABASE__` connection controls.
+`guarded` records only each case's decision, the stage that made it and the
+tier. No secret, no digest of a secret, no synthetic or resolved value, no
+rendered document body and no capacity derived from a RAM ratio is recorded.
 
 ## Free-Space Preflight
 

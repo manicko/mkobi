@@ -867,13 +867,17 @@ this section records the deployment consequence and the gate that keeps it true.
 ### Configuration Verification (Read-Only)
 
 Before and after a deployment, `.ai/tools/verify_deployment_config.py` verifies
-configuration across three layers and never writes to one. Precede each command
+configuration across four layers and never writes to one. Precede each command
 with `uv run --no-sync python`:
 
 - `... local` — are the selected inputs valid, is the schema target current, does
   the delivery grace cover the statement timeout?
 - `... rendered` — do base, base+dev and base+production project the same
   API/worker policy? A render is **not** deployed proof.
+- `... guarded` — do production and staging resolve the real settings projection
+  and does the application factory accept a sanitized strong configuration while
+  refusing empty origins and weak credentials? It needs libmagic and reports `2`,
+  never a pass, when it is absent.
 - `... runtime -Project <owned> ... -ExpectedMemoryBytes <n> [-ExpectedEnv K=V]` —
   do the running containers match the supplied resource, policy and
   connection-capacity expectations?
@@ -881,13 +885,16 @@ with `uv run --no-sync python`:
 Exit codes are the shared contract: `0` clean, `1` finding, `2` unavailable
 (never clean, including a skipped runtime lane), `3` usage. `runtime` runs on the
 host only, refuses the shared `mkobi`/`mkobi-test` projects and is never run in
-the `tools` container, which has no Docker socket. Only `MANAGED_BATCH__*`,
-`DATA__*` and the six `DATABASE__` connection controls are compared or reported:
-no secret and no RAM-ratio capacity appears. See
+the `tools` container, which has no Docker socket. The guarded lane constructs
+synthetic settings in isolated subprocesses and records only each decision; no
+credential or resolved value appears. `local`/`rendered` compare only
+`MANAGED_BATCH__*`, `DATA__*` and the six `DATABASE__` connection controls, so no
+secret and no RAM-ratio capacity appears. See
 [Import Capacity and Container Resources](../11-guides/docker-capacity.md#verify-configuration-across-deployment-layers-read-only).
 
 Configuration and client-contract drift use a separate read-only lane, `.\Makefile.ps1 config-check`
-(`--offline` on the host, `--contracts` in the pinned image); see [Configuration](../06-backend/configuration.md#configuration-and-contract-checks).
+(`--offline` on the host, `--contracts` in the pinned image, `--guarded` for the
+settings-resolution matrix); see [Configuration](../06-backend/configuration.md#configuration-and-contract-checks).
 
 ### Capacity Register
 

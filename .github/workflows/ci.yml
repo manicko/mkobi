@@ -248,6 +248,18 @@ jobs:
           uv run --no-sync python .ai/tools/verify_deployment_config.py rendered \
             --output "${RUNNER_TEMP:-/tmp}/config-rendered.json"
 
+      # The guarded lane constructs the real `Settings` object and runs the
+      # application factory for both guarded tiers, so it runs in the pinned
+      # `test-app` image where libmagic (a hard startup dependency) is present.
+      # Its inputs are synthetic; the report never records a credential, a
+      # resolved value or a raw service environment.
+      - name: Resolve guarded-tier settings (synthetic inputs)
+        if: always()
+        run: |
+          docker compose -p mkobi-test -f docker/docker-compose.test.yml \
+            run --rm --no-deps test-app \
+            python .ai/tools/verify_deployment_config.py guarded
+
       - name: Tear down the test stack
         if: always()
         run: |
