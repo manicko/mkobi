@@ -111,7 +111,7 @@ class TestCSVLoaderLoadCSV:
         assert df.shape[0] == 2
 
     def test_load_csv_missing_required_columns(self, tmp_path: Path) -> None:
-        """Test loading CSV raises error when required columns missing."""
+        """A missing required column is a typed VALIDATION_ERROR (DP-209)."""
         csv_content = b"name,value\nItem1,100\n"
         csv_file = tmp_path / "test.csv"
         csv_file.write_bytes(csv_content)
@@ -119,8 +119,33 @@ class TestCSVLoaderLoadCSV:
         config = LoaderConfig(required_columns=["id", "name"])
         loader = CSVLoader(config=config)
 
-        with pytest.raises(ValueError, match="Missing required columns"):
+        with pytest.raises(AppException) as exc_info:
             loader.load_csv(csv_file)
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert "id" in exc_info.value.detail
+
+    def test_missing_required_columns_keeps_validation_error_through_classifier(
+        self, tmp_path: Path
+    ) -> None:
+        """The typed source failure keeps VALIDATION_ERROR at the boundary.
+
+        The worker classifier is type-first, so the code decided by the loader is
+        the code reported for the run -- not the generic PROCESSING_FAILED the
+        retired substring table used to avoid by matching the message text.
+        """
+        from mkobi.workers.data_worker import _map_processing_error_to_code
+
+        csv_file = tmp_path / "test.csv"
+        csv_file.write_bytes(b"name,value\nItem1,100\n")
+        loader = CSVLoader(config=LoaderConfig(required_columns=["id", "name"]))
+
+        with pytest.raises(AppException) as exc_info:
+            loader.load_csv(csv_file)
+
+        assert (
+            _map_processing_error_to_code(exc_info.value)
+            == ErrorCode.VALIDATION_ERROR.value
+        )
 
     def test_load_csv_file_not_found(self):
         """Test loading CSV raises error for non-existent file."""
@@ -172,9 +197,9 @@ class TestCSVLoaderFileValidation:
         """Test file size validation fails for large file.
 
         The ceiling is raised as an ``AppException`` carrying
-        ``ErrorCode.FILE_TOO_LARGE`` so the worker's classifier uses its
-        code-first branch; the message keeps the "File too large" prefix for the
-        substring fallback.
+        ``ErrorCode.FILE_TOO_LARGE``, which the worker's type-first classifier
+        reports directly; the "File too large" wording is operator-facing prose,
+        not a classification input.
         """
         csv_content = b"d" * 100  # 100 bytes
         csv_file = tmp_path / "test.csv"

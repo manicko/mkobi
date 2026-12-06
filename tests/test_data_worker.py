@@ -1855,10 +1855,12 @@ class TestDataWorker:
 class TestProcessingErrorClassification:
     """Classification of processing failures by the worker's error mapper.
 
-    The mapper is code-first: an exception carrying a usable ``ErrorCode`` is
-    classified by that code. Only exceptions with no usable code (a driver's
-    ``SQLAlchemyError``, a Polars exception, a bare ``ValueError``) fall through
-    to the documented substring table and then to the default.
+    The mapper is type-first: an exception carrying a usable ``ErrorCode`` is
+    classified by that code (DP-209). A code-less exception (a driver's
+    ``SQLAlchemyError``, a Polars exception, a bare ``ValueError``) degrades to
+    the single generic ``PROCESSING_FAILED`` fallback; a contended rebuild is
+    reported as ``PROCESSING_IN_PROGRESS`` and a missing input file as
+    ``FILE_UPLOAD_ERROR``. No substring table over exception text remains.
     """
 
     @staticmethod

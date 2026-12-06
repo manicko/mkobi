@@ -250,6 +250,17 @@ class CSVLoader:
 
         Unlike the legacy scan builder, this boundary never collects raw rows.
         Gzip validation reaches every member's EOF within the exact byte ceiling.
+
+        Failure-class decision for the managed path: the internal shape checks
+        below (an unsupported encoding, missing required source columns) raise a
+        local ``ValueError`` that is deliberately converted, right here, into
+        ``AppException(VALIDATION_ERROR)``. The managed preparation caller
+        (``data/processing/package_batch.py::prepare_member``) re-raises that
+        class unchanged and only translates ``FILE_TOO_LARGE``. So the managed
+        path reports the same ``VALIDATION_ERROR`` class the legacy loader now
+        raises for missing required columns; no new managed failure semantic is
+        introduced. That conversion is pinned by
+        ``tests/dashboard_packages/test_batch_lazy_loader.py::test_missing_source_and_schema_remain_explicit``.
         """
         try:
             if not file_path.exists():
@@ -266,6 +277,9 @@ class CSVLoader:
                                  has_header=has_header, infer_schema=False)
             names = set(source.collect_schema().names())
             if set(self.config.required_columns) - names:
+                # Internal trigger only: the handler below converts this (and the
+                # encoding check) into the managed path's VALIDATION_ERROR class,
+                # matching the legacy loader. It never escapes as a ValueError.
                 raise ValueError("Missing required managed source columns")
             return source, expanded
         except (_PolarsPanicException, *_MALFORMED_ARCHIVE_ERRORS) as exc:
@@ -386,10 +400,10 @@ class CSVLoader:
     ) -> None:
         """Raise the classified FILE_TOO_LARGE error for an oversized file.
 
-        The message keeps the established "File too large" prefix so the
-        substring fallback in ``_map_processing_error_to_code`` still classifies
-        it, while the ``AppException``'s code makes the code-first branch of that
-        classifier the one that actually applies.
+        The ``AppException``'s ``FILE_TOO_LARGE`` code is the one the type-first
+        boundary classifiers report; no message-text matching is relied on. The
+        detail keeps the established "File too large" wording as operator-facing
+        prose only.
 
         Args:
             file_path: Path to the offending file.
@@ -569,11 +583,20 @@ class CSVLoader:
     def _validate_required_columns(self, df: pl.DataFrame) -> None:
         """Validate presence of required columns.
 
+        A missing required column is a known validation failure, so it raises a
+        typed ``AppException`` (``VALIDATION_ERROR``) rather than a bare
+        ``ValueError``. The boundary classifiers are type-first (DP-209), so the
+        code decided here is the code reported through admission and the
+        background worker. The detail names the missing columns only and never
+        carries file contents.
+
         Args:
             df: DataFrame to check.
 
         Raises:
-            ValueError: If required columns are missing.
+            AppException: With ``ErrorCode.VALIDATION_ERROR`` when one or more
+                configured required columns are absent from the frame; the detail
+                names the missing columns.
         """
         missing_columns = [
             col for col in self.config.required_columns if col not in df.columns
@@ -584,7 +607,10 @@ class CSVLoader:
                 f"Missing required columns: {', '.join(missing_columns)}"
             )
             logger.error(error_msg)
-            raise ValueError(error_msg)
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail=error_msg,
+            )
 
         logger.debug("All required columns present")
 
