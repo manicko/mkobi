@@ -213,11 +213,11 @@ Status legend: `pending | in_progress | done | blocked`.
 | 1.3 | done | bfc12a3e, a71d55fc, c0bac954 | Post-routing SPA fallback on `router.default`; METHOD_NOT_ALLOWED 405 + `Allow` forwarding; OpenAPI/frontend contracts regenerated; validator reviewed (blocker cleared). |
 | 1.4 | done | 4713cf5d | Startup sequence corrected (no stale Step 5), PostgreSQL advisory lock described; single-process topology reflected. |
 | 1.5 | done | 35e46cf2, 041d783f | Canonical template `.codex/templates/audit-findings.md`, zone + taxonomy + disambiguator rules aligned; phase 01 raw locators/scope/grouping fixed; validated reports untouched. |
-| 2.1 | pending | | |
-| 2.2 | pending | | |
-| 2.3 | pending | | |
-| 2.4 | pending | | |
-| 2.5 | pending | | |
+| 2.1 | done | 38737aee | `hide_input_in_errors=True`; nested+after-validator redaction proven; no-op DB password validator removed; guards intact. |
+| 2.2 | done | 4a2fa550 | Public `requires_production_guards`; staging+production CORS gate; dev/test unchanged; model-only empty-origin construction retained; catalog regenerated. |
+| 2.3 | done | 9acb5754 | Template renamed `.env.production.example`; live path anchored-ignored; rotated log untracked; `*.log.*`/`data/logs/`; tests/docs updated. |
+| 2.4 | done | 51d6a65a | Missing/directory/unreadable secret warnings without path/secret; charts marked reserved/unused; credential doc corrected; catalog regenerated. |
+| 2.5 | done | d53b3703 | Guarded verifier mode (real Settings/create_app, clean subprocess, synthetic creds, +/− cases, exit 2 unavailable); CI + Makefile wired; existing modes preserved. |
 | 10.1 | pending | | |
 | 10.2 | pending | | |
 | 10.3 | pending | | |
