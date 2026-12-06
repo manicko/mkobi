@@ -50,16 +50,26 @@ def calculate_aggregations(
     """
     logger.info("Starting aggregation calculation")
     result = df
+    produced_columns: list[str] = []
 
     # Grouping and base aggregations
     if groupby and aggregations:
         logger.debug("Grouping by: %s", groupby)
         result = _apply_groupby_aggregations(result, groupby, aggregations)
+        produced_columns = _aggregation_aliases(aggregations)
 
     # YoY calculation
     if yoy_config:
         logger.debug("YoY calculation: %s", yoy_config)
-        result = _calculate_yoy(result, **yoy_config)
+        # ``yoy_config`` is splatted, so the declared grain travels under its own
+        # keyword: it must never collide with a configured ``group_cols``, which
+        # keeps precedence over the inferred entity. Mapping unpacking (not
+        # ``dict()``) keeps a model -- which is not a mapping -- a loud error.
+        yoy_kwargs = {**yoy_config}
+        if groupby:
+            yoy_kwargs.setdefault("declared_group_cols", list(groupby))
+        yoy_kwargs.setdefault("produced_columns", produced_columns)
+        result = _calculate_yoy(result, **yoy_kwargs)
 
     # Share calculation
     if share_config:
@@ -107,6 +117,39 @@ def aggregate_data(
     return results
 
 
+def _aggregation_alias(aggregation: Any) -> str | None:
+    """Return the output column name one aggregation config produces.
+
+    Args:
+        aggregation: An aggregation config (``AggregationConfig`` or dict).
+
+    Returns:
+        str | None: The alias, or the ``<column>_<function>`` default.
+    """
+    if isinstance(aggregation, dict):
+        column = aggregation.get("column")
+        function = aggregation.get("function")
+        alias = aggregation.get("alias")
+    else:
+        column = getattr(aggregation, "column", None)
+        function = getattr(aggregation, "function", None)
+        alias = getattr(aggregation, "alias", None)
+    return alias or f"{column}_{function}"
+
+
+def _aggregation_aliases(aggregations: list[Any]) -> list[str]:
+    """Return the output column names a list of aggregations produces.
+
+    Args:
+        aggregations: Aggregation configs (``AggregationConfig`` objects or dicts).
+
+    Returns:
+        list[str]: The produced column names.
+    """
+    aliases = (_aggregation_alias(aggregation) for aggregation in aggregations)
+    return [alias for alias in aliases if alias]
+
+
 def _apply_groupby_aggregations(
     df: pl.DataFrame,
     groupby: list[str],
@@ -128,11 +171,9 @@ def _apply_groupby_aggregations(
         if isinstance(agg, dict):
             column = agg.get("column")
             func_str = agg.get("function")
-            alias = agg.get("alias", f"{column}_{func_str}")
         else:
             column = getattr(agg, 'column', None)
             func_str = getattr(agg, 'function', None)
-            alias = getattr(agg, 'alias', None) or f"{column}_{func_str}"
 
         try:
             func_enum = AggregationFunctionEnum(func_str) if isinstance(func_str, str) else func_str
@@ -144,10 +185,71 @@ def _apply_groupby_aggregations(
             logger.warning("Unsupported aggregation function: %s", func_enum)
             continue
 
-        expr = AGG_FUNC_MAP[func_enum](column).alias(alias)
+        expr = AGG_FUNC_MAP[func_enum](column).alias(_aggregation_alias(agg))
         agg_exprs.append(expr)
 
     return df.group_by(groupby).agg(agg_exprs)
+
+
+def _resolve_yoy_shift_columns(
+    df: pl.DataFrame,
+    *,
+    year_column: str,
+    value_column: str,
+    month_column: str | None,
+    alias: str,
+    percent_alias: str | None,
+    group_cols: list[str] | None,
+    declared_group_cols: list[str] | None,
+    produced_columns: list[str] | None,
+) -> list[str]:
+    """Resolve the columns a YoY value is shifted within.
+
+    Precedence, highest first:
+
+    1. Explicit ``group_cols`` -- the configured entity wins over any inference.
+    2. The declared group-by (``declared_group_cols``) minus the configured year,
+       value, month and alias columns. The declared grain decides identity, so a
+       second numeric column in the frame cannot fragment the series.
+    3. Leftover frame columns, excluding the configured columns and the aggregate
+       columns the aggregation step produced. Only a caller that declares no
+       grain reaches this fallback.
+
+    An empty result means no entity remains and the caller compares the frame
+    wide. ``month_column`` is always a shift key when configured.
+
+    Args:
+        df: Frame the value is shifted in.
+        year_column: Column name containing year.
+        value_column: Column name containing value.
+        month_column: Column name containing month, if configured.
+        alias: Name of the resulting YoY column.
+        percent_alias: Reserved percentage alias; never an entity.
+        group_cols: Explicitly configured entity columns.
+        declared_group_cols: Group-by columns declared to the aggregation step.
+        produced_columns: Aggregate columns produced by the aggregation step.
+
+    Returns:
+        list[str]: Columns to shift within, in sort order.
+    """
+    if group_cols:
+        entity_cols = list(group_cols)
+    else:
+        excluded = {year_column, value_column, month_column, alias, percent_alias}
+        if declared_group_cols is not None:
+            candidates = declared_group_cols
+        else:
+            candidates = list(df.columns)
+            excluded.update(produced_columns or ())
+        entity_cols = [
+            column
+            for column in candidates
+            if column in df.columns and column not in excluded
+        ]
+
+    if month_column:
+        return [month_column, *entity_cols]
+    return entity_cols
 
 
 def _calculate_yoy(
@@ -158,53 +260,51 @@ def _calculate_yoy(
     month_column: str | None = None,
     alias: str = "yoy",
     percent_alias: str | None = None,
+    declared_group_cols: list[str] | None = None,
+    produced_columns: list[str] | None = None,
 ) -> pl.DataFrame:
     """Calculate Year-over-Year growth.
 
     The growth is always computed against the **same entity's** previous period,
-    never the globally preceding row. When ``group_cols`` is supplied the entity
-    is the group; when it is absent the entity is whatever identifies a series --
-    any column that is neither the year, the value nor the shift key. That
-    discovers the entity columns from the frame itself so the per-entity
-    arithmetic is correct without a configuration key. ``month_column`` shifts
-    within the month and the discovered entity columns.
+    never the globally preceding row. An explicit ``group_cols`` is the entity.
+    Otherwise the entity is inferred from ``declared_group_cols`` (the aggregation
+    grain) minus the configured year, value, month and alias columns, so the
+    declared grain -- not whatever columns happen to remain -- decides identity.
+    Aggregate columns produced by the aggregation step are never entities. Only a
+    frame with no declared grain falls back to discovering the entity from its
+    leftover columns. ``month_column`` shifts within the month and the entity
+    columns. When no entity remains the series is compared frame wide.
 
     Args:
         df: Source DataFrame.
         year_column: Column name containing year.
         value_column: Column name containing value.
-        group_cols: List of grouping columns (dimensions).
+        group_cols: Explicitly configured entity columns (highest precedence).
         month_column: Column name containing month.
         alias: Name of resulting YoY column.
         percent_alias: Reserved; not used by this implementation.
+        declared_group_cols: Group-by columns declared to the aggregation step.
+        produced_columns: Aggregate columns produced by the aggregation step.
 
     Returns:
         pl.DataFrame: DataFrame with YoY column.
     """
-    sort_cols = [year_column]
-    if month_column:
-        sort_cols.append(month_column)
-    if group_cols:
-        sort_cols.extend(group_cols)
+    shift_group_cols = _resolve_yoy_shift_columns(
+        df,
+        year_column=year_column,
+        value_column=value_column,
+        month_column=month_column,
+        alias=alias,
+        percent_alias=percent_alias,
+        group_cols=group_cols,
+        declared_group_cols=declared_group_cols,
+        produced_columns=produced_columns,
+    )
 
+    sort_cols = list(dict.fromkeys([year_column, *shift_group_cols]))
     result = df.sort(sort_cols)
 
-    # Columns that are neither the year, the value nor the month are entity
-    # identifiers (the group-less case): shift within them so each entity's YoY
-    # is taken against its own previous period. With ``group_cols`` supplied they
-    # are the shift keys unchanged.
-    if group_cols:
-        shift_group_cols = list(group_cols)
-    else:
-        shift_group_cols = [
-            column
-            for column in df.columns
-            if column not in {year_column, value_column, month_column}
-        ]
-
     if month_column:
-        shift_group_cols = [month_column, *shift_group_cols]
-
         result = result.with_columns([
             pl.col(value_column).shift(1).over(shift_group_cols).alias("__prev_value"),
             pl.col(year_column).shift(1).over(shift_group_cols).alias("__prev_year"),

@@ -1125,6 +1125,184 @@ class TestGroupLessYoyIsPerEntity:
         assert by_entity["B"] == pytest.approx(50.0)
 
 
+class TestYoyFromDeclaredGroupBy:
+    """DP-203: the entity comes from the declared group-by, not leftover columns.
+
+    ``_calculate_yoy`` used to discover its entity from whatever columns remained
+    in the frame, so a second aggregate fragmented the series into one-row groups.
+    ``calculate_aggregations`` now threads the declared grain through, the
+    configured time and alias columns are subtracted, and produced aggregate
+    columns are never entities.
+    """
+
+    def test_two_aggregates_yield_per_entity_change_with_inferred_keys(self):
+        """A second aggregate does not become part of the inferred entity."""
+        df = pl.DataFrame({
+            "year": [2022, 2023, 2022, 2023],
+            "region": ["N", "N", "S", "S"],
+            "revenue": [100, 150, 200, 400],
+            "profit": [10, 15, 20, 40],
+        })
+
+        result = calculate_aggregations(
+            df,
+            groupby=["year", "region"],
+            aggregations=[
+                {"column": "revenue", "function": "sum"},
+                {"column": "profit", "function": "sum"},
+            ],
+            yoy_config={"year_column": "year", "value_column": "revenue_sum"},
+        )
+
+        by_entity = {
+            (row["year"], row["region"]): row["yoy"]
+            for row in result.to_dicts()
+        }
+        # Each region is its own entity: N +50%, S +100%. Fragmenting on
+        # ``profit_sum`` would leave every value null.
+        assert by_entity[(2022, "N")] is None
+        assert by_entity[(2023, "N")] == pytest.approx(50.0)
+        assert by_entity[(2022, "S")] is None
+        assert by_entity[(2023, "S")] == pytest.approx(100.0)
+
+    def test_group_less_yoy_is_not_fragmented_by_a_second_aggregate(self):
+        """A time-only grain leaves no entity; the produced columns stay out."""
+        df = pl.DataFrame({
+            "year": [2022, 2023, 2024],
+            "revenue": [100, 150, 300],
+            "profit": [10, 20, 40],
+        })
+
+        result = calculate_aggregations(
+            df,
+            groupby=["year"],
+            aggregations=[
+                {"column": "revenue", "function": "sum"},
+                {"column": "profit", "function": "sum"},
+            ],
+            yoy_config={"year_column": "year", "value_column": "revenue_sum"},
+        )
+
+        by_year = {row["year"]: row["yoy"] for row in result.to_dicts()}
+        # No entity remains, so the frame-wide order decides: +50%, +100%.
+        assert by_year[2022] is None
+        assert by_year[2023] == pytest.approx(50.0)
+        assert by_year[2024] == pytest.approx(100.0)
+
+    def test_explicit_group_cols_takes_precedence_over_declared_group_by(self):
+        """A configured ``group_cols`` wins over the inferred grain."""
+        df = pl.DataFrame({
+            "year": [2022, 2023, 2022, 2023],
+            "region": ["R1", "R1", "R2", "R2"],
+            "entity": ["A", "B", "B", "A"],
+            "revenue": [100, 300, 200, 400],
+        })
+
+        result = calculate_aggregations(
+            df,
+            groupby=["year", "region", "entity"],
+            aggregations=[{"column": "revenue", "function": "sum"}],
+            yoy_config={
+                "year_column": "year",
+                "value_column": "revenue_sum",
+                "group_cols": ["entity"],
+            },
+        )
+
+        by_entity = {
+            (row["year"], row["entity"]): row["yoy"]
+            for row in result.to_dicts()
+        }
+        # Entity A: 100 -> 400 = +300%, B: 200 -> 300 = +50%. The declared grain
+        # (region, entity) would have split every entity into one-row groups.
+        assert by_entity[(2022, "A")] is None
+        assert by_entity[(2023, "A")] == pytest.approx(300.0)
+        assert by_entity[(2022, "B")] is None
+        assert by_entity[(2023, "B")] == pytest.approx(50.0)
+
+    def test_time_only_grain_with_month_stays_month_scoped(self):
+        """A time-only grain keeps the month shift and nulls a two-year gap."""
+        df = pl.DataFrame({
+            "year": [2021, 2023, 2022, 2023],
+            "month": [1, 1, 2, 2],
+            "revenue": [100, 200, 100, 150],
+            "profit": [10, 20, 10, 15],
+        })
+
+        result = calculate_aggregations(
+            df,
+            groupby=["year", "month"],
+            aggregations=[
+                {"column": "revenue", "function": "sum"},
+                {"column": "profit", "function": "sum"},
+            ],
+            yoy_config={
+                "year_column": "year",
+                "value_column": "revenue_sum",
+                "month_column": "month",
+            },
+        )
+
+        by_period = {
+            (row["year"], row["month"]): row["yoy"]
+            for row in result.to_dicts()
+        }
+        # Month 1 jumps 2021 -> 2023 (not a one-year comparison): null.
+        assert by_period[(2021, 1)] is None
+        assert by_period[(2023, 1)] is None
+        # Month 2 has a genuine previous year: +50%.
+        assert by_period[(2022, 2)] is None
+        assert by_period[(2023, 2)] == pytest.approx(50.0)
+
+    def test_entity_without_a_comparable_period_stays_null(self):
+        """An absent previous year is a meaningful null, not a neighbour's value."""
+        df = pl.DataFrame({
+            "year": [2022, 2023, 2023],
+            "region": ["N", "N", "S"],
+            "revenue": [100, 150, 200],
+        })
+
+        result = calculate_aggregations(
+            df,
+            groupby=["year", "region"],
+            aggregations=[{"column": "revenue", "function": "sum"}],
+            yoy_config={"year_column": "year", "value_column": "revenue_sum"},
+        )
+
+        by_entity = {
+            (row["year"], row["region"]): row["yoy"]
+            for row in result.to_dicts()
+        }
+        assert by_entity[(2022, "N")] is None
+        assert by_entity[(2023, "N")] == pytest.approx(50.0)
+        # S exists only in 2023: no comparable period.
+        assert by_entity[(2023, "S")] is None
+
+    def test_produced_columns_are_not_entities_in_leftover_discovery(self):
+        """With no declared grain, produced aggregate columns are not entities."""
+        frame = pl.DataFrame({
+            "year": [2022, 2023, 2022, 2023],
+            "region": ["N", "N", "S", "S"],
+            "revenue_sum": [100, 150, 200, 300],
+            "profit_sum": [10, 15, 20, 30],
+        })
+
+        result = _calculate_yoy(
+            frame,
+            year_column="year",
+            value_column="revenue_sum",
+            produced_columns=["revenue_sum", "profit_sum"],
+        )
+
+        by_entity = {
+            row["region"]: row["yoy"]
+            for row in result.to_dicts()
+            if row["yoy"] is not None
+        }
+        # Fragmenting on ``profit_sum`` would leave every value null.
+        assert by_entity == {"N": pytest.approx(50.0), "S": pytest.approx(50.0)}
+
+
 class TestCalculateAggregationsDictShape:
     """DP-009: the plain-dict contract of ``calculate_aggregations`` is unchanged.
 
