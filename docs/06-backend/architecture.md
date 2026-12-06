@@ -280,7 +280,13 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
 
 `httpx` is a **test-tier** contract (used by `tests/conftest.py` and the API test modules), not an application dependency, and is gated at neither entrypoint.
 
-**Hand-over `HO-7` — `pyproject.toml` is not reconciled with the gate (owned by phase 01).** Trimming the gate above did not trim the manifest, and the two now disagree. `pyproject.toml` still declares `plotly` and `tenacity` as runtime dependencies with zero references anywhere in `src/`, `tests/`, `docker/` or `alembic/`, and declares `httpx` as a runtime dependency while it is in fact the test-tier contract above. Alongside those, the manifest carries `requests` (unused, `httpx` is the HTTP client in use), `pyjwt` alongside `python-jose` (the project signs with `python-jose`), and `asgiref` in a stack with no Django. None of this is corrected here: the dependency surface is phase 01's, and a trimmed gate is not a trimmed manifest.
+**`HO-7` resolved — the dependency manifest and the gate agree.** `pyproject.toml` no longer
+declares `plotly`, `httpx`, `requests`, `asgiref`, `pyjwt` or `tenacity` as runtime dependencies.
+`httpx` is a `[dependency-groups].dev` entry because the tests import it directly, while `requests`
+is not declared in `dev` and is reachable only through the dev chain
+`testcontainers -> docker -> requests`. `python-jose` stays: `jose` is the JWT library the
+application imports. `tests/test_runtime_manifest.py` pins the manifest to the `src/` import graph,
+so a re-added distribution with a real importer fails the suite.
 
 ### Step 2: Database Connectivity Check
 
