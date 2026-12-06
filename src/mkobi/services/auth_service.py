@@ -30,7 +30,12 @@ from mkobi.interfaces.repository_interfaces import (
 )
 from mkobi.interfaces.service_interfaces import IAuthService
 from mkobi.utils.exceptions import AppException
-from mkobi.utils.validators import EMAIL_REGEX, canonical_email, validate_password_or_raise
+from mkobi.utils.validators import (
+    EMAIL_REGEX,
+    canonical_email,
+    validate_password_or_raise,
+    validate_user_role,
+)
 from mkobi.models.enums import ErrorCode, RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
 
@@ -107,27 +112,6 @@ class AuthService(IAuthService):
         self.config = config
         self.blocked_domains_set = set(domain.lower() for domain in config.email.blocked_domains)
 
-    def _validate_role(self, role: str) -> None:
-        """Validate that role is allowed.
-
-        Args:
-            role: User role to validate.
-
-        Raises:
-            ValueError: If role is not in allowed list.
-        """
-        try:
-            UserRole(role)
-        except ValueError as err:
-            logger.error(
-                "Invalid role",
-                extra={"role": role, "allowed_roles": [e.value for e in UserRole]},
-            )
-            raise ValueError(
-                f"Invalid role: '{role}'. "
-                f"Allowed values: {', '.join([e.value for e in UserRole])}"
-            ) from err
-
     def _validate_email_format(self, email: str) -> str:
         """Validate email format using regular expression.
 
@@ -195,7 +179,7 @@ class AuthService(IAuthService):
                 password does not meet strength requirements,
                 or user already exists.
         """
-        self._validate_role(role)
+        validate_user_role(role)
         self._validate_email_format(email)
         email = canonical_email(email)
         validate_password_or_raise(password)

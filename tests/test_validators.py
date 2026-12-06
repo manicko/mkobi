@@ -2,10 +2,8 @@
 
 Tests:
 - Password strength validation (including the bcrypt byte budget)
-- Role validation
-- UUID validation
-- String validation
-- raise_if_invalid function
+- User-role validation
+- Account-identity canonicalization
 
 Email-format validation is exercised through ``AuthService`` (see
 ``tests/test_auth_service.py``); the shared pattern is ``validators.EMAIL_REGEX``.
@@ -16,137 +14,41 @@ import pytest
 from mkobi.models.enums import UserRole
 from mkobi.utils.validators import (
     canonical_email,
-    raise_if_invalid,
     validate_password_or_raise,
-    validate_role,
-    validate_string,
-    validate_uuid,
+    validate_user_role,
 )
 from mkobi.core.security import MAX_PASSWORD_LENGTH
 
 
-class TestValidateRole:
-    """Tests for validate_role function."""
+class TestValidateUserRole:
+    """Tests for the raising validate_user_role function."""
 
-    def test_validate_admin_role(self):
-        """Test admin role returns True."""
-        assert validate_role("admin") is True
+    @pytest.mark.parametrize("member", list(UserRole))
+    def test_each_role_string_is_accepted_and_returned(self, member: UserRole):
+        """Every declared role value is accepted and mapped to its member."""
+        assert validate_user_role(member.value) is member
 
-    def test_validate_editor_role(self):
-        """Test editor role returns True."""
-        assert validate_role("editor") is True
+    @pytest.mark.parametrize("member", list(UserRole))
+    def test_each_role_member_passes_through_unchanged(self, member: UserRole):
+        """Every declared role member is accepted and returned unchanged."""
+        assert validate_user_role(member) is member
 
-    def test_validate_viewer_role(self):
-        """Test viewer role returns True."""
-        assert validate_role("viewer") is True
-
-    def test_validate_role_with_enum(self):
-        """Test UserRole enum returns True."""
-        assert validate_role(UserRole.ADMIN) is True
-        assert validate_role(UserRole.EDITOR) is True
-        assert validate_role(UserRole.VIEWER) is True
-
-    def test_validate_invalid_role(self):
-        """Test invalid role returns False."""
-        assert validate_role("superadmin") is False
-
-    def test_validate_invalid_role_empty(self):
-        """Test empty role returns False."""
-        assert validate_role("") is False
-
-
-class TestValidateUuid:
-    """Tests for validate_uuid function."""
-
-    def test_validate_valid_uuid(self):
-        """Test valid UUID returns True."""
-        assert validate_uuid("550e8400-e29b-41d4-a716-446655440000") is True
-
-    def test_validate_valid_uuid_generated(self):
-        """Test generated UUID returns True."""
-        from uuid import uuid4
-        test_uuid = str(uuid4())
-        assert validate_uuid(test_uuid) is True
-
-    def test_validate_invalid_uuid(self):
-        """Test invalid UUID returns False."""
-        assert validate_uuid("not-a-uuid") is False
-
-    def test_validate_invalid_uuid_partial(self):
-        """Test partial UUID returns False."""
-        assert validate_uuid("550e8400-e29b-41d4") is False
-
-    def test_validate_invalid_uuid_empty(self):
-        """Test empty string returns False."""
-        assert validate_uuid("") is False
-
-
-class TestValidateString:
-    """Tests for validate_string function."""
-
-    def test_validate_valid_string(self):
-        """Test valid string returns True."""
-        assert validate_string("hello") is True
-
-    def test_validate_string_min_length(self):
-        """Test string meets min length returns True."""
-        assert validate_string("hello", min_length=3) is True
-
-    def test_validate_string_too_short(self):
-        """Test string shorter than min length returns False."""
-        assert validate_string("hi", min_length=3) is False
-
-    def test_validate_string_max_length(self):
-        """Test string within max length returns True."""
-        assert validate_string("hello", max_length=10) is True
-
-    def test_validate_string_too_long(self):
-        """Test string longer than max length returns False."""
-        assert validate_string("hello world", max_length=5) is False
-
-    def test_validate_string_required_empty(self):
-        """Test required empty string returns False."""
-        assert validate_string("", required=True) is False
-
-    def test_validate_string_optional_empty(self):
-        """Test optional empty string returns True."""
-        assert validate_string("", required=False) is True
-
-    def test_validate_string_none_required(self):
-        """Test None with required=True returns False."""
-        assert validate_string(None, required=True) is False
-
-    def test_validate_string_none_optional(self):
-        """Test None with required=False returns True."""
-        assert validate_string(None, required=False) is True
-
-    def test_validate_string_not_string(self):
-        """Test non-string value returns False."""
-        assert validate_string(12345) is False
-
-
-class TestRaiseIfInvalid:
-    """Tests for raise_if_invalid function."""
-
-    def test_raise_if_invalid_condition_true(self):
-        """Test no exception raised when condition is True."""
-        raise_if_invalid(True, "error")  # Should not raise
-
-    def test_raise_if_invalid_condition_false(self):
-        """Test exception raised when condition is False."""
-        with pytest.raises(ValueError):
-            raise_if_invalid(False, "error message")
-
-    def test_raise_if_invalid_custom_exception(self):
-        """Test custom exception type can be raised."""
-        with pytest.raises(TypeError):
-            raise_if_invalid(False, "custom error", exception_type=TypeError)
-
-    def test_raise_if_invalid_message_content(self):
-        """Test exception message is correct."""
+    def test_invalid_role_string_raises_with_message_shape(self):
+        """An unknown role string raises with the published message shape."""
+        allowed = ", ".join(member.value for member in UserRole)
         with pytest.raises(ValueError) as exc_info:
-            raise_if_invalid(False, "test error message")
-        assert "test error message" in str(exc_info.value)
+            validate_user_role("superadmin")
+        assert str(exc_info.value) == (
+            f"Invalid role: 'superadmin'. Allowed values: {allowed}"
+        )
+
+    def test_empty_role_string_raises_with_message_shape(self):
+        """An empty role string raises with the published message shape."""
+        allowed = ", ".join(member.value for member in UserRole)
+        with pytest.raises(ValueError) as exc_info:
+            validate_user_role("")
+        assert str(exc_info.value) == f"Invalid role: ''. Allowed values: {allowed}"
+
 
 class TestValidatePasswordOrRaise:
     """Tests for validate_password_or_raise function."""
@@ -313,6 +215,7 @@ class TestFormContractServiceBoundaries:
             RegisterRequest(email="user@example.com", password="12345678")
         with pytest.raises(ValidationError):
             RegisterRequest(email="user@example.com", password="abcdefgh")
+
 
 class TestCanonicalEmail:
     """Tests for the single account-identity normalization rule."""

@@ -27,31 +27,6 @@ from mkobi.utils.validators import canonical_email
 logger = logging.getLogger(__name__)
 
 
-# Allowed roles in the system (defined in UserRole)
-def _validate_role(role: UserRole) -> None:
-    """Validate that role is allowed.
-
-    Args:
-        role: User role to check.
-
-    Raises:
-        ValueError: If role is not in the allowed list.
-    """
-    try:
-        # role is already UserRole, so no need to validate, but keep for safety
-        UserRole(role)
-    except ValueError as err:
-        logger.error(
-            "Invalid role: '%s'. Allowed roles: %s",
-            role,
-            sorted([e.value for e in UserRole]),
-        )
-        raise ValueError(
-            f"Invalid role: '{role}'. "
-            f"Allowed values: {', '.join(sorted([e.value for e in UserRole]))}"
-        ) from err
-
-
 async def _enforce_last_active_admin(
     db: AsyncSession,
     user_repo: IUserRepository,

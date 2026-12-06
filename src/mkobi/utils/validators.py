@@ -1,14 +1,14 @@
 """Utilities for data validation.
 
-Provides the email-format pattern and functions for checking roles, UUIDs,
-strings and password strength. Used for centralized validation throughout the
+Provides the shared email-format pattern, the single canonical account-identity
+rule, the published and enforced password policy, and the one raising validator
+for the user-role vocabulary. Used for centralized validation throughout the
 application.
 """
 
 import logging
 import re
 from typing import Any
-from uuid import UUID
 
 from mkobi.models.enums import UserRole
 
@@ -78,104 +78,33 @@ def canonical_email(value: str) -> str:
     return value.strip().lower()
 
 
-def validate_role(role: str | UserRole) -> bool:
-    """Check if role is valid.
+def validate_user_role(role: str | UserRole) -> UserRole:
+    """Validate a role against the user-role vocabulary and return the member.
 
     Args:
-        role: Role to validate (string or UserRole).
+        role: Role to validate, as a raw string or an existing ``UserRole``.
 
     Returns:
-        True if role is valid, False otherwise.
+        The ``UserRole`` member corresponding to ``role``.
+
+    Raises:
+        ValueError: If ``role`` is not a valid user role.
 
     Example:
-        >>> validate_role("admin")
-        True
-        >>> validate_role("invalid_role")
-        False
+        >>> validate_user_role("admin")
+        <UserRole.ADMIN: 'admin'>
     """
     try:
-        if isinstance(role, UserRole):
-            return True
-        UserRole(role)
-        return True
-    except (ValueError, TypeError):
-        logger.warning("Invalid role: %s", role)
-        return False
-
-
-def validate_uuid(uuid_str: str) -> bool:
-    """Check if string is a valid UUID.
-
-    Args:
-        uuid_str: String to validate.
-
-    Returns:
-        True if string is a valid UUID, False otherwise.
-
-    Example:
-        >>> validate_uuid("550e8400-e29b-41d4-a716-446655440000")
-        True
-        >>> validate_uuid("not-a-uuid")
-        False
-    """
-    try:
-        UUID(uuid_str)
-        return True
-    except (ValueError, AttributeError):
-        logger.warning("Invalid UUID: %s", uuid_str)
-        return False
-
-
-def validate_string(
-    value: str,
-    min_length: int = 0,
-    max_length: int | None = None,
-    required: bool = True,
-) -> bool:
-    """Check string against criteria.
-
-    Args:
-        value: String to validate.
-        min_length: Minimum string length.
-        max_length: Maximum string length (None - no limit).
-        required: Whether field is required.
-
-    Returns:
-        True if string is valid, False otherwise.
-
-    Example:
-        >>> validate_string("hello", min_length=1, max_length=10)
-        True
-        >>> validate_string("", required=True)
-        False
-    """
-    if value is None:
-        if required:
-            logger.warning("String is required but None was received")
-            return False
-        return True
-
-    if not isinstance(value, str):
-        logger.warning("Value is not a string: %s", type(value))
-        return False
-
-    if required and len(value) == 0:
-        logger.warning("String cannot be empty")
-        return False
-
-    if len(value) < min_length:
-        logger.warning(
-            "String too short: %s < %s", len(value), min_length
+        return UserRole(role)
+    except ValueError as err:
+        logger.error(
+            "Invalid role",
+            extra={"role": role, "allowed_roles": [e.value for e in UserRole]},
         )
-        return False
-
-    if max_length is not None and len(value) > max_length:
-        logger.warning(
-            "String too long: %s > %s", len(value), max_length
-        )
-        return False
-
-    return True
+        raise ValueError(
+            f"Invalid role: '{role}'. "
+            f"Allowed values: {', '.join([e.value for e in UserRole])}"
+        ) from err
 
 
 def validate_password_or_raise(password: str, min_length: int = PASSWORD_MIN_LENGTH) -> None:
@@ -222,18 +151,3 @@ def validate_password_or_raise(password: str, min_length: int = PASSWORD_MIN_LEN
         )
 
     return None
-
-def raise_if_invalid(condition: bool, message: str, exception_type: type = ValueError) -> None:
-    """Raise exception if condition is false.
-
-    Args:
-        condition: Condition to check.
-        message: Error message.
-        exception_type: Exception type.
-
-    Raises:
-        exception_type: If condition is False.
-    """
-    if not condition:
-        logger.error("Validation error: %s", message)
-        raise exception_type(message)
