@@ -478,7 +478,7 @@ function Show-Help {
     Write-Host "  fe-lint        ESLint"
     Write-Host "  fe-test-fast [file ...]  Focused Vitest without coverage (defaults to shared enums)"
     Write-Host "  fe-test        Vitest with coverage"
-    Write-Host "  check          Aggregate gate: runs lint + typecheck + fe-lint + fe-test + migration-check;"
+    Write-Host "  check          Aggregate gate: runs lint + typecheck + fe-lint + fe-test + fe-build + migration-check;"
     Write-Host "                 accumulates (does NOT stop at the first failure) and exits non-zero if any gate failed."
     Write-Host "                 Requires the test stack (migration-check runs against mkobi-test); start it with 'test-up'."
     Write-Host "  api-inventory  Regenerate .ai/context/api-inventory.json inside the test image"
@@ -518,7 +518,7 @@ function Show-Help {
     Write-Host "Host-native:" -ForegroundColor Yellow
     Write-Host "  uv-sync        Sync the host Python venv from the lockfile"
     Write-Host "  fe-install     Deterministic frontend install (npm ci)"
-    Write-Host "  fe-build       Production frontend build (TypeScript + Vite)"
+    Write-Host "  fe-build       Production frontend build (TypeScript + Vite); runs inside 'check'"
     Write-Host "  open           Open the Vite dev URL in the default browser"
     Write-Host ""
     Write-Host "Diagnostics and cleanup:" -ForegroundColor Yellow
@@ -2187,6 +2187,11 @@ function Invoke-FeBuild {
 # This is a workflow change for contributors: a red `check` may report more than
 # one failing gate, and the process exit code is the verdict for the whole set.
 #
+# The gate set is lint, typecheck, fe-lint, fe-test, fe-build and
+# migration-check. Invoke-FeBuild is the production frontend build (TypeScript
+# and Vite), so a break that only the production build sees fails the local
+# aggregate exactly as it fails CI.
+#
 # Invoke-MigrationCheck is part of the aggregate, so `check` now requires the
 # mkobi-test compose stack (start it once per session with `test-up`); the
 # drift check runs against bidb_test, never the shared dev database.
@@ -2204,6 +2209,8 @@ function Invoke-Check {
     if ($LASTEXITCODE -ne 0) { $failed += 'fe-lint' }
     Invoke-FeTest
     if ($LASTEXITCODE -ne 0) { $failed += 'fe-test' }
+    Invoke-FeBuild
+    if ($LASTEXITCODE -ne 0) { $failed += 'fe-build' }
     Invoke-MigrationCheck -PrepareWorktree:$Stack.Isolated
     if ($LASTEXITCODE -ne 0) { $failed += 'migration-check' }
     if ($failed.Count -gt 0) {
@@ -2213,7 +2220,7 @@ function Invoke-Check {
         return
     }
     Write-Host ""
-    Write-Host "check passed: lint, typecheck, fe-lint, fe-test, migration-check" -ForegroundColor Green
+    Write-Host "check passed: lint, typecheck, fe-lint, fe-test, fe-build, migration-check" -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------
