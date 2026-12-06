@@ -126,6 +126,14 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `TEMP_PASSWORD_TTL_SECONDS`   | `temp_password_ttl_seconds` | `86400`     | Temp password Redis TTL (min 60s) |
 | `FRONTEND__DIST_DIR`          | `frontend.dist_dir`    | `frontend/dist` | Location of the built SPA bundle. The **single** configured source for both the static mount and the `static_files` component of `/health/detailed`: it is resolved to an absolute path once, and both read the one availability predicate, so the route table and the health verdict cannot disagree. The bundle counts as available only when the directory exists **and** carries an `index.html` — a `dist` directory without one is reported `unavailable` and is not mounted. Container `HEALTHCHECK` is unchanged. |
 
+> **Reserved: `CHARTS__*` is not operator guidance.** The `charts` group
+> (`CHARTS__DEFAULT_COLORS`, `CHARTS__LAYOUT__*`, `CHARTS__YOY__*`) is retained
+> as reserved/unused compatibility data. The fields still parse so a legacy key
+> is accepted, but no runtime consumer reads them: chart rendering moved to the
+> SPA, so changing a palette, Year-over-Year line style or Plotly template has
+> **no effect**. The generated catalog marks the group `reserved, unused` and it
+> is not part of the live control surface.
+
 > **Hand-over `HO-9` — two Redis transport paths are still undeclared (owned by phase 01).** The
 > socket bounds above are declared on `RedisSettings` and are applied by the shared factories in
 > `core/redis_client.py`. They do **not** reach the two places that build their own client instead
@@ -426,18 +434,23 @@ In development and test, default credentials are permitted but a warning is logg
 - `Settings.validate_production_credentials()` refuses an exact, case-insensitive member
   of `WEAK_PASSWORDS` and a `change_me` prefix. Outside production and staging both are
   permitted and a warning is logged, which is what allows a convenient development database.
-- `DATABASE__ADMIN_PASSWORD` (the superuser credential used for migrations and
-  test-database administration, supplied as `DATABASE__ADMIN_PASSWORD` in the compose
-  files for `db`/`migrate`) is held to the **same** predicate in production **and
-  staging**: an exact, case-insensitive member of `WEAK_PASSWORDS`, a `change_me`
-  prefix, empty or whitespace-only, or shorter than 8 characters. The two password
-  rows are symmetric; before this guard the admin field checked only the placeholder
-  prefix and emptiness, so the bare weak member `postgres` and a too-short value
-  passed unexamined.
-- **The name carries two roles in the base compose file.** On `db` and `migrate` it is the
-  PostgreSQL **superuser** password (`POSTGRES_PASSWORD` and the migration connection).
-  The least-privilege `mkobi_app` role's password is supplied as `MKOBI_APP_PASSWORD` and
-  mapped onto `DATABASE__PASSWORD` for `app` and `rq-worker` only. See
+- `DATABASE__ADMIN_PASSWORD` is the superuser credential used by `db/starter.py`
+  to recreate the test database. It is supplied **only** in the development
+  override and the test stack; the production base file does not set it. When it
+  is configured at the production or staging tier it is held to the **same**
+  predicate as the database password: an exact, case-insensitive member of
+  `WEAK_PASSWORDS`, a `change_me` prefix, empty or whitespace-only, or shorter
+  than 8 characters. The two password rows are symmetric; before this guard the
+  admin field checked only the placeholder prefix and emptiness, so the bare
+  weak member `postgres` and a too-short value passed unexamined.
+- **The name carries two roles in the base compose file.** In the `db` service it
+  initialises the PostgreSQL **superuser** password (`POSTGRES_PASSWORD`,
+  interpolated from `DATABASE__PASSWORD`); in the `migrate` service it is the
+  migration connection password (`DATABASE__PASSWORD`). The least-privilege
+  `mkobi_app` role's password is supplied as `MKOBI_APP_PASSWORD` and mapped onto
+  `DATABASE__PASSWORD` for `app` and `rq-worker` only. `DATABASE__ADMIN_USER` and
+  `DATABASE__ADMIN_PASSWORD` are **not** part of the production definition: they
+  appear only in the development override and the test stack. See
   [Docker Guide](../11-guides/docker.md#required-variables).
 - `${DATABASE__PASSWORD:?...}` is required by `db` and `migrate`; `app` and `rq-worker`
   require `${MKOBI_APP_PASSWORD:?...}` instead.

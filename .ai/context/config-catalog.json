@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-06T18:47:52Z",
+  "generated_at": "2026-12-06T19:05:08Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -30,7 +30,8 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": []
+      "dependencies": [],
+      "reserved": true
     },
     {
       "group": "charts.layout",
@@ -40,7 +41,8 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": []
+      "dependencies": [],
+      "reserved": true
     },
     {
       "group": "charts.yoy",
@@ -50,7 +52,8 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": []
+      "dependencies": [],
+      "reserved": true
     },
     {
       "group": "charts.yoy.current_year_style",
@@ -60,7 +63,8 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": []
+      "dependencies": [],
+      "reserved": true
     },
     {
       "group": "charts.yoy.previous_year_style",
@@ -70,7 +74,8 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": []
+      "dependencies": [],
+      "reserved": true
     },
     {
       "group": "data",
@@ -421,6 +426,7 @@
       "concept": "charts.default_colors",
       "env": "CHARTS__DEFAULT_COLORS",
       "classification": "design",
+      "reserved": true,
       "type": "array<string>",
       "unit": "hex color",
       "default": [
@@ -458,6 +464,7 @@
       "concept": "charts.layout.margin",
       "env": "CHARTS__LAYOUT__MARGIN",
       "classification": "design",
+      "reserved": true,
       "type": "object",
       "unit": "text",
       "default": {
@@ -491,6 +498,7 @@
       "concept": "charts.layout.template",
       "env": "CHARTS__LAYOUT__TEMPLATE",
       "classification": "design",
+      "reserved": true,
       "type": "string",
       "unit": "text",
       "default": "plotly_white",
@@ -519,6 +527,7 @@
       "concept": "charts.yoy.current_year_style.line",
       "env": "CHARTS__YOY__CURRENT_YEAR_STYLE__LINE",
       "classification": "design",
+      "reserved": true,
       "type": "object",
       "unit": "text",
       "default": {
@@ -550,6 +559,7 @@
       "concept": "charts.yoy.previous_year_style.line",
       "env": "CHARTS__YOY__PREVIOUS_YEAR_STYLE__LINE",
       "classification": "design",
+      "reserved": true,
       "type": "object",
       "unit": "text",
       "default": {

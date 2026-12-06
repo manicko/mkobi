@@ -237,6 +237,20 @@ class TestSettingsFromEnv(TestSettingsBase):
         settings = Settings()
         assert settings.environment == EnvironmentEnum.PRODUCTION
 
+    def test_legacy_charts_key_still_parses(self, monkeypatch):
+        """CFG-205: the reserved charts group still accepts a legacy CHARTS__* key.
+
+        The group is marked reserved/unused in the catalog, but removal is
+        deferred: an existing deployment that supplies one of these keys must
+        keep parsing rather than fail at Settings construction.
+        """
+        _clear_ambient_settings_env(monkeypatch)
+        monkeypatch.setenv("CHARTS__LAYOUT__TEMPLATE", "plotly_dark")
+
+        settings = Settings(_env_file=None)
+
+        assert settings.charts.layout.template == "plotly_dark"
+
 
 class TestSettingsFromYaml(TestSettingsBase):
     """Tests for the packaged YAML source and its synthetic seam."""
@@ -439,6 +453,95 @@ class TestSettingsDockerSecrets(TestSettingsBase):
 
         settings = Settings()
         assert settings.jwt.secret_key == "secret-from-file-32-characters-long"
+
+    def test_configured_secret_file_missing_is_reported(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A configured *_FILE naming a missing file warns by variable and condition.
+
+        CFG-204: the source used to skip a non-existent path silently, so an
+        operation that repointed a secret to an unmounted file kept the stale
+        lower-priority value with no signal. The warning must name the configured
+        variable and the "missing" condition, and carry neither the raw path nor
+        any secret value.
+        """
+        missing_file = tmp_path / "not-mounted" / "db_password"
+        monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(missing_file))
+        monkeypatch.delenv("DATABASE__PASSWORD", raising=False)
+
+        from mkobi.config import SecretsFileSource
+
+        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+            assert SecretsFileSource(Settings)() == {}
+
+        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        assert any(
+            "DATABASE__PASSWORD_FILE" in message and "missing" in message.lower()
+            for message in messages
+        ), messages
+        joined = "\n".join(messages)
+        assert str(missing_file) not in joined
+        assert "not-mounted" not in joined
+
+    def test_configured_secret_file_directory_is_unreadable(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A configured *_FILE that is a directory is treated as unreadable.
+
+        CFG-204: ``Path.read_text`` on a directory would raise, but the pre-fix
+        existence check accepted the path. A directory is a configured-but-
+        unreadable secret source, so it must warn as unreadable rather than be
+        silently ignored.
+        """
+        directory = tmp_path / "db_password_dir"
+        directory.mkdir()
+        monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(directory))
+        monkeypatch.delenv("DATABASE__PASSWORD", raising=False)
+
+        from mkobi.config import SecretsFileSource
+
+        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+            assert SecretsFileSource(Settings)() == {}
+
+        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        assert any(
+            "DATABASE__PASSWORD_FILE" in message and "unreadable" in message.lower()
+            for message in messages
+        ), messages
+        assert str(directory) not in "\n".join(messages)
+
+    def test_configured_secret_file_read_error_is_unreadable(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A read failure warns by variable and condition, never contents or path.
+
+        CFG-204: the old warning interpolated the raw path and the OSError text.
+        The replacement names the configured variable and the "unreadable"
+        condition only, so a secret read failure cannot disclose either.
+        """
+        secret_file = tmp_path / "db_password"
+        secret_file.write_text("super-secret-value")
+        monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(secret_file))
+        monkeypatch.delenv("DATABASE__PASSWORD", raising=False)
+
+        def _deny_read(self, *args, **kwargs):
+            raise PermissionError("permission denied")
+
+        monkeypatch.setattr(Path, "read_text", _deny_read)
+
+        from mkobi.config import SecretsFileSource
+
+        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+            assert SecretsFileSource(Settings)() == {}
+
+        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        assert any(
+            "DATABASE__PASSWORD_FILE" in message and "unreadable" in message.lower()
+            for message in messages
+        ), messages
+        joined = "\n".join(messages)
+        assert str(secret_file) not in joined
+        assert "super-secret-value" not in joined
 
 
 class TestSettingsPriority(TestSettingsBase):
@@ -3746,6 +3849,35 @@ class TestConfigurationCatalogArtifacts:
 
         assert len(config_module.DERIVED_SETTINGS) == 5
         assert all(entry["formula"] for entry in config_module.DERIVED_SETTINGS)
+
+    def test_charts_group_is_reserved_and_unused(self) -> None:
+        """CFG-205: the charts group is reserved/unused compatibility data.
+
+        Every ``charts`` group and setting is flagged reserved and has no
+        runtime consumer, so the generated catalog no longer presents the
+        ``CHARTS__*`` names as live operator controls.
+        """
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+
+        groups = {record["group"]: record for record in catalog["groups"]}
+        charts_groups = [
+            name for name in groups if name == "charts" or name.startswith("charts.")
+        ]
+        assert charts_groups, "the charts group must remain in the catalog"
+        for name in charts_groups:
+            assert groups[name].get("reserved") is True, name
+
+        records = {record["concept"]: record for record in catalog["settings"]}
+        charts_records = [
+            concept for concept in records if concept.startswith("charts.")
+        ]
+        assert charts_records, "the legacy charts settings must remain addressable"
+        for concept in charts_records:
+            assert records[concept].get("reserved") is True, concept
+            assert records[concept]["consumers"] == [], concept
+
+        reference = _REFERENCE_DOC.read_text(encoding="utf-8")
+        assert "design (reserved, unused)" in reference
 
     def test_restart_metadata_agrees_with_the_compose_projection(self) -> None:
         """A projected key needs a service recreation; an unprojected one does not."""

@@ -92,11 +92,11 @@ from this document.
 | `app.name` | `APP__NAME` | operational | string | text | `mkobi` | — | public | process | — |
 | `app.version` | `APP__VERSION` | operational | string | semver | derived: `distribution_version()` | — | public | process | — |
 | `auto_migrate` | `AUTO_MIGRATE` | operational | boolean | boolean | `false` | — | operator | service | app, rq-worker |
-| `charts.default_colors` | `CHARTS__DEFAULT_COLORS` | design | array<string> | hex color | `["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "… | — | internal | process | — |
-| `charts.layout.margin` | `CHARTS__LAYOUT__MARGIN` | design | object | text | `{"l": 50, "r": 50, "t": 50, "b": 50}` | — | internal | process | — |
-| `charts.layout.template` | `CHARTS__LAYOUT__TEMPLATE` | design | string | text | `plotly_white` | — | internal | process | — |
-| `charts.yoy.current_year_style.line` | `CHARTS__YOY__CURRENT_YEAR_STYLE__LINE` | design | object | text | `{"dash": "solid", "width": 3}` | — | internal | process | — |
-| `charts.yoy.previous_year_style.line` | `CHARTS__YOY__PREVIOUS_YEAR_STYLE__LINE` | design | object | text | `{"dash": "dash", "width": 2}` | — | internal | process | — |
+| `charts.default_colors` | `CHARTS__DEFAULT_COLORS` | design (reserved, unused) | array<string> | hex color | `["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "… | — | internal | process | — |
+| `charts.layout.margin` | `CHARTS__LAYOUT__MARGIN` | design (reserved, unused) | object | text | `{"l": 50, "r": 50, "t": 50, "b": 50}` | — | internal | process | — |
+| `charts.layout.template` | `CHARTS__LAYOUT__TEMPLATE` | design (reserved, unused) | string | text | `plotly_white` | — | internal | process | — |
+| `charts.yoy.current_year_style.line` | `CHARTS__YOY__CURRENT_YEAR_STYLE__LINE` | design (reserved, unused) | object | text | `{"dash": "solid", "width": 3}` | — | internal | process | — |
+| `charts.yoy.previous_year_style.line` | `CHARTS__YOY__PREVIOUS_YEAR_STYLE__LINE` | design (reserved, unused) | object | text | `{"dash": "dash", "width": 2}` | — | internal | process | — |
 | `cors_origins` | `CORS_ORIGINS` | operational | array<string> | origin | `[]` | — | public | service | app, migrate, rq-worker |
 | `data.managed_query_teardown_grace_seconds` | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | operational | number | seconds | `3.0` | > 2, <= 30 | operator | service | app |
 | `data.managed_query_timeout_seconds` | `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | operational | integer | seconds | `30` | > 0 | operator | service | app |

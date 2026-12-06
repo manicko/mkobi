@@ -207,6 +207,13 @@ class SecretsFileSource(PydanticBaseSettingsSource):
         because silently ignoring it would let the field fall back to another
         source. A *_FILE name that resolves to no field at all is skipped at
         debug level.
+
+        A recognised secret pointer that is configured but cannot supply a
+        value - the file is missing, is a directory, or is otherwise
+        unreadable - is reported with a warning that names the configured
+        variable and the condition. The warning never carries the file
+        contents or the raw path, so a provenance mistake is visible without
+        exposing a secret.
         """
         result: dict[str, Any] = {}
         allowed_names = _secret_field_env_names(self.settings_cls)
@@ -239,19 +246,34 @@ class SecretsFileSource(PydanticBaseSettingsSource):
                     )
                 continue
 
-            file_path_str = os.environ[env_var_name]
-            file_path = Path(file_path_str)
-
-            if file_path.exists():
-                try:
-                    secret_value = file_path.read_text().strip()
-                    # Convert DATABASE__PASSWORD to nested dict structure
-                    _set_nested_value(result, base_env_var, secret_value)
-                    logger.debug(
-                        f"Loaded secret for {base_env_var} from {file_path}"
+            file_path = Path(os.environ[env_var_name])
+            try:
+                if not file_path.exists():
+                    logger.warning(
+                        "Configured *_FILE variable %s names a missing file; "
+                        "the secret was not loaded",
+                        env_var_name,
                     )
-                except OSError as e:
-                    logger.warning(f"Failed to read secret file {file_path}: {e}")
+                    continue
+                if file_path.is_dir():
+                    logger.warning(
+                        "Configured *_FILE variable %s names a directory, so its "
+                        "file is unreadable; the secret was not loaded",
+                        env_var_name,
+                    )
+                    continue
+                secret_value = file_path.read_text().strip()
+            except OSError:
+                logger.warning(
+                    "Configured *_FILE variable %s names an unreadable file; "
+                    "the secret was not loaded",
+                    env_var_name,
+                )
+                continue
+
+            # Convert DATABASE__PASSWORD to nested dict structure
+            _set_nested_value(result, base_env_var, secret_value)
+            logger.debug("Loaded secret for %s from %s", base_env_var, file_path)
 
         return result
 
@@ -331,6 +353,7 @@ class SettingMetadata(TypedDict, total=False):
     dependencies: tuple[str, ...]
     valid_range: str
     default_expression: str
+    reserved: bool
 
 
 # The weakest metadata layer. ``owner`` is absent on purpose: the generator
@@ -1486,7 +1509,14 @@ class LoggingSettings(BaseModel):
 
 
 class ChartsSettings(BaseModel):
-    """Chart settings."""
+    """Chart settings reserved for compatibility; no runtime consumer reads them.
+
+    These fields remain accepted so a legacy ``CHARTS__*`` key still parses, but
+    chart rendering moved to the SPA and nothing in ``src/`` reads the group.
+    The owning metadata marks the group reserved/unused so the generated catalog
+    does not present it as a live operator control. Deletion is deferred until
+    the configuration owner can confirm the compatibility contract.
+    """
 
     default_colors: list[str] = Field(
         default=[
@@ -1527,6 +1557,7 @@ class ChartsSettings(BaseModel):
             "classification": SettingClassification.DESIGN,
             "visibility": SettingVisibility.INTERNAL,
             "restart": SettingRestart.PROCESS,
+            "reserved": True,
         }),
     }
 
