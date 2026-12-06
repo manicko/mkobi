@@ -105,8 +105,7 @@ SECOND_YEAR = PRIOR_YEAR
 # so weeks 2..11 (2025-01-06 .. 2025-03-10) sit wholly inside 2025. Using
 # ``date.fromisocalendar`` keeps the mapping explicit rather than guessing.
 ISO_WEEK_DAYS: dict[int, date] = {
-    week: date.fromisocalendar(CURRENT_YEAR, week, 1)
-    for week in range(2, 12)
+    week: date.fromisocalendar(CURRENT_YEAR, week, 1) for week in range(2, 12)
 }
 PRIOR_YEAR_WEEK_DAY: date = date.fromisocalendar(PRIOR_YEAR, 2, 1)
 
@@ -140,7 +139,12 @@ SEARCH_QUERIES: tuple[str, ...] = (
     "literally no match",
 )
 
-PUBLIC_AUDIENCE = {WIDE_AUDIENCE, GEOMETRY_AUDIENCE, PAGING_AUDIENCE, SECOND_YEAR_AUDIENCE}
+PUBLIC_AUDIENCE = {
+    WIDE_AUDIENCE,
+    GEOMETRY_AUDIENCE,
+    PAGING_AUDIENCE,
+    SECOND_YEAR_AUDIENCE,
+}
 FIXED_MEASURES: tuple[str, ...] = (
     "RtgPerSum",
     "StandRtgPerSum",
@@ -201,32 +205,168 @@ def _wide_rows() -> list[_Row]:
     """
     return [
         # Current year; A's eligible total is exactly 1430.
-        _Row("yes", ISO_WEEK_DAYS[2], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide A", 500.0),
-        _Row("yes", ISO_WEEK_DAYS[3], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide A", 300.0),
-        _Row("yes", ISO_WEEK_DAYS[4], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide A", 600.0),
-        _Row("yes", ISO_WEEK_DAYS[5], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide A", 30.0),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[2],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide A",
+            500.0,
+        ),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[3],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide A",
+            300.0,
+        ),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[4],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide A",
+            600.0,
+        ),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[5],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide A",
+            30.0,
+        ),
         # "OTHERS" is a real source label; the service's synthetic pool has id
         # "others" and exists only when some selection leaves entities out.
-        _Row("yes", ISO_WEEK_DAYS[2], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "OTHERS", 250.0),
-        _Row("yes", ISO_WEEK_DAYS[6], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "OTHERS", 450.0),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[2],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "OTHERS",
+            250.0,
+        ),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[6],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "OTHERS",
+            450.0,
+        ),
         # The distinct alias, so "OTHERS" cannot silently stand for it.
-        _Row("yes", ISO_WEEK_DAYS[7], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "OTHERS Alias", 700.0),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[7],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "OTHERS Alias",
+            700.0,
+        ),
         # B totals 600.
-        _Row("yes", ISO_WEEK_DAYS[8], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide B", 400.0),
-        _Row("yes", ISO_WEEK_DAYS[9], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide B", 200.0),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[8],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide B",
+            400.0,
+        ),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[9],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide B",
+            200.0,
+        ),
         # A same-label/different-entity aliasing probe.
-        _Row("yes", ISO_WEEK_DAYS[10], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide Alias", 300.0),
-        _Row("yes", ISO_WEEK_DAYS[11], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide Alias", 30.0),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[10],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide Alias",
+            300.0,
+        ),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[11],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide Alias",
+            30.0,
+        ),
         # The observed zero: eligible rows whose selected rating is zero.
-        _Row("yes", ISO_WEEK_DAYS[2], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide Zero", 0.0),
-        _Row("yes", ISO_WEEK_DAYS[3], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide Zero", 0.0),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[2],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide Zero",
+            0.0,
+        ),
+        _Row(
+            "yes",
+            ISO_WEEK_DAYS[3],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide Zero",
+            0.0,
+        ),
         # Documented exclusions that must never be counted. They use their own
         # brands so a counted exclusion would visibly move a named total.
-        _Row("no", ISO_WEEK_DAYS[4], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide Excluded", 900.0),
-        _Row("no", ISO_WEEK_DAYS[5], WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide Excluded Zero", 5.0),
+        _Row(
+            "no",
+            ISO_WEEK_DAYS[4],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide Excluded",
+            900.0,
+        ),
+        _Row(
+            "no",
+            ISO_WEEK_DAYS[5],
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide Excluded Zero",
+            5.0,
+        ),
         # The observed prior year, so G03 comparable YTD is defined.
-        _Row("yes", PRIOR_YEAR_WEEK_DAY, WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide A", 100.0),
-        _Row("yes", PRIOR_YEAR_WEEK_DAY, WIDE_AUDIENCE, WIDE_CATEGORY, WIDE_ADVERTISER, "Wide B", 50.0),
+        _Row(
+            "yes",
+            PRIOR_YEAR_WEEK_DAY,
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide A",
+            100.0,
+        ),
+        _Row(
+            "yes",
+            PRIOR_YEAR_WEEK_DAY,
+            WIDE_AUDIENCE,
+            WIDE_CATEGORY,
+            WIDE_ADVERTISER,
+            "Wide B",
+            50.0,
+        ),
     ]
 
 
@@ -234,21 +374,44 @@ def _geometry_rows() -> list[_Row]:
     """A=500 over 5 ISO weeks, B=800 over 10, one audience and one year only."""
     rows: list[_Row] = []
     first, second = GEOMETRY_POINTS
-    for week, share in zip((2, 3, 4, 5, 6), (100.0, 100.0, 100.0, 100.0, 100.0), strict=True):
-        rows.append(_Row(
-            "yes", ISO_WEEK_DAYS[week], GEOMETRY_AUDIENCE, GEOMETRY_CATEGORY,
-            "Geometry Advertiser", first["entity"], share,
-        ))
+    for week, share in zip(
+        (2, 3, 4, 5, 6), (100.0, 100.0, 100.0, 100.0, 100.0), strict=True
+    ):
+        rows.append(
+            _Row(
+                "yes",
+                ISO_WEEK_DAYS[week],
+                GEOMETRY_AUDIENCE,
+                GEOMETRY_CATEGORY,
+                "Geometry Advertiser",
+                first["entity"],
+                share,
+            )
+        )
     for week in range(2, 12):
-        rows.append(_Row(
-            "yes", ISO_WEEK_DAYS[week], GEOMETRY_AUDIENCE, GEOMETRY_CATEGORY,
-            "Geometry Advertiser", second["entity"], 80.0,
-        ))
+        rows.append(
+            _Row(
+                "yes",
+                ISO_WEEK_DAYS[week],
+                GEOMETRY_AUDIENCE,
+                GEOMETRY_CATEGORY,
+                "Geometry Advertiser",
+                second["entity"],
+                80.0,
+            )
+        )
     # An ineligible geometry row would break the "500 over 5" identity if counted.
-    rows.append(_Row(
-        "no", ISO_WEEK_DAYS[2], GEOMETRY_AUDIENCE, GEOMETRY_CATEGORY,
-        "Geometry Advertiser", first["entity"], 25.0,
-    ))
+    rows.append(
+        _Row(
+            "no",
+            ISO_WEEK_DAYS[2],
+            GEOMETRY_AUDIENCE,
+            GEOMETRY_CATEGORY,
+            "Geometry Advertiser",
+            first["entity"],
+            25.0,
+        )
+    )
     return rows
 
 
@@ -268,24 +431,52 @@ def _paging_labels() -> list[str]:
 def _paging_rows() -> list[_Row]:
     rows: list[_Row] = []
     for index, label in enumerate(_paging_labels(), start=1):
-        rows.append(_Row(
-            "yes", ISO_WEEK_DAYS[2], PAGING_AUDIENCE, PAGING_CATEGORY,
-            "Paging Advertiser", label, float(index),
-        ))
-    rows.append(_Row(
-        "no", ISO_WEEK_DAYS[2], PAGING_AUDIENCE, PAGING_CATEGORY,
-        "Paging Advertiser", "Paging Ineligible", 1_000_000.0,
-    ))
+        rows.append(
+            _Row(
+                "yes",
+                ISO_WEEK_DAYS[2],
+                PAGING_AUDIENCE,
+                PAGING_CATEGORY,
+                "Paging Advertiser",
+                label,
+                float(index),
+            )
+        )
+    rows.append(
+        _Row(
+            "no",
+            ISO_WEEK_DAYS[2],
+            PAGING_AUDIENCE,
+            PAGING_CATEGORY,
+            "Paging Advertiser",
+            "Paging Ineligible",
+            1_000_000.0,
+        )
+    )
     return rows
 
 
 def _second_year_rows() -> list[_Row]:
     """A second observed year that must not leak into the geometry window."""
     return [
-        _Row("yes", PRIOR_YEAR_WEEK_DAY, SECOND_YEAR_AUDIENCE, SECOND_YEAR_CATEGORY,
-             "Year Advertiser", "Year Brand", 120.0),
-        _Row("yes", date.fromisocalendar(PRIOR_YEAR, 3, 1), SECOND_YEAR_AUDIENCE,
-             SECOND_YEAR_CATEGORY, "Year Advertiser", "Year Brand", 80.0),
+        _Row(
+            "yes",
+            PRIOR_YEAR_WEEK_DAY,
+            SECOND_YEAR_AUDIENCE,
+            SECOND_YEAR_CATEGORY,
+            "Year Advertiser",
+            "Year Brand",
+            120.0,
+        ),
+        _Row(
+            "yes",
+            date.fromisocalendar(PRIOR_YEAR, 3, 1),
+            SECOND_YEAR_AUDIENCE,
+            SECOND_YEAR_CATEGORY,
+            "Year Advertiser",
+            "Year Brand",
+            80.0,
+        ),
     ]
 
 
@@ -373,7 +564,9 @@ def _geometry_expected(rows: list[_Row]) -> dict[str, Any]:
     for row in rows:
         if row.competitor == "yes" and row.category == GEOMETRY_CATEGORY:
             weeks = by_entity.setdefault(row.brand, {})
-            weeks[row.day.isocalendar()[1]] = weeks.get(row.day.isocalendar()[1], 0.0) + row.rating
+            weeks[row.day.isocalendar()[1]] = (
+                weeks.get(row.day.isocalendar()[1], 0.0) + row.rating
+            )
     points: list[dict[str, Any]] = []
     for entity in sorted(by_entity):
         weekly = by_entity[entity]
@@ -419,7 +612,9 @@ def _market_expected(rows: list[_Row]) -> dict[str, Any]:
             and row.day.year == CURRENT_YEAR
         ):
             totals[row.brand] = totals.get(row.brand, 0.0) + row.rating
-    ordered = sorted(totals.items(), key=lambda item: (-item[1], item[0].encode("utf-8")))
+    ordered = sorted(
+        totals.items(), key=lambda item: (-item[1], item[0].encode("utf-8"))
+    )
     entities = [
         {
             "id": f"{DashboardQueryGroupKind.BRAND.value}:{label}",
@@ -457,7 +652,8 @@ def _market_expected(rows: list[_Row]) -> dict[str, Any]:
 
 def _paging_expected(rows: list[_Row]) -> dict[str, Any]:
     labels = sorted({
-        row.brand for row in rows
+        row.brand
+        for row in rows
         if row.competitor == "yes" and row.category == PAGING_CATEGORY
     })
     return {
@@ -471,7 +667,8 @@ def _paging_expected(rows: list[_Row]) -> dict[str, Any]:
 
 def _search_expected(rows: list[_Row]) -> dict[str, list[str]]:
     labels = sorted({
-        row.brand for row in rows
+        row.brand
+        for row in rows
         if row.competitor == "yes" and row.category == PAGING_CATEGORY
     })
     return {query: literal_search(labels, query) for query in SEARCH_QUERIES}
@@ -482,7 +679,12 @@ def _counts(rows: list[_Row]) -> dict[str, int]:
     eligible = [row for row in rows if row.competitor == "yes"]
     by_category = {
         category: sum(1 for row in eligible if row.category == category)
-        for category in (WIDE_CATEGORY, GEOMETRY_CATEGORY, PAGING_CATEGORY, SECOND_YEAR_CATEGORY)
+        for category in (
+            WIDE_CATEGORY,
+            GEOMETRY_CATEGORY,
+            PAGING_CATEGORY,
+            SECOND_YEAR_CATEGORY,
+        )
     }
     return {
         "source_rows": len(rows),
@@ -496,7 +698,8 @@ def _counts(rows: list[_Row]) -> dict[str, int]:
         "geometry_facts": by_category[GEOMETRY_CATEGORY],
         # The wide market counts one fact per eligible wide row in the current year.
         "market_facts": sum(
-            1 for row in eligible
+            1
+            for row in eligible
             if row.category == WIDE_CATEGORY and row.day.year == CURRENT_YEAR
         ),
     }
@@ -509,7 +712,9 @@ def _overridden_definition(overrides_dir: Path) -> DashboardPackageDefinition:
     """Overlay exactly the four owned files over the packaged trusted definition."""
     document = load_dashboard_package("theiss").model_dump(mode="json")
     for role in OVERRIDE_ROLES:
-        document[role] = json.loads((overrides_dir / f"{role}.json").read_text(ENCODING))
+        document[role] = json.loads(
+            (overrides_dir / f"{role}.json").read_text(ENCODING)
+        )
     return DashboardPackageDefinition.model_validate_json(json.dumps(document))
 
 
@@ -532,7 +737,9 @@ def _copy_overrides(target: Path) -> None:
     """Copy the trusted fixture byte for byte; never re-derive it."""
     target.mkdir(parents=True, exist_ok=True)
     for role in OVERRIDE_ROLES:
-        shutil.copyfile(_trusted_fixture_dir() / f"{role}.json", target / f"{role}.json")
+        shutil.copyfile(
+            _trusted_fixture_dir() / f"{role}.json", target / f"{role}.json"
+        )
 
 
 # --- Public entry point -----------------------------------------------------
@@ -597,7 +804,9 @@ def bind_generation(
 
 
 def generate_live_fixture(
-    root: Path, *, budget: RowBudget | None = None,
+    root: Path,
+    *,
+    budget: RowBudget | None = None,
 ) -> LiveFixture:
     """Write the CSV, the expected-value manifest and the four overrides.
 
@@ -640,7 +849,11 @@ def generate_live_fixture(
         "categories": sorted({row.category for row in rows}),
         "measures": list(FIXED_MEASURES),
         "eligibility": {"field": "Competitor", "accepted": "yes", "rejected": "no"},
-        "years": {"current": CURRENT_YEAR, "prior": PRIOR_YEAR, "geometry": GEOMETRY_YEAR},
+        "years": {
+            "current": CURRENT_YEAR,
+            "prior": PRIOR_YEAR,
+            "geometry": GEOMETRY_YEAR,
+        },
         "counts": _counts(rows),
         "expected": {
             "rating_units_by_category": _eligible_rating_by_category(rows),
@@ -648,7 +861,10 @@ def generate_live_fixture(
             "market": _market_expected(rows),
             "paging": _paging_expected(rows),
             "search": _search_expected(rows),
-            "second_year": {"observed_year": SECOND_YEAR, "category": SECOND_YEAR_CATEGORY},
+            "second_year": {
+                "observed_year": SECOND_YEAR,
+                "category": SECOND_YEAR_CATEGORY,
+            },
         },
         "overrides": [f"{role}.json" for role in OVERRIDE_ROLES],
         "inherited_roles": list(INHERITED_ROLES),
@@ -768,12 +984,21 @@ class BudgetScope(StrEnum):
 # The generation fields every captured scoped result must carry (their values are
 # compared through the probe's own recheck, which owns the generation contract).
 GENERATION_FIELDS: tuple[str, ...] = (
-    "published_revision", "reset_epoch", "definition_revision", "fingerprint",
+    "published_revision",
+    "reset_epoch",
+    "definition_revision",
+    "fingerprint",
 )
 
 # The two scopes the probe reads and the scope whose output limit proves the bound.
-SCOPED_BUDGET_SCOPES: tuple[BudgetScope, ...] = (BudgetScope.MARKET, BudgetScope.STRUCTURE)
-CALIBRATED_BUDGET_SCOPES: tuple[BudgetScope, ...] = (*SCOPED_BUDGET_SCOPES, BudgetScope.COMBINED)
+SCOPED_BUDGET_SCOPES: tuple[BudgetScope, ...] = (
+    BudgetScope.MARKET,
+    BudgetScope.STRUCTURE,
+)
+CALIBRATED_BUDGET_SCOPES: tuple[BudgetScope, ...] = (
+    *SCOPED_BUDGET_SCOPES,
+    BudgetScope.COMBINED,
+)
 # The provenance every measured interval records: never the packaged defaults.
 BUDGET_SOURCE = "observed-secondary-scopes"
 
@@ -806,7 +1031,9 @@ class RowBudget:
         return cls(
             max_rows_total=int(document["max_rows_total"]),
             max_rows_per_graph=int(document["max_rows_per_graph"]),
-            chart_counts={str(key): int(value) for key, value in document["chart_rows"].items()},
+            chart_counts={
+                str(key): int(value) for key, value in document["chart_rows"].items()
+            },
             source=str(document.get("source", BUDGET_SOURCE)),
             observed_scoped_totals={
                 str(key): int(value)
@@ -834,9 +1061,8 @@ class RowBudget:
 
     def exceeds_total(self, chart_count: int) -> bool:
         """Whether one read of ``chart_count`` charts must trip ``output_limit_reached``."""
-        return (
-            chart_count * self.max_rows_per_graph > self.max_rows_total
-            and all(self.chart_counts.values())
+        return chart_count * self.max_rows_per_graph > self.max_rows_total and all(
+            self.chart_counts.values()
         )
 
     def bounds(self) -> dict[str, Any]:
@@ -862,9 +1088,14 @@ class RowBudget:
 PROBE_DEFAULT_BUDGET = RowBudget(
     max_rows_total=40,
     max_rows_per_graph=9,
-    chart_counts={chart_id: 9 for chart_id in (*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS)},
+    chart_counts={
+        chart_id: 9 for chart_id in (*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS)
+    },
     source="probe-test-fixture",
-    observed_scoped_totals={BudgetScope.MARKET.value: 36, BudgetScope.STRUCTURE.value: 63},
+    observed_scoped_totals={
+        BudgetScope.MARKET.value: 36,
+        BudgetScope.STRUCTURE.value: 63,
+    },
 )
 
 
@@ -914,11 +1145,13 @@ class CalibratedBudget(BaseModel):
             **self.interval.bounds(),
             "scoped_totals": dict(self.scoped_totals),
             "scoped_scopes_complete": bool(
-                self.recheck is not None and self.recheck.budget is not None
+                self.recheck is not None
+                and self.recheck.budget is not None
                 and self.recheck.budget.scoped_scopes_complete
             ),
             "combined_output_limit": bool(
-                self.recheck is not None and self.recheck.budget is not None
+                self.recheck is not None
+                and self.recheck.budget is not None
                 and self.recheck.budget.combined_output_limit
             ),
         }
@@ -933,9 +1166,13 @@ def _row_count(scope: BudgetScope, raw: Any, position: int, chart_id: str) -> in
     return raw
 
 
-def _scoped_counts(scope: BudgetScope, raw: Any, chart_ids: tuple[str, ...]) -> dict[str, int]:
+def _scoped_counts(
+    scope: BudgetScope, raw: Any, chart_ids: tuple[str, ...]
+) -> dict[str, int]:
     if not isinstance(raw, list) or not raw:
-        raise RowBudgetRefused(f"{scope.value} must be a non-empty list of returned row counts")
+        raise RowBudgetRefused(
+            f"{scope.value} must be a non-empty list of returned row counts"
+        )
     if len(raw) != len(chart_ids):
         raise RowBudgetRefused(
             f"{scope.value} asked for {len(chart_ids)} charts and captured {len(raw)}; "
@@ -945,6 +1182,7 @@ def _scoped_counts(scope: BudgetScope, raw: Any, chart_ids: tuple[str, ...]) -> 
         chart_id: _row_count(scope, value, position, chart_id)
         for position, (chart_id, value) in enumerate(zip(chart_ids, raw, strict=True))
     }
+
 
 def _combined_result(raw: Any, complete_combined: int) -> None:
     """Require the combined read to be a real, properly-limited prefix.
@@ -960,7 +1198,9 @@ def _combined_result(raw: Any, complete_combined: int) -> None:
     if not isinstance(raw, dict):
         raise RowBudgetRefused(f"{BudgetScope.COMBINED.value} result is missing")
     if raw.get("output_limit_reached") is not True:
-        raise RowBudgetRefused(f"{BudgetScope.COMBINED.value} did not hit its output limit")
+        raise RowBudgetRefused(
+            f"{BudgetScope.COMBINED.value} did not hit its output limit"
+        )
     returned = raw.get("total_returned_rows")
     if isinstance(returned, bool) or not isinstance(returned, int) or returned < 0:
         raise RowBudgetRefused(
@@ -985,7 +1225,6 @@ def _combined_result(raw: Any, complete_combined: int) -> None:
                 )
 
 
-
 def _validated_capture(
     results: dict[str, Any],
     expected_generation: dict[str, Any] | None,
@@ -1001,20 +1240,23 @@ def _validated_capture(
     present = wanted.intersection(results)
     if present != wanted:
         raise RowBudgetRefused(
-            "the capture must hold exactly " + ", ".join(scope.value for scope in CALIBRATED_BUDGET_SCOPES)
+            "the capture must hold exactly "
+            + ", ".join(scope.value for scope in CALIBRATED_BUDGET_SCOPES)
         )
     generation = results.get("generation")
     if not isinstance(generation, dict) or set(generation) != set(GENERATION_FIELDS):
         raise RowBudgetRefused("the capture is not bound to exactly one generation")
-    if expected_generation is not None and dict(generation) != dict(expected_generation):
-        raise RowBudgetRefused("the capture is bound to a different generation than the probe")
+    if expected_generation is not None and dict(generation) != dict(
+        expected_generation
+    ):
+        raise RowBudgetRefused(
+            "the capture is bound to a different generation than the probe"
+        )
     scopes = {
         scope: _scoped_counts(scope, results[scope.value], chart_sets[scope])
         for scope in SCOPED_BUDGET_SCOPES
     }
-    complete_combined = sum(
-        sum(counts.values()) for counts in scopes.values()
-    )
+    complete_combined = sum(sum(counts.values()) for counts in scopes.values())
     _combined_result(results[BudgetScope.COMBINED.value], complete_combined)
     return BudgetCapture(
         generation=dict(generation),
@@ -1027,8 +1269,10 @@ def _validated_capture(
 def _probe_chart_sets() -> dict[BudgetScope, tuple[str, ...]]:
     from tests.dashboard_packages import theiss_v2_live_checks as probe
 
-    return {BudgetScope.MARKET: probe.MARKET_CHART_IDS,
-            BudgetScope.STRUCTURE: probe.STRUCTURE_CHART_IDS}
+    return {
+        BudgetScope.MARKET: probe.MARKET_CHART_IDS,
+        BudgetScope.STRUCTURE: probe.STRUCTURE_CHART_IDS,
+    }
 
 
 # The manifest key that attests the cap the probe reconciles every budget
@@ -1133,11 +1377,15 @@ def dashboard_row_evidence_from_record(record: dict[str, Any]) -> dict[str, Any]
             raise RowBudgetRefused(f"the recorded calibration carries no usable {key}")
     totals = record.get("observed_scoped_totals")
     if not isinstance(totals, dict) or not totals:
-        raise RowBudgetRefused("the recorded calibration carries no observed scoped totals")
+        raise RowBudgetRefused(
+            "the recorded calibration carries no observed scoped totals"
+        )
     observed = {}
     for name, value in totals.items():
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-            raise RowBudgetRefused(f"the recorded scoped total {name!r} is not a positive row count")
+            raise RowBudgetRefused(
+                f"the recorded scoped total {name!r} is not a positive row count"
+            )
         observed[str(name)] = value
     interval = RowBudget(
         max_rows_total=record["max_rows_total"],
@@ -1214,12 +1462,17 @@ def derive_row_budget(
     cap. The per-graph minimum is the observed largest chart.
     """
     capture = _validated_capture(
-        results, expected_generation, chart_sets if chart_sets is not None else _probe_chart_sets()
+        results,
+        expected_generation,
+        chart_sets if chart_sets is not None else _probe_chart_sets(),
     )
     chart_sets = _probe_chart_sets()
-    market = _scoped_counts(BudgetScope.MARKET, capture.market, chart_sets[BudgetScope.MARKET])
+    market = _scoped_counts(
+        BudgetScope.MARKET, capture.market, chart_sets[BudgetScope.MARKET]
+    )
     structure = _scoped_counts(
-        BudgetScope.STRUCTURE, capture.structure, chart_sets[BudgetScope.STRUCTURE])
+        BudgetScope.STRUCTURE, capture.structure, chart_sets[BudgetScope.STRUCTURE]
+    )
     scoped = {
         BudgetScope.MARKET.value: sum(market.values()),
         BudgetScope.STRUCTURE.value: sum(structure.values()),
@@ -1238,7 +1491,12 @@ def derive_row_budget(
 
 
 def calibrate_row_budget(
-    *, target: Any, client: Any, clock: Any, manifest: Any, results: dict[str, Any],
+    *,
+    target: Any,
+    client: Any,
+    clock: Any,
+    manifest: Any,
+    results: dict[str, Any],
 ) -> CalibratedBudget:
     """Derive the interval from the captured answer after the probe rechecks it.
 
@@ -1250,7 +1508,10 @@ def calibrate_row_budget(
     from tests.dashboard_packages import theiss_v2_live_checks as probe
 
     recheck = probe.recheck_independent_budgets(
-        target=target, client=client, clock=clock, manifest=manifest,
+        target=target,
+        client=client,
+        clock=clock,
+        manifest=manifest,
     )
     if recheck.verdict != "completed":
         raise RowBudgetRefused(
@@ -1260,7 +1521,8 @@ def calibrate_row_budget(
     # The captured rows are read from the secondary origin, so they belong to the
     # secondary's own generation, never the primary's (task 078).
     interval = derive_row_budget(
-        results, expected_generation=manifest.secondary.request_payload(),
+        results,
+        expected_generation=manifest.secondary.request_payload(),
     )
     return CalibratedBudget(
         interval=interval,
@@ -1270,7 +1532,9 @@ def calibrate_row_budget(
     )
 
 
-def _calibrated_interval(budget_inputs: BudgetInputs | None, generation: dict[str, Any]) -> RowBudget:
+def _calibrated_interval(
+    budget_inputs: BudgetInputs | None, generation: dict[str, Any]
+) -> RowBudget:
     """The interval the handoff publishes: derived from a rechecked capture.
 
     Preparation never falls back to the packaged default. ``budget_inputs`` is
@@ -1279,9 +1543,13 @@ def _calibrated_interval(budget_inputs: BudgetInputs | None, generation: dict[st
     one, preparation refuses rather than staging a guessed cap.
     """
     if budget_inputs is None or any(
-        value is None for value in (
-            budget_inputs.target, budget_inputs.client, budget_inputs.clock,
-            budget_inputs.manifest, budget_inputs.results,
+        value is None
+        for value in (
+            budget_inputs.target,
+            budget_inputs.client,
+            budget_inputs.clock,
+            budget_inputs.manifest,
+            budget_inputs.results,
         )
     ):
         raise RowBudgetRefused(
@@ -1299,7 +1567,6 @@ def _calibrated_interval(budget_inputs: BudgetInputs | None, generation: dict[st
         manifest=budget_inputs.manifest,
         results=results,
     ).interval
-
 
 
 @dataclass(frozen=True)
@@ -1363,12 +1630,19 @@ class PresentationHandoff:
     def probe_arguments(self) -> tuple[str, ...]:
         """The probe argv, every path shell-quoted, ending at its timeout."""
         return (
-            "python", "-m", "tests.dashboard_packages.theiss_v2_live_checks",
-            "--base-url", "$MKOBI_DV2_BASE_URL",
-            "--dashboard-id", "$MKOBI_DV2_DASHBOARD_ID",
-            "--manifest", shlex.quote(str(self.manifest_path)),
-            "--csv", shlex.quote(str(self.csv_path)),
-            "--timeout", "120",
+            "python",
+            "-m",
+            "tests.dashboard_packages.theiss_v2_live_checks",
+            "--base-url",
+            "$MKOBI_DV2_BASE_URL",
+            "--dashboard-id",
+            "$MKOBI_DV2_DASHBOARD_ID",
+            "--manifest",
+            shlex.quote(str(self.manifest_path)),
+            "--csv",
+            shlex.quote(str(self.csv_path)),
+            "--timeout",
+            "120",
         )
 
 
@@ -1411,8 +1685,11 @@ class RoleGenerations(BaseModel):
 
     def role(self, role: str) -> RoleGeneration:
         """The generation for one dashboard role."""
-        return {ROLE_PRIMARY: self.primary, ROLE_V1: self.v1,
-                ROLE_LOW_BUDGET: self.secondary}[role]
+        return {
+            ROLE_PRIMARY: self.primary,
+            ROLE_V1: self.v1,
+            ROLE_LOW_BUDGET: self.secondary,
+        }[role]
 
     def payloads(self) -> dict[str, dict[str, Any]]:
         """The generation payload for each role, keyed by role."""
@@ -1453,8 +1730,6 @@ def _budget_contract(interval: RowBudget) -> dict[str, Any]:
     }
 
 
-
-
 def read_frozen_v1(source: Path) -> dict[str, bytes]:
     """Read the six frozen V1 resource files from an operator-supplied tree.
 
@@ -1468,7 +1743,9 @@ def read_frozen_v1(source: Path) -> dict[str, bytes]:
     if source.is_dir():
         for candidate in (source, source / V1_RESOURCE_DIR):
             if all((candidate / name).is_file() for name in RESOURCE_FILENAMES):
-                return {name: (candidate / name).read_bytes() for name in RESOURCE_FILENAMES}
+                return {
+                    name: (candidate / name).read_bytes() for name in RESOURCE_FILENAMES
+                }
         raise ValueError(
             f"{source} does not carry the frozen V1 resource "
             f"({', '.join(RESOURCE_FILENAMES)})"
@@ -1477,8 +1754,11 @@ def read_frozen_v1(source: Path) -> dict[str, bytes]:
         import zipfile
 
         with zipfile.ZipFile(source) as archive:
-            names = {Path(info.filename).name: info for info in archive.infolist()
-                     if not info.is_dir()}
+            names = {
+                Path(info.filename).name: info
+                for info in archive.infolist()
+                if not info.is_dir()
+            }
             missing = [name for name in RESOURCE_FILENAMES if name not in names]
             if missing:
                 raise ValueError(
@@ -1510,8 +1790,9 @@ def _resource_definition(root: Path) -> DashboardPackageDefinition:
     return DashboardPackageDefinition.model_validate_json(json.dumps(documents))
 
 
-def _stage_resource(target: Path, name: str, source: str,
-                    files: dict[str, bytes]) -> ResourceStage:
+def _stage_resource(
+    target: Path, name: str, source: str, files: dict[str, bytes]
+) -> ResourceStage:
     """Write the six resource files under ``target`` and fingerprint them."""
     target.mkdir(parents=True, exist_ok=True)
     for filename, payload in files.items():
@@ -1541,8 +1822,13 @@ def _role_generations_document(roles: RoleGenerations) -> dict[str, Any]:
 
 
 def _handoff_document(
-    *, workspace: Path, live: LiveFixture, v1: ResourceStage, v2: ResourceStage,
-    binding: DashboardBinding, budget: RowBudget,
+    *,
+    workspace: Path,
+    live: LiveFixture,
+    v1: ResourceStage,
+    v2: ResourceStage,
+    binding: DashboardBinding,
+    budget: RowBudget,
 ) -> dict[str, Any]:
     """The repeatable manifest: exact candidates, roles, generations and budget."""
     return {
@@ -1570,7 +1856,8 @@ def _handoff_document(
                 "data_fingerprint": v2.data_fingerprint,
                 "files": [path.name for path in v2.files],
             },
-            "retained_data_fingerprints_agree": v1.data_fingerprint == v2.data_fingerprint,
+            "retained_data_fingerprints_agree": v1.data_fingerprint
+            == v2.data_fingerprint,
             "definition_fingerprints_differ": (
                 v1.definition_fingerprint != v2.definition_fingerprint
             ),
@@ -1608,13 +1895,19 @@ def _budget_document(budget: RowBudget) -> dict[str, Any]:
         "scoped": evidence["scoped"],
         "effective": evidence["effective"],
         "configured": evidence["configured"],
-        "env": {"max_rows_total": "DATA__MAX_ROWS_TOTAL",
-                "max_rows_per_graph": "DATA__MAX_ROWS_PER_GRAPH"},
+        "env": {
+            "max_rows_total": "DATA__MAX_ROWS_TOTAL",
+            "max_rows_per_graph": "DATA__MAX_ROWS_PER_GRAPH",
+        },
     }
 
 
 def _preconditions_document(
-    *, binding: DashboardBinding, budget: RowBudget, v1: ResourceStage, v2: ResourceStage,
+    *,
+    binding: DashboardBinding,
+    budget: RowBudget,
+    v1: ResourceStage,
+    v2: ResourceStage,
 ) -> dict[str, Any]:
     """Before-write expectations: what each target must report and must not hold."""
     return {
@@ -1702,10 +1995,13 @@ def _resolve_role_generations(
         # ``_require_role_generations`` so an empty V1 dashboard is refused with
         # its own message instead of a generic revision error.
         roles = RoleGenerations(
-            primary=_role_generation(_normalize_generation(supplied.primary.as_payload())),
+            primary=_role_generation(
+                _normalize_generation(supplied.primary.as_payload())
+            ),
             v1=_as_role_generation(supplied.v1),
             secondary=_role_generation(
-                _normalize_generation(supplied.secondary.as_payload())),
+                _normalize_generation(supplied.secondary.as_payload())
+            ),
         )
     else:
         primary = _normalize_generation(generation)
@@ -1743,7 +2039,10 @@ def _role_generation(payload: dict[str, Any]) -> RoleGeneration:
 
 
 def _require_role_generations(
-    roles: RoleGenerations, v1_definition_fingerprint: str, *, explicit: bool,
+    roles: RoleGenerations,
+    v1_definition_fingerprint: str,
+    *,
+    explicit: bool,
 ) -> None:
     """Refuse an empty V1, a V2 fingerprint in V1, a republished V1 or aliased roles."""
     if roles.v1.published_revision is None or roles.v1.published_revision < 1:
@@ -1780,20 +2079,29 @@ def _role_generation_problems(document: dict[str, Any]) -> list[str]:
     ):
         problems.append("the primary must record its expected first publication")
     v1 = roles["v1"]
-    if not isinstance(v1.get("published_revision"), int) or v1["published_revision"] < 1:
-        problems.append("the V1 role must report a published revision (no empty V1 dashboard)")
+    if (
+        not isinstance(v1.get("published_revision"), int)
+        or v1["published_revision"] < 1
+    ):
+        problems.append(
+            "the V1 role must report a published revision (no empty V1 dashboard)"
+        )
     retained = document.get("retained_data") or {}
     if v1.get("fingerprint") != retained.get("v1_definition_fingerprint"):
         problems.append("the V1 role must carry the pinned V1 definition fingerprint")
     if v1.get("definition_revision") != primary.get("definition_revision"):
-        problems.append("the retained V1 binding must keep the fixture's definition revision")
+        problems.append(
+            "the retained V1 binding must keep the fixture's definition revision"
+        )
     secondary = roles["secondary"]
     if not isinstance(secondary.get("published_revision"), int) or (
         secondary["published_revision"] < 1
     ):
         problems.append("the secondary role must report its published V2 generation")
     if secondary.get("fingerprint") == v1.get("fingerprint"):
-        problems.append("the secondary role must not carry the V1 definition fingerprint")
+        problems.append(
+            "the secondary role must not carry the V1 definition fingerprint"
+        )
     return problems
 
 
@@ -1962,6 +2270,7 @@ def _render_runbook(*, handoff: PresentationHandoff) -> str:
     ]
     return "\n".join(lines)
 
+
 def _normalize_generation(generation: dict[str, Any] | None) -> dict[str, Any]:
     """Validate the run's generation binding, reading ``MKOBI_GENERATION`` if omitted.
 
@@ -1984,19 +2293,29 @@ def _normalize_generation(generation: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("Generation must be a JSON object")
     missing = [
-        key for key in ("published_revision", "reset_epoch", "definition_revision", "fingerprint")
+        key
+        for key in (
+            "published_revision",
+            "reset_epoch",
+            "definition_revision",
+            "fingerprint",
+        )
         if key not in raw
     ]
     if missing:
         raise ValueError("Generation is missing: " + ", ".join(missing))
     published = raw["published_revision"]
     if not isinstance(published, int) or isinstance(published, bool) or published < 1:
-        raise ValueError("Generation published_revision must be a published revision (>= 1)")
+        raise ValueError(
+            "Generation published_revision must be a published revision (>= 1)"
+        )
     for key in ("reset_epoch", "definition_revision"):
         if not isinstance(raw[key], int) or isinstance(raw[key], bool):
             raise ValueError(f"Generation {key} must be an integer")
     fingerprint = str(raw["fingerprint"]).strip().lower()
-    if len(fingerprint) != 64 or any(char not in string.hexdigits for char in fingerprint):
+    if len(fingerprint) != 64 or any(
+        char not in string.hexdigits for char in fingerprint
+    ):
         raise ValueError("Generation fingerprint must be a 64-character hex digest")
     return {
         "published_revision": published,
@@ -2007,7 +2326,8 @@ def _normalize_generation(generation: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _preconditions_problems(
-    document: dict[str, Any], manifest: dict[str, Any],
+    document: dict[str, Any],
+    manifest: dict[str, Any],
 ) -> list[str]:
     """Every way the declared handoff fails before a single write.
 
@@ -2047,8 +2367,14 @@ def _preconditions_problems(
         )
     declared_budget = document.get("budget") or {}
     fixture_budget = manifest.get("budget") or {}
-    for key in ("max_rows_total", "max_rows_per_graph", "chart_rows",
-                "bulk_read_exceeds_total", "source", "observed_scoped_totals"):
+    for key in (
+        "max_rows_total",
+        "max_rows_per_graph",
+        "chart_rows",
+        "bulk_read_exceeds_total",
+        "source",
+        "observed_scoped_totals",
+    ):
         if declared_budget.get(key) != fixture_budget.get(key):
             problems.append(f"row-budget {key} must come from the fixture manifest")
     max_total = fixture_budget.get("max_rows_total")
@@ -2085,7 +2411,9 @@ def _preconditions_problems(
         "max_rows_total": declared_effective.get("max_rows_total"),
         "max_rows_per_graph": declared_effective.get("max_rows_per_graph"),
     } or set(declared_effective) != {"max_rows_total", "max_rows_per_graph"}:
-        problems.append("the effective row cap must name exactly its total and per-graph bound")
+        problems.append(
+            "the effective row cap must name exactly its total and per-graph bound"
+        )
     if declared_scoped.get("max_rows_total") != (
         declared_effective.get("max_rows_total", 0) + 1
     ):
@@ -2119,6 +2447,7 @@ def _preconditions_problems(
             "the recommended packaged defaults cannot stand in for the effective row cap"
         )
     return problems
+
 
 def prepare_presentation_fixture(
     workspace: Path,
@@ -2159,13 +2488,18 @@ def prepare_presentation_fixture(
 
     repository = Path(__file__).resolve().parents[2]
     v1_source = Path(frozen_v1).resolve()
-    if v1_source == repository or v1_source.is_relative_to(repository / V1_RESOURCE_DIR):
+    if v1_source == repository or v1_source.is_relative_to(
+        repository / V1_RESOURCE_DIR
+    ):
         raise ValueError(
             "The frozen V1 resource must not be the shipped packaged resource; "
             f"export {FROZEN_V1_REVISION} into an operator-owned directory"
         )
     v1 = _stage_resource(
-        owned / V1_STAGE_DIRNAME, "v1", str(v1_source), read_frozen_v1(v1_source),
+        owned / V1_STAGE_DIRNAME,
+        "v1",
+        str(v1_source),
+        read_frozen_v1(v1_source),
     )
     v2_files = {
         filename: (repository / V1_RESOURCE_DIR / filename).read_bytes()
@@ -2182,7 +2516,8 @@ def prepare_presentation_fixture(
         raise ValueError("The V1 and V2 presentation definitions are identical")
 
     roles = _resolve_role_generations(
-        generation, role_generations,
+        generation,
+        role_generations,
         v1_definition_fingerprint=v1.definition_fingerprint,
         explicit=role_generations is not None,
     )
@@ -2193,7 +2528,9 @@ def prepare_presentation_fixture(
     if definition_fingerprints(_overridden_definition(live.overrides_dir))[0] != (
         v2.definition_fingerprint
     ):
-        raise ValueError("The generated overrides do not reproduce the shipped V2 presentation")
+        raise ValueError(
+            "The generated overrides do not reproduce the shipped V2 presentation"
+        )
 
     # The probe's constrained manifest is the fixture's exact bytes with only its
     # ``expected_generation`` field bound; the published fixture copy keeps the
@@ -2203,26 +2540,38 @@ def prepare_presentation_fixture(
     probe_manifest = owned / PROBE_MANIFEST_NAME
     # The API exposes no row cap, so the probe manifest attests it: the probe
     # refuses to reconcile budget responses against a missing one (task 081).
-    probe_document = json.loads(bind_generation(
-        live.manifest_bytes,
-        roles.primary.as_payload(),
-        secondary_generation=roles.secondary.as_payload(),
-        v1_generation=roles.v1.as_payload(),
-    ))
+    probe_document = json.loads(
+        bind_generation(
+            live.manifest_bytes,
+            roles.primary.as_payload(),
+            secondary_generation=roles.secondary.as_payload(),
+            v1_generation=roles.v1.as_payload(),
+        )
+    )
     probe_document[DASHBOARD_ROW_EVIDENCE] = dashboard_row_evidence(budget)
     probe_manifest.write_bytes(_serialize_manifest(probe_document))
 
     handoff_path = owned / "handoff.json"
-    handoff_bytes = _serialize_manifest(_handoff_document(
-        workspace=owned, live=live, v1=v1, v2=v2, binding=binding, budget=budget,
-    ))
+    handoff_bytes = _serialize_manifest(
+        _handoff_document(
+            workspace=owned,
+            live=live,
+            v1=v1,
+            v2=v2,
+            binding=binding,
+            budget=budget,
+        )
+    )
     handoff_path.write_bytes(handoff_bytes)
     conditions_path = owned / "probe_preconditions.json"
-    conditions_path.write_bytes(_serialize_manifest(
-        _preconditions_document(binding=binding, budget=budget, v1=v1, v2=v2)
-    ))
+    conditions_path.write_bytes(
+        _serialize_manifest(
+            _preconditions_document(binding=binding, budget=budget, v1=v1, v2=v2)
+        )
+    )
     problems = _preconditions_problems(
-        json.loads(conditions_path.read_text(ENCODING)), live.manifest,
+        json.loads(conditions_path.read_text(ENCODING)),
+        live.manifest,
     )
     if problems:
         raise ValueError("The staged handoff is not verifiable: " + "; ".join(problems))
@@ -2245,7 +2594,9 @@ def prepare_presentation_fixture(
     staging.runbook_path.write_text(_render_runbook(handoff=staging), ENCODING)
     logger.info(
         "Staged the DV2 presentation handoff at %s: retained data %s, definitions %s",
-        owned, v1.data_fingerprint[:12], v1.definition_fingerprint[:12],
+        owned,
+        v1.data_fingerprint[:12],
+        v1.definition_fingerprint[:12],
     )
     return staging
 
@@ -2268,15 +2619,31 @@ def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Stage the isolated DV2 presentation fixture handoff.",
     )
-    parser.add_argument("--workspace", required=True, type=Path,
-                        help="absolute operator-owned workspace directory")
-    parser.add_argument("--frozen-v1", required=True, type=Path,
-                        help=f"directory or zip exported from {FROZEN_V1_REVISION}")
-    parser.add_argument("--manifest", required=True, type=Path,
-                        help="probe manifest bound to the run's recorded generation")
-    parser.add_argument("--capture", required=True, type=Path,
-                        help="the captured market/structure/combined results to derive the "
-                             "row budget from (never the packaged default)")
+    parser.add_argument(
+        "--workspace",
+        required=True,
+        type=Path,
+        help="absolute operator-owned workspace directory",
+    )
+    parser.add_argument(
+        "--frozen-v1",
+        required=True,
+        type=Path,
+        help=f"directory or zip exported from {FROZEN_V1_REVISION}",
+    )
+    parser.add_argument(
+        "--manifest",
+        required=True,
+        type=Path,
+        help="probe manifest bound to the run's recorded generation",
+    )
+    parser.add_argument(
+        "--capture",
+        required=True,
+        type=Path,
+        help="the captured market/structure/combined results to derive the "
+        "row budget from (never the packaged default)",
+    )
     arguments = parser.parse_args(argv)
     target = probe.ProbeTarget.from_environment(os.environ)
     manifest = probe.load_manifest(arguments.manifest)
@@ -2284,10 +2651,14 @@ def _main(argv: list[str] | None = None) -> int:
     transport = probe.live_recheck_client()
     try:
         handoff = prepare_presentation_fixture(
-            arguments.workspace, arguments.frozen_v1,
+            arguments.workspace,
+            arguments.frozen_v1,
             budget_inputs=BudgetInputs(
-                target=target, client=transport, clock=probe.system_clock(),
-                manifest=manifest, results=results,
+                target=target,
+                client=transport,
+                clock=probe.system_clock(),
+                manifest=manifest,
+                results=results,
             ),
         )
     finally:

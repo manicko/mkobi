@@ -53,7 +53,9 @@ async def _make_dashboard_and_user(session, owner_id: UUID) -> tuple[Dashboard, 
     return dashboard, user
 
 
-async def _delete_pair(session, user_id: UUID, dashboard_id: UUID, owner_id: UUID) -> None:
+async def _delete_pair(
+    session, user_id: UUID, dashboard_id: UUID, owner_id: UUID
+) -> None:
     """Remove the rows a test committed, then its owner's user row is untouched."""
     await session.execute(
         delete(DashboardAccess).where(
@@ -294,7 +296,9 @@ class TestGrantAcrossTwoSessions:
                         user.id, dashboard.id, DashboardPermission.VIEW
                     )
                 )
-            assert getattr(exc_info.value.orig, "sqlstate", None) == _LOCK_TIMEOUT_SQLSTATE
+            assert (
+                getattr(exc_info.value.orig, "sqlstate", None) == _LOCK_TIMEOUT_SQLSTATE
+            )
             assert not isinstance(exc_info.value, IntegrityError)
             assert _UNIQUE_VIOLATION_SQLSTATE not in str(exc_info.value)
             await loser.rollback()

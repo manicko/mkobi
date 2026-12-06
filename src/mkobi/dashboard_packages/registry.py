@@ -13,7 +13,10 @@ from mkobi.dashboard_packages.models import (
     DashboardPackageManifest,
     PackageProcessorContract,
 )
-from mkobi.dashboard_packages.theiss.preprocessing import prepare_source, prepare_source_v2
+from mkobi.dashboard_packages.theiss.preprocessing import (
+    prepare_source,
+    prepare_source_v2,
+)
 from mkobi.models.enums import PackageProcessorVersion, PackageSemanticTag
 
 Preprocessor = Callable[[pl.LazyFrame], pl.LazyFrame]
@@ -38,7 +41,9 @@ class TrustedPackageAnchor:
 # Adding a package is a reviewed edit here plus the packaged resources, never a
 # runtime upload, a directory scan or a caller-supplied path.
 TRUSTED_PACKAGES: dict[str, TrustedPackageAnchor] = {
-    "theiss": TrustedPackageAnchor(key="theiss", anchor="mkobi.dashboard_packages.theiss"),
+    "theiss": TrustedPackageAnchor(
+        key="theiss", anchor="mkobi.dashboard_packages.theiss"
+    ),
 }
 
 # The one trusted version table: a reviewed processor version and the retained
@@ -91,10 +96,14 @@ def processor_contract(
 ) -> PackageProcessorContract:
     """Return the declared retained-data contract of one supported version."""
     if (key, version) not in _PROCESSORS:
-        raise ValueError(f"Unknown trusted preprocessor version: {key!r} version {version.number}")
-    contract: PackageProcessorContract = PackageProcessorContract.model_validate(
-        {"processor": key, "version": version, "semantics": _SEMANTICS[version]}
-    )
+        raise ValueError(
+            f"Unknown trusted preprocessor version: {key!r} version {version.number}"
+        )
+    contract: PackageProcessorContract = PackageProcessorContract.model_validate({
+        "processor": key,
+        "version": version,
+        "semantics": _SEMANTICS[version],
+    })
     return contract
 
 
@@ -107,7 +116,9 @@ def get_preprocessor(key: str, version: int | None = None) -> Preprocessor:
     known = [item for item in PackageProcessorVersion if item.number == version]
     processor = _PROCESSORS.get((key, known[0])) if known else None
     if processor is None:
-        raise ValueError(f"Unknown trusted preprocessor version: {key!r} version {version}")
+        raise ValueError(
+            f"Unknown trusted preprocessor version: {key!r} version {version}"
+        )
     return processor
 
 
@@ -119,7 +130,9 @@ def load_dashboard_package(key: str) -> DashboardPackageDefinition:
     root = files(anchor.anchor)
     documents: dict[str, object] = {"manifest": manifest.model_dump(mode="json")}
     for role, filename in manifest.files.model_dump().items():
-        documents[role] = json.loads(root.joinpath(filename).read_text(encoding="utf-8"))
+        documents[role] = json.loads(
+            root.joinpath(filename).read_text(encoding="utf-8")
+        )
     return cast(
         DashboardPackageDefinition,
         DashboardPackageDefinition.model_validate_json(json.dumps(documents)),

@@ -70,7 +70,9 @@ async def _read_admin_population(
         await session.close()
 
 
-async def _delete_by_email_values(session: AsyncSession, emails: tuple[str, ...]) -> None:
+async def _delete_by_email_values(
+    session: AsyncSession, emails: tuple[str, ...]
+) -> None:
     """Remove the rows a test committed, then commit the cleanup."""
     await session.execute(
         delete(user_model.User).where(user_model.User.email.in_(emails))

@@ -47,7 +47,9 @@ def _load_scanner() -> types.ModuleType:
     """Load the tracked scan wrapper from ``.ai/tools`` in-process."""
     spec = importlib.util.spec_from_file_location("run_dependency_scan", _SCANNER_PATH)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load the dependency scan wrapper at {_SCANNER_PATH}")
+        raise RuntimeError(
+            f"cannot load the dependency scan wrapper at {_SCANNER_PATH}"
+        )
     module = importlib.util.module_from_spec(spec)
     # Dataclasses and pickling resolve their module by name; register it first.
     sys.modules[spec.name] = module
@@ -74,7 +76,9 @@ class Workspace:
         self.out.mkdir()
         # The three tracked lockfiles. Their content is irrelevant to the
         # wrapper beyond existence and hashing; the report is what matters.
-        (self.repo / "uv.lock").write_text("version = 1\nrevision = 3\n", encoding="utf-8")
+        (self.repo / "uv.lock").write_text(
+            "version = 1\nrevision = 3\n", encoding="utf-8"
+        )
         (self.repo / "package-lock.json").write_text(
             '{"lockfileVersion": 3, "packages": {}}\n', encoding="utf-8"
         )
@@ -88,7 +92,7 @@ class Workspace:
             json.dumps({"devDependencies": {"vite": "7.0.0"}}), encoding="utf-8"
         )
         (self.repo / "pyproject.toml").write_text(
-            "[dependency-groups]\ndev = [\n    \"pytest>=9.0.0\",\n]\n",
+            '[dependency-groups]\ndev = [\n    "pytest>=9.0.0",\n]\n',
             encoding="utf-8",
         )
 
@@ -157,14 +161,10 @@ def _fake_process(
         if args[:2] == ["docker", "info"]:
             return (
                 0,
-                json.dumps(
-                    {
-                        "Driver": "overlayfs",
-                        "DriverStatus": [
-                            ["driver-type", "io.containerd.snapshotter.v1"]
-                        ],
-                    }
-                ),
+                json.dumps({
+                    "Driver": "overlayfs",
+                    "DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]],
+                }),
                 "",
             )
         if args[:3] == ["docker", "image", "inspect"]:

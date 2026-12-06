@@ -114,7 +114,9 @@ async def acquire_test_database_recreate_lock(
         DBAPIError: If the bound elapses (SQLSTATE ``55P03``) or any other
             database error occurs while acquiring the lock.
     """
-    bound_ms = timeout_ms if timeout_ms is not None else get_config().database.lock_timeout_ms
+    bound_ms = (
+        timeout_ms if timeout_ms is not None else get_config().database.lock_timeout_ms
+    )
     lock_key = test_db_recreate_lock_key(db_name)
 
     logger.info(

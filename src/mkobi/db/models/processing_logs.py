@@ -1,7 +1,7 @@
 """Processing logs model for data processing."""
 
 from datetime import datetime
-from uuid import uuid4, UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     DateTime,

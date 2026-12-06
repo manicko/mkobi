@@ -16,9 +16,9 @@ import pytest
 from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
-from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
@@ -44,8 +44,14 @@ async def snapshot_env(async_session_maker):
     """
     actor = uuid4()
     async with async_session_maker() as db:
-        db.add(User(id=actor, email=f"{actor}@snap.example.com",
-                    password_hash="unused", role=UserRole.ADMIN))
+        db.add(
+            User(
+                id=actor,
+                email=f"{actor}@snap.example.com",
+                password_hash="unused",
+                role=UserRole.ADMIN,
+            )
+        )
         await db.commit()
     result = await fx.activated(async_session_maker, actor)
     await fx.seed_bases(async_session_maker, result)
@@ -53,23 +59,39 @@ async def snapshot_env(async_session_maker):
         yield async_session_maker, actor, result
     finally:
         async with async_session_maker() as db:
-            await db.execute(delete(AggregatedData).where(
-                AggregatedData.dashboard_id == result.dashboard_id))
-            await db.execute(delete(Dashboard).where(Dashboard.id == result.dashboard_id))
-            await db.execute(delete(Filter).where(Filter.name.startswith(f"pkg.{result.dashboard_id}.")))
-            await db.execute(delete(Layout).where(Layout.name.startswith(f"pkg.{result.dashboard_id}.")))
+            await db.execute(
+                delete(AggregatedData).where(
+                    AggregatedData.dashboard_id == result.dashboard_id
+                )
+            )
+            await db.execute(
+                delete(Dashboard).where(Dashboard.id == result.dashboard_id)
+            )
+            await db.execute(
+                delete(Filter).where(
+                    Filter.name.startswith(f"pkg.{result.dashboard_id}.")
+                )
+            )
+            await db.execute(
+                delete(Layout).where(
+                    Layout.name.startswith(f"pkg.{result.dashboard_id}.")
+                )
+            )
             await db.execute(delete(User).where(User.id == actor))
             await db.commit()
 
 
 def _request(result, **kwargs):
     return fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
-        chart_ids=[fx.chart_id_for(result.binding.snapshot, "G01")], **kwargs,
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
+        chart_ids=[fx.chart_id_for(result.binding.snapshot, "G01")],
+        **kwargs,
     )
 
 
 # --- Isolation level and lifecycle ------------------------------------------
+
 
 async def test_snapshot_uses_repeatable_read_and_closes(snapshot_env):
     """The dedicated session runs at REPEATABLE READ and is closed afterwards."""
@@ -81,7 +103,9 @@ async def test_snapshot_uses_repeatable_read_and_closes(snapshot_env):
     async def probing_factory():
         db: AsyncSession = maker()
         try:
-            await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            await db.connection(
+                execution_options={"isolation_level": "REPEATABLE READ"}
+            )
             observed["isolation"] = await db.scalar(text("SHOW transaction_isolation"))
             yield db
         finally:
@@ -92,10 +116,14 @@ async def test_snapshot_uses_repeatable_read_and_closes(snapshot_env):
                 closed["value"] = True
 
     service = DashboardQueryService(
-        ManagedDashboardGuard(actor_user_id=actor), session_factory=probing_factory,
+        ManagedDashboardGuard(actor_user_id=actor),
+        session_factory=probing_factory,
     )
     await service.query(result.dashboard_id, _request(result))
-    assert str(observed["isolation"]).lower().replace(" ", "_") in {"repeatable_read", "repeatable read"}
+    assert str(observed["isolation"]).lower().replace(" ", "_") in {
+        "repeatable_read",
+        "repeatable read",
+    }
     assert closed["value"] is True
 
 
@@ -108,7 +136,9 @@ async def test_snapshot_closes_on_error(snapshot_env):
     async def probing_factory():
         db: AsyncSession = maker()
         try:
-            await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            await db.connection(
+                execution_options={"isolation_level": "REPEATABLE READ"}
+            )
             yield db
         finally:
             try:
@@ -128,7 +158,10 @@ async def test_snapshot_closes_on_error(snapshot_env):
 
 # --- Generation consistency across a concurrent publication -----------------
 
-async def test_concurrent_publish_keeps_one_coherent_generation(snapshot_env, monkeypatch):
+
+async def test_concurrent_publish_keeps_one_coherent_generation(
+    snapshot_env, monkeypatch
+):
     """A commit mid-snapshot does not change any part of the served generation.
 
     The writer is an independent root session. The query pauses after binding
@@ -146,18 +179,34 @@ async def test_concurrent_publish_keeps_one_coherent_generation(snapshot_env, mo
         async with maker() as writer:
             dashboard = await writer.get(Dashboard, dashboard_id)
             state = dict(dashboard.config.get("package_data_state") or {})
-            state.update({"status": "compatible", "published_revision": 7,
-                          "published_contract_fingerprint": result.binding.data_contract_fingerprint})
+            state.update({
+                "status": "compatible",
+                "published_revision": 7,
+                "published_contract_fingerprint": result.binding.data_contract_fingerprint,
+            })
             dashboard.config = {**dashboard.config, "package_data_state": state}
             graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
-            writer.add(AggregatedData(
-                dashboard_id=dashboard_id, graph_id=graph_id,
-                dims={"date": "2026-02-01", "audience": fx.AUDIENCE, "category": fx.CATEGORY,
-                      "advertiser": fx.ADVERTISER, "brand": "NEW", "source_channel": "C1",
-                      "channel": "C1", "duration_seconds": 5.0, "ad_type": "T", "distribution": "D",
-                      "prime_status": "Prime", "position": "P1"},
-                metrics={m: 999.0 for m in fx.MEASURES},
-            ))
+            writer.add(
+                AggregatedData(
+                    dashboard_id=dashboard_id,
+                    graph_id=graph_id,
+                    dims={
+                        "date": "2026-02-01",
+                        "audience": fx.AUDIENCE,
+                        "category": fx.CATEGORY,
+                        "advertiser": fx.ADVERTISER,
+                        "brand": "NEW",
+                        "source_channel": "C1",
+                        "channel": "C1",
+                        "duration_seconds": 5.0,
+                        "ad_type": "T",
+                        "distribution": "D",
+                        "prime_status": "Prime",
+                        "position": "P1",
+                    },
+                    metrics={m: 999.0 for m in fx.MEASURES},
+                )
+            )
             await writer.commit()
         return await original(self, dashboard_id, request, db)
 
@@ -182,8 +231,11 @@ async def test_later_request_sees_complete_new_generation(snapshot_env):
     async with maker() as writer:
         dashboard = await writer.get(Dashboard, result.dashboard_id)
         state = dict(dashboard.config.get("package_data_state") or {})
-        state.update({"status": "compatible", "published_revision": 3,
-                      "published_contract_fingerprint": result.binding.data_contract_fingerprint})
+        state.update({
+            "status": "compatible",
+            "published_revision": 3,
+            "published_contract_fingerprint": result.binding.data_contract_fingerprint,
+        })
         dashboard.config = {**dashboard.config, "package_data_state": state}
         await writer.commit()
 
@@ -192,6 +244,7 @@ async def test_later_request_sees_complete_new_generation(snapshot_env):
 
 
 # --- Expected generation conflict -------------------------------------------
+
 
 async def _set_state(maker, dashboard_id, **state):
     async with maker() as db:
@@ -207,11 +260,15 @@ async def test_expected_null_revision_differs_from_one(snapshot_env):
     maker, actor, result = snapshot_env
     service = fx.build_service(maker, actor)
     expected = ExpectedGeneration(
-        published_revision=1, reset_epoch=0, definition_revision=1,
+        published_revision=1,
+        reset_epoch=0,
+        definition_revision=1,
         fingerprint=result.binding.fingerprint,
     )
     with pytest.raises(AppException) as error:
-        await service.query(result.dashboard_id, _request(result, expected_generation=expected))
+        await service.query(
+            result.dashboard_id, _request(result, expected_generation=expected)
+        )
     assert error.value.code == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
     assert error.value.details["actual"]["published_revision"] is None
     assert error.value.details["expected"]["published_revision"] == 1
@@ -222,10 +279,14 @@ async def test_matching_expected_generation_is_accepted(snapshot_env):
     maker, actor, result = snapshot_env
     service = fx.build_service(maker, actor)
     expected = ExpectedGeneration(
-        published_revision=None, reset_epoch=0, definition_revision=1,
+        published_revision=None,
+        reset_epoch=0,
+        definition_revision=1,
         fingerprint=result.binding.fingerprint,
     )
-    response = await service.query(result.dashboard_id, _request(result, expected_generation=expected))
+    response = await service.query(
+        result.dashboard_id, _request(result, expected_generation=expected)
+    )
     assert response.generation.published_revision is None
 
 
@@ -234,11 +295,15 @@ async def test_definition_sync_conflict_is_generation_conflict(snapshot_env):
     maker, actor, result = snapshot_env
     service = fx.build_service(maker, actor)
     expected = ExpectedGeneration(
-        published_revision=None, reset_epoch=0, definition_revision=2,
+        published_revision=None,
+        reset_epoch=0,
+        definition_revision=2,
         fingerprint=result.binding.fingerprint,
     )
     with pytest.raises(AppException) as error:
-        await service.query(result.dashboard_id, _request(result, expected_generation=expected))
+        await service.query(
+            result.dashboard_id, _request(result, expected_generation=expected)
+        )
     assert error.value.code == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
 
 
@@ -254,13 +319,20 @@ async def test_incompatible_data_yields_distinct_incompatible_error(snapshot_env
 
 # --- Authorization ----------------------------------------------------------
 
+
 async def test_unrelated_actor_is_denied(snapshot_env):
     """An actor with no access to the dashboard is denied inside the snapshot."""
     maker, _, result = snapshot_env
     async with maker() as db:
         other = uuid4()
-        db.add(User(id=other, email=f"{other}@nobody.example.com",
-                    password_hash="unused", role=UserRole.VIEWER))
+        db.add(
+            User(
+                id=other,
+                email=f"{other}@nobody.example.com",
+                password_hash="unused",
+                role=UserRole.VIEWER,
+            )
+        )
         await db.commit()
     try:
         service = fx.build_service(maker, other)
@@ -298,10 +370,12 @@ async def test_revoked_acl_next_request_is_denied(snapshot_env):
     async with maker() as db:
         target = await db.get(User, actor)
         target.role = UserRole.VIEWER
-        await db.execute(delete(DashboardAccess).where(
-            DashboardAccess.user_id == actor,
-            DashboardAccess.dashboard_id == result.dashboard_id,
-        ))
+        await db.execute(
+            delete(DashboardAccess).where(
+                DashboardAccess.user_id == actor,
+                DashboardAccess.dashboard_id == result.dashboard_id,
+            )
+        )
         await db.commit()
     try:
         service = fx.build_service(maker, actor)
@@ -320,8 +394,10 @@ async def test_unknown_chart_reference_is_rejected(snapshot_env):
     maker, actor, result = snapshot_env
     service = fx.build_service(maker, actor)
     with pytest.raises(AppException) as error:
-        await service.query(result.dashboard_id, fx.scoped_request(
-            audience=fx.AUDIENCE, chart_ids=["no-such-chart"]))
+        await service.query(
+            result.dashboard_id,
+            fx.scoped_request(audience=fx.AUDIENCE, chart_ids=["no-such-chart"]),
+        )
     assert error.value.code == ErrorCode.VALIDATION_ERROR
 
 
@@ -350,15 +426,23 @@ async def test_budget_recovers_after_overflow(snapshot_env):
 
     maker, actor, result = snapshot_env
     bounded = DashboardQueryService(
-        ManagedDashboardGuard(actor_user_id=actor), session_factory=fx.snapshot_factory(maker),
-        max_rows_per_graph=2, max_rows_total=64,
+        ManagedDashboardGuard(actor_user_id=actor),
+        session_factory=fx.snapshot_factory(maker),
+        max_rows_per_graph=2,
+        max_rows_total=64,
     )
     # Two selected brands and one calendar year: G01/G03/G10 each fit in two
     # rows while G04/G06 exceed two and are refused without partial payloads.
-    response = await bounded.query(result.dashboard_id, fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
-        date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 12, 31)),
-    ))
+    response = await bounded.query(
+        result.dashboard_id,
+        fx.scoped_request(
+            audience=fx.AUDIENCE,
+            entity_scope=fx.entity_scope(entities=["A", "B"]),
+            date_interval=QueryDateInterval(
+                start=date(2026, 1, 1), end=date(2026, 12, 31)
+            ),
+        ),
+    )
     statuses = {c.chart_id: c.status.value for c in response.charts}
     assert "output_limit" in statuses.values()
     assert "complete" in statuses.values()
@@ -366,6 +450,7 @@ async def test_budget_recovers_after_overflow(snapshot_env):
 
 
 # --- Statement-timeout cancellation -----------------------------------------
+
 
 class _SleepingRepository:
     """A stand-in repository whose first read sleeps past ``statement_timeout``.
@@ -415,7 +500,9 @@ async def test_statement_timeout_releases_snapshot(snapshot_env):
     async def probing_factory():
         db: AsyncSession = maker()
         try:
-            await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            await db.connection(
+                execution_options={"isolation_level": "REPEATABLE READ"}
+            )
             yield db
         finally:
             try:
@@ -425,7 +512,8 @@ async def test_statement_timeout_releases_snapshot(snapshot_env):
                 closed["value"] = True
 
     service = DashboardQueryService(
-        ManagedDashboardGuard(actor_user_id=actor), session_factory=probing_factory,
+        ManagedDashboardGuard(actor_user_id=actor),
+        session_factory=probing_factory,
         timeout_seconds=1,
     )
     service.repo = _SleepingRepository()
@@ -438,7 +526,9 @@ async def test_statement_timeout_releases_snapshot(snapshot_env):
         assert await db.scalar(text("SELECT 1")) == 1
 
 
-async def test_unrelated_db_error_is_not_reclassified_as_timeout(snapshot_env, monkeypatch):
+async def test_unrelated_db_error_is_not_reclassified_as_timeout(
+    snapshot_env, monkeypatch
+):
     """A non-timeout DBAPIError keeps its original type, never 503.
 
     The managed path converts only SQLSTATE ``57014``; a different error (here a
@@ -461,7 +551,9 @@ async def test_unrelated_db_error_is_not_reclassified_as_timeout(snapshot_env, m
 
 @pytest.mark.parametrize("options_only", [False, True])
 @pytest.mark.parametrize("drift", ["missing", "foreign", "duplicate"])
-async def test_all_mapped_graphs_are_verified_in_snapshot(managed_query_env, options_only, drift):
+async def test_all_mapped_graphs_are_verified_in_snapshot(
+    managed_query_env, options_only, drift
+):
     """Even an unrequested mapped graph must exist and belong to this dashboard."""
     from mkobi.db.models.graphs import Graph
     from mkobi.models.dashboard_query import QueryOptionControl
@@ -479,32 +571,49 @@ async def test_all_mapped_graphs_are_verified_in_snapshot(managed_query_env, opt
             graphs[chart_ids[-1]] = str(uuid4())
         else:
             foreign_dashboard_id = uuid4()
-            writer.add(Dashboard(id=foreign_dashboard_id, name="Foreign graph owner", config={}))
+            writer.add(
+                Dashboard(
+                    id=foreign_dashboard_id, name="Foreign graph owner", config={}
+                )
+            )
             await writer.flush()
-            graph = await writer.get(Graph, result.binding.runtime_ids.graphs[chart_ids[-1]])
+            graph = await writer.get(
+                Graph, result.binding.runtime_ids.graphs[chart_ids[-1]]
+            )
             graph.dashboard_id = foreign_dashboard_id
         binding["runtime_ids"] = {**binding["runtime_ids"], "graphs": graphs}
         dashboard.config = {**dashboard.config, "package_binding": binding}
         await writer.commit()
     try:
         request = fx.scoped_request(
-            chart_ids=[] if options_only else [chart_ids[0]], audience=fx.AUDIENCE,
+            chart_ids=[] if options_only else [chart_ids[0]],
+            audience=fx.AUDIENCE,
             options=[QueryOptionControl(control_id="audience")] if options_only else [],
         )
         with pytest.raises(AppException) as error:
             await service.query(result.dashboard_id, request)
-        assert error.value.code == (ErrorCode.VALIDATION_ERROR if drift == "duplicate" else ErrorCode.GRAPH_NOT_FOUND)
+        assert error.value.code == (
+            ErrorCode.VALIDATION_ERROR
+            if drift == "duplicate"
+            else ErrorCode.GRAPH_NOT_FOUND
+        )
         assert error.value.details is None
     finally:
         if foreign_dashboard_id is not None:
             async with maker() as writer:
-                graph = await writer.get(Graph, result.binding.runtime_ids.graphs[chart_ids[-1]])
+                graph = await writer.get(
+                    Graph, result.binding.runtime_ids.graphs[chart_ids[-1]]
+                )
                 graph.dashboard_id = result.dashboard_id
-                await writer.execute(delete(Dashboard).where(Dashboard.id == foreign_dashboard_id))
+                await writer.execute(
+                    delete(Dashboard).where(Dashboard.id == foreign_dashboard_id)
+                )
                 await writer.commit()
 
 
-async def test_count_and_bounded_fetch_share_snapshot_across_publication(managed_query_env, monkeypatch):
+async def test_count_and_bounded_fetch_share_snapshot_across_publication(
+    managed_query_env, monkeypatch
+):
     """A separate writer between the real count/fetch cannot change either population."""
     from dataclasses import replace
     from datetime import date
@@ -521,33 +630,54 @@ async def test_count_and_bounded_fetch_share_snapshot_across_publication(managed
         nonlocal published
         value = await original_scalar(db, statement, *args, **kwargs)
         sql = str(statement).lower()
-        if not published and sql.startswith("select count(*)") and "aggregated_data" in sql:
+        if (
+            not published
+            and sql.startswith("select count(*)")
+            and "aggregated_data" in sql
+        ):
             published = True
             async with maker() as writer:
-                await fx.insert_bases(writer, result.dashboard_id,
-                                      {"test": result.binding.runtime_ids.graphs[chart_id]},
-                                      (replace(fx.CURRENT_ROWS[0], brand="C", ratings=(123, 123, 123, 123)),))
+                await fx.insert_bases(
+                    writer,
+                    result.dashboard_id,
+                    {"test": result.binding.runtime_ids.graphs[chart_id]},
+                    (
+                        replace(
+                            fx.CURRENT_ROWS[0], brand="C", ratings=(123, 123, 123, 123)
+                        ),
+                    ),
+                )
                 dashboard = await writer.get(Dashboard, result.dashboard_id)
                 state = dict(dashboard.config.get("package_data_state") or {})
-                state.update(status="compatible", published_revision=1,
-                             published_contract_fingerprint=result.binding.data_contract_fingerprint)
+                state.update(
+                    status="compatible",
+                    published_revision=1,
+                    published_contract_fingerprint=result.binding.data_contract_fingerprint,
+                )
                 dashboard.config = {**dashboard.config, "package_data_state": state}
                 await writer.commit()
         return value
 
     monkeypatch.setattr(AsyncSession, "scalar", publish_after_count)
-    request = fx.scoped_request(audience=fx.AUDIENCE, chart_ids=[chart_id],
-                                entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
-                                date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 12, 31)))
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE,
+        chart_ids=[chart_id],
+        entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
+        date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 12, 31)),
+    )
     with fx.capture_query_reads(maker) as reads:
         first = await service.query(result.dashboard_id, request)
     assert published
     assert first.generation.published_revision is None
     assert first.charts[0].true_row_count == first.charts[0].returned_row_count == 2
-    assert {row.key["group"]: row.values["value"].value for row in first.charts[0].rows} == {"brand:A": 250, "brand:B": 250}
+    assert {
+        row.key["group"]: row.values["value"].value for row in first.charts[0].rows
+    } == {"brand:A": 250, "brand:B": 250}
     fetch = next(read for read in reads if read.limit() == 3)
     assert fetch.transferred_rows == 2
     second = await service.query(result.dashboard_id, request)
     assert second.generation.published_revision == 1
     assert second.charts[0].true_row_count == second.charts[0].returned_row_count == 3
-    assert {row.key["group"]: row.values["value"].value for row in second.charts[0].rows} == {"brand:A": 250, "brand:B": 250, "brand:C": 123}
+    assert {
+        row.key["group"]: row.values["value"].value for row in second.charts[0].rows
+    } == {"brand:A": 250, "brand:B": 250, "brand:C": 123}

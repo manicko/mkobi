@@ -14,9 +14,9 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
-    get_db_dependency,
     get_dashboard_filter_repository,
     get_dashboard_repository,
+    get_db_dependency,
     get_filter_repository,
     get_managed_dashboard_guard,
     require_dashboard_admin_access,
@@ -26,12 +26,12 @@ from mkobi.api.schemas.responses import admin_responses
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
-from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.models.auth import SuccessResponse
 from mkobi.models.enums import ErrorCode
 from mkobi.models.filters import DashboardFilterBindResponse
 from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.models.user import UserRead
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,9 @@ async def bind_filter_endpoint(
     db: AsyncSession = Depends(get_db_dependency),
     filter_repo: FilterRepository = Depends(get_filter_repository),
     dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
-    dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
+    dashboard_filter_repo: DashboardFilterRepository = Depends(
+        get_dashboard_filter_repository
+    ),
     guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
 ) -> DashboardFilterBindResponse:
     """Bind a filter to a dashboard.
@@ -95,7 +97,9 @@ async def bind_filter_endpoint(
             dashboard_id=dashboard_id, filter_id=filter_id, db=db
         )
         await db.commit()
-        return DashboardFilterBindResponse(message="Filter bound to dashboard", bound=result)
+        return DashboardFilterBindResponse(
+            message="Filter bound to dashboard", bound=result
+        )
     except AppException:
         await db.rollback()
         raise
@@ -132,7 +136,9 @@ async def unbind_filter_endpoint(
     current_user: UserRead = Depends(require_dashboard_admin_access),
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
-    dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
+    dashboard_filter_repo: DashboardFilterRepository = Depends(
+        get_dashboard_filter_repository
+    ),
     guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
 ) -> SuccessResponse:
     """Unbind a filter from a dashboard.
@@ -199,7 +205,9 @@ async def get_dashboard_filters_endpoint(
     dashboard_id: UUID,
     current_user: UserRead = Depends(require_dashboard_read_access),
     db: AsyncSession = Depends(get_db_dependency),
-    dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
+    dashboard_filter_repo: DashboardFilterRepository = Depends(
+        get_dashboard_filter_repository
+    ),
     skip: int = list_skip_query(),
     limit: int = list_limit_query(),
 ) -> list[dict[str, Any]]:

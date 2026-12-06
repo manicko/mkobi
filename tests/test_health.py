@@ -70,18 +70,14 @@ class TestHealthUnhealthyIsProblemDetails:
         """A database failure answers 503 with the RFC 9457 member set."""
         import mkobi.app as app_module
 
-        monkeypatch.setattr(
-            app_module, "get_session", _failing_get_session
-        )
+        monkeypatch.setattr(app_module, "get_session", _failing_get_session)
 
         response = await async_client.get(_HEALTH_URL)
 
         assert response.status_code == 503
         # The handlers emit application/problem+json for every error; the 503
         # probe must match (docs/08-security/error-format.md).
-        assert response.headers["content-type"].startswith(
-            "application/problem+json"
-        )
+        assert response.headers["content-type"].startswith("application/problem+json")
 
         body = response.json()
         assert body["type"] == "https://api.mkobi.com/errors/service_unavailable"
@@ -96,9 +92,7 @@ class TestHealthUnhealthyIsProblemDetails:
         """The raw driver exception text never reaches the probe body."""
         import mkobi.app as app_module
 
-        monkeypatch.setattr(
-            app_module, "get_session", _failing_get_session
-        )
+        monkeypatch.setattr(app_module, "get_session", _failing_get_session)
 
         response = await async_client.get(_HEALTH_URL)
 
@@ -127,9 +121,7 @@ def _failing_get_session():
 class TestHealthDetailedAuthorisation:
     """SECB-4: /health/detailed requires an administrator."""
 
-    async def test_anonymous_caller_gets_401(
-        self, async_client: AsyncClient
-    ) -> None:
+    async def test_anonymous_caller_gets_401(self, async_client: AsyncClient) -> None:
         """An unauthenticated caller receives 401 via the RFC 7807 path."""
         response = await async_client.get(_DETAILED_HEALTH_URL)
         assert response.status_code == 401
@@ -147,9 +139,7 @@ class TestHealthDetailedAuthorisation:
             role=UserRole.VIEWER,
         )
         await async_db_session.commit()
-        token = create_access_token(
-            {"user_id": str(viewer.id), "email": viewer.email}
-        )
+        token = create_access_token({"user_id": str(viewer.id), "email": viewer.email})
 
         response = await async_client.get(
             _DETAILED_HEALTH_URL,
@@ -166,18 +156,14 @@ class TestHealthDetailedEndpoint:
         self, async_client: AsyncClient, auth_headers: dict[str, str]
     ) -> None:
         """GET /health/detailed returns 200 for an administrator."""
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
 
     async def test_health_detailed_endpoint_returns_healthy_status(
         self, async_client: AsyncClient, auth_headers: dict[str, str]
     ) -> None:
         """GET /health/detailed returns status 'healthy' when components are healthy."""
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         data = response.json()
         assert data["status"] == "healthy"
 
@@ -185,9 +171,7 @@ class TestHealthDetailedEndpoint:
         self, async_client: AsyncClient, auth_headers: dict[str, str]
     ) -> None:
         """GET /health/detailed returns component statuses without the bundle path."""
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         data = response.json()
 
         assert "components" in data
@@ -206,9 +190,7 @@ class TestHealthDetailedEndpoint:
         self, async_client: AsyncClient, auth_headers: dict[str, str]
     ) -> None:
         """The reduced body still earns the endpoint's name: every component is present."""
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         components = response.json()["components"]
         assert set(components) == {
@@ -227,9 +209,7 @@ class TestDetailedHealthReconcilerComponent:
         self, async_client: AsyncClient, auth_headers: dict[str, str]
     ) -> None:
         """Before lifespan runs the component reports not_started, never a wrong state."""
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         data = response.json()
         component = data["components"]["stale_processing_reconciler"]
@@ -253,9 +233,7 @@ class TestDetailedHealthReconcilerComponent:
         status.record_success(0)
         app.state.reconciler_status = status
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         component = response.json()["components"]["stale_processing_reconciler"]
         assert component["status"] == "ok"
@@ -286,9 +264,7 @@ class TestDetailedHealthReconcilerComponent:
         status.record_success(4, failed_count=3)
         app.state.reconciler_status = status
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         component = response.json()["components"]["stale_processing_reconciler"]
         assert component["last_failed_count"] == 3
@@ -311,9 +287,7 @@ class TestDetailedHealthReconcilerComponent:
         status.record_success(0)
         app.state.reconciler_status = status
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         component = response.json()["components"]["stale_processing_reconciler"]
         assert component["last_failed_count"] == 0
@@ -543,9 +517,7 @@ class TestDetailedHealthRedisComponent:
             app_module, "get_async_redis_client", lambda: _UnreachableRedis()
         )
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "healthy"
@@ -565,9 +537,7 @@ class TestDetailedHealthRedisComponent:
             app_module, "get_async_redis_client", lambda: _ReachableRedis()
         )
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         redis_component = response.json()["components"]["redis"]
         assert redis_component["status"] == "connected"
@@ -608,9 +578,7 @@ class TestDetailedHealthRedisComponent:
 
         monkeypatch.setattr(app_module, "get_session", failing_get_session)
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "unhealthy"
@@ -629,9 +597,7 @@ class TestDetailedHealthRedisComponent:
             app_module, "get_async_redis_client", lambda: _ReachableRedis()
         )
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         components = response.json()["components"]
         assert components["database"]["status"] == "connected"
@@ -658,13 +624,9 @@ class TestDetailedHealthRedisComponent:
         probe = _ReachableRedis()
         probe.close_calls = closed
 
-        monkeypatch.setattr(
-            app_module, "get_async_redis_client", lambda: probe
-        )
+        monkeypatch.setattr(app_module, "get_async_redis_client", lambda: probe)
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         assert response.json()["components"]["redis"]["status"] == "connected"
         assert closed == [], "a health poll must not close the shared client"
@@ -677,21 +639,21 @@ class TestHealthWithRedisDown:
         self, async_client: AsyncClient, auth_headers: dict[str, str], monkeypatch
     ) -> None:
         """/health stays 200 with database connected even if Redis cannot be reached."""
-        import mkobi.core.redis_client as redis_client_module
         import mkobi.app as app_module
+        import mkobi.core.redis_client as redis_client_module
 
         monkeypatch.setattr(
             app_module, "get_async_redis_client", lambda: _UnreachableRedis()
         )
-        monkeypatch.setattr(redis_client_module, "get_async_redis_client", lambda: _UnreachableRedis())
+        monkeypatch.setattr(
+            redis_client_module, "get_async_redis_client", lambda: _UnreachableRedis()
+        )
 
         response = await async_client.get(_HEALTH_URL)
         assert response.status_code == 200
         assert response.json() == {"status": "healthy", "database": "connected"}
 
-        detailed = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        detailed = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert detailed.status_code == 200
         assert detailed.json()["status"] == "healthy"
         assert detailed.json()["components"]["database"]["status"] == "connected"

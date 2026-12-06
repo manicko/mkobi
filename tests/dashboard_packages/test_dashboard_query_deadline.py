@@ -24,7 +24,10 @@ pytestmark = pytest.mark.usefixtures("setup_test_database")
 async def owned_query(async_test_engine, monkeypatch):
     """Exercise production session creation with a real bounded asyncpg pool."""
     engine = create_async_engine(
-        async_test_engine.url, pool_size=2, max_overflow=0, pool_pre_ping=True,
+        async_test_engine.url,
+        pool_size=2,
+        max_overflow=0,
+        pool_pre_ping=True,
     )
     session_module.register_dashboard_query_ownership(engine)
     session_module.register_dashboard_query_ownership(engine)
@@ -35,7 +38,8 @@ async def owned_query(async_test_engine, monkeypatch):
 
     monkeypatch.setattr(session_module, "get_async_sessionlocal", sessionlocal)
     service = DashboardQueryService(
-        ManagedDashboardGuard(actor_user_id=uuid4()), timeout_seconds=1,
+        ManagedDashboardGuard(actor_user_id=uuid4()),
+        timeout_seconds=1,
         teardown_grace_seconds=3,
     )
     try:
@@ -46,8 +50,10 @@ async def owned_query(async_test_engine, monkeypatch):
 
 def _pending_cleanup():
     return [
-        task for task in asyncio.all_tasks()
-        if not task.done() and (
+        task
+        for task in asyncio.all_tasks()
+        if not task.done()
+        and (
             task.get_name() == "managed-query-snapshot"
             or "Connection.close" in repr(task.get_coro())
             or "AsyncSession.close" in repr(task.get_coro())
@@ -73,15 +79,22 @@ async def _assert_backend_gone(observer, pid):
         async with asyncio.timeout(1):
             while True:
                 await observer.execute(text("SELECT pg_stat_clear_snapshot()"))
-                remaining = (await observer.execute(text(
-                    "SELECT pid, state, wait_event_type, wait_event, query, backend_start, xact_start "
-                    "FROM pg_stat_activity WHERE pid = :pid"
-                ), {"pid": pid})).all()
+                remaining = (
+                    await observer.execute(
+                        text(
+                            "SELECT pid, state, wait_event_type, wait_event, query, backend_start, xact_start "
+                            "FROM pg_stat_activity WHERE pid = :pid"
+                        ),
+                        {"pid": pid},
+                    )
+                ).all()
                 if not remaining:
                     return
                 await asyncio.sleep(0.02)
     except TimeoutError as exc:
-        raise AssertionError(f"Native backend survived transport termination: {remaining!r}") from exc
+        raise AssertionError(
+            f"Native backend survived transport termination: {remaining!r}"
+        ) from exc
 
 
 def _capture_snapshot_outcome(task, outcomes):
@@ -93,7 +106,9 @@ def _capture_snapshot_outcome(task, outcomes):
 
 
 async def test_real_sleep_deadline_releases_lock_pool_and_other_checkout(
-    owned_query, async_session_maker, monkeypatch,
+    owned_query,
+    async_session_maker,
+    monkeypatch,
 ):
     service, engine, maker = owned_query
     service.timeout_seconds = 0.2
@@ -116,18 +131,30 @@ async def test_real_sleep_deadline_releases_lock_pool_and_other_checkout(
         assert engine.pool.checkedout() == 1
         assert await unrelated.scalar(text("SELECT pg_backend_pid()")) == unrelated_pid
         async with async_session_maker() as observer:
-            assert await observer.scalar(
-                text("SELECT pg_try_advisory_xact_lock(:lock)"), {"lock": lock},
-            ) is True
-            assert await observer.scalar(text(
-                "SELECT count(*) FROM pg_stat_activity "
-                "WHERE pid = :pid AND state = 'active'"
-            ), {"pid": observed["pid"]}) == 0
+            assert (
+                await observer.scalar(
+                    text("SELECT pg_try_advisory_xact_lock(:lock)"),
+                    {"lock": lock},
+                )
+                is True
+            )
+            assert (
+                await observer.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE pid = :pid AND state = 'active'"
+                    ),
+                    {"pid": observed["pid"]},
+                )
+                == 0
+            )
     assert engine.pool.checkedout() == 0
     assert not _pending_cleanup()
 
 
-async def test_sequential_short_statements_exceed_total_budget(owned_query, monkeypatch):
+async def test_sequential_short_statements_exceed_total_budget(
+    owned_query, monkeypatch
+):
     service, engine, _ = owned_query
     service.timeout_seconds = 0.2
     completed = []
@@ -173,7 +200,9 @@ async def test_bounded_cpu_assembly_checks_monotonic_deadline(owned_query, monke
     assert not _pending_cleanup()
 
 
-async def test_healthy_snapshot_reuses_checkout_without_termination(owned_query, monkeypatch):
+async def test_healthy_snapshot_reuses_checkout_without_termination(
+    owned_query, monkeypatch
+):
     service, engine, _ = owned_query
     global_engine = session_module._engine
     discarded = []
@@ -186,7 +215,9 @@ async def test_healthy_snapshot_reuses_checkout_without_termination(owned_query,
         assert await db.scalar(text("SHOW transaction_isolation")) == "repeatable read"
         return await db.scalar(text("SELECT pg_backend_pid()"))
 
-    monkeypatch.setattr(session_module.DashboardQuerySessionOwnership, "force_discard", discard)
+    monkeypatch.setattr(
+        session_module.DashboardQuerySessionOwnership, "force_discard", discard
+    )
     monkeypatch.setattr(DashboardQueryService, "_query_in_snapshot", healthy)
     first = await service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
     second = await service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
@@ -199,7 +230,10 @@ async def test_healthy_snapshot_reuses_checkout_without_termination(owned_query,
 
 @pytest.mark.parametrize("delayed_method", ["rollback", "close"])
 async def test_delayed_teardown_discards_owned_connection_without_retry(
-    owned_query, async_session_maker, monkeypatch, delayed_method,
+    owned_query,
+    async_session_maker,
+    monkeypatch,
+    delayed_method,
 ):
     service, engine, _ = owned_query
     service.teardown_grace_seconds = 0.15
@@ -229,13 +263,19 @@ async def test_delayed_teardown_discards_owned_connection_without_retry(
     assert calls == [delayed_method]
     assert engine.pool.checkedout() == 0
     async with async_session_maker() as observer:
-        assert await observer.scalar(
-            text("SELECT pg_try_advisory_xact_lock(:lock)"), {"lock": lock},
-        ) is True
+        assert (
+            await observer.scalar(
+                text("SELECT pg_try_advisory_xact_lock(:lock)"),
+                {"lock": lock},
+            )
+            is True
+        )
     assert not _pending_cleanup()
 
 
-async def test_stale_handle_does_not_terminate_reused_connection(owned_query, monkeypatch):
+async def test_stale_handle_does_not_terminate_reused_connection(
+    owned_query, monkeypatch
+):
     service, engine, maker = owned_query
     service.teardown_grace_seconds = 0.15
     original_close = AsyncSession.close
@@ -255,10 +295,14 @@ async def test_stale_handle_does_not_terminate_reused_connection(owned_query, mo
 
     monkeypatch.setattr(AsyncSession, "close", delayed_after_release)
     monkeypatch.setattr(DashboardQueryService, "_query_in_snapshot", healthy)
-    request = asyncio.create_task(service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[])))
+    request = asyncio.create_task(
+        service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
+    )
     await closed.wait()
     async with maker() as next_request:
-        assert await next_request.scalar(text("SELECT pg_backend_pid()")) == target["pid"]
+        assert (
+            await next_request.scalar(text("SELECT pg_backend_pid()")) == target["pid"]
+        )
         with pytest.raises(AppException):
             await request
         # Force expiry happens while the same physical connection belongs to
@@ -268,7 +312,9 @@ async def test_stale_handle_does_not_terminate_reused_connection(owned_query, mo
     assert not _pending_cleanup()
 
 
-async def test_second_caller_cancellation_does_not_abandon_cleanup(owned_query, monkeypatch):
+async def test_second_caller_cancellation_does_not_abandon_cleanup(
+    owned_query, monkeypatch
+):
     service, engine, _ = owned_query
     work_started = asyncio.Event()
     rollback_started = asyncio.Event()
@@ -289,7 +335,9 @@ async def test_second_caller_cancellation_does_not_abandon_cleanup(owned_query, 
 
     monkeypatch.setattr(AsyncSession, "rollback", delayed_rollback)
     monkeypatch.setattr(DashboardQueryService, "_query_in_snapshot", sleeping)
-    request = asyncio.create_task(service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[])))
+    request = asyncio.create_task(
+        service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
+    )
     await work_started.wait()
     request.cancel()
     await rollback_started.wait()
@@ -305,14 +353,17 @@ async def test_second_caller_cancellation_does_not_abandon_cleanup(owned_query, 
 
 @pytest.mark.parametrize("external_cancel", [False, True])
 async def test_cancelled_pool_acquisition_unwinds_without_checkout(
-    owned_query, external_cancel,
+    owned_query,
+    external_cancel,
 ):
     service, engine, maker = owned_query
     service.timeout_seconds = 0.1
     async with maker() as first, maker() as second:
         await first.execute(text("SELECT 1"))
         await second.execute(text("SELECT 1"))
-        request = asyncio.create_task(service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[])))
+        request = asyncio.create_task(
+            service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
+        )
         await asyncio.sleep(0.03)
         assert engine.pool.checkedout() == 2
         if external_cancel:
@@ -331,7 +382,9 @@ async def test_cancelled_pool_acquisition_unwinds_without_checkout(
 
 
 async def test_cancelled_native_connection_initialization_unwinds(
-    owned_query, backend_observer, monkeypatch,
+    owned_query,
+    backend_observer,
+    monkeypatch,
 ):
     service, engine, _ = owned_query
     service.timeout_seconds = 0.15
@@ -342,8 +395,12 @@ async def test_cancelled_native_connection_initialization_unwinds(
 
     def delayed_initialize(self, connection):
         if self is engine.sync_engine.dialect:
-            asyncio.current_task().add_done_callback(lambda task: _capture_snapshot_outcome(task, outcomes))
-            observed["pid"] = connection.exec_driver_sql("SELECT pg_backend_pid()").scalar()
+            asyncio.current_task().add_done_callback(
+                lambda task: _capture_snapshot_outcome(task, outcomes)
+            )
+            observed["pid"] = connection.exec_driver_sql(
+                "SELECT pg_backend_pid()"
+            ).scalar()
             observed["driver"] = connection.connection.driver_connection
             connection.exec_driver_sql("SELECT pg_sleep(20)")
         original_initialize(self, connection)
@@ -361,7 +418,9 @@ async def test_cancelled_native_connection_initialization_unwinds(
     assert not _pending_cleanup()
 
 
-async def test_forced_cleanup_unwinds_native_rollback_greenlet(owned_query, monkeypatch):
+async def test_forced_cleanup_unwinds_native_rollback_greenlet(
+    owned_query, monkeypatch
+):
     import asyncpg
 
     service, engine, _ = owned_query
@@ -411,7 +470,9 @@ async def test_response_finishing_at_deadline_cannot_escape(owned_query, monkeyp
     assert not _pending_cleanup()
 
 
-async def test_server_statement_timeout_keeps_sqlstate_503_mapping(owned_query, monkeypatch):
+async def test_server_statement_timeout_keeps_sqlstate_503_mapping(
+    owned_query, monkeypatch
+):
     from sqlalchemy.exc import DBAPIError
 
     service, engine, _ = owned_query
@@ -422,7 +483,9 @@ async def test_server_statement_timeout_keeps_sqlstate_503_mapping(owned_query, 
     async def sleeping(self, dashboard_id, request, db):
         await db.execute(text("SELECT pg_sleep(20)"))
 
-    monkeypatch.setattr(DashboardQueryService, "_install_timeout", shorter_statement_timeout)
+    monkeypatch.setattr(
+        DashboardQueryService, "_install_timeout", shorter_statement_timeout
+    )
     monkeypatch.setattr(DashboardQueryService, "_query_in_snapshot", sleeping)
     with pytest.raises(AppException) as error:
         await service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
@@ -443,8 +506,11 @@ async def test_stale_raw_proxy_ownership_gate_preserves_new_request(owned_query)
         finally:
             session_module._acquisition_owner.reset(token)
         record, adapter, raw, driver, lease = (
-            ownership.record, ownership.adapter, ownership.raw,
-            ownership.driver, ownership.lease_token,
+            ownership.record,
+            ownership.adapter,
+            ownership.raw,
+            ownership.driver,
+            ownership.lease_token,
         )
         assert record is not None and adapter is not None and raw is not None
         assert raw.is_valid and raw.driver_connection is driver
@@ -462,14 +528,19 @@ async def test_stale_raw_proxy_ownership_gate_preserves_new_request(owned_query)
         ownership.record, ownership.adapter, ownership.raw = record, adapter, raw
         ownership.driver, ownership.lease_token = driver, lease
         ownership.force_discard()
-        assert record.record_info[session_module._LEASE_KEY] == (new_owner, new_owner.lease_token)
+        assert record.record_info[session_module._LEASE_KEY] == (
+            new_owner,
+            new_owner.lease_token,
+        )
         assert await next_request.scalar(text("SELECT 42")) == 42
     ownership.release()
     assert engine.pool.checkedout() == 0
     assert not _pending_cleanup()
 
 
-async def test_caller_cancellation_during_owned_timeout_cleanup_wins(owned_query, monkeypatch):
+async def test_caller_cancellation_during_owned_timeout_cleanup_wins(
+    owned_query, monkeypatch
+):
     service, engine, _ = owned_query
     service.timeout_seconds = 0.1
     service.teardown_grace_seconds = 0.15
@@ -489,7 +560,9 @@ async def test_caller_cancellation_during_owned_timeout_cleanup_wins(owned_query
 
     monkeypatch.setattr(AsyncSession, "rollback", delayed_rollback)
     monkeypatch.setattr(DashboardQueryService, "_query_in_snapshot", sleeping)
-    request = asyncio.create_task(service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[])))
+    request = asyncio.create_task(
+        service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
+    )
     await rollback_started.wait()
     request.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -500,7 +573,10 @@ async def test_caller_cancellation_during_owned_timeout_cleanup_wins(owned_query
 
 @pytest.mark.parametrize("victim", [0, 1])
 async def test_concurrent_cold_creators_cancel_each_initialization_lease(
-    owned_query, backend_observer, monkeypatch, victim,
+    owned_query,
+    backend_observer,
+    monkeypatch,
+    victim,
 ):
     import asyncpg
     from sqlalchemy.util.concurrency import await_only
@@ -537,9 +613,17 @@ async def test_concurrent_cold_creators_cancel_each_initialization_lease(
     monkeypatch.setattr(DashboardQueryService, "_query_in_snapshot", healthy)
     try:
         async with asyncio.timeout(5):
-            requests.append(asyncio.create_task(service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))))
+            requests.append(
+                asyncio.create_task(
+                    service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
+                )
+            )
             await first_initializing.wait()
-            requests.append(asyncio.create_task(service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))))
+            requests.append(
+                asyncio.create_task(
+                    service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
+                )
+            )
             await both_created.wait()
             # The second driver exists while first-connect initialization holds
             # its mutex; a connect event cannot capture that second lease yet.
@@ -564,7 +648,10 @@ async def test_concurrent_cold_creators_cancel_each_initialization_lease(
 
 @pytest.mark.parametrize("failure_stage", ["checkout", "isolation"])
 async def test_acquisition_failure_closes_driver_and_preserves_unmanaged_checkout(
-    owned_query, backend_observer, monkeypatch, failure_stage,
+    owned_query,
+    backend_observer,
+    monkeypatch,
+    failure_stage,
 ):
     service, engine, maker = owned_query
     observed = {}
@@ -608,8 +695,14 @@ async def test_acquisition_failure_closes_driver_and_preserves_unmanaged_checkou
             # That healthy returned checkout must remain available for reuse.
             assert not driver.is_closed()
             async with maker() as restored:
-                assert await restored.scalar(text("SELECT pg_backend_pid()")) == driver.get_server_pid()
-                assert await restored.scalar(text("SHOW transaction_isolation")) == "read committed"
+                assert (
+                    await restored.scalar(text("SELECT pg_backend_pid()"))
+                    == driver.get_server_pid()
+                )
+                assert (
+                    await restored.scalar(text("SHOW transaction_isolation"))
+                    == "read committed"
+                )
         assert engine.pool.checkedout() == 1
         assert await unrelated.scalar(text("SELECT pg_backend_pid()")) == unrelated_pid
         assert await unrelated.scalar(text("SELECT 42")) == 42
@@ -618,7 +711,9 @@ async def test_acquisition_failure_closes_driver_and_preserves_unmanaged_checkou
 
 
 async def test_reused_connection_pre_ping_cancellation_unwinds_library_cleanup(
-    owned_query, backend_observer, monkeypatch,
+    owned_query,
+    backend_observer,
+    monkeypatch,
 ):
     from sqlalchemy.util.concurrency import await_only
 
@@ -647,7 +742,8 @@ async def test_reused_connection_pre_ping_cancellation_unwinds_library_cleanup(
 
 
 async def test_cancellation_at_snapshot_completion_boundary_preserves_caller_outcome(
-    owned_query, monkeypatch,
+    owned_query,
+    monkeypatch,
 ):
     service, engine, _ = owned_query
     service.timeout_seconds = 0.1
@@ -659,7 +755,9 @@ async def test_cancellation_at_snapshot_completion_boundary_preserves_caller_out
         await db.execute(text("SELECT pg_sleep(20)"))
 
     monkeypatch.setattr(DashboardQueryService, "_query_in_snapshot", sleeping)
-    request = asyncio.create_task(service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[])))
+    request = asyncio.create_task(
+        service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
+    )
     request_holder["request"] = request
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(request, 4)
@@ -668,7 +766,9 @@ async def test_cancellation_at_snapshot_completion_boundary_preserves_caller_out
 
 
 async def test_native_handshake_cancellation_closes_transport_before_adapter_exists(
-    owned_query, backend_observer, monkeypatch,
+    owned_query,
+    backend_observer,
+    monkeypatch,
 ):
     import asyncpg
     from asyncpg import connect_utils
@@ -705,9 +805,13 @@ async def test_native_handshake_cancellation_closes_transport_before_adapter_exi
     # Native cancellation must close that transport without a creation lease.
     with monkeypatch.context() as patch:
         patch.setattr(asyncpg, "connect", connect_without_tls)
-        patch.setattr(connect_utils, "_create_future", lambda loop: DelayedConnected(loop=loop))
+        patch.setattr(
+            connect_utils, "_create_future", lambda loop: DelayedConnected(loop=loop)
+        )
         patch.setattr(loop, "create_connection", observe_transport)
-        request = asyncio.create_task(service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[])))
+        request = asyncio.create_task(
+            service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
+        )
         try:
             await asyncio.wait_for(handshake_complete.wait(), 3)
             pid = observed["protocol"].get_server_pid()
@@ -726,7 +830,10 @@ async def test_native_handshake_cancellation_closes_transport_before_adapter_exi
 
 @pytest.mark.parametrize("external_cancel", [False, True])
 async def test_failed_creation_close_shares_grace_and_drains_repeated_cancellation(
-    owned_query, backend_observer, monkeypatch, external_cancel,
+    owned_query,
+    backend_observer,
+    monkeypatch,
+    external_cancel,
 ):
     import asyncpg
 
@@ -746,9 +853,13 @@ async def test_failed_creation_close_shares_grace_and_drains_repeated_cancellati
 
     def delayed_initialize(self, connection):
         if self is engine.sync_engine.dialect:
-            asyncio.current_task().add_done_callback(lambda task: _capture_snapshot_outcome(task, outcomes))
+            asyncio.current_task().add_done_callback(
+                lambda task: _capture_snapshot_outcome(task, outcomes)
+            )
             observed["driver"] = connection.connection.driver_connection
-            observed["pid"] = connection.exec_driver_sql("SELECT pg_backend_pid()").scalar()
+            observed["pid"] = connection.exec_driver_sql(
+                "SELECT pg_backend_pid()"
+            ).scalar()
             connection.exec_driver_sql("SELECT pg_sleep(20)")
         original_initialize(self, connection)
 
@@ -769,9 +880,13 @@ async def test_failed_creation_close_shares_grace_and_drains_repeated_cancellati
 
     monkeypatch.setattr(dialect_type, "initialize", delayed_initialize)
     monkeypatch.setattr(asyncpg.Connection, "close", delayed_native_close)
-    monkeypatch.setattr(session_module.DashboardQuerySessionOwnership, "force_discard", observe_force)
+    monkeypatch.setattr(
+        session_module.DashboardQuerySessionOwnership, "force_discard", observe_force
+    )
     started = time.monotonic()
-    request = asyncio.create_task(service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[])))
+    request = asyncio.create_task(
+        service.query(uuid4(), DashboardPackageQueryRequest(chart_ids=[]))
+    )
     try:
         await asyncio.wait_for(close_started.wait(), 2)
         if external_cancel:
@@ -797,7 +912,9 @@ async def test_failed_creation_close_shares_grace_and_drains_repeated_cancellati
     assert lease is not None and session_module._LEASE_KEY not in record.record_info
     assert observed["driver"].is_closed()
     await _assert_backend_gone(backend_observer, observed["pid"])
-    assert await backend_observer.scalar(text("SELECT pg_backend_pid()")) == unrelated_pid
+    assert (
+        await backend_observer.scalar(text("SELECT pg_backend_pid()")) == unrelated_pid
+    )
     assert await backend_observer.scalar(text("SELECT 42")) == 42
     assert engine.pool.checkedout() == 0
     assert not _pending_cleanup()

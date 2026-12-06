@@ -11,8 +11,8 @@ presence. They pin the two surviving defects of the retired finding:
 
 import builtins
 import inspect
-from pathlib import Path
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -95,7 +95,10 @@ class TestInertEnvironmentVariable:
         assert not hasattr(config.upload, "allowed_mime_types")
 
     def test_permissive_env_var_cannot_admit_plain_text(
-        self, monkeypatch: pytest.MonkeyPatch, restored_config_cache: None, tmp_path: Path
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        restored_config_cache: None,
+        tmp_path: Path,
     ) -> None:
         monkeypatch.setenv(
             "UPLOAD__ALLOWED_MIME_TYPES",

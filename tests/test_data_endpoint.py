@@ -1,16 +1,15 @@
 """Tests for /data/aggregated endpoint - API contract verification."""
 
-
 from fastapi import status
 from httpx import AsyncClient
 
-from mkobi.models.enums import DashboardPermission
-from mkobi.services.graph_service import GraphService
 from mkobi.db.repositories.access_repo import AccessRepository
-from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.services.dashboard_service import DashboardService
+from mkobi.db.repositories.graph_repo import GraphRepository
+from mkobi.models.enums import DashboardPermission
 from mkobi.models.graph import GraphCreate
+from mkobi.services.dashboard_service import DashboardService
+from mkobi.services.graph_service import GraphService
 
 
 class TestAggregatedDataEndpointContract:
@@ -153,8 +152,8 @@ class TestAggregatedDataEndpointContract:
         self, async_client: AsyncClient, async_db_session
     ) -> None:
         """Test that accessing dashboard without access returns 403."""
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.models.enums import UserRole
 
         # Create a viewer user (non-admin) to test access control
@@ -183,7 +182,10 @@ class TestAggregatedDataEndpointContract:
         await async_db_session.commit()
 
         # Login as viewer (no access to this dashboard)
-        token = create_access_token({"user_id": str(viewer_user.id), "email": viewer_user.email})
+        token = create_access_token({
+            "user_id": str(viewer_user.id),
+            "email": viewer_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         response = await async_client.get(

@@ -1,10 +1,19 @@
-from typing import Annotated, Any
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 import json
 from datetime import datetime
+from typing import Annotated, Any
 from uuid import UUID
 
-from mkobi.models.enums import CsvLoaderLimit, ErrorCode, FileExtensionEnum, GraphType, BarmodeEnum, OrientationEnum, ProcessingStatus
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+
+from mkobi.models.enums import (
+    BarmodeEnum,
+    CsvLoaderLimit,
+    ErrorCode,
+    FileExtensionEnum,
+    GraphType,
+    OrientationEnum,
+    ProcessingStatus,
+)
 from mkobi.models.transformation_configs import (
     AggregationConfig,
     CustomMetricConfig,
@@ -14,8 +23,8 @@ from mkobi.models.transformation_configs import (
 )
 from mkobi.models.types import (
     AggregatedRecordModel,
-    ChartMetadata,
     ChartLayoutConfig,
+    ChartMetadata,
     ProcessingResultData,
 )
 
@@ -206,9 +215,7 @@ class ProcessingConfig(BaseModel):
         from_attributes=True,
         json_schema_extra={
             "example": {
-                "filters": [
-                    {"column": "year", "operator": ">=", "value": 2020}
-                ],
+                "filters": [{"column": "year", "operator": ">=", "value": 2020}],
                 "groupby": ["category", "region"],
                 "aggregations": [
                     {"column": "revenue", "function": "sum", "alias": "total_revenue"}
@@ -222,9 +229,7 @@ class ProcessingConfig(BaseModel):
                 "share_config": {
                     "value_column": "revenue_sum",
                 },
-                "custom_metrics": [
-                    {"name": "profit", "formula": "revenue - cost"}
-                ],
+                "custom_metrics": [{"name": "profit", "formula": "revenue - cost"}],
             }
         },
     )
@@ -626,6 +631,7 @@ class AggregatedFiltersRequest(BaseModel):
 
 # ==================== Aggregated Data Response Types ====================
 
+
 class GraphDataResponse(BaseModel):
     """Model for individual graph data response.
 
@@ -817,7 +823,10 @@ class ClientErrorPayload(BaseModel):
         from_attributes=True,
         json_schema_extra={
             "example": {
-                "error": {"message": "Cannot read property 'x' of undefined", "name": "TypeError"},
+                "error": {
+                    "message": "Cannot read property 'x' of undefined",
+                    "name": "TypeError",
+                },
                 "componentStack": "in ChartRenderer (ChartRenderer.tsx:45)",
                 "url": "https://app.example.com/dashboard/123",
                 "userAgent": "Mozilla/5.0...",

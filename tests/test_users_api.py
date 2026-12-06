@@ -1,6 +1,7 @@
 """Tests for users API endpoints."""
 
 import uuid
+
 from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import delete, select
@@ -12,7 +13,9 @@ from mkobi.models.enums import UserRole
 from tests.test_user_service import _park_admins, _restore_admins
 
 
-async def _read_role_in_new_session(async_session_maker, user_id: uuid.UUID) -> UserRole | None:
+async def _read_role_in_new_session(
+    async_session_maker, user_id: uuid.UUID
+) -> UserRole | None:
     """Re-read a user's role through a second session, independent of the request's."""
     async with async_session_maker() as session:
         result = await session.execute(
@@ -73,9 +76,7 @@ class TestGetProfile:
         assert data["email"] == test_user["email"]
         assert data["role"] == test_user["role"]
 
-    async def test_get_profile_unauthorized(
-        self, async_client: AsyncClient
-    ) -> None:
+    async def test_get_profile_unauthorized(self, async_client: AsyncClient) -> None:
         """Test getting profile without token."""
         response = await async_client.get("/auth/me")
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
@@ -160,9 +161,7 @@ class TestDeleteAccount:
         )
         assert login_resp.status_code == status.HTTP_401_UNAUTHORIZED
 
-    async def test_delete_account_unauthorized(
-        self, async_client: AsyncClient
-    ) -> None:
+    async def test_delete_account_unauthorized(self, async_client: AsyncClient) -> None:
         """Test deleting account without token."""
         response = await async_client.delete("/users/me")
         assert response.status_code == status.HTTP_401_UNAUTHORIZED

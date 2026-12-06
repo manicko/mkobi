@@ -33,7 +33,6 @@ from mkobi.services.dashboard_query_service import BusinessClock, DashboardQuery
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
 
-
 # --- Independent source rows -------------------------------------------------
 
 # The four resource measures, in resource order. The literal arithmetic checks
@@ -94,19 +93,43 @@ class SourceRow:
 # one row; G09 uses a three-position 20/50/30 fixture.
 CURRENT_ROWS: tuple[SourceRow, ...] = (
     SourceRow(
-        day=date(2026, 1, 5), brand="A", duration=10.0, segment="segment1",
-        channel="C1", source_channel="C1 (network)", ratings=(100.0, 50.0, 300.0, 90.0),
-        ad_type="T1", distribution="D1", prime_status="Prime", position="20",
+        day=date(2026, 1, 5),
+        brand="A",
+        duration=10.0,
+        segment="segment1",
+        channel="C1",
+        source_channel="C1 (network)",
+        ratings=(100.0, 50.0, 300.0, 90.0),
+        ad_type="T1",
+        distribution="D1",
+        prime_status="Prime",
+        position="20",
     ),
     SourceRow(
-        day=date(2026, 1, 12), brand="A", duration=20.0, segment="segment2",
-        channel="C1", source_channel="C1 (internet)", ratings=(150.0, 150.0, 200.0, 140.0),
-        ad_type="T2", distribution="D2", prime_status="Unknown", position="50",
+        day=date(2026, 1, 12),
+        brand="A",
+        duration=20.0,
+        segment="segment2",
+        channel="C1",
+        source_channel="C1 (internet)",
+        ratings=(150.0, 150.0, 200.0, 140.0),
+        ad_type="T2",
+        distribution="D2",
+        prime_status="Unknown",
+        position="50",
     ),
     SourceRow(
-        day=date(2026, 1, 12), brand="B", duration=0.0, segment="segment2",
-        channel="C2", source_channel="C2", ratings=(250.0, 0.0, 500.0, 0.0),
-        ad_type="T2", distribution="D2", prime_status="Prime", position="30",
+        day=date(2026, 1, 12),
+        brand="B",
+        duration=0.0,
+        segment="segment2",
+        channel="C2",
+        source_channel="C2",
+        ratings=(250.0, 0.0, 500.0, 0.0),
+        ad_type="T2",
+        distribution="D2",
+        prime_status="Prime",
+        position="30",
     ),
 )
 
@@ -115,12 +138,22 @@ CURRENT_ROWS: tuple[SourceRow, ...] = (
 # B on 2025-01-06 (ISO week 2) [60,20,130,65]
 PRIOR_ROWS: tuple[SourceRow, ...] = (
     SourceRow(
-        day=date(2025, 1, 6), brand="A", duration=10.0, segment="segment1",
-        channel="C1", source_channel="C1 (network)", ratings=(40.0, 10.0, 70.0, 35.0),
+        day=date(2025, 1, 6),
+        brand="A",
+        duration=10.0,
+        segment="segment1",
+        channel="C1",
+        source_channel="C1 (network)",
+        ratings=(40.0, 10.0, 70.0, 35.0),
     ),
     SourceRow(
-        day=date(2025, 1, 6), brand="B", duration=10.0, segment="segment1",
-        channel="C2", source_channel="C2", ratings=(60.0, 20.0, 130.0, 65.0),
+        day=date(2025, 1, 6),
+        brand="B",
+        duration=10.0,
+        segment="segment1",
+        channel="C2",
+        source_channel="C2",
+        ratings=(60.0, 20.0, 130.0, 65.0),
     ),
 )
 
@@ -145,13 +178,18 @@ def stored_row(row: SourceRow) -> dict[str, Any]:
     return {"dims": dims, "metrics": metrics}
 
 
-def with_ratings(row: SourceRow, ratings: tuple[float, float, float, float]) -> SourceRow:
+def with_ratings(
+    row: SourceRow, ratings: tuple[float, float, float, float]
+) -> SourceRow:
     """One source row restated with independently chosen measure values."""
     return replace(row, ratings=ratings)
 
 
 def observed_row(
-    row: SourceRow, *, covered: tuple[str, ...] = MEASURES, blank: bool = False,
+    row: SourceRow,
+    *,
+    covered: tuple[str, ...] = MEASURES,
+    blank: bool = False,
     pair_sums: dict[tuple[str, str], tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     """Project one source row that carries the reserved coverage object.
@@ -192,7 +230,10 @@ def observed_row(
         }
     metrics[COVERAGE_KEY] = {
         "eligible_facts": 1,
-        "measures": {measure: {"observed": 1 if measure in covered else 0} for measure in MEASURES},
+        "measures": {
+            measure: {"observed": 1 if measure in covered else 0}
+            for measure in MEASURES
+        },
         "pairs": pairs,
     }
     if blank:
@@ -201,12 +242,18 @@ def observed_row(
     return stored
 
 
-def base_rows(rows: tuple[SourceRow, ...] = CURRENT_ROWS + PRIOR_ROWS) -> list[dict[str, Any]]:
+def base_rows(
+    rows: tuple[SourceRow, ...] = CURRENT_ROWS + PRIOR_ROWS,
+) -> list[dict[str, Any]]:
     return [stored_row(row) for row in rows]
 
 
-async def insert_bases(db: Any, dashboard_id: UUID, graphs: dict[str, UUID],
-                       rows: tuple[SourceRow, ...] = CURRENT_ROWS + PRIOR_ROWS) -> None:
+async def insert_bases(
+    db: Any,
+    dashboard_id: UUID,
+    graphs: dict[str, UUID],
+    rows: tuple[SourceRow, ...] = CURRENT_ROWS + PRIOR_ROWS,
+) -> None:
     """Insert the independent bases under every mapped graph.
 
     The managed repository reads one frozen mapped graph per chart; writing the
@@ -217,28 +264,41 @@ async def insert_bases(db: Any, dashboard_id: UUID, graphs: dict[str, UUID],
     payload = base_rows(rows)
     for graph_id in graphs.values():
         for item in payload:
-            db.add(AggregatedData(
-                dashboard_id=dashboard_id, graph_id=graph_id,
-                dims=item["dims"], metrics=item["metrics"],
-            ))
+            db.add(
+                AggregatedData(
+                    dashboard_id=dashboard_id,
+                    graph_id=graph_id,
+                    dims=item["dims"],
+                    metrics=item["metrics"],
+                )
+            )
 
 
 def insert_observed(
-    db: Any, dashboard_id: UUID, graphs: dict[str, UUID], payload: list[dict[str, Any]],
+    db: Any,
+    dashboard_id: UUID,
+    graphs: dict[str, UUID],
+    payload: list[dict[str, Any]],
 ) -> None:
     """Insert already-projected stored rows under every mapped graph."""
     for graph_id in graphs.values():
         for item in payload:
-            db.add(AggregatedData(
-                dashboard_id=dashboard_id, graph_id=graph_id,
-                dims=item["dims"], metrics=item["metrics"],
-            ))
+            db.add(
+                AggregatedData(
+                    dashboard_id=dashboard_id,
+                    graph_id=graph_id,
+                    dims=item["dims"],
+                    metrics=item["metrics"],
+                )
+            )
 
 
 async def seed_observed(maker: Any, result: Any, payload: list[dict[str, Any]]) -> None:
     """Persist projected coverage rows under every mapped graph and commit."""
     async with maker() as db:
-        insert_observed(db, result.dashboard_id, result.binding.runtime_ids.graphs, payload)
+        insert_observed(
+            db, result.dashboard_id, result.binding.runtime_ids.graphs, payload
+        )
         await db.commit()
 
 
@@ -247,7 +307,9 @@ def chart_id_for(definition: Any, code: str) -> str:
     return str(next(chart.id for chart in definition.charts if chart.code == code))
 
 
-def entity_scope(*, mode: str = "brand", entities: Iterable[str] = ()) -> dict[str, Any]:
+def entity_scope(
+    *, mode: str = "brand", entities: Iterable[str] = ()
+) -> dict[str, Any]:
     """A minimal V2 entity scope for requests against the packaged resource.
 
     The packaged Theiss resource declares ``entity_scope_v2``, so every request
@@ -271,12 +333,14 @@ def charts_by_code(definition: Any) -> dict[str, Any]:
 def profile_chart_ids(definition: Any) -> list[str]:
     """The six charts that share one calendar profile year (G05-G10)."""
     return [
-        chart.id for chart in definition.charts
+        chart.id
+        for chart in definition.charts
         if chart.period == PackagePeriodPolicy.PROFILE_YEAR
     ]
 
 
 # --- Test environment --------------------------------------------------------
+
 
 class FrozenClock(BusinessClock):
     """A deterministic business clock pinned to one Podgorica date.
@@ -311,7 +375,9 @@ def snapshot_factory(maker: Any) -> Any:
     async def factory():
         db: AsyncSession = maker()
         try:
-            await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            await db.connection(
+                execution_options={"isolation_level": "REPEATABLE READ"}
+            )
             yield db
         finally:
             try:
@@ -322,8 +388,9 @@ def snapshot_factory(maker: Any) -> Any:
     return factory
 
 
-def build_service(maker: Any, actor: UUID, *, clock: BusinessClock | None = None,
-                  **kwargs: Any) -> DashboardQueryService:
+def build_service(
+    maker: Any, actor: UUID, *, clock: BusinessClock | None = None, **kwargs: Any
+) -> DashboardQueryService:
     """A service bound to the test engine's snapshot factory and the actor."""
     guard = ManagedDashboardGuard(actor_user_id=actor)
     return DashboardQueryService(
@@ -337,18 +404,25 @@ async def activated(maker: Any, actor: UUID) -> Any:
     Uses the accepted lifecycle helper so activation, provisioning and the
     frozen runtime mapping are the real production path.
     """
-    service = lifecycle.DashboardPackageService(ManagedDashboardGuard(actor_user_id=actor))
+    service = lifecycle.DashboardPackageService(
+        ManagedDashboardGuard(actor_user_id=actor)
+    )
     async with maker() as db:
-        result = await service.apply("theiss", lifecycle.DashboardPackageApplyRequest(), db)
+        result = await service.apply(
+            "theiss", lifecycle.DashboardPackageApplyRequest(), db
+        )
         await db.commit()
         return result
 
 
-async def seed_bases(maker: Any, result: Any,
-                     rows: tuple[Any, ...] = CURRENT_ROWS + PRIOR_ROWS) -> None:
+async def seed_bases(
+    maker: Any, result: Any, rows: tuple[Any, ...] = CURRENT_ROWS + PRIOR_ROWS
+) -> None:
     """Persist the independent bases under every mapped graph and commit."""
     async with maker() as db:
-        await insert_bases(db, result.dashboard_id, result.binding.runtime_ids.graphs, rows)
+        await insert_bases(
+            db, result.dashboard_id, result.binding.runtime_ids.graphs, rows
+        )
         await db.commit()
 
 
@@ -369,16 +443,24 @@ class QueryRead:
 
 
 @contextmanager
-def capture_query_reads(maker: async_sessionmaker[AsyncSession]) -> Iterator[list[QueryRead]]:
+def capture_query_reads(
+    maker: async_sessionmaker[AsyncSession],
+) -> Iterator[list[QueryRead]]:
     """Observe real SELECT transfers without consuming or modifying their results."""
     engine = maker.kw["bind"].sync_engine
     reads: list[QueryRead] = []
 
     def record(
-        _connection: Connection, cursor: Any, statement: str, parameters: Any,
-        _context: ExecutionContext, _executemany: bool,
+        _connection: Connection,
+        cursor: Any,
+        statement: str,
+        parameters: Any,
+        _context: ExecutionContext,
+        _executemany: bool,
     ) -> None:
-        if "aggregated_data" in statement and statement.lstrip().lower().startswith("select"):
+        if "aggregated_data" in statement and statement.lstrip().lower().startswith(
+            "select"
+        ):
             reads.append(QueryRead(statement, tuple(parameters), cursor.rowcount))
 
     event.listen(engine, "after_cursor_execute", record)

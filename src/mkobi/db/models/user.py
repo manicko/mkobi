@@ -1,6 +1,6 @@
 from datetime import datetime
-from uuid import uuid4, UUID
 from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,

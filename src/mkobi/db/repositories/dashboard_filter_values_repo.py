@@ -29,8 +29,12 @@ class DashboardFilterValuesRepository(IDashboardFilterValuesRepository):
     """
 
     async def get_filter_values(
-        self, dashboard_id: UUID, filter_name: str, db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_id: UUID,
+        filter_name: str,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[str]:
         """Get filter values by dashboard ID and filter name, optionally bounded.
 
@@ -206,9 +210,7 @@ class DashboardFilterValuesRepository(IDashboardFilterValuesRepository):
         """
         try:
             # Clear existing values for this (dashboard_id, filter_name) combination
-            await self._clear_filter_values(
-                dashboard_id, filter_name, db
-            )
+            await self._clear_filter_values(dashboard_id, filter_name, db)
 
             # Bulk insert new values using SQLAlchemy Core
             if values:
@@ -262,9 +264,7 @@ class DashboardFilterValuesRepository(IDashboardFilterValuesRepository):
         )
         return result.rowcount or 0
 
-    async def clear_dashboard_values(
-        self, dashboard_id: UUID, db: AsyncSession
-    ) -> int:
+    async def clear_dashboard_values(self, dashboard_id: UUID, db: AsyncSession) -> int:
         """Clear all filter values for a dashboard.
 
         Args:

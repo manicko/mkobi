@@ -34,9 +34,7 @@ class _WarningRecorder:
 class TestMigrationLockRetry:
     """The retry loop, driven by a stub attempt callable and a patched sleep."""
 
-    async def test_lock_is_acquired_on_the_first_attempt(
-        self, monkeypatch
-    ) -> None:
+    async def test_lock_is_acquired_on_the_first_attempt(self, monkeypatch) -> None:
         """A first-attempt success returns True, never sleeps and logs nothing."""
         sleep_calls: list[float] = []
 
@@ -60,9 +58,7 @@ class TestMigrationLockRetry:
         assert sleep_calls == []
         assert recorder.messages == []
 
-    async def test_lock_is_acquired_after_several_refusals(
-        self, monkeypatch
-    ) -> None:
+    async def test_lock_is_acquired_after_several_refusals(self, monkeypatch) -> None:
         """Two refusals then a success: three calls, two sleeps, two warnings."""
         sleep_calls: list[float] = []
 
@@ -206,7 +202,9 @@ class TestMigrationLockSourceContract:
     def test_env_py_defines_no_local_lock_key(self) -> None:
         """The lock key literal is defined exactly once, in the helper module."""
         search_paths = [_ENV_PY]
-        search_paths.extend(sorted((_PROJECT_ROOT / "src" / "mkobi" / "db").glob("*.py")))
+        search_paths.extend(
+            sorted((_PROJECT_ROOT / "src" / "mkobi" / "db").glob("*.py"))
+        )
 
         definitions = [
             path

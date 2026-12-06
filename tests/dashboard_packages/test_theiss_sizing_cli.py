@@ -20,8 +20,8 @@ import os
 import signal
 import subprocess
 import sys
-import threading
 import textwrap
+import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -31,8 +31,10 @@ import pytest
 from pydantic import ValidationError
 
 from mkobi.config import ManagedBatchSettings
-from tests.dashboard_packages import theiss_prepare_capacity as adapter
-from tests.dashboard_packages import theiss_sizing_cli as cli
+from tests.dashboard_packages import (
+    theiss_prepare_capacity as adapter,
+    theiss_sizing_cli as cli,
+)
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
 
 EXIT_COMPLETE = 0
@@ -48,7 +50,9 @@ def member_payload(rtg: str) -> bytes:
     return gzip.compress((header + body).encode("utf-8"), 6, mtime=0)
 
 
-def build_sources(root: Path, names: tuple[str, ...] = ("a.csv.gz", "b.csv.gz")) -> list[Path]:
+def build_sources(
+    root: Path, names: tuple[str, ...] = ("a.csv.gz", "b.csv.gz")
+) -> list[Path]:
     root.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     for index, name in enumerate(names):
@@ -59,7 +63,10 @@ def build_sources(root: Path, names: tuple[str, ...] = ("a.csv.gz", "b.csv.gz"))
 
 
 def manifest_for(
-    paths: list[Path], *, settings: ManagedBatchSettings | None = None, **overrides: object
+    paths: list[Path],
+    *,
+    settings: ManagedBatchSettings | None = None,
+    **overrides: object,
 ) -> dict[str, object]:
     values: dict[str, object] = {
         "schema_version": cli.SCHEMA_VERSION,
@@ -97,13 +104,19 @@ def _write_manifest(tmp_path: Path, manifest: dict[str, object]) -> Path:
     return path
 
 
-def _run_arguments(tmp_path: Path, manifest: dict[str, object], parent: Path) -> list[str]:
+def _run_arguments(
+    tmp_path: Path, manifest: dict[str, object], parent: Path
+) -> list[str]:
     """The argv one CLI run needs; the report parent is the caller's choice."""
     return [
-        "--manifest", str(_write_manifest(tmp_path, manifest)),
-        "--source-root", str(tmp_path / "sources"),
-        "--scratch-root", str(tmp_path / "scratch"),
-        "--output-dir", str(parent),
+        "--manifest",
+        str(_write_manifest(tmp_path, manifest)),
+        "--source-root",
+        str(tmp_path / "sources"),
+        "--scratch-root",
+        str(tmp_path / "scratch"),
+        "--output-dir",
+        str(parent),
     ]
 
 
@@ -155,7 +168,9 @@ def reserved_run(parent: Path, expected: int = 1) -> Path:
     """The newest reserved run directory, asserting exactly ``expected`` exist."""
     runs = runs_under(parent)
     if len(runs) != expected:
-        listing = [path.name for path in parent.iterdir()] if parent.exists() else "absent"
+        listing = (
+            [path.name for path in parent.iterdir()] if parent.exists() else "absent"
+        )
         raise AssertionError(
             f"expected exactly {expected} reserved run directories, found {listing}"
         )
@@ -170,7 +185,9 @@ def read_evidence(output: Path) -> dict[str, object]:
 
 def read_started(output: Path) -> dict[str, object]:
     """Read the pre-run document a hard kill leaves behind."""
-    payload = json.loads((output / cli.STARTED_EVIDENCE_FILENAME).read_text(encoding="utf-8"))
+    payload = json.loads(
+        (output / cli.STARTED_EVIDENCE_FILENAME).read_text(encoding="utf-8")
+    )
     assert isinstance(payload, dict)
     return payload
 
@@ -183,7 +200,9 @@ def read_started_run(parent: Path) -> dict[str, object]:
 # --- Success path ------------------------------------------------------------
 
 
-def test_a_complete_run_exits_zero_with_one_atomic_sanitized_evidence(tmp_path: Path) -> None:
+def test_a_complete_run_exits_zero_with_one_atomic_sanitized_evidence(
+    tmp_path: Path,
+) -> None:
     paths = build_sources(tmp_path / "sources")
     code, output = run(tmp_path, manifest_for(paths))
 
@@ -250,7 +269,9 @@ def test_a_tag_only_or_mismatched_worker_image_is_refused(tmp_path: Path) -> Non
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(cli, "_digest", watching_digest)
         code = cli.main(
-            _run_arguments(tmp_path, manifest_with_envelope(paths, without_reference), parent)
+            _run_arguments(
+                tmp_path, manifest_with_envelope(paths, without_reference), parent
+            )
             + ["--envelope-bound"],
             invoke=recorder,
             observe=lambda scratch: observed(),
@@ -322,8 +343,12 @@ def test_a_content_mismatch_is_refused_inside_the_owned_run_directory(
 @pytest.mark.parametrize(
     "mutate",
     [
-        pytest.param(lambda m: m["inputs"].append(dict(m["inputs"][0])), id="duplicate"),
-        pytest.param(lambda m: m.update(max_elapsed_seconds=float("inf")), id="nonfinite"),
+        pytest.param(
+            lambda m: m["inputs"].append(dict(m["inputs"][0])), id="duplicate"
+        ),
+        pytest.param(
+            lambda m: m.update(max_elapsed_seconds=float("inf")), id="nonfinite"
+        ),
         pytest.param(lambda m: m.update(schema_version=999), id="schema"),
         pytest.param(lambda m: m.update(artifact_id=""), id="empty-artifact"),
     ],
@@ -345,17 +370,23 @@ def test_an_unparseable_manifest_is_refused_before_any_run_directory(
 
     code = cli.main(
         [
-            "--manifest", str(_write_manifest(tmp_path, manifest)),
-            "--source-root", str(tmp_path / "sources"),
-            "--scratch-root", str(tmp_path / "scratch"),
-            "--output-dir", str(parent),
+            "--manifest",
+            str(_write_manifest(tmp_path, manifest)),
+            "--source-root",
+            str(tmp_path / "sources"),
+            "--scratch-root",
+            str(tmp_path / "scratch"),
+            "--output-dir",
+            str(parent),
         ],
         invoke=recorder,
     )
 
     assert code == EXIT_REFUSED
     assert recorder.calls == [], "a refused preflight must never reach preparation"
-    assert runs_under(parent) == (), "a refused run must not reserve or write a directory"
+    assert runs_under(parent) == (), (
+        "a refused run must not reserve or write a directory"
+    )
 
 
 def test_a_path_escaping_the_approved_root_is_refused(tmp_path: Path) -> None:
@@ -369,10 +400,14 @@ def test_a_path_escaping_the_approved_root_is_refused(tmp_path: Path) -> None:
     parent = tmp_path / "evidence"
     code = cli.main(
         [
-            "--manifest", str(_write_manifest(tmp_path, manifest)),
-            "--source-root", str(sources),
-            "--scratch-root", str(tmp_path / "scratch"),
-            "--output-dir", str(parent),
+            "--manifest",
+            str(_write_manifest(tmp_path, manifest)),
+            "--source-root",
+            str(sources),
+            "--scratch-root",
+            str(tmp_path / "scratch"),
+            "--output-dir",
+            str(parent),
         ],
         invoke=recorder,
     )
@@ -443,7 +478,9 @@ def test_a_production_refusal_exits_one_with_partial_evidence(tmp_path: Path) ->
     assert evidence["approved"] is False
 
 
-def test_a_hard_runner_stop_exits_one_with_safe_partial_evidence(tmp_path: Path) -> None:
+def test_a_hard_runner_stop_exits_one_with_safe_partial_evidence(
+    tmp_path: Path,
+) -> None:
     """An in-process stop after the started document truncates the run; not approval."""
     paths = build_sources(tmp_path / "sources")
     observed: dict[str, object] = {}
@@ -482,7 +519,9 @@ def test_a_hard_runner_stop_exits_one_with_safe_partial_evidence(tmp_path: Path)
     assert evidence["stop_reason"] == cli.StopReason.RUNNER_STOP.value
 
 
-def test_a_hard_kill_before_completion_leaves_only_the_started_document(tmp_path: Path) -> None:
+def test_a_hard_kill_before_completion_leaves_only_the_started_document(
+    tmp_path: Path,
+) -> None:
     """A ``SIGKILL`` runs no Python code; only the pre-run document can survive it.
 
     The run is killed for real, from outside, in a child process. The tool cannot
@@ -516,9 +555,20 @@ def test_a_hard_kill_before_completion_leaves_only_the_started_document(tmp_path
         """
     )
     process = subprocess.Popen(
-        [sys.executable, "-c", script, str(ready), "--manifest", str(manifest_path),
-         "--source-root", str(tmp_path / "sources"), "--scratch-root", str(scratch),
-         "--output-dir", str(output)],
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(ready),
+            "--manifest",
+            str(manifest_path),
+            "--source-root",
+            str(tmp_path / "sources"),
+            "--scratch-root",
+            str(scratch),
+            "--output-dir",
+            str(output),
+        ],
         cwd=project_root,
         env={**os.environ, "PYTHONPATH": probe_path},
         stdout=subprocess.PIPE,
@@ -540,7 +590,9 @@ def test_a_hard_kill_before_completion_leaves_only_the_started_document(tmp_path
     assert process.returncode == -signal.SIGKILL
     # The killed run owned exactly one directory, holding only the started artefact.
     run_directory = reserved_run(output)
-    assert sorted(path.name for path in run_directory.iterdir()) == [cli.STARTED_EVIDENCE_FILENAME]
+    assert sorted(path.name for path in run_directory.iterdir()) == [
+        cli.STARTED_EVIDENCE_FILENAME
+    ]
     started = read_started(run_directory)
     assert started["state"] == "started"
     assert started["approved"] is False
@@ -575,8 +627,13 @@ def test_a_stop_during_staging_still_cleans_the_scratch(tmp_path: Path) -> None:
         check_cancelled=cancel,
     )
     assert code == EXIT_STOPPED
-    assert read_evidence(reserved_run(output))["stop_reason"] == adapter.CapacityStop.CANCELLED.value
-    assert not scratch.exists() or [path for path in scratch.glob("mkobi-measure-*")] == []
+    assert (
+        read_evidence(reserved_run(output))["stop_reason"]
+        == adapter.CapacityStop.CANCELLED.value
+    )
+    assert (
+        not scratch.exists() or [path for path in scratch.glob("mkobi-measure-*")] == []
+    )
 
 
 # --- The closed manifest -----------------------------------------------------
@@ -601,13 +658,17 @@ def test_the_manifest_is_a_closed_versioned_model() -> None:
     with pytest.raises(ValidationError):
         cli.SizingRunManifest.model_validate(valid | {"unexpected": True})
     with pytest.raises(ValidationError):
-        cli.SizingRunManifest.model_validate(valid | {"max_elapsed_seconds": float("nan")})
+        cli.SizingRunManifest.model_validate(
+            valid | {"max_elapsed_seconds": float("nan")}
+        )
     with pytest.raises(ValidationError):
         cli.SizingRunManifest.model_validate(
             valid | {"inputs": [valid["inputs"][0], valid["inputs"][0]]}
         )
     with pytest.raises(ValidationError):
-        cli.SizingRunManifest.model_validate(valid | {"inputs": [{"path": "/abs.csv.gz"}]})
+        cli.SizingRunManifest.model_validate(
+            valid | {"inputs": [{"path": "/abs.csv.gz"}]}
+        )
     with pytest.raises(ValidationError):
         cli.SizingRunManifest.model_validate(valid | {"schema_version": 0})
 
@@ -615,7 +676,9 @@ def test_the_manifest_is_a_closed_versioned_model() -> None:
 # --- The ordered-contents digest binds the CLI to the staged bytes ----------
 
 
-def test_the_authorization_and_contents_digests_are_separate_values(tmp_path: Path) -> None:
+def test_the_authorization_and_contents_digests_are_separate_values(
+    tmp_path: Path,
+) -> None:
     """The path-aware approval digest and the ordered-contents digest differ.
 
     Approval names the approved locations; the staged contents do not. Keeping
@@ -628,7 +691,9 @@ def test_the_authorization_and_contents_digests_are_separate_values(tmp_path: Pa
     assert authorization != contents
     # The contents digest is exactly the representation the adapter folds.
     expected = hashlib.sha256(
-        "".join(f"{entry.compressed_bytes}:{entry.sha256}\n" for entry in manifest.inputs).encode()
+        "".join(
+            f"{entry.compressed_bytes}:{entry.sha256}\n" for entry in manifest.inputs
+        ).encode()
     ).hexdigest()
     assert contents == expected
 
@@ -689,10 +754,14 @@ def test_roots_are_checked_before_the_manifest_is_parsed(tmp_path: Path) -> None
     recorder = Recorder()
     code = cli.main(
         [
-            "--manifest", str(tmp_path / "absent" / "manifest.json"),
-            "--source-root", str(sources),
-            "--scratch-root", str(tmp_path / "scratch"),
-            "--output-dir", str(sources / "evidence"),
+            "--manifest",
+            str(tmp_path / "absent" / "manifest.json"),
+            "--source-root",
+            str(sources),
+            "--scratch-root",
+            str(tmp_path / "scratch"),
+            "--output-dir",
+            str(sources / "evidence"),
         ],
         invoke=recorder,
     )
@@ -713,10 +782,14 @@ def test_preexisting_evidence_survives_a_malformed_manifest(tmp_path: Path) -> N
 
     code = cli.main(
         [
-            "--manifest", str(_write_manifest(tmp_path, malformed)),
-            "--source-root", str(tmp_path / "sources"),
-            "--scratch-root", str(tmp_path / "scratch"),
-            "--output-dir", str(parent),
+            "--manifest",
+            str(_write_manifest(tmp_path, malformed)),
+            "--source-root",
+            str(tmp_path / "sources"),
+            "--scratch-root",
+            str(tmp_path / "scratch"),
+            "--output-dir",
+            str(parent),
         ],
         invoke=Recorder(),
     )
@@ -794,7 +867,9 @@ def test_two_runs_of_one_candidate_get_distinct_directories(tmp_path: Path) -> N
         assert read_evidence(run_directory)["state"] == "complete"
 
 
-def test_a_symlink_alias_of_the_report_parent_cannot_escape_ownership(tmp_path: Path) -> None:
+def test_a_symlink_alias_of_the_report_parent_cannot_escape_ownership(
+    tmp_path: Path,
+) -> None:
     """A report parent that is a symlink into the sources is resolved, not string-matched.
 
     The comparison uses resolved paths, so a link whose text is outside the source
@@ -807,10 +882,14 @@ def test_a_symlink_alias_of_the_report_parent_cannot_escape_ownership(tmp_path: 
     recorder = Recorder()
     code = cli.main(
         [
-            "--manifest", str(_write_manifest(tmp_path, manifest_for(paths))),
-            "--source-root", str(sources),
-            "--scratch-root", str(tmp_path / "scratch"),
-            "--output-dir", str(alias / "evidence"),
+            "--manifest",
+            str(_write_manifest(tmp_path, manifest_for(paths))),
+            "--source-root",
+            str(sources),
+            "--scratch-root",
+            str(tmp_path / "scratch"),
+            "--output-dir",
+            str(alias / "evidence"),
         ],
         invoke=recorder,
     )
@@ -830,7 +909,9 @@ def test_a_cleanup_failure_after_preparation_is_not_a_complete_run(
     with the cleanup reason and return the stopped exit code.
     """
     paths = build_sources(tmp_path / "sources")
-    monkeypatch.setattr(adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED)
+    monkeypatch.setattr(
+        adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED
+    )
 
     parent = tmp_path / "evidence"
     code = cli.main(_run_arguments(tmp_path, manifest_for(paths), parent))
@@ -851,13 +932,17 @@ def test_a_cleanup_failure_leaves_the_callers_evidence_parent_intact(
     parent.mkdir()
     kept = parent / "earlier-accepted.json"
     kept.write_text('{"verdict": "accepted"}', encoding="utf-8")
-    monkeypatch.setattr(adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED)
+    monkeypatch.setattr(
+        adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED
+    )
 
     code = cli.main(_run_arguments(tmp_path, manifest_for(paths), parent))
 
     assert code == EXIT_STOPPED
     assert kept.read_text(encoding="utf-8") == '{"verdict": "accepted"}'
-    assert sorted(path.name for path in parent.iterdir() if path.is_file()) == [kept.name]
+    assert sorted(path.name for path in parent.iterdir() if path.is_file()) == [
+        kept.name
+    ]
 
 
 # --- The approved isolation envelope (064) ----------------------------------
@@ -902,9 +987,13 @@ def test_the_public_entry_point_honours_the_manifest_wall_deadline(
 def test_the_outer_hard_timeout_derives_from_the_approved_bound(tmp_path: Path) -> None:
     """The documented hard kill is computed from the manifest, never hand-written."""
     paths = build_sources(tmp_path / "sources")
-    long_run = cli.SizingRunManifest.model_validate(manifest_for(paths, max_elapsed_seconds=120.0))
+    long_run = cli.SizingRunManifest.model_validate(
+        manifest_for(paths, max_elapsed_seconds=120.0)
+    )
     assert cli.outer_hard_timeout(long_run) == "180s"
-    short_run = cli.SizingRunManifest.model_validate(manifest_for(paths, max_elapsed_seconds=0.2))
+    short_run = cli.SizingRunManifest.model_validate(
+        manifest_for(paths, max_elapsed_seconds=0.2)
+    )
     assert cli.outer_hard_timeout(short_run) == "61s"
 
 
@@ -916,12 +1005,14 @@ def test_the_envelope_preflight_refuses_without_a_wall_bound(tmp_path: Path) -> 
     manifest["max_elapsed_seconds"] = 0.0
     recorder = Recorder()
     parent = tmp_path / "evidence"
-    code = cli.main(_run_arguments(tmp_path, manifest, parent) + ["--envelope-bound"], invoke=recorder)
+    code = cli.main(
+        _run_arguments(tmp_path, manifest, parent) + ["--envelope-bound"],
+        invoke=recorder,
+    )
 
     assert recorder.calls == []
     assert code == EXIT_REFUSED
     assert runs_under(parent) == ()
-
 
 
 def test_the_envelope_problems_name_each_missing_bound(tmp_path: Path) -> None:
@@ -983,11 +1074,16 @@ def test_the_deadline_also_reaches_the_production_callback(
             raise AssertionError("the adapter must have been stopped by the hook")
 
     monkeypatch.setattr(cli.time, "perf_counter", clock)
-    code = cli.main(_run_arguments(tmp_path, manifest, parent), invoke=EnteringAdapter())
+    code = cli.main(
+        _run_arguments(tmp_path, manifest, parent), invoke=EnteringAdapter()
+    )
 
     assert entered, "the adapter must be entered before the callback stop"
     assert code == EXIT_STOPPED
-    assert read_evidence(reserved_run(parent))["stop_reason"] == cli.StopReason.CANCELLED.value
+    assert (
+        read_evidence(reserved_run(parent))["stop_reason"]
+        == cli.StopReason.CANCELLED.value
+    )
 
 
 # --- The deadline bounds input verification (072) ---------------------------
@@ -1112,7 +1208,9 @@ def test_a_clock_expiring_during_an_input_hash_stops_before_preparation(
         f"the hash read {len(blocks)} of {approved_blocks} blocks: "
         "an expired deadline must stop it mid-file, not after the whole digest"
     )
-    assert recorder.calls == [], "an expired deadline must stop before the adapter is entered"
+    assert recorder.calls == [], (
+        "an expired deadline must stop before the adapter is entered"
+    )
     assert code == EXIT_STOPPED
     run_directory = reserved_run(parent)
     evidence = read_evidence(run_directory)
@@ -1179,7 +1277,9 @@ def test_a_source_that_grows_during_the_collect_never_reads_past_its_bound(
     assert evidence["refusal"] == cli.Refusal.SIZE_MISMATCH.value
 
 
-def test_an_early_cancellation_records_typed_evidence_when_a_report_exists(tmp_path: Path) -> None:
+def test_an_early_cancellation_records_typed_evidence_when_a_report_exists(
+    tmp_path: Path,
+) -> None:
     """A caller stop during verification is a cooperative stop with typed evidence.
 
     The caller's own hook expires during the input collect, before the manifest
@@ -1197,11 +1297,16 @@ def test_an_early_cancellation_records_typed_evidence_when_a_report_exists(tmp_p
 
     parent = tmp_path / "evidence"
     code, output = run(
-        tmp_path, manifest_for(paths), output_parent=parent, check_cancelled=cancel_after_one_block
+        tmp_path,
+        manifest_for(paths),
+        output_parent=parent,
+        check_cancelled=cancel_after_one_block,
     )
 
     assert code == EXIT_STOPPED
-    assert readings["n"] >= 2, "the hook must be consulted per chunk of input verification"
+    assert readings["n"] >= 2, (
+        "the hook must be consulted per chunk of input verification"
+    )
     evidence = read_evidence(output)
     assert evidence["state"] == "stopped"
     assert evidence["exit_code"] == EXIT_STOPPED
@@ -1247,6 +1352,7 @@ def test_a_disk_exhaustion_is_a_typed_resource_stop(tmp_path: Path) -> None:
 
 def test_a_wrapped_parquet_disk_error_is_also_a_resource_stop() -> None:
     """The parquet writer's wrapped ENOSPC message is recognised without a cause chain."""
+
     class ComputeError(Exception):
         pass
 
@@ -1256,6 +1362,7 @@ def test_a_wrapped_parquet_disk_error_is_also_a_resource_stop() -> None:
     )
     assert cli._is_disk_exhaustion(wrapped) is True
     assert cli._is_disk_exhaustion(ValueError("something else")) is False
+
 
 # --- The real-run container envelope (073) ----------------------------------
 
@@ -1273,7 +1380,9 @@ APPROVED_ENVELOPE: dict[str, object] = {
 }
 
 
-def manifest_with_envelope(paths: list[Path], envelope: object = None, **overrides: object) -> dict[str, object]:
+def manifest_with_envelope(
+    paths: list[Path], envelope: object = None, **overrides: object
+) -> dict[str, object]:
     """A manifest that also binds the approved container envelope."""
     values = manifest_for(paths, **overrides)
     if envelope is not None:
@@ -1312,14 +1421,19 @@ def test_the_envelope_is_a_closed_typed_manifest_section() -> None:
             cli.ContainerEnvelope.model_validate(partial)
     # The reference is optional in the model (an already approved digest-only
     # manifest still parses) but a real run requires it at preflight.
-    assert cli.ContainerEnvelope.model_validate(
-        {key: value for key, value in valid.items() if key != "worker_image"}
-    ).worker_image is None
+    assert (
+        cli.ContainerEnvelope.model_validate({
+            key: value for key, value in valid.items() if key != "worker_image"
+        }).worker_image
+        is None
+    )
     for key in ("cpu_quota", "memory_bytes", "scratch_bytes"):
         with pytest.raises(ValidationError):
             cli.ContainerEnvelope.model_validate(valid | {key: 0})
     # A zero swap allowance is the documented "swap off" state, not an error.
-    assert cli.ContainerEnvelope.model_validate(valid | {"swap_bytes": 0}).swap_bytes == 0
+    assert (
+        cli.ContainerEnvelope.model_validate(valid | {"swap_bytes": 0}).swap_bytes == 0
+    )
     # --memory-swap is the memory-plus-swap total the allowance implies.
     assert (
         cli.ContainerEnvelope.model_validate(valid).memory_swap_total
@@ -1327,8 +1441,12 @@ def test_the_envelope_is_a_closed_typed_manifest_section() -> None:
     )
 
 
-@pytest.mark.parametrize("missing", ["cpu_quota", "memory_bytes", "swap_bytes", "scratch_bytes"])
-def test_omitting_an_envelope_bound_refuses_before_any_hash(tmp_path: Path, missing: str) -> None:
+@pytest.mark.parametrize(
+    "missing", ["cpu_quota", "memory_bytes", "swap_bytes", "scratch_bytes"]
+)
+def test_omitting_an_envelope_bound_refuses_before_any_hash(
+    tmp_path: Path, missing: str
+) -> None:
     """A real run that states no CPU, memory/sway or scratch bound fails closed."""
     paths = build_sources(tmp_path / "sources")
     incomplete = dict(APPROVED_ENVELOPE)
@@ -1353,7 +1471,9 @@ def test_omitting_an_envelope_bound_refuses_before_any_hash(tmp_path: Path, miss
     assert code == EXIT_REFUSED
     assert recorder.calls == []
     assert hashed == [], "the envelope must be checked before any source byte is hashed"
-    assert runs_under(parent) == (), "a manifest that fails validation owns no run directory"
+    assert runs_under(parent) == (), (
+        "a manifest that fails validation owns no run directory"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1374,7 +1494,9 @@ def test_an_observed_bound_larger_than_approved_is_refused(
     parent = tmp_path / "evidence"
 
     code = cli.main(
-        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        _run_arguments(
+            tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent
+        )
         + ["--envelope-bound"],
         invoke=recorder,
         observe=lambda scratch: observed(**{bound: value}),
@@ -1394,7 +1516,9 @@ def test_an_unknown_bound_is_refused_rather_than_trusted(tmp_path: Path) -> None
     parent = tmp_path / "evidence"
 
     code = cli.main(
-        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        _run_arguments(
+            tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent
+        )
         + ["--envelope-bound"],
         invoke=recorder,
         observe=lambda scratch: observed(cpu_quota=None),
@@ -1411,7 +1535,9 @@ def test_observed_bounds_are_empty_when_the_run_is_synthetic(tmp_path: Path) -> 
     paths = build_sources(tmp_path / "sources")
     recorder = Recorder()
     parent = tmp_path / "evidence"
-    code = cli.main(_run_arguments(tmp_path, manifest_with_envelope(paths), parent), invoke=recorder)
+    code = cli.main(
+        _run_arguments(tmp_path, manifest_with_envelope(paths), parent), invoke=recorder
+    )
 
     assert code == EXIT_COMPLETE
     evidence = read_evidence(reserved_run(parent))
@@ -1423,7 +1549,9 @@ def test_a_passing_envelope_is_bound_into_the_evidence(tmp_path: Path) -> None:
     paths = build_sources(tmp_path / "sources")
     parent = tmp_path / "evidence"
     code = cli.main(
-        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        _run_arguments(
+            tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent
+        )
         + ["--envelope-bound"],
         observe=lambda scratch: observed(),
     )
@@ -1481,7 +1609,8 @@ def test_the_operator_command_mounts_only_authorized_paths(tmp_path: Path) -> No
     """One runnable entry point: no network, read-only root, derived hard timeout."""
     manifest = cli.SizingRunManifest.model_validate(
         manifest_with_envelope(
-            build_sources(tmp_path / "sources", names=("a.csv.gz",)), dict(APPROVED_ENVELOPE)
+            build_sources(tmp_path / "sources", names=("a.csv.gz",)),
+            dict(APPROVED_ENVELOPE),
         )
     )
     command = cli.operator_command(
@@ -1505,9 +1634,7 @@ def test_the_operator_command_mounts_only_authorized_paths(tmp_path: Path) -> No
     assert APPROVED_IMAGE_DIGEST not in command
     # Only the authorized inputs, probe, evidence and manifest are mounted.
     mounts = sorted(
-        command[index + 1]
-        for index, part in enumerate(command[:-1])
-        if part == "-v"
+        command[index + 1] for index, part in enumerate(command[:-1]) if part == "-v"
     )
     assert mounts == [
         "/approved/manifest.json:/manifest.json:ro",
@@ -1529,7 +1656,9 @@ class HighWater:
     def __init__(self, value: object = None) -> None:
         self.calls = 0
         self.value = value or cli.CgroupHighWater(
-            memory_peak=cli.CgroupPeak.measured(cli.CgroupCounter.MEMORY_PEAK, 512 * 1024 * 1024),
+            memory_peak=cli.CgroupPeak.measured(
+                cli.CgroupCounter.MEMORY_PEAK, 512 * 1024 * 1024
+            ),
             swap_peak=cli.CgroupPeak.absent(
                 cli.CgroupCounter.SWAP_PEAK, cli.UnavailableReason.CGROUP_V1
             ),
@@ -1542,25 +1671,33 @@ class HighWater:
 
 def _fake_cgroup(monkeypatch: pytest.MonkeyPatch, hierarchy: dict[str, str]) -> None:
     """Address a fake cgroup v2 tree instead of the host's ``/sys/fs/cgroup``."""
+
     # ``_read_text`` strips what it reads, so the double must too, or every value
     # would arrive with its trailing newline and read as unparseable.
     def read(path: object) -> str | None:
         value = hierarchy.get(str(path))
         return None if value is None else value.strip()
+
     monkeypatch.setattr(cli, "_read_text", read)
 
 
-def test_the_container_high_water_is_distinct_from_rss_and_scratch(tmp_path: Path) -> None:
+def test_the_container_high_water_is_distinct_from_rss_and_scratch(
+    tmp_path: Path,
+) -> None:
     """The cgroup peak is its own field, never a copy of the process or scratch charge."""
     paths = build_sources(tmp_path / "sources")
     parent = tmp_path / "evidence"
     peak = cli.CgroupHighWater(
-        memory_peak=cli.CgroupPeak.measured(cli.CgroupCounter.MEMORY_PEAK, 700 * 1024 * 1024),
+        memory_peak=cli.CgroupPeak.measured(
+            cli.CgroupCounter.MEMORY_PEAK, 700 * 1024 * 1024
+        ),
         swap_peak=cli.CgroupPeak.measured(cli.CgroupCounter.SWAP_PEAK, 3 * 1024 * 1024),
     )
     recorder = HighWater(peak)
     code = cli.main(
-        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        _run_arguments(
+            tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent
+        )
         + ["--envelope-bound"],
         observe=lambda scratch: observed(),
         observe_after=recorder,
@@ -1626,7 +1763,9 @@ def test_an_unavailable_peak_is_typed_and_never_becomes_a_value(tmp_path: Path) 
     )
 
     code = cli.main(
-        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        _run_arguments(
+            tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent
+        )
         + ["--envelope-bound"],
         observe=lambda scratch: observed(),
         observe_after=lambda: peak,
@@ -1661,7 +1800,9 @@ def test_a_peak_cannot_mask_a_failed_envelope_or_a_stop(tmp_path: Path) -> None:
     recorder = Recorder()
 
     refused = cli.main(
-        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        _run_arguments(
+            tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent
+        )
         + ["--envelope-bound"],
         invoke=recorder,
         observe=lambda scratch: observed(memory_bytes=4 * GIB),
@@ -1680,7 +1821,11 @@ def test_a_peak_cannot_mask_a_failed_envelope_or_a_stop(tmp_path: Path) -> None:
 
     stopped_parent = tmp_path / "stopped"
     stopped = cli.main(
-        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), stopped_parent)
+        _run_arguments(
+            tmp_path,
+            manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)),
+            stopped_parent,
+        )
         + ["--envelope-bound"],
         invoke=refusing_invoke,
         observe=lambda scratch: observed(),
@@ -1783,14 +1928,12 @@ def test_a_counter_states_exactly_one_of_a_value_or_an_absence() -> None:
     with pytest.raises(ValidationError):
         cli.CgroupPeak(counter=cli.CgroupCounter.MEMORY_PEAK, value_bytes=-1)
     with pytest.raises(ValidationError):
-        cli.CgroupPeak.model_validate(
-            {
-                "counter": "memory.peak",
-                "value_bytes": 1,
-                "unavailable": None,
-                "extra": "no",
-            }
-        )
+        cli.CgroupPeak.model_validate({
+            "counter": "memory.peak",
+            "value_bytes": 1,
+            "unavailable": None,
+            "extra": "no",
+        })
 
 
 def test_a_started_document_never_carries_a_high_water(tmp_path: Path) -> None:
@@ -1800,7 +1943,6 @@ def test_a_started_document_never_carries_a_high_water(tmp_path: Path) -> None:
     started = cli._started_evidence(manifest)
     assert started["cgroup"] is None
     assert started["approved"] is False
-
 
 
 @pytest.mark.skipif(

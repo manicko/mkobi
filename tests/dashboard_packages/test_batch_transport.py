@@ -154,7 +154,7 @@ async def test_invalid_id_or_timeout_never_reaches_transport(monkeypatch):
 GUARDED_PATH = "/dashboards/{dashboard_id}/ingestion-batches"
 
 #: A supplementary code point: six JSON-escaped ASCII bytes per surrogate half.
-SUPPLEMENTARY = "\U0001F4C4"
+SUPPLEMENTARY = "\U0001f4c4"
 
 
 @pytest.fixture
@@ -251,9 +251,7 @@ async def _deliver(app, path: str, *, headers, chunks):
     await app(scope, receive, send)
     start = next(item for item in sent if item["type"] == "http.response.start")
     body = b"".join(
-        item.get("body", b"")
-        for item in sent
-        if item["type"] == "http.response.body"
+        item.get("body", b"") for item in sent if item["type"] == "http.response.body"
     )
     response_headers = {
         name.decode().lower(): value.decode() for name, value in start["headers"]
@@ -285,9 +283,9 @@ async def test_long_supplementary_filenames_fit_the_envelope_at_policy_500(
     client, _, base, config = admission_case
     config.managed_batch.max_members = 500
     longest = SUPPLEMENTARY * (BATCH_FILENAME_MAX_CHARS - len(".csv")) + ".csv"
-    payload = json.dumps(
-        {"members": [{"filename": longest, "extension": "csv"} for _ in range(500)]}
-    ).encode()
+    payload = json.dumps({
+        "members": [{"filename": longest, "extension": "csv"} for _ in range(500)]
+    }).encode()
     assert len(longest) == BATCH_FILENAME_MAX_CHARS
     # The escaped supplementary code points are why the per-member allowance is
     # twelve bytes per character: this document is far past a raw UTF-8 budget.
@@ -303,23 +301,21 @@ async def test_long_supplementary_filenames_fit_the_envelope_at_policy_500(
 
     assert response.status_code != 413, response.text
     assert len(decoded) == 1, "the whole document must reach the parser"
-    assert [
-        len(member["filename"]) for member in decoded[0]["members"]
-    ] == [BATCH_FILENAME_MAX_CHARS] * 500
+    assert [len(member["filename"]) for member in decoded[0]["members"]] == [
+        BATCH_FILENAME_MAX_CHARS
+    ] * 500
     assert decoded[0]["members"][0]["filename"] == longest
 
 
 async def test_501_short_names_still_fit_the_byte_budget(admission_case, monkeypatch):
     client, _, base, config = admission_case
     config.managed_batch.max_members = 501
-    payload = json.dumps(
-        {
-            "members": [
-                {"filename": f"member{index}.csv", "extension": "csv"}
-                for index in range(501)
-            ]
-        }
-    ).encode()
+    payload = json.dumps({
+        "members": [
+            {"filename": f"member{index}.csv", "extension": "csv"}
+            for index in range(501)
+        ]
+    }).encode()
     assert len(payload) <= admission_json_budget(501)
     decoded = _record_json(monkeypatch)
 
@@ -343,9 +339,7 @@ async def test_accepted_create_still_returns_201(admission_case):
     )
 
     assert created.status_code == 201, created.text
-    assert [member["filename"] for member in created.json()["members"]] == [
-        "small.csv"
-    ]
+    assert [member["filename"] for member in created.json()["members"]] == ["small.csv"]
 
 
 async def test_declared_oversized_length_is_refused_before_any_body(
@@ -449,7 +443,9 @@ async def test_member_upload_is_outside_the_json_guard(admission_case):
     )
     assert created.status_code == 201, created.text
     value = created.json()
-    member = f"{base}/ingestion-batches/{value['id']}/members/{value['members'][0]['id']}"
+    member = (
+        f"{base}/ingestion-batches/{value['id']}/members/{value['members'][0]['id']}"
+    )
     budget = admission_json_budget(config.managed_batch.max_members)
     payload = input_bytes([source_row() for _ in range(2000)])
     assert len(payload) > budget, "the upload must exceed the admission byte budget"

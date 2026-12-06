@@ -33,12 +33,19 @@ from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import add_exception_handlers
 from tests.dashboard_packages import query_fixtures as fx
 
+
 @pytest.fixture
 async def api_env(async_session_maker):
     actor = uuid4()
     async with async_session_maker() as db:
-        db.add(User(id=actor, email=f"{actor}@api.example.com",
-                    password_hash="unused", role=UserRole.ADMIN))
+        db.add(
+            User(
+                id=actor,
+                email=f"{actor}@api.example.com",
+                password_hash="unused",
+                role=UserRole.ADMIN,
+            )
+        )
         await db.commit()
     result = await fx.activated(async_session_maker, actor)
     await fx.seed_bases(async_session_maker, result)
@@ -48,18 +55,30 @@ async def api_env(async_session_maker):
     app.include_router(query_router)
     app.dependency_overrides[get_dashboard_query_service] = lambda: service
     user = UserRead(
-        id=actor, email=f"{actor}@api.example.com", role=UserRole.ADMIN,
-        is_active=True, created_at=datetime.now(tz=UTC),
+        id=actor,
+        email=f"{actor}@api.example.com",
+        role=UserRole.ADMIN,
+        is_active=True,
+        created_at=datetime.now(tz=UTC),
     )
     app.dependency_overrides[get_current_user_dependency] = lambda: user
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         yield client, async_session_maker, actor, service, result
     async with async_session_maker() as db:
-        await db.execute(delete(AggregatedData).where(
-            AggregatedData.dashboard_id == result.dashboard_id))
+        await db.execute(
+            delete(AggregatedData).where(
+                AggregatedData.dashboard_id == result.dashboard_id
+            )
+        )
         await db.execute(delete(Dashboard).where(Dashboard.id == result.dashboard_id))
-        await db.execute(delete(Filter).where(Filter.name.startswith(f"pkg.{result.dashboard_id}.")))
-        await db.execute(delete(Layout).where(Layout.name.startswith(f"pkg.{result.dashboard_id}.")))
+        await db.execute(
+            delete(Filter).where(Filter.name.startswith(f"pkg.{result.dashboard_id}."))
+        )
+        await db.execute(
+            delete(Layout).where(Layout.name.startswith(f"pkg.{result.dashboard_id}."))
+        )
         await db.execute(delete(User).where(User.id == actor))
         await db.commit()
 
@@ -86,15 +105,13 @@ async def validation_client() -> AsyncIterator[tuple[AsyncClient, AsyncMock]]:
         yield client, service.query
 
 
-def _validation_error(
-    response: Response, location: list[str], error_type: str
-) -> str:
+def _validation_error(response: Response, location: list[str], error_type: str) -> str:
     assert response.status_code == 422
     assert response.headers["content-type"].startswith("application/problem+json")
     problem = response.json()
     assert problem["status"] == 422
     assert problem["code"] == ErrorCode.VALIDATION_ERROR
-    error, = problem["errors"]
+    (error,) = problem["errors"]
     assert error["loc"] == location
     assert error["type"] == error_type
     assert "input" not in error
@@ -104,18 +121,27 @@ def _validation_error(
 async def test_post_package_query_returns_one_generation(api_env):
     """A successful request returns one generation with charts and coverage."""
     client, _, _, _, result = api_env
-    body = {"audience": fx.AUDIENCE, "entity_scope": fx.entity_scope(entities=["A", "B"])}
-    response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=body)
+    body = {
+        "audience": fx.AUDIENCE,
+        "entity_scope": fx.entity_scope(entities=["A", "B"]),
+    }
+    response = await client.post(
+        f"/dashboards/{result.dashboard_id}/package-query", json=body
+    )
     assert response.status_code == 200
     payload = response.json()
     assert payload["entity_scope"] == {
-        "dimension_mode": "brand", "category_ids": [], "entity_ids": ["A", "B"],
+        "dimension_mode": "brand",
+        "category_ids": [],
+        "entity_ids": ["A", "B"],
     }
     assert payload["generation"]["package_key"] == "theiss"
     assert len(payload["charts"]) == 11
     assert payload["coverage"]["coverage"] == "observed_only"
     assert payload["coverage"]["observed_start"] == "2025-01-06"
-    assert payload["total_returned_rows"] == sum(c["returned_row_count"] for c in payload["charts"])
+    assert payload["total_returned_rows"] == sum(
+        c["returned_row_count"] for c in payload["charts"]
+    )
 
 
 async def test_missing_audience_is_422(
@@ -124,7 +150,9 @@ async def test_missing_audience_is_422(
     """A chart query without audience is refused by closed validation (422)."""
     client, query = validation_client
     response = await client.post(f"/dashboards/{uuid4()}/package-query", json={})
-    assert "audience is required" in _validation_error(response, ["body"], "value_error")
+    assert "audience is required" in _validation_error(
+        response, ["body"], "value_error"
+    )
     query.assert_not_called()
 
 
@@ -147,13 +175,18 @@ async def test_generation_conflict_is_rfc7807_409(api_env):
     """A stale expected generation returns the new 409 code, not incompatible."""
     client, _, _, _, result = api_env
     body = {
-        "audience": fx.AUDIENCE, "chart_ids": [fx.chart_id_for(result.binding.snapshot, "G01")],
+        "audience": fx.AUDIENCE,
+        "chart_ids": [fx.chart_id_for(result.binding.snapshot, "G01")],
         "expected_generation": {
-            "published_revision": 1, "reset_epoch": 0, "definition_revision": 1,
+            "published_revision": 1,
+            "reset_epoch": 0,
+            "definition_revision": 1,
             "fingerprint": result.binding.fingerprint,
         },
     }
-    response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=body)
+    response = await client.post(
+        f"/dashboards/{result.dashboard_id}/package-query", json=body
+    )
     assert response.status_code == 409
     assert response.headers["content-type"].startswith("application/problem+json")
     payload = response.json()
@@ -167,11 +200,18 @@ async def test_incompatible_data_is_distinct_409(api_env):
     client, maker, _, _, result = api_env
     async with maker() as db:
         dashboard = await db.get(Dashboard, result.dashboard_id)
-        dashboard.config = {**dashboard.config, "package_data_state": {"status": "reupload_required"}}
+        dashboard.config = {
+            **dashboard.config,
+            "package_data_state": {"status": "reupload_required"},
+        }
         await db.commit()
     response = await client.post(
         f"/dashboards/{result.dashboard_id}/package-query",
-        json={"audience": fx.AUDIENCE, "chart_ids": [], "entity_scope": fx.entity_scope()},
+        json={
+            "audience": fx.AUDIENCE,
+            "chart_ids": [],
+            "entity_scope": fx.entity_scope(),
+        },
     )
     assert response.status_code == 409
     assert response.json()["code"] == ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE
@@ -182,7 +222,11 @@ async def test_unknown_dashboard_is_404(api_env):
     client, _, _, _, _ = api_env
     response = await client.post(
         f"/dashboards/{uuid4()}/package-query",
-        json={"audience": fx.AUDIENCE, "chart_ids": [], "entity_scope": fx.entity_scope()},
+        json={
+            "audience": fx.AUDIENCE,
+            "chart_ids": [],
+            "entity_scope": fx.entity_scope(),
+        },
     )
     assert response.status_code == 404
     assert response.json()["code"] == ErrorCode.DASHBOARD_NOT_FOUND
@@ -191,8 +235,14 @@ async def test_unknown_dashboard_is_404(api_env):
 async def test_options_only_request_without_audience(api_env):
     """An options-only request (empty chart_ids) needs no audience and returns pages."""
     client, _, _, _, result = api_env
-    body = {"chart_ids": [], "entity_scope": fx.entity_scope(), "options": [{"control_id": "entity_ids", "offset": 0, "limit": 2}]}
-    response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=body)
+    body = {
+        "chart_ids": [],
+        "entity_scope": fx.entity_scope(),
+        "options": [{"control_id": "entity_ids", "offset": 0, "limit": 2}],
+    }
+    response = await client.post(
+        f"/dashboards/{result.dashboard_id}/package-query", json=body
+    )
     assert response.status_code == 200
     payload = response.json()
     assert payload["charts"] == []
@@ -221,14 +271,22 @@ async def test_statement_timeout_is_rfc7807_503(api_env):
     app.include_router(query_router)
     app.dependency_overrides[get_dashboard_query_service] = lambda: service
     user = UserRead(
-        id=actor, email=f"{actor}@api.example.com", role=UserRole.ADMIN,
-        is_active=True, created_at=datetime.now(tz=UTC),
+        id=actor,
+        email=f"{actor}@api.example.com",
+        role=UserRole.ADMIN,
+        is_active=True,
+        created_at=datetime.now(tz=UTC),
     )
     app.dependency_overrides[get_current_user_dependency] = lambda: user
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as probe:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as probe:
         response = await probe.post(
             f"/dashboards/{result.dashboard_id}/package-query",
-            json={"audience": fx.AUDIENCE, "entity_scope": fx.entity_scope(entities=["A", "B"])},
+            json={
+                "audience": fx.AUDIENCE,
+                "entity_scope": fx.entity_scope(entities=["A", "B"]),
+            },
         )
     assert response.status_code == 503
     assert response.headers["content-type"].startswith("application/problem+json")
@@ -266,13 +324,26 @@ def _normalized_payload_of_size(target: int) -> dict:
     import json
 
     payload = {
-        "chart_ids": [], "measure": None, "audience": None, "category": "X",
-        "advertisers": ["é" * 256] * 2000, "date_interval": None,
-        "display_brands": [], "profile_year": None, "active_week_threshold": None,
-        "options": [], "expected_generation": None,
+        "chart_ids": [],
+        "measure": None,
+        "audience": None,
+        "category": "X",
+        "advertisers": ["é" * 256] * 2000,
+        "date_interval": None,
+        "display_brands": [],
+        "profile_year": None,
+        "active_week_threshold": None,
+        "options": [],
+        "expected_generation": None,
     }
+
     def size():
-        return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        return len(
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
+
     while target - size() > 259:
         payload["advertisers"].append("x" * 256)
     remaining = target - size()
@@ -296,7 +367,11 @@ async def test_normalized_unicode_request_byte_boundary(api_env, byte_delta):
     client, _, _, _, result = api_env
     payload = _normalized_payload_of_size(1048576 + byte_delta)
     assert len(json.dumps(payload, ensure_ascii=False, separators=(",", ":"))) < 1048576
-    minimal_payload = {key: value for key, value in payload.items() if key == "chart_ids" or (value is not None and value != [])}
+    minimal_payload = {
+        key: value
+        for key, value in payload.items()
+        if key == "chart_ids" or (value is not None and value != [])
+    }
     if byte_delta <= 0:
         request = DashboardPackageQueryRequest.model_validate(payload)
         assert len(request.model_dump_json().encode("utf-8")) == 1048576 + byte_delta
@@ -304,5 +379,7 @@ async def test_normalized_unicode_request_byte_boundary(api_env, byte_delta):
     else:
         with pytest.raises(ValidationError, match="normalized query exceeds"):
             DashboardPackageQueryRequest.model_validate(minimal_payload)
-        response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=minimal_payload)
+        response = await client.post(
+            f"/dashboards/{result.dashboard_id}/package-query", json=minimal_payload
+        )
         assert response.status_code == 422

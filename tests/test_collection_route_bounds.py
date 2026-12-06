@@ -22,7 +22,6 @@ from mkobi.app import API_PREFIX
 from mkobi.main import app as application
 from mkobi.models.data import FilterValuesResponse
 
-
 # Routes whose successful response is a collection but that are deliberately
 # exempt from the ``limit``/maximum rule. Each entry is (method, path) and must
 # carry a justification comment.
@@ -181,7 +180,6 @@ class TestCollectionRoutesAreBounded:
         )
 
 
-
 class TestDimsValuesBound:
     """``get_dims_values`` respects its bound and keeps its distinct values."""
 
@@ -282,16 +280,14 @@ class TestFilterValuesTotal:
             dashboard_id=dashboard.id,
             permission=DashboardPermission.VIEW,
         )
-        async_db_session.add_all(
-            [
-                DashboardFilterValue(
-                    dashboard_id=dashboard.id,
-                    filter_name="region",
-                    filter_value=f"r{i}",
-                )
-                for i in range(5)
-            ]
-        )
+        async_db_session.add_all([
+            DashboardFilterValue(
+                dashboard_id=dashboard.id,
+                filter_name="region",
+                filter_value=f"r{i}",
+            )
+            for i in range(5)
+        ])
         await async_db_session.commit()
 
         response = await authenticated_client.get(
@@ -390,9 +386,7 @@ class TestSharedListPaginationContract:
         self, authenticated_client, request_path: str, _route_path: str
     ) -> None:
         """The shared ``limit`` minimum of 1 still refuses ``limit=0``."""
-        response = await authenticated_client.get(
-            request_path, params={"limit": 0}
-        )
+        response = await authenticated_client.get(request_path, params={"limit": 0})
         assert response.status_code == 422
 
 

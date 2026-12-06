@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from mkobi.config import Settings, get_config
 from mkobi.core.task_queue import effective_deadline
 from mkobi.data.processing.package_batch import (
-    prepare_batch,
     iter_prepared_graph_chunks,
+    prepare_batch,
 )
 from mkobi.data.storage.manager import StorageManager
 from mkobi.db.models.aggregated_data import AggregatedData
@@ -31,6 +31,7 @@ from mkobi.db.session import dispose_engine, get_async_sessionlocal
 from mkobi.models.dashboard_package import DashboardPackageDataState
 from mkobi.models.enums import (
     ErrorCode,
+    FileExtensionEnum,
     IngestionMemberStatus as MemberState,
     PackageDataStatus,
 )
@@ -46,7 +47,6 @@ from mkobi.models.ingestion_batch import (
     PreparedMember,
     effective_chunk_rows,
 )
-from mkobi.models.enums import FileExtensionEnum
 from mkobi.services.ingestion_batch_service import (
     IngestionBatchService,
     admitted_execution_policy,
@@ -585,9 +585,7 @@ async def run_ingestion_batch(
         # The scope object is kept so the failure handler can tell this worker's
         # own deadline apart from any other ``TimeoutError``: only a scope that
         # actually expired is a managed deadline.
-        async with (
-            scope := asyncio.timeout(max(0.0, deadline - time.monotonic()))
-        ):
+        async with (scope := asyncio.timeout(max(0.0, deadline - time.monotonic()))):
             writer = asyncio.create_task(asyncio.to_thread(prepare_owned))
             prepared = await drain_thread(writer, cancelled)
             await publish_prepared(
@@ -720,7 +718,9 @@ async def store_prepared(
     buffered_graph: UUID | None = None
     buffered: list[dict[str, Any]] = []
 
-    async def flush(buffered_graph: UUID | None, buffered: list[dict[str, Any]]) -> None:
+    async def flush(
+        buffered_graph: UUID | None, buffered: list[dict[str, Any]]
+    ) -> None:
         """Write one graph's buffered records, then release the buffer."""
         if not buffered or buffered_graph is None:
             return
@@ -736,7 +736,7 @@ async def store_prepared(
         while offset < len(records):
             room = ceiling - len(buffered)
             take = min(room, len(records) - offset)
-            buffered.extend(records[offset:offset + take])
+            buffered.extend(records[offset : offset + take])
             offset += take
             if len(buffered) == ceiling:
                 await flush(graph_id, buffered)

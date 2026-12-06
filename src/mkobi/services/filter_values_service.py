@@ -9,8 +9,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.interfaces.repository_interfaces import IDashboardFilterValuesRepository
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +22,11 @@ class FilterValuesService:
     Uses injected IDashboardFilterValuesRepository for data access.
     """
 
-    def __init__(self, repo: IDashboardFilterValuesRepository, guard: ManagedDashboardGuard | None = None) -> None:
+    def __init__(
+        self,
+        repo: IDashboardFilterValuesRepository,
+        guard: ManagedDashboardGuard | None = None,
+    ) -> None:
         """Initialize service with injected repository.
 
         Args:

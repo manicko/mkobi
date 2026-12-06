@@ -10,7 +10,9 @@ from mkobi.dashboard_packages.registry import load_dashboard_package
 
 def main(argv: list[str] | None = None) -> int:
     """Validate without provisioning, opening a database or starting the host."""
-    parser = argparse.ArgumentParser(description="Validate a packaged dashboard definition")
+    parser = argparse.ArgumentParser(
+        description="Validate a packaged dashboard definition"
+    )
     parser.add_argument("command", choices=["validate"])
     parser.add_argument("package")
     arguments = parser.parse_args(argv)

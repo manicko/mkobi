@@ -180,16 +180,30 @@ def effective_deadline(
     return now_monotonic + max(0.0, min(float(admitted_seconds), remaining))
 
 
-def _inspect_batch_delivery(batch_id: UUID, generation: int, job_id: str) -> DeliveryObservation:
+def _inspect_batch_delivery(
+    batch_id: UUID, generation: int, job_id: str
+) -> DeliveryObservation:
     """Inspect only a verified job identity; unavailable is never missing."""
     queue = get_rq_queue()
     try:
         job = Job.fetch(job_id, connection=queue.connection)
     except NoSuchJobError:
-        return DeliveryObservation(batch_id=batch_id, generation=generation, job_id=job_id, status=IngestionDeliveryStatus.MISSING)
-    if (job.func_name != BATCH_WORKER_FUNCTION or job.args != (str(batch_id), generation)
-            or job.kwargs or job.origin != DEFAULT_QUEUE_NAME):
-        raise AppException(code=ErrorCode.INVALID_TRANSITION, detail="Managed batch delivery identity mismatch")
+        return DeliveryObservation(
+            batch_id=batch_id,
+            generation=generation,
+            job_id=job_id,
+            status=IngestionDeliveryStatus.MISSING,
+        )
+    if (
+        job.func_name != BATCH_WORKER_FUNCTION
+        or job.args != (str(batch_id), generation)
+        or job.kwargs
+        or job.origin != DEFAULT_QUEUE_NAME
+    ):
+        raise AppException(
+            code=ErrorCode.INVALID_TRANSITION,
+            detail="Managed batch delivery identity mismatch",
+        )
     status = job.get_status(refresh=True)
     # RQ 3 added ``RATE_LIMITED`` and ``READY_TO_ENQUEUE``. Both mean the job
     # exists and is not running yet, exactly like ``QUEUED``/``DEFERRED``, so
@@ -206,14 +220,26 @@ def _inspect_batch_delivery(batch_id: UUID, generation: int, job_id: str) -> Del
         normalized = IngestionDeliveryStatus.PENDING
     elif status == JobStatus.STARTED:
         normalized = IngestionDeliveryStatus.RUNNING
-    elif status in (JobStatus.FINISHED, JobStatus.FAILED, JobStatus.STOPPED, JobStatus.CANCELED):
+    elif status in (
+        JobStatus.FINISHED,
+        JobStatus.FAILED,
+        JobStatus.STOPPED,
+        JobStatus.CANCELED,
+    ):
         normalized = IngestionDeliveryStatus.TERMINAL
     else:
-        raise AppException(code=ErrorCode.FILE_PROCESSING_ERROR, detail="Managed batch delivery state is unverifiable")
-    return DeliveryObservation(batch_id=batch_id, generation=generation, job_id=job_id, status=normalized)
+        raise AppException(
+            code=ErrorCode.FILE_PROCESSING_ERROR,
+            detail="Managed batch delivery state is unverifiable",
+        )
+    return DeliveryObservation(
+        batch_id=batch_id, generation=generation, job_id=job_id, status=normalized
+    )
 
 
-def _ensure_batch_delivery(batch_id: UUID, generation: int, job_id: str, timeout_seconds: int) -> DeliveryObservation:
+def _ensure_batch_delivery(
+    batch_id: UUID, generation: int, job_id: str, timeout_seconds: int
+) -> DeliveryObservation:
     """RQ atomically saves/enqueues one persisted unique identity.
 
     ``timeout_seconds`` is the worker's *managed* deadline; the broker timeout is
@@ -226,38 +252,63 @@ def _ensure_batch_delivery(batch_id: UUID, generation: int, job_id: str, timeout
     if current.status != IngestionDeliveryStatus.MISSING:
         return current
     try:
-        get_rq_queue().enqueue(BATCH_WORKER_FUNCTION, str(batch_id), generation,
-                              job_id=job_id, unique=True,
-                              job_timeout=managed_delivery_timeout(timeout_seconds))
+        get_rq_queue().enqueue(
+            BATCH_WORKER_FUNCTION,
+            str(batch_id),
+            generation,
+            job_id=job_id,
+            unique=True,
+            job_timeout=managed_delivery_timeout(timeout_seconds),
+        )
     except DuplicateJobError:
         pass
     return _inspect_batch_delivery(batch_id, generation, job_id)
 
 
-async def inspect_batch_delivery(batch_id: UUID, generation: int, job_id: str) -> DeliveryObservation:
+async def inspect_batch_delivery(
+    batch_id: UUID, generation: int, job_id: str
+) -> DeliveryObservation:
     """Return a verified observation without blocking the event loop."""
     if job_id != batch_job_id(batch_id, generation):
-        raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed batch delivery identity")
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR,
+            detail="Invalid managed batch delivery identity",
+        )
     try:
-        return await asyncio.to_thread(_inspect_batch_delivery, batch_id, generation, job_id)
+        return await asyncio.to_thread(
+            _inspect_batch_delivery, batch_id, generation, job_id
+        )
     except AppException:
         raise
     except Exception as exc:
         logger.exception("Managed batch delivery inspection failed")
-        raise AppException(code=ErrorCode.FILE_PROCESSING_ERROR, detail="Unable to inspect managed batch delivery") from exc
+        raise AppException(
+            code=ErrorCode.FILE_PROCESSING_ERROR,
+            detail="Unable to inspect managed batch delivery",
+        ) from exc
 
 
-async def ensure_batch_delivery(batch_id: UUID, generation: int, job_id: str, timeout_seconds: int) -> DeliveryObservation:
+async def ensure_batch_delivery(
+    batch_id: UUID, generation: int, job_id: str, timeout_seconds: int
+) -> DeliveryObservation:
     """Deliver a committed intent; callers retain ownership on broker failure."""
     if timeout_seconds <= 0 or job_id != batch_job_id(batch_id, generation):
-        raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed batch delivery options")
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR,
+            detail="Invalid managed batch delivery options",
+        )
     try:
-        return await asyncio.to_thread(_ensure_batch_delivery, batch_id, generation, job_id, timeout_seconds)
+        return await asyncio.to_thread(
+            _ensure_batch_delivery, batch_id, generation, job_id, timeout_seconds
+        )
     except AppException:
         raise
     except Exception as exc:
         logger.exception("Managed batch delivery failed")
-        raise AppException(code=ErrorCode.FILE_PROCESSING_ERROR, detail="Unable to deliver managed batch") from exc
+        raise AppException(
+            code=ErrorCode.FILE_PROCESSING_ERROR,
+            detail="Unable to deliver managed batch",
+        ) from exc
 
 
 @functools.cache

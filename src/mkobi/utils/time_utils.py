@@ -4,7 +4,7 @@ Provides time operations using datetime for consistent time handling.
 """
 
 import logging
-from datetime import datetime, timezone as tz, UTC
+from datetime import UTC, datetime, timezone as tz
 
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException

@@ -47,7 +47,8 @@ class TestForcePasswordChangeBackend:
         )
         # Manually set the flag to simulate approved registration state
         await user_repo.update(
-            user.id, async_db_session,
+            user.id,
+            async_db_session,
             force_password_change=True,
         )
         await async_db_session.commit()

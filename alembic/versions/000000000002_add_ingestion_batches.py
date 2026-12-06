@@ -1,8 +1,9 @@
 """Persist managed batch ownership independently of queue availability."""
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql as pg
+
+from alembic import op
 
 revision: str = "000000000002"
 down_revision: str | None = "000000000001"

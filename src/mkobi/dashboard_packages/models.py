@@ -3,8 +3,13 @@
 from typing import Annotated, Self, cast
 
 from pydantic import (
-    BaseModel, ConfigDict, Field, GetJsonSchemaHandler, SerializerFunctionWrapHandler,
-    model_serializer, model_validator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    GetJsonSchemaHandler,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
 )
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
@@ -178,7 +183,9 @@ class PackageMetricsDefinition(ResourceModel):
         _references([self.default], set(by_id), "default measure")
         for pair in self.duration_families:
             _references(
-                [pair.raw_measure, pair.standard_measure], set(by_id), "duration measures"
+                [pair.raw_measure, pair.standard_measure],
+                set(by_id),
+                "duration measures",
             )
             raw, standard = by_id[pair.raw_measure], by_id[pair.standard_measure]
             if (
@@ -187,7 +194,9 @@ class PackageMetricsDefinition(ResourceModel):
                 or raw.family != pair.family
                 or standard.family != pair.family
             ):
-                raise ValueError("Duration requires raw and standardized measures in one family")
+                raise ValueError(
+                    "Duration requires raw and standardized measures in one family"
+                )
         if {item.family for item in self.measures} != {
             item.family for item in self.duration_families
         }:
@@ -268,15 +277,23 @@ class PackageChartDefinition(ResourceModel):
             or self.denominator != PackageDenominator.NONE
             or self.segment_field is not None
         ):
-            raise ValueError("Comparable YTD requires a grouped bar without a segment or denominator")
+            raise ValueError(
+                "Comparable YTD requires a grouped bar without a segment or denominator"
+            )
         if self.denominator == PackageDenominator.OBSERVED_WEEKS:
             if (
-                not self.is_observed_scatter or self.segment_field is not None
-                or self.scatter is not None or self.prior_to_current_arrows
+                not self.is_observed_scatter
+                or self.segment_field is not None
+                or self.scatter is not None
+                or self.prior_to_current_arrows
             ):
-                raise ValueError("Observed weeks require profile scatter without segments, legacy settings or arrows")
+                raise ValueError(
+                    "Observed weeks require profile scatter without segments, legacy settings or arrows"
+                )
         elif (self.kind == PackageChartKind.SCATTER) != (self.scatter is not None):
-            raise ValueError("Scatter capability and calculation must be declared together")
+            raise ValueError(
+                "Scatter capability and calculation must be declared together"
+            )
         if self.previous_year_total_line and self.kind != PackageChartKind.BAR_LINE:
             raise ValueError("Previous-year total line requires bar_line capability")
         if self.show_duration_average and self.segment_field != "duration_seconds":
@@ -297,7 +314,9 @@ class PackageFilterDefinition(ResourceModel):
     chart_ids: list[LocalId]
     required: bool = False
     multiple: bool = False
-    default: str | Annotated[float, Field(allow_inf_nan=False)] | list[str] | None = None
+    default: str | Annotated[float, Field(allow_inf_nan=False)] | list[str] | None = (
+        None
+    )
     default_policy: PackageDefaultPolicy | None = None
     minimum: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     options_from_data: bool = True
@@ -328,7 +347,9 @@ class PackageFilterDefinition(ResourceModel):
             or not isinstance(self.default, float)
             or self.default < self.minimum
         ):
-            raise ValueError("Numeric parameter requires a finite nonnegative default and minimum")
+            raise ValueError(
+                "Numeric parameter requires a finite nonnegative default and minimum"
+            )
         return self
 
 
@@ -341,7 +362,9 @@ class PackageLayoutSection(ResourceModel):
     heading: Label | None = None
 
     @model_serializer(mode="wrap")
-    def serialize_section(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+    def serialize_section(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
         """Omit an absent heading from the frozen legacy layout document."""
         data: dict[str, object] = handler(self)
         if self.heading is None:
@@ -350,7 +373,9 @@ class PackageLayoutSection(ResourceModel):
 
     @classmethod
     def __get_pydantic_json_schema__(
-        cls, schema: CoreSchema, handler: GetJsonSchemaHandler,
+        cls,
+        schema: CoreSchema,
+        handler: GetJsonSchemaHandler,
     ) -> JsonSchemaValue:
         """Describe the typed fields even when the serializer omits the heading."""
         documented = dict(schema)
@@ -388,42 +413,76 @@ class DashboardPackageDefinition(ResourceModel):
         measures = {item.id for item in self.metrics.measures}
         charts = {item.id: item for item in self.charts}
         filters = {item.id: item for item in self.filters}
-        entity_scope_v2 = DashboardPackageCapability.ENTITY_SCOPE_V2 in self.manifest.required_capabilities
+        entity_scope_v2 = (
+            DashboardPackageCapability.ENTITY_SCOPE_V2
+            in self.manifest.required_capabilities
+        )
         for measure in self.metrics.measures:
             mapped = next(
-                (item for item in self.processing.fields if item.field == measure.field), None
+                (
+                    item
+                    for item in self.processing.fields
+                    if item.field == measure.field
+                ),
+                None,
             )
-            if mapped is None or mapped.parser != PackageParser.DECIMAL or not mapped.required:
+            if (
+                mapped is None
+                or mapped.parser != PackageParser.DECIMAL
+                or not mapped.required
+            ):
                 raise ValueError("Measure must bind a required decimal source field")
         for chart in self.charts:
             _references(chart.dimensions, canonical, "chart dimensions")
             _references(chart.measure_ids, measures, "chart measures")
-            if chart.period == PackagePeriodPolicy.COMPARABLE_YTD and not entity_scope_v2:
-                raise ValueError("Comparable YTD requires the entity_scope_v2 capability")
+            if (
+                chart.period == PackagePeriodPolicy.COMPARABLE_YTD
+                and not entity_scope_v2
+            ):
+                raise ValueError(
+                    "Comparable YTD requires the entity_scope_v2 capability"
+                )
             if chart.is_observed_scatter and not entity_scope_v2:
-                raise ValueError("Observed-week scatter requires the entity_scope_v2 capability")
+                raise ValueError(
+                    "Observed-week scatter requires the entity_scope_v2 capability"
+                )
             if entity_scope_v2 and chart.is_duration_profile:
                 self._validate_v2_duration_profile(chart)
             if chart.segment_field is not None:
-                _references([chart.segment_field], set(chart.dimensions), "chart segment")
+                _references(
+                    [chart.segment_field], set(chart.dimensions), "chart segment"
+                )
             if not set(self.processing.base_grain).issubset(chart.dimensions):
                 raise ValueError("Every chart must retain the common daily base grain")
             if chart.scatter is not None:
-                _references([chart.scatter.threshold_filter], set(filters), "scatter threshold")
+                _references(
+                    [chart.scatter.threshold_filter], set(filters), "scatter threshold"
+                )
                 threshold = filters[chart.scatter.threshold_filter]
-                if threshold.kind != PackageControlKind.NUMBER or chart.id not in threshold.chart_ids:
-                    raise ValueError("Scatter threshold requires a bound numeric control")
+                if (
+                    threshold.kind != PackageControlKind.NUMBER
+                    or chart.id not in threshold.chart_ids
+                ):
+                    raise ValueError(
+                        "Scatter threshold requires a bound numeric control"
+                    )
         for control in self.filters:
             _references(control.chart_ids, set(charts), "filter charts")
             if control.field is not None:
                 _references([control.field], canonical, "filter fields")
             if control.binding == PackageBindingKind.MEASURE:
-                if not isinstance(control.default, str) or control.default not in measures:
+                if (
+                    not isinstance(control.default, str)
+                    or control.default not in measures
+                ):
                     raise ValueError("Measure control default must reference a measure")
             if control.scope == PackageScope.PROFILE and any(
-                charts[key].period != PackagePeriodPolicy.PROFILE_YEAR for key in control.chart_ids
+                charts[key].period != PackagePeriodPolicy.PROFILE_YEAR
+                for key in control.chart_ids
             ):
-                raise ValueError("Profile control cannot affect charts outside the profile group")
+                raise ValueError(
+                    "Profile control cannot affect charts outside the profile group"
+                )
         _unique(self.layout.top_filter_ids, "top controls")
         _references(self.layout.top_filter_ids, set(filters), "top controls")
         placed_charts: list[str] = []
@@ -443,41 +502,64 @@ class DashboardPackageDefinition(ResourceModel):
 
     def _validate_v2_duration_profile(self, chart: PackageChartDefinition) -> None:
         if not chart.show_duration_average:
-            raise ValueError("Entity scope duration profile requires the average duration annotation")
+            raise ValueError(
+                "Entity scope duration profile requires the average duration annotation"
+            )
         bound_measures = set(chart.measure_ids)
-        families = {measure.family for measure in self.metrics.measures if measure.id in bound_measures}
+        families = {
+            measure.family
+            for measure in self.metrics.measures
+            if measure.id in bound_measures
+        }
         for pair in self.metrics.duration_families:
-            if pair.family in families and not {pair.raw_measure, pair.standard_measure} <= bound_measures:
-                raise ValueError("Entity scope duration profile must bind both measures in each rating family")
+            if (
+                pair.family in families
+                and not {pair.raw_measure, pair.standard_measure} <= bound_measures
+            ):
+                raise ValueError(
+                    "Entity scope duration profile must bind both measures in each rating family"
+                )
 
     def _validate_entity_scope_controls(self, chart_ids: set[str]) -> None:
         if not {"category", "brand", "advertiser"}.issubset(self.processing.base_grain):
-            raise ValueError("Entity scope requires category, brand and advertiser in the base grain")
+            raise ValueError(
+                "Entity scope requires category, brand and advertiser in the base grain"
+            )
         categories = [
-            control for control in self.filters
+            control
+            for control in self.filters
             if control.binding == PackageBindingKind.ROW and control.field == "category"
         ]
         modes = [
-            control for control in self.filters
-            if control.binding == PackageBindingKind.PARAMETER and control.parameter == "dimension_mode"
+            control
+            for control in self.filters
+            if control.binding == PackageBindingKind.PARAMETER
+            and control.parameter == "dimension_mode"
         ]
         entities = [
-            control for control in self.filters
-            if control.binding == PackageBindingKind.PARAMETER and control.parameter == "entity_ids"
+            control
+            for control in self.filters
+            if control.binding == PackageBindingKind.PARAMETER
+            and control.parameter == "entity_ids"
         ]
         if any(len(controls) != 1 for controls in (categories, modes, entities)):
-            raise ValueError("Entity scope requires one category, mode and entity control")
+            raise ValueError(
+                "Entity scope requires one category, mode and entity control"
+            )
         category, mode, entity = categories[0], modes[0], entities[0]
         if any(
             control.scope != PackageScope.GLOBAL or set(control.chart_ids) != chart_ids
             for control in (category, mode, entity)
         ):
-            raise ValueError("Entity scope controls must be global and apply to every chart")
+            raise ValueError(
+                "Entity scope controls must be global and apply to every chart"
+            )
         if (
             mode.kind != PackageControlKind.SELECT
             or mode.multiple
             or mode.options_from_data
-            or mode.default not in tuple(member.value for member in DashboardQueryDimensionMode)
+            or mode.default
+            not in tuple(member.value for member in DashboardQueryDimensionMode)
         ):
             raise ValueError("Entity mode control requires a supported static default")
         if any(
@@ -487,7 +569,9 @@ class DashboardPackageDefinition(ResourceModel):
             or not control.options_from_data
             for control in (category, entity)
         ):
-            raise ValueError("Category and entity controls must be data-driven multi-selects with empty meaning all")
+            raise ValueError(
+                "Category and entity controls must be data-driven multi-selects with empty meaning all"
+            )
 
 
 def _unique(values: list[str], context: str) -> None:

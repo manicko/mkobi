@@ -88,13 +88,11 @@ from mkobi.app import API_PREFIX
 
 # The dashboard access dependencies a ``{dashboard_id}`` operation may resolve.
 # ``require_dashboard_edit_access`` does NOT exist (D4) and is never referenced.
-ACCESS_DEPENDENCY_NAMES = frozenset(
-    {
-        "require_dashboard_read_access",
-        "require_dashboard_write_access",
-        "require_dashboard_admin_access",
-    }
-)
+ACCESS_DEPENDENCY_NAMES = frozenset({
+    "require_dashboard_read_access",
+    "require_dashboard_write_access",
+    "require_dashboard_admin_access",
+})
 
 # The path parameter that makes an operation dashboard-scoped.
 DASHBOARD_PATH_PARAM = "{dashboard_id}"
@@ -321,9 +319,7 @@ EXEMPT_OPERATIONS: tuple[ExemptOperation, ...] = (
         ),
     ),
     ExemptOperation(
-        path=(
-            f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}/package-query"
-        ),
+        path=(f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}/package-query"),
         method="POST",
         enforcement_site=(
             "service layer: DashboardQueryService.query -> _query_in_snapshot "

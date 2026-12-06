@@ -14,17 +14,15 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select
 
 from mkobi.core.security import (
-    hash_password,
     decode_token,
+    hash_password,
 )
 from mkobi.db.models import user as user_model
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import UserRole
 
 
-async def _read_is_active_in_new_session(
-    async_session_maker, user_id
-) -> bool | None:
+async def _read_is_active_in_new_session(async_session_maker, user_id) -> bool | None:
     """Re-read is_active through a second session, independent of the request's."""
     async with async_session_maker() as session:
         result = await session.execute(
@@ -177,8 +175,12 @@ class TestTokenRevocation:
         viewer_headers = {"Authorization": f"Bearer {viewer_token}"}
 
         # Both tokens should work initially
-        assert (await async_client.get("/auth/me", headers=admin_headers)).status_code == status.HTTP_200_OK
-        assert (await async_client.get("/auth/me", headers=viewer_headers)).status_code == status.HTTP_200_OK
+        assert (
+            await async_client.get("/auth/me", headers=admin_headers)
+        ).status_code == status.HTTP_200_OK
+        assert (
+            await async_client.get("/auth/me", headers=viewer_headers)
+        ).status_code == status.HTTP_200_OK
 
         # Logout admin (revoke admin's token)
         await async_client.post("/auth/logout", headers=admin_headers)
@@ -236,7 +238,9 @@ class TestUserDeactivationRevocation:
             user_headers = {"Authorization": f"Bearer {user_token}"}
 
             # Verify token works
-            assert (await async_client.get("/auth/me", headers=user_headers)).status_code == status.HTTP_200_OK
+            assert (
+                await async_client.get("/auth/me", headers=user_headers)
+            ).status_code == status.HTTP_200_OK
 
             # Admin deactivates the user
             admin_login = await async_client.post(
@@ -261,7 +265,9 @@ class TestUserDeactivationRevocation:
             me_response = await async_client.get("/auth/me", headers=user_headers)
             assert me_response.status_code == status.HTTP_401_UNAUTHORIZED
             response_data = me_response.json()
-            error_msg = response_data.get("error", "") or response_data.get("detail", "")
+            error_msg = response_data.get("error", "") or response_data.get(
+                "detail", ""
+            )
             assert "revoked" in error_msg.lower()
 
             # Database-side half: the Redis marker is consulted before the row, so
@@ -352,7 +358,9 @@ class TestUserDeactivationRevocation:
         )
 
         # user1's token should be revoked
-        assert (await async_client.get("/auth/me", headers=user1_headers)).status_code == status.HTTP_401_UNAUTHORIZED
+        assert (
+            await async_client.get("/auth/me", headers=user1_headers)
+        ).status_code == status.HTTP_401_UNAUTHORIZED
 
         # user2's token should still work
         user2_me = await async_client.get("/auth/me", headers=user2_headers)

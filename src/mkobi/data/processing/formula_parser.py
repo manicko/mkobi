@@ -129,7 +129,7 @@ def _parse_formula(
     if not formula or not formula.strip():
         raise ValueError("Formula must not be empty")
 
-    tokens = re.split(r'([+\-*/])', formula)
+    tokens = re.split(r"([+\-*/])", formula)
     tokens = [t.strip() for t in tokens if t.strip()]
 
     # Handle negative numbers: merge '-' followed immediately by a number into a negative literal
@@ -139,11 +139,13 @@ def _parse_formula(
     merged: list[str] = []
     i = 0
     while i < len(tokens):
-        if (merged and
-            merged[-1] in _OPERATORS and
-            i + 1 < len(tokens) and
-            tokens[i] == "-" and
-            _is_numeric_literal(tokens[i + 1])):
+        if (
+            merged
+            and merged[-1] in _OPERATORS
+            and i + 1 < len(tokens)
+            and tokens[i] == "-"
+            and _is_numeric_literal(tokens[i + 1])
+        ):
             # This is a negative number literal after an operator
             merged.append("-" + tokens[i + 1])
             i += 2
@@ -205,9 +207,7 @@ def _parse_formula(
         elif op == "/":
             expr = expr / next_expr
         else:
-            raise ValueError(
-                f"Unsupported operator '{op}' in formula: {formula!r}"
-            )
+            raise ValueError(f"Unsupported operator '{op}' in formula: {formula!r}")
         i += 2
 
     return expr
@@ -240,15 +240,12 @@ def _validate_formula_tokens(tokens: list[str]) -> None:
         else:
             # Odd indices must be operators
             if token not in _OPERATORS:
-                raise ValueError(
-                    f"Expected operator at position {idx}, got {token!r}"
-                )
+                raise ValueError(f"Expected operator at position {idx}, got {token!r}")
 
     # Token count must be odd (starts and ends with operand)
     if len(tokens) % 2 == 0:
         raise ValueError(
-            "Malformed formula: formula must end with an operand, "
-            "not an operator"
+            "Malformed formula: formula must end with an operand, not an operator"
         )
 
 

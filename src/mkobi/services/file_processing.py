@@ -118,10 +118,13 @@ def detect_mime_type_from_content(file_path: Path) -> str:
 def _is_structurally_csv(file_path: Path, csv_separator: str = ",") -> bool:
     """Recognize bounded CSV structure using a trusted configured separator."""
     try:
-        df = pl.read_csv(file_path, separator=csv_separator, n_rows=10, raise_if_empty=False)
+        df = pl.read_csv(
+            file_path, separator=csv_separator, n_rows=10, raise_if_empty=False
+        )
     except pl.exceptions.PolarsError:
         return False
     return bool(df.shape[1] >= 2)
+
 
 def validate_mime_type(file_path: Path, *, csv_separator: str = ",") -> MimeTypeEnum:
     """Detect content using libmagic; allow plain text only with valid CSV structure.
@@ -135,20 +138,30 @@ def validate_mime_type(file_path: Path, *, csv_separator: str = ",") -> MimeType
     detected_mime = detect_mime_type_from_content(file_path)
     allowed_mime_types = MimeTypeEnum.allowed_values()
     if detected_mime not in allowed_mime_types:
-        if detected_mime == "text/plain" and _is_structurally_csv(file_path, csv_separator):
+        if detected_mime == "text/plain" and _is_structurally_csv(
+            file_path, csv_separator
+        ):
             logger.info("MIME fallback admitted text/plain as CSV: %s", file_path.name)
             return MimeTypeEnum.TEXT_CSV
-        logger.error("Invalid MIME-type detected: %s. Allowed: %s", detected_mime, allowed_mime_types)
-        raise AppException(code=ErrorCode.INVALID_FILE_TYPE,
-                           detail=f"Detected MIME type {detected_mime} not allowed")
+        logger.error(
+            "Invalid MIME-type detected: %s. Allowed: %s",
+            detected_mime,
+            allowed_mime_types,
+        )
+        raise AppException(
+            code=ErrorCode.INVALID_FILE_TYPE,
+            detail=f"Detected MIME type {detected_mime} not allowed",
+        )
     return MimeTypeEnum(detected_mime)
+
 
 def validate_file(
     file_path: Path,
     filename: str | None,
     content_type: str | None,
     max_file_size: int,
-    *, csv_separator: str = ",",
+    *,
+    csv_separator: str = ",",
 ) -> tuple[int, MimeTypeEnum]:
     """Validate uploaded file.
 
@@ -187,8 +200,11 @@ def validate_file(
         )
 
     # 2. Check MIME-type from file content (prevents spoofing)
-    detected_mime = (validate_mime_type(file_path) if csv_separator == ","
-                     else validate_mime_type(file_path, csv_separator=csv_separator))
+    detected_mime = (
+        validate_mime_type(file_path)
+        if csv_separator == ","
+        else validate_mime_type(file_path, csv_separator=csv_separator)
+    )
 
     # 3. Check file format
     config = get_config()

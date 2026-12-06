@@ -68,6 +68,8 @@ import logging
 import math
 import os
 import re
+import secrets
+import shlex
 import shutil
 import stat
 import subprocess
@@ -83,12 +85,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Final, Protocol, TextIO
 
-from mkobi.models.enums import ErrorCode
-from mkobi.utils.exceptions import AppException
 from packaging.tags import Tag, sys_tags
 from packaging.utils import InvalidWheelFilename, parse_wheel_filename
-import secrets
-import shlex
+
+from mkobi.models.enums import ErrorCode
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -224,9 +225,10 @@ BOOTSTRAP_TIMEOUT_S = 1800.0
 BOOTSTRAP_TIMEOUT_EXIT = 124
 # ``timeout`` exits 128 + SIGKILL (9) when ``--kill-after`` had to kill the client.
 BOOTSTRAP_KILLED_EXIT = 137
-BOOTSTRAP_DEADLINE_EXITS: Final[frozenset[int]] = frozenset(
-    {BOOTSTRAP_TIMEOUT_EXIT, BOOTSTRAP_KILLED_EXIT}
-)
+BOOTSTRAP_DEADLINE_EXITS: Final[frozenset[int]] = frozenset({
+    BOOTSTRAP_TIMEOUT_EXIT,
+    BOOTSTRAP_KILLED_EXIT,
+})
 BOOTSTRAP_KILL_AFTER_S = 30
 # ``--foreground`` keeps the client attached so the deadline reaches it; TERM is
 # the graceful signal, ``--kill-after`` the forced one.
@@ -626,14 +628,12 @@ class BootstrapCleanup(StrEnum):
 
 
 # The verdicts that mean the invocation's own container is provably gone.
-BOOTSTRAP_SETTLED_CLEANUPS: Final[frozenset[BootstrapCleanup]] = frozenset(
-    {
-        BootstrapCleanup.REMOVED,
-        BootstrapCleanup.NOT_OWNED,
-        BootstrapCleanup.ABSENT,
-        BootstrapCleanup.NOT_APPLICABLE,
-    }
-)
+BOOTSTRAP_SETTLED_CLEANUPS: Final[frozenset[BootstrapCleanup]] = frozenset({
+    BootstrapCleanup.REMOVED,
+    BootstrapCleanup.NOT_OWNED,
+    BootstrapCleanup.ABSENT,
+    BootstrapCleanup.NOT_APPLICABLE,
+})
 
 
 @dataclass(frozen=True)
@@ -705,7 +705,11 @@ class ContainerOwnership:
     @classmethod
     def for_run(cls, run_id: str, role: str) -> ContainerOwnership:
         """The identity of one role container for a validated run UUID."""
-        return cls(name=role_container_name(run_id, role), run_id=_canonical_run_id(run_id), role=role)
+        return cls(
+            name=role_container_name(run_id, role),
+            run_id=_canonical_run_id(run_id),
+            role=role,
+        )
 
     @classmethod
     def for_cleanup(cls, run_id: str) -> ContainerOwnership:
@@ -869,7 +873,9 @@ def declared_registration(repository_root: Path) -> tuple[str, int]:
     the release check inherits the manifest's validation instead of restating it,
     and never resolves the expectation from one historical callable name.
     """
-    from mkobi.dashboard_packages.models import DashboardPackageManifest  # noqa: PLC0415
+    from mkobi.dashboard_packages.models import (
+        DashboardPackageManifest,  # noqa: PLC0415
+    )
 
     manifest_path = repository_root / PINNED_PACKAGE_DIR / "manifest.json"
     manifest = DashboardPackageManifest.model_validate_json(
@@ -911,7 +917,9 @@ def declared_callable(processor_key: str, processor_version: int) -> str:
 
 def read_project_table(repository_root: Path) -> dict[str, str]:
     """Read ``[project]`` name and version without a third-party TOML parser."""
-    document = tomllib_loads((repository_root / "pyproject.toml").read_text(encoding="utf-8"))
+    document = tomllib_loads(
+        (repository_root / "pyproject.toml").read_text(encoding="utf-8")
+    )
     project = document.get("project")
     if not isinstance(project, dict):
         raise ReleaseCheckError("pyproject.toml has no [project] table")
@@ -945,7 +953,9 @@ def inspect_wheel(wheel_path: Path) -> WheelInspection:
                 if line.startswith("Version:"):
                     version = line.split(":", 1)[1].strip()
     if metadata_name is None:
-        raise ReleaseCheckError("wheel has no mkobi dist-info, so its version is not pinned")
+        raise ReleaseCheckError(
+            "wheel has no mkobi dist-info, so its version is not pinned"
+        )
     return WheelInspection(
         path=wheel_path,
         wheel_bytes=wheel_path.stat().st_size,
@@ -1013,7 +1023,10 @@ def wheelhouse_requirements(lock_file: Path) -> tuple[str, ...]:
     prepared from this list is complete by construction, so preparation and
     verification can never disagree.
     """
-    return (*(wheel.filename for wheel in parse_lock_wheels(lock_file)), *BUILD_TOOLCHAIN)
+    return (
+        *(wheel.filename for wheel in parse_lock_wheels(lock_file)),
+        *BUILD_TOOLCHAIN,
+    )
 
 
 def _requires_python_accepts(requires_python: str) -> bool:
@@ -1033,9 +1046,11 @@ def _requires_python_accepts(requires_python: str) -> bool:
             continue
         for operator in (">=", "<=", "==", "!=", ">", "<"):
             if clause.startswith(operator):
-                boundary = clause[len(operator):].strip()
+                boundary = clause[len(operator) :].strip()
                 try:
-                    boundary_tuple = tuple(int(part) for part in boundary.split(".")[:2])
+                    boundary_tuple = tuple(
+                        int(part) for part in boundary.split(".")[:2]
+                    )
                 except ValueError:
                     return True
                 satisfied = {
@@ -1199,7 +1214,9 @@ def dry_run_document(
             mismatched = mismatched_wheels(lock_file, wheelhouse)
             if missing:
                 codes.append(DryRunPreflight.WHEELS_MISSING.value)
-                detail = f"{len(missing)} locked wheels are missing: " + ", ".join(missing)
+                detail = f"{len(missing)} locked wheels are missing: " + ", ".join(
+                    missing
+                )
             if mismatched:
                 codes.append(DryRunPreflight.WHEELS_MISMATCHED.value)
                 detail = (
@@ -1238,6 +1255,7 @@ def dry_run_document(
     # credential, so it is sanitised like every other string leaf.
     document["artifact_id"] = sanitize_text(artifact_id.strip(), wheelhouse)
     return document
+
 
 def _refusal_code(refusal: ReleaseCheckError) -> str:
     """The stable :class:`DryRunPreflight` code for one typed refusal."""
@@ -1321,7 +1339,9 @@ def run_dry_run(
     return 0 if document["ok"] else 2
 
 
-def _refused_document(artifact_id: str, refusal: ReleaseCheckError) -> dict[str, object]:
+def _refused_document(
+    artifact_id: str, refusal: ReleaseCheckError
+) -> dict[str, object]:
     """The dry run's document for a refusal raised before the preflight ran."""
     return {
         "schema_version": DRY_RUN_SCHEMA_VERSION,
@@ -1417,9 +1437,13 @@ def _wheelhouse_plan_document(
 def release_artifact_identity(report: Mapping[str, object]) -> ReleaseArtifactIdentity:
     """The artefact identity a successful build stage recorded, in typed form."""
     stages = report.get("stages")
-    build = stages.get(ReleaseStage.BUILD_WHEEL.value) if isinstance(stages, dict) else None
+    build = (
+        stages.get(ReleaseStage.BUILD_WHEEL.value) if isinstance(stages, dict) else None
+    )
     if not isinstance(build, dict):
-        raise ReleaseCheckError("the report has no build stage to take an identity from")
+        raise ReleaseCheckError(
+            "the report has no build stage to take an identity from"
+        )
     return ReleaseArtifactIdentity(
         artifact_id=str(build.get("artifact_id", report.get("artifact_id", ""))),
         sha256=str(build.get("sha256", "")),
@@ -1434,7 +1458,9 @@ def release_artifact_identity(report: Mapping[str, object]) -> ReleaseArtifactId
 def guard_environment(inherited: Mapping[str, str]) -> dict[str, str]:
     """Strip source shadowing and pin the isolation knobs explicitly."""
     environment = {
-        key: value for key, value in inherited.items() if key not in {"PYTHONPATH", "PYTHONHOME"}
+        key: value
+        for key, value in inherited.items()
+        if key not in {"PYTHONPATH", "PYTHONHOME"}
     }
     environment["PYTHONPATH"] = ""
     environment["PYTHONNOUSERSITE"] = "1"
@@ -1444,7 +1470,9 @@ def guard_environment(inherited: Mapping[str, str]) -> dict[str, str]:
 
 def environment_line(environment: Mapping[str, str]) -> str:
     """Render an environment as a bash prefix; every value is single-quoted."""
-    return " ".join(f"{key}={shell_quote(value)}" for key, value in sorted(environment.items()))
+    return " ".join(
+        f"{key}={shell_quote(value)}" for key, value in sorted(environment.items())
+    )
 
 
 def shell_quote(value: str) -> str:
@@ -1752,7 +1780,9 @@ def role_run_command(
     surface = transport if transport is not None else RoleTransport()
     image = candidate.image if candidate is not None else f"mkobi-{role}"
     if role not in ROLES:
-        raise ReleaseCheckError(f"unknown role: {role!r}; expected one of {', '.join(ROLES)}")
+        raise ReleaseCheckError(
+            f"unknown role: {role!r}; expected one of {', '.join(ROLES)}"
+        )
     if not _IMAGE_REFERENCE.match(image):
         raise ReleaseCheckError(f"not a container image reference: {image!r}")
     if surface.timeout_s <= 0:
@@ -1766,18 +1796,25 @@ def role_run_command(
         for key, value in ownership.labels().items():
             identity.extend(("--label", f"{key}={value}"))
     checkout = candidate.checkout if candidate is not None else ""
-    staging_root = candidate.staging_root if candidate is not None else PINNED_STAGING_ROOT
+    staging_root = (
+        candidate.staging_root if candidate is not None else PINNED_STAGING_ROOT
+    )
     staging_source = candidate.staging_source if candidate is not None else ""
     mount: list[str] = []
     if staging_source:
         # Only the owned staging source is mounted, at the configured staging
         # root. No checkout and nothing else is ever added to a role container.
-        if not os.path.isabs(staging_source) and not _OWNED_VOLUME.match(staging_source):
+        if not os.path.isabs(staging_source) and not _OWNED_VOLUME.match(
+            staging_source
+        ):
             raise ReleaseCheckError(
                 f"the staging source must be an absolute directory or a named volume: {staging_source!r}"
             )
-        mount = ["--mount", f"type={'bind' if os.path.isabs(staging_source) else 'volume'},"
-                 f"source={staging_source},target={staging_root}"]
+        mount = [
+            "--mount",
+            f"type={'bind' if os.path.isabs(staging_source) else 'volume'},"
+            f"source={staging_source},target={staging_root}",
+        ]
     environment = role_environment(
         candidate or RoleCandidate(role=role, image=image), staging_root, env_file
     )
@@ -1910,7 +1947,9 @@ def validate_env_file(path: Path, *, report_root: Path | None = None) -> Path:
     if report_root is not None:
         root = report_root.resolve()
         if resolved == root or root in resolved.parents:
-            raise ReleaseCheckError("the environment file must not live in the evidence tree")
+            raise ReleaseCheckError(
+                "the environment file must not live in the evidence tree"
+            )
     read_credential_environment(resolved)
     return resolved
 
@@ -2003,7 +2042,7 @@ def _role_facts(result: SubprocessResult) -> dict[str, object] | None:
     """The JSON object a role probe printed, or ``None`` when it printed none."""
     for line in result.stdout.splitlines():
         if line.startswith(ROLE_MARKER):
-            parsed: object = json.loads(line[len(ROLE_MARKER):])
+            parsed: object = json.loads(line[len(ROLE_MARKER) :])
             if isinstance(parsed, dict):
                 return {str(key): value for key, value in parsed.items()}
     return None
@@ -2047,7 +2086,11 @@ def probe_role(
     evidence and the control. The report is sanitised before it leaves here.
     """
     surface = transport if transport is not None else RoleTransport()
-    probe = candidate if candidate is not None else RoleCandidate(role=API_ROLE, image="mkobi-api")
+    probe = (
+        candidate
+        if candidate is not None
+        else RoleCandidate(role=API_ROLE, image="mkobi-api")
+    )
     command = role_run_command(
         probe.role, candidate=probe, transport=surface, env_file=env_file
     )
@@ -2075,7 +2118,6 @@ def probe_role(
     )
 
 
-
 def collect_role_evidence(
     candidate: RoleCandidate | None = None,
     *,
@@ -2091,7 +2133,11 @@ def collect_role_evidence(
     so no image path or credential reaches the caller.
     """
     surface = transport if transport is not None else RoleTransport()
-    probe = candidate if candidate is not None else RoleCandidate(role=API_ROLE, image="mkobi-api")
+    probe = (
+        candidate
+        if candidate is not None
+        else RoleCandidate(role=API_ROLE, image="mkobi-api")
+    )
     result = probe_role(probe, transport=surface, runner=runner, env_file=env_file)
     if not result.report:
         raise ReleaseCheckError(
@@ -2141,7 +2187,9 @@ def role_source_is_unshadowed(report: Mapping[str, object]) -> bool:
     return True
 
 
-def role_baked_source_ok(report: Mapping[str, object], manifest: Mapping[str, object]) -> bool:
+def role_baked_source_ok(
+    report: Mapping[str, object], manifest: Mapping[str, object]
+) -> bool:
     """True when the source the image bakes is the declared, allowed pin.
 
     ``editable`` images bake the source tree and declare the component they bake
@@ -2168,7 +2216,9 @@ def _role_digests(report: Mapping[str, object]) -> dict[str, object]:
     return _mapping(report.get("resource_sha256")) or _mapping(report.get("sha256"))
 
 
-def _check_identity(report: Mapping[str, object], manifest: Mapping[str, object]) -> RoleParityFailure | None:
+def _check_identity(
+    report: Mapping[str, object], manifest: Mapping[str, object]
+) -> RoleParityFailure | None:
     """The artefact identity the role carries must be the candidate's."""
     identity = _mapping(report.get("artifact_identity"))
     if (
@@ -2181,7 +2231,9 @@ def _check_identity(report: Mapping[str, object], manifest: Mapping[str, object]
     return None
 
 
-def _check_queue(report: Mapping[str, object], manifest: Mapping[str, object]) -> RoleParityFailure | None:
+def _check_queue(
+    report: Mapping[str, object], manifest: Mapping[str, object]
+) -> RoleParityFailure | None:
     """The producer and the consumer must name the same pinned queue and job."""
     queue = _mapping(report.get("queue"))
     if (
@@ -2193,7 +2245,9 @@ def _check_queue(report: Mapping[str, object], manifest: Mapping[str, object]) -
     return None
 
 
-def _check_migration(report: Mapping[str, object], manifest: Mapping[str, object]) -> RoleParityFailure | None:
+def _check_migration(
+    report: Mapping[str, object], manifest: Mapping[str, object]
+) -> RoleParityFailure | None:
     """The Alembic head the role reports must be the pinned, reachable revision."""
     migration = _mapping(report.get("migration"))
     if not _boolean(migration.get("reachable")):
@@ -2202,7 +2256,10 @@ def _check_migration(report: Mapping[str, object], manifest: Mapping[str, object
         return RoleParityFailure.MIGRATION_MISMATCH
     return None
 
-def _check_artefact(report: Mapping[str, object], manifest: Mapping[str, object]) -> RoleParityFailure | None:
+
+def _check_artefact(
+    report: Mapping[str, object], manifest: Mapping[str, object]
+) -> RoleParityFailure | None:
     """Processor, staging handshake and resource digests of one role.
 
     The declared resource files are compared name by name with the isolated
@@ -2228,7 +2285,9 @@ def _check_artefact(report: Mapping[str, object], manifest: Mapping[str, object]
         return RoleParityFailure.STAGING_HANDOFF_MISSING
     digests = _role_digests(report)
     declared = _mapping(manifest.get("wheel_sha256s"))
-    if any(str(digests.get(name, "")) != str(declared.get(name, "")) for name in declared):
+    if any(
+        str(digests.get(name, "")) != str(declared.get(name, "")) for name in declared
+    ):
         return RoleParityFailure.MANIFEST_MISMATCH
     expected_manifest = str(manifest.get("manifest_sha256", ""))
     reported_manifest = str(report.get("manifest_sha256", ""))
@@ -2242,7 +2301,9 @@ def _role_checks(
 ) -> list[RoleParityFailure]:
     """Every reason one role report disagrees with the candidate manifest."""
     checks = ()
-    if not role_source_is_unshadowed(report) or not role_baked_source_ok(report, manifest):
+    if not role_source_is_unshadowed(report) or not role_baked_source_ok(
+        report, manifest
+    ):
         checks = (RoleParityFailure.SOURCE_SHADOWED,)
     elif report.get("problem"):
         checks = (RoleParityFailure.SOURCE_SHADOWED,)
@@ -2316,7 +2377,9 @@ def compare_role_reports(
     """
     for key in ROLE_PARITY_FIELDS:
         if key not in manifest:
-            raise ReleaseCheckError(f"the candidate manifest omits the required field {key!r}")
+            raise ReleaseCheckError(
+                f"the candidate manifest omits the required field {key!r}"
+            )
     identity = _manifest_identity(manifest)
     reasons: list[RoleParityFailure] = []
     if api is None or worker is None:
@@ -2364,7 +2427,11 @@ def compare_role_reports(
     for role, report in ((API_ROLE, api), (WORKER_ROLE, worker)):
         if report is not None:
             evidence[role] = _parity_view(report)
-    return {"ok": not reasons, "reasons": [reason.value for reason in reasons], "evidence": evidence}
+    return {
+        "ok": not reasons,
+        "reasons": [reason.value for reason in reasons],
+        "evidence": evidence,
+    }
 
 
 def _validate_processor_registration(
@@ -2377,12 +2444,18 @@ def _validate_processor_registration(
     be refused here rather than silently compared as an empty string.
     """
     if not processor.strip():
-        raise ReleaseCheckError("the candidate manifest states no resolved processor callable")
+        raise ReleaseCheckError(
+            "the candidate manifest states no resolved processor callable"
+        )
     if not _PROCESSOR_KEY.match(processor_key.strip()):
         raise ReleaseCheckError(
             f"the candidate manifest's processor key is not a registration name: {processor_key!r}"
         )
-    if isinstance(processor_version, bool) or not isinstance(processor_version, int) or processor_version < 1:
+    if (
+        isinstance(processor_version, bool)
+        or not isinstance(processor_version, int)
+        or processor_version < 1
+    ):
         raise ReleaseCheckError(
             f"the candidate manifest's processor version must be a positive int: {processor_version!r}"
         )
@@ -2417,8 +2490,12 @@ def role_manifest(
     ``wheel_sha256s`` and ``manifest_sha256`` come from the accepted installed
     report, so the parity command never needs a hand-edited digest map.
     """
-    if len(sha256) != 64 or any(character not in "0123456789abcdef" for character in sha256.lower()):
-        raise ReleaseCheckError("the candidate sha256 must be 64 hexadecimal characters")
+    if len(sha256) != 64 or any(
+        character not in "0123456789abcdef" for character in sha256.lower()
+    ):
+        raise ReleaseCheckError(
+            "the candidate sha256 must be 64 hexadecimal characters"
+        )
     if editor_mode not in IMAGE_MODES:
         raise ReleaseCheckError(
             f"unknown editor mode: {editor_mode!r}; expected one of {', '.join(IMAGE_MODES)}"
@@ -2437,7 +2514,9 @@ def role_manifest(
         if len(digest) != 64 or any(
             character not in "0123456789abcdef" for character in digest.lower()
         ):
-            raise ReleaseCheckError(f"the resource digest for {name!r} is not a SHA-256")
+            raise ReleaseCheckError(
+                f"the resource digest for {name!r} is not a SHA-256"
+            )
     if manifest_sha256 and len(manifest_sha256) != 64:
         raise ReleaseCheckError("the manifest digest must be a full SHA-256")
     return {
@@ -2450,7 +2529,9 @@ def role_manifest(
         "queue": PINNED_QUEUE,
         "migration_head": PINNED_MIGRATION_HEAD,
         "editor_mode": editor_mode,
-        "baked_source": BAKED_SOURCE_PINS[0] if editor_mode == EDITABLE_IMAGE_MODE else "",
+        "baked_source": BAKED_SOURCE_PINS[0]
+        if editor_mode == EDITABLE_IMAGE_MODE
+        else "",
         "wheel_sha256s": digests,
         "manifest_sha256": manifest_sha256.lower(),
         "api_image": api_image,
@@ -2480,11 +2561,7 @@ def _is_immutable_image(image: str) -> bool:
     is immutable — the digest is what pulls — while a bare tag, a short or non-hex
     digest, a tag after the digest, or an empty reference is not.
     """
-    return bool(
-        image
-        and _IMAGE_REFERENCE.match(image)
-        and _DIGEST_IMAGE.match(image)
-    )
+    return bool(image and _IMAGE_REFERENCE.match(image) and _DIGEST_IMAGE.match(image))
 
 
 def _require_immutable_image(image: str) -> None:
@@ -2517,7 +2594,9 @@ def is_recorded_image_identity(image: str) -> bool:
     ``/app/.venv``. That is a documentation/build fact, checked by the bootstrap
     itself reaching the preflight under ``--network none``.
     """
-    return bool(image) and (bool(_CONTENT_ID.match(image)) or _is_immutable_image(image))
+    return bool(image) and (
+        bool(_CONTENT_ID.match(image)) or _is_immutable_image(image)
+    )
 
 
 def role_commands(
@@ -2658,7 +2737,9 @@ def run_subprocess(
             timed_out=True,
         )
     except FileNotFoundError as error:
-        return SubprocessResult(returncode=127, stdout="", stderr=str(error), timed_out=False)
+        return SubprocessResult(
+            returncode=127, stdout="", stderr=str(error), timed_out=False
+        )
     return SubprocessResult(
         returncode=completed.returncode,
         stdout=completed.stdout,
@@ -2676,6 +2757,7 @@ def _bootstrap_mount(kind: str, source: Path, target: str, *, read_only: bool) -
     if read_only:
         parts.append("readonly=true")
     return ",".join(parts)
+
 
 def _bootstrap_environment() -> dict[str, str]:
     """The non-secret variables the in-container entry needs.
@@ -2818,7 +2900,9 @@ def bootstrap_command(
         )
     for path, label in ((checkout, "checkout"), (wheelhouse, "wheelhouse")):
         if not path.is_absolute():
-            raise ReleaseCheckError(f"the {label} must be an absolute directory: {path}")
+            raise ReleaseCheckError(
+                f"the {label} must be an absolute directory: {path}"
+            )
 
     owned_name = name or bootstrap_container_name(artifact_id)
     token = owned_name.rpartition(BOOTSTRAP_OWNER_SEPARATOR)[2]
@@ -2864,19 +2948,24 @@ def bootstrap_command(
         argv.extend(("--env", f"{key}={value}"))
     # The check reads the wheelhouse and the artifact id from the environment, so
     # the container is told them here and no operator relies on the host shell.
-    argv.extend(
-        (
-            "--env",
-            f"{RELEASE_WHEELHOUSE_ENV}={BOOTSTRAP_WHEELHOUSE_TARGET}",
-            "--env",
-            f"{RELEASE_ARTIFACT_ID_ENV}={artifact_id.strip()}",
-        )
-    )
+    argv.extend((
+        "--env",
+        f"{RELEASE_WHEELHOUSE_ENV}={BOOTSTRAP_WHEELHOUSE_TARGET}",
+        "--env",
+        f"{RELEASE_ARTIFACT_ID_ENV}={artifact_id.strip()}",
+    ))
     if lock_target:
         # A rehearsal names the synthetic lock beside its wheelhouse; the
         # documented command names none, so the checkout's own lock is read.
         argv.extend(("--env", f"{RELEASE_LOCK_ENV}={lock_target}"))
-    argv.extend((image, "-c", BOOTSTRAP_RUNNER, "--json", "--artifact-id", artifact_id.strip()))
+    argv.extend((
+        image,
+        "-c",
+        BOOTSTRAP_RUNNER,
+        "--json",
+        "--artifact-id",
+        artifact_id.strip(),
+    ))
     if dry_run:
         argv.append("--dry-run")
     return argv
@@ -2942,7 +3031,7 @@ def _bootstrap_label_template(owned: Mapping[str, str]) -> str:
     """
     keys = sorted(owned)
     fields = "|".join(f'{{{{index .Config.Labels "{key}"}}}}' for key in keys)
-    return f'[{fields}]'
+    return f"[{fields}]"
 
 
 def _bootstrap_ownership_matches(printed: str, owned: Mapping[str, str]) -> bool:
@@ -2997,18 +3086,16 @@ def bootstrap_settle_script(owned: Mapping[str, str]) -> str:
     marker = BOOTSTRAP_SETTLE_MARKER
     docker = "${docker:-docker}"
     outcome = "${name}" + BOOTSTRAP_SETTLE_OUTCOME_SUFFIX
-    inspect = " ".join(
-        (
-            docker,
-            "inspect",
-            "--format",
-            shell_quote(_bootstrap_label_template(owned)),
-            '"$name"',
-        )
-    )
+    inspect = " ".join((
+        docker,
+        "inspect",
+        "--format",
+        shell_quote(_bootstrap_label_template(owned)),
+        '"$name"',
+    ))
     ownership = "|".join(owned[key] for key in sorted(owned))
     lines = [
-        f'owned=$({inspect} 2>/dev/null)',
+        f"owned=$({inspect} 2>/dev/null)",
         # Ownership is proved from the labels the create wrote, never assumed:
         # a name alone may be a name conflict's holder, which is not ours.
         f'if [ "$owned" != {shell_quote("[" + ownership + "]")} ]; then',
@@ -3021,7 +3108,7 @@ def bootstrap_settle_script(owned: Mapping[str, str]) -> str:
         f"\tprintf '%s\\n' {shell_quote(f'{marker} cleanup={BootstrapSettle.REMOVED}')}",
         '\texit "$rc"',
         "fi",
-        f'if grep -qi -e {shell_quote("no such object")} -e {shell_quote("no such container")} '
+        f"if grep -qi -e {shell_quote('no such object')} -e {shell_quote('no such container')} "
         f"{outcome} 2>/dev/null; then",
         f"\tprintf '%s\\n' {shell_quote(f'{marker} cleanup={BootstrapSettle.ABSENT}')}",
         '\texit "$rc"',
@@ -3087,14 +3174,16 @@ def bootstrap_shell_command(
     if not argv:
         raise ReleaseCheckError("the bootstrap statement needs a command")
     name = _container_name_of(argv)
-    bound = " ".join(
-        (
-            *BOOTSTRAP_BOUND_ARGUMENTS,
-            f"--kill-after={BOOTSTRAP_KILL_AFTER_S}s",
-            str(math.ceil(timeout_s)),
-        )
-    )
-    run = " ".join([BOOTSTRAP_BOUND_PROGRAM, bound, *(shell_quote(value) for value in argv)])
+    bound = " ".join((
+        *BOOTSTRAP_BOUND_ARGUMENTS,
+        f"--kill-after={BOOTSTRAP_KILL_AFTER_S}s",
+        str(math.ceil(timeout_s)),
+    ))
+    run = " ".join([
+        BOOTSTRAP_BOUND_PROGRAM,
+        bound,
+        *(shell_quote(value) for value in argv),
+    ])
     settle = bootstrap_settle_script(_bootstrap_ownership(argv))
     preamble = [f"name={shell_quote(name)}"]
     if docker:
@@ -3170,7 +3259,9 @@ class DockerClientLike(Protocol):
     its own and records what the settlement asked the daemon to do.
     """
 
-    def execute(self, parts: str | Sequence[str], **kwargs: object) -> SubprocessResult: ...
+    def execute(
+        self, parts: str | Sequence[str], **kwargs: object
+    ) -> SubprocessResult: ...
 
 
 class DockerClient:
@@ -3195,7 +3286,9 @@ class DockerClient:
         self.redirect = redirect
         self.timeout_s = timeout_s
 
-    def execute(self, parts: str | Sequence[str], **_kwargs: object) -> SubprocessResult:
+    def execute(
+        self, parts: str | Sequence[str], **_kwargs: object
+    ) -> SubprocessResult:
         argv = [parts] if isinstance(parts, str) else list(parts)
         argv[0] = self.docker
         return self._execute(
@@ -3220,9 +3313,12 @@ def settle_bootstrap(argv: Sequence[str], docker: DockerClientLike) -> Bootstrap
     """
     name = _container_name_of(argv)
     owned = _bootstrap_ownership(argv)
-    proved = docker.execute(
-        ["inspect", "--format", _bootstrap_label_template(owned), name]
-    )
+    proved = docker.execute([
+        "inspect",
+        "--format",
+        _bootstrap_label_template(owned),
+        name,
+    ])
     if proved.returncode != 0:
         return BootstrapCleanup.UNPROVED
     if not _bootstrap_ownership_matches(proved.stdout, owned):
@@ -3265,7 +3361,6 @@ def run_bootstrap(
     return replace(observed, cleanup=settle_bootstrap(argv, client))
 
 
-
 def _as_text(value: str | bytes | None) -> str:
     if value is None:
         return ""
@@ -3286,7 +3381,9 @@ def _as_text(value: str | bytes | None) -> str:
 # ``" <id>|<name>|<status>|<running>|<exit code>"``; the leading space keeps a
 # missing value visible instead of shifting the fields.
 LABELS_FORMAT = "{{json .Config.Labels}}"
-STATE_FORMAT = " {{.Id}}|{{.Name}}|{{.State.Status}}|{{.State.Running}}|{{.State.ExitCode}}"
+STATE_FORMAT = (
+    " {{.Id}}|{{.Name}}|{{.State.Status}}|{{.State.Running}}|{{.State.ExitCode}}"
+)
 # A container poll interval while waiting for a terminal state.
 CLEANUP_POLL_S = 0.1
 # The statuses Docker reports for a container that is not doing work any more.
@@ -3375,9 +3472,13 @@ class ContainerLifecycle:
 
     def _state(self, container: ContainerOwnership) -> str | None:
         """``absent``/``terminal``/``running``/``foreign``, or ``None`` if unknown."""
-        labels_result = self._call(
-            [self.transport.docker, "inspect", "--format", LABELS_FORMAT, container.name]
-        )
+        labels_result = self._call([
+            self.transport.docker,
+            "inspect",
+            "--format",
+            LABELS_FORMAT,
+            container.name,
+        ])
         if not labels_result.ok:
             return "absent" if _container_absent(labels_result) else None
         try:
@@ -3389,9 +3490,13 @@ class ContainerLifecycle:
         labels = {str(key): str(value) for key, value in parsed.items()}
         if labels != container.labels():
             return "foreign"
-        state_result = self._call(
-            [self.transport.docker, "inspect", "--format", STATE_FORMAT, container.name]
-        )
+        state_result = self._call([
+            self.transport.docker,
+            "inspect",
+            "--format",
+            STATE_FORMAT,
+            container.name,
+        ])
         if not state_result.ok:
             return "absent" if _container_absent(state_result) else None
         status = _container_status(state_result.stdout)
@@ -3402,9 +3507,17 @@ class ContainerLifecycle:
     def _stop(self, names: Sequence[str]) -> None:
         # Only the run's own, already-proved names reach this call. The grace
         # period gives a container's own handler a chance before it is killed.
-        result = self._call([self.transport.docker, "stop", "-t", str(STOP_GRACE_S), *names])
+        result = self._call([
+            self.transport.docker,
+            "stop",
+            "-t",
+            str(STOP_GRACE_S),
+            *names,
+        ])
         if not result.ok and not _container_absent(result):
-            logger.warning("the docker stop of the owned role containers did not succeed")
+            logger.warning(
+                "the docker stop of the owned role containers did not succeed"
+            )
 
     def _await_terminal(
         self, container: ContainerOwnership, deadline: float
@@ -3418,7 +3531,8 @@ class ContainerLifecycle:
                 return ContainerCleanup.STOPPED
             if time.monotonic() >= deadline:
                 logger.warning(
-                    "the %s role container did not reach a terminal state", container.role
+                    "the %s role container did not reach a terminal state",
+                    container.role,
                 )
                 return ContainerCleanup.UNPROVED
             time.sleep(CLEANUP_POLL_S)
@@ -3458,7 +3572,6 @@ def _container_status(stdout: str) -> str | None:
     return fields[2].strip()
 
 
-
 # --- MIME fixtures -----------------------------------------------------------
 
 
@@ -3483,7 +3596,9 @@ class RefusedFileType(FileAdmission):
         raise AppException(code=ErrorCode.INVALID_FILE_TYPE, detail=f"refused {name}")
 
 
-def probe_mime_verdicts(admission: Callable[[str], str], detected: Mapping[str, str]) -> dict[str, object]:
+def probe_mime_verdicts(
+    admission: Callable[[str], str], detected: Mapping[str, str]
+) -> dict[str, object]:
     """Run the MIME verdict contract through an injected admission fixture."""
     evidence: dict[str, object] = {"detected": dict(detected)}
     try:
@@ -3579,7 +3694,9 @@ def check_installed_release(
             python_members=0,
             json_members=0,
         )
-        return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
+        return _finish(
+            repository_root, artifact_id, stages, project, wheelhouse, workspace_root
+        )
 
     # 1. Build the wheel from a synthetic copy of the candidate.
     started = time.monotonic()
@@ -3606,7 +3723,9 @@ def check_installed_release(
         json_members=wheel.json_members if wheel is not None else 0,
     )
     if wheel is None:
-        return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
+        return _finish(
+            repository_root, artifact_id, stages, project, wheelhouse, workspace_root
+        )
 
     # 2. Install the wheel into a fresh venv from the wheelhouse only.
     started = time.monotonic()
@@ -3622,7 +3741,9 @@ def check_installed_release(
         installed_version=wheel.version,
     )
     if not install_result.ok:
-        return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
+        return _finish(
+            repository_root, artifact_id, stages, project, wheelhouse, workspace_root
+        )
 
     # 3. Prove the source tree is unreachable from the installed interpreter.
     #    This stage judges isolation only. Whether ``mkobi`` itself imports is
@@ -3642,10 +3763,14 @@ def check_installed_release(
         sys_path_entries=_checkout_entries(probes, repository_root),
         imported_from=imported_from,
         installed_site_packages=imported_from,
-        base_interpreter_imports_mkobi=not probe_ok_by_base_import(probes, repository_root),
+        base_interpreter_imports_mkobi=not probe_ok_by_base_import(
+            probes, repository_root
+        ),
     )
     if not guard_ok:
-        return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
+        return _finish(
+            repository_root, artifact_id, stages, project, wheelhouse, workspace_root
+        )
 
     # 4. Ask the installed distribution to load its own resources.
     started = time.monotonic()
@@ -3681,7 +3806,9 @@ def check_installed_release(
         mime_verdict=verdict,
         resource_sha256=facts.get("resource_sha256", {}),
     )
-    return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
+    return _finish(
+        repository_root, artifact_id, stages, project, wheelhouse, workspace_root
+    )
 
 
 def _ensure_empty(directory: Path) -> Path:
@@ -3720,7 +3847,9 @@ def _finish(
         "distribution": f"{project['name']}=={project['version']}",
         "pinned_version": PINNED_DISTRIBUTION_VERSION,
         "stages": ordered,
-        "verdict": "ok" if all(stage["status"] == "ok" for stage in ordered.values()) else "failed",
+        "verdict": "ok"
+        if all(stage["status"] == "ok" for stage in ordered.values())
+        else "failed",
     }
     sanitized = _sanitize_report(report, repository_root, workspace_root, wheelhouse)
     logger.info(
@@ -3733,7 +3862,10 @@ def _finish(
 
 
 def _sanitize_report(
-    report: Mapping[str, object], repository_root: Path, workspace_root: Path, wheelhouse: Path
+    report: Mapping[str, object],
+    repository_root: Path,
+    workspace_root: Path,
+    wheelhouse: Path,
 ) -> dict[str, object]:
     """Apply the sanitiser to every string leaf exactly once.
 
@@ -3745,7 +3877,9 @@ def _sanitize_report(
     name: a ``/tmp`` component inside a path the run produced is not a host
     location, so the scratch mount the probe runs on survives intact.
     """
-    cleaned = sanitize_text(serialize_report(report), repository_root, workspace_root, wheelhouse)
+    cleaned = sanitize_text(
+        serialize_report(report), repository_root, workspace_root, wheelhouse
+    )
     cleaned = cleaned.replace(str(wheelhouse), RELEASE_WHEELHOUSE_MARKER)
     parsed: dict[str, object] = json.loads(cleaned)
     return parsed
@@ -3774,8 +3908,8 @@ def build_wheel_script(
         "UV_OFFLINE": "1",
         "UV_LINK_MODE": "copy",
     }
-    return "\n".join(
-        (
+    return (
+        "\n".join((
             "set -eu",
             f"export {environment_line(environment)}",
             f"{BASE_INTERPRETER} -m venv {shell_quote(str(toolchain))}",
@@ -3789,8 +3923,9 @@ def build_wheel_script(
             f"{toolchain_python} -m pip wheel --no-build-isolation --no-deps -q"
             f" --no-index --find-links {shell_quote(str(wheelhouse))}"
             f" -w {shell_quote(str(wheels))} {shell_quote(str(workspace))}",
-        )
-    ) + "\n"
+        ))
+        + "\n"
+    )
 
 
 def install_wheel_script(
@@ -3808,8 +3943,8 @@ def install_wheel_script(
         "UV_OFFLINE": "1",
     }
     interpreter = shell_quote(str(installed / "bin" / "python"))
-    return "\n".join(
-        (
+    return (
+        "\n".join((
             "set -eu",
             f"export {environment_line(environment)}",
             f"{BASE_INTERPRETER} -m venv {shell_quote(str(installed))}",
@@ -3819,8 +3954,9 @@ def install_wheel_script(
             f"{interpreter} -m pip install -q --disable-pip-version-check"
             " --no-index --find-links"
             f" {shell_quote(str(wheelhouse))} {shell_quote(str(wheel.path))}",
-        )
-    ) + "\n"
+        ))
+        + "\n"
+    )
 
 
 def _build_wheel(
@@ -3882,7 +4018,7 @@ def _probe_facts(result: SubprocessResult) -> dict[str, object]:
     """The JSON object a probe printed, or an empty mapping if it printed none."""
     for line in result.stdout.splitlines():
         if line.startswith(PROBE_MARKER):
-            parsed: object = json.loads(line[len(PROBE_MARKER):])
+            parsed: object = json.loads(line[len(PROBE_MARKER) :])
             if isinstance(parsed, dict):
                 return {str(key): value for key, value in parsed.items()}
     return {}
@@ -3913,7 +4049,9 @@ def source_isolation_ok(
     if _probe_entries(facts):
         return False
     origin = str(facts.get("imported_from", ""))
-    if origin and (str(repository_root) in origin or str(installed / "lib") not in origin):
+    if origin and (
+        str(repository_root) in origin or str(installed / "lib") not in origin
+    ):
         return False
     return probe_ok_by_base_import(results, repository_root)
 
@@ -3930,7 +4068,9 @@ def _checkout_entries(
     return found
 
 
-def probe_ok_by_base_import(results: Mapping[Path, SubprocessResult], repository_root: Path) -> bool:
+def probe_ok_by_base_import(
+    results: Mapping[Path, SubprocessResult], repository_root: Path
+) -> bool:
     """True when the base interpreter (no venv) cannot reach the package.
 
     Containment means the base interpreter's probe failed *and* left no
@@ -3947,10 +4087,14 @@ def probe_ok_by_base_import(results: Mapping[Path, SubprocessResult], repository
     entries = _probe_entries(facts)
     if str(repository_root) in str(facts.get("imported_from", "")):
         return False
-    return not result.ok and entries == [] and "No module named 'mkobi'" in result.stderr
+    return (
+        not result.ok and entries == [] and "No module named 'mkobi'" in result.stderr
+    )
 
 
-def _guard_detail(results: Mapping[Path, SubprocessResult], facts: Mapping[str, object]) -> str:
+def _guard_detail(
+    results: Mapping[Path, SubprocessResult], facts: Mapping[str, object]
+) -> str:
     if _probe_entries(facts):
         return "the checkout is on the installed interpreter's sys.path"
     base = results.get(Path(BASE_INTERPRETER))
@@ -3969,7 +4113,9 @@ def _inspect_sole_wheel(wheels: Path) -> WheelInspection:
 
 def _detect_mime_types(upload_root: Path) -> list[tuple[str, str]]:
     """Content-derived MIME types for the synthetic pair, via the real detector."""
-    from mkobi.services.file_processing import detect_mime_type_from_content  # noqa: PLC0415
+    from mkobi.services.file_processing import (
+        detect_mime_type_from_content,  # noqa: PLC0415
+    )
 
     upload_root.mkdir(parents=True, exist_ok=True)
     detected: list[tuple[str, str]] = []
@@ -4008,9 +4154,13 @@ def _registration_verdict(
     try:
         expected_key, expected_version = declared_registration(repository_root)
     except (ReleaseCheckError, ValueError) as refusal:
-        return RegistrationVerdict(None, None, f"unsupported declared registration: {refusal}")
+        return RegistrationVerdict(
+            None, None, f"unsupported declared registration: {refusal}"
+        )
     if not facts:
-        return RegistrationVerdict(None, None, "the installed probe reported no registration")
+        return RegistrationVerdict(
+            None, None, "the installed probe reported no registration"
+        )
     key = facts.get("processor_key")
     version = facts.get("processor_version")
     callable_name = facts.get("processor")
@@ -4025,13 +4175,16 @@ def _registration_verdict(
     ]
     if absent:
         return RegistrationVerdict(
-            None, None, "the installed probe reported no processor registration: absent " +
-            ", ".join(absent),
+            None,
+            None,
+            "the installed probe reported no processor registration: absent "
+            + ", ".join(absent),
         )
     reported_version = as_processor_version(version)
     if reported_version is None:
         return RegistrationVerdict(
-            None, None,
+            None,
+            None,
             f"unsupported installed processor registration: {key!r} version {version!r} "
             "is not a positive integer version",
         )
@@ -4040,15 +4193,20 @@ def _registration_verdict(
         reported_callable = declared_callable(str(key), reported_version)
     except (ValueError, KeyError, TypeError) as refusal:
         return RegistrationVerdict(
-            None, None,
+            None,
+            None,
             "unsupported installed processor registration: "
             f"{key!r} version {version!r} is not served by the trusted registry "
             f"(declared {expected_key!r} version {expected_version}; {refusal})",
         )
     try:
-        expected_manifest = resource_digests(repository_root / PINNED_PACKAGE_DIR)["manifest.json"]
+        expected_manifest = resource_digests(repository_root / PINNED_PACKAGE_DIR)[
+            "manifest.json"
+        ]
     except OSError as refusal:
-        return RegistrationVerdict(None, None, f"the pinned manifest is unreadable: {refusal}")
+        return RegistrationVerdict(
+            None, None, f"the pinned manifest is unreadable: {refusal}"
+        )
     resources = _mapping(facts.get("resource_sha256"))
     installed_manifest = str(resources.get("manifest.json", ""))
     problems: list[str] = []
@@ -4074,7 +4232,9 @@ def _registration_verdict(
             f"({installed_manifest[:12] or 'absent'} != {expected_manifest[:12]})"
         )
     if problems:
-        return RegistrationVerdict(None, None, "processor mismatch: " + "; ".join(problems))
+        return RegistrationVerdict(
+            None, None, "processor mismatch: " + "; ".join(problems)
+        )
     return RegistrationVerdict(expected_key, expected_version, "")
 
 
@@ -4118,7 +4278,9 @@ def release_identity_document(report: Mapping[str, object]) -> dict[str, object]
             hashes = (
                 probe.get("resource_sha256") if isinstance(probe, Mapping) else None
             )
-            processor_key = probe.get("processor_key") if isinstance(probe, Mapping) else None
+            processor_key = (
+                probe.get("processor_key") if isinstance(probe, Mapping) else None
+            )
             processor_version = (
                 probe.get("processor_version") if isinstance(probe, Mapping) else None
             )
@@ -4198,14 +4360,17 @@ def run_release_check(
     except ReleaseCheckError as error:
         logger.error("the release check cannot start: %s", error)
         if json_output:
-            _emit_json(destination, {
-                "schema_version": RELEASE_EVIDENCE_SCHEMA_VERSION,
-                "sanitized": True,
-                "verdict": "refused",
-                "passing": False,
-                "identity": None,
-                "report": None,
-            })
+            _emit_json(
+                destination,
+                {
+                    "schema_version": RELEASE_EVIDENCE_SCHEMA_VERSION,
+                    "sanitized": True,
+                    "verdict": "refused",
+                    "passing": False,
+                    "identity": None,
+                    "report": None,
+                },
+            )
         return 2
     identity = release_artifact_identity(report)
     logger.info(
@@ -4273,7 +4438,9 @@ def dispatcher_options(arguments: Sequence[str]) -> DispatcherOptions:
     """
     tokens = list(arguments)
     if "--dry-run" in tokens and "--wheelhouse-plan" in tokens:
-        raise ReleaseCheckError("--dry-run and --wheelhouse-plan are mutually exclusive")
+        raise ReleaseCheckError(
+            "--dry-run and --wheelhouse-plan are mutually exclusive"
+        )
     artifact_id = ""
     for index, token in enumerate(tokens):
         if token == "--artifact-id":
@@ -4449,6 +4616,7 @@ __all__ = [
 
 # --- The operator parity command ---------------------------------------------
 
+
 # The stable codes the parity command reports before it ever starts Docker.
 class ParityPreflight(StrEnum):
     """Why the parity command refused to start, with no probe attempted."""
@@ -4543,7 +4711,9 @@ _DATABASE_COORDINATE_KEYS: Final[tuple[str, ...]] = (
 )
 # A staging run identifier is the UUID the staging guard namespaces by, so
 # anything else cannot name one per-run staging namespace.
-_STAGING_RUN_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_STAGING_RUN_ID = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 _PORT = re.compile(r"^[0-9]{1,5}$")
 
 
@@ -4578,7 +4748,10 @@ def _evidence_refusal(
     therefore always present rather than left optional.
     """
     if evidence.get("schema_version") != RELEASE_EVIDENCE_SCHEMA_VERSION:
-        return ParityPreflight.EVIDENCE_UNREADABLE, "the evidence document has an unknown schema"
+        return (
+            ParityPreflight.EVIDENCE_UNREADABLE,
+            "the evidence document has an unknown schema",
+        )
     identity = _mapping(evidence.get("identity"))
     if evidence.get("passing") is not True or identity == {}:
         return ParityPreflight.EVIDENCE_NOT_PASSING, "the installed report did not pass"
@@ -4588,9 +4761,15 @@ def _evidence_refusal(
             "the report's verdict contradicts its passing identity",
         )
     if str(identity.get("artifact_id", "")) != request.artifact_id.strip():
-        return ParityPreflight.CANDIDATE_MISMATCH, "the evidence names a different artifact"
+        return (
+            ParityPreflight.CANDIDATE_MISMATCH,
+            "the evidence names a different artifact",
+        )
     if not _is_sha256(str(identity.get("wheel_sha256", ""))):
-        return ParityPreflight.CANDIDATE_MISMATCH, "the evidence carries no wheel digest"
+        return (
+            ParityPreflight.CANDIDATE_MISMATCH,
+            "the evidence carries no wheel digest",
+        )
     digests = _mapping(identity.get("resource_sha256"))
     if set(digests) != set(PINNED_RESOURCES):
         return (
@@ -4598,7 +4777,10 @@ def _evidence_refusal(
             "the evidence must name exactly the package's pinned resources",
         )
     if any(not _is_sha256(str(value)) for value in digests.values()):
-        return ParityPreflight.RESOURCE_DIGESTS_MISSING, "a resource digest is not a SHA-256"
+        return (
+            ParityPreflight.RESOURCE_DIGESTS_MISSING,
+            "a resource digest is not a SHA-256",
+        )
     if not _verified_processor(identity):
         # An identity from before the processor registration was recorded (the
         # 045/046 shape) stays readable history but cannot qualify a new verdict:
@@ -4646,15 +4828,27 @@ def parity_preflight(
         return refusal
     for image in (request.api_image, request.worker_image):
         if not _is_immutable_image(image):
-            return ParityPreflight.IMAGE_NOT_IMMUTABLE, "a role image is not a digest-pinned reference"
+            return (
+                ParityPreflight.IMAGE_NOT_IMMUTABLE,
+                "a role image is not a digest-pinned reference",
+            )
     if request.editor_mode not in IMAGE_MODES:
-        return ParityPreflight.CANDIDATE_MISMATCH, "the editor mode is not a documented one"
+        return (
+            ParityPreflight.CANDIDATE_MISMATCH,
+            "the editor mode is not a documented one",
+        )
     if not request.timeout_s > 0 or not math.isfinite(request.timeout_s):
-        return ParityPreflight.TIMEOUT_INVALID, "the role timeout must be finite and positive"
+        return (
+            ParityPreflight.TIMEOUT_INVALID,
+            "the role timeout must be finite and positive",
+        )
     if not request.network or request.network == "none":
         return ParityPreflight.NETWORK_MISSING, "an owned network is required"
     if not request.database_environment:
-        return ParityPreflight.DATABASE_MISSING, "the owned database coordinates are required"
+        return (
+            ParityPreflight.DATABASE_MISSING,
+            "the owned database coordinates are required",
+        )
     if any(key in ROLE_SECRET_KEYS for key in request.database_environment):
         return (
             ParityPreflight.CREDENTIAL_MUST_BE_FILE,
@@ -4663,10 +4857,17 @@ def parity_preflight(
     coordinates_problem = _database_coordinates_problem(request.database_environment)
     if coordinates_problem is not None:
         return ParityPreflight.DATABASE_COORDINATES_INCOMPLETE, coordinates_problem
-    if not request.staging_source or not request.staging_run_id or not request.staging_challenge:
+    if (
+        not request.staging_source
+        or not request.staging_run_id
+        or not request.staging_challenge
+    ):
         return ParityPreflight.STAGING_MISSING, "the owned staging identity is required"
     if not _STAGING_RUN_ID.match(request.staging_run_id):
-        return ParityPreflight.STAGING_RUN_ID_INVALID, "the staging run id must be a UUID"
+        return (
+            ParityPreflight.STAGING_RUN_ID_INVALID,
+            "the staging run id must be a UUID",
+        )
     if request.env_file is not None:
         try:
             validate_env_file(request.env_file, report_root=request.evidence_root)
@@ -4679,7 +4880,9 @@ def parity_preflight(
 
 
 def _is_sha256(value: str) -> bool:
-    return len(value) == 64 and all(character in "0123456789abcdef" for character in value.lower())
+    return len(value) == 64 and all(
+        character in "0123456789abcdef" for character in value.lower()
+    )
 
 
 def parity_manifest(request: ParityRequest) -> dict[str, object]:
@@ -4728,7 +4931,9 @@ def _manifest_digest(resources: Mapping[str, object]) -> str:
     raise ReleaseCheckError("the accepted evidence carries no manifest digest")
 
 
-def parity_role_candidates(request: ParityRequest, manifest: Mapping[str, object]) -> dict[str, RoleCandidate]:
+def parity_role_candidates(
+    request: ParityRequest, manifest: Mapping[str, object]
+) -> dict[str, RoleCandidate]:
     """One candidate per role: the same validated evidence contract for both.
 
     Each candidate also carries the run-scoped container identity derived from
@@ -4808,7 +5013,11 @@ def handshake_cleanup_command(
     if not staging_root.startswith("/") or ".." in staging_root.split("/"):
         raise ReleaseCheckError(f"not an absolute staging root: {staging_root!r}")
     canonical = _canonical_run_id(run_id)
-    ownership = container if container is not None else ContainerOwnership.for_cleanup(canonical)
+    ownership = (
+        container
+        if container is not None
+        else ContainerOwnership.for_cleanup(canonical)
+    )
     if ownership.role != CLEANUP_ROLE:
         raise ReleaseCheckError("the cleanup container ownership names another role")
     identity = ["--name", ownership.name]
@@ -4881,7 +5090,9 @@ class NamedVolumeHandshakeCleaner:
                 container=ownership,
             )
         except ReleaseCheckError:
-            logger.warning("the named-volume handshake cleanup was refused before Docker")
+            logger.warning(
+                "the named-volume handshake cleanup was refused before Docker"
+            )
             return False
         try:
             result = self.execute(
@@ -4897,7 +5108,9 @@ class NamedVolumeHandshakeCleaner:
             logger.warning("the cleanup container could not be proved gone")
             return False
         if not result.ok:
-            logger.warning("the named-volume handshake cleanup container did not succeed")
+            logger.warning(
+                "the named-volume handshake cleanup container did not succeed"
+            )
             return False
         return _cleanup_reported_absent(result.stdout)
 
@@ -4908,7 +5121,9 @@ class NamedVolumeHandshakeCleaner:
         try:
             verdicts = dict(self.lifecycle.settle([ownership]))
         except Exception as error:  # noqa: BLE001 - every lifecycle failure is a refusal
-            logger.warning("the cleanup container could not be settled: %s", type(error).__name__)
+            logger.warning(
+                "the cleanup container could not be settled: %s", type(error).__name__
+            )
             return False
         verdict = verdicts.get(CLEANUP_ROLE)
         if verdict is ContainerCleanup.UNPROVED:
@@ -4922,7 +5137,7 @@ def _cleanup_reported_absent(stdout: str) -> bool:
         if not line.startswith(CLEANUP_MARKER):
             continue
         try:
-            reported: object = json.loads(line[len(CLEANUP_MARKER):])
+            reported: object = json.loads(line[len(CLEANUP_MARKER) :])
         except json.JSONDecodeError:
             return False
         if not isinstance(reported, dict):
@@ -5094,7 +5309,12 @@ def _settle_handshake_after_late_probe(
     thread can address without starting a container. A named volume is settled by
     the command's own bounded cleanup container before it returns.
     """
-    if late.is_set() and staging_source and staging_run_id and os.path.isabs(staging_source):
+    if (
+        late.is_set()
+        and staging_source
+        and staging_run_id
+        and os.path.isabs(staging_source)
+    ):
         _remove_current_handshake(staging_source, staging_run_id)
 
 
@@ -5118,14 +5338,21 @@ def _pair_failure_comparison(
     }
     if RoleParityFailure.PROBE_REFUSED.value in reasons:
         comparison["refused_roles"] = sorted(
-            role for role, failure in failures.items() if failure == RoleParityFailure.PROBE_REFUSED.value
+            role
+            for role, failure in failures.items()
+            if failure == RoleParityFailure.PROBE_REFUSED.value
         )
     if RoleParityFailure.PROBE_TIMEOUT.value in reasons:
         comparison["timed_out_roles"] = sorted(
-            role for role, failure in failures.items() if failure == RoleParityFailure.PROBE_TIMEOUT.value
+            role
+            for role, failure in failures.items()
+            if failure == RoleParityFailure.PROBE_TIMEOUT.value
         )
     if unsettled:
-        logger.warning("the role probes for %s did not settle within the run bound", ", ".join(unsettled))
+        logger.warning(
+            "the role probes for %s did not settle within the run bound",
+            ", ".join(unsettled),
+        )
     return comparison
 
 
@@ -5146,12 +5373,16 @@ def _cleanup_comparison(
         role: verdict.value for role, verdict in sorted(cleanup.items())
     }
     unproved = sorted(
-        role for role, verdict in cleanup.items() if verdict is ContainerCleanup.UNPROVED
+        role
+        for role, verdict in cleanup.items()
+        if verdict is ContainerCleanup.UNPROVED
     )
     if unproved:
         document["cleanup_unproved_roles"] = unproved
         existing = document.get("reasons")
-        reasons = [str(reason) for reason in existing] if isinstance(existing, list) else []
+        reasons = (
+            [str(reason) for reason in existing] if isinstance(existing, list) else []
+        )
         if RoleParityFailure.CONTAINER_CLEANUP_UNPROVED.value not in reasons:
             reasons.append(RoleParityFailure.CONTAINER_CLEANUP_UNPROVED.value)
         document["reasons"] = reasons
@@ -5180,20 +5411,25 @@ def _container_verdicts(
     candidates: Mapping[str, RoleCandidate],
 ) -> dict[str, ContainerCleanup] | None:
     """Settle every owned role container, or report that it could not be proved."""
-    owned = [candidate.container for candidate in candidates.values() if candidate.container]
+    owned = [
+        candidate.container for candidate in candidates.values() if candidate.container
+    ]
     if not owned:
         return None
     try:
         return dict(lifecycle.settle(owned))
     except Exception as error:  # noqa: BLE001 - every lifecycle failure is a refusal
-        logger.warning("the owned role containers could not be settled: %s", type(error).__name__)
+        logger.warning(
+            "the owned role containers could not be settled: %s", type(error).__name__
+        )
         return {container.role: ContainerCleanup.UNPROVED for container in owned}
 
 
 def run_role_parity(
     request: ParityRequest,
     *,
-    collect: Callable[[RoleCandidate, RoleTransport, Path | None], dict[str, object]] | None = None,
+    collect: Callable[[RoleCandidate, RoleTransport, Path | None], dict[str, object]]
+    | None = None,
     lifecycle: ContainerLifecycleLike | None = None,
     cleaner: HandshakeCleanerLike | None = None,
 ) -> ParityOutcome:
@@ -5276,7 +5512,11 @@ def run_role_parity(
         # An owned container is stopped before anything else is cleaned: until
         # it is terminal, a killed client may still be writing this run's half of
         # the handshake, so the credential snapshot must outlive it too.
-        cleanup = _container_verdicts(lifecycle, candidates) if lifecycle is not None else None
+        cleanup = (
+            _container_verdicts(lifecycle, candidates)
+            if lifecycle is not None
+            else None
+        )
         # Success or failure, the private credential snapshot is removed once
         # both probes (and any container they own) have settled, and only this
         # run's own handshake pair is cleared; its per-run namespace and
@@ -5290,7 +5530,9 @@ def run_role_parity(
             # so a caller that injects one opts into the container cleanup
             # explicitly. The cleanup container is settled through the same
             # lifecycle as the role containers.
-            surface = NamedVolumeHandshakeCleaner(cleanup_transport, lifecycle=lifecycle)
+            surface = NamedVolumeHandshakeCleaner(
+                cleanup_transport, lifecycle=lifecycle
+            )
         handshake = _remove_current_handshake(
             request.staging_source,
             request.staging_run_id,
@@ -5299,21 +5541,28 @@ def run_role_parity(
         )
     if failures:
         timed_out_only = all(
-            failure == RoleParityFailure.PROBE_TIMEOUT.value for failure in failures.values()
+            failure == RoleParityFailure.PROBE_TIMEOUT.value
+            for failure in failures.values()
         )
         comparison = _pair_failure_comparison(failures, unsettled, manifest)
         if cleanup is not None:
             comparison = _cleanup_comparison(comparison, cleanup)
-            if RoleParityFailure.CONTAINER_CLEANUP_UNPROVED.value in _reason_codes(comparison):
+            if RoleParityFailure.CONTAINER_CLEANUP_UNPROVED.value in _reason_codes(
+                comparison
+            ):
                 timed_out_only = False
         comparison = _handshake_comparison(comparison, handshake)
         if handshake is HandshakeCleanup.FAILED:
             timed_out_only = False
         return ParityOutcome(
-            outcome=ParityRun.PARITY_TIMEOUT if timed_out_only else ParityRun.PARITY_FAILED,
+            outcome=ParityRun.PARITY_TIMEOUT
+            if timed_out_only
+            else ParityRun.PARITY_FAILED,
             comparison=comparison,
         )
-    comparison = compare_role_reports(reports.get(API_ROLE), reports.get(WORKER_ROLE), manifest)
+    comparison = compare_role_reports(
+        reports.get(API_ROLE), reports.get(WORKER_ROLE), manifest
+    )
     if cleanup is not None:
         comparison = _cleanup_comparison(comparison, cleanup)
     comparison = _handshake_comparison(comparison, handshake)

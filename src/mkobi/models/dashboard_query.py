@@ -19,8 +19,14 @@ from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from pydantic import (
-    BaseModel, ConfigDict, Field, GetJsonSchemaHandler, SerializerFunctionWrapHandler, field_validator,
-    model_serializer, model_validator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    GetJsonSchemaHandler,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
 )
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
@@ -69,7 +75,9 @@ class _QueryResponseContract(QueryContract):
 
     @classmethod
     def __get_pydantic_json_schema__(
-        cls, schema: CoreSchema, handler: GetJsonSchemaHandler,
+        cls,
+        schema: CoreSchema,
+        handler: GetJsonSchemaHandler,
     ) -> JsonSchemaValue:
         documented = dict(schema)
         model = documented
@@ -122,7 +130,9 @@ class QueryOptionControl(QueryContract):
     search: BoundedValue | None = None
 
     @model_serializer(mode="wrap")
-    def serialize_option(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+    def serialize_option(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
         """Keep absent search out of the V1 normalized request bytes."""
         values: dict[str, object] = handler(self)
         if "search" not in self.model_fields_set:
@@ -134,8 +144,12 @@ class QueryEntityScope(QueryContract):
     """V2 market categories and display selection in one real entity dimension."""
 
     dimension_mode: DashboardQueryDimensionMode
-    category_ids: list[BoundedValue] = Field(default_factory=list, max_length=MAX_SELECTION_VALUES)
-    entity_ids: list[BoundedValue] = Field(default_factory=list, max_length=MAX_SELECTION_VALUES)
+    category_ids: list[BoundedValue] = Field(
+        default_factory=list, max_length=MAX_SELECTION_VALUES
+    )
+    entity_ids: list[BoundedValue] = Field(
+        default_factory=list, max_length=MAX_SELECTION_VALUES
+    )
 
     @field_validator("category_ids", "entity_ids")
     @classmethod
@@ -155,9 +169,7 @@ class DashboardPackageQueryRequest(QueryContract):
 
     model_config = ConfigDict(json_schema_mode_override="validation")
 
-    chart_ids: list[BoundedValue] | None = Field(
-        default=None, max_length=MAX_CHART_IDS
-    )
+    chart_ids: list[BoundedValue] | None = Field(default=None, max_length=MAX_CHART_IDS)
     measure: BoundedValue | None = None
     audience: BoundedValue | None = None
     category: BoundedValue | None = None
@@ -177,7 +189,9 @@ class DashboardPackageQueryRequest(QueryContract):
     entity_scope: QueryEntityScope | None = None
 
     @model_serializer(mode="wrap")
-    def serialize_request(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+    def serialize_request(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
         """Keep the original V1 defaults and omit only the absent V2 scope."""
         values: dict[str, object] = handler(self)
         if "entity_scope" not in self.model_fields_set:
@@ -273,12 +287,19 @@ class GroupIdentity(QueryContract):
     @classmethod
     def others(cls, label: str) -> "GroupIdentity":
         """The single pooled unselected-brand group."""
-        return cls(kind=DashboardQueryGroupKind.OTHERS, value=None, id="others", label=label)
+        return cls(
+            kind=DashboardQueryGroupKind.OTHERS, value=None, id="others", label=label
+        )
 
     @classmethod
     def brand(cls, value: str) -> "GroupIdentity":
         """A separately displayed selected brand, keyed by its exact value."""
-        return cls(kind=DashboardQueryGroupKind.BRAND, value=value, id=f"brand:{value}", label=value)
+        return cls(
+            kind=DashboardQueryGroupKind.BRAND,
+            value=value,
+            id=f"brand:{value}",
+            label=value,
+        )
 
 
 class TypedRow(QueryContract):
@@ -441,15 +462,15 @@ class MeasureCoverage(QueryContract):
 
     @model_validator(mode="after")
     def counts_share_one_population(self) -> "MeasureCoverage":
-        excluded_only = (
-            self.applicable_facts == 0 and self.missing_dimension_facts > 0
-        )
+        excluded_only = self.applicable_facts == 0 and self.missing_dimension_facts > 0
         if excluded_only:
             if self.observed_facts != self.missing_dimension_facts:
                 raise ValueError(
                     "A chart with no applicable fact states only its excluded facts"
                 )
-        elif self.applicable_facts + self.missing_dimension_facts != self.observed_facts:
+        elif (
+            self.applicable_facts + self.missing_dimension_facts != self.observed_facts
+        ):
             raise ValueError(
                 "Applicable and missing-dimension facts must sum to the observed facts"
             )
@@ -458,7 +479,10 @@ class MeasureCoverage(QueryContract):
         for measure in self.measures.values():
             if measure.observed > self.observed_facts:
                 raise ValueError("An observed measure count exceeds the observed facts")
-        if self.ratio_observed_weeks is not None and self.ratio_observed_weeks > self.observed_facts:
+        if (
+            self.ratio_observed_weeks is not None
+            and self.ratio_observed_weeks > self.observed_facts
+        ):
             raise ValueError("A ratio week count exceeds the observed facts")
         return self
 
@@ -491,7 +515,9 @@ class ChartResult(_QueryResponseContract):
     metric_coverage: MeasureCoverage | None = None
 
     @model_serializer(mode="wrap")
-    def serialize_chart(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+    def serialize_chart(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
         """Omit absent additive metadata without changing the V1 defaults."""
         values: dict[str, object] = handler(self)
         if self.comparable_ytd is None:
@@ -508,8 +534,11 @@ class ChartResult(_QueryResponseContract):
     def limit_carries_no_payload(self) -> "ChartResult":
         if self.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
             if (
-                self.rows or self.comparisons or self.annotations
-                or self.scatter_points or self.scatter_summaries
+                self.rows
+                or self.comparisons
+                or self.annotations
+                or self.scatter_points
+                or self.scatter_summaries
                 or self.comparable_ytd is not None
                 or self.segment_order is not None
                 or self.profile_scatter is not None
@@ -543,11 +572,17 @@ class QueryWeekScope(QueryContract):
 
 
 def _validate_prior_period(
-    start: date | None, end: date | None, reason: DashboardQueryValueReason | None,
+    start: date | None,
+    end: date | None,
+    reason: DashboardQueryValueReason | None,
 ) -> None:
     if start is not None and end is not None and reason is None:
         return
-    if start is None and end is None and reason == DashboardQueryValueReason.MISSING_ISO_WEEK:
+    if (
+        start is None
+        and end is None
+        and reason == DashboardQueryValueReason.MISSING_ISO_WEEK
+    ):
         return
     raise ValueError("prior period requires both dates or MISSING_ISO_WEEK")
 
@@ -577,7 +612,9 @@ class QueryScope(QueryContract):
             value is not None
             for value in (self.prior_date_start, self.prior_date_end, self.prior_reason)
         ):
-            _validate_prior_period(self.prior_date_start, self.prior_date_end, self.prior_reason)
+            _validate_prior_period(
+                self.prior_date_start, self.prior_date_end, self.prior_reason
+            )
         return self
 
 
@@ -686,7 +723,9 @@ class DashboardPackageQueryResponse(_QueryResponseContract):
     entity_scope: QueryEntityScope | None = None
 
     @model_serializer(mode="wrap")
-    def serialize_response(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+    def serialize_response(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
         """Echo the shared market scope once, without changing V1 results."""
         values: dict[str, object] = handler(self)
         if self.entity_scope is None:

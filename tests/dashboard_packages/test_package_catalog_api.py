@@ -49,7 +49,9 @@ class TestAdminSuccess:
     async def test_admin_query_search_and_bounds(
         self, authenticated_client: AsyncClient
     ) -> None:
-        matched = await authenticated_client.get(CATALOG_PATH, params={"q": "  THEISS "})
+        matched = await authenticated_client.get(
+            CATALOG_PATH, params={"q": "  THEISS "}
+        )
         assert matched.status_code == status.HTTP_200_OK
         assert [item["key"] for item in matched.json()["items"]] == ["theiss"]
         paged = await authenticated_client.get(
@@ -70,7 +72,9 @@ class TestAuthorization:
     async def test_non_admin_is_refused(
         self, async_client: AsyncClient, async_db_session, role: UserRole
     ) -> None:
-        token = await _token_for(async_db_session, f"catalog_{role.value}@example.com", role)
+        token = await _token_for(
+            async_db_session, f"catalog_{role.value}@example.com", role
+        )
         response = await async_client.get(
             CATALOG_PATH, headers={"Authorization": f"Bearer {token}"}
         )

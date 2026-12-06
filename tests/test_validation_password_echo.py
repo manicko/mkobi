@@ -71,7 +71,9 @@ def _capture_handler_records() -> Iterator[list[logging.LogRecord]]:
 def _error_entries(body: dict) -> list[dict]:
     """Return the field-level error entries from a 422 response body."""
     errors = body.get("errors")
-    assert isinstance(errors, list), "the validation response must carry an errors array"
+    assert isinstance(errors, list), (
+        "the validation response must carry an errors array"
+    )
     return errors
 
 
@@ -119,7 +121,9 @@ class TestValidationPasswordNotEchoed:
         assert response.status_code == 422
         assert records, "the validation handler must log the failure"
 
-        leaked = [record for record in records if _SENTINEL_PASSWORD in record.getMessage()]
+        leaked = [
+            record for record in records if _SENTINEL_PASSWORD in record.getMessage()
+        ]
         assert leaked == [], (
             "the validation log record must not carry the submitted password: "
             f"{[record.getMessage() for record in leaked]}"
@@ -146,9 +150,7 @@ class TestValidationPasswordNotEchoed:
 
         assert response.status_code == 422
         assert _SENTINEL_PASSWORD not in response.text
-        assert not any(
-            _SENTINEL_PASSWORD in record.getMessage() for record in records
-        )
+        assert not any(_SENTINEL_PASSWORD in record.getMessage() for record in records)
 
     async def test_change_password_payload_not_echoed(
         self, authenticated_client: AsyncClient
@@ -173,8 +175,7 @@ class TestValidationPasswordNotEchoed:
         assert response.status_code == 422
         assert _SENTINEL_NEW_PASSWORD not in response.text
         assert not any(
-            _SENTINEL_NEW_PASSWORD in record.getMessage()
-            for record in records
+            _SENTINEL_NEW_PASSWORD in record.getMessage() for record in records
         )
 
     async def test_error_shape_keeps_loc_msg_type(

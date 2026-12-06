@@ -108,9 +108,7 @@ class IngestionBatchReconciler:
             )
             timeout_seconds = int(deadline - now_mono)
             generation, job_id = batch.generation, batch.job_id
-        await ensure_batch_delivery(
-            batch_id, generation, job_id, timeout_seconds
-        )
+        await ensure_batch_delivery(batch_id, generation, job_id, timeout_seconds)
 
     async def recover(
         self, candidate: IngestionBatch, maker: async_sessionmaker[AsyncSession]

@@ -83,7 +83,9 @@ ENTITY_SCOPE = {"dimension_mode": "brand", "entity_ids": []}
 PACKAGES_PATH = "/dashboards/packages"
 BATCHES_PATH = "/dashboards/{dashboard_id}/ingestion-batches"
 BATCH_PATH = "/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
-MEMBER_PATH = "/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}"
+MEMBER_PATH = (
+    "/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}"
+)
 FINALIZE_PATH = "/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize"
 LOAD_PATH = "/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load"
 CANCEL_PATH = "/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel"
@@ -174,7 +176,9 @@ class BatchApi:
         except ValueError:
             return None
 
-    def _require(self, response: httpx.Response, expected: int, what: str) -> dict[str, Any]:
+    def _require(
+        self, response: httpx.Response, expected: int, what: str
+    ) -> dict[str, Any]:
         body = self._body(response)
         if response.status_code != expected or not isinstance(body, dict):
             raise RehearsalRefused(
@@ -185,7 +189,8 @@ class BatchApi:
     async def login(self, username: str, password: str) -> str:
         """Authenticate for real: the route verifies the stored hash and mints a JWT."""
         response = await self.client.post(
-            "/auth/login", json={"email": username, "password": password},
+            "/auth/login",
+            json={"email": username, "password": password},
         )
         body = self._require(response, 200, "login")
         token = body.get("access_token")
@@ -200,13 +205,18 @@ class BatchApi:
         managed dashboard carries the ingestion routes recipe 8 drives.
         """
         preview = await self.client.post(
-            f"{PACKAGES_PATH}/theiss/preview", json={}, headers=self._bearer(token),
+            f"{PACKAGES_PATH}/theiss/preview",
+            json={},
+            headers=self._bearer(token),
         )
         preview_body = self._require(preview, 200, "package preview")
         if preview_body.get("requires_acknowledgement"):
-            raise RehearsalRefused("the package would invalidate retained data on a new target")
+            raise RehearsalRefused(
+                "the package would invalidate retained data on a new target"
+            )
         applied = await self.client.post(
-            f"{PACKAGES_PATH}/theiss/apply", json={"name": name},
+            f"{PACKAGES_PATH}/theiss/apply",
+            json={"name": name},
             headers=self._bearer(token),
         )
         body = self._require(applied, 200, "package apply")
@@ -215,31 +225,47 @@ class BatchApi:
         return UUID(str(body["dashboard_id"]))
 
     async def create_batch(
-        self, token: str, dashboard_id: UUID, filenames: Sequence[str],
+        self,
+        token: str,
+        dashboard_id: UUID,
+        filenames: Sequence[str],
     ) -> dict[str, Any]:
         """Declare the members up front; the API answers 201 ``BatchStatus``."""
         response = await self.client.post(
             BATCHES_PATH.format(dashboard_id=dashboard_id),
-            json={"members": [{"filename": name, "extension": "csv"} for name in filenames]},
+            json={
+                "members": [
+                    {"filename": name, "extension": "csv"} for name in filenames
+                ]
+            },
             headers=self._bearer(token),
         )
         return self._require(response, 201, "batch creation")
 
     async def upload_member(
-        self, token: str, dashboard_id: UUID, batch_id: str, member_id: str,
-        filename: str, payload: bytes,
+        self,
+        token: str,
+        dashboard_id: UUID,
+        batch_id: str,
+        member_id: str,
+        filename: str,
+        payload: bytes,
     ) -> dict[str, Any]:
         """Stream one member; the filename is display text, the body is the file."""
         response = await self.client.put(
             MEMBER_PATH.format(
-                dashboard_id=dashboard_id, batch_id=batch_id, member_id=member_id,
+                dashboard_id=dashboard_id,
+                batch_id=batch_id,
+                member_id=member_id,
             ),
             files={"file": (filename, payload, "text/csv")},
             headers=self._bearer(token),
         )
         return self._require(response, 200, "member upload")
 
-    async def finalize(self, token: str, dashboard_id: UUID, batch_id: str) -> dict[str, Any]:
+    async def finalize(
+        self, token: str, dashboard_id: UUID, batch_id: str
+    ) -> dict[str, Any]:
         """Accept the admission; answers 202 before the worker consumes it."""
         response = await self.client.post(
             FINALIZE_PATH.format(dashboard_id=dashboard_id, batch_id=batch_id),
@@ -248,8 +274,12 @@ class BatchApi:
         return self._require(response, 202, "finalize")
 
     async def load(
-        self, token: str, dashboard_id: UUID, batch_id: str,
-        generation: int, warning_revision: int,
+        self,
+        token: str,
+        dashboard_id: UUID,
+        batch_id: str,
+        generation: int,
+        warning_revision: int,
     ) -> dict[str, Any]:
         """Accept exactly one observed warning tuple; answers 202."""
         response = await self.client.post(
@@ -259,7 +289,9 @@ class BatchApi:
         )
         return self._require(response, 202, "load")
 
-    async def cancel(self, token: str, dashboard_id: UUID, batch_id: str) -> dict[str, Any]:
+    async def cancel(
+        self, token: str, dashboard_id: UUID, batch_id: str
+    ) -> dict[str, Any]:
         """Cancel a live batch; answers 200 ``cancelled``."""
         response = await self.client.post(
             CANCEL_PATH.format(dashboard_id=dashboard_id, batch_id=batch_id),
@@ -267,7 +299,9 @@ class BatchApi:
         )
         return self._require(response, 200, "cancel")
 
-    async def status(self, token: str, dashboard_id: UUID, batch_id: str) -> dict[str, Any]:
+    async def status(
+        self, token: str, dashboard_id: UUID, batch_id: str
+    ) -> dict[str, Any]:
         """Read the authoritative per-member states, counts and revisions."""
         response = await self.client.get(
             BATCH_PATH.format(dashboard_id=dashboard_id, batch_id=batch_id),
@@ -278,13 +312,17 @@ class BatchApi:
     async def clear(self, token: str, dashboard_id: UUID) -> dict[str, Any]:
         """Delete the dashboard's data only; answers ``BatchClearResult``."""
         response = await self.client.delete(
-            CLEAR_PATH.format(dashboard_id=dashboard_id), headers=self._bearer(token),
+            CLEAR_PATH.format(dashboard_id=dashboard_id),
+            headers=self._bearer(token),
         )
         return self._require(response, 200, "clear")
 
     async def query_generation(
-        self, token: str, dashboard_id: UUID,
-        chart_ids: Sequence[str] | None, audience: str | None = None,
+        self,
+        token: str,
+        dashboard_id: UUID,
+        chart_ids: Sequence[str] | None,
+        audience: str | None = None,
         options: Sequence[Mapping[str, Any]] = (),
         expected: Mapping[str, Any] | None = None,
     ) -> tuple[int, dict[str, Any]]:
@@ -305,7 +343,8 @@ class BatchApi:
         if expected is not None:
             request["expected_generation"] = dict(expected)
         response = await self.client.post(
-            QUERY_PATH.format(dashboard_id=dashboard_id), json=request,
+            QUERY_PATH.format(dashboard_id=dashboard_id),
+            json=request,
             headers=self._bearer(token),
         )
         body = self._body(response)
@@ -384,8 +423,13 @@ async def settle(
     if drive is not None:
         await drive(batch_id, generation)
     return await poll_status(
-        api, token, dashboard_id, batch_id,
-        until=until, budget=budget, allow=allow,
+        api,
+        token,
+        dashboard_id,
+        batch_id,
+        until=until,
+        budget=budget,
+        allow=allow,
     )
 
 
@@ -562,9 +606,13 @@ class QueryObservation:
     def from_body(cls, status: int, body: Mapping[str, Any]) -> QueryObservation:
         generation = body.get("generation")
         if status != 200 or not isinstance(generation, dict):
-            raise RehearsalRefused(f"the managed query answered {status}: {str(body)[:300]}")
+            raise RehearsalRefused(
+                f"the managed query answered {status}: {str(body)[:300]}"
+            )
         if not generation.get("fingerprint"):
-            raise RehearsalRefused("the managed query answered without a generation fingerprint")
+            raise RehearsalRefused(
+                "the managed query answered without a generation fingerprint"
+            )
         return cls(
             status=status,
             published_revision=generation.get("published_revision"),
@@ -672,8 +720,12 @@ async def upload_and_finalize(
         )
     for member, payload in zip(members, payloads, strict=True):
         await api.upload_member(
-            token, dashboard_id, batch_id, str(member["id"]),
-            str(member["filename"]), payload,
+            token,
+            dashboard_id,
+            batch_id,
+            str(member["id"]),
+            str(member["filename"]),
+            payload,
         )
     finalized = await api.finalize(token, dashboard_id, batch_id)
     return {**finalized, "id": batch_id}
@@ -696,12 +748,23 @@ async def publish(
     """
     payloads = member_payloads(dates, scenario_)
     finalized = await upload_and_finalize(
-        api, token, dashboard_id, scenario_.filenames, payloads,
+        api,
+        token,
+        dashboard_id,
+        scenario_.filenames,
+        payloads,
     )
     batch_id = str(finalized["id"])
     completed = await settle(
-        api, token, dashboard_id, batch_id, int(finalized["generation"]),
-        until="completed", budget=budgets.completed, allow=LIVE_STATUSES, drive=deliver,
+        api,
+        token,
+        dashboard_id,
+        batch_id,
+        int(finalized["generation"]),
+        until="completed",
+        budget=budgets.completed,
+        allow=LIVE_STATUSES,
+        drive=deliver,
     )
     result = completed.get("result") or {}
     counts = result.get("counts") or {}
@@ -709,7 +772,9 @@ async def publish(
         batch_id=batch_id,
         first_generation=int(finalized["generation"]),
         final_generation=int(completed["generation"]),
-        statuses=tuple(_summarize((observed_status(finalized), observed_status(completed)))),
+        statuses=tuple(
+            _summarize((observed_status(finalized), observed_status(completed)))
+        ),
         member_statuses=tuple(str(member["status"]) for member in completed["members"]),
         counts={key: int(value) for key, value in counts.items()},
         published_revision=result.get("published_revision"),
@@ -734,13 +799,23 @@ async def await_confirmation(
     """
     payloads = member_payloads(dates, scenario_)
     finalized = await upload_and_finalize(
-        api, token, dashboard_id, scenario_.filenames, payloads,
+        api,
+        token,
+        dashboard_id,
+        scenario_.filenames,
+        payloads,
     )
     batch_id = str(finalized["id"])
     warned = await settle(
-        api, token, dashboard_id, batch_id, int(finalized["generation"]),
-        until="awaiting_confirmation", budget=budgets.confirmation,
-        allow=LIVE_STATUSES, drive=deliver,
+        api,
+        token,
+        dashboard_id,
+        batch_id,
+        int(finalized["generation"]),
+        until="awaiting_confirmation",
+        budget=budgets.confirmation,
+        allow=LIVE_STATUSES,
+        drive=deliver,
     )
     if warned.get("warning_revision") is None:
         raise RehearsalRefused("the confirmation status carries no warning revision")
@@ -778,7 +853,9 @@ async def retained_state(
 
 
 async def discover_audience(
-    api: BatchApi, token: str, dashboard_id: UUID,
+    api: BatchApi,
+    token: str,
+    dashboard_id: UUID,
 ) -> str:
     """The audience a reconciliation query may name.
 
@@ -787,12 +864,15 @@ async def discover_audience(
     first value the package observed.
     """
     status, body = await api.query_generation(
-        token, dashboard_id, (), options=(
-            {"control_id": AUDIENCE_CONTROL, "offset": 0, "limit": 1},
-        ),
+        token,
+        dashboard_id,
+        (),
+        options=({"control_id": AUDIENCE_CONTROL, "offset": 0, "limit": 1},),
     )
     if status != 200:
-        raise RehearsalRefused(f"the options discovery answered {status}: {str(body)[:300]}")
+        raise RehearsalRefused(
+            f"the options discovery answered {status}: {str(body)[:300]}"
+        )
     audiences = _option_values(body, AUDIENCE_CONTROL)
     if not audiences:
         raise RehearsalRefused("the package served no audience option to query with")
@@ -800,21 +880,30 @@ async def discover_audience(
 
 
 async def served_charts(
-    api: BatchApi, token: str, dashboard_id: UUID, audience: str,
+    api: BatchApi,
+    token: str,
+    dashboard_id: UUID,
+    audience: str,
 ) -> tuple[str, ...]:
     """The chart ids the published data serves, in the package's own order."""
     status, body = await api.query_generation(token, dashboard_id, None, audience)
     if status != 200:
-        raise RehearsalRefused(f"the all-charts query answered {status}: {str(body)[:300]}")
+        raise RehearsalRefused(
+            f"the all-charts query answered {status}: {str(body)[:300]}"
+        )
     ids = tuple(package_chart_id(chart) for chart in body.get("charts") or [])
     if not ids:
-        raise RehearsalRefused("the published data served no chart to reconcile against")
+        raise RehearsalRefused(
+            "the published data served no chart to reconcile against"
+        )
     return ids
 
 
 def package_chart_id(chart: Mapping[str, Any]) -> str:
     """A chart's public identifier, under whichever name the contract uses."""
-    return str(chart.get("chart_id") or chart.get("package_chart_id") or chart.get("id"))
+    return str(
+        chart.get("chart_id") or chart.get("package_chart_id") or chart.get("id")
+    )
 
 
 def _option_values(body: Mapping[str, Any], control_id: str) -> list[str]:
@@ -865,12 +954,19 @@ async def rehearse(
 
     token = await api.login(username, password)
     dashboard_id = existing_dashboard or await api.create_owned_dashboard(
-        token, own_name,
+        token,
+        own_name,
     )
     notify(BatchPhase.CREATED, f"dashboard {dashboard_id}")
 
     first = await publish(
-        api, token, dashboard_id, scenario_.first, scenario_, budgets, deliver,
+        api,
+        token,
+        dashboard_id,
+        scenario_.first,
+        scenario_,
+        budgets,
+        deliver,
     )
     # The audience and the chart ids exist only once something is published: a
     # fresh dashboard serves neither, so they are read after the first round.
@@ -879,7 +975,11 @@ async def rehearse(
     notify(BatchPhase.COMPLETED, f"two-member publication r={first.published_revision}")
 
     baseline, baseline_query = await retained_state(
-        api, token, dashboard_id, chart_ids, audience,
+        api,
+        token,
+        dashboard_id,
+        chart_ids,
+        audience,
     )
     if baseline_query.published_revision != first.published_revision:
         raise RehearsalRefused(
@@ -888,7 +988,13 @@ async def rehearse(
         )
 
     batch_id, warned = await await_confirmation(
-        api, token, dashboard_id, scenario_.overlap, scenario_, budgets, deliver,
+        api,
+        token,
+        dashboard_id,
+        scenario_.overlap,
+        scenario_,
+        budgets,
+        deliver,
     )
     notify(BatchPhase.CONFIRMATION, f"batch {batch_id} g={warned['generation']}")
     cancelled = await api.cancel(token, dashboard_id, batch_id)
@@ -897,7 +1003,11 @@ async def rehearse(
             f"the cancel answered {cancelled.get('status')!r}, expected 'cancelled'"
         )
     after_cancel, after_cancel_query = await retained_state(
-        api, token, dashboard_id, chart_ids, audience,
+        api,
+        token,
+        dashboard_id,
+        chart_ids,
+        audience,
     )
     fence = CancelledOverlap(
         batch_id=batch_id,
@@ -922,13 +1032,22 @@ async def rehearse(
     notify(BatchPhase.CANCELLED, f"fence held at r={fence.published_revision_after}")
 
     second_id, second_warned = await await_confirmation(
-        api, token, dashboard_id, scenario_.overlap, scenario_, budgets, deliver,
+        api,
+        token,
+        dashboard_id,
+        scenario_.overlap,
+        scenario_,
+        budgets,
+        deliver,
     )
     if second_id == batch_id:
         raise RehearsalRefused("the load movement must submit its own overlap batch")
     loaded_answer = await api.load(
-        token, dashboard_id, second_id,
-        int(second_warned["generation"]), int(second_warned["warning_revision"]),
+        token,
+        dashboard_id,
+        second_id,
+        int(second_warned["generation"]),
+        int(second_warned["warning_revision"]),
     )
     if int(loaded_answer["generation"]) != int(second_warned["generation"]) + 1:
         raise RehearsalRefused(
@@ -936,18 +1055,31 @@ async def rehearse(
             f"{second_warned['generation']} -> {loaded_answer['generation']}"
         )
     completed = await settle(
-        api, token, dashboard_id, second_id, int(loaded_answer["generation"]),
-        until="completed", budget=budgets.completed, allow=LIVE_STATUSES, drive=deliver,
+        api,
+        token,
+        dashboard_id,
+        second_id,
+        int(loaded_answer["generation"]),
+        until="completed",
+        budget=budgets.completed,
+        allow=LIVE_STATUSES,
+        drive=deliver,
     )
     after_load, after_load_query = await retained_state(
-        api, token, dashboard_id, chart_ids, audience,
+        api,
+        token,
+        dashboard_id,
+        chart_ids,
+        audience,
     )
     loaded = LoadedOverlap(
         batch_id=second_id,
         status=observed_status(completed),
         observed_generation=int(second_warned["generation"]),
         observed_warning_revision=second_warned.get("warning_revision"),
-        incoming_dates=tuple(str(day) for day in second_warned.get("incoming_dates") or ()),
+        incoming_dates=tuple(
+            str(day) for day in second_warned.get("incoming_dates") or ()
+        ),
         statuses=tuple(_summarize(("awaiting_confirmation", "queued", "completed"))),
         published_revision_before=fence.published_revision_after,
         published_revision_after=after_load_query.published_revision,
@@ -970,14 +1102,21 @@ async def rehearse(
     cleared = await api.clear(token, dashboard_id)
     data_state = cleared.get("data_state") or {}
     stale_status, stale_body = await api.query_generation(
-        token, dashboard_id, chart_ids, audience, expected=reference.projection(),
+        token,
+        dashboard_id,
+        chart_ids,
+        audience,
+        expected=reference.projection(),
     )
     if stale_status != 409:
         raise RehearsalRefused(
             f"the stale-generation request answered {stale_status}, expected 409"
         )
     after_clear_status, after_clear_body = await api.query_generation(
-        token, dashboard_id, chart_ids, audience,
+        token,
+        dashboard_id,
+        chart_ids,
+        audience,
     )
     after_clear = QueryObservation.from_body(after_clear_status, after_clear_body)
     if after_clear.reset_epoch != int(data_state.get("reset_epoch", -1)):

@@ -67,16 +67,12 @@ async def _cleanup(
             )
         )
         await session.execute(
-            delete(DashboardAccess).where(
-                DashboardAccess.dashboard_id == dashboard_id
-            )
+            delete(DashboardAccess).where(DashboardAccess.dashboard_id == dashboard_id)
         )
         await session.execute(delete(Dashboard).where(Dashboard.id == dashboard_id))
     if filter_id is not None:
         await session.execute(
-            delete(dashboard_filters).where(
-                dashboard_filters.c.filter_id == filter_id
-            )
+            delete(dashboard_filters).where(dashboard_filters.c.filter_id == filter_id)
         )
         await session.execute(delete(Filter).where(Filter.id == filter_id))
     for user_id in user_ids:
@@ -84,9 +80,7 @@ async def _cleanup(
     await session.commit()
 
 
-async def _seed_dashboard_and_filter(
-    async_db_session, owner_id
-):
+async def _seed_dashboard_and_filter(async_db_session, owner_id):
     """Create one dashboard and one filter, flushed but not committed."""
     dashboard_repo = DashboardRepository()
     filter_repo = FilterRepository()
@@ -205,7 +199,10 @@ class TestBindFilterAudience:
 
     @pytest.mark.asyncio
     async def test_missing_dashboard_returns_404_for_an_administrator(
-        self, authenticated_client: AsyncClient, async_db_session, async_session_maker,
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
         test_user: dict,
     ) -> None:
         """An administrator binding on a non-existent dashboard gets 404, not a 500."""
@@ -232,7 +229,10 @@ class TestBindFilterAudience:
 
     @pytest.mark.asyncio
     async def test_missing_filter_returns_404(
-        self, authenticated_client: AsyncClient, async_db_session, async_session_maker,
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
         test_user: dict,
     ) -> None:
         """An administrator binding a non-existent filter gets 404 FILTER_NOT_FOUND."""

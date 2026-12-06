@@ -553,7 +553,14 @@ class TestAggregationService:
         ("metric_agg", "expected_values"),
         [
             ("median", {"A": 125.0, "B": 225.0, "C": 325.0}),
-            ("std", {"A": 35.35533905932738, "B": 35.35533905932738, "C": 35.35533905932738}),
+            (
+                "std",
+                {
+                    "A": 35.35533905932738,
+                    "B": 35.35533905932738,
+                    "C": 35.35533905932738,
+                },
+            ),
             ("var", {"A": 1250.0, "B": 1250.0, "C": 1250.0}),
             ("first", {"A": 100, "B": 200, "C": 300}),
             ("last", {"A": 150, "B": 250, "C": 350}),
@@ -588,7 +595,9 @@ class TestAggregationService:
         by_category = {r["dims"]["category"]: r["metrics"] for r in results}
         for category, expected in expected_values.items():
             # The key keeps the requested name and the value is that function's.
-            assert by_category[category][f"sales_{metric_agg}"] == pytest.approx(expected)
+            assert by_category[category][f"sales_{metric_agg}"] == pytest.approx(
+                expected
+            )
 
     async def test_aggregate_for_dashboard_unknown_agg_falls_back_to_sum(
         self, aggregation_service, sample_dataframe
@@ -676,7 +685,9 @@ class TestAggregationService:
 
         # group_by does not guarantee row order, so compare by category.
         enum_by_category = {r["dims"]["category"]: r["metrics"] for r in enum_results}
-        string_by_category = {r["dims"]["category"]: r["metrics"] for r in string_results}
+        string_by_category = {
+            r["dims"]["category"]: r["metrics"] for r in string_results
+        }
         assert enum_by_category == string_by_category
         expected = {"A": 125.0, "B": 225.0, "C": 325.0}
         for category, metrics in enum_by_category.items():
@@ -826,9 +837,7 @@ class TestCoerceDimValue:
         """T10: a plain string is returned as-is."""
         assert _coerce_dim_value("North") == "North"
 
-    async def test_extract_filter_values_skips_none(
-        self, aggregation_service
-    ) -> None:
+    async def test_extract_filter_values_skips_none(self, aggregation_service) -> None:
         """T11: null dims are excluded; no ``TypeError``; no ``"None"`` string.
 
         The mixed set would raise ``TypeError`` in ``sorted()`` if the ``None``
@@ -861,9 +870,7 @@ class TestCoerceDimValue:
 
     def test_filter_value_type_annotation_is_unchanged(self) -> None:
         """T11: the declared return type is unchanged (no ``FilterValue`` widening)."""
-        hints = typing.get_type_hints(
-            AggregationService.extract_filter_values
-        )
+        hints = typing.get_type_hints(AggregationService.extract_filter_values)
         assert hints["return"] == dict[str, list[str | int | float | bool]]
 
 

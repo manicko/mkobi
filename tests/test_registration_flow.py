@@ -179,7 +179,10 @@ class TestRegistrationFlow:
         )
 
         # Should return 200 with empty data (no data uploaded yet) or 404 for no data
-        assert data_response.status_code in (status.HTTP_200_OK, status.HTTP_404_NOT_FOUND)
+        assert data_response.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_404_NOT_FOUND,
+        )
 
 
 class TestRegistrationFlowEdgeCases:

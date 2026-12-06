@@ -13,16 +13,17 @@ import inspect
 import time
 
 import pytest
+import redis.exceptions
+
+from mkobi.config import Settings, clear_config_cache
 
 # Captured at import time, before the autouse fixture can patch the module.
 # A monkeypatch.undo() or importlib.reload would leave the module object
 # inconsistent for later tests in the session, so neither is used.
-from mkobi.core.redis_client import get_async_redis_client as _real_async_factory
-from mkobi.core.redis_client import get_redis_client as _real_sync_factory
-
-import redis.exceptions
-
-from mkobi.config import Settings, clear_config_cache
+from mkobi.core.redis_client import (
+    get_async_redis_client as _real_async_factory,
+    get_redis_client as _real_sync_factory,
+)
 
 
 def _kwargs(client) -> dict:
@@ -178,9 +179,9 @@ class TestTimeoutIsBounded:
         magnitude below the undeclared eleven-attempt default this block
         removes, so it separates "bounded" from "hang".
         """
+        import redis.asyncio as aioredis
         from redis.asyncio.retry import Retry
         from redis.backoff import NoBackoff
-        import redis.asyncio as aioredis
 
         client = aioredis.Redis(
             host="10.255.255.1",

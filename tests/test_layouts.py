@@ -3,7 +3,6 @@
 import uuid
 
 import pytest
-
 from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import delete, func, select
@@ -25,6 +24,7 @@ class TestLayoutsAPI:
         """Test that creating layout requires admin role."""
         # Create viewer user
         from mkobi.db.repositories.user_repo import UserRepository
+
         user_repo = UserRepository()
         user = await user_repo.create(
             db=async_db_session,
@@ -36,6 +36,7 @@ class TestLayoutsAPI:
 
         # Login as viewer
         from mkobi.core.security import create_access_token
+
         token = create_access_token({"user_id": str(user.id), "email": user.email})
         viewer_client = authenticated_client
         viewer_client.headers["Authorization"] = f"Bearer {token}"
@@ -48,7 +49,10 @@ class TestLayoutsAPI:
         assert response.json()["code"] == ErrorCode.INSUFFICIENT_PERMISSIONS.value
 
     async def test_create_layout_admin_success(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test creating layout as admin (success)."""
         response = await authenticated_client.post(
@@ -92,7 +96,10 @@ class TestLayoutsAPI:
         pytest.fail(f"Layout {expected['id']} was absent from the admin listing")
 
     async def test_get_layout_by_id(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test getting layout by ID."""
         repo = LayoutRepository()
@@ -115,6 +122,7 @@ class TestLayoutsAPI:
         """Test that updating layout requires admin role."""
         # Create viewer user and layout
         from mkobi.db.repositories.user_repo import UserRepository
+
         user_repo = UserRepository()
         user = await user_repo.create(
             db=async_db_session,
@@ -134,6 +142,7 @@ class TestLayoutsAPI:
 
         # Login as viewer
         from mkobi.core.security import create_access_token
+
         token = create_access_token({"user_id": str(user.id), "email": user.email})
         viewer_client = authenticated_client
         viewer_client.headers["Authorization"] = f"Bearer {token}"
@@ -146,7 +155,10 @@ class TestLayoutsAPI:
         assert response.json()["code"] == ErrorCode.INSUFFICIENT_PERMISSIONS.value
 
     async def test_update_layout_admin_success(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test updating layout as admin (success)."""
         repo = LayoutRepository()
@@ -171,6 +183,7 @@ class TestLayoutsAPI:
         """Test that deleting layout requires admin role."""
         # Create viewer user and layout
         from mkobi.db.repositories.user_repo import UserRepository
+
         user_repo = UserRepository()
         user = await user_repo.create(
             db=async_db_session,
@@ -190,6 +203,7 @@ class TestLayoutsAPI:
 
         # Login as viewer
         from mkobi.core.security import create_access_token
+
         token = create_access_token({"user_id": str(user.id), "email": user.email})
         viewer_client = authenticated_client
         viewer_client.headers["Authorization"] = f"Bearer {token}"
@@ -218,7 +232,9 @@ class TestLayoutsAPI:
 
         try:
             async with async_session_maker() as before_delete:
-                assert await before_delete.get(layout_model.Layout, layout_id) is not None
+                assert (
+                    await before_delete.get(layout_model.Layout, layout_id) is not None
+                )
 
             response = await authenticated_client.delete(f"/layouts/{layout_id}")
             assert response.status_code == status.HTTP_204_NO_CONTENT
@@ -229,16 +245,21 @@ class TestLayoutsAPI:
             await async_db_session.rollback()
             async with async_session_maker() as cleanup_session:
                 await cleanup_session.execute(
-                    delete(layout_model.Layout).where(layout_model.Layout.id == layout_id)
+                    delete(layout_model.Layout).where(
+                        layout_model.Layout.id == layout_id
+                    )
                 )
                 await cleanup_session.commit()
 
     async def test_get_layout_requires_dashboard_access(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test that getting layout by ID requires dashboard access."""
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create a viewer user
         user_repo = UserRepository()
@@ -269,6 +290,7 @@ class TestLayoutsAPI:
 
         # Login as viewer (no access granted)
         from mkobi.core.security import create_access_token
+
         token = create_access_token({"user_id": str(viewer.id), "email": viewer.email})
         viewer_client = authenticated_client
         viewer_client.headers["Authorization"] = f"Bearer {token}"
@@ -280,7 +302,10 @@ class TestLayoutsAPI:
         assert "access" in json_response["detail"].lower()
 
     async def test_get_layout_orphaned_returns_404(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test that orphaned layout (no dashboard) returns 404 for non-admin."""
         from mkobi.db.repositories.user_repo import UserRepository
@@ -306,6 +331,7 @@ class TestLayoutsAPI:
 
         # Login as viewer
         from mkobi.core.security import create_access_token
+
         token = create_access_token({"user_id": str(viewer.id), "email": viewer.email})
         viewer_client = authenticated_client
         viewer_client.headers["Authorization"] = f"Bearer {token}"
@@ -315,12 +341,15 @@ class TestLayoutsAPI:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     async def test_get_layout_with_dashboard_access(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test that user with dashboard read access can get the layout."""
         from mkobi.db.repositories.access_repo import AccessRepository
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create a viewer user
         user_repo = UserRepository()
@@ -361,6 +390,7 @@ class TestLayoutsAPI:
 
         # Login as viewer
         from mkobi.core.security import create_access_token
+
         token = create_access_token({"user_id": str(viewer.id), "email": viewer.email})
         viewer_client = authenticated_client
         viewer_client.headers["Authorization"] = f"Bearer {token}"
@@ -372,7 +402,10 @@ class TestLayoutsAPI:
         assert data["id"] == str(layout.id)
 
     async def test_get_layout_admin_can_access_any(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test that admin can access any layout including orphaned ones."""
         # Create an orphaned layout
@@ -467,7 +500,10 @@ class TestLayoutsAPI:
     # --- Validation error tests ---
 
     async def test_create_layout_missing_name_returns_422(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test that creating layout without name returns validation error 422."""
         response = await authenticated_client.post(
@@ -489,7 +525,10 @@ class TestLayoutsAPI:
         assert len(name_errors) > 0, "Expected validation error for 'name' field"
 
     async def test_create_layout_missing_definition_returns_422(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test that creating layout without definition returns validation error 422."""
         response = await authenticated_client.post(
@@ -508,10 +547,15 @@ class TestLayoutsAPI:
         assert isinstance(errors, list)
         # Find the error for the 'definition' field
         definition_errors = [e for e in errors if "definition" in e.get("loc", [])]
-        assert len(definition_errors) > 0, "Expected validation error for 'definition' field"
+        assert len(definition_errors) > 0, (
+            "Expected validation error for 'definition' field"
+        )
 
     async def test_create_layout_duplicate_name_returns_409(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """A duplicate layout name answers 409, not 500 or 422.
 
@@ -546,7 +590,10 @@ class TestLayoutsAPI:
         assert "already exists" in data["detail"].lower()
 
     async def test_duplicate_name_409_leaves_session_usable(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """A 409 must not poison the session for the next request.
 
@@ -579,7 +626,10 @@ class TestLayoutsAPI:
         assert isinstance(follow_up.json(), list)
 
     async def test_update_layout_rename_onto_existing_name_returns_409(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Renaming a layout onto an existing name answers 409, not 500 or 422."""
         repo = LayoutRepository()
@@ -657,4 +707,3 @@ class TestLayoutsAPI:
                     delete(layout_model.Layout).where(layout_model.Layout.name == name)
                 )
                 await cleanup_session.commit()
-

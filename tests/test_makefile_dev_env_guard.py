@@ -89,7 +89,9 @@ def _run_pwsh(script: str, workdir: Path) -> subprocess.CompletedProcess[str]:
 def _assert_dev_env_harness() -> str:
     """Return a harness that defines the shipping Assert-DevEnv and its constants."""
     source = _read_makefile()
-    func = _slice_block(source, "function Assert-DevEnv", "\nfunction Assert-DumpArtefact")
+    func = _slice_block(
+        source, "function Assert-DevEnv", "\nfunction Assert-DumpArtefact"
+    )
     return f"{_constants(source)}\n{func}\n"
 
 
@@ -388,8 +390,7 @@ def test_invoke_up_reports_restarting_as_startup_crash(tmp_path: Path) -> None:
 def test_invoke_up_reports_nonzero_exit_as_startup_crash(tmp_path: Path) -> None:
     """An ``Exited (1)`` service is a startup crash, not a slow start."""
     script = _invoke_up_failing_with_status(
-        "NAME                 STATUS\n"
-        "mkobi-app-1          Exited (1) 3 seconds ago\n"
+        "NAME                 STATUS\nmkobi-app-1          Exited (1) 3 seconds ago\n"
     )
     result = _run_pwsh(script, tmp_path)
     combined = result.stdout + result.stderr
@@ -417,8 +418,7 @@ def test_invoke_up_reports_unreadable_status(tmp_path: Path) -> None:
 def test_invoke_up_propagates_up_exit_code(tmp_path: Path) -> None:
     """The caller gets ``up``'s own exit code, not a hard-coded 1."""
     script = _invoke_up_failing_with_status(
-        "NAME                 STATUS\n"
-        "mkobi-app-1          Up 30 seconds (healthy)\n",
+        "NAME                 STATUS\nmkobi-app-1          Up 30 seconds (healthy)\n",
         up_exit=2,
     )
     result = _run_pwsh(script, tmp_path)

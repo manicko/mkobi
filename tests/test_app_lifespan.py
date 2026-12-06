@@ -8,10 +8,10 @@ started here, so a stranded ``uploaded`` row recovers on a tick, not only on a
 restart.
 """
 
+import asyncio
 import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import asyncio
 import pytest
 
 import mkobi.app as app_module
@@ -67,7 +67,10 @@ class TestLifespanTeardown:
         orphan_repair = AsyncMock()
 
         with patch.object(app_module, "DatabaseStarter", return_value=starter):
-            with patch("mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed", new=orphan_repair):
+            with patch(
+                "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                new=orphan_repair,
+            ):
                 with patch.object(
                     app_module,
                     "start_stale_processing_cleanup_task",
@@ -110,7 +113,10 @@ class TestLifespanLeaseGuard:
             with patch.object(
                 app_module, "get_async_redis_client", return_value=_FreeRedis()
             ):
-                with patch("mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed", new=orphan_repair):
+                with patch(
+                    "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                    new=orphan_repair,
+                ):
                     with patch.object(app_module, "dispose_engine", new=dispose):
                         with patch.object(
                             app_module,
@@ -144,7 +150,10 @@ class TestLifespanLeaseGuard:
             with patch.object(
                 app_module, "get_async_redis_client", return_value=_UnreachableRedis()
             ):
-                with patch("mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed", new=orphan_repair):
+                with patch(
+                    "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                    new=orphan_repair,
+                ):
                     with patch.object(app_module, "dispose_engine", new=dispose):
                         with patch.object(
                             app_module,
@@ -187,7 +196,10 @@ class TestLifespanLeaseGuard:
             with patch.object(
                 app_module, "get_async_redis_client", return_value=holder_client
             ):
-                with patch("mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed", new=orphan_repair):
+                with patch(
+                    "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                    new=orphan_repair,
+                ):
                     with patch.object(app_module, "dispose_engine", new=dispose):
                         with patch.object(
                             app_module,
@@ -234,7 +246,10 @@ class TestLifespanTeardownFailIsolation:
                     "release",
                     new=AsyncMock(side_effect=RuntimeError("release blew up")),
                 ):
-                    with patch("mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed", new=orphan_repair):
+                    with patch(
+                        "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                        new=orphan_repair,
+                    ):
                         with patch.object(app_module, "dispose_engine", new=dispose):
                             with patch.object(
                                 app_module,
@@ -428,9 +443,7 @@ class TestStartupFailureTerminates:
                     "release",
                     new=AsyncMock(side_effect=RuntimeError("release blew up")),
                 ):
-                    with patch.object(
-                        app_module, "dispose_engine", new=disposing
-                    ):
+                    with patch.object(app_module, "dispose_engine", new=disposing):
                         with patch.object(
                             app_module,
                             "close_async_redis_client",
@@ -745,5 +758,3 @@ class _HeldRedis:
 
     async def aclose(self) -> None:
         pass
-
-

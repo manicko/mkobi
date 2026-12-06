@@ -23,7 +23,7 @@ from mkobi.config import ManagedBatchSettings, get_config
 from mkobi.data.processing.package_batch import prepare_batch
 from mkobi.db.models.ingestion_batch import IngestionBatchMember
 from mkobi.db.models.user import User
-from mkobi.models.enums import (IngestionMemberStatus, UserRole)
+from mkobi.models.enums import IngestionMemberStatus, UserRole
 from mkobi.models.ingestion_batch import (
     BatchStatus,
     blank_diagnostics_of,
@@ -60,7 +60,9 @@ def _member(prepared, ordinal: int):
         for item in prepared.members
         if item.member_id == prepared.members[ordinal].member_id
     )
-    assert member.preparation.blank_numeric_cells is not None, "a blank member owes diagnostics"
+    assert member.preparation.blank_numeric_cells is not None, (
+        "a blank member owes diagnostics"
+    )
     return member
 
 
@@ -126,7 +128,8 @@ def test_columns_are_capped_while_totals_stay_exact():
         affected_rows=1,
         blank_cells=51,
         columns=tuple(
-            BlankNumericCellColumn(header=f"H{index:02d}", count=1) for index in range(50)
+            BlankNumericCellColumn(header=f"H{index:02d}", count=1)
+            for index in range(50)
         ),
         samples=(),
         details_truncated=True,
@@ -177,7 +180,8 @@ def test_quoted_multiline_csv_counts_records_not_physical_lines(tmp_path):
     # while one record spans two physical lines.
     header = ";".join(source_row())
     plain = lambda record: ";".join(
-        f'"{record.get(name) or ""}"' if name == "targetAudience"
+        f'"{record.get(name) or ""}"'
+        if name == "targetAudience"
         else str(record.get(name) or "")
         for name in source_row()
     )
@@ -188,10 +192,14 @@ def test_quoted_multiline_csv_counts_records_not_physical_lines(tmp_path):
         plain(_row(RtgPerSum="5")),
     ])
     payload = (header + "\n" + body + "\n").encode("utf-8")
-    assert payload.count(b"\n") == 6, "the fixture spans more physical lines than records"
+    assert payload.count(b"\n") == 6, (
+        "the fixture spans more physical lines than records"
+    )
     admission, claim, staging = _bare_batch(tmp_path, [[source_row()]])
     staging.create_parent(admission.members[0].original_reference).write_bytes(payload)
-    result = prepare_batch(admission, claim, staging, ManagedBatchSettings(chunk_rows=2))
+    result = prepare_batch(
+        admission, claim, staging, ManagedBatchSettings(chunk_rows=2)
+    )
     diagnostics = _diagnostics(result.members[0])
     assert result.members[0].preparation.counts.source_rows == 4
     assert diagnostics["affected_rows"] == 3
@@ -209,9 +217,17 @@ def _bare_batch(tmp_path, member_rows):
 
 def test_multiple_blanks_on_one_record_count_once_per_record(tmp_path):
     """One affected record with four blank cells is 1 record and 4 cells."""
-    inputs, result = _prepare(tmp_path, [[_row(RtgPerSum=BLANK, sales_blank=None) | {
-        "SalesRtgPerSum": BLANK,
-    }]])
+    inputs, result = _prepare(
+        tmp_path,
+        [
+            [
+                _row(RtgPerSum=BLANK, sales_blank=None)
+                | {
+                    "SalesRtgPerSum": BLANK,
+                }
+            ]
+        ],
+    )
     diagnostics = _diagnostics(result.members[0])
     assert diagnostics["affected_rows"] == 1
     assert diagnostics["blank_cells"] == 5
@@ -248,7 +264,10 @@ def test_run_without_blanks_reports_no_diagnostics(tmp_path):
     """A clean run publishes no object at all, never an empty one."""
     inputs, result = _prepare(tmp_path, [[source_row(), source_row(RtgPerSum="5")]])
     assert result.members[0].preparation.blank_numeric_cells is None
-    assert blank_diagnostics_of(result.members[0].preparation.model_dump(mode="json")) is None
+    assert (
+        blank_diagnostics_of(result.members[0].preparation.model_dump(mode="json"))
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -281,7 +300,8 @@ def test_a_differently_cased_numeric_header_is_refused_not_diagnosed(tmp_path):
     body = ";".join(str(source_row(RtgPerSum=BLANK)[name]) for name in source_row())
     admission, claim, staging = _bare_batch(tmp_path, [[source_row()]])
     staging.create_parent(admission.members[0].original_reference).write_text(
-        header + "\n" + body + "\n", encoding="utf-8",
+        header + "\n" + body + "\n",
+        encoding="utf-8",
     )
     with pytest.raises(AppException) as raised:
         prepare_batch(admission, claim, staging, ManagedBatchSettings(chunk_rows=2))
@@ -289,6 +309,7 @@ def test_a_differently_cased_numeric_header_is_refused_not_diagnosed(tmp_path):
 
 
 # --- Persisted payload and status projection ---------------------------------
+
 
 def test_preparation_counts_invariant_survives_diagnostics(tmp_path):
     """Diagnostics are a separate counter beside the untouched row accounting."""
@@ -303,7 +324,12 @@ def test_preparation_counts_invariant_survives_diagnostics(tmp_path):
 
 
 def _legacy_payload() -> dict[str, int]:
-    return {"source_rows": 2, "eligible_rows": 1, "excluded_rows": 1, "aggregate_rows": 0}
+    return {
+        "source_rows": 2,
+        "eligible_rows": 1,
+        "excluded_rows": 1,
+        "aggregate_rows": 0,
+    }
 
 
 async def test_status_projects_diagnostics_and_accepts_a_legacy_payload(managed_case):
@@ -339,14 +365,18 @@ async def test_member_payload_is_one_object_with_the_two_keys(managed_case):
     await publication.run(managed_case, batch)
     async with maker() as db:
         stored = await db.scalar(
-            select(IngestionBatchMember.counts).where(IngestionBatchMember.batch_id == batch.id)
+            select(IngestionBatchMember.counts).where(
+                IngestionBatchMember.batch_id == batch.id
+            )
         )
     assert set(stored) == {"counts", "blank_numeric_cells"}
     assert stored["counts"]["source_rows"] == 1
     assert stored["blank_numeric_cells"]["affected_rows"] == 1
 
 
-async def test_diagnostics_survive_a_status_refresh_and_terminal_publication(managed_case):
+async def test_diagnostics_survive_a_status_refresh_and_terminal_publication(
+    managed_case,
+):
     """A second read and the completed state serve the same evidence."""
     maker, service, activated, _ = managed_case
     batch = await publication.admit(managed_case, [[_row()]])
@@ -380,7 +410,9 @@ async def test_invalidation_clears_the_member_payload(managed_case):
         await IngestionBatchRepository()._invalidate_outputs(batch.id, db)
         await db.commit()
         stored = await db.scalar(
-            select(IngestionBatchMember.counts).where(IngestionBatchMember.batch_id == batch.id)
+            select(IngestionBatchMember.counts).where(
+                IngestionBatchMember.batch_id == batch.id
+            )
         )
     assert stored is None
     cleared = await publication.status_of(managed_case, batch.id)
@@ -418,7 +450,9 @@ def _chain(value: dict[str, Any], *keys: str) -> Any:
     return value
 
 
-async def test_serialized_route_response_matches_the_frontend_diagnostics_shape(managed_case):
+async def test_serialized_route_response_matches_the_frontend_diagnostics_shape(
+    managed_case,
+):
     """The UI reads exactly these keys; nothing else may appear in the member."""
     maker, service, _, _ = managed_case
     batch = await publication.admit(managed_case, [[_row()]])
@@ -437,25 +471,41 @@ async def test_serialized_route_response_matches_the_frontend_diagnostics_shape(
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        response = await client.get(f"/dashboards/{batch.dashboard_id}/ingestion-batches/{batch.id}")
+        response = await client.get(
+            f"/dashboards/{batch.dashboard_id}/ingestion-batches/{batch.id}"
+        )
     assert response.status_code == 200, response.text
     body = response.json()
     member = body["members"][0]
     assert set(member) == {
-        "id", "ordinal", "filename", "extension", "status", "counts", "error",
+        "id",
+        "ordinal",
+        "filename",
+        "extension",
+        "status",
+        "counts",
+        "error",
         "blank_numeric_cells",
     }
-    diagnostics = _BlankNumericCellDiagnostics.model_validate(member["blank_numeric_cells"])
+    diagnostics = _BlankNumericCellDiagnostics.model_validate(
+        member["blank_numeric_cells"]
+    )
     assert diagnostics.affected_rows == 1 and diagnostics.blank_cells == 5
     assert body["status"] == "completed"
     # Nothing a client must never receive: no absolute path and no cell content.
     serialized = json.dumps(body)
     assert str(get_config().upload.temp_dir) not in serialized
-    assert not re.search(r"[A-Za-z]:\\\\|\\\\\\\\", serialized), "an absolute path leaked"
+    assert not re.search(r"[A-Za-z]:\\\\|\\\\\\\\", serialized), (
+        "an absolute path leaked"
+    )
     # No cell value travels: only header labels and record numbers do.
     for header in (
-        "Competitor", "researchDate", "targetAudience", "articleLevel4Name",
-        "tvCompanyName", "YES",
+        "Competitor",
+        "researchDate",
+        "targetAudience",
+        "articleLevel4Name",
+        "tvCompanyName",
+        "YES",
     ):
         assert header not in json.dumps(member["blank_numeric_cells"])
     assert "2024-01-03" not in json.dumps(member["blank_numeric_cells"])
@@ -471,7 +521,6 @@ async def test_blank_member_response_carries_no_cell_value_or_path(managed_case)
     )
     await publication.run(managed_case, batch)
     async with maker() as db:
-
         payload = await service.status(batch.dashboard_id, batch.id, db)
     serialized = payload.model_dump_json()
     assert "Secret audience value" not in serialized
@@ -485,12 +534,14 @@ def test_non_blank_diagnostics_object_is_refused(blank):
     with pytest.raises(ValidationError):
         BlankNumericCellDiagnostics.model_validate(blank or {"affected_rows": 0})
     with pytest.raises(ValidationError):
-        BlankNumericCellDiagnostics.model_validate(
-            {
-                "affected_rows": 1, "blank_cells": 1 - 1 + 0, "columns": [],
-                "samples": [], "details_truncated": False, "extra": 1,
-            }
-        )
+        BlankNumericCellDiagnostics.model_validate({
+            "affected_rows": 1,
+            "blank_cells": 1 - 1 + 0,
+            "columns": [],
+            "samples": [],
+            "details_truncated": False,
+            "extra": 1,
+        })
 
 
 async def test_another_user_cannot_read_the_batch_status(managed_case):

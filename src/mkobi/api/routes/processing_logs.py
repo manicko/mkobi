@@ -5,8 +5,8 @@ Complies with SPEC.md section 14.4 and task 011_processing_logs.md.
 """
 
 from datetime import datetime
-from uuid import UUID
 from typing import cast
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession

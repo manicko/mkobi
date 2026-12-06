@@ -39,14 +39,23 @@ SOURCE_HEADERS = {"placements": "QuantitySum", "duration_seconds": "adStandardDu
 def source_row(**changes: str | None) -> dict[str, str | None]:
     """The observed Theiss source row, independent of production field mappings."""
     row = {
-        "Competitor": " YES ", "researchDate": "2024-01-03",
-        "targetAudience": "Adults", "articleLevel4Name_clean": "Clean category",
-        "advertiserName_clean": "Clean advertiser", "brandName_clean": "Clean brand",
-        "RtgPerSum": "100,5", "StandRtgPerSum": "50,25",
-        "SalesRtgPerSum": "300,75", "StandSalesRtgPerSum": "125,125",
-        "QuantitySum": "3,0", "adStandardDuration": "10,0", "adTypeName": "Spot",
-        "adDistributionTypeName": "Network", "adPrimeTimeStatusName": "N/A",
-        "adPositionTypeName": "First", "tvCompanyName": "Channel (Network)",
+        "Competitor": " YES ",
+        "researchDate": "2024-01-03",
+        "targetAudience": "Adults",
+        "articleLevel4Name_clean": "Clean category",
+        "advertiserName_clean": "Clean advertiser",
+        "brandName_clean": "Clean brand",
+        "RtgPerSum": "100,5",
+        "StandRtgPerSum": "50,25",
+        "SalesRtgPerSum": "300,75",
+        "StandSalesRtgPerSum": "125,125",
+        "QuantitySum": "3,0",
+        "adStandardDuration": "10,0",
+        "adTypeName": "Spot",
+        "adDistributionTypeName": "Network",
+        "adPrimeTimeStatusName": "N/A",
+        "adPositionTypeName": "First",
+        "tvCompanyName": "Channel (Network)",
     }
     return row | changes
 
@@ -141,7 +150,9 @@ def test_eligibility_rules_are_unchanged(eligibility) -> None:
         prepare([source_row(Competitor=eligibility)]).collect()
 
 
-@pytest.mark.parametrize("column", ["brandName_clean", "researchDate", "RtgPerSum", "Competitor"])
+@pytest.mark.parametrize(
+    "column", ["brandName_clean", "researchDate", "RtgPerSum", "Competitor"]
+)
 def test_missing_required_headers_are_still_refused_immediately(column: str) -> None:
     """The required-header barrier is shared by both versions."""
     frame = pl.DataFrame([source_row()]).drop(column).lazy()
@@ -205,11 +216,16 @@ def test_registered_numeric_fields_follow_the_package_declaration() -> None:
     assert numeric_input.numeric_fields(definition.processing) == DECLARATION_ORDER
     document = package_document()
     document["processing"]["fields"] = [
-        field for field in document["processing"]["fields"]
+        field
+        for field in document["processing"]["fields"]
         if field["field"] != "placements"
     ]
-    without_placements = DashboardPackageDefinition.model_validate_json(json.dumps(document))
-    assert "placements" not in numeric_input.numeric_fields(without_placements.processing)
+    without_placements = DashboardPackageDefinition.model_validate_json(
+        json.dumps(document)
+    )
+    assert "placements" not in numeric_input.numeric_fields(
+        without_placements.processing
+    )
 
 
 def test_blank_predicate_is_the_single_shared_rule() -> None:
@@ -226,10 +242,15 @@ def test_version_1_still_refuses_blank_numeric_cells() -> None:
     """Frozen v1 bindings keep their contract."""
     with pytest.raises((ValueError, pl.exceptions.PolarsError)):
         prepare([source_row(RtgPerSum="")], version=1).collect()
-    assert prepare([source_row(RtgPerSum="100,5")], version=1).collect()["RtgPerSum"][0] == 100.5
+    assert (
+        prepare([source_row(RtgPerSum="100,5")], version=1).collect()["RtgPerSum"][0]
+        == 100.5
+    )
 
 
-def test_version_2_is_served_by_the_explicit_dispatch_and_refuses_unknown_versions() -> None:
+def test_version_2_is_served_by_the_explicit_dispatch_and_refuses_unknown_versions() -> (
+    None
+):
     """The packaged manifest selects the new contract; an unknown version is refused."""
     assert get_preprocessor("theiss_v1", 2).__name__ == "prepare_source_v2"
     assert get_preprocessor("theiss_v1", 1).__name__ == "prepare_source"
@@ -253,7 +274,9 @@ def test_data_contract_change_prevents_mixing_representations() -> None:
 # --- The predicate's real surface (task 123/125 reconciliation) ---------------
 
 
-def test_predicate_and_parse_decimal_accept_exactly_the_fields_its_annotation_names() -> None:
+def test_predicate_and_parse_decimal_accept_exactly_the_fields_its_annotation_names() -> (
+    None
+):
     """The predicate is ``str | None``; anything else is refused, never half-handled.
 
     A widened ``float`` branch was unreachable and left ``parse_decimal`` raising
@@ -275,7 +298,9 @@ def test_the_v2_processor_is_the_real_caller_of_the_predicate_contract() -> None
     assert separators == {","}
     # A blank and a supplied value through the real processor: the same predicate
     # outcomes the diagnostics rely on, end to end.
-    blank, zero = prepared([source_row(RtgPerSum=""), source_row(RtgPerSum="0")])["RtgPerSum"]
+    blank, zero = prepared([source_row(RtgPerSum=""), source_row(RtgPerSum="0")])[
+        "RtgPerSum"
+    ]
     assert blank is None
     assert zero == 0.0
 
@@ -301,7 +326,9 @@ def _processor_verdict(frame: pl.DataFrame) -> tuple[str, object]:
 
 
 @pytest.mark.parametrize("header", ["rtgpersum", "Rtgpersum", "RtGPerSum"])
-def test_the_processor_and_the_diagnostics_agree_on_every_header_case(header: str) -> None:
+def test_the_processor_and_the_diagnostics_agree_on_every_header_case(
+    header: str,
+) -> None:
     """One resolution, one verdict -- the diagnostics never out-diagnose the processor.
 
     Whatever the case policy is, both consumers reach it through the same function,
@@ -364,7 +391,9 @@ def _member(path, newline: str) -> None:
     path.write_bytes(buffer.getvalue().encode("utf-8"))
 
 
-@pytest.mark.parametrize("field_header", ["RtgPerSum", "adStandardDuration", "QuantitySum"])
+@pytest.mark.parametrize(
+    "field_header", ["RtgPerSum", "adStandardDuration", "QuantitySum"]
+)
 def test_a_trailing_carriage_return_on_the_last_field_is_not_a_number(
     field_header: str, tmp_path
 ) -> None:
@@ -393,5 +422,3 @@ def test_a_crlf_member_through_the_real_loader_equals_its_lf_twin(tmp_path) -> N
     assert outputs["crlf.csv"].equals(outputs["lf.csv"])
     assert outputs["crlf.csv"].height == 1
     assert outputs["crlf.csv"]["RtgPerSum"].to_list() == [100.5]
-
-

@@ -57,7 +57,6 @@ from mkobi.models.ingestion_batch import (
 )
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
-
 from tests.dashboard_packages.theiss_measure_sources import (
     CleanupState,
     allocate_scratch,
@@ -184,7 +183,12 @@ class GraphEvidence:
     bytes: int
 
     def as_report(self) -> dict[str, object]:
-        return {"code": self.code, "parts": self.parts, "rows": self.rows, "bytes": self.bytes}
+        return {
+            "code": self.code,
+            "parts": self.parts,
+            "rows": self.rows,
+            "bytes": self.bytes,
+        }
 
 
 @dataclass(frozen=True)
@@ -356,7 +360,9 @@ def _stage(
     """
     staged: list[tuple[int, str]] = []
     cumulative = 0
-    for position, (path, declaration) in enumerate(zip(paths, admission.members, strict=True)):
+    for position, (path, declaration) in enumerate(
+        zip(paths, admission.members, strict=True)
+    ):
         if check_cancelled is not None:
             check_cancelled()
         approved = None if expected is None else expected[position]
@@ -424,7 +430,9 @@ def _reconcile(
 
 def _expected_digest(expected: Sequence[ExpectedMember]) -> str:
     """The ordered-contents digest of the approved expectation."""
-    return _inventory_digest([(member.compressed_bytes, member.sha256) for member in expected])
+    return _inventory_digest([
+        (member.compressed_bytes, member.sha256) for member in expected
+    ])
 
 
 def _tree_bytes(root: Path) -> int:
@@ -465,7 +473,9 @@ def _classify(
     return CapacityStop.EXPANDED_BYTES
 
 
-def _member_evidence(members: Sequence[PreparedMember], staged: Sequence[tuple[int, str]]) -> tuple[MemberEvidence, ...]:
+def _member_evidence(
+    members: Sequence[PreparedMember], staged: Sequence[tuple[int, str]]
+) -> tuple[MemberEvidence, ...]:
     return tuple(
         MemberEvidence(
             position=position,
@@ -480,7 +490,9 @@ def _member_evidence(members: Sequence[PreparedMember], staged: Sequence[tuple[i
     )
 
 
-def _graph_evidence(prepared: PreparedBatch, definition_order: Sequence[str]) -> tuple[GraphEvidence, ...]:
+def _graph_evidence(
+    prepared: PreparedBatch, definition_order: Sequence[str]
+) -> tuple[GraphEvidence, ...]:
     return tuple(
         GraphEvidence(
             code=chart_id,
@@ -502,7 +514,9 @@ def _validate_inputs(paths: Sequence[Path]) -> tuple[Path, ...]:
             raise CapacityError("inventory members must be absolute paths")
         canonical = path.resolve()
         if canonical in seen:
-            raise CapacityError("duplicate inventory member: two members resolve to the same file")
+            raise CapacityError(
+                "duplicate inventory member: two members resolve to the same file"
+            )
         seen.add(canonical)
         resolved.append(canonical)
     for path in resolved:
@@ -562,7 +576,9 @@ def prepare_capacity(
         )
         staging = BatchStaging(scratch, admission.id)
         try:
-            staged = _stage(inventory, staging, admission, settings, expected, check_cancelled)
+            staged = _stage(
+                inventory, staging, admission, settings, expected, check_cancelled
+            )
             # The manifest binds the run: a same-size replacement, a grown source
             # or a short read is refused here, before the production call.
             disagreement = _reconcile(staged, expected)
@@ -584,7 +600,9 @@ def prepare_capacity(
             stop, error_code = _classify(refusal, settings, staged), str(refusal.code)
             logger.info("preparation capacity run stopped: stop=%s", stop.value)
         except CapacityError as bound:
-            logger.info("preparation capacity run stopped on a staging bound: %s", bound)
+            logger.info(
+                "preparation capacity run stopped on a staging bound: %s", bound
+            )
             stop, error_code = CapacityStop.SOURCE_CHANGED, None
         # The high-water mark is read while every original and intermediate part
         # is still on disk, so it is the true peak the worker would need.
@@ -654,7 +672,8 @@ def _evidence(
         prepared=prepared,
         staging_root=staging.root,
         staged_originals=tuple(
-            staging.resolve(declaration.original_reference) for declaration in admission.members
+            staging.resolve(declaration.original_reference)
+            for declaration in admission.members
         ),
     )
 

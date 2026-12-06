@@ -208,7 +208,12 @@ class MeasurementTolerances:
     def __post_init__(self) -> None:
         # A nonfinite bound silently disables its own stop check: ``nan`` fails
         # every comparison and ``inf`` never fires, so both are rejected here.
-        for name in ("max_seconds", "max_disk_bytes", "max_rss_bytes", "rss_baseline_bytes"):
+        for name in (
+            "max_seconds",
+            "max_disk_bytes",
+            "max_rss_bytes",
+            "rss_baseline_bytes",
+        ):
             if not math.isfinite(float(getattr(self, name))):
                 raise ValueError(f"{name} must be finite")
         if self.max_seconds <= 0:
@@ -371,17 +376,23 @@ class MeasurementReport:
             "inventory": self.inventory,
             "sanitized": True,
             "state": self.state.value,
-            "stopped_reason": None if self.stopped_reason is None else self.stopped_reason.value,
+            "stopped_reason": None
+            if self.stopped_reason is None
+            else self.stopped_reason.value,
             "error_code": self.error_code,
             "counts": self.counts.as_report(),
-            "cardinality": {name: int(value) for name, value in self.cardinality.items()},
+            "cardinality": {
+                name: int(value) for name, value in self.cardinality.items()
+            },
             "grains": [grain.as_report() for grain in self.grains],
             "members": [
-                member.as_report(position) for position, member in enumerate(self.members)
+                member.as_report(position)
+                for position, member in enumerate(self.members)
             ],
             "limits": {
                 "production": {
-                    name: getattr(self.settings, name) for name in PRODUCTION_LIMIT_FIELDS
+                    name: getattr(self.settings, name)
+                    for name in PRODUCTION_LIMIT_FIELDS
                 },
                 "stop_manifest": self.tolerances.as_report(),
             },
@@ -392,7 +403,8 @@ class MeasurementReport:
                 "elapsed_seconds": round(self.elapsed_seconds, 6),
             },
             "stage_seconds": {
-                name: round(float(value), 6) for name, value in self.stage_seconds.items()
+                name: round(float(value), 6)
+                for name, value in self.stage_seconds.items()
             },
             "temporary_high_water_bytes": self.temporary_high_water_bytes,
             "outputs": list(self.outputs),
@@ -437,14 +449,18 @@ def _maxrss() -> float:
 
 
 def _resource() -> ModuleType:
-    if sys.platform == "win32":  # pragma: no cover - the probe is verified in Linux containers
+    if (
+        sys.platform == "win32"
+    ):  # pragma: no cover - the probe is verified in Linux containers
         raise MeasurementError("getrusage is not available on this platform")
     import resource  # noqa: PLC0415
 
     return resource
 
 
-def build_loader(definition: DashboardPackageDefinition, *, bytes_limit: int) -> CSVLoader:
+def build_loader(
+    definition: DashboardPackageDefinition, *, bytes_limit: int
+) -> CSVLoader:
     """The production loader, configured from the packaged processing contract."""
     return CSVLoader(
         LoaderConfig(
@@ -578,8 +594,12 @@ class _Run:
     member_root: Path
     definition: DashboardPackageDefinition
     members: list[MemberMeasurement] = field(default_factory=list)
-    stage_seconds: dict[str, float] = field(default_factory=lambda: dict.fromkeys(STAGE_NAMES, 0.0))
-    counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(COUNTS_KEYS, 0))
+    stage_seconds: dict[str, float] = field(
+        default_factory=lambda: dict.fromkeys(STAGE_NAMES, 0.0)
+    )
+    counts: dict[str, int] = field(
+        default_factory=lambda: dict.fromkeys(COUNTS_KEYS, 0)
+    )
     grains: dict[str, GrainMeasurement] = field(default_factory=dict)
     cardinality_keys: dict[str, set[tuple[object, ...]]] = field(default_factory=dict)
     temporary_high_water: int = 0
@@ -611,12 +631,17 @@ class _Run:
         wall = self.tolerances.max_seconds - (time.perf_counter() - self.wall_started)
         return min(injected, wall)
 
-    def stop(self, state: MeasurementState, reason: StopReason, error: str | None = None) -> None:
+    def stop(
+        self, state: MeasurementState, reason: StopReason, error: str | None = None
+    ) -> None:
         self.state = state
         self.stopped_reason = reason
         self.error_code = error
         logger.info(
-            "measurement stopped: state=%s reason=%s code=%s", state.value, reason.value, error
+            "measurement stopped: state=%s reason=%s code=%s",
+            state.value,
+            reason.value,
+            error,
         )
 
 
@@ -702,9 +727,7 @@ def measure_sources(
         stopped_reason=run.stopped_reason,
         error_code=run.error_code,
         counts=MeasurementCounts(**run.counts),
-        cardinality={
-            label: len(keys) for label, keys in run.cardinality_keys.items()
-        },
+        cardinality={label: len(keys) for label, keys in run.cardinality_keys.items()},
         grains=tuple(run.grains.values()),
         members=tuple(run.members),
         settings=settings,
@@ -740,7 +763,9 @@ def report_complete(run: _Run) -> bool:
     )
 
 
-def _resolve_corpus(inventory: Iterable[InventoryMember] | Corpus | Callable[[], Corpus]) -> Corpus:
+def _resolve_corpus(
+    inventory: Iterable[InventoryMember] | Corpus | Callable[[], Corpus],
+) -> Corpus:
     if isinstance(inventory, Corpus):
         return inventory
     if callable(inventory):
@@ -753,7 +778,9 @@ def _ensure_owned_output(output_dir: Path, scope: str | None, corpus: Corpus) ->
     resolved = output_dir.resolve()
     _ensure_outside_sources(resolved, "the output directory", scope, corpus)
     if resolved.exists() and any(resolved.iterdir()):
-        raise MeasurementError("output directory is not empty, so this run does not own it")
+        raise MeasurementError(
+            "output directory is not empty, so this run does not own it"
+        )
     return resolved
 
 
@@ -811,7 +838,9 @@ def _ensure_disjoint_roots(
     # rmtree would recurse across the source tree, so this direction is refused.
     for member in corpus.members:
         if _contains(member.path.parent.resolve(), scratch):
-            raise MeasurementError("the scratch location must not live beneath the source tree")
+            raise MeasurementError(
+                "the scratch location must not live beneath the source tree"
+            )
     if _contains(scratch, output) or _contains(output, scratch):
         raise MeasurementError(
             "the scratch location and the report root must be separate, non-overlapping paths"
@@ -891,14 +920,21 @@ def _run_inventory(run: _Run, members: tuple[InventoryMember, ...]) -> None:
             break
         if run.out_of_time() is not None:
             run.members.append(
-                MemberMeasurement(path=member.path, name=member.path.name, state=MemberState.STOPPED)
+                MemberMeasurement(
+                    path=member.path, name=member.path.name, state=MemberState.STOPPED
+                )
             )
             measured.add(member.path)
             run.stop(MeasurementState.PARTIAL, StopReason.DEADLINE)
             break
-        if read_rss_bytes() - run.tolerances.rss_baseline_bytes > run.tolerances.max_rss_bytes:
+        if (
+            read_rss_bytes() - run.tolerances.rss_baseline_bytes
+            > run.tolerances.max_rss_bytes
+        ):
             run.members.append(
-                MemberMeasurement(path=member.path, name=member.path.name, state=MemberState.STOPPED)
+                MemberMeasurement(
+                    path=member.path, name=member.path.name, state=MemberState.STOPPED
+                )
             )
             measured.add(member.path)
             run.stop(MeasurementState.BLOCKED, StopReason.RSS_BUDGET)
@@ -914,7 +950,9 @@ def _run_inventory(run: _Run, members: tuple[InventoryMember, ...]) -> None:
             if member.path not in measured:
                 run.members.append(
                     MemberMeasurement(
-                        path=member.path, name=member.path.name, state=MemberState.PENDING
+                        path=member.path,
+                        name=member.path.name,
+                        state=MemberState.PENDING,
                     )
                 )
     run.counts["member_count"] = sum(
@@ -922,7 +960,9 @@ def _run_inventory(run: _Run, members: tuple[InventoryMember, ...]) -> None:
     )
 
 
-def _measure_one(run: _Run, member: InventoryMember, *, index: int) -> MemberMeasurement:
+def _measure_one(
+    run: _Run, member: InventoryMember, *, index: int
+) -> MemberMeasurement:
     """Stage, stream, count and reduce one member; returns its final state."""
     path = member.path
     name = path.name
@@ -935,9 +975,16 @@ def _measure_one(run: _Run, member: InventoryMember, *, index: int) -> MemberMea
         or run.counts["compressed_bytes"] + compressed
         > run.settings.max_total_compressed_bytes
     ):
-        run.stop(MeasurementState.BLOCKED, StopReason.EXPANSION_CAP, ErrorCode.FILE_TOO_LARGE.value)
+        run.stop(
+            MeasurementState.BLOCKED,
+            StopReason.EXPANSION_CAP,
+            ErrorCode.FILE_TOO_LARGE.value,
+        )
         return MemberMeasurement(
-            path=path, name=name, state=MemberState.REFUSED, compressed_bytes=compressed,
+            path=path,
+            name=name,
+            state=MemberState.REFUSED,
+            compressed_bytes=compressed,
             error_code=ErrorCode.FILE_TOO_LARGE.value,
         )
 
@@ -945,7 +992,8 @@ def _measure_one(run: _Run, member: InventoryMember, *, index: int) -> MemberMea
     streamed = measure_member(
         path,
         member_bytes_limit=run.settings.max_member_expanded_bytes,
-        total_remaining_bytes=run.settings.max_total_expanded_bytes - run.counts["expanded_bytes"],
+        total_remaining_bytes=run.settings.max_total_expanded_bytes
+        - run.counts["expanded_bytes"],
         remaining_seconds=run.remaining_seconds,
     )
     run.add_stage("measure_members", time.perf_counter() - started)
@@ -1095,8 +1143,10 @@ def _measure_one(run: _Run, member: InventoryMember, *, index: int) -> MemberMea
 def _classify(error: BaseException) -> tuple[StopReason, str]:
     """Map a production refusal to a stop reason and its stable error code."""
     code = (
-        str(error.code) if isinstance(error, AppException)
-        else ErrorCode.VALIDATION_ERROR.value if isinstance(error, (pl.exceptions.PolarsError, ValueError))
+        str(error.code)
+        if isinstance(error, AppException)
+        else ErrorCode.VALIDATION_ERROR.value
+        if isinstance(error, (pl.exceptions.PolarsError, ValueError))
         else ErrorCode.INVALID_FILE_TYPE.value
     )
     if code == ErrorCode.FILE_TOO_LARGE.value:
@@ -1108,7 +1158,9 @@ def _classify(error: BaseException) -> tuple[StopReason, str]:
 
 def _count_rows(source: pl.LazyFrame, chunk_rows: int) -> int:
     """Count through the production batch boundary, so parser errors stay inside it."""
-    iterator = CSVLoader.checked_batches(source.select(pl.len().alias("count")), chunk_rows)
+    iterator = CSVLoader.checked_batches(
+        source.select(pl.len().alias("count")), chunk_rows
+    )
     try:
         return sum(int(frame.item()) for frame in iterator)
     finally:
@@ -1129,7 +1181,9 @@ def _reduce_grains(run: _Run, canonical: pl.LazyFrame) -> tuple[int, int]:
     # crosses the budget mid-grain is refused rather than counted as complete.
     seen = run.counts["aggregate_rows"]
     keys = chart_keys(run.definition)
-    retained = list(dict.fromkeys(name for columns in keys.values() for name in columns))
+    retained = list(
+        dict.fromkeys(name for columns in keys.values() for name in columns)
+    )
     retained += [name for chart in run.definition.charts for name in chart.measure_ids]
     retained = list(dict.fromkeys(retained))
     frame = canonical.select(retained).collect(engine="streaming")
@@ -1138,27 +1192,35 @@ def _reduce_grains(run: _Run, canonical: pl.LazyFrame) -> tuple[int, int]:
             frame.select(list(columns)).unique().iter_rows()
         )
     for chart in run.definition.charts:
-        grouped = frame.group_by(list(chart.dimensions)).agg(
-            [pl.col(name).sum().alias(name) for name in chart.measure_ids]
-        )
+        grouped = frame.group_by(list(chart.dimensions)).agg([
+            pl.col(name).sum().alias(name) for name in chart.measure_ids
+        ])
         rows = grouped.height
         frame_bytes = int(grouped.estimated_size())
         seen += rows
         if seen > run.settings.max_aggregate_rows:
             run.stop(
-                MeasurementState.BLOCKED, StopReason.AGGREGATE_ROWS, ErrorCode.FILE_TOO_LARGE.value
+                MeasurementState.BLOCKED,
+                StopReason.AGGREGATE_ROWS,
+                ErrorCode.FILE_TOO_LARGE.value,
             )
             raise _Charged
         if bytes_total + frame_bytes > run.settings.max_intermediate_bytes:
             run.stop(
-                MeasurementState.BLOCKED, StopReason.EXPANSION_CAP, ErrorCode.FILE_TOO_LARGE.value
+                MeasurementState.BLOCKED,
+                StopReason.EXPANSION_CAP,
+                ErrorCode.FILE_TOO_LARGE.value,
             )
             raise _Charged
         if not grouped.select(
-            pl.all_horizontal([pl.col(name).is_finite() for name in chart.measure_ids]).all()
+            pl.all_horizontal([
+                pl.col(name).is_finite() for name in chart.measure_ids
+            ]).all()
         ).item():
             run.stop(
-                MeasurementState.BLOCKED, StopReason.INVALID_SOURCE, ErrorCode.VALIDATION_ERROR.value
+                MeasurementState.BLOCKED,
+                StopReason.INVALID_SOURCE,
+                ErrorCode.VALIDATION_ERROR.value,
             )
             raise _Charged
         bytes_total += frame_bytes

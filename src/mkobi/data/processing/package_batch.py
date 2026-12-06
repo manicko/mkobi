@@ -15,6 +15,7 @@ import polars as pl
 from polars.exceptions import PanicException as _PolarsPanicException
 
 from mkobi.config import ManagedBatchSettings
+from mkobi.dashboard_packages.models import PackageProcessingDefinition
 from mkobi.dashboard_packages.registry import Preprocessor, get_preprocessor
 from mkobi.dashboard_packages.theiss.numeric_input import (
     is_blank_numeric,
@@ -22,7 +23,6 @@ from mkobi.dashboard_packages.theiss.numeric_input import (
     resolve_source_columns,
 )
 from mkobi.dashboard_packages.theiss.preprocessing import metrics_definition
-from mkobi.dashboard_packages.models import PackageProcessingDefinition
 from mkobi.data.loaders.loader import CSVLoader
 from mkobi.models.data import LoaderConfig
 from mkobi.models.enums import ErrorCode
@@ -198,7 +198,8 @@ def _blank_flag(raw: str, separator: str, field: str) -> pl.Expr:
     as exactly that, because ``skip_nulls`` keeps it visible as "no token".
     """
     return (
-        pl.col(raw)
+        pl
+        .col(raw)
         .map_elements(
             lambda cell, separator=separator: is_blank_numeric(cell, separator),
             return_dtype=pl.Boolean,
@@ -222,9 +223,9 @@ def _blank_evidence(
     """
     columns = _source_columns(source, processing)
     separator = processing.decimal_separator
-    evidence = source.select(
-        [_blank_flag(raw, separator, field) for field, raw in columns.items()]
-    )
+    evidence = source.select([
+        _blank_flag(raw, separator, field) for field, raw in columns.items()
+    ])
     return evidence.with_row_index(_BLANK_ORDINAL_PREFIX, offset=1)
 
 
@@ -239,17 +240,25 @@ def _blank_diagnostics(
     counters are exact whatever the bounds hold; only the columns and the
     samples are cut, and ``details_truncated`` states exactly that.
     """
-    labels = {item.field: item.source for item in processing.fields
-              if item.field in numeric_fields(processing)}
+    labels = {
+        item.field: item.source
+        for item in processing.fields
+        if item.field in numeric_fields(processing)
+    }
     per_record = evidence.with_columns(
-        pl.concat_list([
+        pl
+        .concat_list([
             pl.when(pl.col(field)).then(pl.lit(label))
             for field, label in labels.items()
         ])
         .list.drop_nulls()
         .alias(_BLANK_LABELS_COLUMN)
     ).with_columns(
-        pl.col(_BLANK_LABELS_COLUMN).list.len().cast(pl.Int64).alias(_BLANK_CELLS_COLUMN)
+        pl
+        .col(_BLANK_LABELS_COLUMN)
+        .list.len()
+        .cast(pl.Int64)
+        .alias(_BLANK_CELLS_COLUMN)
     )
     totals = per_record.select(
         (pl.col(_BLANK_CELLS_COLUMN) > 0).sum().alias("affected_rows"),
@@ -262,13 +271,15 @@ def _blank_diagnostics(
         pl.col(_BLANK_LABELS_COLUMN).explode().alias("header")
     ).filter(pl.col("header").str.len_chars() > 0)
     per_column = (
-        labelled.group_by("header")
+        labelled
+        .group_by("header")
         .len(name="count")
         .sort(["count", "header"], descending=[True, False])
         .rows()
     )
     samples = (
-        per_record.filter(pl.col(_BLANK_CELLS_COLUMN) > 0)
+        per_record
+        .filter(pl.col(_BLANK_CELLS_COLUMN) > 0)
         .sort(_BLANK_ORDINAL_PREFIX)
         .head(BLANK_SAMPLES_MAX)
         .select(_BLANK_ORDINAL_PREFIX, _BLANK_LABELS_COLUMN)
@@ -403,9 +414,7 @@ def _as_contributions(
         # A row is legacy when it states no carried sum at all. Covering a whole
         # part, or one row beside covered rows, is the same rule.
         legacy: pl.Expr = (
-            pl.col(_FACTS_COLUMN).is_null()
-            if _FACTS_COLUMN in names
-            else pl.lit(True)
+            pl.col(_FACTS_COLUMN).is_null() if _FACTS_COLUMN in names else pl.lit(True)
         )
     else:
         # A bare frame of loose facts states its own coverage.
@@ -413,9 +422,7 @@ def _as_contributions(
     present = pl.when(legacy).then(None).otherwise(pl.lit(1.0, dtype=pl.Float64))
     if _FACTS_COLUMN in names:
         facts = (
-            pl.when(legacy)
-            .then(None)
-            .otherwise(pl.col(_FACTS_COLUMN).cast(pl.Float64))
+            pl.when(legacy).then(None).otherwise(pl.col(_FACTS_COLUMN).cast(pl.Float64))
         )
     else:
         facts = present
@@ -427,15 +434,14 @@ def _as_contributions(
         if covered_columns:
             carried = pl.col(_sum_column(name)).cast(pl.Float64)
             values = (
-                pl.when(legacy)
-                .then(pl.col(name).cast(pl.Float64))
-                .otherwise(carried)
+                pl.when(legacy).then(pl.col(name).cast(pl.Float64)).otherwise(carried)
             )
         else:
             values = pl.col(name).cast(pl.Float64)
         if _count_column(name) in names:
             counts = (
-                pl.when(legacy)
+                pl
+                .when(legacy)
                 .then(None)
                 .otherwise(pl.col(_count_column(name)).cast(pl.Float64))
             )
@@ -449,7 +455,8 @@ def _as_contributions(
         joint, raw_sum, standard_sum = _pair_columns(raw, standard)
         if joint in names:
             stated += [
-                pl.when(legacy)
+                pl
+                .when(legacy)
                 .then(None)
                 .otherwise(pl.col(joint).cast(pl.Float64))
                 .alias(joint),
@@ -461,10 +468,13 @@ def _as_contributions(
         stated += [
             (present * observed.cast(pl.Float64)).alias(joint),
             pl.when(observed).then(pl.col(raw)).otherwise(None).alias(raw_sum),
-            pl.when(observed).then(pl.col(standard)).otherwise(None).alias(standard_sum),
+            pl
+            .when(observed)
+            .then(pl.col(standard))
+            .otherwise(None)
+            .alias(standard_sum),
         ]
     return source.with_columns(stated)
-
 
 
 def _group(
@@ -505,14 +515,14 @@ def _group(
     # never null) cannot be mistaken for an observed zero: an observed zero has a
     # positive count and keeps its real ``0.0``.
     return aggregated.with_columns([
-        pl.when(pl.col(_count_column(name)) > 0)
+        pl
+        .when(pl.col(_count_column(name)) > 0)
         .then(pl.col(_sum_column(name)))
         .otherwise(None)
         .cast(pl.Float64)
         .alias(name)
         for name in measures
     ])
-
 
 
 def _write_parts(
@@ -883,9 +893,7 @@ def _stated_count(value: float | None) -> int | None:
     return None if value is None else int(value)
 
 
-def _stored_coverage(
-    row: dict[str, Any], measures: tuple[str, ...]
-) -> dict[str, Any]:
+def _stored_coverage(row: dict[str, Any], measures: tuple[str, ...]) -> dict[str, Any]:
     """Project one aggregated row's carried counts into the reserved object.
 
     The object is validated by :class:`AggregateCoverage` at the record
@@ -987,6 +995,3 @@ def iter_prepared_graph_chunks(
                             )
             finally:
                 iterator.close()
-
-
-

@@ -36,8 +36,10 @@ from mkobi.services.ingestion_batch_reconciliation import (
 )
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
-from tests.dashboard_packages import test_batch_publication as publication
-from tests.dashboard_packages import test_batch_transport as transport
+from tests.dashboard_packages import (
+    test_batch_publication as publication,
+    test_batch_transport as transport,
+)
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
 
 coherent_config = transport.coherent_config
@@ -138,7 +140,9 @@ async def test_interrupted_admission_expires_and_cleans_only_owned_namespace(
     assert expired.status == State.EXPIRED
     assert await reconciler.cleanup(expired, maker)
     current = await candidate(managed_case, batch.id)
-    assert current.status == State.EXPIRED and current.cleanup_status == Cleanup.COMPLETED
+    assert (
+        current.status == State.EXPIRED and current.cleanup_status == Cleanup.COMPLETED
+    )
     assert not staging.root.exists()
     assert sentinel.read_bytes() == b"unrelated batch"
 
@@ -178,7 +182,9 @@ async def test_successful_enqueue_lost_response_reconciles_same_job_and_complete
             member.original_reference
         )
         assert original.is_file()
-        assert (await task_queue.inspect_batch_delivery(*identity)).status == Delivery.PENDING
+        assert (
+            await task_queue.inspect_batch_delivery(*identity)
+        ).status == Delivery.PENDING
         await IngestionBatchReconciler(config).recover(persisted, maker)
         current = await candidate(managed_case, batch.id)
         assert (current.id, current.generation, current.job_id) == identity
@@ -453,6 +459,7 @@ async def test_duplicate_late_worker_and_stale_writer_after_cleanup_do_not_write
 ):
     import threading
     from contextlib import contextmanager
+
     from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
 
     maker, service, activated, config = managed_case
@@ -495,6 +502,7 @@ async def test_cancelled_worker_drains_actual_writer_before_cleanup_can_delete(
     managed_case, monkeypatch
 ):
     import threading
+
     from mkobi.workers import ingestion_batch_worker as worker
 
     maker, _, _, config = managed_case
@@ -532,39 +540,75 @@ async def test_cancelled_worker_drains_actual_writer_before_cleanup_can_delete(
     with staging.namespace_lock() as acquired:
         assert acquired
 
-async def test_stale_terminal_broker_observation_cannot_revoke_new_db_claim(managed_case, monkeypatch):
+
+async def test_stale_terminal_broker_observation_cannot_revoke_new_db_claim(
+    managed_case, monkeypatch
+):
     maker, _, _, config = managed_case
     batch = await admit(managed_case, [[source_row()]])
     stale = await candidate(managed_case, batch.id)
     claim = None
+
     async def observe(identity, generation, job_id):
         nonlocal claim
         async with maker() as db:
-            claim = await IngestionBatchRepository().claim_execution(identity, generation, config.managed_batch, db)
+            claim = await IngestionBatchRepository().claim_execution(
+                identity, generation, config.managed_batch, db
+            )
             await db.commit()
-        return DeliveryObservation(batch_id=identity, generation=generation, job_id=job_id, status=Delivery.TERMINAL)
-    monkeypatch.setattr("mkobi.services.ingestion_batch_reconciliation.inspect_batch_delivery", observe)
+        return DeliveryObservation(
+            batch_id=identity,
+            generation=generation,
+            job_id=job_id,
+            status=Delivery.TERMINAL,
+        )
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_reconciliation.inspect_batch_delivery", observe
+    )
     await IngestionBatchReconciler(config).recover(stale, maker)
     current = await candidate(managed_case, batch.id)
-    assert current.status == State.PREPARING and current.execution_token == claim.token and current.generation == 1
+    assert (
+        current.status == State.PREPARING
+        and current.execution_token == claim.token
+        and current.generation == 1
+    )
 
 
-async def test_concurrent_expired_claim_sweepers_have_one_redelivery_winner(managed_case, monkeypatch):
+async def test_concurrent_expired_claim_sweepers_have_one_redelivery_winner(
+    managed_case, monkeypatch
+):
     maker, _, _, config = managed_case
     batch = await admit(managed_case, [[source_row()]])
     async with maker() as db:
-        await IngestionBatchRepository().claim_execution(batch.id, 1, config.managed_batch, db)
-        await db.execute(update(IngestionBatch).where(IngestionBatch.id == batch.id)
-            .values(lease_deadline=func.clock_timestamp() - timedelta(seconds=1)))
+        await IngestionBatchRepository().claim_execution(
+            batch.id, 1, config.managed_batch, db
+        )
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == batch.id)
+            .values(lease_deadline=func.clock_timestamp() - timedelta(seconds=1))
+        )
         await db.commit()
     stale = await candidate(managed_case, batch.id)
     delivered = []
+
     async def deliver(*args):
         delivered.append(args)
-    monkeypatch.setattr("mkobi.services.ingestion_batch_reconciliation.ensure_batch_delivery", deliver)
-    await asyncio.gather(IngestionBatchReconciler(config).recover(stale, maker), IngestionBatchReconciler(config).recover(stale, maker))
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_reconciliation.ensure_batch_delivery", deliver
+    )
+    await asyncio.gather(
+        IngestionBatchReconciler(config).recover(stale, maker),
+        IngestionBatchReconciler(config).recover(stale, maker),
+    )
     current = await candidate(managed_case, batch.id)
-    assert current.status == State.QUEUED and current.generation == 2 and len(delivered) == 1
+    assert (
+        current.status == State.QUEUED
+        and current.generation == 2
+        and len(delivered) == 1
+    )
 
 
 # --- Admitted timing: delivery and execution (task 221) ----------------------

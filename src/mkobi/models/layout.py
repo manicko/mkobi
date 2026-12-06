@@ -25,10 +25,12 @@ class LayoutBase(BaseModel):
                 "definition": {
                     "grid": [
                         {"columns": [{"graph_id": "g1", "width": 12}]},
-                        {"columns": [
-                            {"graph_id": "g2", "width": 6},
-                            {"graph_id": "g3", "width": 6},
-                        ]},
+                        {
+                            "columns": [
+                                {"graph_id": "g2", "width": 6},
+                                {"graph_id": "g3", "width": 6},
+                            ]
+                        },
                     ],
                     "graphs": [
                         {"id": "g1", "type": "bar", "title": "Revenue by Category"},
@@ -88,7 +90,12 @@ class LayoutUpdate(BaseModel):
                 "name": "updated_sales_layout",
                 "definition": {
                     "grid": [
-                        {"columns": [{"graph_id": "g1", "width": 6}, {"graph_id": "g2", "width": 6}]},
+                        {
+                            "columns": [
+                                {"graph_id": "g1", "width": 6},
+                                {"graph_id": "g2", "width": 6},
+                            ]
+                        },
                     ],
                 },
             }

@@ -472,8 +472,8 @@ function Show-Help {
     Write-Host "  test-shell     Interactive bash inside the test image"
     Write-Host ""
     Write-Host "Quality gates:" -ForegroundColor Yellow
-    Write-Host "  lint           Ruff check backend + tests"
-    Write-Host "  format         Ruff auto-fix (incl. import sorting)"
+    Write-Host "  lint           Ruff check backend + tests, then verify formatting"
+    Write-Host "  format         Ruff auto-fix (incl. import sorting), then apply the formatter"
     Write-Host "  typecheck      Mypy"
     Write-Host "  fe-lint        ESLint"
     Write-Host "  fe-test-fast [file ...]  Focused Vitest without coverage (defaults to shared enums)"
@@ -2129,10 +2129,14 @@ function Invoke-TestShadow {
 # and are not static analysis.
 function Invoke-Lint {
     docker compose @DevCompose run --rm --no-deps tools ruff check src/ tests/ alembic/env.py alembic/versions/
+    if ($LASTEXITCODE -ne 0) { return }
+    docker compose @DevCompose run --rm --no-deps tools ruff format --check src/ tests/ alembic/env.py alembic/versions/
 }
 
 function Invoke-Format {
     docker compose @DevCompose run --rm --no-deps tools ruff check --fix src/ tests/ alembic/env.py alembic/versions/
+    if ($LASTEXITCODE -ne 0) { return }
+    docker compose @DevCompose run --rm --no-deps tools ruff format src/ tests/ alembic/env.py alembic/versions/
 }
 
 function Invoke-Typecheck {

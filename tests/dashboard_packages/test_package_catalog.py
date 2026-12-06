@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import pytest
 from pydantic import ValidationError
+
 from mkobi.dashboard_packages import catalog, registry
 from mkobi.dashboard_packages.models import DashboardPackageManifest
 from mkobi.models.dashboard_package_catalog import (
@@ -35,14 +36,12 @@ def _manifest(key: str, title: str, version: str = "1.0.0") -> DashboardPackageM
     registration can be added without any API conditional.
     """
     source = registry.load_package_manifest("theiss")
-    return DashboardPackageManifest.model_validate(
-        {
-            **source.model_dump(mode="json"),
-            "key": key,
-            "title": title,
-            "version": version,
-        }
-    )
+    return DashboardPackageManifest.model_validate({
+        **source.model_dump(mode="json"),
+        "key": key,
+        "title": title,
+        "version": version,
+    })
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,11 +56,14 @@ class _RecordingReader:
         return self.manifests[key]
 
 
-def _install(monkeypatch, manifests: dict[str, DashboardPackageManifest]) -> _RecordingReader:
+def _install(
+    monkeypatch, manifests: dict[str, DashboardPackageManifest]
+) -> _RecordingReader:
     """Register the given manifests as the trusted catalog source."""
     reader = _RecordingReader(manifests=manifests, reads=[])
     anchors = {
-        key: registry.TrustedPackageAnchor(key=key, anchor=f"test.{key}") for key in manifests
+        key: registry.TrustedPackageAnchor(key=key, anchor=f"test.{key}")
+        for key in manifests
     }
     monkeypatch.setattr(registry, "TRUSTED_PACKAGES", anchors)
     monkeypatch.setattr(registry, "load_package_manifest", reader)
@@ -92,11 +94,13 @@ class TestRealRegistration:
         theiss = next(item for item in page.items if item.key == "theiss")
         assert theiss.title == "Theiss"
         assert theiss.version == "2.0.0"
-        assert page.total_count == len(
-            {anchor.key for anchor in registry.trusted_packages().values()}
-        )
+        assert page.total_count == len({
+            anchor.key for anchor in registry.trusted_packages().values()
+        })
 
-    def test_second_registration_appears_without_api_conditionals(self, monkeypatch) -> None:
+    def test_second_registration_appears_without_api_conditionals(
+        self, monkeypatch
+    ) -> None:
         reader = _install(
             monkeypatch,
             {
@@ -116,7 +120,9 @@ class TestSearch:
 
     def test_empty_query_matches_everything(self) -> None:
         page = _catalog_of(
-            ("alpha", "Alpha", "1.0.0"), ("beta", "Beta", "2.0.0"), ("gamma", "Gamma", "3.0.0")
+            ("alpha", "Alpha", "1.0.0"),
+            ("beta", "Beta", "2.0.0"),
+            ("gamma", "Gamma", "3.0.0"),
         ).page(_query())
         assert [item.key for item in page.items] == ["alpha", "beta", "gamma"]
         assert page.total_count == 3
@@ -156,7 +162,10 @@ class TestPaging:
     """Ordering is (title.casefold(), key); total_count precedes slicing."""
 
     def test_multiple_pages_cover_the_relation_once(self) -> None:
-        entries = [(key, f"Title {index}", "1.0.0") for index, key in enumerate(["a", "b", "c", "d", "e"])]
+        entries = [
+            (key, f"Title {index}", "1.0.0")
+            for index, key in enumerate(["a", "b", "c", "d", "e"])
+        ]
         catalog_under_test = _catalog_of(*entries)
         first = catalog_under_test.page(_query(offset=0, limit=2))
         second = catalog_under_test.page(_query(offset=2, limit=2))
@@ -181,7 +190,10 @@ class TestLargeSyntheticCatalog:
     """A 10000-entry catalog is bounded and never loses a match."""
 
     def test_bounded_page_reports_the_complete_relation(self) -> None:
-        entries = [(f"pkg-{index:05d}", f"Package {index:05d}", "1.0.0") for index in range(10_000)]
+        entries = [
+            (f"pkg-{index:05d}", f"Package {index:05d}", "1.0.0")
+            for index in range(10_000)
+        ]
         catalog_under_test = _catalog_of(*entries)
         page = catalog_under_test.page(_query(offset=9_980, limit=20))
         assert len(page.items) == 20
@@ -194,7 +206,10 @@ class TestLargeSyntheticCatalog:
         assert len(matches.items) == 10
 
     def test_page_never_exceeds_the_requested_limit(self) -> None:
-        entries = [(f"pkg-{index:05d}", f"Package {index:05d}", "1.0.0") for index in range(10_000)]
+        entries = [
+            (f"pkg-{index:05d}", f"Package {index:05d}", "1.0.0")
+            for index in range(10_000)
+        ]
         catalog_under_test = _catalog_of(*entries)
         for limit in (1, 17, 100):
             page = catalog_under_test.page(_query(limit=limit))
@@ -232,7 +247,9 @@ class TestManifestOnlyReads:
     """Construction reads manifests; repeated browsing never loads a definition."""
 
     def test_construction_reads_only_manifests_once(self, monkeypatch) -> None:
-        reader = _install(monkeypatch, {"theiss": registry.load_package_manifest("theiss")})
+        reader = _install(
+            monkeypatch, {"theiss": registry.load_package_manifest("theiss")}
+        )
 
         def forbidden_full_load(*args, **kwargs):
             pytest.fail("Catalog browsing loaded a full definition")
@@ -249,7 +266,9 @@ class TestManifestOnlyReads:
         assert reader.reads == ["theiss"]
 
     def test_process_cache_reads_manifests_once_across_calls(self, monkeypatch) -> None:
-        reader = _install(monkeypatch, {"theiss": registry.load_package_manifest("theiss")})
+        reader = _install(
+            monkeypatch, {"theiss": registry.load_package_manifest("theiss")}
+        )
         monkeypatch.setattr(catalog, "_CACHE", None)
 
         first = catalog.search_packages(_query())
@@ -265,16 +284,20 @@ class TestManifestOnlyReads:
 class TestFailuresAreVisible:
     """Invalid trusted data fails loudly instead of being omitted."""
 
-    def test_invalid_manifest_propagates_instead_of_being_dropped(self, monkeypatch) -> None:
+    def test_invalid_manifest_propagates_instead_of_being_dropped(
+        self, monkeypatch
+    ) -> None:
         valid = registry.load_package_manifest("theiss")
         _install(monkeypatch, {"theiss": valid})
 
         def invalid_reader(key: str) -> DashboardPackageManifest:
             if key == "theiss":
                 return valid
-            return DashboardPackageManifest.model_validate(
-                {**valid.model_dump(mode="json"), "key": "bad", "title": ""}
-            )
+            return DashboardPackageManifest.model_validate({
+                **valid.model_dump(mode="json"),
+                "key": "bad",
+                "title": "",
+            })
 
         anchors = {
             "theiss": registry.TrustedPackageAnchor("theiss", "test.theiss"),
@@ -315,7 +338,9 @@ class TestUnknownKeysFailBeforeResourceAccess:
         "key",
         ["unknown", "../theiss", "theiss/manifest.json", "os.system", "", "Theiss"],
     )
-    def test_unknown_and_path_like_keys_are_refused(self, monkeypatch, key: str) -> None:
+    def test_unknown_and_path_like_keys_are_refused(
+        self, monkeypatch, key: str
+    ) -> None:
         def forbidden_access(*args, **kwargs):
             pytest.fail("Untrusted key reached resource access")
 
@@ -325,11 +350,14 @@ class TestUnknownKeysFailBeforeResourceAccess:
         with pytest.raises(ValueError, match="Unknown dashboard package"):
             registry.load_package_manifest(key)
 
-    def test_full_load_rejects_an_unsupported_processor_version(self, monkeypatch) -> None:
+    def test_full_load_rejects_an_unsupported_processor_version(
+        self, monkeypatch
+    ) -> None:
         valid = registry.load_package_manifest("theiss")
-        unsupported = DashboardPackageManifest.model_validate(
-            {**valid.model_dump(mode="json"), "processor_version": 99}
-        )
+        unsupported = DashboardPackageManifest.model_validate({
+            **valid.model_dump(mode="json"),
+            "processor_version": 99,
+        })
         monkeypatch.setattr(registry, "load_package_manifest", lambda key: unsupported)
         with pytest.raises(ValueError, match="version"):
             registry.load_dashboard_package("theiss")

@@ -26,7 +26,9 @@ router = APIRouter(tags=["dashboards"])
 _DASHBOARD_NAME_INDEX = "idx_dashboards_name"
 
 
-def _applied_dashboard_name(package_key: str, request: DashboardPackageApplyRequest) -> str | None:
+def _applied_dashboard_name(
+    package_key: str, request: DashboardPackageApplyRequest
+) -> str | None:
     """Resolve the name the service inserts; a registry failure disables classification."""
     if request.name:
         return request.name
@@ -93,7 +95,9 @@ async def apply_dashboard_package_endpoint(
         # The flush failure aborted the transaction: roll back first so the
         # session is usable before the response is built.
         await db.rollback()
-        if isinstance(exc, IntegrityError) and _is_dashboard_name_conflict(exc, applied_name):
+        if isinstance(exc, IntegrityError) and _is_dashboard_name_conflict(
+            exc, applied_name
+        ):
             logger.warning("Package instance name conflict name=%s", applied_name)
             raise AppException(
                 code=ErrorCode.DUPLICATE_RESOURCE,

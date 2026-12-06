@@ -8,16 +8,18 @@ import io
 import json
 from collections.abc import Iterator
 from datetime import date
-import polars as pl
 from uuid import uuid4
 
+import polars as pl
 import pytest
 from pydantic import BaseModel
+
 from mkobi.config import ManagedBatchSettings
 from mkobi.dashboard_packages.registry import load_dashboard_package
+from mkobi.data.processing import package_batch
 from mkobi.data.processing.package_batch import (
-    prepare_batch,
     iter_prepared_graph_chunks,
+    prepare_batch,
 )
 from mkobi.models.dashboard_package import (
     DashboardPackageBinding,
@@ -34,7 +36,6 @@ from mkobi.models.ingestion_batch import (
 )
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
-from mkobi.data.processing import package_batch
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
 
@@ -46,6 +47,8 @@ def _effective(settings, live_max_file_size):
     from mkobi.models.ingestion_batch import effective_execution_policy_snapshot
 
     return effective_execution_policy_snapshot(settings, live_max_file_size)
+
+
 def input_bytes(rows):
     fieldnames = list(rows[0]) if rows else list(source_row())
     text = io.StringIO(newline="")
@@ -112,9 +115,7 @@ def frozen(inputs, settings):
     """
     admission, claim, staging = inputs
     return (
-        admission.model_copy(
-            update={"policy": execution_policy_snapshot(settings)}
-        ),
+        admission.model_copy(update={"policy": execution_policy_snapshot(settings)}),
         claim,
         staging,
     )
@@ -218,10 +219,7 @@ def test_all_graph_grains_four_measures_variants_and_truthful_counts(tmp_path):
                 and record.dims["source_channel"] == "Channel (Network)"
             ):
                 matches.append(record)
-                assert {
-                    name: record.metrics[name]
-                    for name in graph.measure_ids
-                } == {
+                assert {name: record.metrics[name] for name in graph.measure_ids} == {
                     "RtgPerSum": 250.0,
                     "StandRtgPerSum": 70.0,
                     "SalesRtgPerSum": 650.0,
@@ -352,9 +350,7 @@ def test_preparation_reads_compressed_bounds_from_the_admitted_policy(tmp_path):
     admission, claim, staging = batch_input(
         tmp_path / "accepted", [rows], compressed=True
     )
-    compressed = staging.resolve(
-        admission.members[0].original_reference
-    ).stat().st_size
+    compressed = staging.resolve(admission.members[0].original_reference).stat().st_size
     narrow = ManagedBatchSettings(
         max_member_compressed_bytes=compressed - 1,
         max_total_compressed_bytes=compressed - 1,
@@ -367,9 +363,7 @@ def test_preparation_reads_compressed_bounds_from_the_admitted_policy(tmp_path):
     wider = ManagedBatchSettings()
     with pytest.raises(AppException) as raised:
         prepare_batch(
-            *frozen(
-                batch_input(tmp_path / "refused", [rows], compressed=True), narrow
-            ),
+            *frozen(batch_input(tmp_path / "refused", [rows], compressed=True), narrow),
             wider,
         )
     assert raised.value.code is ErrorCode.FILE_TOO_LARGE
@@ -392,9 +386,9 @@ def test_preparation_uses_the_resolved_effective_bound_per_version(tmp_path):
 
     def large_inputs(name):
         admission, claim, staging = batch_input(tmp_path / name, [rows])
-        compressed = staging.resolve(
-            admission.members[0].original_reference
-        ).stat().st_size
+        compressed = (
+            staging.resolve(admission.members[0].original_reference).stat().st_size
+        )
         assert compressed > 1024**2
         return admission, claim, staging
 
@@ -649,9 +643,7 @@ def test_write_failure_closes_partial_and_preserves_other_execution(
 
 
 def test_byte_accounting_includes_partial_attempts_without_refund():
-    policy = execution_policy_snapshot(
-        ManagedBatchSettings(max_intermediate_bytes=10)
-    )
+    policy = execution_policy_snapshot(ManagedBatchSettings(max_intermediate_bytes=10))
     budget = package_batch._Budget(policy, 2_000, None)
     stream = io.BytesIO()
     writer = package_batch._BoundedWriter(stream, budget)
@@ -774,8 +766,7 @@ def test_preparation_resolves_each_distinct_chart_measure_tuple_once(
     """A two-member batch resolves the packaged definition once per distinct tuple."""
     inputs = batch_input(tmp_path, [[source_row()], [source_row(RtgPerSum="150")]])
     distinct = {
-        tuple(chart.measure_ids)
-        for chart in inputs[0].context.binding.snapshot.charts
+        tuple(chart.measure_ids) for chart in inputs[0].context.binding.snapshot.charts
     }
     resolutions = []
     original = package_batch.metrics_definition

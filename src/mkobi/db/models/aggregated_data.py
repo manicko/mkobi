@@ -2,12 +2,12 @@ from __future__ import annotations
 
 """Aggregated data model for dashboards."""
 
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
-    ForeignKey,
     BigInteger,
+    ForeignKey,
     Index,
     text,
 )
@@ -25,16 +25,17 @@ if TYPE_CHECKING:
 
 class JSONBType(TypeDecorator[dict[str, Any]]):
     """JSONB type for PostgreSQL, JSON for other databases."""
-    
+
     impl = JSONB
     cache_ok = True
-    
+
     def load_dialect_impl(self, dialect: Dialect):
         if dialect.name == "postgresql":
             return dialect.type_descriptor(JSONB())
         else:
             # For SQLite and other databases, use regular JSON
             from sqlalchemy import JSON
+
             return dialect.type_descriptor(JSON())
 
 

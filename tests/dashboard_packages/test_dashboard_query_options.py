@@ -15,7 +15,10 @@ import pytest
 from sqlalchemy import delete
 
 from mkobi.db.models.aggregated_data import AggregatedData
-from mkobi.models.dashboard_query import DashboardPackageQueryRequest, QueryOptionControl
+from mkobi.models.dashboard_query import (
+    DashboardPackageQueryRequest,
+    QueryOptionControl,
+)
 from mkobi.models.enums import DashboardQueryRowStatus
 from tests.dashboard_packages import query_fixtures as fx
 
@@ -24,8 +27,11 @@ pytestmark = pytest.mark.usefixtures("setup_test_database")
 
 def _control_options(*control_ids: str, **windows) -> list[QueryOptionControl]:
     return [
-        QueryOptionControl(control_id=cid, offset=windows.get(cid, (0, 100))[0],
-                           limit=windows.get(cid, (0, 100))[1])
+        QueryOptionControl(
+            control_id=cid,
+            offset=windows.get(cid, (0, 100))[0],
+            limit=windows.get(cid, (0, 100))[1],
+        )
         for cid in control_ids
     ]
 
@@ -43,12 +49,24 @@ def _page(response, control_id):
 async def _legacy_page(service, result, request, page_request):
     """The preserved per-control path: the pre-change oracle for one control."""
     definition = result.binding.snapshot
-    control = next(control for control in definition.filters if control.id == page_request.control_id)
-    graph_id = result.binding.runtime_ids.graphs[definition.layout.sections[0].chart_ids[0]]
+    control = next(
+        control
+        for control in definition.filters
+        if control.id == page_request.control_id
+    )
+    graph_id = result.binding.runtime_ids.graphs[
+        definition.layout.sections[0].chart_ids[0]
+    ]
     scope_base = service._base_scope(request, definition)
     async with service._session_factory() as db:
         return await service._option_page(
-            control, graph_id, result.dashboard_id, scope_base, request, page_request, db,
+            control,
+            graph_id,
+            result.dashboard_id,
+            scope_base,
+            request,
+            page_request,
+            db,
         )
 
 
@@ -65,19 +83,36 @@ async def _assert_grouped_matches_legacy(service, result, body, options):
 
 # --- options-only discovery -------------------------------------------------
 
+
 async def test_options_only_request_works_without_audience(managed_query_env):
     """An options-only request may omit audience and still discover options."""
     _, _, service, result = managed_query_env
-    response = await _options(service, result, options=_control_options(
-        "category", "audience", "dimension_mode", "entity_ids", "profile-year", "period"))
+    response = await _options(
+        service,
+        result,
+        options=_control_options(
+            "category",
+            "audience",
+            "dimension_mode",
+            "entity_ids",
+            "profile-year",
+            "period",
+        ),
+    )
     assert {v.value for v in _page(response, "category").values} == {"Cat"}
     assert {v.value for v in _page(response, "audience").values} == {"A1"}
-    assert {v.value for v in _page(response, "dimension_mode").values} == {"brand", "advertiser"}
+    assert {v.value for v in _page(response, "dimension_mode").values} == {
+        "brand",
+        "advertiser",
+    }
     # The brand-mode entity list is the observed brand relation, not the advertiser field.
     assert {v.value for v in _page(response, "entity_ids").values} == {"A", "B"}
     assert {v.value for v in _page(response, "profile-year").values} == {"2025", "2026"}
     # The period control yields observed bounds, not a per-date list.
-    assert {v.value for v in _page(response, "period").values} == {"2025-01-06", "2026-01-12"}
+    assert {v.value for v in _page(response, "period").values} == {
+        "2025-01-06",
+        "2026-01-12",
+    }
 
 
 async def test_chart_query_without_audience_is_rejected(managed_query_env):
@@ -93,6 +128,7 @@ async def test_chart_query_without_audience_is_rejected(managed_query_env):
 
 # --- own-selection exclusion and validity -----------------------------------
 
+
 async def test_each_option_excludes_own_selection_but_keeps_validity(managed_query_env):
     """Category and entity discovery exclude the current selection; values stay valid."""
     _, _, service, result = managed_query_env
@@ -101,8 +137,13 @@ async def test_each_option_excludes_own_selection_but_keeps_validity(managed_que
         "category_ids": [fx.CATEGORY],
         "entity_ids": ["A"],
     }
-    response = await _options(service, result, audience=fx.AUDIENCE, entity_scope=scope,
-                              options=_control_options("category", "entity_ids"))
+    response = await _options(
+        service,
+        result,
+        audience=fx.AUDIENCE,
+        entity_scope=scope,
+        options=_control_options("category", "entity_ids"),
+    )
     category = _page(response, "category")
     # Excluding the only category leaves no alternative candidate.
     assert category.values == []
@@ -118,8 +159,13 @@ async def test_each_option_excludes_own_selection_but_keeps_validity(managed_que
 async def test_global_options_ignore_profile_year_narrowing(managed_query_env):
     """A profile-year selection does not narrow the global entity/year controls."""
     _, _, service, result = managed_query_env
-    response = await _options(service, result, audience=fx.AUDIENCE, profile_year=2026,
-                              options=_control_options("entity_ids", "profile-year"))
+    response = await _options(
+        service,
+        result,
+        audience=fx.AUDIENCE,
+        profile_year=2026,
+        options=_control_options("entity_ids", "profile-year"),
+    )
     # Entity candidates ignore the profile year entirely.
     assert {v.value for v in _page(response, "entity_ids").values} == {"A", "B"}
     # Profile years derive from dims.date across the general row context.
@@ -130,22 +176,36 @@ async def test_context_applies_category_and_audience(managed_query_env):
     """Category/audience context restricts the eligible option relation."""
     _, _, service, result = managed_query_env
     scope = {"dimension_mode": "brand", "category_ids": [fx.CATEGORY], "entity_ids": []}
-    response = await _options(service, result, audience=fx.AUDIENCE, entity_scope=scope,
-                              options=_control_options("entity_ids"))
+    response = await _options(
+        service,
+        result,
+        audience=fx.AUDIENCE,
+        entity_scope=scope,
+        options=_control_options("entity_ids"),
+    )
     assert {v.value for v in _page(response, "entity_ids").values} == {"A", "B"}
     # A non-matching audience removes every candidate.
-    empty = await _options(service, result, audience="NoSuchAudience",
-                           entity_scope=scope, options=_control_options("entity_ids"))
+    empty = await _options(
+        service,
+        result,
+        audience="NoSuchAudience",
+        entity_scope=scope,
+        options=_control_options("entity_ids"),
+    )
     assert _page(empty, "entity_ids").values == []
 
 
 async def test_entity_selection_and_measure_do_not_remove_options(managed_query_env):
     """Entity selection and the selected measure never remove an eligible entity."""
     _, _, service, result = managed_query_env
-    response = await _options(service, result, audience=fx.AUDIENCE,
-                              entity_scope=fx.entity_scope(entities=["A"]),
-                              measure="StandRtgPerSum",
-                              options=_control_options("entity_ids"))
+    response = await _options(
+        service,
+        result,
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A"]),
+        measure="StandRtgPerSum",
+        options=_control_options("entity_ids"),
+    )
     # A's own selection is excluded from candidates but B stays discoverable.
     entities = _page(response, "entity_ids")
     assert {v.value for v in entities.values} == {"B"}
@@ -155,27 +215,43 @@ async def test_entity_selection_and_measure_do_not_remove_options(managed_query_
 async def test_static_controls_have_no_data_values(managed_query_env):
     """The measure and mode controls enumerate no distinct data values (frozen resource)."""
     _, _, service, result = managed_query_env
-    response = await _options(service, result, audience=fx.AUDIENCE,
-                              options=_control_options("rating", "dimension_mode"))
+    response = await _options(
+        service,
+        result,
+        audience=fx.AUDIENCE,
+        options=_control_options("rating", "dimension_mode"),
+    )
     assert _page(response, "rating").values == []
     # The mode control is a static enum and the legacy threshold control is gone.
-    assert {v.value for v in _page(response, "dimension_mode").values} == {"brand", "advertiser"}
+    assert {v.value for v in _page(response, "dimension_mode").values} == {
+        "brand",
+        "advertiser",
+    }
 
 
 # --- paging and validity against the complete relation ----------------------
 
+
 async def test_page_bounds_total_and_offpage_value_validity(managed_query_env):
     """A value outside page 1 stays valid; the total count is complete."""
     _, _, service, result = managed_query_env
-    response = await _options(service, result, audience=fx.AUDIENCE,
-                              options=[QueryOptionControl(control_id="entity_ids", offset=0, limit=1)])
+    response = await _options(
+        service,
+        result,
+        audience=fx.AUDIENCE,
+        options=[QueryOptionControl(control_id="entity_ids", offset=0, limit=1)],
+    )
     page = _page(response, "entity_ids")
     assert page.total_count == 2
     assert len(page.values) == 1
     # Select an entity that sorts onto the second page; it must still be valid.
-    second = await _options(service, result, audience=fx.AUDIENCE,
-                            entity_scope=fx.entity_scope(entities=["B"]),
-                            options=[QueryOptionControl(control_id="entity_ids", offset=1, limit=1)])
+    second = await _options(
+        service,
+        result,
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["B"]),
+        options=[QueryOptionControl(control_id="entity_ids", offset=1, limit=1)],
+    )
     entities = _page(second, "entity_ids")
     assert entities.validity.valid == ["B"]
     assert entities.offset == 1
@@ -187,27 +263,42 @@ async def test_unknown_option_control_is_rejected(managed_query_env):
 
     _, _, service, result = managed_query_env
     with pytest.raises(AppException):
-        await _options(service, result, audience=fx.AUDIENCE,
-                       options=_control_options("no-such-control"))
+        await _options(
+            service,
+            result,
+            audience=fx.AUDIENCE,
+            options=_control_options("no-such-control"),
+        )
 
 
 # --- whole-chart bounds -----------------------------------------------------
 
-async def test_small_per_graph_budget_refuses_overflow_with_true_count(managed_query_env):
+
+async def test_small_per_graph_budget_refuses_overflow_with_true_count(
+    managed_query_env,
+):
     """A chart larger than the per-graph budget is OUTPUT_LIMIT with its true count."""
     from mkobi.services.dashboard_query_service import DashboardQueryService
 
     maker, actor, service, result = managed_query_env
     bounded = DashboardQueryService(
-        service.guard, session_factory=service._session_factory,
-        max_rows_per_graph=1, max_rows_total=1,
+        service.guard,
+        session_factory=service._session_factory,
+        max_rows_per_graph=1,
+        max_rows_total=1,
     )
-    response = await bounded.query(result.dashboard_id, fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
-    ))
+    response = await bounded.query(
+        result.dashboard_id,
+        fx.scoped_request(
+            audience=fx.AUDIENCE,
+            entity_scope=fx.entity_scope(entities=["A", "B"]),
+        ),
+    )
     for chart in response.charts:
         if chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
-            assert chart.rows == [] and chart.comparisons == [] and chart.annotations == []
+            assert (
+                chart.rows == [] and chart.comparisons == [] and chart.annotations == []
+            )
             assert chart.true_row_count > 1
         else:
             assert chart.returned_row_count <= 1
@@ -220,20 +311,33 @@ async def test_complete_later_chart_still_fits_after_an_overflow(managed_query_e
 
     _, _, service, result = managed_query_env
     bounded = DashboardQueryService(
-        service.guard, session_factory=service._session_factory,
-        max_rows_per_graph=1, max_rows_total=64,
+        service.guard,
+        session_factory=service._session_factory,
+        max_rows_per_graph=1,
+        max_rows_total=64,
     )
-    response = await bounded.query(result.dashboard_id, fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
-        chart_ids=[fx.chart_id_for(result.binding.snapshot, "G10"),
-                   fx.chart_id_for(result.binding.snapshot, "G03")],
-    ))
+    response = await bounded.query(
+        result.dashboard_id,
+        fx.scoped_request(
+            audience=fx.AUDIENCE,
+            entity_scope=fx.entity_scope(entities=["A", "B"]),
+            chart_ids=[
+                fx.chart_id_for(result.binding.snapshot, "G10"),
+                fx.chart_id_for(result.binding.snapshot, "G03"),
+            ],
+        ),
+    )
     statuses = {c.chart_id: c.status for c in response.charts}
     # G10 has two groups x one channel each -> 2 rows, over the per-graph cap of 1.
-    assert statuses[fx.chart_id_for(result.binding.snapshot, "G10")] == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert (
+        statuses[fx.chart_id_for(result.binding.snapshot, "G10")]
+        == DashboardQueryRowStatus.OUTPUT_LIMIT
+    )
 
 
-async def test_audience_alternatives_keep_other_row_context_and_selected_validity(managed_query_env):
+async def test_audience_alternatives_keep_other_row_context_and_selected_validity(
+    managed_query_env,
+):
     """Audience discovery clears only its own predicate and excludes its selection."""
     from dataclasses import replace
     from datetime import date
@@ -244,16 +348,26 @@ async def test_audience_alternatives_keep_other_row_context_and_selected_validit
     rows = (
         replace(fx.CURRENT_ROWS[0], audience="A2"),
         replace(fx.CURRENT_ROWS[0], audience="WrongCategory", category="Other"),
-        replace(fx.CURRENT_ROWS[0], brand="Other", advertiser="Other", audience="WrongAdvertiser"),
+        replace(
+            fx.CURRENT_ROWS[0],
+            brand="Other",
+            advertiser="Other",
+            audience="WrongAdvertiser",
+        ),
         replace(fx.CURRENT_ROWS[0], audience="WrongDate", day=date(2025, 1, 1)),
     )
     await fx.seed_bases(maker, result, rows)
     # The category predicate stays in context; the audience predicate is cleared.
     scope = {"dimension_mode": "brand", "category_ids": [fx.CATEGORY], "entity_ids": []}
-    response = await _options(service, result, audience=fx.AUDIENCE, entity_scope=scope,
-                              profile_year=2030,
-                              date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 1, 31)),
-                              options=_control_options("audience"))
+    response = await _options(
+        service,
+        result,
+        audience=fx.AUDIENCE,
+        entity_scope=scope,
+        profile_year=2030,
+        date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 1, 31)),
+        options=_control_options("audience"),
+    )
     page = _page(response, "audience")
     # A2 and WrongAdvertiser share the selected category/date; WrongCategory and
     # WrongDate are removed by their own predicates.
@@ -263,7 +377,9 @@ async def test_audience_alternatives_keep_other_row_context_and_selected_validit
     assert page.validity.invalid == []
 
 
-async def test_sql_option_page_counts_all_candidates_and_bounds_membership_transfer(managed_query_env):
+async def test_sql_option_page_counts_all_candidates_and_bounds_membership_transfer(
+    managed_query_env,
+):
     """One grouped vocabulary statement counts all candidates, bounds the page
     transfer, and keeps off-page selected membership valid.
 
@@ -279,24 +395,42 @@ async def test_sql_option_page_counts_all_candidates_and_bounds_membership_trans
     maker, _, service, result = managed_query_env
     graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
     async with maker() as db:
-        await fx.insert_bases(db, result.dashboard_id, {"test": graph_id}, tuple(
-            replace(fx.CURRENT_ROWS[0], brand=f"B{i:03d}") for i in range(620)
-        ))
+        await fx.insert_bases(
+            db,
+            result.dashboard_id,
+            {"test": graph_id},
+            tuple(replace(fx.CURRENT_ROWS[0], brand=f"B{i:03d}") for i in range(620)),
+        )
         await db.commit()
     with fx.capture_query_reads(maker) as reads:
-        response = await _options(service, result, audience=fx.AUDIENCE,
-                                  entity_scope=fx.entity_scope(entities=["B610", "Missing"]),
-                                  options=[QueryOptionControl(control_id="entity_ids", offset=500, limit=7)])
+        response = await _options(
+            service,
+            result,
+            audience=fx.AUDIENCE,
+            entity_scope=fx.entity_scope(entities=["B610", "Missing"]),
+            options=[QueryOptionControl(control_id="entity_ids", offset=500, limit=7)],
+        )
     page = _page(response, "entity_ids")
     assert page.total_count == 621
-    assert [v.value for v in page.values] == ["B498", "B499", "B500", "B501", "B502", "B503", "B504"]
+    assert [v.value for v in page.values] == [
+        "B498",
+        "B499",
+        "B500",
+        "B501",
+        "B502",
+        "B503",
+        "B504",
+    ]
     assert page.validity.valid == ["B610"] and page.validity.invalid == ["Missing"]
     # One vocabulary statement plus the coverage statement; the per-control
     # count/page/validity statements are gone.
     assert len(reads) == 2
     option_statement = reads[0]
     assert "unnest(" in option_statement.sql
-    assert "row_number()" in option_statement.sql and "count(*) FILTER" in option_statement.sql
+    assert (
+        "row_number()" in option_statement.sql
+        and "count(*) FILTER" in option_statement.sql
+    )
     assert not option_statement.sql.lower().lstrip().startswith("select count(*)")
     # Bounded transfer: the 7-row page plus one rank-1 carrier and the selected
     # value, never the 621-row candidate set.
@@ -304,15 +438,22 @@ async def test_sql_option_page_counts_all_candidates_and_bounds_membership_trans
     assert option_statement.transferred_rows < page.total_count
 
 
-async def test_option_vocabulary_statement_is_bounded_to_the_option_graph(managed_query_env):
+async def test_option_vocabulary_statement_is_bounded_to_the_option_graph(
+    managed_query_env,
+):
     """The grouped statement scans exactly the one option graph, never a dashboard-wide set."""
     maker, _, service, result = managed_query_env
     graph_id = result.binding.runtime_ids.graphs[
         result.binding.snapshot.layout.sections[0].chart_ids[0]
     ]
     with fx.capture_query_reads(maker) as reads:
-        await _options(service, result, options=_control_options(
-            "category", "audience", "entity_ids", "profile-year"))
+        await _options(
+            service,
+            result,
+            options=_control_options(
+                "category", "audience", "entity_ids", "profile-year"
+            ),
+        )
     statements = [read for read in reads if "unnest(" in read.sql]
     assert len(statements) == 1
     statement = statements[0]
@@ -323,7 +464,6 @@ async def test_option_vocabulary_statement_is_bounded_to_the_option_graph(manage
     bound = {str(parameter) for parameter in statement.parameters}
     assert str(result.dashboard_id) in bound
     assert str(graph_id) in bound
-
 
 
 async def test_audience_option_page_is_unchanged_by_the_literal_key(managed_query_env):
@@ -338,7 +478,9 @@ async def test_audience_option_page_is_unchanged_by_the_literal_key(managed_quer
     maker, _, service, result = managed_query_env
     async with maker() as db:
         await db.execute(
-            delete(AggregatedData).where(AggregatedData.dashboard_id == result.dashboard_id)
+            delete(AggregatedData).where(
+                AggregatedData.dashboard_id == result.dashboard_id
+            )
         )
         await db.commit()
     rows = (
@@ -349,7 +491,10 @@ async def test_audience_option_page_is_unchanged_by_the_literal_key(managed_quer
     )
     await fx.seed_bases(maker, result, rows)
     response = await _options(
-        service, result, audience="A1", entity_scope=fx.entity_scope(entities=["A"]),
+        service,
+        result,
+        audience="A1",
+        entity_scope=fx.entity_scope(entities=["A"]),
         options=_control_options("audience"),
     )
     page = _page(response, "audience")
@@ -361,32 +506,52 @@ async def test_audience_option_page_is_unchanged_by_the_literal_key(managed_quer
 
 
 @pytest.mark.parametrize("mutation", ["publication", "reset"])
-async def test_later_option_page_rejects_same_fingerprint_generation_changes(managed_query_env, mutation):
+async def test_later_option_page_rejects_same_fingerprint_generation_changes(
+    managed_query_env, mutation
+):
     from mkobi.db.models.dashboard import Dashboard
     from mkobi.models.dashboard_query import ExpectedGeneration
     from mkobi.models.enums import ErrorCode
     from mkobi.utils.exceptions import AppException
 
     maker, _, service, result = managed_query_env
-    first = await _options(service, result, audience=fx.AUDIENCE,
-                           options=[QueryOptionControl(control_id="entity_ids", offset=0, limit=1)])
+    first = await _options(
+        service,
+        result,
+        audience=fx.AUDIENCE,
+        options=[QueryOptionControl(control_id="entity_ids", offset=0, limit=1)],
+    )
     generation = first.generation
-    expected = ExpectedGeneration(published_revision=generation.published_revision, reset_epoch=generation.reset_epoch,
-                                  definition_revision=generation.definition_revision, fingerprint=generation.fingerprint)
+    expected = ExpectedGeneration(
+        published_revision=generation.published_revision,
+        reset_epoch=generation.reset_epoch,
+        definition_revision=generation.definition_revision,
+        fingerprint=generation.fingerprint,
+    )
     async with maker() as writer:
         dashboard = await writer.get(Dashboard, result.dashboard_id)
         state = dict(dashboard.config.get("package_data_state") or {})
         if mutation == "publication":
-            state.update(status="compatible", published_revision=1,
-                         published_contract_fingerprint=result.binding.data_contract_fingerprint)
+            state.update(
+                status="compatible",
+                published_revision=1,
+                published_contract_fingerprint=result.binding.data_contract_fingerprint,
+            )
         else:
             state["reset_epoch"] = generation.reset_epoch + 1
         dashboard.config = {**dashboard.config, "package_data_state": state}
         await writer.commit()
     with fx.capture_query_reads(maker) as reads:
         with pytest.raises(AppException) as error:
-            await _options(service, result, audience=fx.AUDIENCE, expected_generation=expected,
-                           options=[QueryOptionControl(control_id="entity_ids", offset=1, limit=1)])
+            await _options(
+                service,
+                result,
+                audience=fx.AUDIENCE,
+                expected_generation=expected,
+                options=[
+                    QueryOptionControl(control_id="entity_ids", offset=1, limit=1)
+                ],
+            )
     assert error.value.code == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
     assert error.value.details["actual"]["fingerprint"] == expected.fingerprint
     assert reads == []
@@ -405,8 +570,15 @@ _GROUPED_PARITY_ROWS = (
 
 _ALL_CONTROLS = [
     QueryOptionControl(control_id=control_id)
-    for control_id in ("category", "audience", "entity_ids", "profile-year", "period",
-                       "dimension_mode", "rating")
+    for control_id in (
+        "category",
+        "audience",
+        "entity_ids",
+        "profile-year",
+        "period",
+        "dimension_mode",
+        "rating",
+    )
 ]
 
 
@@ -414,37 +586,79 @@ def _grouped_parity_scenarios():
     brand_scope = {"dimension_mode": "brand", "category_ids": [], "entity_ids": []}
     return [
         ("no_selection", {}, _ALL_CONTROLS),
-        ("one_category", {"entity_scope": {**brand_scope, "category_ids": ["Cat"]}},
-         _control_options("category", "entity_ids", "audience", "profile-year")),
-        ("two_categories", {"entity_scope": {**brand_scope, "category_ids": ["Cat", "Кат Б"]}},
-         _control_options("category", "entity_ids", "audience", "profile-year", "period")),
-        ("brand_selected", {"entity_scope": {
-            **brand_scope, "entity_ids": ["Бренд Один", "Brand Mixed"],
-        }}, _control_options("category", "entity_ids", "audience", "profile-year")),
-        ("audience_selected", {"audience": fx.AUDIENCE, "entity_scope": brand_scope},
-         _control_options("category", "entity_ids", "audience", "profile-year", "period")),
-        ("cyrillic_search", {"entity_scope": brand_scope}, [
-            QueryOptionControl(control_id="category", search="кат", limit=5),
-            QueryOptionControl(control_id="entity_ids", search="БРЕНД", limit=2),
-        ]),
-        ("mixed_case_search", {"entity_scope": brand_scope}, [
-            QueryOptionControl(control_id="category", search="CAT", limit=5),
-            QueryOptionControl(control_id="entity_ids", search="bRaNd", limit=5),
-        ]),
-        ("escaped_like_search", {"entity_scope": brand_scope}, [
-            QueryOptionControl(control_id="entity_ids", search="100%_\\", limit=3),
-            QueryOptionControl(control_id="category", search="%_\\", limit=3),
-        ]),
-        ("offset_pages", {"entity_scope": brand_scope}, [
-            QueryOptionControl(control_id="category", offset=1, limit=1),
-            QueryOptionControl(control_id="entity_ids", offset=2, limit=1),
-            QueryOptionControl(control_id="profile-year", offset=1, limit=1),
-        ]),
-        ("selected_validity", {"entity_scope": {
-            **brand_scope,
-            "category_ids": ["Кат Б", "MissingCategory"],
-            "entity_ids": ["Бренд Два", "MissingBrand"],
-        }}, _control_options("category", "entity_ids", "audience", "profile-year")),
+        (
+            "one_category",
+            {"entity_scope": {**brand_scope, "category_ids": ["Cat"]}},
+            _control_options("category", "entity_ids", "audience", "profile-year"),
+        ),
+        (
+            "two_categories",
+            {"entity_scope": {**brand_scope, "category_ids": ["Cat", "Кат Б"]}},
+            _control_options(
+                "category", "entity_ids", "audience", "profile-year", "period"
+            ),
+        ),
+        (
+            "brand_selected",
+            {
+                "entity_scope": {
+                    **brand_scope,
+                    "entity_ids": ["Бренд Один", "Brand Mixed"],
+                }
+            },
+            _control_options("category", "entity_ids", "audience", "profile-year"),
+        ),
+        (
+            "audience_selected",
+            {"audience": fx.AUDIENCE, "entity_scope": brand_scope},
+            _control_options(
+                "category", "entity_ids", "audience", "profile-year", "period"
+            ),
+        ),
+        (
+            "cyrillic_search",
+            {"entity_scope": brand_scope},
+            [
+                QueryOptionControl(control_id="category", search="кат", limit=5),
+                QueryOptionControl(control_id="entity_ids", search="БРЕНД", limit=2),
+            ],
+        ),
+        (
+            "mixed_case_search",
+            {"entity_scope": brand_scope},
+            [
+                QueryOptionControl(control_id="category", search="CAT", limit=5),
+                QueryOptionControl(control_id="entity_ids", search="bRaNd", limit=5),
+            ],
+        ),
+        (
+            "escaped_like_search",
+            {"entity_scope": brand_scope},
+            [
+                QueryOptionControl(control_id="entity_ids", search="100%_\\", limit=3),
+                QueryOptionControl(control_id="category", search="%_\\", limit=3),
+            ],
+        ),
+        (
+            "offset_pages",
+            {"entity_scope": brand_scope},
+            [
+                QueryOptionControl(control_id="category", offset=1, limit=1),
+                QueryOptionControl(control_id="entity_ids", offset=2, limit=1),
+                QueryOptionControl(control_id="profile-year", offset=1, limit=1),
+            ],
+        ),
+        (
+            "selected_validity",
+            {
+                "entity_scope": {
+                    **brand_scope,
+                    "category_ids": ["Кат Б", "MissingCategory"],
+                    "entity_ids": ["Бренд Два", "MissingBrand"],
+                }
+            },
+            _control_options("category", "entity_ids", "audience", "profile-year"),
+        ),
     ]
 
 
@@ -456,7 +670,9 @@ _GROUPED_PARITY_SCENARIOS = _grouped_parity_scenarios()
     _GROUPED_PARITY_SCENARIOS,
     ids=[scenario[0] for scenario in _GROUPED_PARITY_SCENARIOS],
 )
-async def test_grouped_option_pass_matches_each_legacy_page(managed_query_env, label, body, options):
+async def test_grouped_option_pass_matches_each_legacy_page(
+    managed_query_env, label, body, options
+):
     """The grouped pass is page-for-page identical to the preserved per-control path.
 
     Covers no selection, one and two categories, a brand selection, an audience
@@ -468,13 +684,25 @@ async def test_grouped_option_pass_matches_each_legacy_page(managed_query_env, l
     await _assert_grouped_matches_legacy(service, result, body, options)
 
 
-async def test_grouped_option_pass_issues_one_statement_per_shared_context(managed_query_env):
+async def test_grouped_option_pass_issues_one_statement_per_shared_context(
+    managed_query_env,
+):
     """Four vocabularies with one row context cost one statement, not four."""
     maker, _, service, result = managed_query_env
     with fx.capture_query_reads(maker) as reads:
-        await _options(service, result, options=_control_options(
-            "category", "audience", "entity_ids", "profile-year", "period",
-            "dimension_mode", "rating"))
+        await _options(
+            service,
+            result,
+            options=_control_options(
+                "category",
+                "audience",
+                "entity_ids",
+                "profile-year",
+                "period",
+                "dimension_mode",
+                "rating",
+            ),
+        )
     vocabulary = [read for read in reads if "unnest(" in read.sql]
     assert len(vocabulary) == 1
     # The period bounds and coverage keep their own statements.
@@ -482,9 +710,20 @@ async def test_grouped_option_pass_issues_one_statement_per_shared_context(manag
 
     # A selection clears a different own field per control, so each distinct
     # context gets one pass: category, audience, and the shared entity/year one.
-    scope = {"dimension_mode": "brand", "category_ids": [fx.CATEGORY], "entity_ids": ["A"]}
+    scope = {
+        "dimension_mode": "brand",
+        "category_ids": [fx.CATEGORY],
+        "entity_ids": ["A"],
+    }
     with fx.capture_query_reads(maker) as selected:
-        await _options(service, result, audience=fx.AUDIENCE, entity_scope=scope,
-                       profile_year=2026,
-                       options=_control_options("category", "entity_ids", "audience", "profile-year"))
+        await _options(
+            service,
+            result,
+            audience=fx.AUDIENCE,
+            entity_scope=scope,
+            profile_year=2026,
+            options=_control_options(
+                "category", "entity_ids", "audience", "profile-year"
+            ),
+        )
     assert len([read for read in selected if "unnest(" in read.sql]) == 3

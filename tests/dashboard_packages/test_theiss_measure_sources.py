@@ -27,8 +27,10 @@ import pytest
 from mkobi.config import ManagedBatchSettings
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
-from tests.dashboard_packages import query_fixtures as fx
-from tests.dashboard_packages import theiss_measure_sources as probe
+from tests.dashboard_packages import (
+    query_fixtures as fx,
+    theiss_measure_sources as probe,
+)
 
 BASE_GRAIN = "date/audience/category/advertiser/brand/source_channel"
 
@@ -155,7 +157,10 @@ def test_counts_and_per_grain_cardinality(tmp_path: Path) -> None:
     assert report.stopped_reason is None
     assert report.counts.member_count == 35
     assert report.counts.source_rows == (
-        REPRESENTATIVE_RECORDS + SMALL_RECORDS + HEAVY_RECORDS + FILLER_MEMBERS * FILLER_RECORDS
+        REPRESENTATIVE_RECORDS
+        + SMALL_RECORDS
+        + HEAVY_RECORDS
+        + FILLER_MEMBERS * FILLER_RECORDS
     )
     assert report.counts.eligible_rows == report.counts.source_rows
     assert report.counts.excluded_rows == 0
@@ -197,7 +202,9 @@ def test_cardinality_matches_an_independent_polars_grouping(tmp_path: Path) -> N
     definition = probe.load_dashboard_package("theiss")
     loader = probe.build_loader(definition, bytes_limit=MEMBER_LIMIT)
     frames = [
-        probe.prepare_member(loader, definition, member.path)[1].collect(engine="streaming")
+        probe.prepare_member(loader, definition, member.path)[1].collect(
+            engine="streaming"
+        )
         for member in corpus.members
     ]
     source, representative = probe.prepare_member(
@@ -208,7 +215,9 @@ def test_cardinality_matches_an_independent_polars_grouping(tmp_path: Path) -> N
     # independent expectation is the same union computed by plain Polars.
     union = pl.concat(frames)
     for label, columns in probe.chart_keys(definition).items():
-        assert report.cardinality[label] == union.select(list(columns)).unique().height, label
+        assert (
+            report.cardinality[label] == union.select(list(columns)).unique().height
+        ), label
 
 
 # --- Truncated and malformed archives ---------------------------------------
@@ -230,7 +239,11 @@ def test_truncated_gzip_is_refused_without_partial_metrics(tmp_path: Path) -> No
     assert report.error_code == ErrorCode.INVALID_FILE_TYPE.value
     member = report.members[0]
     assert member.state is probe.MemberState.REFUSED
-    assert (member.source_rows, member.eligible_rows, member.expanded_bytes) == (0, 0, 0)
+    assert (member.source_rows, member.eligible_rows, member.expanded_bytes) == (
+        0,
+        0,
+        0,
+    )
     assert report.counts.source_rows == 0
     assert report.counts.eligible_rows == 0
     assert report.outputs == ()
@@ -250,7 +263,9 @@ def test_mislabelled_non_gzip_bytes_are_refused(tmp_path: Path) -> None:
     assert report.error_code == ErrorCode.INVALID_FILE_TYPE.value
 
 
-def test_a_readable_archive_without_required_columns_is_a_source_refusal(tmp_path: Path) -> None:
+def test_a_readable_archive_without_required_columns_is_a_source_refusal(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "data_table_wrong_shape.csv.gz"
     path.write_bytes(gz(b"a;b\n1;2\n"))
     report = probe.measure_sources(
@@ -288,7 +303,9 @@ def test_expansion_cap_is_refused_by_the_existing_member_budget(tmp_path: Path) 
         probe.MemberState.MEASURED,
         probe.MemberState.REFUSED,
     ]
-    assert all(member.state is probe.MemberState.PENDING for member in report.members[3:])
+    assert all(
+        member.state is probe.MemberState.PENDING for member in report.members[3:]
+    )
     refused = report.members[2]
     assert refused.allowed_expanded_bytes == over_cap
     assert refused.streamed_high_water_bytes > over_cap
@@ -462,7 +479,9 @@ def test_complete_run_publishes_exactly_one_numeric_report(tmp_path: Path) -> No
     assert probe.serialize_report(report.as_report()) == text
 
 
-def test_report_has_an_allow_listed_shape_without_rows_or_credentials(tmp_path: Path) -> None:
+def test_report_has_an_allow_listed_shape_without_rows_or_credentials(
+    tmp_path: Path,
+) -> None:
     corpus = plan23_shape(tmp_path)
     report = probe.measure_sources(
         corpus,
@@ -495,7 +514,13 @@ def test_report_has_an_allow_listed_shape_without_rows_or_credentials(tmp_path: 
         }
     members = payload["members"]
     assert isinstance(members, list)
-    assert all(set(member) <= set(probe.MemberMeasurement(Path(), "", probe.MemberState.PENDING).as_report()) for member in members)
+    assert all(
+        set(member)
+        <= set(
+            probe.MemberMeasurement(Path(), "", probe.MemberState.PENDING).as_report()
+        )
+        for member in members
+    )
     limits = payload["limits"]
     assert isinstance(limits, dict)
     assert set(limits) == {"production", "stop_manifest"}
@@ -511,7 +536,14 @@ def test_report_has_an_allow_listed_shape_without_rows_or_credentials(tmp_path: 
     # The report names a member only by its position in the inventory: a file
     # name can encode a real export's identity, and the report carries no
     # provenance beyond structure.
-    for forbidden in ("2026-01", "Brand", "yes;", "Channel", str(tmp_path), "data_table_"):
+    for forbidden in (
+        "2026-01",
+        "Brand",
+        "yes;",
+        "Channel",
+        str(tmp_path),
+        "data_table_",
+    ):
         assert forbidden not in text
     members = payload["members"]
     assert isinstance(members, list)
@@ -530,7 +562,9 @@ def test_temp_workspace_is_removed_and_sources_are_preserved(tmp_path: Path) -> 
     corpus = plan23_shape(tmp_path)
     workspace = workspace_for(tmp_path)
     sentinel = populate_caller_workspace(workspace)
-    before = {member.path: probe.member_digest(member.path) for member in corpus.members}
+    before = {
+        member.path: probe.member_digest(member.path) for member in corpus.members
+    }
     report = probe.measure_sources(
         corpus,
         settings=settings(),
@@ -593,9 +627,14 @@ def assert_only_caller_workspace_survived(workspace: Path, sentinel: Path) -> No
     """The caller's directory and every caller file survive; no scratch child does."""
     assert workspace.is_dir()
     assert sentinel.read_bytes() == CALLER_SENTINEL_BYTES
-    assert (workspace / "previous-run" / "artefact.bin").read_bytes() == b"older run artefact"
+    assert (
+        workspace / "previous-run" / "artefact.bin"
+    ).read_bytes() == b"older run artefact"
     assert private_children(workspace) == []
-    assert sorted(path.name for path in workspace.iterdir()) == [CALLER_SENTINEL, "previous-run"]
+    assert sorted(path.name for path in workspace.iterdir()) == [
+        CALLER_SENTINEL,
+        "previous-run",
+    ]
 
 
 def test_caller_workspace_survives_success_refusal_and_a_setup_exception(
@@ -610,7 +649,9 @@ def test_caller_workspace_survives_success_refusal_and_a_setup_exception(
     corpus = plan23_shape(tmp_path)
     workspace = workspace_for(tmp_path)
     sentinel = populate_caller_workspace(workspace)
-    hashes = {member.path: probe.member_digest(member.path) for member in corpus.members}
+    hashes = {
+        member.path: probe.member_digest(member.path) for member in corpus.members
+    }
 
     succeeded = probe.measure_sources(
         corpus,
@@ -652,9 +693,10 @@ def test_caller_workspace_survives_success_refusal_and_a_setup_exception(
 
     after = {member.path: probe.member_digest(member.path) for member in corpus.members}
     assert after == hashes
-    assert probe.member_digest(truncated) == hashlib.sha256(
-        truncated.read_bytes()
-    ).hexdigest()
+    assert (
+        probe.member_digest(truncated)
+        == hashlib.sha256(truncated.read_bytes()).hexdigest()
+    )
 
 
 def test_a_definition_load_failure_leaves_no_scratch_child(
@@ -671,7 +713,9 @@ def test_a_definition_load_failure_leaves_no_scratch_child(
     workspace = workspace_for(tmp_path)
     sentinel = populate_caller_workspace(workspace)
     output = owned_output(tmp_path)
-    hashes = {member.path: probe.member_digest(member.path) for member in corpus.members}
+    hashes = {
+        member.path: probe.member_digest(member.path) for member in corpus.members
+    }
 
     def fail_to_load(_key: str) -> object:
         raise RuntimeError("definition load failed")
@@ -750,7 +794,8 @@ def test_scratch_inside_the_source_tree_is_refused_before_work(tmp_path: Path) -
     for member in corpus.members[:2]:
         shutil.copyfile(member.path, members_only / member.path.name)
     relocated = tuple(
-        probe.gzip_member(members_only / member.path.name) for member in corpus.members[:2]
+        probe.gzip_member(members_only / member.path.name)
+        for member in corpus.members[:2]
     )
     for candidate in (members_only / "scratch", source_tree):
         with pytest.raises(probe.MeasurementError, match="scratch"):
@@ -855,7 +900,9 @@ def test_nonfinite_stop_manifest_is_rejected(override: dict[str, float]) -> None
 
 
 @pytest.mark.parametrize("deadline", [float("nan"), float("inf")])
-def test_nonfinite_deadline_is_refused_before_work(tmp_path: Path, deadline: float) -> None:
+def test_nonfinite_deadline_is_refused_before_work(
+    tmp_path: Path, deadline: float
+) -> None:
     corpus = plan23_shape(tmp_path)
     scratch = workspace_for(tmp_path)
     with pytest.raises(probe.MeasurementError, match="finite"):
@@ -921,7 +968,9 @@ def test_probe_refuses_an_unowned_output_directory(tmp_path: Path) -> None:
     assert (occupied / "leftover.txt").read_text(encoding="utf-8") == "another run"
 
 
-def test_probe_refuses_an_output_directory_beneath_the_source_tree(tmp_path: Path) -> None:
+def test_probe_refuses_an_output_directory_beneath_the_source_tree(
+    tmp_path: Path,
+) -> None:
     corpus = plan23_shape(tmp_path)
     with pytest.raises(probe.MeasurementError, match="source"):
         probe.measure_sources(
@@ -975,7 +1024,13 @@ def test_names_are_read_verbatim_not_matched_to_a_pattern(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize(
     "override",
-    [{"max_seconds": 0.0}, {"max_seconds": -1.0}, {"max_disk_bytes": 0}, {"max_rss_bytes": 0}, {"rss_baseline_bytes": -1}],
+    [
+        {"max_seconds": 0.0},
+        {"max_seconds": -1.0},
+        {"max_disk_bytes": 0},
+        {"max_rss_bytes": 0},
+        {"rss_baseline_bytes": -1},
+    ],
 )
 def test_non_positive_stop_manifest_is_rejected(override: dict[str, float]) -> None:
     values: dict[str, float] = {
@@ -998,7 +1053,9 @@ def test_app_exception_is_reported_by_code_only() -> None:
 
 def test_chart_codes_come_from_the_packaged_definition() -> None:
     definition = probe.load_dashboard_package("theiss")
-    assert sorted(fx.charts_by_code(definition)) == [f"G{index:02d}" for index in range(1, 12)]
+    assert sorted(fx.charts_by_code(definition)) == [
+        f"G{index:02d}" for index in range(1, 12)
+    ]
 
 
 # --- Corpus builders ---------------------------------------------------------
@@ -1008,10 +1065,14 @@ def plan23_shape(directory: Path) -> probe.Corpus:
     """35 members: representative, small, heavy-expanding and 32 fillers."""
     paths: list[Path] = []
     representative = directory / "data_table_representative.csv.gz"
-    representative.write_bytes(gz(DIRECTORY_HEADER.encode() + line() * REPRESENTATIVE_RECORDS))
+    representative.write_bytes(
+        gz(DIRECTORY_HEADER.encode() + line() * REPRESENTATIVE_RECORDS)
+    )
     paths.append(representative)
     small = directory / "data_table_small.csv.gz"
-    small.write_bytes(gz(DIRECTORY_HEADER.encode() + line(duration="10") * SMALL_RECORDS))
+    small.write_bytes(
+        gz(DIRECTORY_HEADER.encode() + line(duration="10") * SMALL_RECORDS)
+    )
     paths.append(small)
     heavy = directory / "data_table_heavy.csv.gz"
     heavy.write_bytes(gz(DIRECTORY_HEADER.encode() + line() * HEAVY_RECORDS))

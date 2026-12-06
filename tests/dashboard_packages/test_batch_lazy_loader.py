@@ -1,9 +1,11 @@
 """Checked lazy reader byte ceilings and deferred error classification."""
 
 import gzip
+
 import polars as pl
 import pytest
 from polars.exceptions import PanicException
+
 from mkobi.data.loaders.loader import CSVLoader
 from mkobi.models.data import LoaderConfig
 from mkobi.models.enums import ErrorCode

@@ -31,8 +31,9 @@ reservation stays free. It must never be minted.
 
 from collections.abc import Sequence
 
-from alembic import op
 from sqlalchemy.dialects.postgresql import ENUM
+
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "000000000000"
@@ -56,7 +57,9 @@ def upgrade() -> None:
     graph_type_enum = ENUM("bar", "line", "pie", "table", name="graph_type")
     graph_type_enum.create(op.get_bind(), checkfirst=True)
 
-    filter_type_enum = ENUM("select", "multiselect", "range", "date", name="filter_type")
+    filter_type_enum = ENUM(
+        "select", "multiselect", "range", "date", name="filter_type"
+    )
     filter_type_enum.create(op.get_bind(), checkfirst=True)
 
     processing_status_enum = ENUM(
@@ -150,7 +153,9 @@ def upgrade() -> None:
     op.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_graphs_dashboard_name ON graphs (dashboard_id, name)"
     )
-    op.execute("CREATE INDEX IF NOT EXISTS idx_graphs_dashboard ON graphs (dashboard_id)")
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS idx_graphs_dashboard ON graphs (dashboard_id)"
+    )
 
     # Create filters table
     op.execute(

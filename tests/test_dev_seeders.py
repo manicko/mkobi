@@ -5,6 +5,7 @@ and not in other environments.
 """
 
 import os
+
 from sqlalchemy import select
 
 # Set required env vars before importing app modules
@@ -22,8 +23,8 @@ os.environ.setdefault("JWT__SECRET_KEY", "test_secret_key_change_in_production")
 
 async def test_ensure_test_media_dash_creates_dashboard(async_db_session):
     """Test that ensure_test_media_dash creates the test dashboard with all components."""
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
     from mkobi.db.models import Dashboard, Graph
+    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
 
     # Run the seeder with test session for proper isolation
     result = await ensure_test_media_dash(db=async_db_session)
@@ -50,8 +51,8 @@ async def test_ensure_test_media_dash_creates_dashboard(async_db_session):
 
 async def test_ensure_test_media_dash_is_idempotent(async_db_session):
     """Test that running seeder twice gives 'updated' action without duplicates."""
+    from mkobi.db.models import Dashboard, Filter, Graph
     from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
-    from mkobi.db.models import Dashboard, Graph, Filter
 
     # First run - may see "created" or "updated" depending on previous tests
     result1 = await ensure_test_media_dash(db=async_db_session)
@@ -77,9 +78,7 @@ async def test_ensure_test_media_dash_is_idempotent(async_db_session):
     )
 
     # Verify no duplicate filters (they are shared)
-    filter_stmt = select(Filter).where(
-        Filter.name.in_(["targetaudience", "category"])
-    )
+    filter_stmt = select(Filter).where(Filter.name.in_(["targetaudience", "category"]))
     filters = (await async_db_session.execute(filter_stmt)).scalars().all()
     assert len(filters) == 2  # Should be exactly 2 unique filters
 
@@ -90,8 +89,8 @@ async def test_ensure_test_media_dash_preserves_uploaded_data(async_db_session):
     Uploaded data cascades from graphs, so a seeder run must never remove
     graphs that already hold data.
     """
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
     from mkobi.db.models import AggregatedData, Graph
+    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
 
     result1 = await ensure_test_media_dash(db=async_db_session)
     graph_id = result1["graph_ids"][0]
@@ -130,6 +129,7 @@ async def test_development_seeders_runs_on_startup(async_test_engine):
 
     # Verify dashboard exists
     from mkobi.db.session import get_async_sessionlocal
+
     SessionLocal = await get_async_sessionlocal()
     async with SessionLocal() as db:
         stmt = select(Dashboard).where(Dashboard.name == "test_media_dash")
@@ -139,8 +139,8 @@ async def test_development_seeders_runs_on_startup(async_test_engine):
 
 async def test_ensure_test_media_dash_creates_processing_config(async_db_session):
     """Test that seeder creates ProcessingConfig with correct settings."""
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
     from mkobi.db.models import Dashboard, ProcessingConfig
+    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
 
     await ensure_test_media_dash(db=async_db_session)
 
@@ -160,10 +160,12 @@ async def test_ensure_test_media_dash_creates_processing_config(async_db_session
     assert "renames" in proc_config.settings
 
 
-async def test_ensure_test_media_dash_creates_graphs_with_correct_config(async_db_session):
+async def test_ensure_test_media_dash_creates_graphs_with_correct_config(
+    async_db_session,
+):
     """Test that graphs are created with correct dimensions, metrics and config."""
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
     from mkobi.db.models import Dashboard, Graph
+    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
     from mkobi.models.enums import GraphType
 
     await ensure_test_media_dash(db=async_db_session)
@@ -171,9 +173,9 @@ async def test_ensure_test_media_dash_creates_graphs_with_correct_config(async_d
     stmt = select(Dashboard).where(Dashboard.name == "test_media_dash")
     dashboard = (await async_db_session.execute(stmt)).scalar_one()
 
-    graph_stmt = select(Graph).where(
-        Graph.dashboard_id == dashboard.id
-    ).order_by(Graph.name)
+    graph_stmt = (
+        select(Graph).where(Graph.dashboard_id == dashboard.id).order_by(Graph.name)
+    )
     graphs = (await async_db_session.execute(graph_stmt)).scalars().all()
 
     assert len(graphs) == 2
@@ -186,7 +188,12 @@ async def test_ensure_test_media_dash_creates_graphs_with_correct_config(async_d
 
     # Check advertiser graph
     assert advertiser_graph.type == GraphType.BAR
-    assert set(advertiser_graph.dimensions) == {"year", "month", "month_label", "advertiser"}
+    assert set(advertiser_graph.dimensions) == {
+        "year",
+        "month",
+        "month_label",
+        "advertiser",
+    }
     assert advertiser_graph.metrics == ["tvr"]
     assert advertiser_graph.config["x"] == "month_label"
     assert advertiser_graph.config["color"] == "advertiser"
@@ -199,10 +206,12 @@ async def test_ensure_test_media_dash_creates_graphs_with_correct_config(async_d
     assert brand_graph.config["color"] == "brand"
 
 
-async def test_ensure_test_media_dash_creates_filters_binds_to_dashboard(async_db_session):
+async def test_ensure_test_media_dash_creates_filters_binds_to_dashboard(
+    async_db_session,
+):
     """Test that filters are created and properly bound to dashboard."""
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
     from mkobi.db.models import Dashboard
+    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
     from mkobi.models.enums import FilterType
 
     await ensure_test_media_dash(db=async_db_session)
@@ -242,7 +251,12 @@ async def test_seed_script_ruff_mypy():
 
     # Run mypy with a writable cache directory
     result = subprocess.run(
-        [mypy_path, "--cache-dir", "/tmp/.mypy_cache", "src/mkobi/db/seeders/test_media_dash.py"],
+        [
+            mypy_path,
+            "--cache-dir",
+            "/tmp/.mypy_cache",
+            "src/mkobi/db/seeders/test_media_dash.py",
+        ],
         capture_output=True,
         text=True,
     )
@@ -288,6 +302,7 @@ async def test_starter_calls_dev_seeders_in_development_mode():
 
         # Re-import to get fresh config
         from mkobi.config import clear_config_cache, get_config
+
         clear_config_cache()
         config = get_config()
 
@@ -313,6 +328,7 @@ async def test_starter_calls_dev_seeders_in_development_mode():
 
             # Verify the seeder function exists and is importable
             from mkobi.db.dev_seeders import run_dev_seeders
+
             assert callable(run_dev_seeders)
 
     finally:
@@ -329,6 +345,7 @@ async def test_starter_does_not_call_dev_seeders_in_test_mode():
     """Test that DatabaseStarter does NOT call dev seeders in test mode."""
     # In test mode, ENV is already "test" from conftest
     from mkobi.config import get_config
+
     config = get_config()
 
     # In the test environment, ENV should be "test"
@@ -337,13 +354,14 @@ async def test_starter_does_not_call_dev_seeders_in_test_mode():
     # Verify run_dev_seeders exists but the test environment doesn't auto-call it
     # (This is verified by the actual behavior - test_db_session uses SAVEPOINT isolation)
     from mkobi.db.dev_seeders import run_dev_seeders
+
     assert callable(run_dev_seeders)
 
 
 async def test_dashboard_config_contains_filters_definition(async_db_session):
     """Test that dashboard config contains proper filters definition for frontend."""
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
     from mkobi.db.models import Dashboard
+    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
 
     await ensure_test_media_dash(db=async_db_session)
 

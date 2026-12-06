@@ -10,7 +10,13 @@ preview/apply routes which authorize through the managed dashboard guard.
 from fastapi import APIRouter, Query, status
 
 from mkobi.api.deps import AdminUser
-from mkobi.api.schemas.responses import error_401, error_403, error_422, error_429, error_500
+from mkobi.api.schemas.responses import (
+    error_401,
+    error_403,
+    error_422,
+    error_429,
+    error_500,
+)
 from mkobi.dashboard_packages.catalog import search_packages
 from mkobi.models.dashboard_package_catalog import (
     DashboardPackageCatalogPage,
@@ -44,7 +50,9 @@ async def list_dashboard_packages_endpoint(
         None, max_length=200, description="Case-insensitive title or key substring"
     ),
     offset: int = Query(0, ge=0, description="Descriptors to skip before this page"),
-    limit: int = Query(20, ge=1, le=100, description="Maximum descriptors in this page"),
+    limit: int = Query(
+        20, ge=1, le=100, description="Maximum descriptors in this page"
+    ),
 ) -> DashboardPackageCatalogPage:
     """Return one page of the manifest-only catalog; search logic stays callable."""
     query = DashboardPackageCatalogQuery(q=q, offset=offset, limit=limit)

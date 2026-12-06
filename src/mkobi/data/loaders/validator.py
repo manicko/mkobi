@@ -46,7 +46,9 @@ class DataValidator:
         Returns:
             ValidationResult: Validation result.
         """
-        logger.info("Starting data validation: %d rows, %d columns", df.shape[0], df.shape[1])
+        logger.info(
+            "Starting data validation: %d rows, %d columns", df.shape[0], df.shape[1]
+        )
 
         errors: list[str] = []
         warnings: list[str] = []
@@ -125,9 +127,7 @@ class DataValidator:
         ]
 
         if missing_columns:
-            error_msg = (
-                f"Missing required columns: {', '.join(missing_columns)}"
-            )
+            error_msg = f"Missing required columns: {', '.join(missing_columns)}"
             logger.error(error_msg)
             errors.append(error_msg)
         else:
@@ -135,9 +135,7 @@ class DataValidator:
 
         return errors
 
-    def _validate_column_types(
-        self, df: pl.DataFrame
-    ) -> tuple[list[str], list[str]]:
+    def _validate_column_types(self, df: pl.DataFrame) -> tuple[list[str], list[str]]:
         """Check column types.
 
         Args:
@@ -160,7 +158,16 @@ class DataValidator:
 
             # Check type correspondence
             type_mapping = {
-                "int": ["Int64", "Int32", "Int16", "Int8", "UInt64", "UInt32", "UInt16", "UInt8"],
+                "int": [
+                    "Int64",
+                    "Int32",
+                    "Int16",
+                    "Int8",
+                    "UInt64",
+                    "UInt32",
+                    "UInt16",
+                    "UInt8",
+                ],
                 "float": ["Float64", "Float32"],
                 "str": ["Utf8", "String"],
                 "date": ["Date", "Datetime"],
@@ -284,7 +291,8 @@ class DataValidator:
         if self.config.required_columns:
             try:
                 duplicate_count_key = (
-                    df.shape[0] - df.select(self.config.required_columns).unique().shape[0]
+                    df.shape[0]
+                    - df.select(self.config.required_columns).unique().shape[0]
                 )
                 if duplicate_count_key > 0:
                     warning_msg = (

@@ -49,9 +49,12 @@ class DashboardPackageCatalog:
         matches = [
             descriptor
             for descriptor in self.snapshot.descriptors
-            if needle in descriptor.title.casefold() or needle in descriptor.key.casefold()
+            if needle in descriptor.title.casefold()
+            or needle in descriptor.key.casefold()
         ]
-        matches.sort(key=lambda descriptor: (descriptor.title.casefold(), descriptor.key))
+        matches.sort(
+            key=lambda descriptor: (descriptor.title.casefold(), descriptor.key)
+        )
         return tuple(matches), len(matches)
 
     def page(self, query: DashboardPackageCatalogQuery) -> DashboardPackageCatalogPage:
@@ -61,7 +64,9 @@ class DashboardPackageCatalog:
         return DashboardPackageCatalogPage(
             items=[
                 DashboardPackageDescriptor(
-                    key=descriptor.key, title=descriptor.title, version=descriptor.version
+                    key=descriptor.key,
+                    title=descriptor.title,
+                    version=descriptor.version,
                 )
                 for descriptor in window
             ],
@@ -78,7 +83,9 @@ _CACHE_LOCK = threading.Lock()
 def build_catalog() -> DashboardPackageCatalog:
     """Build a fresh catalog from the trusted manifests; invalid data fails visibly."""
     return DashboardPackageCatalog(
-        snapshot=DashboardPackageManifestSnapshot.from_manifests(_registered_manifests())
+        snapshot=DashboardPackageManifestSnapshot.from_manifests(
+            _registered_manifests()
+        )
     )
 
 

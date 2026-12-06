@@ -151,9 +151,10 @@ class TestGetMe:
         from mkobi.core.security import create_access_token
 
         # Mint an access token for a user id that does not exist in the DB.
-        token = create_access_token(
-            {"user_id": "00000000-0000-0000-0000-000000000042", "email": "ghost@example.com"}
-        )
+        token = create_access_token({
+            "user_id": "00000000-0000-0000-0000-000000000042",
+            "email": "ghost@example.com",
+        })
         async_client.headers = {"Authorization": f"Bearer {token}"}
 
         response = await async_client.get("/auth/me")
@@ -227,9 +228,7 @@ class TestRefreshToken:
         assert "access_token" in data
         assert data["token_type"] == "bearer"
 
-    async def test_refresh_nonexistent_user(
-        self, async_client: AsyncClient
-    ) -> None:
+    async def test_refresh_nonexistent_user(self, async_client: AsyncClient) -> None:
         """Test refresh with token for non-existent user returns 401."""
         # Create a refresh token for a user that doesn't exist
         refresh_token = create_refresh_token(
@@ -258,10 +257,11 @@ class TestRefreshToken:
         carry no user-level revocation marker, so a pass here cannot come from
         the marker branch and must exercise the new row comparison.
         """
-        from mkobi.core.security import hash_password
-        from mkobi.db.repositories.user_repo import UserRepository
-        from mkobi.db.models import user as user_model
         from sqlalchemy import select
+
+        from mkobi.core.security import hash_password
+        from mkobi.db.models import user as user_model
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create then deactivate a row. No Redis marker is written.
         user_repo = UserRepository()
@@ -313,10 +313,11 @@ class TestDeactivatedUser:
         self, async_client: AsyncClient, async_db_session
     ) -> None:
         """Test that deactivated users receive 401 on authenticated requests."""
-        from mkobi.core.security import hash_password, create_access_token
-        from mkobi.db.repositories.user_repo import UserRepository
-        from mkobi.db.models import user as user_model
         from sqlalchemy import select
+
+        from mkobi.core.security import create_access_token, hash_password
+        from mkobi.db.models import user as user_model
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create an active user
         user_repo = UserRepository()
@@ -357,10 +358,11 @@ class TestDeactivatedUser:
         authoritative on the token-issuing path, so a deactivated account cannot
         obtain freshly signed tokens at all.
         """
-        from mkobi.core.security import hash_password
-        from mkobi.db.repositories.user_repo import UserRepository
-        from mkobi.db.models import user as user_model
         from sqlalchemy import select
+
+        from mkobi.core.security import hash_password
+        from mkobi.db.models import user as user_model
+        from mkobi.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository()
         user_read = await user_repo.create(
@@ -442,6 +444,7 @@ class TestRateLimiting:
     @pytest.mark.asyncio
     async def test_rate_limiter_fail_open_on_redis_error(self, monkeypatch) -> None:
         """Verify rate limiter allows requests when Redis is unavailable (fail-open)."""
+
         class FailingRedisClient:
             """Redis client that raises exceptions on all operations."""
 
@@ -476,12 +479,15 @@ class TestRateLimiting:
         allowed, retry_after = await limiter.check_rate_limit(
             "login:test_ip", max_attempts=5, ttl=300
         )
-        assert allowed is True, "Fail-open should allow requests when Redis is unavailable"
+        assert allowed is True, (
+            "Fail-open should allow requests when Redis is unavailable"
+        )
         assert retry_after is None
 
     @pytest.mark.asyncio
     async def test_rate_limiter_fail_closed_on_redis_error(self) -> None:
         """Verify rate limiter blocks requests when Redis is unavailable (fail-closed)."""
+
         class FailingRedisClient:
             """Redis client that raises exceptions on all operations."""
 
@@ -517,13 +523,13 @@ class TestRateLimiting:
         allowed, retry_after = await limiter.check_rate_limit(
             "login:test_ip", max_attempts=5, ttl=300
         )
-        assert allowed is False, "Fail-closed should block requests when Redis is unavailable"
+        assert allowed is False, (
+            "Fail-closed should block requests when Redis is unavailable"
+        )
         assert retry_after == 300
 
     @pytest.mark.asyncio
-    async def test_rate_limiter_different_ips_independent(
-        self, strict_redis
-    ) -> None:
+    async def test_rate_limiter_different_ips_independent(self, strict_redis) -> None:
         """Verify rate limit is tracked independently per IP."""
         limiter = AsyncRateLimiter(strict_redis)
 
@@ -553,7 +559,6 @@ class TestRateLimiting:
         assert retry_after is None
 
 
-
 class TestPasswordByteBudgetMint:
     """SECB-10: minting refuses a password the hasher cannot represent.
 
@@ -570,9 +575,7 @@ class TestPasswordByteBudgetMint:
         from mkobi.models.auth import RegisterRequest
 
         with pytest.raises(ValidationError):
-            RegisterRequest(
-                email="user@example.com", password=self._OVER_LENGTH
-            )
+            RegisterRequest(email="user@example.com", password=self._OVER_LENGTH)
 
     def test_change_password_request_refuses_over_length_new_password(self) -> None:
         from pydantic import ValidationError

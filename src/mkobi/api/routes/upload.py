@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
     EditorUser,
-    get_db_dependency,
     get_data_service,
+    get_db_dependency,
 )
 from mkobi.api.schemas.responses import (
     auth_protected_responses,
@@ -33,8 +33,8 @@ from mkobi.api.schemas.responses import (
     error_503_storage_unavailable,
 )
 from mkobi.config import get_config
-from mkobi.core.logging_config import get_logger
 from mkobi.core import redis_client
+from mkobi.core.logging_config import get_logger
 from mkobi.core.permissions import DashboardPermissionError
 from mkobi.core.security import AsyncRateLimiter
 from mkobi.models.data import (
@@ -102,7 +102,9 @@ def _handle_value_error(error: Exception) -> NoReturn:
         except ValueError:
             pass
         else:
-            raise AppException(code=resolved, detail=get_error_title(resolved)) from error
+            raise AppException(
+                code=resolved, detail=get_error_title(resolved)
+            ) from error
 
     # One generic contextual fallback for every code-less exception.
     raise AppException(
@@ -401,7 +403,10 @@ async def upload_file_endpoint(
             # Clean up temp file if processing failed (file was not moved to final location)
             # temp_file_path no longer exists if process_upload succeeded (file was moved)
             if temp_file_path.exists():
-                logger.info("Cleaning up temp file after failed upload", extra={"path": str(temp_file_path)})
+                logger.info(
+                    "Cleaning up temp file after failed upload",
+                    extra={"path": str(temp_file_path)},
+                )
                 try:
                     temp_file_path.unlink(missing_ok=True)
                 except OSError:

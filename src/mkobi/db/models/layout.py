@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from uuid import uuid4, UUID
 from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     DateTime,
@@ -21,11 +21,11 @@ if TYPE_CHECKING:
 
 class Layout(Base):
     """UI layout model.
-    
+
     Stores dashboard UI structure (grid, graphs, filters, bindings)
     in JSON format.
     """
-    
+
     __tablename__ = "layouts"
     __table_args__ = (Index("idx_layouts_name", "name", unique=True),)
 

@@ -43,6 +43,13 @@ def _configure_logging() -> None:
 _configure_logging()
 
 # Import all models to ensure they're registered with Base metadata
+from mkobi.db.base import Base  # noqa: E402
+from mkobi.db.migration_lock import (  # noqa: E402
+    MIGRATION_ADVISORY_LOCK_KEY,
+    MIGRATION_LOCK_MAX_ATTEMPTS,
+    MIGRATION_LOCK_RETRY_INTERVAL_SECONDS,
+    retry_migration_lock_acquisition,
+)
 from mkobi.db.models import (  # noqa: F401, E402
     AggregatedData,
     Dashboard,
@@ -55,13 +62,6 @@ from mkobi.db.models import (  # noqa: F401, E402
     ProcessingLog,
     RegistrationRequest,
     User,
-)
-from mkobi.db.base import Base  # noqa: E402
-from mkobi.db.migration_lock import (  # noqa: E402
-    MIGRATION_ADVISORY_LOCK_KEY,
-    MIGRATION_LOCK_MAX_ATTEMPTS,
-    MIGRATION_LOCK_RETRY_INTERVAL_SECONDS,
-    retry_migration_lock_acquisition,
 )
 
 target_metadata = Base.metadata

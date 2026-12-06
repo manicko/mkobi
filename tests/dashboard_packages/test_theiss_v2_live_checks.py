@@ -27,8 +27,10 @@ from uuid import UUID, uuid4
 import pytest
 
 from mkobi.dashboard_packages.registry import load_dashboard_package
-from tests.dashboard_packages import theiss_v2_live_checks as checks
-from tests.dashboard_packages import theiss_v2_live_fixture as fixture
+from tests.dashboard_packages import (
+    theiss_v2_live_checks as checks,
+    theiss_v2_live_fixture as fixture,
+)
 
 # --- Fixture identities ------------------------------------------------------
 
@@ -133,11 +135,17 @@ class FakeHttpClient:
         return 200, handler
 
     def requests_to(self, method: str, path: str) -> list[RecordedRequest]:
-        return [request for request in self.requests if request.method == method and request.path == path]
+        return [
+            request
+            for request in self.requests
+            if request.method == method and request.path == path
+        ]
 
     def requests_to_origin(self, origin: str) -> list[RecordedRequest]:
         """Every request this origin received, in issue order."""
-        return [request for request in self.requests if request.url.startswith(origin + "/")]
+        return [
+            request for request in self.requests if request.url.startswith(origin + "/")
+        ]
 
 
 class FakeClock:
@@ -178,7 +186,9 @@ def _env(**overrides: str) -> dict[str, str]:
 
 def _expected_generation(revision: int = 1) -> checks.ExpectedGeneration:
     return checks.ExpectedGeneration(
-        published_revision=revision, reset_epoch=0, definition_revision=1,
+        published_revision=revision,
+        reset_epoch=0,
+        definition_revision=1,
         fingerprint=f"fingerprint-{revision}",
     )
 
@@ -205,7 +215,8 @@ def _frozen_fixture_evidence() -> dict[str, Any]:
     origin that answers those scopes uses.
     """
     return _row_evidence(
-        effective_total=FIXTURE_CERTIFIED_CAP, configured_total=FIXTURE_CERTIFIED_CAP,
+        effective_total=FIXTURE_CERTIFIED_CAP,
+        configured_total=FIXTURE_CERTIFIED_CAP,
     )
 
 
@@ -233,10 +244,28 @@ def _chart(chart_id: str, *, rows: int = 1, status: str = "complete") -> dict[st
         payload[checks.SCATTER_FOUND] = {
             "year": fixture.GEOMETRY_YEAR,
             "points": [
-                {"group": {"kind": "brand", "value": "Pilot", "id": "brand:Pilot", "label": "Pilot"},
-                 "total_rating": 500.0, "observed_weeks": 5, "aww": 100.0},
-                {"group": {"kind": "brand", "value": "Second", "id": "brand:Second", "label": "Second"},
-                 "total_rating": 800.0, "observed_weeks": 10, "aww": 80.0},
+                {
+                    "group": {
+                        "kind": "brand",
+                        "value": "Pilot",
+                        "id": "brand:Pilot",
+                        "label": "Pilot",
+                    },
+                    "total_rating": 500.0,
+                    "observed_weeks": 5,
+                    "aww": 100.0,
+                },
+                {
+                    "group": {
+                        "kind": "brand",
+                        "value": "Second",
+                        "id": "brand:Second",
+                        "label": "Second",
+                    },
+                    "total_rating": 800.0,
+                    "observed_weeks": 10,
+                    "aww": 80.0,
+                },
             ],
             "x_center": {"value": 7.5},
             "y_center": {"value": 1300 / 15},
@@ -244,7 +273,9 @@ def _chart(chart_id: str, *, rows: int = 1, status: str = "complete") -> dict[st
     return payload
 
 
-def _option_page(recorded: RecordedRequest, *, literal: bool = True) -> list[dict[str, Any]]:
+def _option_page(
+    recorded: RecordedRequest, *, literal: bool = True
+) -> list[dict[str, Any]]:
     """The option page a fake target would return for the first requested control.
 
     ``literal`` is the contract: the server autoescapes ``%``, ``_`` and ``\\``,
@@ -259,27 +290,42 @@ def _option_page(recorded: RecordedRequest, *, literal: bool = True) -> list[dic
         candidates = _paging_labels()
         labels = (
             fixture.literal_search(candidates, search)
-            if literal else [label for label in candidates if "literally" not in label]
+            if literal
+            else [label for label in candidates if "literally" not in label]
         )
-        return [{
-            "control_id": control["control_id"], "total_count": len(labels),
-            "offset": 0, "limit": limit,
-            "values": [{"value": label, "label": label} for label in labels[:limit]],
-        }]
+        return [
+            {
+                "control_id": control["control_id"],
+                "total_count": len(labels),
+                "offset": 0,
+                "limit": limit,
+                "values": [
+                    {"value": label, "label": label} for label in labels[:limit]
+                ],
+            }
+        ]
     if control["control_id"] == checks.CATEGORY_CONTROL_ID:
         labels = sorted({row.category for row in fixture.all_rows()})
-        return [{
-            "control_id": control["control_id"], "total_count": len(labels),
-            "offset": 0, "limit": limit,
-            "values": [{"value": label, "label": label} for label in labels],
-        }]
+        return [
+            {
+                "control_id": control["control_id"],
+                "total_count": len(labels),
+                "offset": 0,
+                "limit": limit,
+                "values": [{"value": label, "label": label} for label in labels],
+            }
+        ]
     offset = int(control.get("offset", 0))
-    page = _paging_labels()[offset:offset + limit]
-    return [{
-        "control_id": control["control_id"], "total_count": len(_paging_labels()),
-        "offset": offset, "limit": limit,
-        "values": [{"value": label, "label": label} for label in page],
-    }]
+    page = _paging_labels()[offset : offset + limit]
+    return [
+        {
+            "control_id": control["control_id"],
+            "total_count": len(_paging_labels()),
+            "offset": offset,
+            "limit": limit,
+            "values": [{"value": label, "label": label} for label in page],
+        }
+    ]
 
 
 def _paging_labels() -> list[str]:
@@ -288,7 +334,10 @@ def _paging_labels() -> list[str]:
 
 
 def _query_response(
-    recorded: RecordedRequest, *, chart_status: str = "complete", literal: bool = True,
+    recorded: RecordedRequest,
+    *,
+    chart_status: str = "complete",
+    literal: bool = True,
 ) -> dict[str, Any]:
     body = recorded.json
     expected = body.get("expected_generation") or {}
@@ -305,7 +354,9 @@ def _query_response(
         "generation": _generation_payload(),
         "context": {},
         "charts": [_chart(chart_id, status=chart_status) for chart_id in chart_ids],
-        "options": _option_page(recorded, literal=literal) if body.get("options") else [],
+        "options": _option_page(recorded, literal=literal)
+        if body.get("options")
+        else [],
         "coverage": {},
         "total_returned_rows": len(chart_ids),
         "output_limit_reached": chart_status == "output_limit",
@@ -315,7 +366,9 @@ def _query_response(
     return response
 
 
-def _query_route(recorded: RecordedRequest, *, chart_status: str = "complete") -> tuple[int, Any]:
+def _query_route(
+    recorded: RecordedRequest, *, chart_status: str = "complete"
+) -> tuple[int, Any]:
     """Answer a query the way the real route does, including the 409 conflict."""
     payload = _query_response(recorded, chart_status=chart_status)
     return (409 if payload.get("status") == 409 else 200), payload
@@ -331,9 +384,13 @@ def _low_budget_route(recorded: RecordedRequest) -> tuple[int, Any]:
     expected = recorded.json.get("expected_generation") if recorded.json else None
     generation = expected or _generation_payload()
     if chart_ids not in (
-        tuple(MARKET_CHART_IDS), tuple(STRUCTURE_CHART_IDS), tuple(CHART_IDS),
+        tuple(MARKET_CHART_IDS),
+        tuple(STRUCTURE_CHART_IDS),
+        tuple(CHART_IDS),
     ):
-        raise AssertionError(f"the fake target got an unexpected chart set {list(chart_ids)}")
+        raise AssertionError(
+            f"the fake target got an unexpected chart set {list(chart_ids)}"
+        )
     # The frozen fixture's own chart shape: market 28 rows, structure 13 and a
     # complete combined read of 41. The origin's effective cap admits both
     # scoped reads and limits the combined one after its first four charts.
@@ -343,7 +400,10 @@ def _low_budget_route(recorded: RecordedRequest) -> tuple[int, Any]:
         combined_returned = sum(chart["returned_row_count"] for chart in charts)
         assert combined_returned <= BUDGET_CAP
         payload: dict[str, Any] = {
-            "generation": generation, "context": {}, "options": [], "coverage": {},
+            "generation": generation,
+            "context": {},
+            "options": [],
+            "coverage": {},
             "charts": charts,
             "total_returned_rows": sum(item["returned_row_count"] for item in charts),
             "output_limit_reached": True,
@@ -352,10 +412,14 @@ def _low_budget_route(recorded: RecordedRequest) -> tuple[int, Any]:
             payload["entity_scope"] = recorded.json["entity_scope"]
         return 200, payload
     charts = [
-        _chart(chart_id, rows=row) for chart_id, row in zip(chart_ids, rows, strict=True)
+        _chart(chart_id, rows=row)
+        for chart_id, row in zip(chart_ids, rows, strict=True)
     ]
     payload = {
-        "generation": generation, "context": {}, "options": [], "coverage": {},
+        "generation": generation,
+        "context": {},
+        "options": [],
+        "coverage": {},
         "charts": charts,
         "total_returned_rows": sum(rows),
         "output_limit_reached": False,
@@ -366,12 +430,16 @@ def _low_budget_route(recorded: RecordedRequest) -> tuple[int, Any]:
 
 
 def _budget_response(
-    chart_ids: tuple[str, ...], rows: list[int], *, limited: bool,
+    chart_ids: tuple[str, ...],
+    rows: list[int],
+    *,
+    limited: bool,
 ) -> dict[str, Any]:
     """The whole response of one read, limited or complete (task 081)."""
     if not limited:
         charts = [
-            _chart(chart_id, rows=row) for chart_id, row in zip(chart_ids, rows, strict=True)
+            _chart(chart_id, rows=row)
+            for chart_id, row in zip(chart_ids, rows, strict=True)
         ]
         return {
             "charts": charts,
@@ -387,7 +455,10 @@ def _budget_response(
 
 
 def _budget_charts(
-    chart_ids: tuple[str, ...], rows: list[int], *, remaining: int,
+    chart_ids: tuple[str, ...],
+    rows: list[int],
+    *,
+    remaining: int,
 ) -> list[dict[str, Any]]:
     """Charts under one running budget: what fits completes, the rest is limited."""
     charts: list[dict[str, Any]] = []
@@ -405,19 +476,37 @@ def _budget_charts(
 
 
 def _batch_status(
-    *, status: str, warning_revision: int | None, result: dict[str, Any] | None = None,
+    *,
+    status: str,
+    warning_revision: int | None,
+    result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
-        "id": str(BATCH_ID), "dashboard_id": str(DASHBOARD_ID), "generation": 1,
+        "id": str(BATCH_ID),
+        "dashboard_id": str(DASHBOARD_ID),
+        "generation": 1,
         "status": status,
-        "members": [{
-            "id": str(MEMBER_ID), "ordinal": 0, "filename": fixture.CSV_NAME,
-            "extension": "csv", "status": "completed", "counts": None, "error": None,
-        }],
-        "uploaded_members": 1, "prepared_members": 1, "progress": 100,
-        "warning_revision": warning_revision, "incoming_dates": [],
-        "cleanup_status": "completed", "cleanup_error": None, "error": None,
-        "result": result, "delivery_uncertain": False,
+        "members": [
+            {
+                "id": str(MEMBER_ID),
+                "ordinal": 0,
+                "filename": fixture.CSV_NAME,
+                "extension": "csv",
+                "status": "completed",
+                "counts": None,
+                "error": None,
+            }
+        ],
+        "uploaded_members": 1,
+        "prepared_members": 1,
+        "progress": 100,
+        "warning_revision": warning_revision,
+        "incoming_dates": [],
+        "cleanup_status": "completed",
+        "cleanup_error": None,
+        "error": None,
+        "result": result,
+        "delivery_uncertain": False,
         # The timing pair is part of the public contract; a real origin answers
         # the persisted deadline and the database instant that observed it.
         "admission_deadline": "2026-12-03T00:02:00+00:00",
@@ -427,10 +516,18 @@ def _batch_status(
 
 def _published_payload(*, warning_revision: int | None = 0) -> dict[str, Any]:
     return _batch_status(
-        status="completed", warning_revision=warning_revision,
-        result={"counts": {"source_rows": 1, "eligible_rows": 1,
-                           "excluded_rows": 0, "aggregate_rows": 1},
-                "published_revision": 1, "incoming_dates": []},
+        status="completed",
+        warning_revision=warning_revision,
+        result={
+            "counts": {
+                "source_rows": 1,
+                "eligible_rows": 1,
+                "excluded_rows": 0,
+                "aggregate_rows": 1,
+            },
+            "published_revision": 1,
+            "incoming_dates": [],
+        },
     )
 
 
@@ -456,19 +553,25 @@ class _BatchState:
 
 
 def _preview(
-    *, dashboard_id: UUID = DASHBOARD_ID, requires_acknowledgement: bool = False,
+    *,
+    dashboard_id: UUID = DASHBOARD_ID,
+    requires_acknowledgement: bool = False,
 ) -> dict[str, Any]:
     """One ``DashboardPackagePreview``, shaped exactly like the public model."""
     return {
-        "package_key": "theiss", "dashboard_id": str(dashboard_id),
-        "fingerprint": "fingerprint-1", "data_contract_fingerprint": "data-fingerprint-1",
-        "changes": [], "requires_acknowledgement": requires_acknowledgement,
+        "package_key": "theiss",
+        "dashboard_id": str(dashboard_id),
+        "fingerprint": "fingerprint-1",
+        "data_contract_fingerprint": "data-fingerprint-1",
+        "changes": [],
+        "requires_acknowledgement": requires_acknowledgement,
         "definition_revision": 1,
     }
 
 
 def _apply_result(
-    *, dashboard_id: UUID = DASHBOARD_ID,
+    *,
+    dashboard_id: UUID = DASHBOARD_ID,
     requires_acknowledgement: bool = False,
     data_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -493,14 +596,21 @@ def _apply_result(
             "definition_revision": 1,
             "runtime_ids": {"graphs": {}, "filters": {}, "layouts": {}},
         },
-        "data_state": data_state if data_state is not None else {
-            "published_revision": None, "reset_epoch": 0,
-            "published_contract_fingerprint": None, "status": "empty",
+        "data_state": data_state
+        if data_state is not None
+        else {
+            "published_revision": None,
+            "reset_epoch": 0,
+            "published_contract_fingerprint": None,
+            "status": "empty",
         },
         "preview": {
-            "package_key": "theiss", "dashboard_id": str(dashboard_id),
-            "fingerprint": "fingerprint-1", "data_contract_fingerprint": "data-fingerprint-1",
-            "changes": [], "requires_acknowledgement": requires_acknowledgement,
+            "package_key": "theiss",
+            "dashboard_id": str(dashboard_id),
+            "fingerprint": "fingerprint-1",
+            "data_contract_fingerprint": "data-fingerprint-1",
+            "changes": [],
+            "requires_acknowledgement": requires_acknowledgement,
             "definition_revision": 1,
         },
     }
@@ -509,7 +619,8 @@ def _apply_result(
 def _low_budget_login(recorded: RecordedRequest) -> tuple[int, Any]:
     """The second origin authenticates its own credentials with its own token."""
     assert recorded.json == {
-        "email": "lowbudget@example.com", "password": "LowBudgetPass123!",
+        "email": "lowbudget@example.com",
+        "password": "LowBudgetPass123!",
     }
     return 200, {"access_token": LOW_BUDGET_TOKEN, "token_type": "bearer", "user": {}}
 
@@ -526,28 +637,43 @@ def _batch_create() -> Any:
     ``application/problem+json`` shape, ``VALIDATION_ERROR`` and an ``errors``
     array) and the created batch for the CSV declaration.
     """
-    valid = (201, {
-        **_batch_status(status="admitting", warning_revision=None),
-        "uploaded_members": 0, "prepared_members": 0, "progress": 0,
-        "members": [{
-            "id": str(MEMBER_ID), "ordinal": 0, "filename": fixture.CSV_NAME,
-            "extension": "csv", "status": "declared", "counts": None, "error": None,
-        }],
-    })
+    valid = (
+        201,
+        {
+            **_batch_status(status="admitting", warning_revision=None),
+            "uploaded_members": 0,
+            "prepared_members": 0,
+            "progress": 0,
+            "members": [
+                {
+                    "id": str(MEMBER_ID),
+                    "ordinal": 0,
+                    "filename": fixture.CSV_NAME,
+                    "extension": "csv",
+                    "status": "declared",
+                    "counts": None,
+                    "error": None,
+                }
+            ],
+        },
+    )
 
     def create(recorded: RecordedRequest) -> tuple[int, Any]:
         members = (recorded.json or {}).get("members") or []
         if any(str(member.get("filename", "")).endswith(".zip") for member in members):
             return checks.REFUSED_BATCH_STATUS, {
                 "type": "https://api.mkobi.com/errors/validation_error",
-                "title": "Validation error", "status": checks.REFUSED_BATCH_STATUS,
+                "title": "Validation error",
+                "status": checks.REFUSED_BATCH_STATUS,
                 "detail": "Request validation failed",
                 "code": checks.ErrorCode.VALIDATION_ERROR,
-                "errors": [{
-                    "loc": ["body", "members", 0],
-                    "msg": "Filename must match declared input kind",
-                    "type": "value_error",
-                }],
+                "errors": [
+                    {
+                        "loc": ["body", "members", 0],
+                        "msg": "Filename must match declared input kind",
+                        "type": "value_error",
+                    }
+                ],
             }
         return valid
 
@@ -557,14 +683,21 @@ def _batch_create() -> Any:
 def _healthy_routes() -> dict[str, Any]:
     batch = _BatchState()
     routes: dict[str, Any] = {
-        "POST /api/v1/auth/login": {"access_token": TOKEN, "token_type": "bearer", "user": {}},
+        "POST /api/v1/auth/login": {
+            "access_token": TOKEN,
+            "token_type": "bearer",
+            "user": {},
+        },
         f"POST {PREVIEW_PATH}": _preview(),
         f"POST {APPLY_PATH}": _apply_result(),
         f"POST /api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches": _batch_create(),
         f"PUT {BATCH_PATH}/members/{MEMBER_ID}": _batch_status(
-            status="awaiting_confirmation", warning_revision=0),
-        f"POST {BATCH_PATH}/finalize": (202, _batch_status(
-            status="queued", warning_revision=None)),
+            status="awaiting_confirmation", warning_revision=0
+        ),
+        f"POST {BATCH_PATH}/finalize": (
+            202,
+            _batch_status(status="queued", warning_revision=None),
+        ),
         f"GET {BATCH_PATH}": lambda _: batch.status(),
         f"POST {DASHBOARD_QUERY_PATH}": _query_route,
         f"POST {V1_QUERY_PATH}": _query_route,
@@ -576,8 +709,11 @@ def _healthy_routes() -> dict[str, Any]:
 
 
 def _run(
-    tmp_path: Path, routes: dict[str, Any] | None = None, *,
-    clock: FakeClock | None = None, timeout: float = 5.0,
+    tmp_path: Path,
+    routes: dict[str, Any] | None = None,
+    *,
+    clock: FakeClock | None = None,
+    timeout: float = 5.0,
 ) -> tuple[checks.ProbeReport, FakeHttpClient]:
     live = fixture.generate_live_fixture(tmp_path / "owned")
     client = FakeHttpClient(routes if routes is not None else _healthy_routes())
@@ -621,7 +757,9 @@ def test_credentials_are_read_from_environment_only() -> None:
 def test_public_target_is_refused() -> None:
     """The probe refuses a non-isolated host before a credential leaves the process."""
     with pytest.raises(checks.ProbeConfigurationError) as caught:
-        checks.ProbeTarget.from_environment(_env(MKOBI_DV2_BASE_URL="https://bidb.example.com"))
+        checks.ProbeTarget.from_environment(
+            _env(MKOBI_DV2_BASE_URL="https://bidb.example.com")
+        )
     assert "isolated" in str(caught.value)
 
 
@@ -657,16 +795,20 @@ def test_every_request_carries_the_bearer_header(tmp_path: Path) -> None:
     for request in secondary:
         if request is secondary_login[0]:
             continue
-        assert request.headers.get("Authorization") == f"Bearer {LOW_BUDGET_TOKEN}", request.path
+        assert request.headers.get("Authorization") == f"Bearer {LOW_BUDGET_TOKEN}", (
+            request.path
+        )
 
 
 def _scoped_chart_requests(client: FakeHttpClient) -> list[RecordedRequest]:
     """The positive scoped chart probes of the main target (market, structure, combined)."""
     return [
-        request for request in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        request
+        for request in client.requests_to("POST", DASHBOARD_QUERY_PATH)
         if request.json.get("chart_ids")
         and "entity_scope" in request.json
-        and (request.json.get("expected_generation") or {}).get("published_revision") == 1
+        and (request.json.get("expected_generation") or {}).get("published_revision")
+        == 1
     ]
 
 
@@ -698,7 +840,9 @@ def test_structure_scope_requests_exactly_g05_g11(tmp_path: Path) -> None:
     assert structure.json["entity_scope"]["category_ids"] == [fixture.GEOMETRY_CATEGORY]
 
 
-def test_options_only_request_carries_the_v2_scope_without_charts(tmp_path: Path) -> None:
+def test_options_only_request_carries_the_v2_scope_without_charts(
+    tmp_path: Path,
+) -> None:
     """Discovery stays options-only but must carry the V2 mark's ``entity_scope``.
 
     Supersedes the previous assertion that an options page omits ``entity_scope``.
@@ -711,7 +855,11 @@ def test_options_only_request_carries_the_v2_scope_without_charts(tmp_path: Path
     category.
     """
     _, client = _run(tmp_path)
-    discovery = [r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("options")]
+    discovery = [
+        r
+        for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        if r.json.get("options")
+    ]
     assert discovery, "the probe must discover options"
     for recorded in discovery:
         assert recorded.json["chart_ids"] == []
@@ -733,7 +881,11 @@ def test_options_discovery_is_scoped_to_the_paging_category(tmp_path: Path) -> N
     assertion is not vacuous: the paging scope differs from the market one.
     """
     _, client = _run(tmp_path)
-    discovery = [r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("options")]
+    discovery = [
+        r
+        for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        if r.json.get("options")
+    ]
     assert discovery
     assert fixture.PAGING_CATEGORY != fixture.WIDE_CATEGORY
     for recorded in discovery:
@@ -742,19 +894,25 @@ def test_options_discovery_is_scoped_to_the_paging_category(tmp_path: Path) -> N
         assert scoped != [fixture.WIDE_CATEGORY]
     # The chart reads keep their own scopes: market stays on the market category.
     market = [
-        r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        r
+        for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
         if r.json.get("chart_ids") == list(checks.MARKET_CHART_IDS)
     ]
     assert market
     assert all(
-        r.json["entity_scope"]["category_ids"] == [fixture.WIDE_CATEGORY] for r in market
+        r.json["entity_scope"]["category_ids"] == [fixture.WIDE_CATEGORY]
+        for r in market
     )
 
 
 def test_the_v2_options_body_scopes_and_the_v1_body_does_not(tmp_path: Path) -> None:
     """The V2 options request carries ``entity_scope``; the V1 read never does."""
     _, client = _run(tmp_path)
-    discovery = [r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("options")]
+    discovery = [
+        r
+        for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        if r.json.get("options")
+    ]
     assert discovery and all("entity_scope" in r.json for r in discovery)
     v1 = client.requests_to("POST", V1_QUERY_PATH)
     assert len(v1) == 1
@@ -773,8 +931,12 @@ def test_literal_search_and_page_bounds_are_sent_verbatim(tmp_path: Path) -> Non
     assert [control["search"] for control in controls if "search" in control] == list(
         fixture.SEARCH_QUERIES
     )
-    assert any(control["limit"] == fixture.MAX_OPTION_PAGE_LIMIT for control in controls)
-    assert any(control["offset"] == fixture.MAX_OPTION_PAGE_LIMIT for control in controls)
+    assert any(
+        control["limit"] == fixture.MAX_OPTION_PAGE_LIMIT for control in controls
+    )
+    assert any(
+        control["offset"] == fixture.MAX_OPTION_PAGE_LIMIT for control in controls
+    )
 
 
 def test_v1_probe_sends_no_v2_scope(tmp_path: Path) -> None:
@@ -813,7 +975,8 @@ def test_stale_generation_probes_the_conflict(tmp_path: Path) -> None:
     """The stale generation reaches the server one revision past the expected one."""
     _, client = _run(tmp_path)
     stale = [
-        r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        r
+        for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
         if (r.json.get("expected_generation") or {}).get("published_revision") == 2
     ]
     assert len(stale) == 1
@@ -827,8 +990,17 @@ def test_transport_failure_yields_a_synthetic_verdict(tmp_path: Path) -> None:
     """A dropped connection ends the probe with evidence, not an exception."""
 
     class BrokenClient(FakeHttpClient):
-        def fetch(self, method, url, *, headers, json_body=None, files=None, timeout,
-                  operation="unknown"):
+        def fetch(
+            self,
+            method,
+            url,
+            *,
+            headers,
+            json_body=None,
+            files=None,
+            timeout,
+            operation="unknown",
+        ):
             raise ConnectionError("connection refused")
 
     live = fixture.generate_live_fixture(tmp_path / "owned")
@@ -856,8 +1028,17 @@ def test_deadline_expiry_yields_a_synthetic_verdict(tmp_path: Path) -> None:
             super().__init__({})
             self.clock = clock
 
-        def fetch(self, method, url, *, headers, json_body=None, files=None, timeout,
-                  operation="unknown"):
+        def fetch(
+            self,
+            method,
+            url,
+            *,
+            headers,
+            json_body=None,
+            files=None,
+            timeout,
+            operation="unknown",
+        ):
             self.clock.now += timeout
             raise TimeoutError("deadline exceeded")
 
@@ -879,7 +1060,9 @@ def test_deadline_expiry_yields_a_synthetic_verdict(tmp_path: Path) -> None:
 def test_polling_wait_never_exceeds_the_probe_deadline(tmp_path: Path) -> None:
     """A batch that never settles ends at the deadline; the wait stays bounded."""
     routes = _healthy_routes()
-    routes[f"GET {BATCH_PATH}"] = _batch_status(status="preparing", warning_revision=None)
+    routes[f"GET {BATCH_PATH}"] = _batch_status(
+        status="preparing", warning_revision=None
+    )
     clock = FakeClock()
     report, client = _run(tmp_path, routes, clock=clock, timeout=3.0)
     assert report.verdict == "deadline_expired"
@@ -921,7 +1104,9 @@ def test_verdict_is_sanitized_json(tmp_path: Path) -> None:
 def test_a_batch_that_never_completes_leaves_no_publication(tmp_path: Path) -> None:
     """A batch stuck before completion has no result; the run refuses it."""
     routes = _healthy_routes()
-    routes[f"GET {BATCH_PATH}"] = _batch_status(status="publishing", warning_revision=None)
+    routes[f"GET {BATCH_PATH}"] = _batch_status(
+        status="publishing", warning_revision=None
+    )
     clock = FakeClock()
     report, client = _run(tmp_path, routes, clock=clock, timeout=3.0)
     assert report.verdict in {"deadline_expired", "missing_result"}
@@ -959,14 +1144,16 @@ def test_a_scoped_request_hitting_the_low_budget_is_refused(tmp_path: Path) -> N
     """If a single scoped request is output-limited, the budget check fails loudly."""
     routes = _healthy_routes()
     routes[f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}"] = lambda request: (
-        200, {
+        200,
+        {
             **_budget_response(
                 tuple(request.json.get("chart_ids") or ()),
                 [1] * len(request.json.get("chart_ids") or ()),
                 limited=True,
             ),
             "generation": _generation_payload(),
-        })
+        },
+    )
     report, _ = _run(tmp_path, routes)
     assert report.verdict == "invalid_response"
 
@@ -1011,11 +1198,16 @@ def test_manifest_without_a_csv_digest_is_refused(tmp_path: Path) -> None:
 # --- Apply is bound to the owned target (033) --------------------------------
 
 
-def test_apply_binds_the_owned_dashboard_and_requires_its_identity(tmp_path: Path) -> None:
+def test_apply_binds_the_owned_dashboard_and_requires_its_identity(
+    tmp_path: Path,
+) -> None:
     """Preview and apply name the owned UUID, and their answer must be that UUID."""
     _, client = _run(tmp_path)
     for request in client.requests_to("POST", APPLY_PATH):
-        assert request.json == {"dashboard_id": str(DASHBOARD_ID), "name": "DV2 live probe"}
+        assert request.json == {
+            "dashboard_id": str(DASHBOARD_ID),
+            "name": "DV2 live probe",
+        }
     previews = client.requests_to("POST", PREVIEW_PATH)
     assert len(previews) == 1
     assert previews[0].json == {"dashboard_id": str(DASHBOARD_ID)}
@@ -1031,7 +1223,9 @@ def test_apply_answering_another_dashboard_is_refused(tmp_path: Path) -> None:
     routes[f"POST {APPLY_PATH}"] = _apply_result(dashboard_id=uuid4())
     report, client = _run(tmp_path, routes)
     assert report.verdict == "target_mismatch"
-    assert not client.requests_to("POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+    assert not client.requests_to(
+        "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches"
+    )
 
 
 def test_preview_answering_another_dashboard_is_refused(tmp_path: Path) -> None:
@@ -1046,17 +1240,29 @@ def test_apply_that_would_invalidate_or_reuse_data_is_refused(tmp_path: Path) ->
     """An acknowledgement request or an existing publication stops the run."""
     for change, verdict in (
         ({"requires_acknowledgement": True}, "invalidation_required"),
-        ({"data_state": {"published_revision": 3, "reset_epoch": 0, "status": "compatible"}},
-         "preexisting_publication"),
+        (
+            {
+                "data_state": {
+                    "published_revision": 3,
+                    "reset_epoch": 0,
+                    "status": "compatible",
+                }
+            },
+            "preexisting_publication",
+        ),
     ):
         routes = _healthy_routes()
         routes[f"POST {APPLY_PATH}"] = _apply_result(**change)
         report, client = _run(tmp_path, routes)
         assert report.verdict == verdict
-        assert not client.requests_to("POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+        assert not client.requests_to(
+            "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches"
+        )
 
 
-def test_the_next_ingestion_batch_must_be_created_on_the_owned_target(tmp_path: Path) -> None:
+def test_the_next_ingestion_batch_must_be_created_on_the_owned_target(
+    tmp_path: Path,
+) -> None:
     """The fixture batch is created only after the target identity is confirmed.
 
     The probe also issues one synthetic ``.zip`` refusal on the same route
@@ -1067,8 +1273,10 @@ def test_the_next_ingestion_batch_must_be_created_on_the_owned_target(tmp_path: 
     created = [
         request
         for request in client.requests_to(
-            "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
-        if request.json == {"members": [{"filename": fixture.CSV_NAME, "extension": "csv"}]}
+            "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches"
+        )
+        if request.json
+        == {"members": [{"filename": fixture.CSV_NAME, "extension": "csv"}]}
     ]
     assert len(created) == 1
 
@@ -1076,7 +1284,9 @@ def test_the_next_ingestion_batch_must_be_created_on_the_owned_target(tmp_path: 
 # --- Finalize once and poll the public BatchStatus contract (033) ------------
 
 
-def test_completion_without_overlap_never_waits_for_confirmation(tmp_path: Path) -> None:
+def test_completion_without_overlap_never_waits_for_confirmation(
+    tmp_path: Path,
+) -> None:
     """A fresh target completes on its own: the probe polls and does not retry."""
     report, client = _run(tmp_path)
     assert report.verdict == "completed"
@@ -1087,7 +1297,8 @@ def test_unexpected_overlap_is_refused_without_calling_load(tmp_path: Path) -> N
     """Awaiting confirmation after a single finalize is an unexpected overlap."""
     routes = _healthy_routes()
     routes[f"GET {BATCH_PATH}"] = lambda _: _batch_status(
-        status="awaiting_confirmation", warning_revision=0)
+        status="awaiting_confirmation", warning_revision=0
+    )
     report, client = _run(tmp_path, routes)
     assert report.verdict == "unexpected_overlap"
     assert not client.requests_to("POST", f"{BATCH_PATH}/load")
@@ -1098,7 +1309,8 @@ def test_a_missing_publication_result_is_refused(tmp_path: Path) -> None:
     """A completed batch must carry its publication result."""
     routes = _healthy_routes()
     routes[f"GET {BATCH_PATH}"] = lambda _: _batch_status(
-        status="completed", warning_revision=0, result=None)
+        status="completed", warning_revision=0, result=None
+    )
     report, client = _run(tmp_path, routes)
     assert report.verdict == "missing_result"
     assert not client.requests_to("POST", DASHBOARD_QUERY_PATH)
@@ -1134,20 +1346,31 @@ def test_observed_generation_must_match_the_fixture_manifest(tmp_path: Path) -> 
         counter = {"n": 0}
 
         def drifted(
-            recorded: RecordedRequest, *, drift_at: int = index, seen: dict[str, int] = counter,
+            recorded: RecordedRequest,
+            *,
+            drift_at: int = index,
+            seen: dict[str, int] = counter,
         ) -> tuple[int, Any]:
             payload = _query_response(recorded)
             if recorded.json.get("chart_ids"):
                 seen["n"] += 1
                 if seen["n"] == drift_at + 1:
-                    payload = {**payload, "generation": {**_generation_payload(), "published_revision": 9}}
+                    payload = {
+                        **payload,
+                        "generation": {
+                            **_generation_payload(),
+                            "published_revision": 9,
+                        },
+                    }
             return 200, payload
 
         routes[f"POST {DASHBOARD_QUERY_PATH}"] = drifted
         report, client = _run(tmp_path / f"run{index}", routes)
         assert report.verdict == "generation_mismatch", index
         chart_reads = [
-            r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("chart_ids")
+            r
+            for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+            if r.json.get("chart_ids")
         ]
         # The run stopped at the first mismatching chart read.
         assert len(chart_reads) == expected_calls, index
@@ -1164,7 +1387,10 @@ def test_the_happy_path_requests_the_observed_generation(tmp_path: Path) -> None
 
 # --- Scoped run command for the operator (033) -------------------------------
 
-def test_the_probe_requests_validate_against_the_production_models(tmp_path: Path) -> None:
+
+def test_the_probe_requests_validate_against_the_production_models(
+    tmp_path: Path,
+) -> None:
     """The apply and preview bodies the probe sends are the production request shapes."""
     from mkobi.models.dashboard_package import (
         DashboardPackageApplyRequest,
@@ -1183,8 +1409,10 @@ def test_scoped_run_command_names_the_owned_target_without_a_credential(
 ) -> None:
     """The hand-off command is exact, offline-safe and carries no secret."""
     command = checks.scoped_run_command(
-        base_url="http://app:8000", dashboard_id=DASHBOARD_ID,
-        manifest_path=tmp_path / "manifest.json", csv_path=tmp_path / "live.csv",
+        base_url="http://app:8000",
+        dashboard_id=DASHBOARD_ID,
+        manifest_path=tmp_path / "manifest.json",
+        csv_path=tmp_path / "live.csv",
         timeout_seconds=120.0,
     )
     assert command[0].endswith("python")
@@ -1217,11 +1445,14 @@ def test_probe_reuses_the_002_manifest_without_regenerating(tmp_path: Path) -> N
 
 
 def test_probe_never_logs_a_credential(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Logs may carry statuses; they never carry a password or a token."""
     live = fixture.generate_live_fixture(tmp_path / "owned")
-    with caplog.at_level(logging.DEBUG, logger="tests.dashboard_packages.theiss_v2_live_checks"):
+    with caplog.at_level(
+        logging.DEBUG, logger="tests.dashboard_packages.theiss_v2_live_checks"
+    ):
         checks.run_probe(
             target=checks.ProbeTarget.from_environment(_env()),
             client=FakeHttpClient(_healthy_routes()),
@@ -1259,7 +1490,9 @@ def test_a_second_origin_is_required_and_read_from_the_environment() -> None:
         "MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID",
     ],
 )
-def test_a_missing_secondary_identity_is_refused_before_any_request(variable: str) -> None:
+def test_a_missing_secondary_identity_is_refused_before_any_request(
+    variable: str,
+) -> None:
     """Without the second identity the probe cannot prove budget isolation."""
 
     def missing(recorded: RecordedRequest) -> tuple[int, Any]:
@@ -1281,8 +1514,7 @@ def test_a_missing_secondary_identity_is_refused_before_any_request(variable: st
 def test_an_aliased_low_budget_origin_is_refused_before_any_write(alias: str) -> None:
     """Reusing the primary origin is exactly the defect the check exists to catch."""
     with pytest.raises(checks.ProbeConfigurationError) as caught:
-        checks.ProbeTarget.from_environment(
-            _env(MKOBI_DV2_LOW_BUDGET_BASE_URL=alias))
+        checks.ProbeTarget.from_environment(_env(MKOBI_DV2_LOW_BUDGET_BASE_URL=alias))
     assert "MKOBI_DV2_LOW_BUDGET_BASE_URL" in str(caught.value)
     assert "distinct" in str(caught.value).lower()
 
@@ -1291,7 +1523,8 @@ def test_a_non_isolated_low_budget_origin_is_refused() -> None:
     """The second origin must be as isolated as the primary one."""
     with pytest.raises(checks.ProbeConfigurationError) as caught:
         checks.ProbeTarget.from_environment(
-            _env(MKOBI_DV2_LOW_BUDGET_BASE_URL="https://lowbudget.example.com"))
+            _env(MKOBI_DV2_LOW_BUDGET_BASE_URL="https://lowbudget.example.com")
+        )
     assert "isolated" in str(caught.value)
 
 
@@ -1303,8 +1536,14 @@ def test_the_token_and_generation_stay_bound_to_their_origins(tmp_path: Path) ->
     primary = client.requests_to_origin(BASE_URL)
     secondary = client.requests_to_origin(LOW_BUDGET_BASE_URL)
     assert primary and secondary
-    assert not [r for r in primary if r.headers.get("Authorization") == f"Bearer {LOW_BUDGET_TOKEN}"]
-    assert not [r for r in secondary if r.headers.get("Authorization") == f"Bearer {TOKEN}"]
+    assert not [
+        r
+        for r in primary
+        if r.headers.get("Authorization") == f"Bearer {LOW_BUDGET_TOKEN}"
+    ]
+    assert not [
+        r for r in secondary if r.headers.get("Authorization") == f"Bearer {TOKEN}"
+    ]
     # The second origin is authenticated by its own login, never by the primary token.
     secondary_logins = [r for r in secondary if r.path == "/api/v1/auth/login"]
     assert len(secondary_logins) == 1
@@ -1316,15 +1555,15 @@ def test_the_token_and_generation_stay_bound_to_their_origins(tmp_path: Path) ->
 
     # Both origins answer with the same fixture generation, and every query body
     # expects exactly that generation — no origin is probed against another one's data.
-    queries = [
-        r for r in secondary
-        if r.path == LOW_BUDGET_QUERY_PATH
-    ]
+    queries = [r for r in secondary if r.path == LOW_BUDGET_QUERY_PATH]
     assert queries
     for request in queries:
         expected = request.json["expected_generation"]
         assert expected == _expected_generation().request_payload()
-        assert request.json["expected_generation"]["fingerprint"] == _generation_payload()["fingerprint"]
+        assert (
+            request.json["expected_generation"]["fingerprint"]
+            == _generation_payload()["fingerprint"]
+        )
 
 
 def test_the_secondary_phase_is_read_only(tmp_path: Path) -> None:
@@ -1334,13 +1573,19 @@ def test_the_secondary_phase_is_read_only(tmp_path: Path) -> None:
         assert (request.method, request.path) in {
             ("POST", "/api/v1/auth/login"),
             ("POST", LOW_BUDGET_QUERY_PATH),
-        }, f"the secondary origin must stay read-only, saw {request.method} {request.path}"
+        }, (
+            f"the secondary origin must stay read-only, saw {request.method} {request.path}"
+        )
         if request.path == LOW_BUDGET_QUERY_PATH:
             # A query carries no member upload and no batch write.
             assert request.files is None
             assert set(request.json) <= {
-                "chart_ids", "measure", "audience", "entity_scope",
-                "expected_generation", "profile_year",
+                "chart_ids",
+                "measure",
+                "audience",
+                "entity_scope",
+                "expected_generation",
+                "profile_year",
             }
 
 
@@ -1356,11 +1601,17 @@ def test_an_empty_successful_looking_scoped_response_is_refused(tmp_path: Path) 
     )
     report, _ = _run(tmp_path, routes)
     # The row contract refuses a chartless answer first (task 081).
-    assert report.verdict in {"invalid_response", "empty_scope", checks.ROW_BUDGET_VERDICT}
+    assert report.verdict in {
+        "invalid_response",
+        "empty_scope",
+        checks.ROW_BUDGET_VERDICT,
+    }
     assert report.budget is None
 
 
-def test_a_scoped_response_must_carry_exactly_the_requested_chart_ids(tmp_path: Path) -> None:
+def test_a_scoped_response_must_carry_exactly_the_requested_chart_ids(
+    tmp_path: Path,
+) -> None:
     """A scoped answer missing or adding a chart is not the scope that was asked for.
 
     The detail must name the mismatched scope, so the refusal is proven to come
@@ -1373,7 +1624,9 @@ def test_a_scoped_response_must_carry_exactly_the_requested_chart_ids(tmp_path: 
         routes = _healthy_routes()
 
         def wrong_charts(
-            recorded: RecordedRequest, *, change: Any = mutate,
+            recorded: RecordedRequest,
+            *,
+            change: Any = mutate,
         ) -> tuple[int, Any]:
             chart_ids = tuple(recorded.json.get("chart_ids") or ())
             payload = _low_budget_route(recorded)[1]
@@ -1389,7 +1642,9 @@ def test_a_scoped_response_must_carry_exactly_the_requested_chart_ids(tmp_path: 
         assert "budget_scope_market" in report.detail, label
 
 
-def test_scoped_and_combined_requests_differ_only_by_the_output_limit(tmp_path: Path) -> None:
+def test_scoped_and_combined_requests_differ_only_by_the_output_limit(
+    tmp_path: Path,
+) -> None:
     """Both scoped bodies and the combined body share one filter context."""
     _, client = _run(tmp_path)
     bodies = [r.json for r in client.requests_to("POST", LOW_BUDGET_QUERY_PATH)]
@@ -1407,7 +1662,8 @@ def test_scoped_and_combined_requests_differ_only_by_the_output_limit(tmp_path: 
 
 
 def test_a_combined_request_with_a_changed_filter_context_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A combined request whose context differs from the scoped ones proves nothing.
 
@@ -1418,7 +1674,9 @@ def test_a_combined_request_with_a_changed_filter_context_is_refused(
     """
     original = checks._budget_body
 
-    def drifting(run: checks._Run, chart_ids: tuple[str, ...], category: str) -> dict[str, Any]:
+    def drifting(
+        run: checks._Run, chart_ids: tuple[str, ...], category: str
+    ) -> dict[str, Any]:
         body = original(run, chart_ids, category)
         if set(chart_ids) >= set(CHART_IDS):
             body["entity_scope"] = {**body["entity_scope"], "category_ids": ["drifted"]}
@@ -1442,7 +1700,9 @@ def test_a_combined_request_with_a_changed_filter_context_is_refused(
 def _paging_page(offset: int, limit: int) -> list[dict[str, Any]]:
     """The authoritative paging page: sorted candidates sliced by absolute offset."""
     labels = _paging_labels()
-    return [{"value": label, "label": label} for label in labels[offset:offset + limit]]
+    return [
+        {"value": label, "label": label} for label in labels[offset : offset + limit]
+    ]
 
 
 def _mutated_options(*, mutate: Any, offset: int | None = None) -> Any:
@@ -1471,11 +1731,13 @@ def _mutated_options(*, mutate: Any, offset: int | None = None) -> Any:
 
 def _duplicate_first_page_repeated(options: dict[str, Any]) -> list[dict[str, Any]]:
     """Page two repeats page one, the classic repeated-page defect."""
-    return [{
-        **options,
-        "offset": checks.fixture.MAX_OPTION_PAGE_LIMIT,
-        "values": _paging_page(0, checks.fixture.MAX_OPTION_PAGE_LIMIT),
-    }]
+    return [
+        {
+            **options,
+            "offset": checks.fixture.MAX_OPTION_PAGE_LIMIT,
+            "values": _paging_page(0, checks.fixture.MAX_OPTION_PAGE_LIMIT),
+        }
+    ]
 
 
 def _reordered_first_page(options: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1492,34 +1754,47 @@ def _lost_candidate_first_page(options: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _wrong_context_first_page(options: dict[str, Any]) -> list[dict[str, Any]]:
     """Another context's candidates answered for the entity control."""
-    return [{
-        **options,
-        "values": [{"value": fixture.WIDE_CATEGORY, "label": fixture.WIDE_CATEGORY}]
-        * len(options["values"]),
-    }]
+    return [
+        {
+            **options,
+            "values": [{"value": fixture.WIDE_CATEGORY, "label": fixture.WIDE_CATEGORY}]
+            * len(options["values"]),
+        }
+    ]
 
 
 @pytest.mark.parametrize(
     ("label", "offset", "mutate"),
     [
-        ("duplicate", checks.fixture.MAX_OPTION_PAGE_LIMIT, _duplicate_first_page_repeated),
+        (
+            "duplicate",
+            checks.fixture.MAX_OPTION_PAGE_LIMIT,
+            _duplicate_first_page_repeated,
+        ),
         ("reordered", 0, _reordered_first_page),
         ("missing", 0, _lost_candidate_first_page),
         ("wrong_context", 0, _wrong_context_first_page),
     ],
 )
 def test_a_defective_option_page_is_refused(
-    tmp_path: Path, label: str, offset: int, mutate: Any,
+    tmp_path: Path,
+    label: str,
+    offset: int,
+    mutate: Any,
 ) -> None:
     """A duplicated, reordered, lost or wrong-context page never counts as discovery."""
     routes = _healthy_routes()
-    routes[f"POST {DASHBOARD_QUERY_PATH}"] = _mutated_options(offset=offset, mutate=mutate)
+    routes[f"POST {DASHBOARD_QUERY_PATH}"] = _mutated_options(
+        offset=offset, mutate=mutate
+    )
     report, client = _run(tmp_path, routes)
     assert report.verdict == "invalid_response", label
     assert "options_" in report.detail, label
     # The run stopped at the defective page; no chart was read.
     assert not [
-        r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("chart_ids")
+        r
+        for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        if r.json.get("chart_ids")
     ], label
 
 
@@ -1534,7 +1809,8 @@ def test_page_offsets_and_counts_are_validated_independently(tmp_path: Path) -> 
     ):
         routes = _healthy_routes()
         routes[f"POST {DASHBOARD_QUERY_PATH}"] = _mutated_options(
-            offset=0, mutate=lambda options, field=field_name, changed=value: [
+            offset=0,
+            mutate=lambda options, field=field_name, changed=value: [
                 {**options, field: changed}
             ],
         )
@@ -1563,13 +1839,16 @@ def test_the_correct_two_page_fixture_is_admitted(tmp_path: Path) -> None:
     report, client = _run(tmp_path)
     assert report.verdict == "completed", report.detail
     paged = [
-        r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        r
+        for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
         if r.json.get("options")
         and r.json["options"][0]["control_id"] == checks.OPTIONS_CONTROL_ID
         and "search" not in r.json["options"][0]
     ]
     # Two distinct pages of the complete relation, in order.
-    assert [(r.json["options"][0]["offset"], r.json["options"][0]["limit"]) for r in paged] == [
+    assert [
+        (r.json["options"][0]["offset"], r.json["options"][0]["limit"]) for r in paged
+    ] == [
         (0, checks.fixture.MAX_OPTION_PAGE_LIMIT),
         (checks.fixture.MAX_OPTION_PAGE_LIMIT, checks.fixture.MAX_OPTION_PAGE_LIMIT),
     ]
@@ -1597,9 +1876,13 @@ def test_a_search_that_matches_a_like_pattern_is_refused(tmp_path: Path) -> None
     treated them as patterns would answer the ``%`` case with almost every
     candidate instead of the two escaped labels.
     """
+
     def pattern_matched(recorded: RecordedRequest) -> tuple[int, Any]:
-        return _query_route(recorded) if not recorded.json.get("options") else (
-            200, _query_response(recorded, literal=False))
+        return (
+            _query_route(recorded)
+            if not recorded.json.get("options")
+            else (200, _query_response(recorded, literal=False))
+        )
 
     routes = _healthy_routes()
     routes[f"POST {DASHBOARD_QUERY_PATH}"] = pattern_matched
@@ -1630,7 +1913,10 @@ def _write_live_inputs(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _real_adapter(
-    monkeypatch: pytest.MonkeyPatch, transport: Any, *, environment: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    transport: Any,
+    *,
+    environment: dict[str, str],
 ) -> None:
     """Keep the real adapter and run loop; replace only the HTTPX transport."""
     import httpx
@@ -1644,21 +1930,33 @@ def _real_adapter(
 
 
 def _live_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport: Any,
-    *, environment: dict[str, str] | None = None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    transport: Any,
+    *,
+    environment: dict[str, str] | None = None,
 ) -> checks.ProbeReport:
     manifest_path, csv_path = _write_live_inputs(tmp_path)
     _real_adapter(monkeypatch, transport, environment=environment or _env())
     return checks.probe_from_environment(
-        environment or _env(), manifest_path=manifest_path, csv_path=csv_path,
+        environment or _env(),
+        manifest_path=manifest_path,
+        csv_path=csv_path,
     )
 
 
-def _assert_no_secret(report: checks.ProbeReport, caplog: pytest.LogCaptureFixture) -> None:
+def _assert_no_secret(
+    report: checks.ProbeReport, caplog: pytest.LogCaptureFixture
+) -> None:
     """Neither the serialized verdict nor the logs carry credentials or payload text."""
     encoded = checks.serialize_report(report)
     for text in (encoded, caplog.text):
-        for secret in (_SECRET, "probe@example.com", "LowBudgetPass123!", "lowbudget@example.com"):
+        for secret in (
+            _SECRET,
+            "probe@example.com",
+            "LowBudgetPass123!",
+            "lowbudget@example.com",
+        ):
             assert secret not in text, secret
 
 
@@ -1674,7 +1972,9 @@ def _assert_no_secret(report: checks.ProbeReport, caplog: pytest.LogCaptureFixtu
     ],
 )
 def test_installed_httpx_failures_become_a_sanitized_verdict(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     failure: str,
 ) -> None:
     """Every network failure class the HTTPX adapter emits ends in a bounded verdict."""
@@ -1686,9 +1986,13 @@ def test_installed_httpx_failures_become_a_sanitized_verdict(
     def handler(request: httpx.Request) -> httpx.Response:
         # The error text carries the probe credential on purpose: it may never
         # reach the report, so the adapter must not copy the message into it.
-        raise error_class(f"failed to reach {request.url} as {_SECRET}", request=request)
+        raise error_class(
+            f"failed to reach {request.url} as {_SECRET}", request=request
+        )
 
-    with caplog.at_level(logging.DEBUG, logger="tests.dashboard_packages.theiss_v2_live_checks"):
+    with caplog.at_level(
+        logging.DEBUG, logger="tests.dashboard_packages.theiss_v2_live_checks"
+    ):
         report = _live_run(tmp_path, monkeypatch, httpx.MockTransport(handler))
     assert report.verdict == "transport_failure"
     assert report.steps == ()
@@ -1715,12 +2019,16 @@ def test_the_probe_probes_a_zip_refusal_before_the_fixture(
 
     assert report.verdict == "completed"
     create_calls = [
-        request.json for request in client.requests_to(
-            "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+        request.json
+        for request in client.requests_to(
+            "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches"
+        )
     ]
     assert len(create_calls) == 2
     assert create_calls[0] == refused_json
-    assert create_calls[1] == {"members": [{"filename": fixture.CSV_NAME, "extension": "csv"}]}
+    assert create_calls[1] == {
+        "members": [{"filename": fixture.CSV_NAME, "extension": "csv"}]
+    }
     assert [step.name for step in report.steps][:2] == ["login", "provision_marked"]
     assert "zip_refusal" in [step.name for step in report.steps]
     # The evidence names the refused file, never a URL or a credential.
@@ -1751,7 +2059,10 @@ def test_the_probe_rejects_a_zip_admission_that_is_accepted(tmp_path: Path) -> N
             # The contract is broken: the invalid declaration was admitted.
             return 201, {
                 **_batch_status(status="admitting", warning_revision=None),
-                "uploaded_members": 0, "prepared_members": 0, "progress": 0, "members": [],
+                "uploaded_members": 0,
+                "prepared_members": 0,
+                "progress": 0,
+                "members": [],
             }
         raise AssertionError("the valid fixture must not be admitted after a refusal")
 
@@ -1782,7 +2093,8 @@ def test_the_probe_rejects_the_wrong_zip_problem_payload(tmp_path: Path) -> None
             # Right status and media type, wrong reason: the member limit.
             return 422, {
                 "type": "https://api.mkobi.com/errors/validation_error",
-                "title": "Validation error", "status": 422,
+                "title": "Validation error",
+                "status": 422,
                 "detail": "Managed batch member limit exceeded",
                 "code": checks.ErrorCode.VALIDATION_ERROR,
             }
@@ -1808,7 +2120,8 @@ def test_the_probe_rejects_the_wrong_zip_problem_payload(tmp_path: Path) -> None
     ],
 )
 def test_the_concrete_adapter_names_the_failure_class_and_operation(
-    failure: str, operation: str,
+    failure: str,
+    operation: str,
 ) -> None:
     """``_HttpxTransport.fetch`` itself normalizes a real HTTPX failure.
 
@@ -1824,7 +2137,9 @@ def test_the_concrete_adapter_names_the_failure_class_and_operation(
     def handler(request: httpx.Request) -> httpx.Response:
         # The message carries a credential and the full URL: neither may reach
         # the typed failure's evidence.
-        raise error_class(f"failed to reach {request.url} as {_SECRET}", request=request)
+        raise error_class(
+            f"failed to reach {request.url} as {_SECRET}", request=request
+        )
 
     transport = checks._HttpxTransport()
     transport._client = httpx.Client(
@@ -1857,20 +2172,30 @@ def test_the_concrete_adapter_names_the_failure_class_and_operation(
 
 
 def test_an_httpx_failure_after_a_write_keeps_the_completed_steps(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A transport failure mid-run names the operation it failed and the steps it kept."""
     import httpx
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/auth/login"):
-            return httpx.Response(200, json={
-                "access_token": TOKEN, "token_type": "bearer", "user": {},
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": TOKEN,
+                    "token_type": "bearer",
+                    "user": {},
+                },
+            )
         raise httpx.ConnectError(
-            f"connection refused by {request.url.userinfo}", request=request)
+            f"connection refused by {request.url.userinfo}", request=request
+        )
 
-    with caplog.at_level(logging.DEBUG, logger="tests.dashboard_packages.theiss_v2_live_checks"):
+    with caplog.at_level(
+        logging.DEBUG, logger="tests.dashboard_packages.theiss_v2_live_checks"
+    ):
         report = _live_run(tmp_path, monkeypatch, httpx.MockTransport(handler))
     assert report.verdict == "transport_failure"
     assert [step.name for step in report.steps] == ["login"]
@@ -1884,7 +2209,8 @@ def test_an_httpx_failure_after_a_write_keeps_the_completed_steps(
 
 
 def test_a_real_httpx_deadline_is_still_a_deadline_verdict(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A read timeout is a transport failure; an expired run deadline still wins."""
     import httpx
@@ -1898,7 +2224,8 @@ def test_a_real_httpx_deadline_is_still_a_deadline_verdict(
 
 
 def test_the_adapter_redirect_policy_is_explicit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Redirects are disabled and inherited proxies ignored for the isolated origins."""
     import httpx
@@ -1915,12 +2242,15 @@ def test_the_adapter_redirect_policy_is_explicit(
         return httpx.Response(500, json={})
 
     monkeypatch.setattr(
-        httpx, "Client",
+        httpx,
+        "Client",
         lambda *args, **kwargs: RecordingClient(
-            *args, **{**kwargs, "transport": httpx.MockTransport(handler)}),
+            *args, **{**kwargs, "transport": httpx.MockTransport(handler)}
+        ),
     )
     report = checks.probe_from_environment(
-        _env(), manifest_path=manifest_path, csv_path=csv_path)
+        _env(), manifest_path=manifest_path, csv_path=csv_path
+    )
     assert report.verdict == "unexpected_status"
     assert seen.get("follow_redirects") is False
     assert seen.get("trust_env") is False
@@ -1928,11 +2258,13 @@ def test_the_adapter_redirect_policy_is_explicit(
     timeout = seen.get("timeout")
     assert isinstance(timeout, (float, httpx.Timeout))
     assert float(timeout if isinstance(timeout, float) else timeout.read) == (
-        checks.MAX_REQUEST_TIMEOUT)
+        checks.MAX_REQUEST_TIMEOUT
+    )
 
 
 def test_the_adapter_does_not_follow_a_redirect(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A redirect answer is a status verdict, never a follow-up request elsewhere."""
     import httpx
@@ -1941,8 +2273,7 @@ def test_the_adapter_does_not_follow_a_redirect(
 
     def handler(request: httpx.Request) -> httpx.Response:
         requested.append(str(request.url))
-        return httpx.Response(
-            307, headers={"Location": f"{BASE_URL}/api/v1/elsewhere"})
+        return httpx.Response(307, headers={"Location": f"{BASE_URL}/api/v1/elsewhere"})
 
     report = _live_run(tmp_path, monkeypatch, httpx.MockTransport(handler))
     assert report.verdict == "unexpected_status"
@@ -1950,7 +2281,9 @@ def test_the_adapter_does_not_follow_a_redirect(
     assert "/api/v1/elsewhere" not in requested
 
 
-def test_every_literal_search_page_is_checked_against_the_fixture(tmp_path: Path) -> None:
+def test_every_literal_search_page_is_checked_against_the_fixture(
+    tmp_path: Path,
+) -> None:
     """Each search case must answer exactly the fixture's ordered literal matches."""
     seen: list[tuple[str, tuple[str, ...]]] = []
     routes = _healthy_routes()
@@ -1960,7 +2293,10 @@ def test_every_literal_search_page_is_checked_against_the_fixture(tmp_path: Path
             control = recorded.json["options"][0]
             if "search" in control:
                 values = _option_page(recorded)[0]["values"]
-                seen.append((control["search"], tuple(item["value"] for item in values)))
+                seen.append((
+                    control["search"],
+                    tuple(item["value"] for item in values),
+                ))
         return _query_route(recorded)
 
     routes[f"POST {DASHBOARD_QUERY_PATH}"] = observe
@@ -1986,11 +2322,22 @@ class _BudgetOnlyClient:
         self.bodies: list[dict[str, Any]] = []
 
     def fetch(
-        self, method: str, url: str, *, headers: dict[str, str], json_body: Any = None,
-        files: Any = None, timeout: float, operation: str = "unknown",
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json_body: Any = None,
+        files: Any = None,
+        timeout: float,
+        operation: str = "unknown",
     ) -> tuple[int, Any]:
         if str(url).endswith("/api/v1/auth/login"):
-            return 200, {"access_token": LOW_BUDGET_TOKEN, "token_type": "bearer", "user": {}}
+            return 200, {
+                "access_token": LOW_BUDGET_TOKEN,
+                "token_type": "bearer",
+                "user": {},
+            }
         body = dict(json_body or {})
         self.bodies.append(body)
         chart_ids = list(body.get("chart_ids") or ())
@@ -2005,23 +2352,33 @@ class _BudgetOnlyClient:
             # The charts that fit the origin's budget complete; the first that
             # does not fit is limited and carries no rows (task 081).
             charts = _budget_charts(
-                tuple(chart_ids), _chart_rows(tuple(chart_ids)), remaining=BUDGET_CAP,
+                tuple(chart_ids),
+                _chart_rows(tuple(chart_ids)),
+                remaining=BUDGET_CAP,
             )
             return 200, {
                 **envelope,
                 "charts": charts,
-                "total_returned_rows": sum(item["returned_row_count"] for item in charts),
+                "total_returned_rows": sum(
+                    item["returned_row_count"] for item in charts
+                ),
                 "output_limit_reached": True,
             }
         if chart_ids in (list(MARKET_CHART_IDS), list(STRUCTURE_CHART_IDS)):
             # The frozen fixture's own rows per chart, so both scoped reads
             # complete under the attested cap and the total is their sum (081).
-            charts = [_chart(cid, rows=row) for cid, row in zip(
-                chart_ids, _chart_rows(tuple(chart_ids)), strict=True)]
+            charts = [
+                _chart(cid, rows=row)
+                for cid, row in zip(
+                    chart_ids, _chart_rows(tuple(chart_ids)), strict=True
+                )
+            ]
             return 200, {
                 **envelope,
                 "charts": charts,
-                "total_returned_rows": sum(item["returned_row_count"] for item in charts),
+                "total_returned_rows": sum(
+                    item["returned_row_count"] for item in charts
+                ),
                 "output_limit_reached": False,
             }
         raise AssertionError(f"the recheck must not send {chart_ids}")
@@ -2037,19 +2394,25 @@ def _recheck(tmp_path: Path, client: _BudgetOnlyClient) -> checks.ProbeReport:
     )
 
 
-def test_the_independent_budget_recheck_drives_only_the_three_budget_requests(tmp_path: Path) -> None:
+def test_the_independent_budget_recheck_drives_only_the_three_budget_requests(
+    tmp_path: Path,
+) -> None:
     """The recheck is the probe's own budget step, not a reimplementation."""
     client = _BudgetOnlyClient()
     report = _recheck(tmp_path, client)
     assert report.verdict == "completed"
     assert [list(body["chart_ids"]) for body in client.bodies] == [
-        list(MARKET_CHART_IDS), list(STRUCTURE_CHART_IDS),
+        list(MARKET_CHART_IDS),
+        list(STRUCTURE_CHART_IDS),
         [*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS],
     ]
     # Every budget body names the one expected generation; nothing is provisioned.
-    assert all(body["expected_generation"] == _generation_payload() for body in client.bodies)
+    assert all(
+        body["expected_generation"] == _generation_payload() for body in client.bodies
+    )
     assert report.budget == checks.BudgetEvidence(
-        scoped_scopes_complete=True, combined_output_limit=True,
+        scoped_scopes_complete=True,
+        combined_output_limit=True,
         effective_max_rows_total=BUDGET_CAP,
         effective_max_rows_per_graph=FIXTURE_MARKET_CHART_ROWS,
         packaged_max_rows_total=fixture.DataSettings().max_rows_total,
@@ -2063,7 +2426,9 @@ def test_the_independent_budget_recheck_drives_only_the_three_budget_requests(tm
     )
 
 
-def test_the_independent_budget_recheck_refuses_an_uncertifiable_scope(tmp_path: Path) -> None:
+def test_the_independent_budget_recheck_refuses_an_uncertifiable_scope(
+    tmp_path: Path,
+) -> None:
     """An empty scoped answer ends the recheck without a budget verdict."""
 
     class _EmptyScopes(_BudgetOnlyClient):
@@ -2081,7 +2446,9 @@ def test_the_independent_budget_recheck_refuses_an_uncertifiable_scope(tmp_path:
     assert report.budget is None
 
 
-def test_the_independent_budget_recheck_still_checks_the_chart_set(tmp_path: Path) -> None:
+def test_the_independent_budget_recheck_still_checks_the_chart_set(
+    tmp_path: Path,
+) -> None:
     """An answer about another chart set is refused even when its rows reconcile."""
 
     class _WrongCharts(_BudgetOnlyClient):
@@ -2102,7 +2469,6 @@ def test_the_independent_budget_recheck_still_checks_the_chart_set(tmp_path: Pat
     assert report.budget is None
 
 
-
 # --- Effective row cap reconciliation (task 081) ------------------------------
 #
 # The service never returns more rows than its own ``max_rows_total``: a chart is
@@ -2121,8 +2487,13 @@ FIXTURE_MARKET_CHART_ROWS = 7
 # Each market chart returns every market entity (7), each structure mix chart
 # the two geometry points, and the scatter one point per group.
 FIXTURE_STRUCTURE_ROWS = {
-    "duration-mix": 2, "ad-type-mix": 2, "distribution-mix": 2, "prime-mix": 2,
-    "position-mix": 2, "channel-mix": 2, "weekly-weight-scatter": 1,
+    "duration-mix": 2,
+    "ad-type-mix": 2,
+    "distribution-mix": 2,
+    "prime-mix": 2,
+    "position-mix": 2,
+    "channel-mix": 2,
+    "weekly-weight-scatter": 1,
 }
 FIXTURE_MARKET_TOTAL = 7 * 4
 FIXTURE_STRUCTURE_TOTAL = sum(FIXTURE_STRUCTURE_ROWS.values())
@@ -2151,6 +2522,8 @@ def _fitted_prefix_statuses() -> list[str]:
         exhausted = True
         statuses.append("output_limit")
     return statuses
+
+
 # Every fake origin that has to exhibit a limited combined read uses that one cap
 # in both its responses and its attested evidence, so the two cannot drift.
 assert FIXTURE_MARKET_TOTAL < FIXTURE_CERTIFIED_CAP < FIXTURE_COMBINED_TOTAL
@@ -2186,17 +2559,23 @@ def _row_evidence(
     configured = effective_total if configured_total is None else configured_total
     return {
         "source": fixture.BUDGET_SOURCE,
-        "recommended": {"max_rows_total": PACKAGED_MAX_ROWS_TOTAL,
-                        "max_rows_per_graph": PACKAGED_MAX_ROWS_PER_GRAPH},
-        "scoped": {"max_rows_total": max(effective_total, configured) + 1,
-                   "max_rows_per_graph": FIXTURE_MARKET_CHART_ROWS},
-        "effective": {"max_rows_total": effective_total,
-                      "max_rows_per_graph": per_graph},
-        "configured": {"max_rows_total": configured,
-                       "max_rows_per_graph": per_graph},
+        "recommended": {
+            "max_rows_total": PACKAGED_MAX_ROWS_TOTAL,
+            "max_rows_per_graph": PACKAGED_MAX_ROWS_PER_GRAPH,
+        },
+        "scoped": {
+            "max_rows_total": max(effective_total, configured) + 1,
+            "max_rows_per_graph": FIXTURE_MARKET_CHART_ROWS,
+        },
+        "effective": {
+            "max_rows_total": effective_total,
+            "max_rows_per_graph": per_graph,
+        },
+        "configured": {"max_rows_total": configured, "max_rows_per_graph": per_graph},
         "observed_scoped_totals": (
             {"market": FIXTURE_MARKET_TOTAL, "structure": FIXTURE_STRUCTURE_TOTAL}
-            if observed_scoped_totals is None else observed_scoped_totals
+            if observed_scoped_totals is None
+            else observed_scoped_totals
         ),
         # The per-chart rows the scoped reads returned; the per-graph attestation
         # is bounded by their maximum (task 081 W-1).
@@ -2208,7 +2587,9 @@ def _row_evidence(
 def _observed_chart_rows() -> dict[str, int]:
     """The per-chart counts the capture's scoped reads actually returned."""
     return {
-        chart_id: (1 if chart_id == checks.SCATTER_CHART_ID else FIXTURE_MARKET_CHART_ROWS)
+        chart_id: (
+            1 if chart_id == checks.SCATTER_CHART_ID else FIXTURE_MARKET_CHART_ROWS
+        )
         if chart_id in MARKET_CHART_IDS
         else FIXTURE_STRUCTURE_ROWS[chart_id]
         for chart_id in CHART_IDS
@@ -2229,7 +2610,8 @@ def _larger_per_graph_evidence() -> dict[str, Any]:
 
 
 def _per_graph_manifest(
-    live: fixture.LiveFixture, attested: int,
+    live: fixture.LiveFixture,
+    attested: int,
 ) -> checks.ProbeManifest:
     """A manifest whose evidence attests ``attested`` as the per-graph cap.
 
@@ -2255,7 +2637,8 @@ def test_an_inflated_per_graph_cap_is_refused_by_the_observed_charts(
     """
     live = fixture.generate_live_fixture(tmp_path / "owned")
     report = _recheck_with(
-        _ListClient(_Capture.payloads()), _per_graph_manifest(live, 90_000),
+        _ListClient(_Capture.payloads()),
+        _per_graph_manifest(live, 90_000),
     )
     assert report.verdict == checks.ROW_BUDGET_VERDICT
     assert report.budget is None
@@ -2284,7 +2667,8 @@ def test_the_combined_limited_proof_requires_the_complete_combined_read(
     evidence["observed_chart_rows"] = _observed_chart_rows()
     live = fixture.generate_live_fixture(tmp_path / "owned")
     report = _recheck_with(
-        _ListClient(_Capture.payloads()), _attested(live, evidence),
+        _ListClient(_Capture.payloads()),
+        _attested(live, evidence),
     )
     assert report.verdict == checks.ROW_BUDGET_VERDICT
     assert report.budget is None
@@ -2299,14 +2683,27 @@ class _ListClient:
         self.bodies: list[dict[str, Any]] = []
 
     def fetch(
-        self, method: str, url: str, *, headers: dict[str, str], json_body: Any = None,
-        files: Any = None, timeout: float, operation: str = "unknown",
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json_body: Any = None,
+        files: Any = None,
+        timeout: float,
+        operation: str = "unknown",
     ) -> tuple[int, Any]:
         if str(url).endswith("/api/v1/auth/login"):
-            return 200, {"access_token": LOW_BUDGET_TOKEN, "token_type": "bearer", "user": {}}
+            return 200, {
+                "access_token": LOW_BUDGET_TOKEN,
+                "token_type": "bearer",
+                "user": {},
+            }
         self.bodies.append(dict(json_body or {}))
         if not self.answers:
-            raise AssertionError("the recheck sent more budget requests than were prepared")
+            raise AssertionError(
+                "the recheck sent more budget requests than were prepared"
+            )
         return 200, self.answers.pop(0)
 
 
@@ -2317,18 +2714,22 @@ def _chart_rows(chart_ids: tuple[str, ...]) -> list[int]:
     the structure scope's mixes render two points, the scatter one.
     """
     return [
-        FIXTURE_STRUCTURE_ROWS.get(chart_id, FIXTURE_MARKET_CHART_ROWS) for chart_id in chart_ids
+        FIXTURE_STRUCTURE_ROWS.get(chart_id, FIXTURE_MARKET_CHART_ROWS)
+        for chart_id in chart_ids
     ]
 
 
 def _complete_payload(chart_ids: tuple[str, ...], rows: list[int]) -> dict[str, Any]:
     """One response whose every chart completed."""
     charts = [
-        _chart(chart_id, rows=count) for chart_id, count in zip(chart_ids, rows, strict=True)
+        _chart(chart_id, rows=count)
+        for chart_id, count in zip(chart_ids, rows, strict=True)
     ]
     return {
         "generation": _generation_payload(),
-        "context": {}, "options": [], "coverage": {},
+        "context": {},
+        "options": [],
+        "coverage": {},
         "charts": charts,
         "total_returned_rows": sum(rows),
         "output_limit_reached": False,
@@ -2336,7 +2737,10 @@ def _complete_payload(chart_ids: tuple[str, ...], rows: list[int]) -> dict[str, 
 
 
 def _limited_payload(
-    chart_ids: tuple[str, ...], rows: list[int], *, cap: int,
+    chart_ids: tuple[str, ...],
+    rows: list[int],
+    *,
+    cap: int,
 ) -> dict[str, Any]:
     """A combined read under ``cap``: the charts that fit complete, the rest limited.
 
@@ -2363,7 +2767,10 @@ def _limited_payload(
 
 
 def _running_total_result(
-    chart_ids: tuple[str, ...], rows: list[int], *, cap: int,
+    chart_ids: tuple[str, ...],
+    rows: list[int],
+    *,
+    cap: int,
 ) -> dict[str, Any]:
     """The pre-``40017a69`` shape: a limited chart keeps what it accumulated.
 
@@ -2388,8 +2795,12 @@ def _running_total_result(
         exhausted = taken < count
         limited.append(exhausted)
     charts = [
-        _chart(chart_id, rows=count, status="output_limit" if is_limited else "complete")
-        for chart_id, count, is_limited in zip(chart_ids, returned, limited, strict=True)
+        _chart(
+            chart_id, rows=count, status="output_limit" if is_limited else "complete"
+        )
+        for chart_id, count, is_limited in zip(
+            chart_ids, returned, limited, strict=True
+        )
     ]
     for chart in charts:
         if chart["status"] == "output_limit":
@@ -2412,7 +2823,9 @@ def _recorded_079_capture() -> list[dict[str, Any]]:
     market = _complete_payload(CHART_IDS[:4], RECORDED_ROWS_MARKET)
     structure = _complete_payload(CHART_IDS[4:], RECORDED_ROWS_STRUCTURE)
     combined = _running_total_result(
-        CHART_IDS, RECORDED_STRUCTURE_FIRST, cap=RECORDED_COMBINED,
+        CHART_IDS,
+        RECORDED_STRUCTURE_FIRST,
+        cap=RECORDED_COMBINED,
     )
     assert sum(RECORDED_ROWS_MARKET) == 39 and sum(RECORDED_ROWS_STRUCTURE) == 42
     assert combined["total_returned_rows"] == RECORDED_COMBINED
@@ -2420,7 +2833,8 @@ def _recorded_079_capture() -> list[dict[str, Any]]:
 
 
 def _attested(
-    live: fixture.LiveFixture, evidence: dict[str, Any],
+    live: fixture.LiveFixture,
+    evidence: dict[str, Any],
 ) -> checks.ProbeManifest:
     """The fixture manifest carrying one attested cap block."""
     return checks.ProbeManifest(
@@ -2442,7 +2856,8 @@ def _attested(
 
 
 def _recheck_with(
-    client: checks.ProbeHttpClient, manifest: checks.ProbeManifest,
+    client: checks.ProbeHttpClient,
+    manifest: checks.ProbeManifest,
 ) -> checks.ProbeReport:
     """Drive the probe's budget step against one client and manifest."""
     return checks.recheck_independent_budgets(
@@ -2494,7 +2909,9 @@ def _rewrite(position: int, **changes: Any) -> list[dict[str, Any]]:
     return rewritten
 
 
-def _refused(tmp_path: Path, client: checks.ProbeHttpClient, evidence: dict[str, Any]) -> str:
+def _refused(
+    tmp_path: Path, client: checks.ProbeHttpClient, evidence: dict[str, Any]
+) -> str:
     """Run the recheck and return the refusal detail it must produce."""
     live = fixture.generate_live_fixture(tmp_path / "owned")
     report = _recheck_with(client, _attested(live, evidence))
@@ -2503,14 +2920,18 @@ def _refused(tmp_path: Path, client: checks.ProbeHttpClient, evidence: dict[str,
     return str(report.detail)
 
 
-def test_the_recorded_079_capture_is_refused_by_its_effective_cap(tmp_path: Path) -> None:
+def test_the_recorded_079_capture_is_refused_by_its_effective_cap(
+    tmp_path: Path,
+) -> None:
     """The real 079 signature: 45 returned under a 42-row effective cap must fail.
 
     A count-only check would accept this under the primary's 45-row cap, so the
     refusal must name the limited chart that still carries rows.
     """
     evidence = _row_evidence(
-        effective_total=42, configured_total=42, combined_complete_rows=81,
+        effective_total=42,
+        configured_total=42,
+        combined_complete_rows=81,
         observed_scoped_totals={"market": 39, "structure": 42},
     )
     _attest_recorded_per_graph(evidence)
@@ -2529,7 +2950,9 @@ def test_the_recorded_079_limited_chart_carries_rows_under_a_45_row_cap(
     exactly the shape the current service cannot emit.
     """
     evidence = _row_evidence(
-        effective_total=45, configured_total=45, combined_complete_rows=81,
+        effective_total=45,
+        configured_total=45,
+        combined_complete_rows=81,
         observed_scoped_totals={"market": 39, "structure": 42},
     )
     _attest_recorded_per_graph(evidence)
@@ -2561,7 +2984,8 @@ def test_the_recorded_079_capture_is_refused_before_a_cap_is_claimed(
     the manifest attests, so the mismatch is named, not reconciled away.
     """
     evidence = _row_evidence(
-        effective_total=27, configured_total=27,
+        effective_total=27,
+        configured_total=27,
         observed_scoped_totals={"market": 39, "structure": 42},
     )
     detail = _refused(tmp_path, _ListClient(_recorded_079_capture()), evidence)
@@ -2572,7 +2996,8 @@ def test_a_certified_cap_passes_and_a_narrower_one_is_refused(tmp_path: Path) ->
     """The reconciliation is a real count-vs-cap gate, not a tautology."""
     live = fixture.generate_live_fixture(tmp_path / "owned")
     report = _recheck_with(
-        _ListClient(_Capture.payloads()), _attested(live, _row_evidence()),
+        _ListClient(_Capture.payloads()),
+        _attested(live, _row_evidence()),
     )
     assert report.verdict == "completed", report.detail
     assert report.budget is not None
@@ -2586,7 +3011,8 @@ def test_a_certified_cap_passes_and_a_narrower_one_is_refused(tmp_path: Path) ->
     assert report.budget.combined_total == FIXTURE_CERTIFIED_CAP
 
     narrower = _refused(
-        tmp_path, _ListClient(_Capture.payloads()),
+        tmp_path,
+        _ListClient(_Capture.payloads()),
         _row_evidence(effective_total=30, configured_total=30),
     )
     assert "effective max_rows_total" in narrower
@@ -2649,7 +3075,9 @@ def test_an_output_limit_chart_with_a_true_total_is_refused_under_the_cap(
 
 def test_a_limit_flag_over_an_unlimited_chart_set_is_refused(tmp_path: Path) -> None:
     """``output_limit_reached`` must equal "some chart is limited"; a stale flag fails."""
-    combined = _limited_payload(CHART_IDS, _Capture.combined_rows, cap=FIXTURE_CERTIFIED_CAP)
+    combined = _limited_payload(
+        CHART_IDS, _Capture.combined_rows, cap=FIXTURE_CERTIFIED_CAP
+    )
     combined["output_limit_reached"] = True
     for chart in combined["charts"]:
         # The flag is set but nothing is limited: the stale shape this refuses.
@@ -2671,7 +3099,9 @@ def test_a_response_whose_total_ne_its_charts_is_refused(tmp_path: Path) -> None
     structure = _rewrite(1)[1]
     structure["total_returned_rows"] = sum(_Capture.structure_rows) + 1
     detail = _refused(
-        tmp_path, _ListClient(_rewrite(1, **structure)), _row_evidence(),
+        tmp_path,
+        _ListClient(_rewrite(1, **structure)),
+        _row_evidence(),
     )
     assert "budget_scope_structure" in detail
 
@@ -2681,7 +3111,9 @@ def test_a_budget_response_missing_a_counted_chart_is_refused(tmp_path: Path) ->
     market = _complete_payload(MARKET_CHART_IDS, _Capture.market_rows)
     market["charts"] = market["charts"][:-1]
     detail = _refused(
-        tmp_path, _ListClient(_rewrite(0, **market)), _row_evidence(),
+        tmp_path,
+        _ListClient(_rewrite(0, **market)),
+        _row_evidence(),
     )
     assert "budget_scope_market" in detail
 
@@ -2692,16 +3124,21 @@ def test_a_chart_over_the_per_graph_cap_is_refused(tmp_path: Path) -> None:
     market["charts"][0]["returned_row_count"] = FIXTURE_MARKET_CHART_ROWS + 1
     market["total_returned_rows"] += 1
     detail = _refused(
-        tmp_path, _ListClient(_rewrite(0, **market)), _row_evidence(),
+        tmp_path,
+        _ListClient(_rewrite(0, **market)),
+        _row_evidence(),
     )
     assert "effective max_rows_per_graph" in detail
 
 
-def test_a_manifest_without_an_attested_effective_cap_is_refused(tmp_path: Path) -> None:
+def test_a_manifest_without_an_attested_effective_cap_is_refused(
+    tmp_path: Path,
+) -> None:
     """The cap is not observable over the API, so a manifest that omits it cannot pass."""
     live = fixture.generate_live_fixture(tmp_path / "owned")
     unattested = checks.ProbeManifest(**{
-        **_attested(live, _row_evidence()).__dict__, "row_evidence": None,
+        **_attested(live, _row_evidence()).__dict__,
+        "row_evidence": None,
     })
     report = _recheck_with(_ListClient(_Capture.payloads()), unattested)
     assert report.verdict == checks.ROW_BUDGET_VERDICT
@@ -2735,7 +3172,9 @@ def test_a_malformed_budget_response_is_refused(tmp_path: Path, mutation: str) -
     capture[0] = market
     live = fixture.generate_live_fixture(tmp_path / "owned")
     report = _recheck_with(_ListClient(capture), _attested(live, _row_evidence()))
-    assert report.verdict in {checks.ROW_BUDGET_VERDICT, "invalid_response"}, report.detail
+    assert report.verdict in {checks.ROW_BUDGET_VERDICT, "invalid_response"}, (
+        report.detail
+    )
     assert "budget_scope_market" in report.detail or "scoped request" in report.detail
     assert report.budget is None
 
@@ -2743,7 +3182,8 @@ def test_a_malformed_budget_response_is_refused(tmp_path: Path, mutation: str) -
 def test_a_manifest_attesting_another_cap_refuses_the_capture(tmp_path: Path) -> None:
     """A capture a certified-cap origin produced is refused under a narrower cap."""
     detail = _refused(
-        tmp_path, _ListClient(_Capture.payloads()),
+        tmp_path,
+        _ListClient(_Capture.payloads()),
         _row_evidence(effective_total=31, configured_total=31),
     )
     assert "effective max_rows_total" in detail and "31" in detail
@@ -2758,7 +3198,8 @@ def test_a_manifest_whose_configuration_disagrees_refuses_the_capture(
     attested as configured for 41: the capture and the configuration disagree.
     """
     detail = _refused(
-        tmp_path, _ListClient(_Capture.payloads()),
+        tmp_path,
+        _ListClient(_Capture.payloads()),
         _row_evidence(effective_total=43, configured_total=41),
     )
     assert "different effective row cap" in detail
@@ -2774,10 +3215,17 @@ def _reconciling_routes(*, combined: dict[str, Any] | None = None) -> dict[str, 
             return 200, {**combined, "generation": _generation_payload()}
         rows = _chart_rows(chart_ids)
         if chart_ids == tuple(CHART_IDS):
-            charts = [item for item in _budget_charts(chart_ids, rows, remaining=FIXTURE_CERTIFIED_CAP)]
+            charts = [
+                item
+                for item in _budget_charts(
+                    chart_ids, rows, remaining=FIXTURE_CERTIFIED_CAP
+                )
+            ]
             payload = {
                 "charts": charts,
-                "total_returned_rows": sum(item["returned_row_count"] for item in charts),
+                "total_returned_rows": sum(
+                    item["returned_row_count"] for item in charts
+                ),
                 "output_limit_reached": True,
             }
         else:
@@ -2800,10 +3248,18 @@ def test_the_full_probe_reconciles_the_secondary_responses(tmp_path: Path) -> No
     assert evidence["recalculated_row_count"] == 0
 
 
-def test_the_full_probe_refuses_the_recorded_079_combined_response(tmp_path: Path) -> None:
+def test_the_full_probe_refuses_the_recorded_079_combined_response(
+    tmp_path: Path,
+) -> None:
     """The full probe path refuses the 079 combined shape, naming the clause."""
-    report, _client = _run(tmp_path, _reconciling_routes(combined=_running_total_result(
-        CHART_IDS, RECORDED_STRUCTURE_FIRST, cap=FIXTURE_MARKET_CHART_ROWS)))
+    report, _client = _run(
+        tmp_path,
+        _reconciling_routes(
+            combined=_running_total_result(
+                CHART_IDS, RECORDED_STRUCTURE_FIRST, cap=FIXTURE_MARKET_CHART_ROWS
+            )
+        ),
+    )
     assert report.verdict == checks.ROW_BUDGET_VERDICT
     assert "limited chart" in report.detail
 
@@ -2825,7 +3281,8 @@ def _recorded_calibration() -> dict[str, Any]:
             "market": list(RECORDED_ROWS_MARKET),
             "structure": list(RECORDED_ROWS_STRUCTURE),
         },
-        "combined_complete_rows": sum(RECORDED_ROWS_MARKET) + sum(RECORDED_ROWS_STRUCTURE),
+        "combined_complete_rows": sum(RECORDED_ROWS_MARKET)
+        + sum(RECORDED_ROWS_STRUCTURE),
     }
 
 
@@ -2839,7 +3296,8 @@ def test_the_recorded_079_configuration_is_the_cap_mismatch() -> None:
     """
     capture = tuple(_recorded_079_capture())
     calibrated = checks.reconcile_recorded_budget(
-        capture, calibrated_budget=_recorded_calibration(),
+        capture,
+        calibrated_budget=_recorded_calibration(),
     )
     assert calibrated.verdict == checks.ROW_BUDGET_VERDICT
     assert "carries no charts" not in calibrated.detail
@@ -2847,7 +3305,8 @@ def test_the_recorded_079_configuration_is_the_cap_mismatch() -> None:
     # the combined read returns the rows of limited charts, the pre-40017a69
     # running-total shape, which is a build/capture mismatch, not a 42-row cap.
     recorded = checks.reconcile_recorded_budget(
-        capture, effective_max_rows_total=RECORDED_CAP_TOTAL,
+        capture,
+        effective_max_rows_total=RECORDED_CAP_TOTAL,
         effective_max_rows_per_graph=RECORDED_CAP_PER_GRAPH,
         calibrated_budget=_recorded_calibration(),
     )
@@ -2858,8 +3317,10 @@ def test_the_recorded_079_configuration_is_the_cap_mismatch() -> None:
     # A capture bound to a configuration the record does not attest is a cap
     # mismatch, named before any response is read.
     mismatched = checks.reconcile_recorded_budget(
-        capture, effective_max_rows_total=RECORDED_CAP_TOTAL,
-        configured_max_rows_total=61, effective_max_rows_per_graph=RECORDED_CAP_PER_GRAPH,
+        capture,
+        effective_max_rows_total=RECORDED_CAP_TOTAL,
+        configured_max_rows_total=61,
+        effective_max_rows_per_graph=RECORDED_CAP_PER_GRAPH,
     )
     assert mismatched.verdict == checks.ROW_BUDGET_VERDICT
     assert "different effective row cap" in mismatched.detail
@@ -2867,7 +3328,9 @@ def test_the_recorded_079_configuration_is_the_cap_mismatch() -> None:
     # same recorded responses still fail on that clause: 079's combined read is
     # the pre-``40017a69`` shape, not rows the current service could return.
     matched = checks.reconcile_recorded_budget(
-        capture, effective_max_rows_total=45, effective_max_rows_per_graph=15,
+        capture,
+        effective_max_rows_total=45,
+        effective_max_rows_per_graph=15,
         calibrated_budget={**_recorded_calibration(), "combined_complete_rows": 81},
     )
     assert matched.verdict == checks.ROW_BUDGET_VERDICT

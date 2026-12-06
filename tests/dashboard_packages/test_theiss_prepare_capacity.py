@@ -142,7 +142,13 @@ def test_two_members_sharing_one_key_distinguish_part_merged_and_cumulative(
 
     # The reported numbers are sanitized: no host path and no row content.
     payload = adapter.serialize_report(report.as_report())
-    for forbidden in (str(tmp_path), "Clean brand", "2024-01-03", "Adults", "member_00.csv"):
+    for forbidden in (
+        str(tmp_path),
+        "Clean brand",
+        "2024-01-03",
+        "Adults",
+        "member_00.csv",
+    ):
         assert forbidden not in payload
     # Members are identified by their position in the inventory, never by name.
     assert [member["name"] for member in report.as_report()["members"]] == [
@@ -367,13 +373,16 @@ def test_the_report_has_an_allow_listed_shape(tmp_path: Path) -> None:
     assert all(set(graph) == set(adapter.GRAPH_KEYS) for graph in payload["graphs"])
     assert all(set(member) == set(adapter.MEMBER_KEYS) for member in payload["members"])
 
+
 # --- The manifest binds the staged bytes -----------------------------------
 
 
 def _expected(paths: tuple[Path, ...]) -> tuple[adapter.ExpectedMember, ...]:
     return tuple(
-        adapter.ExpectedMember(compressed_bytes=path.stat().st_size,
-                               sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        adapter.ExpectedMember(
+            compressed_bytes=path.stat().st_size,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
         for path in paths
     )
 
@@ -499,9 +508,13 @@ def test_an_injected_setup_failure_removes_the_private_child(
 
     monkeypatch.setattr(adapter, "disposable_context", explode)
     with pytest.raises(RuntimeError, match="setup exploded"):
-        adapter.prepare_capacity(paths, settings=settings(), scratch_parent=scratch_parent)
+        adapter.prepare_capacity(
+            paths, settings=settings(), scratch_parent=scratch_parent
+        )
 
-    survivors = [path for path in scratch_parent.iterdir()] if scratch_parent.exists() else []
+    survivors = (
+        [path for path in scratch_parent.iterdir()] if scratch_parent.exists() else []
+    )
     assert survivors == [], f"the private scratch child leaked: {survivors}"
 
 
@@ -563,7 +576,9 @@ def test_a_real_undeletable_child_earns_the_cleanup_failure(
     finally:
         _release_obstructions(scratch_parent)
 
-    assert prepared, "preparation must actually have succeeded before the cleanup failed"
+    assert prepared, (
+        "preparation must actually have succeeded before the cleanup failed"
+    )
     assert report.cleanup is adapter.CleanupState.FAILED, "the failure must be earned"
     assert report.state is adapter.CapacityState.STOPPED
     assert report.stop is adapter.CapacityStop.CLEANUP_FAILED
@@ -583,7 +598,9 @@ def test_a_cleanup_failure_never_rewrites_caller_owned_paths(
     caller_file.write_text("keep me", encoding="utf-8")
     original = {path: path.read_bytes() for path in paths}
 
-    monkeypatch.setattr(adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED)
+    monkeypatch.setattr(
+        adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED
+    )
     report = adapter.prepare_capacity(
         paths, settings=settings(), scratch_parent=scratch_parent
     )
@@ -591,7 +608,6 @@ def test_a_cleanup_failure_never_rewrites_caller_owned_paths(
     assert report.state is adapter.CapacityState.STOPPED
     assert caller_file.read_text(encoding="utf-8") == "keep me"
     assert {path: path.read_bytes() for path in paths} == original
-
 
 
 def test_a_partial_staged_file_is_unlinked_before_scratch_cleanup(
@@ -615,7 +631,9 @@ def test_a_partial_staged_file_is_unlinked_before_scratch_cleanup(
 
     def snapshot_then_refuse(scratch: Path) -> adapter.CleanupState:
         snapshots.append({
-            str(path.relative_to(scratch)): hashlib.sha256(path.read_bytes()).hexdigest()
+            str(path.relative_to(scratch)): hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest()
             for path in scratch.rglob("*")
             if path.is_file()
         })

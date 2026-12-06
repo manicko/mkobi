@@ -62,27 +62,6 @@ namespaces = true
 [tool.setuptools.package-data]
 "mkobi.dashboard_packages.theiss" = ["*.json"]
 
-# Black configuration
-[tool.black]
-line-length = 88
-skip-string-normalization = false
-include = '\.pyi?$'
-exclude = '''
-/(
-    \.venv
-  | build
-  | dist
-  | migrations
-  | __pycache__
-)/
-'''
-
-# isort configuration (used by isort hook)
-[tool.isort]
-profile = "black"
-known_first_party = ["mkobi", "settings", "core"]
-combine_as_imports = true
-
 # Ruff top-level global settings
 [tool.ruff]
 line-length = 88
@@ -118,12 +97,12 @@ select = [
     "B", # bugbear (best practices)
     "UP", # pyupgrade rules
 ]
-# We ignore line length because Black enforces it
+# E501 stays ignored by explicit formatter policy: the ruff formatter reflows code
+# but cannot break long string literals or comments, so the rule would otherwise
+# report lines the formatter is unable to fix.
 ignore = [
     "E501",
     "B008",  # FastAPI Depends() in default args is valid pattern
-    # optionally ignore import-sort warning which is handled by isort:
-    "I001",  # "Import block is unsorted or unformatted" if you prefer isort to run
 ]
 # Specific ruff.isort-related options (only ruff-supported keys)
 # Note: do NOT set profile here (ruff doesn't accept "profile" key)

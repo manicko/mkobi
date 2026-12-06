@@ -1,14 +1,20 @@
-from collections.abc import AsyncGenerator
 import asyncio
-from contextvars import ContextVar
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import Any, Protocol, cast
 
 from sqlalchemy import event
 from sqlalchemy.engine.interfaces import DBAPIConnection, Dialect
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.pool import ConnectionPoolEntry, PoolProxiedConnection
-from contextlib import asynccontextmanager
 
 from mkobi.config import get_config
 
@@ -37,7 +43,8 @@ class _DriverAdapter(Protocol):
 
 _LEASE_KEY = "mkobi.dashboard_query.acquisition_lease"
 _acquisition_owner: ContextVar["DashboardQuerySessionOwnership | None"] = ContextVar(
-    "managed_query_acquisition_owner", default=None,
+    "managed_query_acquisition_owner",
+    default=None,
 )
 
 
@@ -46,7 +53,9 @@ class DashboardQuerySessionOwnership:
 
     def __init__(self, grace_seconds: float) -> None:
         self.grace_seconds = grace_seconds
-        self.teardown_started: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self.teardown_started: asyncio.Future[None] = (
+            asyncio.get_running_loop().create_future()
+        )
         self.teardown_deadline: float | None = None
         self.connection: AsyncConnection | None = None
         self.raw: PoolProxiedConnection | None = None
@@ -57,7 +66,9 @@ class DashboardQuerySessionOwnership:
         self.forced = False
 
     def capture(
-        self, record: ConnectionPoolEntry, adapter: DBAPIConnection,
+        self,
+        record: ConnectionPoolEntry,
+        adapter: DBAPIConnection,
         raw: PoolProxiedConnection | None = None,
     ) -> None:
         """Replace a creation lease with the exact checkout lease when promoted."""
@@ -71,7 +82,9 @@ class DashboardQuerySessionOwnership:
     def start_grace(self) -> float:
         """Start the one grace allowance, without extending it on later events."""
         if self.teardown_deadline is None:
-            self.teardown_deadline = asyncio.get_running_loop().time() + self.grace_seconds
+            self.teardown_deadline = (
+                asyncio.get_running_loop().time() + self.grace_seconds
+            )
         return self.teardown_deadline
 
     def begin_teardown(self) -> None:
@@ -98,7 +111,10 @@ class DashboardQuerySessionOwnership:
         record, adapter = self.record, self.adapter
         raw, driver = self.raw, self.driver
         if (
-            record is None or adapter is None or driver is None or self.lease_token is None
+            record is None
+            or adapter is None
+            or driver is None
+            or self.lease_token is None
             or record.record_info is None
             or record.record_info.get(_LEASE_KEY) != (self, self.lease_token)
             or record.dbapi_connection is not adapter
@@ -117,7 +133,9 @@ class DashboardQuerySessionOwnership:
         # invalidate/close/check in that record. A checked-out proxy supports
         # hard invalidation outside the greenlet without graceful-close tasks.
         if raw is not None:
-            raw.invalidate(TimeoutError("Managed query connection discarded"), soft=False)
+            raw.invalidate(
+                TimeoutError("Managed query connection discarded"), soft=False
+            )
         self.release()
 
     def force_discard(self) -> None:
@@ -152,7 +170,10 @@ class DashboardQuerySessionOwnership:
 
 
 def _capture_query_connect(
-    dialect: Dialect, record: ConnectionPoolEntry, cargs: list[Any], cparams: dict[str, Any],
+    dialect: Dialect,
+    record: ConnectionPoolEntry,
+    cargs: list[Any],
+    cparams: dict[str, Any],
 ) -> DBAPIConnection | None:
     owner = _acquisition_owner.get()
     if owner is None:
@@ -163,18 +184,27 @@ def _capture_query_connect(
 
 
 def _capture_query_checkout(
-    adapter: DBAPIConnection, record: ConnectionPoolEntry, raw: PoolProxiedConnection,
+    adapter: DBAPIConnection,
+    record: ConnectionPoolEntry,
+    raw: PoolProxiedConnection,
 ) -> None:
     owner = _acquisition_owner.get()
     if owner is not None:
         owner.capture(record, adapter, raw)
 
 
-def _release_query_checkin(adapter: DBAPIConnection | None, record: ConnectionPoolEntry) -> None:
-    marker = record.record_info.get(_LEASE_KEY) if record.record_info is not None else None
+def _release_query_checkin(
+    adapter: DBAPIConnection | None, record: ConnectionPoolEntry
+) -> None:
+    marker = (
+        record.record_info.get(_LEASE_KEY) if record.record_info is not None else None
+    )
     if isinstance(marker, tuple) and len(marker) == 2:
         owner, token = marker
-        if isinstance(owner, DashboardQuerySessionOwnership) and owner.lease_token is token:
+        if (
+            isinstance(owner, DashboardQuerySessionOwnership)
+            and owner.lease_token is token
+        ):
             if owner.record is record:
                 owner.release()
 
@@ -215,7 +245,9 @@ async def get_async_engine() -> AsyncEngine:
 
         # Replace postgresql:// with postgresql+asyncpg://
         if DATABASE_URL.startswith("postgresql://"):
-            DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
+            DATABASE_URL = DATABASE_URL.replace(
+                "postgresql://", "postgresql+asyncpg://", 1
+            )
 
         logger.info("Initializing async engine for %s", DATABASE_URL.split("@")[-1])
         pool = config.database
@@ -230,7 +262,9 @@ async def get_async_engine() -> AsyncEngine:
             # asyncpg takes application_name as a server runtime parameter,
             # not a top-level connect() keyword, so it must nest under
             # server_settings. Passing it flat raises TypeError at connect time.
-            connect_args={"server_settings": {"application_name": pool.application_name}},
+            connect_args={
+                "server_settings": {"application_name": pool.application_name}
+            },
         )
         register_dashboard_query_ownership(_engine)
     return _engine
@@ -303,7 +337,9 @@ async def get_dashboard_query_session(
         token = _acquisition_owner.set(ownership)
         try:
             try:
-                connection = await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+                connection = await db.connection(
+                    execution_options={"isolation_level": "REPEATABLE READ"}
+                )
             finally:
                 _acquisition_owner.reset(token)
         except BaseException:

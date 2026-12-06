@@ -82,5 +82,6 @@ class DashboardAccess(Base):
             f"permission={self.permission.value}>"
         )
 
+
 # Alias for backward compatibility
 Access = DashboardAccess

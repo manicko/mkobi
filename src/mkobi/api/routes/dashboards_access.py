@@ -12,8 +12,8 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
-    get_db_dependency,
     get_dashboard_service,
+    get_db_dependency,
     require_dashboard_admin_access,
 )
 from mkobi.api.schemas.responses import admin_responses, error_404_access_grant

@@ -112,7 +112,9 @@ class DashboardPackageApplyResult(LifecycleModel):
 
 def canonical_fingerprint(value: Any) -> str:
     """Hash a deterministic JSON value without mutable database serialization."""
-    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    payload = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -128,7 +130,11 @@ def definition_fingerprints(definition: DashboardPackageDefinition) -> tuple[str
             for item in definition.metrics.measures
         ],
         "charts": [
-            {"id": item.id, "dimensions": item.dimensions, "measure_ids": item.measure_ids}
+            {
+                "id": item.id,
+                "dimensions": item.dimensions,
+                "measure_ids": item.measure_ids,
+            }
             for item in definition.charts
         ],
     }

@@ -1,19 +1,19 @@
 """API routes package."""
 
 from mkobi.api.routes import (
-    ingestion_batches,
     admin,
     auth,
     client_errors,
+    dashboard_queries,
     dashboards,
-    dashboards_crud,
     dashboards_access,
+    dashboards_crud,
     dashboards_filters,
     dashboards_graphs,
-    filter_values,
     data,
-    dashboard_queries,
+    filter_values,
     graphs,
+    ingestion_batches,
     layouts,
     processing_configs,
     processing_logs,

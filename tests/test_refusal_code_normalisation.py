@@ -42,9 +42,7 @@ async def _cleanup(session, *, dashboard_id=None, user_ids=()) -> None:
     """Delete rows a test committed. A production commit is durable here."""
     if dashboard_id is not None:
         await session.execute(
-            delete(DashboardAccess).where(
-                DashboardAccess.dashboard_id == dashboard_id
-            )
+            delete(DashboardAccess).where(DashboardAccess.dashboard_id == dashboard_id)
         )
         await session.execute(delete(Dashboard).where(Dashboard.id == dashboard_id))
     for user_id in user_ids:
@@ -92,7 +90,9 @@ class TestDashboardsCrudRefusalCode:
             assert response.json()["code"] == "PERMISSION_DENIED"
         finally:
             await _cleanup(
-                async_db_session, dashboard_id=dashboard.id, user_ids=(owner.id, caller.id)
+                async_db_session,
+                dashboard_id=dashboard.id,
+                user_ids=(owner.id, caller.id),
             )
 
     @pytest.mark.asyncio
@@ -132,7 +132,9 @@ class TestDashboardsCrudRefusalCode:
             assert response.json()["code"] == "PERMISSION_DENIED"
         finally:
             await _cleanup(
-                async_db_session, dashboard_id=dashboard.id, user_ids=(owner.id, caller.id)
+                async_db_session,
+                dashboard_id=dashboard.id,
+                user_ids=(owner.id, caller.id),
             )
 
 
@@ -179,7 +181,9 @@ class TestDataRefusalCode:
             assert response.json()["code"] == "PERMISSION_DENIED"
         finally:
             await _cleanup(
-                async_db_session, dashboard_id=dashboard.id, user_ids=(owner.id, caller.id)
+                async_db_session,
+                dashboard_id=dashboard.id,
+                user_ids=(owner.id, caller.id),
             )
 
 

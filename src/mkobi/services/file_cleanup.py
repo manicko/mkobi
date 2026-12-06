@@ -78,7 +78,9 @@ def cleanup_stale_temp_files(max_age_hours: int | None = None) -> CleanupResult:
 
     config = get_config()
     threshold_hours = (
-        max_age_hours if max_age_hours is not None else config.stale_file_threshold_hours
+        max_age_hours
+        if max_age_hours is not None
+        else config.stale_file_threshold_hours
     )
 
     if threshold_hours < 0:
@@ -126,9 +128,7 @@ def cleanup_stale_temp_files(max_age_hours: int | None = None) -> CleanupResult:
     if deleted_count > 0:
         logger.info("Cleaned up %d stale temp files", deleted_count)
     if failed_count > 0:
-        logger.error(
-            "Stale temp file sweep finished with %d failure(s)", failed_count
-        )
+        logger.error("Stale temp file sweep finished with %d failure(s)", failed_count)
 
     return CleanupResult(
         deleted=deleted_count,

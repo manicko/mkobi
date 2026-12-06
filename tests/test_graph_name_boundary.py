@@ -94,15 +94,13 @@ class TestGraphReadNameBoundary:
 
     def test_stored_valid_name_is_readable(self) -> None:
         """A stored graph with a non-blank name validates on the read path."""
-        read = GraphRead.model_validate(
-            {
-                "id": str(uuid4()),
-                "name": "Stored Graph",
-                "type": "bar",
-                "dashboard_id": str(uuid4()),
-                "config": {"xaxis": {"title": "X"}},
-                "dimensions": ["category"],
-                "metrics": ["revenue"],
-            }
-        )
+        read = GraphRead.model_validate({
+            "id": str(uuid4()),
+            "name": "Stored Graph",
+            "type": "bar",
+            "dashboard_id": str(uuid4()),
+            "config": {"xaxis": {"title": "X"}},
+            "dimensions": ["category"],
+            "metrics": ["revenue"],
+        })
         assert read.name == "Stored Graph"

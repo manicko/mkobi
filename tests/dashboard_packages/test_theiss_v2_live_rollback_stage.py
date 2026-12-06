@@ -30,8 +30,10 @@ from unittest import mock
 
 import pytest
 
-from tests.dashboard_packages import theiss_v2_live_rollback_stage as live
-from tests.dashboard_packages import theiss_v2_package_rollback_stage as stage
+from tests.dashboard_packages import (
+    theiss_v2_live_rollback_stage as live,
+    theiss_v2_package_rollback_stage as stage,
+)
 
 #: The repository root: the variant images are built from this working tree.
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -61,8 +63,10 @@ DOCKER_CLI_SEAM = "docker"
 def _git(repo: Path, *arguments: str) -> str:
     """Run one git command in a scratch repository and return its stdout."""
     completed = subprocess.run(
-        ["git", "-C", str(repo), *arguments], check=True,
-        capture_output=True, text=True,
+        ["git", "-C", str(repo), *arguments],
+        check=True,
+        capture_output=True,
+        text=True,
     )
     return completed.stdout.strip()
 
@@ -87,13 +91,17 @@ def _pretend_project_is_clean(project: str) -> Iterator[list[str]]:
 
     def _project_networks(name: str, *, executable: str | None = None) -> list[str]:
         assert name == project, f"the clean-project probe names another project: {name}"
-        assert executable is DOCKER_CLI_SEAM, "the probe must receive the injected CLI seam"
+        assert executable is DOCKER_CLI_SEAM, (
+            "the probe must receive the injected CLI seam"
+        )
         calls.append(executable)
         return []
 
     with mock.patch.object(stage, "project_networks", _project_networks):
         yield calls
-    assert calls == [DOCKER_CLI_SEAM], f"the clean-project check never ran for {project}"
+    assert calls == [DOCKER_CLI_SEAM], (
+        f"the clean-project check never ran for {project}"
+    )
 
 
 def resource_fingerprints(root: Path) -> tuple[str, str]:
@@ -131,8 +139,11 @@ def test_the_two_variants_share_one_base_and_differ_only_in_the_resource() -> No
     only difference is the bytes installed at the registry anchor.
     """
     plan = live.variant_build_plan(
-        base_image="mkobi/app:local", staging=live.BuildStaging(Path(".ai/tmp/096-live-rollback")),
-        base_identity={"id": "sha256:" + "b" * 64}, source_revision="0" * 40, token="run1",
+        base_image="mkobi/app:local",
+        staging=live.BuildStaging(Path(".ai/tmp/096-live-rollback")),
+        base_identity={"id": "sha256:" + "b" * 64},
+        source_revision="0" * 40,
+        token="run1",
     )
     assert plan["base_image"] == "mkobi/app:local"
     assert plan["anchor"] == live.REGISTRY_ANCHOR
@@ -140,7 +151,8 @@ def test_the_two_variants_share_one_base_and_differ_only_in_the_resource() -> No
     variants = plan["variants"]
     assert [variant["name"] for variant in variants] == ["v1", "v2"]
     assert [variant["fingerprint"] for variant in variants] == [
-        list(live.RESOURCE_FINGERPRINTS["v1"]), list(live.RESOURCE_FINGERPRINTS["v2"]),
+        list(live.RESOURCE_FINGERPRINTS["v1"]),
+        list(live.RESOURCE_FINGERPRINTS["v2"]),
     ]
     for variant in variants:
         assert variant["base_image"] == plan["base_image"]
@@ -160,7 +172,8 @@ def test_the_variant_dockerfile_copies_only_the_resource_tree(
     is not resource-only.
     """
     dockerfile = live.render_variant_dockerfile(
-        base_image="mkobi/app:local", resource_root=FROZEN_V1_RESOURCE,
+        base_image="mkobi/app:local",
+        resource_root=FROZEN_V1_RESOURCE,
     )
     lines = [line.strip() for line in dockerfile.splitlines() if line.strip()]
     instructions = [line for line in lines if not line.startswith("#")]
@@ -177,11 +190,16 @@ def test_both_variants_are_built_with_the_same_tag_shape(tmp_path: Path) -> None
     staging = live.BuildStaging((tmp_path / "rehearsal").resolve())
     live.stage_v1_context(staging.v1_context, FROZEN_V1_RESOURCE)
     plan = live.variant_build_plan(
-        base_image="mkobi/app:local", staging=staging,
-        base_identity={"id": "sha256:" + "b" * 64}, source_revision="0" * 40, token="run1",
+        base_image="mkobi/app:local",
+        staging=staging,
+        base_identity={"id": "sha256:" + "b" * 64},
+        source_revision="0" * 40,
+        token="run1",
     )
     v1 = {variant["name"]: variant for variant in plan["variants"]}["v1"]
-    record = live.variant_build_record(v1, staging=staging, base_image="mkobi/app:local")
+    record = live.variant_build_record(
+        v1, staging=staging, base_image="mkobi/app:local"
+    )
     arguments = record["arguments"]
     assert record["command"] == " ".join(arguments)
     assert arguments[:3] == ["docker", "build", "-t"]
@@ -230,12 +248,14 @@ def test_verification_refuses_a_variant_serving_another_resource() -> None:
     """A swap of the tags is the failure the verification exists to catch."""
     observed = {
         "v1": live.ResourceFacts(
-            manifest_version="1.0.0", capabilities=(),
+            manifest_version="1.0.0",
+            capabilities=(),
             fingerprint=live.RESOURCE_FINGERPRINTS["v1"][0],
             data_contract_fingerprint=live.RESOURCE_FINGERPRINTS["v1"][1],
         ),
         "v2": live.ResourceFacts(
-            manifest_version="1.0.0", capabilities=(),
+            manifest_version="1.0.0",
+            capabilities=(),
             fingerprint=live.RESOURCE_FINGERPRINTS["v1"][0],
             data_contract_fingerprint=live.RESOURCE_FINGERPRINTS["v1"][1],
         ),
@@ -248,12 +268,14 @@ def test_verification_accepts_the_two_expected_variants() -> None:
     """The expected pair passes and is reported as verified."""
     observed = {
         "v1": live.ResourceFacts(
-            manifest_version="1.0.0", capabilities=(),
+            manifest_version="1.0.0",
+            capabilities=(),
             fingerprint=live.RESOURCE_FINGERPRINTS["v1"][0],
             data_contract_fingerprint=live.RESOURCE_FINGERPRINTS["v1"][1],
         ),
         "v2": live.ResourceFacts(
-            manifest_version="2.0.0", capabilities=("entity_scope_v2",),
+            manifest_version="2.0.0",
+            capabilities=("entity_scope_v2",),
             fingerprint=live.RESOURCE_FINGERPRINTS["v2"][0],
             data_contract_fingerprint=live.RESOURCE_FINGERPRINTS["v2"][1],
         ),
@@ -276,9 +298,7 @@ def test_the_resource_tree_digest_notices_a_changed_role(tmp_path: Path) -> None
     for path in FROZEN_V1_RESOURCE.glob("*.json"):
         (copied / path.name).write_bytes(path.read_bytes())
     before = live.resource_tree_digest(copied)
-    (copied / "layout.json").write_bytes(
-        (copied / "layout.json").read_bytes() + b"\n"
-    )
+    (copied / "layout.json").write_bytes((copied / "layout.json").read_bytes() + b"\n")
     assert live.resource_tree_digest(copied) != before
 
 
@@ -294,7 +314,9 @@ def test_a_switch_recreates_only_the_api_and_the_worker() -> None:
     """The database, the broker and the migrator are never recreated by a switch."""
     assert live.SWITCH_SERVICES == ("app", "rq-worker")
     command = live.switch_command(
-        live.DEFAULT_PROJECT, "v2", Path("docker-compose.rollback.yml"),
+        live.DEFAULT_PROJECT,
+        "v2",
+        Path("docker-compose.rollback.yml"),
     )
     assert command.startswith(
         f"docker compose -p {live.DEFAULT_PROJECT} -f docker-compose.rollback.yml up "
@@ -307,16 +329,23 @@ def test_a_switch_recreates_only_the_api_and_the_worker() -> None:
         assert re.search(rf"(^|\s)-{untouched}(\s|$)", command) is None
 
 
-def test_the_switch_injects_the_variant_image_without_a_runtime_registry_switch() -> None:
+def test_the_switch_injects_the_variant_image_without_a_runtime_registry_switch() -> (
+    None
+):
     """The pinned image is chosen by an environment override, not a new key."""
     environment = live.switch_environment("v1", token="run1")
     assert environment == {live.VARIANT_TAG_ENV: f"{live.IMAGE_REPOSITORY}:v1-run1"}
     document = live.render_compose(
-        project=live.DEFAULT_PROJECT, port=18196, repository=REPOSITORY,
-        init_scripts=REPOSITORY / "docker" / "init-scripts", token="run1",
+        project=live.DEFAULT_PROJECT,
+        port=18196,
+        repository=REPOSITORY,
+        init_scripts=REPOSITORY / "docker" / "init-scripts",
+        token="run1",
     )
     for service in live.SWITCH_SERVICES:
-        assert document["services"][service]["image"] == live.variant_tag("v1", token="run1")
+        assert document["services"][service]["image"] == live.variant_tag(
+            "v1", token="run1"
+        )
     assert live.PACKAGE_KEY == "theiss", (
         "the registry key never changes: only the installed resource does"
     )
@@ -344,14 +373,18 @@ def test_the_transition_verdict_accepts_the_expected_trail() -> None:
     verdict = live.transition_verdict(
         transition="reverse",
         before=live.TransitionFacts(
-            definition_revision=2, fingerprint=live.RESOURCE_FINGERPRINTS["v2"][0],
+            definition_revision=2,
+            fingerprint=live.RESOURCE_FINGERPRINTS["v2"][0],
             data_contract_fingerprint=live.RESOURCE_FINGERPRINTS["v2"][1],
-            published_revision=1, reset_epoch=0,
+            published_revision=1,
+            reset_epoch=0,
         ),
         after=live.TransitionFacts(
-            definition_revision=3, fingerprint=live.RESOURCE_FINGERPRINTS["v1"][0],
+            definition_revision=3,
+            fingerprint=live.RESOURCE_FINGERPRINTS["v1"][0],
             data_contract_fingerprint=live.RESOURCE_FINGERPRINTS["v1"][1],
-            published_revision=1, reset_epoch=1,
+            published_revision=1,
+            reset_epoch=1,
         ),
         preview_requires_acknowledgement=True,
     )
@@ -369,22 +402,28 @@ def test_the_fence_is_a_generation_conflict_not_an_epoch_side_effect() -> None:
         status=409,
         code="DASHBOARD_PACKAGE_GENERATION_CONFLICT",
         expected=live.TransitionFacts(
-            definition_revision=1, fingerprint=live.RESOURCE_FINGERPRINTS["v1"][0],
+            definition_revision=1,
+            fingerprint=live.RESOURCE_FINGERPRINTS["v1"][0],
             data_contract_fingerprint=live.RESOURCE_FINGERPRINTS["v1"][1],
-            published_revision=1, reset_epoch=0,
+            published_revision=1,
+            reset_epoch=0,
         ),
         actual=live.TransitionFacts(
-            definition_revision=2, fingerprint=live.RESOURCE_FINGERPRINTS["v2"][0],
+            definition_revision=2,
+            fingerprint=live.RESOURCE_FINGERPRINTS["v2"][0],
             data_contract_fingerprint=live.RESOURCE_FINGERPRINTS["v2"][1],
-            published_revision=1, reset_epoch=0,
+            published_revision=1,
+            reset_epoch=0,
         ),
     )
     assert fence["ok"] is True
     assert fence["definition_only"] is True
     with pytest.raises(live.LiveRollbackRefused):
         live.fence_verdict(
-            status=409, code="DASHBOARD_PACKAGE_DATA_INCOMPATIBLE",
-            expected=fence["expected"], actual=fence["actual"],
+            status=409,
+            code="DASHBOARD_PACKAGE_DATA_INCOMPATIBLE",
+            expected=fence["expected"],
+            actual=fence["actual"],
         )
 
 
@@ -396,7 +435,8 @@ def test_the_evidence_states_production_approval_is_a_separate_milestone() -> No
             "images": {"v1": "sha256:" + "1" * 64, "v2": "sha256:" + "2" * 64},
             "api_origin": "http://127.0.0.1:18196",
         },
-        project=live.DEFAULT_PROJECT, compose_path=Path("docker-compose.rollback.yml"),
+        project=live.DEFAULT_PROJECT,
+        compose_path=Path("docker-compose.rollback.yml"),
     )
     assert document["schema"] == live.EVIDENCE_SCHEMA
     assert document["inferred_release_authorization"] is False
@@ -409,13 +449,23 @@ def test_the_evidence_states_production_approval_is_a_separate_milestone() -> No
 def test_the_compose_document_pins_the_variant_tag_and_shape() -> None:
     """The rendered project keeps the volumes and makes the tag overridable."""
     document = live.render_compose(
-        project=live.DEFAULT_PROJECT, port=18196, repository=REPOSITORY,
-        init_scripts=REPOSITORY / "docker" / "init-scripts", variant="v2", token="run1",
+        project=live.DEFAULT_PROJECT,
+        port=18196,
+        repository=REPOSITORY,
+        init_scripts=REPOSITORY / "docker" / "init-scripts",
+        variant="v2",
+        token="run1",
     )
     assert document["name"] == live.DEFAULT_PROJECT
     for service in live.SWITCH_SERVICES:
-        assert document["services"][service]["image"] == live.variant_tag("v2", token="run1")
-    assert document["volumes"] == {"postgres_data": {}, "app_data": {}, "redis_data": {}}
+        assert document["services"][service]["image"] == live.variant_tag(
+            "v2", token="run1"
+        )
+    assert document["volumes"] == {
+        "postgres_data": {},
+        "app_data": {},
+        "redis_data": {},
+    }
     assert document["services"]["redis"]["volumes"] == ["redis_data:/data"]
     for service in ("app", "rq-worker"):
         mount = document["services"][service]["volumes"][0]
@@ -426,11 +476,20 @@ def test_the_compose_document_pins_the_variant_tag_and_shape() -> None:
 
 def test_the_compose_document_refuses_a_long_lived_project() -> None:
     """A rehearsal project is never the dev or the test stack."""
-    for forbidden in ("mkobi", "mkobi-test", "mkobi-test-tqpilot", "mko-bazuna", "qdrant"):
+    for forbidden in (
+        "mkobi",
+        "mkobi-test",
+        "mkobi-test-tqpilot",
+        "mko-bazuna",
+        "qdrant",
+    ):
         with pytest.raises(live.LiveRollbackRefused):
             live.render_compose(
-                project=forbidden, port=18196, repository=REPOSITORY,
-                init_scripts=REPOSITORY / "docker" / "init-scripts", token="run1",
+                project=forbidden,
+                port=18196,
+                repository=REPOSITORY,
+                init_scripts=REPOSITORY / "docker" / "init-scripts",
+                token="run1",
             )
 
 
@@ -438,12 +497,16 @@ def test_the_tree_digest_is_stable_for_the_same_inputs() -> None:
     """The overlay digest is content-addressed so a rebuild is reproducible."""
     digest = live.resource_tree_digest(FROZEN_V1_RESOURCE)
     assert re.fullmatch(r"[0-9a-f]{64}", digest)
-    assert digest == hashlib.sha256(
-        b"".join(
-            path.name.encode() + b"\0" + path.read_bytes() + b"\0"
-            for path in sorted(FROZEN_V1_RESOURCE.iterdir()) if path.is_file()
-        )
-    ).hexdigest()
+    assert (
+        digest
+        == hashlib.sha256(
+            b"".join(
+                path.name.encode() + b"\0" + path.read_bytes() + b"\0"
+                for path in sorted(FROZEN_V1_RESOURCE.iterdir())
+                if path.is_file()
+            )
+        ).hexdigest()
+    )
 
 
 # --- The driver's own surface -------------------------------------------------
@@ -456,7 +519,13 @@ def test_the_driver_is_importable_without_touching_docker() -> None:
     call would make the contract tests depend on the host daemon and on whatever
     the developer happens to have running.
     """
-    for name in ("run", "teardown", "switch_to", "rehearse_live", "probe_image_resource"):
+    for name in (
+        "run",
+        "teardown",
+        "switch_to",
+        "rehearse_live",
+        "probe_image_resource",
+    ):
         assert callable(getattr(live, name)), name
     assert live.DEFAULT_WORKDIR.as_posix().startswith(".ai/tmp/")
 
@@ -469,13 +538,10 @@ def test_the_driver_reproves_absence_after_every_teardown() -> None:
     both callers use.
     """
     source = Path(live.__file__).read_text(encoding="utf-8")
-    assert "down\", \"-v\", \"--remove-orphans\"" in source
+    assert 'down", "-v", "--remove-orphans"' in source
     assert "project_networks(project)" in source
     assert "teardown_after_failure" in source
-    assert "keep=" not in source, (
-        "a live run must not be able to skip its own teardown"
-    )
-
+    assert "keep=" not in source, "a live run must not be able to skip its own teardown"
 
 
 # --- Task 109: the build is scoped to the frozen resource ---------------------
@@ -531,7 +597,11 @@ class _RecordingRunner:
 
     @property
     def retags(self) -> list[list[str]]:
-        return [vector for vector in self.executed if vector[:3] == ["docker", "image", "tag"]]
+        return [
+            vector
+            for vector in self.executed
+            if vector[:3] == ["docker", "image", "tag"]
+        ]
 
 
 def _probe_from_sources(
@@ -551,7 +621,8 @@ def _facts_for(variant: str) -> live.ResourceFacts:
     return live.ResourceFacts(
         manifest_version="1.0.0" if variant == "v1" else "2.0.0",
         capabilities=() if variant == "v1" else ("entity_scope_v2",),
-        fingerprint=full, data_contract_fingerprint=data,
+        fingerprint=full,
+        data_contract_fingerprint=data,
     )
 
 
@@ -580,11 +651,19 @@ def test_the_executed_build_arguments_are_rehearsal_scoped(tmp_path: Path) -> No
     )
     with _pretend_project_is_clean(live.DEFAULT_PROJECT):
         rehearsal = live.prepare_rehearsal(
-            project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
-            port=18196, base_image="mkobi/app:local", runner=runner, docker=DOCKER_CLI_SEAM,
+            project=live.DEFAULT_PROJECT,
+            workdir=workdir,
+            repository=repo,
+            token="run1",
+            port=18196,
+            base_image="mkobi/app:local",
+            runner=runner,
+            docker=DOCKER_CLI_SEAM,
         )
     live.build_and_probe(
-        rehearsal, runner=runner, prober=_probe_from_sources({
+        rehearsal,
+        runner=runner,
+        prober=_probe_from_sources({
             variant: _facts_for(variant) for variant in live.VARIANTS
         }),
     )
@@ -595,16 +674,28 @@ def test_the_executed_build_arguments_are_rehearsal_scoped(tmp_path: Path) -> No
     ], "only V1 is built; V2 is the resolved base image"
     v1_build = builds[0]
     assert "-f" in v1_build
-    assert Path(v1_build[v1_build.index("-f") + 1]).parent.resolve().is_relative_to(workdir)
+    assert (
+        Path(v1_build[v1_build.index("-f") + 1])
+        .parent.resolve()
+        .is_relative_to(workdir)
+    )
     assert Path(v1_build[-1]).resolve().is_relative_to(workdir)
     assert not Path(v1_build[-1]).resolve().is_relative_to(repo)
-    assert runner.retags == [[
-        "docker", "image", "tag", "mkobi/app:local", live.variant_tag("v2", token="run1"),
-    ]], "docker image tag SOURCE TARGET: the base is retagged, not vice versa"
+    assert runner.retags == [
+        [
+            "docker",
+            "image",
+            "tag",
+            "mkobi/app:local",
+            live.variant_tag("v2", token="run1"),
+        ]
+    ], "docker image tag SOURCE TARGET: the base is retagged, not vice versa"
     for vector in runner.executed:
         for token in vector:
             if token.startswith(str(repo)):
-                raise AssertionError(f"a rehearsal vector names the repository: {vector}")
+                raise AssertionError(
+                    f"a rehearsal vector names the repository: {vector}"
+                )
     assert not (repo / live.V1_CONTEXT_DIR).exists()
     assert not (repo / "Dockerfile.theiss-rollback").exists()
 
@@ -621,7 +712,8 @@ def test_the_v1_context_copies_only_the_allowlist(tmp_path: Path) -> None:
     manifest = json.loads((FROZEN_V1_RESOURCE / "manifest.json").read_text("utf-8"))
     assert allowlist == {"manifest.json", *manifest["files"].values()}
     assert {path.name for path in context.iterdir() if path.is_file()} == {
-        *allowlist, live.V1_DOCKERFILE_NAME,
+        *allowlist,
+        live.V1_DOCKERFILE_NAME,
     }
     dockerfile = (context / live.V1_DOCKERFILE_NAME).read_text("utf-8")
     assert f"COPY . {live.REGISTRY_ANCHOR}" not in dockerfile
@@ -646,15 +738,25 @@ def test_the_base_image_is_resolved_once_and_recorded(tmp_path: Path) -> None:
     runner = _RecordingRunner(base_id="sha256:" + "b" * 64, anchor_counts={})
     with _pretend_project_is_clean(live.DEFAULT_PROJECT):
         rehearsal = live.prepare_rehearsal(
-            project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
-            port=18196, base_image="mkobi/app:local", runner=runner, docker=DOCKER_CLI_SEAM,
+            project=live.DEFAULT_PROJECT,
+            workdir=workdir,
+            repository=repo,
+            token="run1",
+            port=18196,
+            base_image="mkobi/app:local",
+            runner=runner,
+            docker=DOCKER_CLI_SEAM,
         )
     pinned = live.load_pinned_base(rehearsal.staging.pinned_base)
     assert pinned["source_revision"] == revision
     assert pinned["id"] == "sha256:" + "b" * 64
     assert pinned["platform"] == "linux/amd64"
-    base_inspects = [vector for vector in runner.executed
-                     if vector[:3] == ["docker", "inspect", "--format"] and vector[-1] == "mkobi/app:local"]
+    base_inspects = [
+        vector
+        for vector in runner.executed
+        if vector[:3] == ["docker", "inspect", "--format"]
+        and vector[-1] == "mkobi/app:local"
+    ]
     assert base_inspects, "the base image must be inspected through the runner"
     assert rehearsal.plan["base_identity"] == pinned
     assert rehearsal.plan["source_revision"] == revision
@@ -672,7 +774,8 @@ def test_a_repository_tree_in_the_anchor_is_refused(tmp_path: Path) -> None:
     """
     expected = live.load_expected_served_resources()
     plan = live.served_resource_plan(
-        base_image="mkobi/app:local", base_identity={"id": "b"},
+        base_image="mkobi/app:local",
+        base_identity={"id": "b"},
         variant_anchor_delta={
             "v1": live.resource_context_delta(FROZEN_V1_RESOURCE),
             "v2": live.resource_context_delta(None),
@@ -681,12 +784,16 @@ def test_a_repository_tree_in_the_anchor_is_refused(tmp_path: Path) -> None:
     live.assert_resource_only_delta({**plan, "anchor_file_count": 15}, expected)
     with pytest.raises(live.LiveRollbackRefused):
         live.assert_resource_only_delta(
-            {**plan, "anchor_file_count": V2_ANCHOR_FILES_096}, expected,
+            {**plan, "anchor_file_count": V2_ANCHOR_FILES_096},
+            expected,
         )
     with pytest.raises(live.LiveRollbackRefused):
         live.assert_resource_only_delta(
-            {**plan, "variants": {"v1": {"added": ["src"]}, "v2": {"added": []}},
-             "anchor_file_count": 15},
+            {
+                **plan,
+                "variants": {"v1": {"added": ["src"]}, "v2": {"added": []}},
+                "anchor_file_count": 15,
+            },
             expected,
         )
 
@@ -697,15 +804,23 @@ def test_the_cleanup_is_the_owned_project_and_the_run_images(tmp_path: Path) -> 
     workdir.mkdir(parents=True)
     (workdir / "run.json").write_text(
         json.dumps({
-            "token": "run1", "project": live.DEFAULT_PROJECT,
-            "tags": {variant: live.variant_tag(variant, token="run1")
-                     for variant in live.VARIANTS},
-        }), encoding="utf-8",
+            "token": "run1",
+            "project": live.DEFAULT_PROJECT,
+            "tags": {
+                variant: live.variant_tag(variant, token="run1")
+                for variant in live.VARIANTS
+            },
+        }),
+        encoding="utf-8",
     )
     cleanup = live.cleanup_arguments(workdir)
     assert cleanup["compose"][:6] == [
-        "docker", "compose", "-p", live.DEFAULT_PROJECT,
-        "-f", str(workdir / f"v1-{live.COMPOSE_FILE_NAME}"),
+        "docker",
+        "compose",
+        "-p",
+        live.DEFAULT_PROJECT,
+        "-f",
+        str(workdir / f"v1-{live.COMPOSE_FILE_NAME}"),
     ]
     assert cleanup["compose"][-3:] == ["down", "-v", "--remove-orphans"]
     assert cleanup["images"] == [
@@ -749,11 +864,19 @@ def test_the_former_wiring_is_reproduced_and_refused(tmp_path: Path) -> None:
     )
     with _pretend_project_is_clean(live.DEFAULT_PROJECT):
         rehearsal = live.prepare_rehearsal(
-            project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
-            port=18196, base_image="mkobi/app:local", runner=runner, docker=DOCKER_CLI_SEAM,
+            project=live.DEFAULT_PROJECT,
+            workdir=workdir,
+            repository=repo,
+            token="run1",
+            port=18196,
+            base_image="mkobi/app:local",
+            runner=runner,
+            docker=DOCKER_CLI_SEAM,
         )
     built = live.build_and_probe(
-        rehearsal, runner=runner, prober=_probe_from_sources({
+        rehearsal,
+        runner=runner,
+        prober=_probe_from_sources({
             variant: _facts_for(variant) for variant in live.VARIANTS
         }),
     )
@@ -765,7 +888,9 @@ def test_the_former_wiring_is_reproduced_and_refused(tmp_path: Path) -> None:
     # predicate blind to 096's former repository-root build.
     forbidden_roots = (rehearsal.repository, REPOSITORY.resolve())
     for vector in runner.builds:
-        assert vector[:2] == ["docker", "build"], f"unexpected non-build vector {vector}"
+        assert vector[:2] == ["docker", "build"], (
+            f"unexpected non-build vector {vector}"
+        )
         paths = [vector[-1]]
         if "-f" in vector:
             paths.append(vector[vector.index("-f") + 1])
@@ -778,7 +903,9 @@ def test_the_former_wiring_is_reproduced_and_refused(tmp_path: Path) -> None:
     plan = live.variant_build_plan(
         base_image="mkobi/app:local",
         staging=rehearsal.staging,
-        base_identity={"id": "b"}, source_revision="0" * 40, token="run1",
+        base_identity={"id": "b"},
+        source_revision="0" * 40,
+        token="run1",
     )
     v2 = {variant["name"]: variant for variant in plan["variants"]}["v2"]
     assert v2["overlay"] is False

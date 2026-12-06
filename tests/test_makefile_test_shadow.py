@@ -159,7 +159,14 @@ def _binding_labels(result: subprocess.CompletedProcess[str]) -> list[str]:
 def _git(repo: Path, *args: str) -> str:
     """Run git in ``repo`` and return its stdout, failing loudly on error."""
     completed = subprocess.run(  # noqa: S603 - fixed argv built by this module
-        ["git", "-c", "user.name=Shadow Test", "-c", "user.email=shadow@example.com", *args],
+        [
+            "git",
+            "-c",
+            "user.name=Shadow Test",
+            "-c",
+            "user.email=shadow@example.com",
+            *args,
+        ],
         capture_output=True,
         text=True,
         timeout=60,
@@ -293,9 +300,7 @@ def test_rename_contributes_both_paths_and_maps_them(
     assert plan["unmapped_paths"] == []
 
     mapped = {
-        path
-        for selection in _selections(plan)
-        for path in _strings(selection, "paths")
+        path for selection in _selections(plan) for path in _strings(selection, "paths")
     }
     assert {"tests/test_validators.py", "tests/test_pydantic_models.py"} <= mapped
 
@@ -322,7 +327,9 @@ def test_unknown_path_produces_full_required(
     assert "full-required" in _labels(result)
     assert plan["verdict"] == "full-required"
     assert plan["unmapped_paths"] == ["tests/test_totally_unknown.py"]
-    assert any("no reviewed selection" in reason for reason in plan["escalation_reasons"])
+    assert any(
+        "no reviewed selection" in reason for reason in plan["escalation_reasons"]
+    )
     assert plan["selections"] == []
 
 
@@ -490,7 +497,7 @@ def _write_recorder(tree: Path) -> None:
         "@echo off\r\n"
         "echo argv=%* >> invocations.log\r\n"
         "echo cwd=%CD% >> invocations.log\r\n"
-        'echo coverage=%COVERAGE_FILE% >> invocations.log\r\n'
+        "echo coverage=%COVERAGE_FILE% >> invocations.log\r\n"
         "if defined UV_RECORDER_EXIT exit /b %UV_RECORDER_EXIT%\r\n"
         "exit /b 0\r\n",
         encoding="ascii",
@@ -579,7 +586,13 @@ def test_plan_records_the_candidate_commit_and_the_checkout_head(
     candidate = _commit(tree, "change")
 
     result = _run_in_tree(
-        tree, "--plan", "--base", "main", "--candidate", base, "--paths",
+        tree,
+        "--plan",
+        "--base",
+        "main",
+        "--candidate",
+        base,
+        "--paths",
         "tests/test_validators.py",
     )
 
@@ -682,7 +695,12 @@ def test_mismatched_candidate_refuses_before_running_any_command(
     _commit(tree, "change")
 
     result = _run_in_tree(
-        tree, "--base", "main", "--candidate", base, "--paths",
+        tree,
+        "--base",
+        "main",
+        "--candidate",
+        base,
+        "--paths",
         "tests/test_validators.py",
     )
 
@@ -818,9 +836,7 @@ def test_rename_still_contributes_both_paths_under_the_binding(
     _git(repo, "mv", "tests/test_validators.py", "tests/test_pydantic_models.py")
     _commit(repo, "rename")
 
-    result = _run_shadow(
-        tmp_path, "--base", "main", "--candidate", "rename", cwd=repo
-    )
+    result = _run_shadow(tmp_path, "--base", "main", "--candidate", "rename", cwd=repo)
 
     plan = _plan(result)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -851,7 +867,9 @@ def test_container_selection_matches_the_executed_one_shot(tmp_path: Path) -> No
     tree = _runtime_tree(tmp_path)
     _init_tree_git(tree)
 
-    result = _run_in_tree(tree, "--plan", "--base", "main", "--paths", "tests/test_health.py")
+    result = _run_in_tree(
+        tree, "--plan", "--base", "main", "--paths", "tests/test_health.py"
+    )
 
     selection = _selections(_plan(result))[0]
     assert selection["runner"] == "container"
@@ -862,4 +880,3 @@ def test_container_selection_matches_the_executed_one_shot(tmp_path: Path) -> No
     # The published line is the same invocation, so an operator can replay it.
     assert selection["command"].startswith("docker compose -p mkobi-test")
     assert selection["env"] == {}
-

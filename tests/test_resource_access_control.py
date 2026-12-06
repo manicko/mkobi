@@ -49,9 +49,10 @@ class TestResourceAccessControlUpdate:
         await async_db_session.flush()
 
         # Login as editor without access to this dashboard
-        token = create_access_token(
-            {"user_id": str(editor_user.id), "email": editor_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers.update({"Authorization": f"Bearer {token}"})
 
         # Editor has role but no access grant - should get 403
@@ -93,9 +94,10 @@ class TestResourceAccessControlUpdate:
         await async_db_session.flush()
 
         # Login as admin
-        token = create_access_token(
-            {"user_id": str(admin_user.id), "email": admin_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(admin_user.id),
+            "email": admin_user.email,
+        })
         async_client.headers.update({"Authorization": f"Bearer {token}"})
 
         # Admin should be able to update without explicit access
@@ -149,9 +151,10 @@ class TestResourceAccessControlUpdate:
         await async_db_session.flush()
 
         # Login as editor with access
-        token = create_access_token(
-            {"user_id": str(editor_user.id), "email": editor_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers.update({"Authorization": f"Bearer {token}"})
 
         # Editor with explicit access should succeed
@@ -209,9 +212,10 @@ class TestResourceAccessControlDelete:
         await async_db_session.flush()
 
         # Login as editor with edit but not admin access
-        token = create_access_token(
-            {"user_id": str(editor_user.id), "email": editor_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers.update({"Authorization": f"Bearer {token}"})
 
         # Editor has role and edit access but not admin - should get 403
@@ -250,9 +254,10 @@ class TestResourceAccessControlDelete:
         await async_db_session.flush()
 
         # Login as admin
-        token = create_access_token(
-            {"user_id": str(admin_user.id), "email": admin_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(admin_user.id),
+            "email": admin_user.email,
+        })
         async_client.headers.update({"Authorization": f"Bearer {token}"})
 
         # Admin should be able to delete without explicit access
@@ -301,9 +306,10 @@ class TestResourceAccessControlDelete:
         await async_db_session.flush()
 
         # Login as editor with admin access
-        token = create_access_token(
-            {"user_id": str(editor_user.id), "email": editor_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers.update({"Authorization": f"Bearer {token}"})
 
         # Editor with admin access on dashboard should succeed
@@ -348,9 +354,10 @@ class TestDashboardOwnerAccess:
         await async_db_session.flush()
 
         # Login as owner
-        token = create_access_token(
-            {"user_id": str(owner_user.id), "email": owner_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(owner_user.id),
+            "email": owner_user.email,
+        })
         async_client.headers.update({"Authorization": f"Bearer {token}"})
 
         # Owner should be able to update
@@ -394,9 +401,10 @@ class TestDashboardOwnerAccess:
         await async_db_session.flush()
 
         # Login as owner
-        token = create_access_token(
-            {"user_id": str(owner_user.id), "email": owner_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(owner_user.id),
+            "email": owner_user.email,
+        })
         async_client.headers.update({"Authorization": f"Bearer {token}"})
 
         # Owner has admin access to their dashboard, should be able to delete
@@ -439,9 +447,10 @@ class TestAccessControlListChecked:
         await async_db_session.flush()
 
         # Login as editor with no access to this dashboard
-        token = create_access_token(
-            {"user_id": str(editor_user.id), "email": editor_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers.update({"Authorization": f"Bearer {token}"})
 
         # Having editor role alone should NOT be enough for update

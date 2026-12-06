@@ -305,12 +305,12 @@ class TestAgentEntryInventoryCoversAllRoutes:
 
         missing_from_inventory = sorted(live - committed)
         assert missing_from_inventory == [], (
-            "operations missing from inventory: " f"{missing_from_inventory}"
+            f"operations missing from inventory: {missing_from_inventory}"
         )
 
         no_live_route = sorted(committed - live)
         assert no_live_route == [], (
-            "inventory entries with no live route: " f"{no_live_route}"
+            f"inventory entries with no live route: {no_live_route}"
         )
 
 

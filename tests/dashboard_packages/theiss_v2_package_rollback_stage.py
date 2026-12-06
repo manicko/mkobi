@@ -56,18 +56,27 @@ def _require_project(project: str) -> str:
             f"{project!r} is a long-lived repository stack; a rehearsal needs its own "
             "task-scoped project name"
         )
-    suffix = project[len(PROJECT_PREFIX):] if project.startswith(PROJECT_PREFIX) else ""
+    suffix = (
+        project[len(PROJECT_PREFIX) :] if project.startswith(PROJECT_PREFIX) else ""
+    )
     if not suffix:
         raise RehearsalRefused(
             f"the disposable project must be named {PROJECT_PREFIX}<suffix>, got {project!r}"
         )
     if not project.replace("-", "").replace("_", "").isalnum():
-        raise RehearsalRefused(f"the project name {project!r} is not a compose-safe identifier")
+        raise RehearsalRefused(
+            f"the project name {project!r} is not a compose-safe identifier"
+        )
     return project
 
 
 def render_compose(
-    *, project: str, port: int, repository: Path, app_image: str, init_scripts: Path,
+    *,
+    project: str,
+    port: int,
+    repository: Path,
+    app_image: str,
+    init_scripts: Path,
 ) -> dict[str, Any]:
     """The disposable project: database, broker, migrator, API and RQ worker.
 
@@ -117,7 +126,9 @@ def render_compose(
                 ],
                 "healthcheck": {
                     "test": ["CMD-SHELL", "pg_isready -U postgres -d bidb"],
-                    "interval": "5s", "timeout": "5s", "retries": "10",
+                    "interval": "5s",
+                    "timeout": "5s",
+                    "retries": "10",
                     "start_period": "10s",
                 },
             },
@@ -125,7 +136,9 @@ def render_compose(
                 "image": staged.REDIS_IMAGE,
                 "healthcheck": {
                     "test": ["CMD", "redis-cli", "ping"],
-                    "interval": "5s", "timeout": "3s", "retries": "10",
+                    "interval": "5s",
+                    "timeout": "3s",
+                    "retries": "10",
                 },
             },
             "migrate": {
@@ -142,8 +155,12 @@ def render_compose(
             "app": {
                 "image": app_image,
                 "command": [
-                    "uvicorn", "src.mkobi.main:app",
-                    "--host", "0.0.0.0", "--port", str(staged.CONTAINER_API_PORT),
+                    "uvicorn",
+                    "src.mkobi.main:app",
+                    "--host",
+                    "0.0.0.0",
+                    "--port",
+                    str(staged.CONTAINER_API_PORT),
                 ],
                 "environment": {
                     **shared,
@@ -158,17 +175,24 @@ def render_compose(
                 },
                 "healthcheck": {
                     "test": [
-                        "CMD", "curl", "-f",
+                        "CMD",
+                        "curl",
+                        "-f",
                         f"http://localhost:{staged.CONTAINER_API_PORT}/health",
                     ],
-                    "interval": "5s", "timeout": "5s", "retries": "20",
+                    "interval": "5s",
+                    "timeout": "5s",
+                    "retries": "20",
                     "start_period": "20s",
                 },
             },
             "rq-worker": {
                 "image": app_image,
                 "command": ["/app/.venv/bin/python", "-m", WORKER_MODULE],
-                "environment": {**shared, "STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS": "10"},
+                "environment": {
+                    **shared,
+                    "STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS": "10",
+                },
                 "volumes": [source_mount, "app_data:/app/data"],
                 "depends_on": {
                     "migrate": {"condition": "service_completed_successfully"},
@@ -179,11 +203,15 @@ def render_compose(
                 # green even when the worker is dead.
                 "healthcheck": {
                     "test": [
-                        "CMD", "/app/.venv/bin/python", "-c",
+                        "CMD",
+                        "/app/.venv/bin/python",
+                        "-c",
                         f"from {WORKER_MODULE} import check_worker_registered as ok; "
                         "raise SystemExit(0 if ok() else 1)",
                     ],
-                    "interval": "10s", "timeout": "10s", "retries": "3",
+                    "interval": "10s",
+                    "timeout": "10s",
+                    "retries": "3",
                     "start_period": "60s",
                 },
             },
@@ -216,17 +244,32 @@ def project_networks(project: str, *, executable: str | None = None) -> list[str
     _require_project(project)
     executable = executable or shutil.which("docker")
     if executable is None:
-        raise RehearsalRefused("no docker CLI on PATH; the network absence cannot be proven")
+        raise RehearsalRefused(
+            "no docker CLI on PATH; the network absence cannot be proven"
+        )
     completed = subprocess.run(
-        [executable, "network", "ls", "--filter", f"name={project}", "--format", "{{.Name}}"],
-        check=False, capture_output=True, timeout=60,
+        [
+            executable,
+            "network",
+            "ls",
+            "--filter",
+            f"name={project}",
+            "--format",
+            "{{.Name}}",
+        ],
+        check=False,
+        capture_output=True,
+        timeout=60,
     )
     if completed.returncode != 0:
         raise RehearsalRefused(
-            "docker network ls failed: " + completed.stderr.decode(errors="replace")[:400]
+            "docker network ls failed: "
+            + completed.stderr.decode(errors="replace")[:400]
         )
     names = completed.stdout.decode(errors="replace").split()
-    return sorted(name for name in names if name == project or name.startswith(f"{project}_"))
+    return sorted(
+        name for name in names if name == project or name.startswith(f"{project}_")
+    )
 
 
 def require_absent_network(project: str, *, executable: str | None = None) -> None:
@@ -240,7 +283,11 @@ def require_absent_network(project: str, *, executable: str | None = None) -> No
 
 
 def handoff_document(
-    evidence: dict[str, Any], *, project: str, compose_path: Path, base_url: str,
+    evidence: dict[str, Any],
+    *,
+    project: str,
+    compose_path: Path,
+    base_url: str,
 ) -> dict[str, Any]:
     """The handoff: the rehearsal evidence plus the exact live-run commands.
 

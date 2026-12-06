@@ -69,7 +69,12 @@ def _conditions(nodes: list[dict[str, Any]]) -> list[str]:
 
 def _detail(nodes: list[dict[str, Any]]) -> list[tuple[Any, Any, Any, Any]]:
     return [
-        (node.get("Node Type"), node.get("Index Name"), node.get("Index Cond"), node.get("Filter"))
+        (
+            node.get("Node Type"),
+            node.get("Index Name"),
+            node.get("Index Cond"),
+            node.get("Filter"),
+        )
         for node in nodes
     ]
 
@@ -80,12 +85,18 @@ def test_helper_renders_a_sql_literal_and_binds_only_the_value() -> None:
 
     expression = DashboardQueryRepository._audience_key()
     one = " ".join(
-        str(select(AggregatedData.id).where(expression == AUDIENCE_A)
-            .compile(dialect=postgresql.dialect())).split()
+        str(
+            select(AggregatedData.id)
+            .where(expression == AUDIENCE_A)
+            .compile(dialect=postgresql.dialect())
+        ).split()
     )
     two = " ".join(
-        str(select(AggregatedData.id).where(expression == AUDIENCE_B)
-            .compile(dialect=postgresql.dialect())).split()
+        str(
+            select(AggregatedData.id)
+            .where(expression == AUDIENCE_B)
+            .compile(dialect=postgresql.dialect())
+        ).split()
     )
     # The key is the index expression; the two audience values differ only by the
     # bound parameter, never in the rendered predicate.
@@ -108,9 +119,14 @@ def test_bound_key_control_is_not_the_index_expression() -> None:
 def _count_raw_scan_arms(nodes: list[dict[str, Any]]) -> int:
     """Every scan of the source relation (``aggregated_data``) in the plan."""
     return sum(
-        1 for node in nodes
-        if node.get("Node Type") in (
-            "Index Scan", "Index Only Scan", "Bitmap Index Scan", "Seq Scan",
+        1
+        for node in nodes
+        if node.get("Node Type")
+        in (
+            "Index Scan",
+            "Index Only Scan",
+            "Bitmap Index Scan",
+            "Seq Scan",
         )
     )
 
@@ -122,14 +138,25 @@ def _equal_predicate_join(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def arms(node: Any) -> int:
         if not isinstance(node, dict):
             return 0
-        self_scan = 1 if node.get("Node Type") in (
-            "Index Scan", "Index Only Scan", "Bitmap Index Scan", "Seq Scan",
-        ) else 0
+        self_scan = (
+            1
+            if node.get("Node Type")
+            in (
+                "Index Scan",
+                "Index Only Scan",
+                "Bitmap Index Scan",
+                "Seq Scan",
+            )
+            else 0
+        )
         return self_scan + sum(arms(child) for child in node.values())
 
     def walk(node: Any) -> None:
         if isinstance(node, dict):
-            if node.get("Node Type") in ("Hash Join", "Nested Loop", "Merge Join") and arms(node) >= 2:
+            if (
+                node.get("Node Type") in ("Hash Join", "Nested Loop", "Merge Join")
+                and arms(node) >= 2
+            ):
                 joins.append(node)
             for value in node.values():
                 walk(value)
@@ -149,7 +176,8 @@ _ANNUAL_SHARE_MARKERS = ("year_total", "year_observed")
 
 
 def _share_statements(
-    reads: list[fx.QueryRead], markers: tuple[str, ...],
+    reads: list[fx.QueryRead],
+    markers: tuple[str, ...],
 ) -> dict[str, fx.QueryRead]:
     """The count (no LIMIT) and bounded fetch (LIMIT) of one share reduction.
 
@@ -165,10 +193,14 @@ def _share_statements(
     return {"count": count[0], "fetch": fetch[0]}
 
 
-async def _explain_executed(maker: Any, sql: str, parameters: tuple[Any, ...]) -> list[dict[str, Any]]:
+async def _explain_executed(
+    maker: Any, sql: str, parameters: tuple[Any, ...]
+) -> list[dict[str, Any]]:
     """EXPLAIN one captured statement on the real database and return its plan nodes."""
     async with maker() as db:
-        connection = (await (await db.connection()).get_raw_connection()).driver_connection
+        connection = (
+            await (await db.connection()).get_raw_connection()
+        ).driver_connection
         rows = await connection.fetch(f"EXPLAIN (FORMAT JSON) {sql}", *parameters)
     payload = rows[0][0]
     if isinstance(payload, (str, bytes, bytearray)):
@@ -189,7 +221,9 @@ async def _assert_single_scan(maker: Any, read: fx.QueryRead) -> None:
     [("G05", 2026), ("G06", 2026), ("G08", 2026), ("G10", 2026), ("G02", None)],
 )
 async def test_share_reductions_scan_the_source_once(
-    managed_query_env: Any, code: str, period: int | None,
+    managed_query_env: Any,
+    code: str,
+    period: int | None,
 ) -> None:
     """Each share count *and* bounded fetch reduces the filtered rows in one scan.
 
@@ -227,7 +261,8 @@ async def test_share_reductions_scan_the_source_once(
 
 @pytest.mark.parametrize("audience", [AUDIENCE_A, AUDIENCE_B])
 async def test_generic_plan_indexes_the_audience_expression(
-    async_session_maker: Any, audience: str,
+    async_session_maker: Any,
+    audience: str,
 ) -> None:
     """A generic plan matches the literal audience key to the exact index expression.
 
@@ -283,5 +318,7 @@ async def test_generic_plan_indexes_the_audience_expression(
     plan = payload[0]["Plan"] if isinstance(payload, list) else payload["Plan"]
     nodes = _nodes(plan)
     # PostgreSQL renders the match as ``(dims ->> 'audience'::text)``.
-    assert any(_EXPRESSION in condition for condition in _conditions(nodes)), _detail(nodes)
+    assert any(_EXPRESSION in condition for condition in _conditions(nodes)), _detail(
+        nodes
+    )
     assert any(node.get("Index Name") == _INDEX for node in nodes), _detail(nodes)

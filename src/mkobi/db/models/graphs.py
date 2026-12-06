@@ -3,8 +3,8 @@ from __future__ import annotations
 """Graph definitions model for dashboards."""
 
 from datetime import datetime
-from uuid import uuid4, UUID
 from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     DateTime,
@@ -21,8 +21,8 @@ from mkobi.db.base import Base
 from mkobi.models.enums import GraphType
 
 if TYPE_CHECKING:
-    from mkobi.db.models.dashboard import Dashboard
     from mkobi.db.models.aggregated_data import AggregatedData
+    from mkobi.db.models.dashboard import Dashboard
 
 
 class Graph(Base):

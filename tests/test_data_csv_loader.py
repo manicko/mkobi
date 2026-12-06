@@ -267,7 +267,9 @@ class TestCSVLoaderFilterData:
         df = pl.DataFrame({"name": ["Alice", "Bob", "Charlie"], "age": [30, 25, 35]})
         loader = CSVLoader()
 
-        result = loader.filter_data(df, [{"column": "age", "operator": "==", "value": 30}])
+        result = loader.filter_data(
+            df, [{"column": "age", "operator": "==", "value": 30}]
+        )
         assert result.shape[0] == 1
         assert result["name"][0] == "Alice"
 
@@ -276,7 +278,9 @@ class TestCSVLoaderFilterData:
         df = pl.DataFrame({"name": ["Alice", "Bob", "Charlie"], "age": [30, 25, 35]})
         loader = CSVLoader()
 
-        result = loader.filter_data(df, [{"column": "age", "operator": "!=", "value": 30}])
+        result = loader.filter_data(
+            df, [{"column": "age", "operator": "!=", "value": 30}]
+        )
         assert result.shape[0] == 2
 
     def test_filter_data_gt(self):
@@ -284,7 +288,9 @@ class TestCSVLoaderFilterData:
         df = pl.DataFrame({"name": ["Alice", "Bob", "Charlie"], "age": [30, 25, 35]})
         loader = CSVLoader()
 
-        result = loader.filter_data(df, [{"column": "age", "operator": ">", "value": 28}])
+        result = loader.filter_data(
+            df, [{"column": "age", "operator": ">", "value": 28}]
+        )
         assert result.shape[0] == 2  # Alice (30) and Charlie (35)
 
     def test_filter_data_lt(self):
@@ -292,7 +298,9 @@ class TestCSVLoaderFilterData:
         df = pl.DataFrame({"name": ["Alice", "Bob", "Charlie"], "age": [30, 25, 35]})
         loader = CSVLoader()
 
-        result = loader.filter_data(df, [{"column": "age", "operator": "<", "value": 30}])
+        result = loader.filter_data(
+            df, [{"column": "age", "operator": "<", "value": 30}]
+        )
         assert result.shape[0] == 1  # Bob (25)
 
     def test_filter_data_gte(self):
@@ -300,7 +308,9 @@ class TestCSVLoaderFilterData:
         df = pl.DataFrame({"name": ["Alice", "Bob", "Charlie"], "age": [30, 25, 35]})
         loader = CSVLoader()
 
-        result = loader.filter_data(df, [{"column": "age", "operator": ">=", "value": 30}])
+        result = loader.filter_data(
+            df, [{"column": "age", "operator": ">=", "value": 30}]
+        )
         assert result.shape[0] == 2  # Alice (30) and Charlie (35)
 
     def test_filter_data_lte(self):
@@ -308,7 +318,9 @@ class TestCSVLoaderFilterData:
         df = pl.DataFrame({"name": ["Alice", "Bob", "Charlie"], "age": [30, 25, 35]})
         loader = CSVLoader()
 
-        result = loader.filter_data(df, [{"column": "age", "operator": "<=", "value": 25}])
+        result = loader.filter_data(
+            df, [{"column": "age", "operator": "<=", "value": 25}]
+        )
         assert result.shape[0] == 1  # Bob (25)
 
     def test_filter_data_multiple_conditions(self):
@@ -320,10 +332,13 @@ class TestCSVLoaderFilterData:
         })
         loader = CSVLoader()
 
-        result = loader.filter_data(df, [
-            {"column": "city", "operator": "==", "value": "NYC"},
-            {"column": "age", "operator": ">", "value": 28},
-        ])
+        result = loader.filter_data(
+            df,
+            [
+                {"column": "city", "operator": "==", "value": "NYC"},
+                {"column": "age", "operator": ">", "value": 28},
+            ],
+        )
         assert result.shape[0] == 2  # Alice (30, NYC) and Charlie (35, NYC)
 
     def test_filter_data_unknown_operator(self):
@@ -332,7 +347,9 @@ class TestCSVLoaderFilterData:
         loader = CSVLoader()
 
         # Should not raise, just log warning and skip
-        result = loader.filter_data(df, [{"column": "age", "operator": "UNKNOWN", "value": 30}])
+        result = loader.filter_data(
+            df, [{"column": "age", "operator": "UNKNOWN", "value": 30}]
+        )
         assert result.shape[0] == 2  # No filtering applied
 
 

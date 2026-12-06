@@ -137,15 +137,13 @@ def test_install_and_uninstall_restore_every_attribute_by_identity() -> None:
         "plain": Subject.__dict__["declared_plain"],
         "generator": Subject.__dict__["declared_stream"],
     }
-    install(
-        [
-            (module, "module_function"),
-            (Subject, "declared_static"),
-            (Subject, "declared_class"),
-            (Subject, "declared_plain"),
-            (Subject, "declared_stream"),
-        ]
-    )
+    install([
+        (module, "module_function"),
+        (Subject, "declared_static"),
+        (Subject, "declared_class"),
+        (Subject, "declared_plain"),
+        (Subject, "declared_stream"),
+    ])
     assert module.__dict__["module_function"] is not before["module"]
     evidence.uninstall()
     assert module.__dict__["module_function"] is before["module"]
@@ -163,7 +161,9 @@ def test_install_refuses_a_second_patch_of_the_same_target() -> None:
     finally:
         evidence.uninstall()
     # The refused attempt must not have left the first patch un-restorable.
-    assert isinstance(Subject.__dict__["declared_plain"], type(Subject.__dict__["declared_plain"]))
+    assert isinstance(
+        Subject.__dict__["declared_plain"], type(Subject.__dict__["declared_plain"])
+    )
     assert Subject().declared_plain(1) == 2
 
 

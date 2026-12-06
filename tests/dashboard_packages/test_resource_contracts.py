@@ -7,7 +7,10 @@ import pytest
 from pydantic import ValidationError
 
 from mkobi.dashboard_packages.__main__ import main
-from mkobi.dashboard_packages.models import DashboardPackageDefinition, PackageLayoutSection
+from mkobi.dashboard_packages.models import (
+    DashboardPackageDefinition,
+    PackageLayoutSection,
+)
 from mkobi.dashboard_packages.registry import get_preprocessor, load_dashboard_package
 from mkobi.models.dashboard_package import definition_fingerprints
 from mkobi.models.enums import (
@@ -72,7 +75,9 @@ def load_theiss_design_v2() -> DashboardPackageDefinition:
     fixture = Path(__file__).parent / "fixtures" / "theiss_design_v2"
     document = load_dashboard_package("theiss").model_dump(mode="json")
     for role in ("manifest", "charts", "filters", "layout"):
-        document[role] = json.loads((fixture / f"{role}.json").read_text(encoding="utf-8"))
+        document[role] = json.loads(
+            (fixture / f"{role}.json").read_text(encoding="utf-8")
+        )
     return DashboardPackageDefinition.model_validate_json(json.dumps(document))
 
 
@@ -88,17 +93,39 @@ def test_presentation_definition_preserves_v1_and_binds_all_structure_rows() -> 
         section["id"] for section in v1["layout"]["sections"]
     ]
     charts = {chart.id: chart.code for chart in v2.charts}
-    assert [[charts[chart_id] for chart_id in row.chart_ids] for row in v2.layout.sections] == [
-        ["G01", "G02"], ["G03"], ["G04"], ["G05", "G06"], ["G07", "G08"], ["G09"], ["G10"], ["G11"],
+    assert [
+        [charts[chart_id] for chart_id in row.chart_ids] for row in v2.layout.sections
+    ] == [
+        ["G01", "G02"],
+        ["G03"],
+        ["G04"],
+        ["G05", "G06"],
+        ["G07", "G08"],
+        ["G09"],
+        ["G10"],
+        ["G11"],
     ]
     assert [i for i, row in enumerate(v2.layout.sections) if row.heading] == [0, 3]
     assert v2.layout.sections[3].filter_ids == ["profile-year"]
     assert v2.layout.stack_on_narrow_screens
-    assert v2.layout.top_filter_ids == ["dimension_mode", "category", "period", "audience", "rating", "entity_ids"]
+    assert v2.layout.top_filter_ids == [
+        "dimension_mode",
+        "category",
+        "period",
+        "audience",
+        "rating",
+        "entity_ids",
+    ]
     controls = {control.id: control for control in v2.filters}
     assert controls["period"].chart_ids == list(charts)
     assert [charts[chart_id] for chart_id in controls["profile-year"].chart_ids] == [
-        "G05", "G06", "G07", "G08", "G09", "G10", "G11",
+        "G05",
+        "G06",
+        "G07",
+        "G08",
+        "G09",
+        "G10",
+        "G11",
     ]
     assert len({chart.title for chart in v2.charts}) == 11
     assert sum(chart.segment_field == "duration_seconds" for chart in v2.charts) == 1
@@ -125,14 +152,19 @@ def test_resource_loads_outside_repository_and_has_exact_chart_measure_contract(
     ]
     assert len({chart.id for chart in definition.charts}) == 11
     assert definition.metrics.default == "RtgPerSum"
-    assert {measure.id: (measure.field, measure.label) for measure in definition.metrics.measures} == {
+    assert {
+        measure.id: (measure.field, measure.label)
+        for measure in definition.metrics.measures
+    } == {
         "RtgPerSum": ("RtgPerSum", "TVR"),
         "StandRtgPerSum": ("StandRtgPerSum", "TVR 20 seconds"),
         "SalesRtgPerSum": ("SalesRtgPerSum", "Sales TVR"),
         "StandSalesRtgPerSum": ("StandSalesRtgPerSum", "Sales TVR 20 seconds"),
     }
     expected_measures = {measure.id for measure in definition.metrics.measures}
-    assert all(set(chart.measure_ids) == expected_measures for chart in definition.charts)
+    assert all(
+        set(chart.measure_ids) == expected_measures for chart in definition.charts
+    )
     assert all("source_channel" in chart.dimensions for chart in definition.charts)
     assert get_preprocessor(definition.manifest.processor).__name__ == "prepare_source"
 
@@ -140,7 +172,11 @@ def test_resource_loads_outside_repository_and_has_exact_chart_measure_contract(
 def test_controls_preserve_universe_and_share_one_profile_year() -> None:
     definition = load_dashboard_package("theiss")
     controls = {item.id: item for item in definition.filters}
-    profiles = {item.id for item in definition.charts if item.period == PackagePeriodPolicy.PROFILE_YEAR}
+    profiles = {
+        item.id
+        for item in definition.charts
+        if item.period == PackagePeriodPolicy.PROFILE_YEAR
+    }
     assert set(controls["profile-year"].chart_ids) == profiles
     assert len(profiles) == 7
     assert sum(item.scope == PackageScope.PROFILE for item in definition.filters) == 1
@@ -153,7 +189,10 @@ def test_controls_preserve_universe_and_share_one_profile_year() -> None:
     assert controls["entity_ids"].default == []
     assert controls["entity_ids"].empty_means_all
     assert controls["entity_ids"].multiple is not False
-    assert controls["category"].kind.value == "multiselect" and controls["category"].multiple
+    assert (
+        controls["category"].kind.value == "multiselect"
+        and controls["category"].multiple
+    )
     assert controls["audience"].required and not controls["audience"].multiple
     # The legacy threshold control was replaced by the observed-week denominator.
     assert "active-week-threshold" not in controls
@@ -169,13 +208,21 @@ def test_duration_and_scatter_encode_approved_calculation_order() -> None:
     assert duration.kind == PackageChartKind.STACKED_BAR
     assert duration.show_duration_average
     assert duration.denominator == PackageDenominator.DISPLAY_GROUP
-    assert sum(item.segment_field == "duration_seconds" for item in definition.charts) == 1
+    assert (
+        sum(item.segment_field == "duration_seconds" for item in definition.charts) == 1
+    )
     assert definition.metrics.duration_scale_seconds == 20.0
-    assert {(pair.raw_measure, pair.standard_measure) for pair in definition.metrics.duration_families} == {
+    assert {
+        (pair.raw_measure, pair.standard_measure)
+        for pair in definition.metrics.duration_families
+    } == {
         ("RtgPerSum", "StandRtgPerSum"),
         ("SalesRtgPerSum", "StandSalesRtgPerSum"),
     }
-    assert any(section.chart_ids == ["duration-mix", "ad-type-mix"] for section in definition.layout.sections)
+    assert any(
+        section.chart_ids == ["duration-mix", "ad-type-mix"]
+        for section in definition.layout.sections
+    )
     # The accepted observed-week scatter has no legacy threshold calculation block.
     scatter = charts["weekly-weight-scatter"]
     assert scatter.scatter is None
@@ -185,9 +232,20 @@ def test_duration_and_scatter_encode_approved_calculation_order() -> None:
     assert charts["brand-year-comparison"].period == PackagePeriodPolicy.COMPARABLE_YTD
 
 
-
-@pytest.mark.parametrize("key", ["unknown", "../theiss", "theiss/manifest.json", "os.system", "__import__('os')", ""])
-def test_unknown_package_and_processor_keys_never_access_resources(monkeypatch, key) -> None:
+@pytest.mark.parametrize(
+    "key",
+    [
+        "unknown",
+        "../theiss",
+        "theiss/manifest.json",
+        "os.system",
+        "__import__('os')",
+        "",
+    ],
+)
+def test_unknown_package_and_processor_keys_never_access_resources(
+    monkeypatch, key
+) -> None:
     def forbidden_access(*args, **kwargs):
         pytest.fail("Untrusted key reached resource access")
 
@@ -203,15 +261,48 @@ def test_unknown_package_and_processor_keys_never_access_resources(monkeypatch, 
     [
         (lambda data: data["charts"].append(data["charts"][0]), "Duplicate chart"),
         (lambda data: data["filters"].append(data["filters"][0]), "Duplicate filter"),
-        (lambda data: data["processing"]["fields"].append(data["processing"]["fields"][0]), "Duplicate source"),
-        (lambda data: data["charts"][0]["measure_ids"].append("Missing"), "Unknown chart measures"),
-        (lambda data: data["filters"][0]["chart_ids"].append("missing"), "Unknown filter charts"),
-        (lambda data: data["layout"]["sections"][0]["chart_ids"].append("missing"), "at most 2"),
-        (lambda data: data["filters"][0].update(field="missing"), "Unknown filter fields"),
-        (lambda data: data["filters"][6]["chart_ids"].append("annual-brand-volume"), "outside the profile"),
-        (lambda data: data["metrics"]["duration_families"][0].update(standard_measure="StandSalesRtgPerSum"), "one family"),
-        (lambda data: data["metrics"]["measures"][0].update(field="category"), "required decimal"),
-        (lambda data: data["manifest"]["files"].update(processing="../processing.json"), "String should match"),
+        (
+            lambda data: data["processing"]["fields"].append(
+                data["processing"]["fields"][0]
+            ),
+            "Duplicate source",
+        ),
+        (
+            lambda data: data["charts"][0]["measure_ids"].append("Missing"),
+            "Unknown chart measures",
+        ),
+        (
+            lambda data: data["filters"][0]["chart_ids"].append("missing"),
+            "Unknown filter charts",
+        ),
+        (
+            lambda data: data["layout"]["sections"][0]["chart_ids"].append("missing"),
+            "at most 2",
+        ),
+        (
+            lambda data: data["filters"][0].update(field="missing"),
+            "Unknown filter fields",
+        ),
+        (
+            lambda data: data["filters"][6]["chart_ids"].append("annual-brand-volume"),
+            "outside the profile",
+        ),
+        (
+            lambda data: data["metrics"]["duration_families"][0].update(
+                standard_measure="StandSalesRtgPerSum"
+            ),
+            "one family",
+        ),
+        (
+            lambda data: data["metrics"]["measures"][0].update(field="category"),
+            "required decimal",
+        ),
+        (
+            lambda data: data["manifest"]["files"].update(
+                processing="../processing.json"
+            ),
+            "String should match",
+        ),
         (lambda data: data["manifest"].update(schema_version="1"), "valid integer"),
         (lambda data: data["charts"][0].update(executable="os.system"), "Extra inputs"),
         (lambda data: data["layout"]["sections"].pop(), "every chart and control"),
@@ -234,7 +325,9 @@ def test_read_only_validation_cli_reports_success_and_unknown_package(capsys) ->
 @pytest.mark.parametrize(
     "control_index, default", [(2, []), (5, float("nan")), (5, float("inf"))]
 )
-def test_invalid_control_defaults_raise_validation_errors(control_index, default) -> None:
+def test_invalid_control_defaults_raise_validation_errors(
+    control_index, default
+) -> None:
     data = load_dashboard_package("theiss").model_dump(mode="json")
     data["filters"][control_index]["default"] = default
     with pytest.raises(ValidationError):
@@ -243,16 +336,21 @@ def test_invalid_control_defaults_raise_validation_errors(control_index, default
 
 def test_processor_lookup_pins_exact_version_and_preserves_default(monkeypatch):
     from mkobi.dashboard_packages import registry
+
     default = registry.get_preprocessor("theiss_v1")
     assert registry.get_preprocessor("theiss_v1", 1) is default
-    assert registry.get_preprocessor("theiss_v1", 1) is not registry.get_preprocessor("theiss_v1", 2)
+    assert registry.get_preprocessor("theiss_v1", 1) is not registry.get_preprocessor(
+        "theiss_v1", 2
+    )
     with pytest.raises(ValueError, match="version"):
         registry.get_preprocessor("theiss_v1", 99)
     seen = []
     lookup = registry.get_preprocessor
+
     def recorded(key, version=None):
         seen.append((key, version))
         return lookup(key, version)
+
     monkeypatch.setattr(registry, "get_preprocessor", recorded)
     registry.load_dashboard_package("theiss")
     assert seen == [("theiss_v1", 2)]

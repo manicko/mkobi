@@ -134,7 +134,9 @@ async def acquire_dashboard_rebuild_lock(
         the worker's failure-compensation handler runs after ``session.begin()`` has
         exited and rolled back, and depends on the lock already being released.
     """
-    bound_ms = timeout_ms if timeout_ms is not None else get_config().database.lock_timeout_ms
+    bound_ms = (
+        timeout_ms if timeout_ms is not None else get_config().database.lock_timeout_ms
+    )
     lock_key = dashboard_rebuild_lock_key(dashboard_id)
 
     # ``set_config(..., true)`` is transaction-scoped. A bare ``SET lock_timeout``

@@ -24,11 +24,16 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.dashboard_packages import theiss_v2_browser_seeding as seeding
-from tests.dashboard_packages import theiss_v2_browser_targets as targets
+from tests.dashboard_packages import (
+    theiss_v2_browser_seeding as seeding,
+    theiss_v2_browser_targets as targets,
+)
 
 _ENVIRONMENT = seeding.staged_environment(
-    host="127.0.0.1", port=18300, user="mkobi_app", password="synthetic",
+    host="127.0.0.1",
+    port=18300,
+    user="mkobi_app",
+    password="synthetic",
 )
 
 
@@ -122,7 +127,9 @@ def test_an_injected_client_is_used_verbatim() -> None:
 
     async def _run() -> None:
         async with httpx.AsyncClient(base_url="http://seeded") as injected:
-            async with targets._transport("http://unreachable.invalid", 1.0, injected) as used:
+            async with targets._transport(
+                "http://unreachable.invalid", 1.0, injected
+            ) as used:
                 assert used is injected
 
     asyncio.run(_run())
@@ -133,7 +140,10 @@ def test_without_an_injected_client_the_socket_client_is_used() -> None:
 
     async def _run() -> None:
         async with targets._transport("http://127.0.0.1:9/", 1.0, None) as used:
-            assert str(used.base_url).rstrip("/") == f"http://127.0.0.1:9{targets.API_PREFIX}"
+            assert (
+                str(used.base_url).rstrip("/")
+                == f"http://127.0.0.1:9{targets.API_PREFIX}"
+            )
 
     asyncio.run(_run())
 
@@ -144,24 +154,41 @@ def test_the_handoff_carries_the_socket_proof_not_the_seeding_proof() -> None:
 
     def _proof(rows: int) -> targets.V1ShapeProof:
         return targets.V1ShapeProof(
-            chart_count=4, complete_rows={"G01": rows},
+            chart_count=4,
+            complete_rows={"G01": rows},
             generation={"fingerprint": rollback.FROZEN_V1_FINGERPRINT[0]},
-            v2_shape_refusal={"status": 422}, mirrored_refusal={"status": 422},
+            v2_shape_refusal={"status": 422},
+            mirrored_refusal={"status": 422},
         )
 
     dashboard = targets.BoundDashboard(
-        role="v1_retained", dashboard_id=_uuid(), name="v1", owner_verified=True,
-        access_entries=1, origin="http://127.0.0.1:18100", bound_by="seeded",
+        role="v1_retained",
+        dashboard_id=_uuid(),
+        name="v1",
+        owner_verified=True,
+        access_entries=1,
+        origin="http://127.0.0.1:18100",
+        bound_by="seeded",
         v1_shape=_proof(1),
     )
     unmanaged = targets.BoundDashboard(
-        role="unmanaged", dashboard_id=_uuid(), name="u", owner_verified=True,
-        access_entries=1, origin="http://127.0.0.1:18100", bound_by="none",
+        role="unmanaged",
+        dashboard_id=_uuid(),
+        name="u",
+        owner_verified=True,
+        access_entries=1,
+        origin="http://127.0.0.1:18100",
+        bound_by="none",
     )
     record = targets.Targets(
-        owned=unmanaged, v1=dashboard, unmanaged=unmanaged,
-        frozen_v1_revision="x", frozen_v1_source="y", fixture_csv_sha256="0" * 64,
-        expected_centres={}, fixture_root=Path("."),
+        owned=unmanaged,
+        v1=dashboard,
+        unmanaged=unmanaged,
+        frozen_v1_revision="x",
+        frozen_v1_source="y",
+        fixture_csv_sha256="0" * 64,
+        expected_centres={},
+        fixture_root=Path("."),
     )
     served = record.with_shape(_proof(9))
     assert served.v1.v1_shape is not None

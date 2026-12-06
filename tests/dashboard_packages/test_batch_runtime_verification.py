@@ -33,12 +33,20 @@ from mkobi.db.models.layout import Layout
 from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.models.dashboard_package import DashboardPackageApplyRequest
 from mkobi.models.enums import ErrorCode, IngestionBatchStatus as State
-from mkobi.services.dashboard_package_service import _filter_projection, _graph_projection
+from mkobi.services.dashboard_package_service import (
+    _filter_projection,
+    _graph_projection,
+)
 from mkobi.services.ingestion_batch_service import IngestionBatchService
-from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard, package_binding
+from mkobi.services.managed_dashboard_guard import (
+    ManagedDashboardGuard,
+    package_binding,
+)
 from mkobi.utils.exceptions import AppException
-from tests.dashboard_packages import test_batch_publication as publication
-from tests.dashboard_packages import test_package_lifecycle as lifecycle
+from tests.dashboard_packages import (
+    test_batch_publication as publication,
+    test_package_lifecycle as lifecycle,
+)
 
 package_env = lifecycle.package_env
 managed_case = publication.managed_case
@@ -131,8 +139,7 @@ def _small_definition() -> DashboardPackageDefinition:
     charts = [chart for chart in base.charts if chart.id in _SMALL_CHART_IDS]
     chart_ids = [chart.id for chart in charts]
     filters = [
-        control.model_copy(update={"chart_ids": chart_ids})
-        for control in base.filters
+        control.model_copy(update={"chart_ids": chart_ids}) for control in base.filters
     ]
     first, second = base.layout.sections[0], base.layout.sections[1]
     layout = base.layout.model_copy(
@@ -241,9 +248,7 @@ async def test_query_count_is_constant_across_definition_sizes(
 
 async def _load_target(db: Any, dashboard_id: UUID) -> Dashboard:
     target = await db.scalar(
-        select(Dashboard)
-        .where(Dashboard.id == dashboard_id)
-        .options(raiseload("*"))
+        select(Dashboard).where(Dashboard.id == dashboard_id).options(raiseload("*"))
     )
     assert target is not None
     return target
@@ -264,9 +269,7 @@ async def _expect_verification_refusal(
     return raised.value
 
 
-def _first_runtime_ids(
-    binding: Any, dashboard_id: UUID
-) -> tuple[UUID, UUID, UUID]:
+def _first_runtime_ids(binding: Any, dashboard_id: UUID) -> tuple[UUID, UUID, UUID]:
     graph_key = next(iter(_graph_projection(binding.snapshot)))
     filter_key = next(iter(_filter_projection(binding.snapshot, dashboard_id)))
     return (
@@ -324,9 +327,7 @@ async def _tamper(
     elif case == "extra foreign association":
         foreign = await _foreign_dashboard(db, actor)
         await db.execute(
-            insert(dashboard_filters).values(
-                dashboard_id=foreign, filter_id=filter_id
-            )
+            insert(dashboard_filters).values(dashboard_id=foreign, filter_id=filter_id)
         )
     elif case == "changed layout definition":
         await db.execute(
@@ -489,6 +490,3 @@ async def test_fence_statements_stay_outside_the_verification_count(package_env)
     # The classifier, not luck, is what keeps the categories disjoint: pin it so
     # a reclassification fails loudly instead of silently mixing the counts.
     assert not any(_is_verification_select(statement) for statement in fences)
-
-
-

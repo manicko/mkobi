@@ -208,9 +208,7 @@ def _dummy_job(width: int, label: str) -> int:
 class TestRetiredSymbolsRemoved:
     """The in-memory TaskQueue surface is gone."""
 
-    @pytest.mark.parametrize(
-        "symbol", ["TaskQueue", "default_queue", "get_task_queue"]
-    )
+    @pytest.mark.parametrize("symbol", ["TaskQueue", "default_queue", "get_task_queue"])
     def test_module_does_not_expose_symbol(self, symbol):
         """The module exposes none of the retired in-memory queue symbols."""
         assert not hasattr(task_queue, symbol)
@@ -242,7 +240,6 @@ class TestServicesDoNotImportRq:
         )
 
 
-
 class TestDeliveryGraceCoversStatementTimeout:
     """The delivery grace must cover the failure path's bounded waits.
 
@@ -266,14 +263,13 @@ class TestDeliveryGraceCoversStatementTimeout:
         assert task_queue.delivery_grace_covers(statement_timeout) is True
 
     @pytest.mark.parametrize("statement_timeout", [31, 60, 300])
-    def test_consuming_statement_timeouts_are_not_covered(
-        self, statement_timeout: int
-    ):
+    def test_consuming_statement_timeouts_are_not_covered(self, statement_timeout: int):
         """A high statement timeout needs a raised grace, not a silent gap."""
         assert task_queue.delivery_grace_covers(statement_timeout) is False
 
     def test_predicate_reads_no_settings(self, monkeypatch):
         """It is pure: no settings, no environment, no config module import."""
+
         def refuse(*_args, **_kwargs):
             raise AssertionError("the grace predicate must not read settings")
 
@@ -326,7 +322,9 @@ class TestDeliveryStateNormalization:
                 queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
             )
 
-    def test_a_state_the_mapping_does_not_know_stays_unverifiable(self, coherent_config):
+    def test_a_state_the_mapping_does_not_know_stays_unverifiable(
+        self, coherent_config
+    ):
         """A known-but-unmapped state is an error, never a terminal reading."""
         queue = task_queue.get_rq_queue()
         batch_id = uuid4()
@@ -347,9 +345,7 @@ class TestDeliveryStateNormalization:
         """A job with the expected id but a different payload is not this batch."""
         queue = task_queue.get_rq_queue()
         batch_id = uuid4()
-        job_id = self._enqueue_identity(
-            queue, batch_id, args=("someone-else", 1)
-        )
+        job_id = self._enqueue_identity(queue, batch_id, args=("someone-else", 1))
         try:
             with pytest.raises(task_queue.AppException) as exc_info:
                 task_queue._inspect_batch_delivery(batch_id, 1, job_id)
@@ -451,7 +447,6 @@ class TestGetRqQueueTransportBounds:
         kwargs = queue.connection.connection_pool.connection_kwargs
         assert kwargs["socket_timeout"] == 3.0
         assert kwargs["socket_connect_timeout"] == 7.0
-
 
 
 def _run_burst(queue: rq.Queue, logging_level: str = "CRITICAL") -> bool:
@@ -664,9 +659,12 @@ def test_killed_consumer_leaves_the_other_runs_job_intact(coherent_config):
         # Run B's job is intact and still queued.
         assert run_b.count == surviving_b_len
         assert job_b.id in run_b.get_job_ids()
-        assert rq.job.Job.fetch(job_b.id, connection=run_b.connection).get_status(
-            refresh=True
-        ) == rq.job.JobStatus.QUEUED
+        assert (
+            rq.job.Job.fetch(job_b.id, connection=run_b.connection).get_status(
+                refresh=True
+            )
+            == rq.job.JobStatus.QUEUED
+        )
         # A's job was not settled by the killed consumer: it can still be drained
         # by its owner, which is what "this run's queue clean" means.
         _drain_owned_jobs(run_a, [job_a.id])
@@ -678,7 +676,6 @@ def test_killed_consumer_leaves_the_other_runs_job_intact(coherent_config):
         _drain_owned_jobs(run_b, [job_b.id])
         run_a.connection.close()
         run_b.connection.close()
-
 
 
 class TestManagedDeliveryGrace:
@@ -708,20 +705,17 @@ class TestManagedDeliveryGrace:
         from uuid import uuid4
 
         from rq.job import Job
+
         from mkobi.models.ingestion_batch import batch_job_id
 
         queue = _test_redis_connection()
         batch_id = uuid4()
         job_id = batch_job_id(batch_id, 1)
         try:
-            observation = task_queue._ensure_batch_delivery(
-                batch_id, 1, job_id, 1800
-            )
+            observation = task_queue._ensure_batch_delivery(batch_id, 1, job_id, 1800)
             assert observation.status.value != "missing"
             fetched = Job.fetch(job_id, connection=queue.connection)
-            assert fetched.timeout == (
-                1800 + task_queue.MANAGED_DELIVERY_GRACE_SECONDS
-            )
+            assert fetched.timeout == (1800 + task_queue.MANAGED_DELIVERY_GRACE_SECONDS)
         finally:
             _drain_owned_jobs(
                 queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
@@ -740,9 +734,7 @@ class TestManagedDeliveryGrace:
         with pytest.raises(AppException):
             import asyncio
 
-            asyncio.run(
-                task_queue.ensure_batch_delivery(batch_id, 1, job_id, 0)
-            )
+            asyncio.run(task_queue.ensure_batch_delivery(batch_id, 1, job_id, 0))
 
     def test_legacy_worker_jobs_keep_no_explicit_timeout(self, coherent_config):
         """Unrelated queue jobs still inherit the queue default, not the grace."""
@@ -771,7 +763,11 @@ def test_hard_broker_ceiling_still_bounds_a_managed_execution(coherent_config):
     job_id = f"ceiling-proof-{uuid4().hex[:8]}"
     try:
         job = queue.enqueue(
-            _dummy_job, width=1, label="ceiling", job_id=job_id, unique=True,
+            _dummy_job,
+            width=1,
+            label="ceiling",
+            job_id=job_id,
+            unique=True,
             job_timeout=graced,
         )
         fetched = rq.job.Job.fetch(job.id, connection=queue.connection)

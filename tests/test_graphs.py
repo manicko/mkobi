@@ -10,10 +10,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.core.security import create_access_token, hash_password
-from mkobi.db.models import dashboard as dashboard_model
-from mkobi.db.models import graphs as graph_model
-from mkobi.db.repositories.user_repo import UserRepository
+from mkobi.db.models import dashboard as dashboard_model, graphs as graph_model
 from mkobi.db.repositories.graph_repo import GraphRepository
+from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import (
     BarmodeEnum,
     DashboardPermission,
@@ -72,25 +71,23 @@ async def _count_committed_graphs(
 # round-trip test checked against the live annotations would shrink silently with
 # a future narrowing of the vocabulary (the regression f500d1f introduced), so
 # the expected set must not be able to drift with the source it guards.
-EXPECTED_GRAPH_CONFIG_KEYS: frozenset[str] = frozenset(
-    {
-        "x",
-        "y",
-        "color",
-        "metrics",
-        "orientation",
-        "barmode",
-        "showlegend",
-        "xaxis",
-        "yaxis",
-        "title",
-        "layout",
-        "yoy",
-        "secondary_y",
-        "sort_x",
-        "sort_color",
-    }
-)
+EXPECTED_GRAPH_CONFIG_KEYS: frozenset[str] = frozenset({
+    "x",
+    "y",
+    "color",
+    "metrics",
+    "orientation",
+    "barmode",
+    "showlegend",
+    "xaxis",
+    "yaxis",
+    "title",
+    "layout",
+    "yoy",
+    "secondary_y",
+    "sort_x",
+    "sort_color",
+})
 
 # The six keys that are declared, validated at the request boundary, stored and
 # returned on read, but read by nothing in ``src/`` or ``frontend/src/`` today.
@@ -102,16 +99,14 @@ EXPECTED_GRAPH_CONFIG_KEYS: frozenset[str] = frozenset(
 # ``api/routes/data.py::get_aggregated_data_endpoint`` into
 # ``GraphDataResponse.layout``. ``xaxis`` / ``yaxis`` stay reserved, deliberately
 # unwired, because the renderer reads the response's ``layout`` field only.
-RESERVED_GRAPH_CONFIG_KEYS: frozenset[str] = frozenset(
-    {
-        "yoy",
-        "secondary_y",
-        "xaxis",
-        "yaxis",
-        "sort_x",
-        "sort_color",
-    }
-)
+RESERVED_GRAPH_CONFIG_KEYS: frozenset[str] = frozenset({
+    "yoy",
+    "secondary_y",
+    "xaxis",
+    "yaxis",
+    "sort_x",
+    "sort_color",
+})
 
 # A config carrying all fifteen declared keys, each with a non-default value that
 # is distinguishable from every other key's value, so a dropped or overwritten
@@ -138,7 +133,9 @@ FULL_GRAPH_CONFIG: dict[str, Any] = {
 class TestGraphsAPI:
     """Test cases for graphs API endpoints."""
 
-    async def _create_editor_user(self, async_db_session: AsyncSession, suffix: str = ""):
+    async def _create_editor_user(
+        self, async_db_session: AsyncSession, suffix: str = ""
+    ):
         """Helper to create and commit an editor user."""
         user_repo = UserRepository()
         email = f"editor_{suffix}{uuid.uuid4().hex[:8]}@example.com"
@@ -151,7 +148,9 @@ class TestGraphsAPI:
         await async_db_session.commit()
         return editor
 
-    async def _create_admin_user(self, async_db_session: AsyncSession, suffix: str = ""):
+    async def _create_admin_user(
+        self, async_db_session: AsyncSession, suffix: str = ""
+    ):
         """Helper to create and commit an admin user."""
         user_repo = UserRepository()
         email = f"admin_{suffix}{uuid.uuid4().hex[:8]}@example.com"
@@ -164,7 +163,9 @@ class TestGraphsAPI:
         await async_db_session.commit()
         return admin
 
-    async def _create_viewer_user(self, async_db_session: AsyncSession, suffix: str = ""):
+    async def _create_viewer_user(
+        self, async_db_session: AsyncSession, suffix: str = ""
+    ):
         """Helper to create and commit a viewer user."""
         user_repo = UserRepository()
         email = f"viewer_{suffix}{uuid.uuid4().hex[:8]}@example.com"
@@ -296,7 +297,10 @@ class TestGraphsAPI:
         assert len(data) >= 2
 
     async def test_create_graph_admin_success(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test creating graph as admin (success)."""
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
@@ -379,7 +383,10 @@ class TestGraphsAPI:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
     async def test_get_graph_by_id(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test getting graph by ID."""
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
@@ -416,8 +423,8 @@ class TestGraphsAPI:
         self, async_client: AsyncClient, async_db_session: AsyncSession
     ) -> None:
         """Graph on dashboard A should not be accessible from user with access only to dashboard B."""
-        from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.db.repositories.access_repo import AccessRepository
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
 
         # Create two dashboards
         dashboard_repo = DashboardRepository()
@@ -479,7 +486,10 @@ class TestGraphsAPI:
         await async_db_session.flush()
 
         # Login as user B (has access only to dashboard B)
-        token_b = create_access_token({"user_id": str(user_b.id), "email": user_b.email})
+        token_b = create_access_token({
+            "user_id": str(user_b.id),
+            "email": user_b.email,
+        })
         async_client.headers = {"Authorization": f"Bearer {token_b}"}
 
         # User B tries to access graph from dashboard A -> should get 403
@@ -487,7 +497,10 @@ class TestGraphsAPI:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
         # Login as user A (has access to dashboard A) -> should get 200
-        token_a = create_access_token({"user_id": str(user_a.id), "email": user_a.email})
+        token_a = create_access_token({
+            "user_id": str(user_a.id),
+            "email": user_a.email,
+        })
         async_client.headers = {"Authorization": f"Bearer {token_a}"}
 
         response = await async_client.get(f"/graphs/{graph.id}")
@@ -509,8 +522,8 @@ class TestGraphsAPI:
     ) -> None:
         """Test that updating graph requires admin role."""
         # Create viewer user and dashboard
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository()
         viewer = await user_repo.create(
@@ -553,7 +566,10 @@ class TestGraphsAPI:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
     async def test_update_graph_admin_success(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test updating graph as admin (success)."""
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
@@ -592,8 +608,8 @@ class TestGraphsAPI:
     ) -> None:
         """Test that deleting graph requires admin role."""
         # Create viewer user and dashboard
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository()
         viewer = await user_repo.create(
@@ -633,7 +649,10 @@ class TestGraphsAPI:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
     async def test_delete_graph_admin_success(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        test_user: dict,
     ) -> None:
         """Test deleting graph as admin (success)."""
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
@@ -814,7 +833,6 @@ class TestGraphsAPI:
             await _delete_committed_graph(async_session_maker, dashboard_id, name)
 
 
-
 class TestGraphConfigRoundTrip:
     """A declared graph ``config`` survives create -- read -- update -- read over HTTP.
 
@@ -912,19 +930,17 @@ class TestGraphConfigRoundTrip:
         """
         assert frozenset(GraphConfigDict.__annotations__) == EXPECTED_GRAPH_CONFIG_KEYS
         assert frozenset(GraphConfigModel.model_fields) == EXPECTED_GRAPH_CONFIG_KEYS
-        assert EXPECTED_GRAPH_CONFIG_KEYS - RESERVED_GRAPH_CONFIG_KEYS == frozenset(
-            {
-                "x",
-                "y",
-                "color",
-                "metrics",
-                "orientation",
-                "barmode",
-                "title",
-                "showlegend",
-                "layout",
-            }
-        )
+        assert EXPECTED_GRAPH_CONFIG_KEYS - RESERVED_GRAPH_CONFIG_KEYS == frozenset({
+            "x",
+            "y",
+            "color",
+            "metrics",
+            "orientation",
+            "barmode",
+            "title",
+            "showlegend",
+            "layout",
+        })
         assert frozenset(GraphConfigModel.model_fields) == frozenset(
             GraphConfigDict.__annotations__
         )
@@ -1066,9 +1082,10 @@ class TestGraphCreateThroughServicePath:
 
             # The request's session is not the proof of durability: a fresh
             # session, independent of the request's, must see the committed row.
-            assert await _count_committed_graphs(
-                async_session_maker, dashboard_id, name
-            ) == 1
+            assert (
+                await _count_committed_graphs(async_session_maker, dashboard_id, name)
+                == 1
+            )
         finally:
             await _delete_committed_graph(async_session_maker, dashboard_id, name)
 
@@ -1087,7 +1104,9 @@ class TestDashboardGraphCreateAudience:
 
     @pytest.mark.asyncio
     async def test_granted_editor_can_create_on_their_dashboard(
-        self, async_client: AsyncClient, async_db_session: AsyncSession,
+        self,
+        async_client: AsyncClient,
+        async_db_session: AsyncSession,
         async_session_maker,
     ) -> None:
         """A non-admin editor holding an ``admin`` grant on the dashboard succeeds."""
@@ -1142,15 +1161,18 @@ class TestDashboardGraphCreateAudience:
                 headers={"Authorization": f"Bearer {token}"},
             )
             assert response.status_code == status.HTTP_201_CREATED
-            assert await _count_committed_graphs(
-                async_session_maker, dashboard_id, name
-            ) == 1
+            assert (
+                await _count_committed_graphs(async_session_maker, dashboard_id, name)
+                == 1
+            )
         finally:
             await _delete_committed_graph(async_session_maker, dashboard_id, name)
 
     @pytest.mark.asyncio
     async def test_no_grant_on_dashboard_is_refused(
-        self, async_client: AsyncClient, async_db_session: AsyncSession,
+        self,
+        async_client: AsyncClient,
+        async_db_session: AsyncSession,
         async_session_maker,
     ) -> None:
         """A caller with an admin grant on A is still refused on B with no grant."""
@@ -1213,9 +1235,10 @@ class TestDashboardGraphCreateAudience:
             )
             assert response.status_code == status.HTTP_403_FORBIDDEN
             assert response.json()["code"] == ErrorCode.PERMISSION_DENIED.value
-            assert await _count_committed_graphs(
-                async_session_maker, dashboard_b_id, name
-            ) == 0
+            assert (
+                await _count_committed_graphs(async_session_maker, dashboard_b_id, name)
+                == 0
+            )
         finally:
             await _delete_committed_graph(async_session_maker, dashboard_b_id, name)
             await _delete_committed_graph(
@@ -1224,8 +1247,11 @@ class TestDashboardGraphCreateAudience:
 
     @pytest.mark.asyncio
     async def test_administrator_bypass_survives(
-        self, authenticated_client: AsyncClient, async_db_session: AsyncSession,
-        async_session_maker, test_user: dict,
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session: AsyncSession,
+        async_session_maker,
+        test_user: dict,
     ) -> None:
         """An administrator with no grant row still creates (the bypass must survive)."""
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
@@ -1255,8 +1281,9 @@ class TestDashboardGraphCreateAudience:
                 },
             )
             assert response.status_code == status.HTTP_201_CREATED
-            assert await _count_committed_graphs(
-                async_session_maker, dashboard_id, name
-            ) == 1
+            assert (
+                await _count_committed_graphs(async_session_maker, dashboard_id, name)
+                == 1
+            )
         finally:
             await _delete_committed_graph(async_session_maker, dashboard_id, name)

@@ -74,26 +74,42 @@ from mkobi.utils.exceptions import ErrorCode
 
 # The declared field set of each route-facing request model. Listed explicitly
 # so the positive guards fail loudly if a model gains or loses a field.
-DECLARED_GRAPH_CREATE_KEYS: frozenset[str] = frozenset(
-    {"name", "type", "dashboard_id", "config", "dimensions", "metrics"}
-)
-DECLARED_GRAPH_UPDATE_KEYS: frozenset[str] = frozenset(
-    {"name", "type", "config", "dimensions", "metrics"}
-)
-DECLARED_DASHBOARD_CREATE_KEYS: frozenset[str] = frozenset(
-    {"name", "description", "config", "layout_id"}
-)
-DECLARED_DASHBOARD_UPDATE_KEYS: frozenset[str] = frozenset(
-    {"name", "description", "config", "layout_id"}
-)
+DECLARED_GRAPH_CREATE_KEYS: frozenset[str] = frozenset({
+    "name",
+    "type",
+    "dashboard_id",
+    "config",
+    "dimensions",
+    "metrics",
+})
+DECLARED_GRAPH_UPDATE_KEYS: frozenset[str] = frozenset({
+    "name",
+    "type",
+    "config",
+    "dimensions",
+    "metrics",
+})
+DECLARED_DASHBOARD_CREATE_KEYS: frozenset[str] = frozenset({
+    "name",
+    "description",
+    "config",
+    "layout_id",
+})
+DECLARED_DASHBOARD_UPDATE_KEYS: frozenset[str] = frozenset({
+    "name",
+    "description",
+    "config",
+    "layout_id",
+})
 DECLARED_LAYOUT_CREATE_KEYS: frozenset[str] = frozenset({"name", "definition"})
 DECLARED_LAYOUT_UPDATE_KEYS: frozenset[str] = frozenset({"name", "definition"})
 DECLARED_USER_CREATE_KEYS: frozenset[str] = frozenset({"email", "password", "role"})
 DECLARED_USER_UPDATE_KEYS: frozenset[str] = frozenset({"role"})
 DECLARED_USER_UPDATE_ACTIVE_KEYS: frozenset[str] = frozenset({"is_active"})
-DECLARED_PROCESSING_CONFIG_UPDATE_KEYS: frozenset[str] = frozenset(
-    {"settings", "metric_agg"}
-)
+DECLARED_PROCESSING_CONFIG_UPDATE_KEYS: frozenset[str] = frozenset({
+    "settings",
+    "metric_agg",
+})
 
 # Minimal valid bodies for the routes, one key short of a fully-populated
 # payload so a single illegal key can be added without a schema error masking
@@ -341,34 +357,31 @@ class TestDeclaredKeysStillAccepted:
 
     def test_t6_graph_update_accepts_declared_keys(self) -> None:
         """T6: every declared ``GraphUpdate`` key still validates."""
-        model = GraphUpdate.model_validate(
-            {
-                "name": "Updated",
-                "type": "line",
-                "config": {},
-                "dimensions": ["category"],
-                "metrics": ["revenue"],
-            }
-        )
+        model = GraphUpdate.model_validate({
+            "name": "Updated",
+            "type": "line",
+            "config": {},
+            "dimensions": ["category"],
+            "metrics": ["revenue"],
+        })
         assert set(type(model).model_fields) == DECLARED_GRAPH_UPDATE_KEYS
 
     def test_t7_dashboard_update_accepts_declared_keys(self) -> None:
         """T7: every declared ``DashboardUpdate`` key still validates."""
-        model = DashboardUpdate.model_validate(
-            {
-                "name": "Updated",
-                "description": "Updated description",
-                "config": {"graph_types": ["bar"]},
-                "layout_id": "550e8400-e29b-41d4-a716-446655440001",
-            }
-        )
+        model = DashboardUpdate.model_validate({
+            "name": "Updated",
+            "description": "Updated description",
+            "config": {"graph_types": ["bar"]},
+            "layout_id": "550e8400-e29b-41d4-a716-446655440001",
+        })
         assert set(type(model).model_fields) == DECLARED_DASHBOARD_UPDATE_KEYS
 
     def test_t8_processing_config_update_accepts_declared_keys(self) -> None:
         """T8: every declared ``ProcessingConfigUpdate`` key still validates."""
-        model = ProcessingConfigUpdate.model_validate(
-            {"settings": {"loader": "L"}, "metric_agg": "sum"}
-        )
+        model = ProcessingConfigUpdate.model_validate({
+            "settings": {"loader": "L"},
+            "metric_agg": "sum",
+        })
         assert set(type(model).model_fields) == DECLARED_PROCESSING_CONFIG_UPDATE_KEYS
 
     def test_t19_dashboard_create_accepts_declared_keys(self) -> None:
@@ -523,37 +536,36 @@ class TestGraphConfigNestedVocabulary:
 
     def test_declared_config_keys_are_accepted_at_create(self) -> None:
         """Every client-read ``config`` key validates on ``GraphCreate``."""
-        model = GraphCreate.model_validate(
-            {
-                **VALID_GRAPH_CREATE,
-                "config": {
-                    "x": "month",
-                    "color": "brand",
-                    "metrics": ["sales"],
-                    "orientation": "h",
-                    "barmode": "stack",
-                    "showlegend": True,
-                },
-            }
-        )
+        model = GraphCreate.model_validate({
+            **VALID_GRAPH_CREATE,
+            "config": {
+                "x": "month",
+                "color": "brand",
+                "metrics": ["sales"],
+                "orientation": "h",
+                "barmode": "stack",
+                "showlegend": True,
+            },
+        })
         assert model.config["metrics"] == ["sales"]
         assert model.config["orientation"] == "h"
         assert model.config["barmode"] == "stack"
 
     def test_declared_config_keys_are_accepted_at_update(self) -> None:
         """Every client-read ``config`` key validates on ``GraphUpdate``."""
-        model = GraphUpdate.model_validate(
-            {"config": {"x": "month", "metrics": ["sales"], "barmode": "group"}}
-        )
+        model = GraphUpdate.model_validate({
+            "config": {"x": "month", "metrics": ["sales"], "barmode": "group"}
+        })
         assert model.config is not None
         assert model.config["barmode"] == "group"
 
     def test_undeclared_config_key_is_refused_at_create(self) -> None:
         """A key inside ``config`` that is not declared fails on create."""
         with pytest.raises(ValidationError) as exc_info:
-            GraphCreate.model_validate(
-                {**VALID_GRAPH_CREATE, "config": {"x": "month", "bogus": 1}}
-            )
+            GraphCreate.model_validate({
+                **VALID_GRAPH_CREATE,
+                "config": {"x": "month", "bogus": 1},
+            })
         assert "bogus" in str(exc_info.value)
 
     def test_undeclared_config_key_is_refused_at_update(self) -> None:
@@ -663,7 +675,9 @@ class TestNestedAndReadShapesStayTolerant:
         # ``DashboardFilterConfig`` keeps the operator keys on the element.
         assert filters[0].model_dump()["options"] == ["2025", "2026"]
         assert filters[0].model_dump()["default"] == "2026"
-        assert model.config.aggregations == _DASHBOARD_CREATE_NESTED_CONFIG["aggregations"]
+        assert (
+            model.config.aggregations == _DASHBOARD_CREATE_NESTED_CONFIG["aggregations"]
+        )
         assert model.config.charts == _DASHBOARD_CREATE_NESTED_CONFIG["charts"]
 
         # The serialised write body still validates on the way back in.
@@ -673,9 +687,10 @@ class TestNestedAndReadShapesStayTolerant:
 
     def test_t26_layout_create_round_trips_definition(self) -> None:
         """T26: an arbitrary nested ``definition`` map validates and round-trips."""
-        model = LayoutCreate.model_validate(
-            {**VALID_LAYOUT_CREATE, "definition": _STORED_LAYOUT_DEFINITION}
-        )
+        model = LayoutCreate.model_validate({
+            **VALID_LAYOUT_CREATE,
+            "definition": _STORED_LAYOUT_DEFINITION,
+        })
         assert model.definition == _STORED_LAYOUT_DEFINITION
 
         revalidated = LayoutCreate.model_validate(model.model_dump(mode="json"))
@@ -691,4 +706,3 @@ class TestNestedAndReadShapesStayTolerant:
         assert "owner_id" not in read.model_dump()
         # An undeclared config key is ignored, not rejected.
         assert "presentation" not in read.config.model_dump()
-

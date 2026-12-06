@@ -77,7 +77,10 @@ async def create_user_endpoint(
 
     try:
         user = await user_service.create_user(
-            email=user_data.email, password=user_data.password, role=user_data.role, db=db
+            email=user_data.email,
+            password=user_data.password,
+            role=user_data.role,
+            db=db,
         )
         return user
     except ValueError as e:

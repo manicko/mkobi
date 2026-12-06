@@ -20,6 +20,7 @@ dashboard each test grants.
 """
 
 import inspect
+from datetime import UTC
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -36,8 +37,6 @@ from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.dashboard import DashboardSummary
 from mkobi.models.enums import DashboardPermission, GraphType, UserRole
 from mkobi.models.user import UserRead
-from datetime import UTC
-
 
 #: The collection is read page by page; this bounds a traversal so a route that
 #: stops shortening its pages fails instead of looping forever.

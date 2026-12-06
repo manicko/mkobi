@@ -78,8 +78,7 @@ def _reproducible_epoch() -> int | None:
         return int(raw)
     except ValueError as exc:
         raise ValueError(
-            "SOURCE_DATE_EPOCH must be an integer number of seconds, "
-            f"got {raw!r}"
+            f"SOURCE_DATE_EPOCH must be an integer number of seconds, got {raw!r}"
         ) from exc
 
 

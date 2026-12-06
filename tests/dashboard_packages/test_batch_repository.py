@@ -14,11 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.config import ManagedBatchSettings
 from mkobi.db.models.dashboard import Dashboard
-from mkobi.db.models.user import User
 from mkobi.db.models.ingestion_batch import (
     IngestionBatch as Batch,
     IngestionBatchMember as Member,
 )
+from mkobi.db.models.user import User
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
 from mkobi.models.enums import (
     ErrorCode,
@@ -82,7 +82,8 @@ async def _blocked_contender[ResultT](
 
 
 async def _wait_for_database_deadline(
-    maker: async_sessionmaker[AsyncSession], deadline: datetime,
+    maker: async_sessionmaker[AsyncSession],
+    deadline: datetime,
 ) -> None:
     """Wait until the database clock reaches the old committed lease deadline."""
     async with maker() as observer, asyncio.timeout(5):
@@ -214,7 +215,9 @@ async def test_two_sessions_claim_exactly_once(batch_case):
         winner = await repo.claim_execution(admission.id, 1, settings, first)
         assert winner is not None
         async with _blocked_contender(
-            maker, first, second,
+            maker,
+            first,
+            second,
             lambda: repo.claim_execution(admission.id, 1, settings, second),
         ) as task:
             await first.commit()
@@ -336,7 +339,9 @@ async def test_renewal_defeats_stale_revoke_then_revocation_defeats_late_renewal
         assert await repo.renew_execution(claim, 300, renewer)
         await _wait_for_database_deadline(maker, stale.lease_deadline)
         async with _blocked_contender(
-            maker, renewer, reconciler,
+            maker,
+            renewer,
+            reconciler,
             lambda: repo.revoke_and_redeliver(stale, settings, reconciler),
         ) as task:
             await renewer.commit()
@@ -361,7 +366,9 @@ async def test_renewal_defeats_stale_revoke_then_revocation_defeats_late_renewal
         expired = observation(expired_row)
         # The contender sees the last committed live lease and waits on this lock.
         async with _blocked_contender(
-            maker, reconciler, renewer,
+            maker,
+            reconciler,
+            renewer,
             lambda: repo.renew_execution(claim, 300, renewer),
         ) as task:
             assert await repo.revoke_and_redeliver(expired, settings, reconciler)
@@ -650,16 +657,26 @@ async def test_bounded_scan_cursor_moves_beyond_protected_first_row(batch_case):
         cursor = (first[0].updated_at, first[0].id)
         assert await repo.cleanup_candidates(db, limit=1, after=cursor) == []
 
+
 async def test_admission_post_mutex_fence_is_exact_member_and_deadline(batch_case):
     maker, repo, admission, _ = batch_case
     async with maker() as db:
         assert await repo.admission_is_live(admission.id, admission.members[0].id, db)
         assert not await repo.admission_is_live(admission.id, uuid4(), db)
-        assert await repo.record_uploaded_member(admission.id, admission.members[0].id, 10, db)
-        assert not await repo.admission_is_live(admission.id, admission.members[0].id, db)
-        await db.execute(update(Batch).where(Batch.id == admission.id)
-            .values(admission_deadline=func.clock_timestamp() - timedelta(seconds=1)))
-        assert not await repo.admission_is_live(admission.id, admission.members[1].id, db)
+        assert await repo.record_uploaded_member(
+            admission.id, admission.members[0].id, 10, db
+        )
+        assert not await repo.admission_is_live(
+            admission.id, admission.members[0].id, db
+        )
+        await db.execute(
+            update(Batch)
+            .where(Batch.id == admission.id)
+            .values(admission_deadline=func.clock_timestamp() - timedelta(seconds=1))
+        )
+        assert not await repo.admission_is_live(
+            admission.id, admission.members[1].id, db
+        )
         await db.rollback()
 
 
@@ -671,13 +688,21 @@ async def test_cleanup_renewal_cannot_revive_expired_or_replaced_claim(batch_cas
         claim = await repo.claim_cleanup(admission.id, 120, db)
         assert claim is not None and await repo.renew_cleanup(claim, 120, db)
         await db.commit()
-        await db.execute(update(Batch).where(Batch.id == admission.id)
-            .values(cleanup_deadline=func.clock_timestamp() - timedelta(seconds=1)))
+        await db.execute(
+            update(Batch)
+            .where(Batch.id == admission.id)
+            .values(cleanup_deadline=func.clock_timestamp() - timedelta(seconds=1))
+        )
         await db.commit()
         assert not await repo.renew_cleanup(claim, 120, db)
         expired = await repo.get(admission.id, db)
-        replacement = await repo.claim_cleanup(admission.id, 120, db,
-            observed_token=expired.cleanup_token, observed_deadline=expired.cleanup_deadline)
+        replacement = await repo.claim_cleanup(
+            admission.id,
+            120,
+            db,
+            observed_token=expired.cleanup_token,
+            observed_deadline=expired.cleanup_deadline,
+        )
         assert replacement is not None
         assert not await repo.renew_cleanup(claim, 120, db)
         assert await repo.renew_cleanup(replacement, 120, db)

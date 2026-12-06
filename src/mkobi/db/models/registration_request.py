@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address
 from typing import TYPE_CHECKING
-from uuid import uuid4, UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     DateTime,

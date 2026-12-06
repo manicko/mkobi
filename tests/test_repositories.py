@@ -1,11 +1,11 @@
 """Tests for database repositories."""
 
-
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, text
 
+from mkobi.data.storage.manager import StorageManager
 from mkobi.db.models import Dashboard, DashboardAccess
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
@@ -14,14 +14,13 @@ from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.layout_repo import LayoutRepository
 from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.data.storage.manager import StorageManager
 from mkobi.models.enums import (
     DashboardPermission,
+    ErrorCode,
     FilterType,
     GraphType,
     UserRole,
 )
-from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
 
 
@@ -98,9 +97,7 @@ class TestUserRepository:
         )
         await async_db_session.flush()
 
-        updated = await repo.update(
-            user.id, db=async_db_session, role=UserRole.EDITOR
-        )
+        updated = await repo.update(user.id, db=async_db_session, role=UserRole.EDITOR)
         await async_db_session.flush()
 
         assert updated.role == UserRole.EDITOR
@@ -410,7 +407,9 @@ class TestGraphRepository:
 
         assert returned_ids == sorted(created_ids)[:2]
 
-    async def test_get_by_name_and_dashboard(self, async_db_session, test_user: dict) -> None:
+    async def test_get_by_name_and_dashboard(
+        self, async_db_session, test_user: dict
+    ) -> None:
         """Test getting graph by name and dashboard ID."""
         dashboard_repo = DashboardRepository()
         dashboard = await dashboard_repo.create(
@@ -521,7 +520,9 @@ class TestFilterRepository:
         )
         await async_db_session.flush()
 
-        retrieved = await filter_repo.get_by_name("unique_filter_name", async_db_session)
+        retrieved = await filter_repo.get_by_name(
+            "unique_filter_name", async_db_session
+        )
         assert retrieved is not None
         assert retrieved.id == filter_obj.id
         assert retrieved.name == "unique_filter_name"
@@ -606,7 +607,9 @@ class TestLayoutRepository:
         )
         await async_db_session.flush()
 
-        retrieved = await layout_repo.get_by_name("unique_layout_name", async_db_session)
+        retrieved = await layout_repo.get_by_name(
+            "unique_layout_name", async_db_session
+        )
         assert retrieved is not None
         assert retrieved.id == layout.id
         assert retrieved.name == "unique_layout_name"
@@ -666,7 +669,9 @@ class TestAccessRepository:
         )
         assert permission == DashboardPermission.EDIT
 
-    async def test_check_access_no_access(self, async_db_session, test_user: dict) -> None:
+    async def test_check_access_no_access(
+        self, async_db_session, test_user: dict
+    ) -> None:
         """Test checking access when user has no access to dashboard."""
         dashboard_repo = DashboardRepository()
         dashboard = await dashboard_repo.create(
@@ -731,7 +736,9 @@ class TestAccessRepository:
         )
         assert permission_after is None
 
-    async def test_revoke_access_not_found(self, async_db_session, test_user: dict) -> None:
+    async def test_revoke_access_not_found(
+        self, async_db_session, test_user: dict
+    ) -> None:
         """Test revoking access when no access record exists."""
         dashboard_repo = DashboardRepository()
         dashboard = await dashboard_repo.create(
@@ -1139,9 +1146,7 @@ class TestAggregatedDataFilterNullArms:
     / ``count_dims_values`` must all treat the null identity consistently.
     """
 
-    async def _seed_null_and_empty(
-        self, async_db_session
-    ) -> tuple[object, object]:
+    async def _seed_null_and_empty(self, async_db_session) -> tuple[object, object]:
         """Store one JSON-null row and one empty-string row for a fresh graph."""
         dashboard = await DashboardRepository().create(
             db=async_db_session,
@@ -1292,7 +1297,6 @@ class TestAggregatedDataFilterNullArms:
             db=async_db_session,
         )
         assert count == 1
-
 
 
 class TestAggregatedDataRepositoryWriteSurface:

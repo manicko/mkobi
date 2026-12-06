@@ -28,9 +28,7 @@ from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, UserRole
 
 
-async def _impersonate(
-    async_client: AsyncClient, user: User
-) -> None:
+async def _impersonate(async_client: AsyncClient, user: User) -> None:
     """Point the client at one explicit caller, replacing any inherited header."""
     token = create_access_token({"user_id": str(user.id), "email": user.email})
     async_client.headers.update({"Authorization": f"Bearer {token}"})
@@ -58,9 +56,7 @@ async def _dashboard_access_row_exists(
         await verify.close()
 
 
-async def _cleanup(
-    session, dashboard_id, user_id
-) -> None:
+async def _cleanup(session, dashboard_id, user_id) -> None:
     """Delete the rows the endpoint committed. A production commit is durable here."""
     await session.execute(
         delete(DashboardAccess).where(DashboardAccess.dashboard_id == dashboard_id)
@@ -75,7 +71,10 @@ class TestGrantDashboardAccessEndpoint:
 
     @pytest.mark.asyncio
     async def test_grant_twice_returns_200_and_the_same_body(
-        self, authenticated_client: AsyncClient, async_db_session, async_session_maker,
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
         test_user: dict,
     ) -> None:
         """The identical request twice returns 200 and the first body, one row."""
@@ -137,7 +136,10 @@ class TestGrantDashboardAccessEndpoint:
 
     @pytest.mark.asyncio
     async def test_grant_twice_is_neither_500_nor_409(
-        self, authenticated_client: AsyncClient, async_db_session, async_session_maker,
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
         test_user: dict,
     ) -> None:
         """Stated negatively on purpose: pins the idempotent-200 contract."""
@@ -297,7 +299,9 @@ class TestGrantAccessAudience:
         await async_db_session.flush()
 
         await _impersonate(async_client, caller)
-        assert not await _dashboard_access_row_exists(async_session_maker, caller.id, dashboard.id)
+        assert not await _dashboard_access_row_exists(
+            async_session_maker, caller.id, dashboard.id
+        )
 
         body = {
             "user_id": str(target.id),
@@ -310,7 +314,9 @@ class TestGrantAccessAudience:
                 f"/dashboards/{dashboard.id}/access", json=body
             )
             assert response.status_code == 200
-            assert await _dashboard_access_row_exists(async_session_maker, target.id, dashboard.id)
+            assert await _dashboard_access_row_exists(
+                async_session_maker, target.id, dashboard.id
+            )
         finally:
             await _cleanup(async_db_session, dashboard.id, owner.id)
             await _cleanup(async_db_session, uuid4(), caller.id)
@@ -374,7 +380,9 @@ class TestGrantAccessAudience:
                 f"/dashboards/{dashboard.id}/access", json=body
             )
             assert response.status_code == 200
-            assert await _dashboard_access_row_exists(async_session_maker, target.id, dashboard.id)
+            assert await _dashboard_access_row_exists(
+                async_session_maker, target.id, dashboard.id
+            )
         finally:
             await _cleanup(async_db_session, dashboard.id, other.id)
             await _cleanup(async_db_session, uuid4(), caller.id)
@@ -516,7 +524,10 @@ class TestGrantPermissionVocabularyAtTheBoundary:
 
     @pytest.mark.asyncio
     async def test_read_alias_is_rejected_and_writes_no_row(
-        self, authenticated_client: AsyncClient, async_db_session, async_session_maker,
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
         test_user: dict,
     ) -> None:
         """``read`` is not a ``DashboardPermission`` value: 422 with no row written."""
@@ -556,7 +567,10 @@ class TestGrantPermissionVocabularyAtTheBoundary:
 
     @pytest.mark.asyncio
     async def test_write_alias_is_rejected_and_writes_no_row(
-        self, authenticated_client: AsyncClient, async_db_session, async_session_maker,
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
         test_user: dict,
     ) -> None:
         """``write`` is not a ``DashboardPermission`` value: 422 with no row written."""
@@ -596,7 +610,10 @@ class TestGrantPermissionVocabularyAtTheBoundary:
 
     @pytest.mark.asyncio
     async def test_alias_is_rejected_on_the_existing_row_path(
-        self, authenticated_client: AsyncClient, async_db_session, async_session_maker,
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
         test_user: dict,
     ) -> None:
         """On an existing row the alias is still 422 and the stored row is untouched."""
@@ -653,7 +670,10 @@ class TestGrantPermissionVocabularyAtTheBoundary:
 
     @pytest.mark.asyncio
     async def test_create_path_still_writes_the_owner_grant(
-        self, authenticated_client: AsyncClient, async_db_session, async_session_maker,
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
         test_user: dict,
     ) -> None:
         """The create path's owner-grant is a valid write and still lands."""
@@ -812,7 +832,6 @@ class TestListAccessAudience:
             await _cleanup(async_db_session, uuid4(), caller.id)
 
 
-
 class TestRevokeAccessAudience:
     """DELETE /dashboards/{id}/access/{user_id} enforces the ruled audience."""
 
@@ -858,7 +877,9 @@ class TestRevokeAccessAudience:
         # Commit so the pre-existing grant row is durable and visible to the
         # independent session below; the survival check needs a real stored row.
         await async_db_session.commit()
-        assert await _dashboard_access_row_exists(async_session_maker, target.id, dashboard.id)
+        assert await _dashboard_access_row_exists(
+            async_session_maker, target.id, dashboard.id
+        )
 
         await _impersonate(async_client, caller)
 
@@ -917,7 +938,9 @@ class TestRevokeAccessAudience:
         # Commit so the pre-existing grant row is durable and visible to the
         # independent session below; the survival check needs a real stored row.
         await async_db_session.commit()
-        assert await _dashboard_access_row_exists(async_session_maker, target.id, dashboard.id)
+        assert await _dashboard_access_row_exists(
+            async_session_maker, target.id, dashboard.id
+        )
 
         await _impersonate(async_client, caller)
 

@@ -19,7 +19,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from alembic import command
 from alembic.config import Config
 from sqlalchemy import CheckConstraint, func, inspect, select, text
 from sqlalchemy.engine import make_url
@@ -31,6 +30,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from alembic import command
 from mkobi.config import get_config
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
@@ -42,8 +42,11 @@ from mkobi.models.enums import DashboardPermission, EnvironmentEnum, GraphType, 
 
 _PREVIOUS_HEAD = "000000000005"
 _SUBJECT_REVISION = "000000000006"
-_VERSION_FILE = Path(__file__).resolve().parents[2] / "alembic" / "versions" / (
-    f"{_SUBJECT_REVISION}_relax_managed_batch_inventory_constraints.py"
+_VERSION_FILE = (
+    Path(__file__).resolve().parents[2]
+    / "alembic"
+    / "versions"
+    / (f"{_SUBJECT_REVISION}_relax_managed_batch_inventory_constraints.py")
 )
 
 _BATCHES = "ingestion_batches"
@@ -135,7 +138,9 @@ class SchemaFingerprint:
 
 def _migration_module() -> Any:
     """Load the revision as a module without running it through Alembic."""
-    spec = importlib.util.spec_from_file_location("batch_storage_revision", _VERSION_FILE)
+    spec = importlib.util.spec_from_file_location(
+        "batch_storage_revision", _VERSION_FILE
+    )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -201,7 +206,9 @@ async def _downgrade(migration: Config, target: str) -> None:
 
 async def _version(engine: AsyncEngine) -> str:
     async with engine.connect() as connection:
-        return str(await connection.scalar(text("SELECT version_num FROM alembic_version")))
+        return str(
+            await connection.scalar(text("SELECT version_num FROM alembic_version"))
+        )
 
 
 async def _check_definition(engine: AsyncEngine, table: str, name: str) -> str:
@@ -580,9 +587,7 @@ async def test_downgrade_refuses_lossy_inventory_without_any_change(
     async with _managed_database(_PREVIOUS_HEAD) as scratch:
         await _upgrade(scratch.migration, _SUBJECT_REVISION)
         if case == "inventory":
-            await _insert_batch(
-                scratch.maker, expected_members=65, member_count=65
-            )
+            await _insert_batch(scratch.maker, expected_members=65, member_count=65)
         else:
             await _insert_batch(
                 scratch.maker,
@@ -596,7 +601,9 @@ async def test_downgrade_refuses_lossy_inventory_without_any_change(
         with pytest.raises(RuntimeError) as refusal:
             await _downgrade(scratch.migration, _PREVIOUS_HEAD)
 
-        assert type(refusal.value).__name__ == module.IncompatibleDowngradeRefused.__name__
+        assert (
+            type(refusal.value).__name__ == module.IncompatibleDowngradeRefused.__name__
+        )
         message = str(refusal.value)
         assert offending_relation in message
         assert "No schema or data was changed" in message
@@ -616,14 +623,26 @@ async def test_downgrade_restores_the_original_expressions_on_compatible_rows() 
 
         await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
-        assert _unwrap_check(
-            await _check_definition(scratch.engine, _BATCHES, _BATCH_COUNT_CONSTRAINT)
-        ) == _BATCH_COUNT_EXPRESSION
-        assert _unwrap_check(
-            await _check_definition(scratch.engine, _MEMBERS, _MEMBER_ORDINAL_CONSTRAINT)
-        ) == _MEMBER_ORDINAL_EXPRESSION
+        assert (
+            _unwrap_check(
+                await _check_definition(
+                    scratch.engine, _BATCHES, _BATCH_COUNT_CONSTRAINT
+                )
+            )
+            == _BATCH_COUNT_EXPRESSION
+        )
+        assert (
+            _unwrap_check(
+                await _check_definition(
+                    scratch.engine, _MEMBERS, _MEMBER_ORDINAL_CONSTRAINT
+                )
+            )
+            == _MEMBER_ORDINAL_EXPRESSION
+        )
 
-        batch_id = await _insert_batch(scratch.maker, expected_members=3, member_count=3)
+        batch_id = await _insert_batch(
+            scratch.maker, expected_members=3, member_count=3
+        )
 
         await _downgrade(scratch.migration, _PREVIOUS_HEAD)
         assert await _version(scratch.engine) == _PREVIOUS_HEAD
@@ -636,7 +655,9 @@ async def test_downgrade_restores_the_original_expressions_on_compatible_rows() 
             == original_batch_definition
         )
         assert (
-            await _check_definition(scratch.engine, _MEMBERS, _MEMBER_ORDINAL_CONSTRAINT)
+            await _check_definition(
+                scratch.engine, _MEMBERS, _MEMBER_ORDINAL_CONSTRAINT
+            )
             == original_ordinal_definition
         )
         assert await _member_count(scratch.maker, batch_id) == 3
@@ -662,5 +683,7 @@ async def test_downgrade_restores_the_original_expressions_on_compatible_rows() 
 
         await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
-        assert (await _column(scratch.engine, _BATCHES, _POLICY_COLUMN))["nullable"] is True
+        assert (await _column(scratch.engine, _BATCHES, _POLICY_COLUMN))[
+            "nullable"
+        ] is True
         assert await _member_count(scratch.maker, batch_id) == 3

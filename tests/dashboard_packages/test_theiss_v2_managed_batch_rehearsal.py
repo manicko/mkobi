@@ -26,7 +26,6 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-
 from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
 from typing import Any
@@ -39,8 +38,10 @@ from sqlalchemy import func, select
 from mkobi.core.security import hash_password
 from mkobi.db.models.user import User
 from mkobi.models.enums import UserRole
-from tests.dashboard_packages import theiss_v2_managed_batch_rehearsal_stage as stage
-from tests.dashboard_packages import theiss_v2_managed_batch_rehearsal as rehearsal
+from tests.dashboard_packages import (
+    theiss_v2_managed_batch_rehearsal as rehearsal,
+    theiss_v2_managed_batch_rehearsal_stage as stage,
+)
 
 pytestmark = pytest.mark.usefixtures("setup_test_database")
 
@@ -73,10 +74,14 @@ async def rehearsal_admin(async_session_maker: Any) -> tuple[str, str]:
 
     email = f"rehearsal-admin-{uuid4().hex[:8]}@b06.example.com"
     async with async_session_maker() as db:
-        db.add(User(
-            email=email, password_hash=hash_password(REHEARSAL_PASSWORD),
-            role=UserRole.ADMIN, is_active=True,
-        ))
+        db.add(
+            User(
+                email=email,
+                password_hash=hash_password(REHEARSAL_PASSWORD),
+                role=UserRole.ADMIN,
+                is_active=True,
+            )
+        )
         await db.commit()
         stored = await db.scalar(select(User.password_hash).where(User.email == email))
     assert stored, "the rehearsal admin must exist after the commit"
@@ -93,12 +98,18 @@ def _unpooled_sessions() -> tuple[Any, Any]:
     every session open its own connection on the loop that uses it, so no
     connection outlives a session and ordering cannot matter.
     """
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from sqlalchemy.ext.asyncio import (
+        AsyncSession,
+        async_sessionmaker,
+        create_async_engine,
+    )
     from sqlalchemy.pool import NullPool
 
     from tests.conftest import TEST_ASYNC_DB_URL
 
-    engine = create_async_engine(TEST_ASYNC_DB_URL, poolclass=NullPool, pool_pre_ping=True)
+    engine = create_async_engine(
+        TEST_ASYNC_DB_URL, poolclass=NullPool, pool_pre_ping=True
+    )
     maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     return engine, maker
 
@@ -145,7 +156,6 @@ async def rehearsal_client(rehearsal_db: Any) -> AsyncIterator[AsyncClient]:
         app.dependency_overrides.pop(get_db_dependency, None)
 
 
-
 # --- One rehearsal observation shared by the read-only cases -----------------
 #
 # The candidate design (task 104). The two mutation cases below keep provisioning
@@ -190,8 +200,9 @@ class Observation:
     rehearsal: rehearsal.Rehearsal
 
 
-
-def rehearsal_snapshot(rehearsed: rehearsal.Rehearsal) -> tuple[rehearsal.Rehearsal, rehearsal.Rehearsal]:
+def rehearsal_snapshot(
+    rehearsed: rehearsal.Rehearsal,
+) -> tuple[rehearsal.Rehearsal, rehearsal.Rehearsal]:
     """Detach one private snapshot of a rehearsal for the read-only cases.
 
     The record is rebuilt through ``dataclasses.replace`` and its own field kinds
@@ -206,11 +217,15 @@ def rehearsal_snapshot(rehearsed: rehearsal.Rehearsal) -> tuple[rehearsal.Rehear
         rehearsed,
         snapshot_after_cancel={
             **rehearsed.snapshot_after_cancel,
-            "rows_per_chart": _chart_copy(rehearsed.snapshot_after_cancel["rows_per_chart"]),
+            "rows_per_chart": _chart_copy(
+                rehearsed.snapshot_after_cancel["rows_per_chart"]
+            ),
         },
         snapshot_after_load={
             **rehearsed.snapshot_after_load,
-            "rows_per_chart": _chart_copy(rehearsed.snapshot_after_load["rows_per_chart"]),
+            "rows_per_chart": _chart_copy(
+                rehearsed.snapshot_after_load["rows_per_chart"]
+            ),
         },
     )
     return detached, detached
@@ -252,7 +267,10 @@ def assert_no_snapshot_escape(value: Any) -> None:
 
 
 def assert_no_shared_containers(
-    value: Any, *, live: Any, seen: frozenset[int] = frozenset(),
+    value: Any,
+    *,
+    live: Any,
+    seen: frozenset[int] = frozenset(),
 ) -> None:
     """Refuse a detached snapshot that shares a mutable node with the live run.
 
@@ -269,7 +287,9 @@ def assert_no_shared_containers(
         return
     live_nodes = {id(rehearsed) for rehearsed in _mutable_nodes(live)}
     for node in _mutable_nodes(value, seen):
-        assert node not in live_nodes, "the observation shares a mutable node with the live run"
+        assert node not in live_nodes, (
+            "the observation shares a mutable node with the live run"
+        )
 
 
 def _mutable_nodes(value: Any, seen: frozenset[int] = frozenset()) -> list[Any]:
@@ -314,15 +334,20 @@ async def _provision(
 
     async def drive(batch_id: str, generation: int) -> None:
         await run_ingestion_batch(
-            UUID(batch_id), generation, maker=maker, config=get_config(),
+            UUID(batch_id),
+            generation,
+            maker=maker,
+            config=get_config(),
         )
 
     try:
         started = clock()
         result = await rehearsal.rehearse(
             client,
-            username=admin[0], password=admin[1],
-            budgets=FAST_BUDGETS, deliver=drive,
+            username=admin[0],
+            password=admin[1],
+            budgets=FAST_BUDGETS,
+            deliver=drive,
             own_name=f"{rehearsal.OWNED_DASHBOARD_NAME} {admin[0]}",
         )
         stages.record("observation", clock() - started)
@@ -332,7 +357,6 @@ async def _provision(
         return result
     finally:
         await engine.dispose()
-
 
 
 # --- One rehearsal observation shared by the read-only cases -----------------
@@ -393,7 +417,9 @@ async def provisioned(
     observed, rendered = rehearsal_snapshot(source)
     assert_no_shared_containers(observed, live=live)
     stages.record("snapshot-escape", time.monotonic() - started)
-    detached = Detached(observation=Observation(observed=observed, rehearsal=rendered), live=live)
+    detached = Detached(
+        observation=Observation(observed=observed, rehearsal=rendered), live=live
+    )
     _SHARED_OBSERVATIONS[module] = detached
     return detached
 
@@ -410,7 +436,9 @@ def shared_observation(provisioned: Detached) -> Observation:
     return Observation(observed=observed, rehearsal=rendered)
 
 
-def fabricated_rehearsal(rehearsed: rehearsal.Rehearsal, batch_id: str) -> rehearsal.Rehearsal:
+def fabricated_rehearsal(
+    rehearsed: rehearsal.Rehearsal, batch_id: str
+) -> rehearsal.Rehearsal:
     """A rehearsal whose first publication names ``batch_id`` instead of its own.
 
     Built from the real record with one field changed, so a case that reads that
@@ -463,7 +491,7 @@ async def _retire_batches(result: rehearsal.Rehearsal, maker: Any) -> None:
 
     from mkobi.config import get_config
     from mkobi.db.models.ingestion_batch import IngestionBatch
-    from mkobi.models.enums import IngestionCleanupStatus, IngestionBatchStatus
+    from mkobi.models.enums import IngestionBatchStatus, IngestionCleanupStatus
     from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
 
     batch_ids = {
@@ -482,13 +510,16 @@ async def _retire_batches(result: rehearsal.Rehearsal, maker: Any) -> None:
 
     async def unfinished() -> list[UUID]:
         async with maker() as db:
-            rows = list(await db.scalars(
-                select(IngestionBatch.id).where(
-                    IngestionBatch.id.in_(batch_ids),
-                    IngestionBatch.status.in_(terminal),
-                    IngestionBatch.cleanup_status != IngestionCleanupStatus.COMPLETED,
+            rows = list(
+                await db.scalars(
+                    select(IngestionBatch.id).where(
+                        IngestionBatch.id.in_(batch_ids),
+                        IngestionBatch.status.in_(terminal),
+                        IngestionBatch.cleanup_status
+                        != IngestionCleanupStatus.COMPLETED,
+                    )
                 )
-            ))
+            )
         return rows
 
     for _attempt in range(5):
@@ -496,9 +527,11 @@ async def _retire_batches(result: rehearsal.Rehearsal, maker: Any) -> None:
         if not pending:
             break
         async with maker() as db:
-            own = list(await db.scalars(
-                select(IngestionBatch).where(IngestionBatch.id.in_(pending))
-            ))
+            own = list(
+                await db.scalars(
+                    select(IngestionBatch).where(IngestionBatch.id.in_(pending))
+                )
+            )
         for candidate in own:
             await reconciler.cleanup(candidate, maker)
         await asyncio.sleep(0)
@@ -506,9 +539,9 @@ async def _retire_batches(result: rehearsal.Rehearsal, maker: Any) -> None:
     remaining = await unfinished()
     async with maker() as db:
         total = await db.scalar(
-            select(func.count()).select_from(IngestionBatch).where(
-                IngestionBatch.id.in_(batch_ids)
-            )
+            select(func.count())
+            .select_from(IngestionBatch)
+            .where(IngestionBatch.id.in_(batch_ids))
         )
     assert int(total or 0) == len(batch_ids), "every rehearsal batch must still exist"
     assert not remaining, (
@@ -521,7 +554,8 @@ async def _retire_batches(result: rehearsal.Rehearsal, maker: Any) -> None:
 
 
 async def test_the_rehearsal_retires_its_own_batches(
-    rehearsed: rehearsal.Rehearsal, rehearsal_db: Any,
+    rehearsed: rehearsal.Rehearsal,
+    rehearsal_db: Any,
 ) -> None:
     """No rehearsal batch stays a cleanup candidate after the module finishes.
 
@@ -536,7 +570,7 @@ async def test_the_rehearsal_retires_its_own_batches(
     from sqlalchemy import func, select
 
     from mkobi.db.models.ingestion_batch import IngestionBatch
-    from mkobi.models.enums import IngestionCleanupStatus, IngestionBatchStatus
+    from mkobi.models.enums import IngestionBatchStatus, IngestionCleanupStatus
 
     batch_ids = {
         UUID(rehearsed.first.batch_id),
@@ -544,24 +578,28 @@ async def test_the_rehearsal_retires_its_own_batches(
         UUID(rehearsed.loaded.batch_id),
     }
     async with rehearsal_db() as db:
-        unfinished = list(await db.scalars(
-            select(IngestionBatch.id).where(
-                IngestionBatch.id.in_(batch_ids),
-                IngestionBatch.status.in_((
-                    IngestionBatchStatus.COMPLETED,
-                    IngestionBatchStatus.FAILED,
-                    IngestionBatchStatus.CANCELLED,
-                    IngestionBatchStatus.EXPIRED,
-                )),
-                IngestionBatch.cleanup_status != IngestionCleanupStatus.COMPLETED,
-            )
-        ))
-        total = await db.scalar(
-            select(func.count()).select_from(IngestionBatch).where(
-                IngestionBatch.id.in_(batch_ids)
+        unfinished = list(
+            await db.scalars(
+                select(IngestionBatch.id).where(
+                    IngestionBatch.id.in_(batch_ids),
+                    IngestionBatch.status.in_((
+                        IngestionBatchStatus.COMPLETED,
+                        IngestionBatchStatus.FAILED,
+                        IngestionBatchStatus.CANCELLED,
+                        IngestionBatchStatus.EXPIRED,
+                    )),
+                    IngestionBatch.cleanup_status != IngestionCleanupStatus.COMPLETED,
+                )
             )
         )
-    assert int(total or 0) == len(batch_ids), "every rehearsal batch must still exist to inspect"
+        total = await db.scalar(
+            select(func.count())
+            .select_from(IngestionBatch)
+            .where(IngestionBatch.id.in_(batch_ids))
+        )
+    assert int(total or 0) == len(batch_ids), (
+        "every rehearsal batch must still exist to inspect"
+    )
     assert unfinished == [], (
         "terminal rehearsal batches left as cleanup candidates; a later reconciler "
         "tick will spend its budget cleaning them"
@@ -569,7 +607,8 @@ async def test_the_rehearsal_retires_its_own_batches(
 
 
 async def test_a_later_reconciler_tick_is_not_slowed_by_the_rehearsal(
-    rehearsed: rehearsal.Rehearsal, rehearsal_db: Any,
+    rehearsed: rehearsal.Rehearsal,
+    rehearsal_db: Any,
 ) -> None:
     """The real tick stays far inside the worker loop's wall-clock budget.
 
@@ -600,7 +639,8 @@ async def test_a_later_reconciler_tick_is_not_slowed_by_the_rehearsal(
 
 
 async def test_two_distinct_members_publish(
-    shared_observation: Observation, async_session_maker: Any,
+    shared_observation: Observation,
+    async_session_maker: Any,
 ) -> None:
     """Both declared members complete and the publication serves their rows.
 
@@ -622,28 +662,36 @@ async def test_two_distinct_members_publish(
     assert first.published_revision == 1
 
     async with async_session_maker() as db:
-        members = list(await db.scalars(
-            select(IngestionBatchMember).where(
-                IngestionBatchMember.batch_id == UUID(first.batch_id)
+        members = list(
+            await db.scalars(
+                select(IngestionBatchMember).where(
+                    IngestionBatchMember.batch_id == UUID(first.batch_id)
+                )
             )
-        ))
-    assert sorted(member.status.value for member in members) == ["completed", "completed"]
+        )
+    assert sorted(member.status.value for member in members) == [
+        "completed",
+        "completed",
+    ]
     # Each member file carries both dates of the round, so each contributed two
     # eligible rows; a member that was declared but never uploaded counts zero.
     # The stored payload is the preparation object (row accounting plus its
     # blank-cell diagnostics), so the counts are read through the same seam the
     # batch status uses.
     counts = [member_counts_of(member.counts) for member in members]
-    assert sorted(
-        item.eligible_rows if item is not None else 0 for item in counts
-    ) == [2, 2], "each member carries both dates of the round"
+    assert sorted(item.eligible_rows if item is not None else 0 for item in counts) == [
+        2,
+        2,
+    ], "each member carries both dates of the round"
     assert {member.filename for member in members} == {
-        rehearsal.MEMBER_ONE[0], rehearsal.MEMBER_TWO[0],
+        rehearsal.MEMBER_ONE[0],
+        rehearsal.MEMBER_TWO[0],
     }
 
 
 async def test_cancel_leaves_the_published_generation_intact(
-    shared_observation: Observation, async_session_maker: Any,
+    shared_observation: Observation,
+    async_session_maker: Any,
 ) -> None:
     """Cancel publishes nothing: same revision, same rows, same aggregate rows.
 
@@ -674,15 +722,16 @@ async def test_cancel_leaves_the_published_generation_intact(
     # published would be visible.
     async with async_session_maker() as db:
         retained = await db.scalar(
-            select(func.count()).select_from(AggregatedData).where(
-                AggregatedData.dashboard_id == rehearsed.dashboard_id
-            )
+            select(func.count())
+            .select_from(AggregatedData)
+            .where(AggregatedData.dashboard_id == rehearsed.dashboard_id)
         )
     assert int(retained or 0) == 0, "the explicit clear must remove the aggregate rows"
 
 
 async def test_load_applies_only_its_observed_tuple_and_reconciles(
-    shared_observation: Observation, async_session_maker: Any,
+    shared_observation: Observation,
+    async_session_maker: Any,
 ) -> None:
     """The load accepts its own tuple, completes, and agrees with the query.
 
@@ -734,7 +783,8 @@ async def test_clear_bumps_the_reset_epoch_and_refuses_a_stale_generation(
 
 
 async def test_the_handoff_names_the_public_commands_for_the_dashboard(
-    shared_observation: Observation, tmp_path: Any,
+    shared_observation: Observation,
+    tmp_path: Any,
 ) -> None:
     """The B06 handoff carries sanitized evidence and the exact public calls.
 
@@ -747,7 +797,9 @@ async def test_the_handoff_names_the_public_commands_for_the_dashboard(
     rehearsed = shared_observation.rehearsal
     compose_path = tmp_path / stage.COMPOSE_FILE_NAME
     document = stage.handoff_document(
-        rehearsed, project=stage.DEFAULT_PROJECT, compose_path=compose_path,
+        rehearsed,
+        project=stage.DEFAULT_PROJECT,
+        compose_path=compose_path,
         base_url="http://rehearsal",
     )
     assert document["schema"] == stage.HANDOFF_SCHEMA
@@ -767,6 +819,7 @@ async def test_the_handoff_names_the_public_commands_for_the_dashboard(
     serialized = json.dumps(document)
     assert "password_hash" not in serialized
     assert "$2b$" not in serialized
+
 
 # --- The observation is detached, and the mutation lane is its own ------------
 
@@ -790,14 +843,16 @@ def _with_revision(observation: Observation, revision: int) -> Observation:
         rehearsal=replace(
             observation.rehearsal,
             query_after_clear=replace(
-                observation.rehearsal.query_after_clear, published_revision=revision,
+                observation.rehearsal.query_after_clear,
+                published_revision=revision,
             ),
         ),
     )
 
 
 def test_a_case_reads_its_own_detached_snapshot(
-    provisioned: Detached, shared_observation: Observation,
+    provisioned: Detached,
+    shared_observation: Observation,
 ) -> None:
     """The shared fixture hands out a private clone, and that clone still decides.
 
@@ -811,17 +866,24 @@ def test_a_case_reads_its_own_detached_snapshot(
     assert live_rows, "the real rehearsal must have served at least one chart"
     delivered = _read_rows(shared_observation)
     assert delivered is not live_rows
-    assert delivered is not provisioned.observation.observed.snapshot_after_load["rows_per_chart"]
+    assert (
+        delivered
+        is not provisioned.observation.observed.snapshot_after_load["rows_per_chart"]
+    )
     assert _read_revision(shared_observation) == 3
 
     first_chart = next(iter(delivered))
     delivered[first_chart] = -1
     try:
         assert not all(count > 0 for count in _read_rows(shared_observation).values())
-        assert all(count > 0 for count in live_rows.values()), "the live record is untouched"
+        assert all(count > 0 for count in live_rows.values()), (
+            "the live record is untouched"
+        )
         assert all(
             count > 0
-            for count in provisioned.observation.observed.snapshot_after_load["rows_per_chart"].values()
+            for count in provisioned.observation.observed.snapshot_after_load[
+                "rows_per_chart"
+            ].values()
         )
     finally:
         delivered[first_chart] = live_rows[first_chart]
@@ -831,7 +893,9 @@ def test_a_case_reads_its_own_detached_snapshot(
     assert _read_revision(shared_observation) == 3
 
 
-def test_a_wrong_observation_fails_the_same_readers(shared_observation: Observation) -> None:
+def test_a_wrong_observation_fails_the_same_readers(
+    shared_observation: Observation,
+) -> None:
     """An observation that is not the run's own still fails the readers it feeds.
 
     The tautology guard: the readers decide on the observation they are given, so a
@@ -843,7 +907,8 @@ def test_a_wrong_observation_fails_the_same_readers(shared_observation: Observat
         observed=replace(
             shared_observation.observed,
             snapshot_after_load={
-                **shared_observation.observed.snapshot_after_load, "rows_per_chart": {},
+                **shared_observation.observed.snapshot_after_load,
+                "rows_per_chart": {},
             },
         ),
     )
@@ -856,7 +921,9 @@ def test_a_wrong_observation_fails_the_same_readers(shared_observation: Observat
 
 
 async def test_a_failed_observation_still_retires_only_its_own_batches(
-    rehearsal_client: AsyncClient, rehearsal_admin: tuple[str, str], rehearsal_db: Any,
+    rehearsal_client: AsyncClient,
+    rehearsal_admin: tuple[str, str],
+    rehearsal_db: Any,
 ) -> None:
     """A failure after the observation still leaves no cleanup candidate behind.
 
@@ -884,26 +951,35 @@ async def test_a_failed_observation_still_retires_only_its_own_batches(
         UUID(result.loaded.batch_id),
     }
     async with rehearsal_db() as db:
-        surviving = set(await db.scalars(
-            select(IngestionBatch.id).where(IngestionBatch.id.in_(batch_ids))
-        ))
-        candidates = set(await db.scalars(
-            select(IngestionBatch.id).where(
-                IngestionBatch.id.in_(batch_ids),
-                IngestionBatch.cleanup_status != IngestionCleanupStatus.COMPLETED,
+        surviving = set(
+            await db.scalars(
+                select(IngestionBatch.id).where(IngestionBatch.id.in_(batch_ids))
             )
-        ))
-    assert surviving == batch_ids, "the failed case's batches must still exist to inspect"
+        )
+        candidates = set(
+            await db.scalars(
+                select(IngestionBatch.id).where(
+                    IngestionBatch.id.in_(batch_ids),
+                    IngestionBatch.cleanup_status != IngestionCleanupStatus.COMPLETED,
+                )
+            )
+        )
+    assert surviving == batch_ids, (
+        "the failed case's batches must still exist to inspect"
+    )
     assert candidates == set(), "the failed consumption left a cleanup candidate behind"
 
-    recovered, cleaned = await IngestionBatchReconciler(get_config()).tick(maker=rehearsal_db)
+    recovered, cleaned = await IngestionBatchReconciler(get_config()).tick(
+        maker=rehearsal_db
+    )
     assert (recovered, cleaned) == (0, 0), (
         "a leaked batch would be cleaned by the next real reconciler tick"
     )
 
 
 async def test_the_mutation_lane_provisions_its_own_rehearsal(
-    rehearsed: rehearsal.Rehearsal, provisioned: Detached,
+    rehearsed: rehearsal.Rehearsal,
+    provisioned: Detached,
 ) -> None:
     """The two mutation cases keep a rehearsal of their own, never the shared one.
 
@@ -915,7 +991,11 @@ async def test_the_mutation_lane_provisions_its_own_rehearsal(
     assert rehearsed is not shared
     assert rehearsed.dashboard_id != shared.dashboard_id
     assert {
-        rehearsed.first.batch_id, rehearsed.cancelled.batch_id, rehearsed.loaded.batch_id,
+        rehearsed.first.batch_id,
+        rehearsed.cancelled.batch_id,
+        rehearsed.loaded.batch_id,
     }.isdisjoint({
-        shared.first.batch_id, shared.cancelled.batch_id, shared.loaded.batch_id,
+        shared.first.batch_id,
+        shared.cancelled.batch_id,
+        shared.loaded.batch_id,
     })

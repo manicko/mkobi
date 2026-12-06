@@ -22,7 +22,6 @@ from mkobi.core.redis_client import (
     get_async_redis_client as _real_async_factory,
     get_redis_client as _real_sync_factory,
 )
-
 from mkobi.core.security import (
     are_tokens_revoked,
     is_token_revoked,
@@ -30,7 +29,6 @@ from mkobi.core.security import (
     revoke_all_user_tokens,
     revoke_token,
 )
-
 from tests.conftest import MockRedis
 
 
@@ -48,9 +46,7 @@ def clean_client_cache(monkeypatch):
     monkeypatch.setattr(
         redis_client_module, "get_async_redis_client", _real_async_factory
     )
-    monkeypatch.setattr(
-        redis_client_module, "get_redis_client", _real_sync_factory
-    )
+    monkeypatch.setattr(redis_client_module, "get_redis_client", _real_sync_factory)
     _real_async_factory.cache_clear()
     _real_sync_factory.cache_clear()
     yield
@@ -198,9 +194,7 @@ class TestPipelinedRevocation:
 
         redis = MockRedis()
         user_id = uuid4()
-        await revoke_all_user_tokens(
-            redis, user_id, access_ttl=900, refresh_ttl=604800
-        )
+        await revoke_all_user_tokens(redis, user_id, access_ttl=900, refresh_ttl=604800)
 
         assert await are_tokens_revoked(redis, None, user_id, authenticated_at=100) is True
         assert await are_tokens_revoked(redis, None, user_id, authenticated_at=10**18) is False

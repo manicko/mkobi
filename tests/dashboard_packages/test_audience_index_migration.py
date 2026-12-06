@@ -10,15 +10,14 @@ and refusal behaviour on disposable databases; no development data is touched.
 
 from __future__ import annotations
 
-import asyncio
 import ast
+import asyncio
 import importlib.util
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from alembic import command
 from alembic.config import Config
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import make_url
@@ -30,6 +29,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from alembic import command
 from mkobi.config import get_config
 from mkobi.db.starter import DatabaseStarter, DatabaseStarterConfig
 from mkobi.models.enums import EnvironmentEnum
@@ -41,8 +41,11 @@ _PARENT = "000000000002"
 _INDEX = "idx_aggregated_data_dashboard_graph_audience"
 _TABLE = "aggregated_data"
 _EXPRESSION = "(dims ->> 'audience')"
-_VERSION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / (
-    f"{_REVISION}_add_aggregate_audience_index.py"
+_VERSION = (
+    Path(__file__).resolve().parents[2]
+    / "alembic"
+    / "versions"
+    / (f"{_REVISION}_add_aggregate_audience_index.py")
 )
 
 
@@ -60,7 +63,9 @@ async def _insert_published_rows(maker: async_sessionmaker[AsyncSession]) -> Non
     dashboard_id, graph_id = uuid4(), uuid4()
     async with maker() as db:
         await db.execute(
-            text("INSERT INTO dashboards (id, name, config) VALUES (:id, :name, '{}'::jsonb)"),
+            text(
+                "INSERT INTO dashboards (id, name, config) VALUES (:id, :name, '{}'::jsonb)"
+            ),
             {"id": dashboard_id, "name": f"audience rehearsal {dashboard_id}"},
         )
         await db.execute(
@@ -104,12 +109,18 @@ async def _index_state(engine: AsyncEngine) -> dict[str, Any] | None:
         ).first()
     if row is None:
         return None
-    return {"indisvalid": bool(row[0]), "indisready": bool(row[1]), "indexdef": str(row[2])}
+    return {
+        "indisvalid": bool(row[0]),
+        "indisready": bool(row[1]),
+        "indexdef": str(row[2]),
+    }
 
 
 async def _version(engine: AsyncEngine) -> str:
     async with engine.connect() as connection:
-        return str(await connection.scalar(text("SELECT version_num FROM alembic_version")))
+        return str(
+            await connection.scalar(text("SELECT version_num FROM alembic_version"))
+        )
 
 
 async def _create_concurrently(engine: AsyncEngine, statement: str) -> None:
@@ -139,7 +150,11 @@ async def scratch_database() -> Any:
     """A disposable, uniquely named database at revision ``000000000002``."""
     config = get_config()
     name = "bidb_test_audienceidx" + uuid4().hex[:8]
-    url = make_url(config.DATABASE_URL).set(database=name).render_as_string(hide_password=False)
+    url = (
+        make_url(config.DATABASE_URL)
+        .set(database=name)
+        .render_as_string(hide_password=False)
+    )
     admin_url = (
         make_url(config.test_admin_database_url)
         .set(database=name)
@@ -242,14 +257,18 @@ async def test_upgrade_creates_a_valid_index_and_downgrade_removes_it(
     # PostgreSQL normalizes ``dims ->> 'audience'`` to ``dims ->> 'audience'::text``.
     assert "dims ->> 'audience'" in state["indexdef"]
     async with engine.connect() as connection:
-        indexes = await connection.run_sync(lambda c: inspect(c).get_indexes("aggregated_data"))
+        indexes = await connection.run_sync(
+            lambda c: inspect(c).get_indexes("aggregated_data")
+        )
     assert any(index["name"] == _INDEX for index in indexes)
     assert await _version(engine) == _REVISION
 
     await _downgrade(migration, _PARENT)
     assert await _index_state(engine) is None
     async with engine.connect() as connection:
-        indexes = await connection.run_sync(lambda c: inspect(c).get_indexes("aggregated_data"))
+        indexes = await connection.run_sync(
+            lambda c: inspect(c).get_indexes("aggregated_data")
+        )
     assert await _version(engine) == _PARENT
     # Every pre-existing index survives the reverse unchanged.
     assert {index["name"] for index in indexes} == {
@@ -299,7 +318,10 @@ async def test_populated_table_without_the_index_is_refused_by_the_typed_guard(
 
     with pytest.raises(RuntimeError) as refusal:
         await _upgrade(migration, _REVISION)
-    assert type(refusal.value).__name__ == module.AudienceIndexRequiresOutOfBandBuild.__name__
+    assert (
+        type(refusal.value).__name__
+        == module.AudienceIndexRequiresOutOfBandBuild.__name__
+    )
     message = str(refusal.value)
     assert "CREATE INDEX CONCURRENTLY" in message
     assert _INDEX in message
@@ -335,11 +357,16 @@ async def test_invalid_index_is_never_accepted(
         )
     state = await _index_state(engine)
     assert state is not None
-    assert state["indisvalid"] is False, "the failed concurrent build must leave an INVALID index"
+    assert state["indisvalid"] is False, (
+        "the failed concurrent build must leave an INVALID index"
+    )
 
     with pytest.raises(RuntimeError) as refusal:
         await _upgrade(migration, _REVISION)
-    assert type(refusal.value).__name__ == module.AudienceIndexRequiresOutOfBandBuild.__name__
+    assert (
+        type(refusal.value).__name__
+        == module.AudienceIndexRequiresOutOfBandBuild.__name__
+    )
     assert "INVALID" in str(refusal.value)
     # The version never advanced past the parent while the index stayed invalid.
     assert await _version(engine) == _PARENT

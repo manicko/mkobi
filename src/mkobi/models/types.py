@@ -8,17 +8,19 @@ from typing import Any, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from mkobi.models.enums import AggregationFunctionEnum, BarmodeEnum, OrientationEnum, YoyModeEnum
-from mkobi.models.transformation_configs import (
-    AggregationConfig as TransformationAggregationConfig,
+from mkobi.models.enums import (
+    AggregationFunctionEnum,
+    BarmodeEnum,
+    OrientationEnum,
+    YoyModeEnum,
 )
 from mkobi.models.transformation_configs import (
+    AggregationConfig as TransformationAggregationConfig,
     CustomMetricConfig,
     FilterConfig,
     ShareConfig,
     YoyConfig,
 )
-
 
 # ==================== Aggregated Data Types ====================
 
@@ -407,6 +409,3 @@ class ProcessingSettingsModel(BaseModel):
     timezone: str | None = None
 
     model_config = ConfigDict(extra="forbid")
-
-
-

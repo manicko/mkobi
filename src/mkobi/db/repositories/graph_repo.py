@@ -5,8 +5,8 @@ All methods use contextual session management and handle errors.
 """
 
 import logging
-from uuid import UUID
 from typing import Any, cast
+from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -60,7 +60,9 @@ def _metadata_only() -> list[Any]:
     still loads and deletes the graph's own rows. That behaviour is pinned by
     ``TestGraphMetadataReads::test_delete_still_removes_the_owned_aggregates_only``.
     """
-    return [raiseload(getattr(graph_model.Graph, name)) for name in _UNUSED_RELATIONSHIPS]
+    return [
+        raiseload(getattr(graph_model.Graph, name)) for name in _UNUSED_RELATIONSHIPS
+    ]
 
 
 class GraphRepository(IGraphRepository):
@@ -105,7 +107,11 @@ class GraphRepository(IGraphRepository):
             raise
 
     async def get_by_dashboard_id(
-        self, dashboard_id: UUID, db: AsyncSession, limit: int | None = None, skip: int = 0
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[graph_model.Graph]:
         """Get graphs for dashboard, optionally bounded.
 
@@ -150,8 +156,11 @@ class GraphRepository(IGraphRepository):
             raise
 
     async def get_by_dashboard_ids(
-        self, dashboard_ids: list[UUID], db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_ids: list[UUID],
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[graph_model.Graph]:
         """Get graphs for multiple dashboards, optionally bounded.
 
@@ -372,9 +381,7 @@ class GraphRepository(IGraphRepository):
                 )
             return cast(graph_model.Graph | None, graph)
         except SQLAlchemyError as e:
-            logger.error(
-                "Error getting graph by name and dashboard: %s", e
-            )
+            logger.error("Error getting graph by name and dashboard: %s", e)
             raise
 
     async def count_by_dashboard_id(

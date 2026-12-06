@@ -8,8 +8,8 @@ Implements ILayoutService interface for dependency injection.
 """
 
 import logging
-from uuid import UUID
 from typing import Any, cast
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,14 +18,15 @@ from mkobi.interfaces.service_interfaces import ILayoutService
 from mkobi.models.layout import LayoutRead, LayoutUpdate
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
-
 logger = logging.getLogger(__name__)
 
 
 class LayoutService(ILayoutService):
     """Layout management service implementing ILayoutService."""
 
-    def __init__(self, layout_repo: ILayoutRepository, guard: ManagedDashboardGuard | None = None) -> None:
+    def __init__(
+        self, layout_repo: ILayoutRepository, guard: ManagedDashboardGuard | None = None
+    ) -> None:
         """Initialize service with injected repository.
 
         Args:
@@ -63,22 +64,24 @@ class LayoutService(ILayoutService):
         logger.info("Creating layout: name=%s", name)
 
         try:
-            layout_obj = await self.layout_repo.create(db=db, name=name, definition=definition)
+            layout_obj = await self.layout_repo.create(
+                db=db, name=name, definition=definition
+            )
 
             if layout_obj is None:
                 raise ValueError("Failed to create layout")
             await db.commit()
 
-            logger.info("Layout created: id=%s, name=%s", layout_obj.id, layout_obj.name)
+            logger.info(
+                "Layout created: id=%s, name=%s", layout_obj.id, layout_obj.name
+            )
             return cast(LayoutRead, LayoutRead.model_validate(layout_obj))
         except Exception as e:
             await db.rollback()
             logger.error("Error creating layout name=%s: %s", name, e, exc_info=True)
             raise
 
-    async def get_layout(
-        self, layout_id: UUID, db: AsyncSession
-    ) -> LayoutRead | None:
+    async def get_layout(self, layout_id: UUID, db: AsyncSession) -> LayoutRead | None:
         """Get layout by ID.
 
         Args:
@@ -133,7 +136,9 @@ class LayoutService(ILayoutService):
         Returns:
             LayoutRead: Updated layout model, or None if not found.
         """
-        await self.guard.global_mutation(layout_id, db, layout=True, name=update_data.name)
+        await self.guard.global_mutation(
+            layout_id, db, layout=True, name=update_data.name
+        )
         logger.info("Updating layout: layout_id=%s", layout_id)
 
         # Check existence
@@ -156,10 +161,14 @@ class LayoutService(ILayoutService):
             logger.info("No fields to update for layout: id=%s", layout_id)
             return cast(LayoutRead, LayoutRead.model_validate(existing))
 
-        logger.info("Updating layout: id=%s, update_data=%s", layout_id, update_data_dict)
-        
+        logger.info(
+            "Updating layout: id=%s, update_data=%s", layout_id, update_data_dict
+        )
+
         try:
-            updated = await self.layout_repo.update(id=layout_id, db=db, **update_data_dict)
+            updated = await self.layout_repo.update(
+                id=layout_id, db=db, **update_data_dict
+            )
             if not updated:
                 return None
             await db.commit()
@@ -170,9 +179,7 @@ class LayoutService(ILayoutService):
             logger.error("Error updating layout id=%s: %s", layout_id, e, exc_info=True)
             raise
 
-    async def delete_layout(
-        self, layout_id: UUID, db: AsyncSession
-    ) -> bool:
+    async def delete_layout(self, layout_id: UUID, db: AsyncSession) -> bool:
         """Delete layout.
 
         Args:
@@ -232,8 +239,11 @@ class LayoutService(ILayoutService):
         return await self.layout_repo.get_dashboard_ids_by_layout_ids(layout_ids, db)
 
     async def get_layouts_by_dashboard_ids(
-        self, dashboard_ids: list[UUID], db: AsyncSession,
-        limit: int | None = None, skip: int = 0,
+        self,
+        dashboard_ids: list[UUID],
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
     ) -> list[LayoutRead]:
         """Get layouts by dashboard IDs, optionally bounded.
 
@@ -246,9 +256,7 @@ class LayoutService(ILayoutService):
         Returns:
             List of layout models.
         """
-        logger.info(
-            "Getting layouts for dashboards: count=%s", len(dashboard_ids)
-        )
+        logger.info("Getting layouts for dashboards: count=%s", len(dashboard_ids))
 
         layout_objs = await self.layout_repo.get_layouts_by_dashboard_ids(
             dashboard_ids, db, limit=limit, skip=skip

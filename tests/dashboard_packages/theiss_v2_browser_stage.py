@@ -51,9 +51,11 @@ from uuid import UUID
 
 import httpx
 
-from tests.dashboard_packages import theiss_v2_browser_lifetime as lifetime
-from tests.dashboard_packages import theiss_v2_browser_targets as targets
-from tests.dashboard_packages import theiss_v2_live_fixture as fixture
+from tests.dashboard_packages import (
+    theiss_v2_browser_lifetime as lifetime,
+    theiss_v2_browser_targets as targets,
+    theiss_v2_live_fixture as fixture,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +143,11 @@ UNMANAGED_DASHBOARD_NAME = "DV2 browser acceptance unmanaged"
 
 # The five routes Codex opens on the staged origin.
 BROWSER_ROUTE_KEYS: tuple[str, ...] = (
-    "login", "dashboards", "owned", "retained_v1", "unmanaged",
+    "login",
+    "dashboards",
+    "owned",
+    "retained_v1",
+    "unmanaged",
 )
 
 DASHBOARD_PATH = "/dashboards/{dashboard_id}"
@@ -271,7 +277,10 @@ def resolve_bundle(workspace: Path, environment: Mapping[str, str]) -> Path:
         )
     completed = subprocess.run(
         [executable, "run", "build"],
-        cwd=frontend, check=False, capture_output=True, timeout=1800,
+        cwd=frontend,
+        check=False,
+        capture_output=True,
+        timeout=1800,
     )
     if completed.returncode != 0:
         raise StageRefused(
@@ -361,8 +370,13 @@ class DataPorts:
 
 
 def render_compose(
-    *, project: str, port: int, bundle_dir: Path, app_image: str,
-    init_scripts: Path, port_allocator: DataPorts | None = None,
+    *,
+    project: str,
+    port: int,
+    bundle_dir: Path,
+    app_image: str,
+    init_scripts: Path,
+    port_allocator: DataPorts | None = None,
     repository: Path | None = None,
 ) -> dict[str, Any]:
     """The staged Compose project: one origin, its own database, broker, migrator and worker.
@@ -469,8 +483,12 @@ def render_compose(
             "app": {
                 "image": app_image,
                 "command": [
-                    "uvicorn", "src.mkobi.main:app",
-                    "--host", "0.0.0.0", "--port", str(CONTAINER_API_PORT),
+                    "uvicorn",
+                    "src.mkobi.main:app",
+                    "--host",
+                    "0.0.0.0",
+                    "--port",
+                    str(CONTAINER_API_PORT),
                 ],
                 "environment": {
                     **shared,
@@ -489,7 +507,12 @@ def render_compose(
                     "redis": {"condition": "service_healthy"},
                 },
                 "healthcheck": {
-                    "test": ["CMD", "curl", "-f", f"http://localhost:{CONTAINER_API_PORT}/health"],
+                    "test": [
+                        "CMD",
+                        "curl",
+                        "-f",
+                        f"http://localhost:{CONTAINER_API_PORT}/health",
+                    ],
                     "interval": "5s",
                     "timeout": "5s",
                     "retries": "20",
@@ -508,11 +531,15 @@ def render_compose(
                 },
                 "healthcheck": {
                     "test": [
-                        "CMD", "/app/.venv/bin/python", "-c",
+                        "CMD",
+                        "/app/.venv/bin/python",
+                        "-c",
                         f"from {WORKER_MODULE} import check_worker_registered as ok; "
                         "raise SystemExit(0 if ok() else 1)",
                     ],
-                    "interval": "10s", "timeout": "10s", "retries": "3",
+                    "interval": "10s",
+                    "timeout": "10s",
+                    "retries": "3",
                     "start_period": "60s",
                 },
             },
@@ -524,10 +551,7 @@ def render_compose(
 
 def _compose_arguments(project: str, compose_path: Path) -> str:
     """The staggered ``docker compose`` prefix bound to exactly one project."""
-    return (
-        f"docker compose -p {_require_project(project)} "
-        f"-f {compose_path.as_posix()}"
-    )
+    return f"docker compose -p {_require_project(project)} -f {compose_path.as_posix()}"
 
 
 def start_command(project: str, compose_path: Path) -> str:
@@ -560,17 +584,32 @@ def project_networks(project: str, *, executable: str | None = None) -> list[str
     """
     executable = executable or shutil.which("docker")
     if executable is None:
-        raise StageRefused("no docker CLI on PATH; the network absence cannot be proven")
+        raise StageRefused(
+            "no docker CLI on PATH; the network absence cannot be proven"
+        )
     completed = subprocess.run(
-        [executable, "network", "ls", "--filter", f"name={project}", "--format", "{{.Name}}"],
-        check=False, capture_output=True, timeout=60,
+        [
+            executable,
+            "network",
+            "ls",
+            "--filter",
+            f"name={project}",
+            "--format",
+            "{{.Name}}",
+        ],
+        check=False,
+        capture_output=True,
+        timeout=60,
     )
     if completed.returncode != 0:
         raise StageRefused(
-            "docker network ls failed: " + completed.stderr.decode(errors="replace")[:400]
+            "docker network ls failed: "
+            + completed.stderr.decode(errors="replace")[:400]
         )
     names = completed.stdout.decode(errors="replace").split()
-    return sorted(name for name in names if name == project or name.startswith(f"{project}_"))
+    return sorted(
+        name for name in names if name == project or name.startswith(f"{project}_")
+    )
 
 
 def require_absent_network(project: str, *, executable: str | None = None) -> None:
@@ -596,7 +635,9 @@ def _bearer(token: str) -> dict[str, str]:
 
 def _client(base_url: str, timeout: float) -> httpx.AsyncClient:
     """One bounded client for one origin; the caller owns its lifetime."""
-    return httpx.AsyncClient(base_url=f"{base_url.rstrip('/')}{API_PREFIX}", timeout=timeout)
+    return httpx.AsyncClient(
+        base_url=f"{base_url.rstrip('/')}{API_PREFIX}", timeout=timeout
+    )
 
 
 def _json_or_none(response: httpx.Response) -> Any:
@@ -608,7 +649,11 @@ def _json_or_none(response: httpx.Response) -> Any:
 
 
 async def verify_dashboard_ownership(
-    *, base_url: str, token: str, dashboard_id: UUID, timeout: float = 30.0,
+    *,
+    base_url: str,
+    token: str,
+    dashboard_id: UUID,
+    timeout: float = 30.0,
 ) -> int:
     """Prove the caller owns ``dashboard_id`` before anything is written to it.
 
@@ -620,7 +665,8 @@ async def verify_dashboard_ownership(
     """
     async with _client(base_url, timeout) as client:
         detail = await client.get(
-            DASHBOARD_PATH.format(dashboard_id=dashboard_id), headers=_bearer(token),
+            DASHBOARD_PATH.format(dashboard_id=dashboard_id),
+            headers=_bearer(token),
         )
         if detail.status_code != 200:
             raise OwnershipRefused(
@@ -650,12 +696,17 @@ async def verify_dashboard_ownership(
 
 
 async def login(
-    *, base_url: str, username: str, password: str, timeout: float = 30.0,
+    *,
+    base_url: str,
+    username: str,
+    password: str,
+    timeout: float = 30.0,
 ) -> str:
     """Acquire the bearer token the staged API issues for the run's admin."""
     async with _client(base_url, timeout) as client:
         response = await client.post(
-            "/auth/login", json={"email": username, "password": password},
+            "/auth/login",
+            json={"email": username, "password": password},
         )
     if response.status_code != 200:
         raise StageRefused(f"staged API login answered {response.status_code}")
@@ -667,12 +718,18 @@ async def login(
 
 
 async def create_dashboard(
-    *, base_url: str, token: str, name: str, timeout: float = 30.0,
+    *,
+    base_url: str,
+    token: str,
+    name: str,
+    timeout: float = 30.0,
 ) -> UUID:
     """Create one empty dashboard the stage then owns, returning its UUID."""
     async with _client(base_url, timeout) as client:
         response = await client.post(
-            "/dashboards/", json={"name": name}, headers=_bearer(token),
+            "/dashboards/",
+            json={"name": name},
+            headers=_bearer(token),
         )
     if response.status_code not in {200, 201}:
         raise StageRefused(f"dashboard creation answered {response.status_code}")
@@ -683,7 +740,12 @@ async def create_dashboard(
 
 
 async def rename_owned_dashboard(
-    *, base_url: str, token: str, dashboard_id: UUID, name: str, timeout: float = 30.0,
+    *,
+    base_url: str,
+    token: str,
+    dashboard_id: UUID,
+    name: str,
+    timeout: float = 30.0,
 ) -> None:
     """Rename a dashboard **only after** its ownership is proven on the same origin.
 
@@ -691,7 +753,9 @@ async def rename_owned_dashboard(
     defaults plus the new name; the stage renames, it never reconfigures.
     """
     await verify_dashboard_ownership(
-        base_url=base_url, token=token, dashboard_id=dashboard_id,
+        base_url=base_url,
+        token=token,
+        dashboard_id=dashboard_id,
     )
     async with _client(base_url, timeout) as client:
         response = await client.put(
@@ -700,9 +764,9 @@ async def rename_owned_dashboard(
             headers=_bearer(token),
         )
     if response.status_code != 200:
-        raise StageRefused(f"the owned dashboard update answered {response.status_code}")
-
-
+        raise StageRefused(
+            f"the owned dashboard update answered {response.status_code}"
+        )
 
 
 # --- Routes the browser must open --------------------------------------------
@@ -715,12 +779,18 @@ async def rename_owned_dashboard(
 
 
 async def route_status(
-    *, base_url: str, path: str, token: str | None = None, timeout: float = 30.0,
+    *,
+    base_url: str,
+    path: str,
+    token: str | None = None,
+    timeout: float = 30.0,
 ) -> tuple[int, str]:
     """The status and content type one browser path answers with (a real HTTP read)."""
     headers = _bearer(token) if token else {"Accept": "text/html"}
     async with httpx.AsyncClient(
-        base_url=base_url.rstrip("/"), timeout=timeout, follow_redirects=False,
+        base_url=base_url.rstrip("/"),
+        timeout=timeout,
+        follow_redirects=False,
     ) as client:
         response = await client.get(path, headers=headers)
     return response.status_code, response.headers.get("content-type", "")
@@ -734,17 +804,19 @@ def bundle_entry_assets(bundle_dir: Path) -> list[str]:
     the stage serves one origin.
     """
     entry = (Path(bundle_dir) / "index.html").read_text(encoding="utf-8")
-    references = {
-        match for match in re.findall(r'(?:src|href)="(/[^"]+)"', entry)
-    }
+    references = {match for match in re.findall(r'(?:src|href)="(/[^"]+)"', entry)}
     return sorted(
-        reference for reference in references
+        reference
+        for reference in references
         if (Path(bundle_dir) / reference.lstrip("/")).is_file()
     )
 
 
 async def require_browser_routes(
-    *, base_url: str, token: str, dashboard_ids: Mapping[str, UUID],
+    *,
+    base_url: str,
+    token: str,
+    dashboard_ids: Mapping[str, UUID],
     bundle_dir: Path,
 ) -> dict[str, int]:
     """Every route Codex opens, and every asset its shell references, must answer.
@@ -808,20 +880,26 @@ def _write_atomically(path: Path, payload: bytes) -> None:
 
 
 async def _unserved(
-    *, base_url: str, token: str, targets: targets.Targets,
+    *,
+    base_url: str,
+    token: str,
+    targets: targets.Targets,
 ) -> list[str]:
     """The recorded dashboards the live origin does not answer with their own id."""
     origin = base_url.rstrip("/")
     problems: list[str] = []
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     async with httpx.AsyncClient(
-        base_url=f"{origin}{API_PREFIX}", timeout=30.0,
+        base_url=f"{origin}{API_PREFIX}",
+        timeout=30.0,
     ) as client:
         for entry in (targets.owned, targets.v1, targets.unmanaged):
             path = f"/dashboards/{entry.dashboard_id}"
             response = await client.get(path, headers=headers)
             if response.status_code != 200:
-                problems.append(f"{entry.role}={entry.dashboard_id} ({response.status_code})")
+                problems.append(
+                    f"{entry.role}={entry.dashboard_id} ({response.status_code})"
+                )
                 continue
             body = _json_or_none(response)
             answered = body.get("id") if isinstance(body, dict) else None
@@ -833,7 +911,10 @@ async def _unserved(
 
 
 def _refuse_unserved(
-    *, base_url: str, token: str, targets: targets.Targets,
+    *,
+    base_url: str,
+    token: str,
+    targets: targets.Targets,
 ) -> None:
     """Refuse to publish a handoff whose recorded ids the live origin does not serve.
 
@@ -856,18 +937,29 @@ def _host_port(base_url: str) -> int:
 
 
 def write_compose(
-    root: Path, *, project: str, port: int, bundle_dir: Path, app_image: str,
-    port_allocator: DataPorts, repository: Path | None = None,
+    root: Path,
+    *,
+    project: str,
+    port: int,
+    bundle_dir: Path,
+    app_image: str,
+    port_allocator: DataPorts,
+    repository: Path | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Write the rendered Compose project into ``root`` and return it with its path."""
     compose_path = Path(root) / COMPOSE_FILE_NAME
     document = render_compose(
-        project=project, port=port, bundle_dir=bundle_dir, app_image=app_image,
+        project=project,
+        port=port,
+        bundle_dir=bundle_dir,
+        app_image=app_image,
         init_scripts=Path(__file__).resolve().parents[2] / "docker" / "init-scripts",
-        port_allocator=port_allocator, repository=repository,
+        port_allocator=port_allocator,
+        repository=repository,
     )
     compose_path.write_text(
-        json.dumps(document, indent=2) + "\n", encoding="utf-8",
+        json.dumps(document, indent=2) + "\n",
+        encoding="utf-8",
     )
     return compose_path, document
 
@@ -919,7 +1011,9 @@ def prepare_browser_stage(
             "refusing to hand off a target that does not open"
         )
     if liveness is not None and not liveness.live:
-        raise StageRefused("the staged project is not live; refusing to retain a dead target")
+        raise StageRefused(
+            "the staged project is not live; refusing to retain a dead target"
+        )
 
     environment = dict(bundle_env or {})
     owned_root = fixture._validate_destination(Path(workspace))
@@ -937,8 +1031,13 @@ def prepare_browser_stage(
     # The handoff's own compose file publishes the same data ports the run seeded
     # through, so re-rendering it cannot silently point a later reader elsewhere.
     compose_path, _document = write_compose(
-        owned_root, project=project, port=resolved_port, bundle_dir=bundle_dir,
-        app_image=image, port_allocator=port_allocator, repository=repository,
+        owned_root,
+        project=project,
+        port=resolved_port,
+        bundle_dir=bundle_dir,
+        app_image=image,
+        port_allocator=port_allocator,
+        repository=repository,
     )
 
     record = lifetime.RetentionRecord.begin(
@@ -954,10 +1053,17 @@ def prepare_browser_stage(
     handoff_path = owned_root / BROWSER_HANDOFF_NAME
     artifact = _serialize(
         handoff_document(
-            project=project, base_url=base_url, bundle_dir=bundle_dir,
-            bundle_sha256=digest, bundle_files=files, app_image=image,
-            targets=targets, retention=record, compose_path=compose_path,
-            routes_checked=answered, bundle_source=bundle_source,
+            project=project,
+            base_url=base_url,
+            bundle_dir=bundle_dir,
+            bundle_sha256=digest,
+            bundle_files=files,
+            app_image=image,
+            targets=targets,
+            retention=record,
+            compose_path=compose_path,
+            routes_checked=answered,
+            bundle_source=bundle_source,
             envelope={} if repository is None else envelope_identity(repository),
         )
     )
@@ -968,15 +1074,28 @@ def prepare_browser_stage(
     logger.info(
         "Staged the DV2 browser target for project %s at %s (bundle %s, %d files, "
         "retained until %s)",
-        project, base_url, digest[:12], files, record.as_payload()["expires_at"],
+        project,
+        base_url,
+        digest[:12],
+        files,
+        record.as_payload()["expires_at"],
     )
     return BrowserStage(
-        root=owned_root, project=project, host_port=resolved_port, base_url=base_url,
-        compose_path=compose_path, bundle_dir=bundle_dir,
-        handoff_path=handoff_path, owned=targets.staged(fixture.ROLE_PRIMARY),
-        v1=targets.staged(fixture.ROLE_V1), unmanaged=targets.staged(UNMANAGED),
-        bundle_sha256=digest, bundle_files=files, app_image=image,
-        lifetime_minutes=lifetime_minutes, retention=record,
+        root=owned_root,
+        project=project,
+        host_port=resolved_port,
+        base_url=base_url,
+        compose_path=compose_path,
+        bundle_dir=bundle_dir,
+        handoff_path=handoff_path,
+        owned=targets.staged(fixture.ROLE_PRIMARY),
+        v1=targets.staged(fixture.ROLE_V1),
+        unmanaged=targets.staged(UNMANAGED),
+        bundle_sha256=digest,
+        bundle_files=files,
+        app_image=image,
+        lifetime_minutes=lifetime_minutes,
+        retention=record,
     )
 
 
@@ -1020,9 +1139,13 @@ def handoff_document(
             "credentials_inline": True,
             "lifetime_minutes": retention.lifetime_minutes,
             lifetime.LIFETIME_BLOCK: retention.as_payload(),
-            "consumed_sidecar": str(Path(bundle_dir).parent / lifetime.CONSUMED_SIDECAR_NAME),
+            "consumed_sidecar": str(
+                Path(bundle_dir).parent / lifetime.CONSUMED_SIDECAR_NAME
+            ),
             "consumed": retention.consumed.as_payload(),
-            "liveness": None if retention.liveness is None else retention.liveness.as_payload(),
+            "liveness": None
+            if retention.liveness is None
+            else retention.liveness.as_payload(),
             "routes_checked": answered,
             "app_image": app_image,
             "envelope": dict(envelope or {}),
@@ -1053,7 +1176,8 @@ def handoff_document(
             },
         },
         "dashboards": [
-            entry.as_payload() for entry in (targets.owned, targets.v1, targets.unmanaged)
+            entry.as_payload()
+            for entry in (targets.owned, targets.v1, targets.unmanaged)
         ],
         "target": targets.as_payload(),
         "ei2": ei2_block(),
@@ -1077,7 +1201,11 @@ def handoff_document(
 
 
 async def apply_package(
-    *, base_url: str, token: str, name: str, package_key: str = "theiss",
+    *,
+    base_url: str,
+    token: str,
+    name: str,
+    package_key: str = "theiss",
     timeout: float = 60.0,
 ) -> UUID:
     """Apply the packaged definition, creating the **owned** dashboard it lands on.
@@ -1092,7 +1220,8 @@ async def apply_package(
     async with _client(base_url, timeout) as client:
         preview = await client.post(
             f"{DASHBOARDS_ROUTE}/packages/{package_key}/preview",
-            json={}, headers=_bearer(token),
+            json={},
+            headers=_bearer(token),
         )
         preview_body = _json_or_none(preview)
         if preview.status_code != 200 or not isinstance(preview_body, dict):
@@ -1100,10 +1229,13 @@ async def apply_package(
                 f"the package preview answered {preview.status_code}: {preview.text[:300]}"
             )
         if preview_body.get("requires_acknowledgement"):
-            raise StageRefused("the package would invalidate retained data on the target")
+            raise StageRefused(
+                "the package would invalidate retained data on the target"
+            )
         applied = await client.post(
             f"{DASHBOARDS_ROUTE}/packages/{package_key}/apply",
-            json={"name": name}, headers=_bearer(token),
+            json={"name": name},
+            headers=_bearer(token),
         )
     body = _json_or_none(applied)
     if applied.status_code != 200 or not isinstance(body, dict):
@@ -1127,13 +1259,21 @@ def project_services(project: str, *, executable: str | None = None) -> dict[str
     """Every running service of this project and its state (empty once torn down)."""
     executable = executable or shutil.which("docker")
     if executable is None:
-        raise StageRefused("no docker CLI on PATH; the project liveness cannot be observed")
+        raise StageRefused(
+            "no docker CLI on PATH; the project liveness cannot be observed"
+        )
     completed = subprocess.run(
         [
-            executable, "ps", "--filter", f"label=com.docker.compose.project={project}",
-            "--format", '{{.Label "com.docker.compose.service"}}={{.State}}',
+            executable,
+            "ps",
+            "--filter",
+            f"label=com.docker.compose.project={project}",
+            "--format",
+            '{{.Label "com.docker.compose.service"}}={{.State}}',
         ],
-        check=False, capture_output=True, timeout=60,
+        check=False,
+        capture_output=True,
+        timeout=60,
     )
     if completed.returncode != 0:
         raise StageRefused(
@@ -1154,21 +1294,31 @@ def project_volumes(project: str, *, executable: str | None = None) -> list[str]
         raise StageRefused("no docker CLI on PATH; the volume absence cannot be proven")
     completed = subprocess.run(
         [
-            executable, "volume", "ls",
-            "--filter", f"label=com.docker.compose.project={project}",
-            "--format", "{{.Name}}",
+            executable,
+            "volume",
+            "ls",
+            "--filter",
+            f"label=com.docker.compose.project={project}",
+            "--format",
+            "{{.Name}}",
         ],
-        check=False, capture_output=True, timeout=60,
+        check=False,
+        capture_output=True,
+        timeout=60,
     )
     if completed.returncode != 0:
         raise StageRefused(
-            "docker volume ls failed: " + completed.stderr.decode(errors="replace")[:400]
+            "docker volume ls failed: "
+            + completed.stderr.decode(errors="replace")[:400]
         )
     return sorted(completed.stdout.decode(errors="replace").split())
 
 
 async def observe_liveness(
-    *, project: str, base_url: str, dashboard_ids: Mapping[str, UUID],
+    *,
+    project: str,
+    base_url: str,
+    dashboard_ids: Mapping[str, UUID],
 ) -> lifetime.Liveness:
     """Probe the retained target immediately before handing it off."""
     origin = base_url.rstrip("/")
@@ -1183,7 +1333,9 @@ async def observe_liveness(
         routes[key] = status
     services = project_services(project)
     return lifetime.Liveness(
-        origin=origin, health_status=health.status_code, routes=routes,
+        origin=origin,
+        health_status=health.status_code,
+        routes=routes,
         services={name: _running(state) for name, state in services.items()},
     )
 
@@ -1200,7 +1352,10 @@ def build_identity(repository: Path) -> dict[str, str]:
         return {"revision": "unknown", "note": "no git CLI on PATH"}
     completed = subprocess.run(
         [executable, "-C", repository.as_posix(), "rev-parse", "HEAD"],
-        check=False, capture_output=True, text=True, timeout=60,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     head = completed.stdout.strip() if completed.returncode == 0 else "unknown"
     return {"revision": head}
@@ -1217,21 +1372,32 @@ def envelope_identity(repository: Path) -> dict[str, Any]:
     executable = shutil.which("git")
     if executable is None:
         return {
-            "revision": "unknown", "working_tree": "unknown",
-            "dirty_files": [], "clean": False, "note": "no git CLI on PATH",
+            "revision": "unknown",
+            "working_tree": "unknown",
+            "dirty_files": [],
+            "clean": False,
+            "note": "no git CLI on PATH",
         }
     head = subprocess.run(
         [executable, "-C", repository.as_posix(), "rev-parse", "HEAD"],
-        check=False, capture_output=True, text=True, timeout=60,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     status = subprocess.run(
         [executable, "-C", repository.as_posix(), "status", "--porcelain"],
-        check=False, capture_output=True, text=True, timeout=60,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     if head.returncode != 0 or status.returncode != 0:
         return {
-            "revision": "unknown", "working_tree": "unknown",
-            "dirty_files": [], "clean": False,
+            "revision": "unknown",
+            "working_tree": "unknown",
+            "dirty_files": [],
+            "clean": False,
             "note": "git could not report this tree",
         }
     dirty = [line for line in status.stdout.splitlines() if line.strip()]
@@ -1268,8 +1434,12 @@ def ei2_block() -> dict[str, Any]:
 
 
 def bundle_source_identity(
-    bundle_dir: Path, environment: Mapping[str, str], *, repository: Path,
-    app_image: str | None = None, mounts: Sequence[str] = (),
+    bundle_dir: Path,
+    environment: Mapping[str, str],
+    *,
+    repository: Path,
+    app_image: str | None = None,
+    mounts: Sequence[str] = (),
 ) -> dict[str, str]:
     """Where the served bytes and executed code came from, so the artifact self-checks.
 
@@ -1281,14 +1451,27 @@ def bundle_source_identity(
     supplied = environment.get("MKOBI_BROWSER_BUNDLE", "").strip()
     identity = build_identity(repository)
     delta = subprocess.run(
-        [shutil.which("git") or "git", "-C", repository.as_posix(), "status", "--porcelain"],
-        check=False, capture_output=True, text=True, timeout=60,
+        [
+            shutil.which("git") or "git",
+            "-C",
+            repository.as_posix(),
+            "status",
+            "--porcelain",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     identity["working_tree"] = (
-        "dirty" if delta.stdout.strip() else "clean"
-    ) if delta.returncode == 0 else "unknown"
+        ("dirty" if delta.stdout.strip() else "clean")
+        if delta.returncode == 0
+        else "unknown"
+    )
     identity["built_from"] = (
-        f"MKOBI_BROWSER_BUNDLE={supplied}" if supplied else "npm --prefix frontend run build"
+        f"MKOBI_BROWSER_BUNDLE={supplied}"
+        if supplied
+        else "npm --prefix frontend run build"
     )
     if app_image is not None:
         identity["image"] = app_image
@@ -1297,18 +1480,37 @@ def bundle_source_identity(
 
 
 __all__ = [
-    "BrowserStage", "BrowserRoute", "OWNED_DASHBOARD_NAME", "OwnershipRefused",
-    "StagedDashboard", "StageRefused", "UNMANAGED", "UNMANAGED_DASHBOARD_NAME",
-    "V1_DASHBOARD_NAME", "apply_package", "bundle_digest", "bundle_entry_assets",
-    "bundle_source_identity", "build_identity", "choose_port", "create_dashboard",
-    "handoff_document", "login", "observe_liveness", "prepare_browser_stage",
-    "project_networks", "project_services", "project_volumes", "rename_owned_dashboard",
-    "render_compose", "require_absent_network", "require_browser_routes",
-    "resolve_bundle", "route_status", "start_command", "teardown_command",
-    "verify_dashboard_ownership", "write_compose",
+    "BrowserStage",
+    "BrowserRoute",
+    "OWNED_DASHBOARD_NAME",
+    "OwnershipRefused",
+    "StagedDashboard",
+    "StageRefused",
+    "UNMANAGED",
+    "UNMANAGED_DASHBOARD_NAME",
+    "V1_DASHBOARD_NAME",
+    "apply_package",
+    "bundle_digest",
+    "bundle_entry_assets",
+    "bundle_source_identity",
+    "build_identity",
+    "choose_port",
+    "create_dashboard",
+    "handoff_document",
+    "login",
+    "observe_liveness",
+    "prepare_browser_stage",
+    "project_networks",
+    "project_services",
+    "project_volumes",
+    "rename_owned_dashboard",
+    "render_compose",
+    "require_absent_network",
+    "require_browser_routes",
+    "resolve_bundle",
+    "route_status",
+    "start_command",
+    "teardown_command",
+    "verify_dashboard_ownership",
+    "write_compose",
 ]
-
-
-
-
-

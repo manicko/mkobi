@@ -22,8 +22,8 @@ from uuid import uuid4
 
 import pytest
 
-from mkobi.db.models.dashboard import Dashboard
 from mkobi.dashboard_packages.registry import load_dashboard_package
+from mkobi.db.models.dashboard import Dashboard
 from mkobi.models.dashboard_package import (
     DashboardPackageApplyRequest,
     DashboardPackageBinding,
@@ -31,7 +31,10 @@ from mkobi.models.dashboard_package import (
     DashboardPackageRuntimeIds,
     definition_fingerprints,
 )
-from mkobi.models.dashboard_query import DashboardPackageQueryRequest, ExpectedGeneration
+from mkobi.models.dashboard_query import (
+    DashboardPackageQueryRequest,
+    ExpectedGeneration,
+)
 from mkobi.models.enums import (
     DashboardPackageCapability,
     ErrorCode,
@@ -48,10 +51,14 @@ pytestmark = pytest.mark.usefixtures("setup_test_database")
 
 OVERRIDE_ROLES = ("manifest", "charts", "filters", "layout")
 
-V1_DEFINITION_FINGERPRINT = "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57"
+V1_DEFINITION_FINGERPRINT = (
+    "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57"
+)
 V1_DATA_FINGERPRINT = "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0"
 # The packaged retained-data contract at processor version 2 (blank numeric null).
-PACKAGED_DATA_FINGERPRINT = "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76"
+PACKAGED_DATA_FINGERPRINT = (
+    "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76"
+)
 
 # Rollback baseline: the V1 resource bytes committed at 95a1152d.
 V1_FILE_SHA256 = {
@@ -64,7 +71,9 @@ V1_FILE_SHA256 = {
     "processing.json": "1a899983b79daa3d6db98e0dda6b481cb3663268644279223869cc8656c8f348",
 }
 # The shipped manifest now selects processor version 2 (blank numeric is null).
-PACKAGED_MANIFEST_SHA256 = "8c08350fd6edd0f905aab7e10dac5ce9bdda0df53a7d8d722d697aff011e7a49"
+PACKAGED_MANIFEST_SHA256 = (
+    "8c08350fd6edd0f905aab7e10dac5ce9bdda0df53a7d8d722d697aff011e7a49"
+)
 
 # Chart storage order, IDs, dimensions and measure IDs are frozen by the
 # accepted contract (plan 26 line 219); only presentation fields may move.
@@ -82,7 +91,14 @@ CHART_ORDER = [
     "weekly-weight-scatter",
 ]
 MEASURE_IDS = ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"]
-BASE_DIMENSIONS = ["date", "audience", "category", "advertiser", "brand", "source_channel"]
+BASE_DIMENSIONS = [
+    "date",
+    "audience",
+    "category",
+    "advertiser",
+    "brand",
+    "source_channel",
+]
 SEGMENT_FIELDS = {
     "duration-mix": "duration_seconds",
     "ad-type-mix": "ad_type",
@@ -107,7 +123,13 @@ STABLE_PERIODS = {
 
 def _package_dir() -> Path:
     """The shipped package directory resolved from this test module."""
-    return Path(__file__).resolve().parents[2] / "src" / "mkobi" / "dashboard_packages" / "theiss"
+    return (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "mkobi"
+        / "dashboard_packages"
+        / "theiss"
+    )
 
 
 def _fixture_dir() -> Path:
@@ -122,19 +144,25 @@ def _blob_digest(path: Path) -> str:
 
 def _retained_dimensions(chart_id: str) -> list[str]:
     """The retained dimension grain, extended only by the chart's segment field."""
-    return BASE_DIMENSIONS + ([SEGMENT_FIELDS[chart_id]] if chart_id in SEGMENT_FIELDS else [])
+    return BASE_DIMENSIONS + (
+        [SEGMENT_FIELDS[chart_id]] if chart_id in SEGMENT_FIELDS else []
+    )
 
 
-def _v1_binding(runtime_ids: DashboardPackageRuntimeIds | None = None) -> DashboardPackageBinding:
+def _v1_binding(
+    runtime_ids: DashboardPackageRuntimeIds | None = None,
+) -> DashboardPackageBinding:
     """A frozen V1 binding: literal V1 fingerprints with the shipped retained files.
 
     Only the retained-data roles are part of the binding here; the definition
     fingerprint is the recorded V1 hash, which is the evidence rollback needs.
     """
     snapshot = load_dashboard_package("theiss").model_copy(
-        update={"manifest": load_dashboard_package("theiss").manifest.model_copy(
-            update={"version": "1.0.0", "processor_version": 1}
-        )}
+        update={
+            "manifest": load_dashboard_package("theiss").manifest.model_copy(
+                update={"version": "1.0.0", "processor_version": 1}
+            )
+        }
     )
     return DashboardPackageBinding(
         package_key="theiss",
@@ -147,7 +175,9 @@ def _v1_binding(runtime_ids: DashboardPackageRuntimeIds | None = None) -> Dashbo
         data_contract_fingerprint=V1_DATA_FINGERPRINT,
         definition_revision=1,
         runtime_ids=runtime_ids
-        or DashboardPackageRuntimeIds(graphs={chart.id: uuid4() for chart in snapshot.charts}),
+        or DashboardPackageRuntimeIds(
+            graphs={chart.id: uuid4() for chart in snapshot.charts}
+        ),
     )
 
 
@@ -179,7 +209,9 @@ def test_packaged_resource_is_the_trusted_design_over_the_v1_retained_files() ->
         else:
             assert packaged != V1_FILE_SHA256[f"{role}.json"], role
     for role in ("processing", "metrics"):
-        assert _blob_digest(package / f"{role}.json") == V1_FILE_SHA256[f"{role}.json"], role
+        assert (
+            _blob_digest(package / f"{role}.json") == V1_FILE_SHA256[f"{role}.json"]
+        ), role
 
 
 def test_packaged_manifest_declares_the_accepted_v2_capability() -> None:
@@ -201,13 +233,17 @@ def test_packaged_manifest_declares_the_accepted_v2_capability() -> None:
     assert manifest.required_capabilities.count(marker) == 1
 
 
-def test_packaged_resource_moves_both_the_definition_and_the_retained_data_contract() -> None:
+def test_packaged_resource_moves_both_the_definition_and_the_retained_data_contract() -> (
+    None
+):
     """Processor version 2 changes the retained contract, so both hashes move.
 
     A v1 import and a v2 import cannot be mixed: the retained-data fingerprint
     differs, which fences old bindings through the existing compatibility path.
     """
-    definition_hash, data_hash = definition_fingerprints(load_dashboard_package("theiss"))
+    definition_hash, data_hash = definition_fingerprints(
+        load_dashboard_package("theiss")
+    )
     assert data_hash == PACKAGED_DATA_FINGERPRINT
     assert data_hash != V1_DATA_FINGERPRINT
     assert definition_hash != V1_DEFINITION_FINGERPRINT
@@ -217,7 +253,9 @@ def test_packaged_resource_keeps_stable_chart_identities_and_storage_order() -> 
     """Chart IDs, order, dimensions and measure IDs survive the presentation change."""
     charts = load_dashboard_package("theiss").charts
     assert [chart.id for chart in charts] == CHART_ORDER
-    assert [chart.code for chart in charts] == [f"G{index:02}" for index in range(1, 12)]
+    assert [chart.code for chart in charts] == [
+        f"G{index:02}" for index in range(1, 12)
+    ]
     for chart in charts:
         assert chart.measure_ids == MEASURE_IDS, chart.id
         assert list(chart.dimensions) == _retained_dimensions(chart.id), chart.id
@@ -241,7 +279,9 @@ async def test_preview_reports_the_packaged_fingerprints_without_acknowledgement
 ) -> None:
     """Preview recomputes the packaged definition and needs no data acknowledgement."""
     maker, _, service = package_env
-    definition_hash, data_hash = definition_fingerprints(load_dashboard_package("theiss"))
+    definition_hash, data_hash = definition_fingerprints(
+        load_dashboard_package("theiss")
+    )
     async with maker() as db:
         preview = await service.preview("theiss", DashboardPackagePreviewRequest(), db)
     assert preview.fingerprint == definition_hash
@@ -261,9 +301,10 @@ async def test_apply_activates_the_packaged_resource_without_data_invalidation(
         await db.commit()
     binding = activated.binding
     assert activated.changed is True
-    assert (binding.fingerprint, binding.data_contract_fingerprint) == definition_fingerprints(
-        binding.snapshot
-    )
+    assert (
+        binding.fingerprint,
+        binding.data_contract_fingerprint,
+    ) == definition_fingerprints(binding.snapshot)
     assert binding.fingerprint != V1_DEFINITION_FINGERPRINT
     assert binding.data_contract_fingerprint == PACKAGED_DATA_FINGERPRINT
     assert binding.version == "2.0.0"
@@ -295,7 +336,9 @@ async def test_repeated_apply_of_the_packaged_resource_is_a_noop(package_env) ->
 # --- Compatibility of older artifacts ---------------------------------------
 
 
-async def test_old_definition_binding_is_refused_as_generation_conflict(package_env) -> None:
+async def test_old_definition_binding_is_refused_as_generation_conflict(
+    package_env,
+) -> None:
     """A dashboard still bound to the V1 definition is a stale generation."""
     maker, actor, service = package_env
     async with maker() as db:
@@ -304,7 +347,9 @@ async def test_old_definition_binding_is_refused_as_generation_conflict(package_
     old_binding = _v1_binding(runtime_ids=current.binding.runtime_ids)
     await _bind(maker, old_binding, current.dashboard_id)
     # The old binding stays readable and round-trips unchanged.
-    restored = DashboardPackageBinding.model_validate_json(old_binding.model_dump_json())
+    restored = DashboardPackageBinding.model_validate_json(
+        old_binding.model_dump_json()
+    )
     assert restored == old_binding
     assert restored.fingerprint == V1_DEFINITION_FINGERPRINT
     query = fx.build_service(maker, actor)
@@ -328,7 +373,9 @@ async def test_old_definition_binding_is_refused_as_generation_conflict(package_
     assert error.value.code == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
 
 
-async def test_v1_bound_dashboard_previews_an_acknowledged_packaged_upgrade(package_env) -> None:
+async def test_v1_bound_dashboard_previews_an_acknowledged_packaged_upgrade(
+    package_env,
+) -> None:
     """A v1 -> v2 upgrade changes retained semantics, so it needs acknowledgement."""
     maker, _, service = package_env
     async with maker() as db:
@@ -338,7 +385,9 @@ async def test_v1_bound_dashboard_previews_an_acknowledged_packaged_upgrade(pack
     await _bind(maker, old_binding, current.dashboard_id)
     async with maker() as db:
         preview = await service.preview(
-            "theiss", DashboardPackagePreviewRequest(dashboard_id=current.dashboard_id), db
+            "theiss",
+            DashboardPackagePreviewRequest(dashboard_id=current.dashboard_id),
+            db,
         )
     assert preview.requires_acknowledgement is True
     assert preview.data_contract_fingerprint == PACKAGED_DATA_FINGERPRINT
@@ -365,5 +414,7 @@ def test_queued_v1_frozen_batch_remains_readable_after_the_packaged_upgrade() ->
     assert restored.binding.processor_version == 1
     assert [chart.id for chart in restored.binding.snapshot.charts] == CHART_ORDER
     # The packaged definition moved to version 2, so the two cannot be mixed.
-    assert definition_fingerprints(load_dashboard_package("theiss"))[1] == PACKAGED_DATA_FINGERPRINT
-
+    assert (
+        definition_fingerprints(load_dashboard_package("theiss"))[1]
+        == PACKAGED_DATA_FINGERPRINT
+    )

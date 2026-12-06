@@ -6,7 +6,7 @@ Tests:
 - Format and timezone operations
 """
 
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 

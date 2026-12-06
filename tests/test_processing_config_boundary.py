@@ -29,34 +29,34 @@ from mkobi.utils.exceptions import AppException, ErrorCode
 
 # The nineteen keys the worker reads. Listed explicitly so the OpenAPI property
 # assertion fails loudly if the model gains or loses a detail.
-NINETEEN_SETTINGS_KEYS: frozenset[str] = frozenset(
-    {
-        "separator",
-        "encoding",
-        "column_types",
-        "required_columns",
-        "decimal_separator",
-        "date_format",
-        "renames",
-        "computed_fields",
-        "metric_agg",
-        "filters",
-        "groupby",
-        "aggregations",
-        "sort_by",
-        "descending",
-        "limit",
-        "yoy_config",
-        "share_config",
-        "custom_metrics",
-        "metrics",
-    }
-)
+NINETEEN_SETTINGS_KEYS: frozenset[str] = frozenset({
+    "separator",
+    "encoding",
+    "column_types",
+    "required_columns",
+    "decimal_separator",
+    "date_format",
+    "renames",
+    "computed_fields",
+    "metric_agg",
+    "filters",
+    "groupby",
+    "aggregations",
+    "sort_by",
+    "descending",
+    "limit",
+    "yoy_config",
+    "share_config",
+    "custom_metrics",
+    "metrics",
+})
 
 # Declared but read by nothing in src/, kept because the seeder writes them.
-KEPT_UNREAD_SETTINGS_KEYS: frozenset[str] = frozenset(
-    {"loader", "date_column", "timezone"}
-)
+KEPT_UNREAD_SETTINGS_KEYS: frozenset[str] = frozenset({
+    "loader",
+    "date_column",
+    "timezone",
+})
 
 # The full property set the boundary model declares.
 DECLARED_SETTINGS_KEYS: frozenset[str] = (
@@ -192,7 +192,6 @@ class TestWorkerMutationOrder:
         ) as handle:
             handle.write(b"category,revenue\nAlpha,10\n")
             csv_path = handle.name
-
 
         try:
             await _run_processing(
@@ -382,8 +381,7 @@ class TestWorkerMutationOrder:
                 db_session=async_db_session,
             )
             assert not any(
-                "expected type 'float'" in record.getMessage()
-                for record in records
+                "expected type 'float'" in record.getMessage() for record in records
             ), "a correctly-cast float column must not produce a type-mismatch warning"
         finally:
             _release_logs("mkobi.data.loaders.validator", records)
@@ -417,9 +415,10 @@ def _release_logs(logger_name: str, records: list[logging.LogRecord]) -> None:
     """Detach the collector attached by :func:`_capture_logs`."""
     logger = logging.getLogger(logger_name)
     for handler in list(logger.handlers):
-        if isinstance(handler, logging.Handler) and getattr(
-            handler, "_additional", None
-        ) is not None:
+        if (
+            isinstance(handler, logging.Handler)
+            and getattr(handler, "_additional", None) is not None
+        ):
             original_level = handler._additional[1]  # type: ignore[attr-defined]
             was_disabled = handler._additional[2]  # type: ignore[attr-defined]
             logger.removeHandler(handler)
@@ -500,9 +499,7 @@ class TestSettingsBoundaryAPI:
         )
         assert put.status_code == 200
 
-        got = await authenticated_client.get(
-            f"/processing-configs/{dashboard.id}"
-        )
+        got = await authenticated_client.get(f"/processing-configs/{dashboard.id}")
         assert got.status_code == 200
         stored_settings = got.json()["settings"]
         # Every key survives; nested shapes may gain model defaults, so compare
@@ -845,9 +842,7 @@ class TestProcessingConfigAuthorizationValidationMatrix:
             f"/processing-configs/{dashboard.id}",
             json={"settings": {"loader": "L"}},
         )
-        response = await authenticated_client.get(
-            f"/processing-configs/{dashboard.id}"
-        )
+        response = await authenticated_client.get(f"/processing-configs/{dashboard.id}")
         assert response.status_code == 200
 
     async def test_matrix_get_valid_without_grant_is_403(

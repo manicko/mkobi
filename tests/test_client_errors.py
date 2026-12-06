@@ -109,7 +109,9 @@ def _single_endpoint_record(records: list[logging.LogRecord]) -> logging.LogReco
 class TestClientErrorAcceptance:
     """Ordinary and caller-shaped reports are accepted with 204."""
 
-    async def test_caller_shaped_payload_returns_204(self, async_client: AsyncClient) -> None:
+    async def test_caller_shaped_payload_returns_204(
+        self, async_client: AsyncClient
+    ) -> None:
         """The exact ErrorBoundary.tsx payload must be accepted.
 
         This is the detector for the silent-swallow failure mode: the caller's
@@ -123,12 +125,18 @@ class TestClientErrorAcceptance:
             f"{response.text}"
         )
 
-    async def test_ordinary_size_body_returns_204(self, async_client: AsyncClient) -> None:
+    async def test_ordinary_size_body_returns_204(
+        self, async_client: AsyncClient
+    ) -> None:
         """A plainly-sized body is accepted."""
         response = await async_client.post(
             "/client-errors",
             json={
-                "error": {"name": "Error", "message": "boom", "stack": "at f (a.js:1:1)"},
+                "error": {
+                    "name": "Error",
+                    "message": "boom",
+                    "stack": "at f (a.js:1:1)",
+                },
                 "componentStack": "in App",
                 "url": "/dashboard/1",
                 "userAgent": "pytest/1.0",
@@ -153,16 +161,14 @@ class TestDeclaredLengthRejection:
         answer 422 here instead.
         """
         filler = "x" * (MAX_CLIENT_ERROR_BODY_BYTES + 1)
-        body = json.dumps(
-            {
-                "error": {"name": "Error", "message": "boom", "stack": "at f"},
-                "componentStack": "in App",
-                "url": "/dashboard/1",
-                "userAgent": "pytest/1.0",
-                "timestamp": "2026-10-03T00:00:00.000Z",
-                "filler": filler,
-            }
-        ).encode("utf-8")
+        body = json.dumps({
+            "error": {"name": "Error", "message": "boom", "stack": "at f"},
+            "componentStack": "in App",
+            "url": "/dashboard/1",
+            "userAgent": "pytest/1.0",
+            "timestamp": "2026-10-03T00:00:00.000Z",
+            "filler": filler,
+        }).encode("utf-8")
         assert len(body) > MAX_CLIENT_ERROR_BODY_BYTES
         response = await async_client.post(
             "/client-errors",

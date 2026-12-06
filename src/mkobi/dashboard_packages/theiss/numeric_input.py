@@ -63,7 +63,9 @@ def is_blank_numeric(token: str | None, separator: str) -> bool:
     if token is None:
         return True
     if not isinstance(token, str):
-        raise TypeError(f"is_blank_numeric expects str | None, got {type(token).__name__}")
+        raise TypeError(
+            f"is_blank_numeric expects str | None, got {type(token).__name__}"
+        )
     return not token.strip()
 
 

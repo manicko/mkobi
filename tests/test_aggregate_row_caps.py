@@ -120,7 +120,10 @@ class TestAggregateRowCaps:
 
         response = await authenticated_client.get(
             "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_ids["Big"])},
+            params={
+                "dashboard_id": str(dashboard_id),
+                "graph_id": str(graph_ids["Big"]),
+            },
         )
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
@@ -146,9 +149,7 @@ class TestAggregateRowCaps:
         dashboard_id, _ = await _setup_dashboard_with_aggregates(
             async_db_session,
             test_user["id"],
-            rows_per_graph={
-                f"G{i}": per_graph + 10 for i in range(graph_count)
-            },
+            rows_per_graph={f"G{i}": per_graph + 10 for i in range(graph_count)},
         )
 
         response = await authenticated_client.get(
@@ -178,7 +179,10 @@ class TestAggregateRowCaps:
 
         response = await authenticated_client.get(
             "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_ids["Small"])},
+            params={
+                "dashboard_id": str(dashboard_id),
+                "graph_id": str(graph_ids["Small"]),
+            },
         )
         assert response.status_code == status.HTTP_200_OK
         body = response.json()

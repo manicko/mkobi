@@ -7,11 +7,11 @@ import pytest
 import redis
 
 from mkobi.rq_worker_wrapper import (
+    BASE_DELAY_SECONDS,
+    MAX_RETRIES,
     _build_redis_url,
     check_redis_connection,
     check_worker_registered,
-    MAX_RETRIES,
-    BASE_DELAY_SECONDS,
     start_rq_worker,
 )
 
@@ -68,8 +68,8 @@ class TestRQWorkerRetry:
         assert result is True
         # Should have slept for 2^0, 2^1 seconds (not after final attempt)
         assert len(sleep_calls) == MAX_RETRIES - 1
-        assert sleep_calls[0] == 2 ** 0  # 1 second
-        assert sleep_calls[1] == 2 ** 1  # 2 seconds
+        assert sleep_calls[0] == 2**0  # 1 second
+        assert sleep_calls[1] == 2**1  # 2 seconds
 
     async def test_check_redis_connection_stops_after_max_retries(self, mocker):
         """Test that retry stops after MAX_RETRIES failures without sleeping after final attempt."""
@@ -128,7 +128,7 @@ class TestRQWorkerRetry:
 
         assert result is True
         # Verify exponential backoff: 2^0, 2^1
-        expected_delays = [BASE_DELAY_SECONDS ** i for i in range(MAX_RETRIES - 1)]
+        expected_delays = [BASE_DELAY_SECONDS**i for i in range(MAX_RETRIES - 1)]
         assert sleep_calls == expected_delays
 
 
@@ -166,7 +166,10 @@ class TestBuildRedisUrlCredentialParity:
 
         assert url == "redis://:s3cret@redishost:6380/2"
         # The producer reads the same setting through RedisSettings.
-        assert redis.Redis.from_url(url).connection_pool.connection_kwargs["password"] == "s3cret"
+        assert (
+            redis.Redis.from_url(url).connection_pool.connection_kwargs["password"]
+            == "s3cret"
+        )
 
     def test_url_has_no_userinfo_when_password_absent(self, monkeypatch):
         """With no password the URL has no userinfo section."""
@@ -186,7 +189,10 @@ class TestBuildRedisUrlCredentialParity:
 
         # The raw password must not appear unescaped in the URL.
         assert password not in url
-        assert redis.Redis.from_url(url).connection_pool.connection_kwargs["password"] == password
+        assert (
+            redis.Redis.from_url(url).connection_pool.connection_kwargs["password"]
+            == password
+        )
 
     def test_worker_queue_connection_uses_the_derived_url(self, mocker, monkeypatch):
         """start_rq_worker builds its queue connection from the derived URL.
@@ -212,7 +218,9 @@ class TestBuildRedisUrlCredentialParity:
 
         clear_config_cache()
 
-        mocker.patch("mkobi.rq_worker_wrapper.check_redis_connection", return_value=True)
+        mocker.patch(
+            "mkobi.rq_worker_wrapper.check_redis_connection", return_value=True
+        )
         mock_from_url = mocker.patch(
             "mkobi.rq_worker_wrapper.redis.Redis.from_url",
             return_value=MagicMock(),
@@ -222,7 +230,9 @@ class TestBuildRedisUrlCredentialParity:
 
         start_rq_worker()
 
-        assert mock_from_url.call_args.args[0] == "redis://:queuesecret@redishost:6380/2"
+        assert (
+            mock_from_url.call_args.args[0] == "redis://:queuesecret@redishost:6380/2"
+        )
 
 
 class TestQueueNameAgreement:
@@ -235,8 +245,8 @@ class TestQueueNameAgreement:
         every submission would sit unconsumed and - now that the healthcheck no
         longer inspects the worker's ``queues`` field - nothing would detect it.
         """
-        from mkobi.core.task_queue import DEFAULT_QUEUE_NAME
         import mkobi.rq_worker_wrapper as wrapper
+        from mkobi.core.task_queue import DEFAULT_QUEUE_NAME
 
         assert wrapper.DEFAULT_QUEUE_NAME is DEFAULT_QUEUE_NAME
 
@@ -447,9 +457,7 @@ class TestRegisteredJobCallable:
         """
         from mkobi.workers.data_worker import process_csv_background_sync
 
-        expected = set(
-            inspect.signature(process_csv_background_sync).parameters.keys()
-        )
+        expected = set(inspect.signature(process_csv_background_sync).parameters.keys())
         assert expected == {
             "file_path_str",
             "task_id",
@@ -476,9 +484,7 @@ class TestCheckWorkerRegistered:
             workers: Mapping of worker key to its redis hash (string values).
         """
         mock_connection = MagicMock()
-        mock_connection.smembers.return_value = {
-            key.encode() for key in workers
-        }
+        mock_connection.smembers.return_value = {key.encode() for key in workers}
 
         def hget(key, field):
             raw = workers.get(key, {})
@@ -500,9 +506,9 @@ class TestCheckWorkerRegistered:
         """
         from datetime import UTC, datetime, timedelta
 
-        return (
-            datetime.now(UTC) - timedelta(seconds=age_seconds)
-        ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        return (datetime.now(UTC) - timedelta(seconds=age_seconds)).strftime(
+            "%Y-%m-%dT%H:%M:%S.%fZ"
+        )
 
     def test_empty_worker_set_is_not_healthy(self, mocker):
         """An empty registry fails the check."""

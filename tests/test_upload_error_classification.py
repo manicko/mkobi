@@ -6,6 +6,7 @@ exception carrying a usable ``ErrorCode`` is classified by that code, and a
 code-less exception degrades to the one generic ``VALIDATION_ERROR`` fallback.
 No substring table over exception text remains (DP-209).
 """
+
 import pytest
 
 from mkobi.api.routes.upload import _handle_value_error
@@ -24,12 +25,16 @@ class TestUploadValueErrorClassification:
             # even when its message text would have matched a different branch of
             # the retired substring table.
             pytest.param(
-                AppException(code=ErrorCode.VALIDATION_ERROR, detail="rate limit details absent"),
+                AppException(
+                    code=ErrorCode.VALIDATION_ERROR, detail="rate limit details absent"
+                ),
                 ErrorCode.VALIDATION_ERROR,
                 id="app_exception_validation_error_misleading_text",
             ),
             pytest.param(
-                AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="exceeds nothing"),
+                AppException(
+                    code=ErrorCode.INVALID_FILE_TYPE, detail="exceeds nothing"
+                ),
                 ErrorCode.INVALID_FILE_TYPE,
                 id="app_exception_invalid_file_type_misleading_text",
             ),

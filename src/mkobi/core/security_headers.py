@@ -73,7 +73,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
         config = get_config()
         if config.environment == EnvironmentEnum.PRODUCTION:
-            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+            response.headers["Strict-Transport-Security"] = (
+                "max-age=31536000; includeSubDomains"
+            )
             response.headers["Content-Security-Policy"] = "default-src 'self'"
 
         return response

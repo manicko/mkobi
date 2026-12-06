@@ -107,7 +107,9 @@ def validate_user_role(role: str | UserRole) -> UserRole:
         ) from err
 
 
-def validate_password_or_raise(password: str, min_length: int = PASSWORD_MIN_LENGTH) -> None:
+def validate_password_or_raise(
+    password: str, min_length: int = PASSWORD_MIN_LENGTH
+) -> None:
     """Validate password and raise ValueError if invalid.
 
     Enforces the bcrypt byte budget in addition to the strength rules, because

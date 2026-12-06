@@ -13,11 +13,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
-    get_db_dependency as get_db,
-    get_graph_service,
-    get_accessible_dashboard_ids,
     CurrentUser,
     check_dashboard_access,
+    get_accessible_dashboard_ids,
+    get_db_dependency as get_db,
+    get_graph_service,
 )
 from mkobi.api.schemas.responses import (
     auth_protected_responses,
@@ -29,12 +29,12 @@ from mkobi.api.schemas.responses import (
     error_429,
     error_500,
 )
+from mkobi.models.enums import DashboardPermission, ErrorCode
 from mkobi.models.graph import (
     GraphCreate,
     GraphRead,
     GraphUpdate,
 )
-from mkobi.models.enums import DashboardPermission, ErrorCode
 from mkobi.models.list_pagination import list_limit_query, list_skip_query
 from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException
@@ -159,9 +159,7 @@ async def get_graphs_endpoint(
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
     graph_service: GraphService = Depends(get_graph_service),
-    accessible_dashboards: list[UUID] | None = Depends(
-        get_accessible_dashboard_ids
-    ),
+    accessible_dashboards: list[UUID] | None = Depends(get_accessible_dashboard_ids),
     skip: int = list_skip_query(),
     limit: int = list_limit_query(),
 ) -> list[GraphRead]:

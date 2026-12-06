@@ -1,4 +1,5 @@
 """Tests for file cleanup utilities."""
+
 import asyncio
 import logging
 import os
@@ -42,7 +43,7 @@ def _claiming_status_mock(**overrides: Any) -> AsyncMock:
 def setup_temp_dir_fixture(monkeypatch):
     """Set up a temporary directory for upload tests."""
     temp_dir = tempfile.mkdtemp()
-    
+
     class MockDatabase:
         lock_timeout_ms = 5000
         # Task 226: the aggregate rebuild refuses an unbounded (0) lock wait, so
@@ -59,10 +60,10 @@ def setup_temp_dir_fixture(monkeypatch):
         # of this module fails inside the worker's loader/lock construction.
         max_file_size = 100 * 1024 * 1024
         database = MockDatabase
-    
+
     def get_config_mock():
         return MockConfig()
-    
+
     monkeypatch.setattr("mkobi.services.file_cleanup.get_config", get_config_mock)
     monkeypatch.setattr("mkobi.config.get_config", get_config_mock)
 
@@ -78,7 +79,7 @@ def setup_temp_dir_fixture(monkeypatch):
     )
 
     yield temp_dir
-    
+
     # Cleanup after test
     shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -173,7 +174,9 @@ class TestFileCleanup:
         """Test cleanup when upload directory doesn't exist."""
         monkeypatch.setattr(
             "mkobi.services.file_cleanup.get_config",
-            lambda: MagicMock(upload_temp_dir="/nonexistent/path", stale_file_threshold_hours=24)
+            lambda: MagicMock(
+                upload_temp_dir="/nonexistent/path", stale_file_threshold_hours=24
+            ),
         )
 
         result = cleanup_stale_temp_files()
@@ -184,7 +187,7 @@ class TestFileCleanup:
         temp_dir = tempfile.mkdtemp()
         monkeypatch.setattr(
             "mkobi.services.file_cleanup.get_config",
-            lambda: MagicMock(upload_temp_dir=temp_dir, stale_file_threshold_hours=24)
+            lambda: MagicMock(upload_temp_dir=temp_dir, stale_file_threshold_hours=24),
         )
 
         # Create test files
@@ -210,7 +213,7 @@ class TestFileCleanup:
         temp_dir = tempfile.mkdtemp()
         monkeypatch.setattr(
             "mkobi.services.file_cleanup.get_config",
-            lambda: MagicMock(upload_temp_dir=temp_dir, stale_file_threshold_hours=24)
+            lambda: MagicMock(upload_temp_dir=temp_dir, stale_file_threshold_hours=24),
         )
 
         # Create test files
@@ -218,13 +221,13 @@ class TestFileCleanup:
         file1.write_text("test\n")
 
         result = cleanup_stale_temp_files(max_age_hours=-1)
-        assert result == CleanupResult()  # Negative threshold is invalid, no files deleted
+        assert (
+            result == CleanupResult()
+        )  # Negative threshold is invalid, no files deleted
         assert file1.exists()  # File should still exist
 
         # Cleanup
         shutil.rmtree(temp_dir, ignore_errors=True)
-
-
 
 
 class TestConcurrentSweepCountContract:
@@ -417,7 +420,9 @@ class TestGenuineRemovalFailureIsNotSilenced:
 
         # The ERROR severity survives: a genuine failure is not made silent.
         error_records = [
-            r for r in records if r.levelno >= logging.ERROR and target.name in r.getMessage()
+            r
+            for r in records
+            if r.levelno >= logging.ERROR and target.name in r.getMessage()
         ]
         assert error_records, "a genuine removal failure must be logged at ERROR"
         # exc_info is attached (a traceback is available on the record).
@@ -558,7 +563,7 @@ class TestTempFileCleanupOnProcessingFailure:
         # Create malformed CSV file in temp directory
         task_id = uuid4()
         task_file = tmp_path / f"{task_id}.csv"
-        malformed_csv = b"category,sales\n1,\"unclosed quote\n"  # Malformed CSV
+        malformed_csv = b'category,sales\n1,"unclosed quote\n'  # Malformed CSV
         task_file.write_bytes(malformed_csv)
 
         files_before = list(tmp_path.glob("*.csv*"))
@@ -624,7 +629,7 @@ class TestProcessingFailureReportedOnOwnSession:
 
         task_id = uuid4()
         task_file = tmp_path / f"{task_id}.csv"
-        task_file.write_bytes(b"category,sales\n1,\"unclosed quote\n")
+        task_file.write_bytes(b'category,sales\n1,"unclosed quote\n')
 
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
         status_mock = _claiming_status_mock()
@@ -632,14 +637,14 @@ class TestProcessingFailureReportedOnOwnSession:
         store_mock = AsyncMock(side_effect=RuntimeError("forced processing failure"))
 
         raised: BaseException | None = None
-        with patch(
-            "mkobi.workers.data_worker._update_processing_log_status", new=status_mock
-        ), patch(
-            "mkobi.workers.data_worker._store_aggregates", new=store_mock
-        ), patch(
-            "mkobi.workers.data_worker.get_session", new=session_cm
-        ), patch.object(
-            CSVLoader, "load_csv", return_value=valid_frame
+        with (
+            patch(
+                "mkobi.workers.data_worker._update_processing_log_status",
+                new=status_mock,
+            ),
+            patch("mkobi.workers.data_worker._store_aggregates", new=store_mock),
+            patch("mkobi.workers.data_worker.get_session", new=session_cm),
+            patch.object(CSVLoader, "load_csv", return_value=valid_frame),
         ):
             try:
                 await _process_csv_file_async(
@@ -682,9 +687,11 @@ class TestProcessingFailureReportedOnOwnSession:
         async def fake_get_session():
             yield session
 
-        raised, status_mock, store_mock = await self._run_failure_with_patched_get_session(
-            tmp_path, fake_get_session
-        )
+        (
+            raised,
+            status_mock,
+            store_mock,
+        ) = await self._run_failure_with_patched_get_session(tmp_path, fake_get_session)
 
         # The forced failure really came from _store_aggregates.
         assert store_mock.await_count == 1
@@ -713,12 +720,17 @@ class TestProcessingFailureReportedOnOwnSession:
         reads ``error_msg``/``error_code``, which are unbound for failures that
         happen before the nested transaction body.
         """
+
         @asynccontextmanager
         async def failing_get_session():
             raise RuntimeError("session acquisition failed")
             yield  # pragma: no cover - never reached
 
-        raised, status_mock, _store_mock = await self._run_failure_with_patched_get_session(
+        (
+            raised,
+            status_mock,
+            _store_mock,
+        ) = await self._run_failure_with_patched_get_session(
             tmp_path, failing_get_session
         )
 
@@ -750,7 +762,9 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
     """
 
     @staticmethod
-    def _session_with_failing_commit(observed: dict[str, Any], task_file: Path) -> MagicMock:
+    def _session_with_failing_commit(
+        observed: dict[str, Any], task_file: Path
+    ) -> MagicMock:
         """A mock session whose ``begin()`` block raises when it commits.
 
         Records whether the temp file still exists at the moment the commit
@@ -800,7 +814,7 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
 
         task_id = uuid4()
         task_file = tmp_path / f"{task_id}.csv"
-        task_file.write_bytes(b"category,sales\n1,\"unclosed quote\n")
+        task_file.write_bytes(b'category,sales\n1,"unclosed quote\n')
 
         original_helper = data_worker._update_processing_log_status
         status_calls: list[dict[str, Any]] = []
@@ -829,17 +843,18 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
         store_mock = AsyncMock(return_value=None)
 
         raised: BaseException | None = None
-        with patch(
-            "mkobi.workers.data_worker._update_processing_log_status", new=spy_helper
-        ), patch(
-            "mkobi.workers.data_worker._store_aggregates", new=store_mock
-        ), patch(
-            "mkobi.workers.data_worker.get_session", new=counting_get_session
-        ), patch(
-            "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
-            new=AsyncMock(),
-        ), patch.object(
-            CSVLoader, "load_csv", return_value=valid_frame
+        with (
+            patch(
+                "mkobi.workers.data_worker._update_processing_log_status",
+                new=spy_helper,
+            ),
+            patch("mkobi.workers.data_worker._store_aggregates", new=store_mock),
+            patch("mkobi.workers.data_worker.get_session", new=counting_get_session),
+            patch(
+                "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
+                new=AsyncMock(),
+            ),
+            patch.object(CSVLoader, "load_csv", return_value=valid_frame),
         ):
             try:
                 await data_worker._process_csv_file_async(
@@ -860,14 +875,18 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
 
         # The early PROCESSING write carries no session argument (own transaction).
         processing_writes = [
-            call for call in status_calls if call.get("status") == ProcessingStatus.PROCESSING
+            call
+            for call in status_calls
+            if call.get("status") == ProcessingStatus.PROCESSING
         ]
         assert len(processing_writes) == 1
         assert "session" not in processing_writes[0]
 
         # Exactly one FAILED write, on a session the helper opened (no argument).
         failed_writes = [
-            call for call in status_calls if call.get("status") == ProcessingStatus.FAILED
+            call
+            for call in status_calls
+            if call.get("status") == ProcessingStatus.FAILED
         ]
         assert len(failed_writes) == 1
         assert "session" not in failed_writes[0]
@@ -880,9 +899,7 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
         assert list(tmp_path.glob("*.csv*")) == []
 
     @pytest.mark.asyncio
-    async def test_cancellation_still_removes_the_file(
-        self, tmp_path
-    ):
+    async def test_cancellation_still_removes_the_file(self, tmp_path):
         """A cancelled run must reclaim the temp file (DP-016, first half).
 
         ``asyncio.CancelledError`` inherits ``BaseException``, so the old
@@ -900,7 +917,7 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
 
         task_id = uuid4()
         task_file = tmp_path / f"{task_id}.csv"
-        task_file.write_bytes(b"category,sales\n1,\"unclosed quote\n")
+        task_file.write_bytes(b'category,sales\n1,"unclosed quote\n')
 
         status_mock = _claiming_status_mock()
         # Force a cancellation after the main transaction has begun, not during
@@ -921,17 +938,18 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
 
         raised: BaseException | None = None
-        with patch(
-            "mkobi.workers.data_worker._update_processing_log_status", new=status_mock
-        ), patch(
-            "mkobi.workers.data_worker._store_aggregates", new=store_mock
-        ), patch(
-            "mkobi.workers.data_worker.get_session", new=fake_get_session
-        ), patch(
-            "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
-            new=AsyncMock(),
-        ), patch.object(
-            CSVLoader, "load_csv", return_value=valid_frame
+        with (
+            patch(
+                "mkobi.workers.data_worker._update_processing_log_status",
+                new=status_mock,
+            ),
+            patch("mkobi.workers.data_worker._store_aggregates", new=store_mock),
+            patch("mkobi.workers.data_worker.get_session", new=fake_get_session),
+            patch(
+                "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
+                new=AsyncMock(),
+            ),
+            patch.object(CSVLoader, "load_csv", return_value=valid_frame),
         ):
             try:
                 await data_worker._process_csv_file_async(
@@ -959,9 +977,7 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
         assert "session" not in failed_writes[0]
 
     @pytest.mark.asyncio
-    async def test_failing_commit_still_removes_the_file(
-        self, tmp_path
-    ):
+    async def test_failing_commit_still_removes_the_file(self, tmp_path):
         """A failed commit must unlink the file, else every commit failure leaks.
 
         This is the guard on D-05-B's mandatory condition. The success path now
@@ -976,7 +992,7 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
 
         task_id = uuid4()
         task_file = tmp_path / f"{task_id}.csv"
-        task_file.write_bytes(b"category,sales\n1,\"unclosed quote\n")
+        task_file.write_bytes(b'category,sales\n1,"unclosed quote\n')
 
         observed: dict[str, Any] = {}
         # The status helper is mocked whole, so it never opens a session itself;
@@ -993,17 +1009,21 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
 
         raised: BaseException | None = None
-        with patch(
-            "mkobi.workers.data_worker._update_processing_log_status", new=status_mock
-        ), patch(
-            "mkobi.workers.data_worker._store_aggregates", new=AsyncMock(return_value=None)
-        ), patch(
-            "mkobi.workers.data_worker.get_session", new=counting_get_session
-        ), patch(
-            "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
-            new=AsyncMock(),
-        ), patch.object(
-            CSVLoader, "load_csv", return_value=valid_frame
+        with (
+            patch(
+                "mkobi.workers.data_worker._update_processing_log_status",
+                new=status_mock,
+            ),
+            patch(
+                "mkobi.workers.data_worker._store_aggregates",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("mkobi.workers.data_worker.get_session", new=counting_get_session),
+            patch(
+                "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
+                new=AsyncMock(),
+            ),
+            patch.object(CSVLoader, "load_csv", return_value=valid_frame),
         ):
             try:
                 await data_worker._process_csv_file_async(
@@ -1141,19 +1161,19 @@ class TestSuccessPathUnlinkFailureDoesNotFlipTheRow:
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
         raised: BaseException | None = None
         try:
-            with patch(
-                "mkobi.workers.data_worker._update_processing_log_status", new=status_mock
-            ), patch(
-                "mkobi.workers.data_worker._store_aggregates", new=store_mock
-            ), patch(
-                "mkobi.workers.data_worker.get_session", new=one_session
-            ), patch(
-                "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
-                new=AsyncMock(),
-            ), patch.object(
-                pathlib.Path, "unlink", flaky_unlink
-            ), patch.object(
-                CSVLoader, "load_csv", return_value=valid_frame
+            with (
+                patch(
+                    "mkobi.workers.data_worker._update_processing_log_status",
+                    new=status_mock,
+                ),
+                patch("mkobi.workers.data_worker._store_aggregates", new=store_mock),
+                patch("mkobi.workers.data_worker.get_session", new=one_session),
+                patch(
+                    "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
+                    new=AsyncMock(),
+                ),
+                patch.object(pathlib.Path, "unlink", flaky_unlink),
+                patch.object(CSVLoader, "load_csv", return_value=valid_frame),
             ):
                 try:
                     await data_worker._process_csv_file_async(
@@ -1225,7 +1245,7 @@ class TestAcceptedArtefactTerminalStateRule:
         """Create a task file whose parse would fail; the body patches the loader."""
         task_id = uuid4()
         task_file = tmp_path / f"{task_id}.csv"
-        task_file.write_bytes(b"category,sales\n1,\"unclosed quote\n")
+        task_file.write_bytes(b'category,sales\n1,"unclosed quote\n')
         return task_id, task_file
 
     @staticmethod
@@ -1283,17 +1303,18 @@ class TestAcceptedArtefactTerminalStateRule:
 
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
         raised: BaseException | None = None
-        with patch(
-            "mkobi.workers.data_worker._update_processing_log_status", new=status_mock
-        ), patch(
-            "mkobi.workers.data_worker._store_aggregates", new=store_mock
-        ), patch(
-            "mkobi.workers.data_worker.get_session", new=one_session
-        ), patch(
-            "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
-            new=AsyncMock(),
-        ), patch.object(
-            CSVLoader, "load_csv", return_value=valid_frame
+        with (
+            patch(
+                "mkobi.workers.data_worker._update_processing_log_status",
+                new=status_mock,
+            ),
+            patch("mkobi.workers.data_worker._store_aggregates", new=store_mock),
+            patch("mkobi.workers.data_worker.get_session", new=one_session),
+            patch(
+                "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
+                new=AsyncMock(),
+            ),
+            patch.object(CSVLoader, "load_csv", return_value=valid_frame),
         ):
             try:
                 await data_worker._process_csv_file_async(
@@ -1340,7 +1361,9 @@ class TestAcceptedArtefactTerminalStateRule:
         store_mock = AsyncMock(return_value=None)
 
         session = self._session_that_rolls_back()
-        raised = await self._run_with_session(tmp_path, session, status_mock, store_mock)
+        raised = await self._run_with_session(
+            tmp_path, session, status_mock, store_mock
+        )
 
         # The rollback still propagates and the aggregates were staged first:
         # the COMPLETED write is what raised, after ``_store_aggregates`` ran, so
@@ -1371,7 +1394,9 @@ class TestAcceptedArtefactTerminalStateRule:
         store_mock = AsyncMock(side_effect=asyncio.CancelledError())
 
         session = self._ok_session()
-        raised = await self._run_with_session(tmp_path, session, status_mock, store_mock)
+        raised = await self._run_with_session(
+            tmp_path, session, status_mock, store_mock
+        )
 
         # The cancellation propagates -- the handler must not swallow it.
         assert isinstance(raised, asyncio.CancelledError)
@@ -1396,7 +1421,7 @@ class TestAcceptedArtefactTerminalStateRule:
         observed: dict[str, Any] = {}
         task_id = uuid4()
         task_file = tmp_path / f"{task_id}.csv"
-        task_file.write_bytes(b"category,sales\n1,\"unclosed quote\n")
+        task_file.write_bytes(b'category,sales\n1,"unclosed quote\n')
         session = TestRolledBackMainTransactionLeavesNoLeakedFile._session_with_failing_commit(
             observed, task_file
         )
@@ -1412,17 +1437,18 @@ class TestAcceptedArtefactTerminalStateRule:
 
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
         raised: BaseException | None = None
-        with patch(
-            "mkobi.workers.data_worker._update_processing_log_status", new=status_mock
-        ), patch(
-            "mkobi.workers.data_worker._store_aggregates", new=store_mock
-        ), patch(
-            "mkobi.workers.data_worker.get_session", new=one_session
-        ), patch(
-            "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
-            new=AsyncMock(),
-        ), patch.object(
-            CSVLoader, "load_csv", return_value=valid_frame
+        with (
+            patch(
+                "mkobi.workers.data_worker._update_processing_log_status",
+                new=status_mock,
+            ),
+            patch("mkobi.workers.data_worker._store_aggregates", new=store_mock),
+            patch("mkobi.workers.data_worker.get_session", new=one_session),
+            patch(
+                "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
+                new=AsyncMock(),
+            ),
+            patch.object(CSVLoader, "load_csv", return_value=valid_frame),
         ):
             try:
                 await data_worker._process_csv_file_async(
@@ -1456,7 +1482,9 @@ class TestAcceptedArtefactTerminalStateRule:
         terminal status cannot be added without confronting it.
         """
         terminal_states = [
-            s for s, targets in ProcessingStatus.valid_transitions().items() if not targets
+            s
+            for s, targets in ProcessingStatus.valid_transitions().items()
+            if not targets
         ]
         assert set(terminal_states) == {
             ProcessingStatus.COMPLETED,
@@ -1527,17 +1555,19 @@ class TestAcceptedArtefactTerminalStateRule:
             return None
 
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
-        with patch(
-            "mkobi.workers.data_worker._update_processing_log_status", new=status_mock
-        ), patch(
-            "mkobi.workers.data_worker._store_aggregates", new=store_mock
-        ), patch(
-            "mkobi.workers.data_worker.get_session", new=one_session
-        ), patch(
-            "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
-            new=AsyncMock(),
-        ), patch.object(Path, "unlink", _noop_unlink), patch.object(
-            CSVLoader, "load_csv", return_value=valid_frame
+        with (
+            patch(
+                "mkobi.workers.data_worker._update_processing_log_status",
+                new=status_mock,
+            ),
+            patch("mkobi.workers.data_worker._store_aggregates", new=store_mock),
+            patch("mkobi.workers.data_worker.get_session", new=one_session),
+            patch(
+                "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
+                new=AsyncMock(),
+            ),
+            patch.object(Path, "unlink", _noop_unlink),
+            patch.object(CSVLoader, "load_csv", return_value=valid_frame),
         ):
             await data_worker._process_csv_file_async(
                 file_path_str=str(task_file),
@@ -1615,8 +1645,7 @@ class TestNoArtefactSelectorGlobRemains:
                     offenders.append(f"{path}: .glob({argument})")
 
         assert offenders == [], (
-            "an artefact selector glob still claims a durable filename: "
-            f"{offenders}"
+            f"an artefact selector glob still claims a durable filename: {offenders}"
         )
 
     def test_the_only_csv_glob_remaining_is_the_age_sweep_not_a_selector(self):
@@ -1647,4 +1676,3 @@ class TestNoArtefactSelectorGlobRemains:
             "the surviving csv glob must be the age sweep's bare pattern, got "
             f"{only_patterns}"
         )
-

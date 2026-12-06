@@ -48,7 +48,9 @@ class TestOpenAPIErrorSchemas:
         properties = schema.get("properties", {})
         required_fields = ["type", "title", "status", "detail", "code"]
         for field in required_fields:
-            assert field in properties, f"ErrorResponse schema should have '{field}' property"
+            assert field in properties, (
+                f"ErrorResponse schema should have '{field}' property"
+            )
 
 
 class TestProcessingSettingsBoundaryOpenAPI:
@@ -63,7 +65,6 @@ class TestProcessingSettingsBoundaryOpenAPI:
     def test_put_request_body_forbids_unknown_settings_keys(self) -> None:
         """The PUT settings object forbids extra keys over the twenty-two declared."""
         from mkobi.main import app
-
         from tests.test_processing_config_boundary import DECLARED_SETTINGS_KEYS
 
         schema = app.openapi()
@@ -130,8 +131,7 @@ class TestAccessGrantPermissionIsAnEnumReference:
         permission_schema = component["properties"]["permission"]
 
         assert (
-            permission_schema.get("$ref")
-            == "#/components/schemas/DashboardPermission"
+            permission_schema.get("$ref") == "#/components/schemas/DashboardPermission"
         )
 
         resolved = _resolve_ref(schema, permission_schema)
@@ -263,9 +263,7 @@ class TestAggregatedFiltersRequestValidatesListValues:
         any_of = schema["properties"]["filters"]["additionalProperties"]["anyOf"]
 
         # Order-independent: the scalar branches are compared as a set.
-        scalar_types = {
-            branch["type"] for branch in any_of if "items" not in branch
-        }
+        scalar_types = {branch["type"] for branch in any_of if "items" not in branch}
         assert {"string", "integer", "number", "boolean"} <= scalar_types
 
         array_branches = [branch for branch in any_of if branch.get("type") == "array"]
@@ -304,7 +302,6 @@ class TestDocumentUrlsAreGatedTogether:
         monkeypatch.setenv("CORS_ORIGINS", '["https://docs.example.org"]')
 
         import mkobi.app as app_module
-
         from mkobi.config import clear_config_cache, get_config
         from mkobi.models.enums import EnvironmentEnum
 
@@ -408,7 +405,9 @@ class TestGeneratedErrorResponsesDeclareProblemJson:
             "the traversal or the document is not what this test assumes"
         )
 
-        found_statuses = {status for _path, _method, status, _response in error_responses}
+        found_statuses = {
+            status for _path, _method, status, _response in error_responses
+        }
         for status in _REQUIRED_ERROR_STATUSES:
             assert status in found_statuses, (
                 f"no {status} response in the document walk; "
@@ -425,7 +424,9 @@ class TestGeneratedErrorResponsesDeclareProblemJson:
                 f"{where} still declares {_PLAIN_JSON} for an error response"
             )
 
-    def test_error_responses_reference_the_shared_error_response_component(self) -> None:
+    def test_error_responses_reference_the_shared_error_response_component(
+        self,
+    ) -> None:
         """The hook preserves the shared schema: error responses ``$ref`` it."""
         import json
 

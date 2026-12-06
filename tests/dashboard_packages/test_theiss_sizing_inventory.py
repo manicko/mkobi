@@ -36,8 +36,11 @@ import pytest
 
 from mkobi.config import ManagedBatchSettings
 from tests.dashboard_packages import theiss_sizing_cli as cli
-from tests.dashboard_packages.theiss_prepare_capacity import CapacityCancelled, ExpectedMember
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
+from tests.dashboard_packages.theiss_prepare_capacity import (
+    CapacityCancelled,
+    ExpectedMember,
+)
 
 EXIT_COMPLETE = 0
 EXIT_REFUSED = 2
@@ -58,7 +61,9 @@ def member_payload(rtg: str) -> bytes:
     return gzip.compress((header + body).encode("utf-8"), 6, mtime=0)
 
 
-def build_sources(root: Path, names: tuple[str, ...] = ("a.csv.gz", "b.csv.gz")) -> list[Path]:
+def build_sources(
+    root: Path, names: tuple[str, ...] = ("a.csv.gz", "b.csv.gz")
+) -> list[Path]:
     root.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     for index, name in enumerate(names):
@@ -99,7 +104,9 @@ def blank_manifest(**overrides: object) -> dict[str, object]:
 
 def skeleton(**overrides: object) -> cli.SizingRunManifest:
     """The caller's own manifest, as the assembly supplies it once inputs exist."""
-    values = blank_manifest(inputs=[{"path": "a.csv.gz", "compressed_bytes": 1, "sha256": "c" * 64}])
+    values = blank_manifest(
+        inputs=[{"path": "a.csv.gz", "compressed_bytes": 1, "sha256": "c" * 64}]
+    )
     values.update(overrides)
     manifest: cli.SizingRunManifest = cli.SizingRunManifest.model_validate(values)
     return manifest
@@ -130,7 +137,10 @@ def generate(
 
 
 def refused(
-    sources: Path, relative: Sequence[str], expected: cli.InventoryRefusal, **overrides: object
+    sources: Path,
+    relative: Sequence[str],
+    expected: cli.InventoryRefusal,
+    **overrides: object,
 ) -> cli.SizingError:
     with pytest.raises(cli.SizingError) as raised:
         generate(sources, relative, **overrides)  # type: ignore[arg-type]
@@ -152,12 +162,18 @@ def brief_arguments(
     }
     values.update(overrides)
     arguments = [
-        "--source-root", str(sources),
-        "--draft", str(draft_path),
-        "--brief", str(brief_path),
-        "--max-member-bytes", str(values["max_member_bytes"]),
-        "--max-total-bytes", str(values["max_total_bytes"]),
-        "--max-elapsed-seconds", str(values["max_elapsed_seconds"]),
+        "--source-root",
+        str(sources),
+        "--draft",
+        str(draft_path),
+        "--brief",
+        str(brief_path),
+        "--max-member-bytes",
+        str(values["max_member_bytes"]),
+        "--max-total-bytes",
+        str(values["max_total_bytes"]),
+        "--max-elapsed-seconds",
+        str(values["max_elapsed_seconds"]),
     ]
     for name in relative:
         arguments += ["--input", name]
@@ -173,7 +189,9 @@ def read_document(path: Path) -> dict[str, object]:
 # --- Ordering ----------------------------------------------------------------
 
 
-def test_the_generated_manifest_preserves_the_callers_explicit_order(tmp_path: Path) -> None:
+def test_the_generated_manifest_preserves_the_callers_explicit_order(
+    tmp_path: Path,
+) -> None:
     """The tuple is emitted in the caller's order, never sorted by path or size."""
     sources = tmp_path / "sources"
     (first, second) = build_sources(sources)
@@ -224,7 +242,9 @@ def test_a_repeated_relative_path_is_refused(tmp_path: Path) -> None:
     """The same path twice is a duplicate position, not two members."""
     sources = tmp_path / "sources"
     (first, second) = build_sources(sources)
-    detail = refused(sources, [first.name, second.name, first.name], Refusal.DUPLICATE_INPUT)
+    detail = refused(
+        sources, [first.name, second.name, first.name], Refusal.DUPLICATE_INPUT
+    )
     assert first.name not in detail.detail and second.name not in detail.detail
 
 
@@ -260,7 +280,9 @@ def test_an_empty_inventory_is_refused(tmp_path: Path) -> None:
         "nested//x.csv.gz",
     ],
 )
-def test_an_escaping_or_non_relative_path_is_refused(tmp_path: Path, relative: str) -> None:
+def test_an_escaping_or_non_relative_path_is_refused(
+    tmp_path: Path, relative: str
+) -> None:
     """``..``, absolute, drive, backslash and dotted paths never resolve to a file."""
     sources = tmp_path / "sources"
     build_sources(sources)
@@ -319,12 +341,16 @@ def test_there_is_no_wildcard_discovery(tmp_path: Path) -> None:
 # --- Replacement -------------------------------------------------------------
 
 
-def test_a_file_changed_between_draft_and_verification_is_detected(tmp_path: Path) -> None:
+def test_a_file_changed_between_draft_and_verification_is_detected(
+    tmp_path: Path,
+) -> None:
     """A same-size replacement after the draft is caught by the digest below it."""
     sources = tmp_path / "sources"
     (first,) = build_sources(sources, names=("a.csv.gz",))
     draft = generate(sources, [first.name])
-    manifest = cli.build_manifest(draft, tmp_path / "sizing-inputs.json", blank_manifest())
+    manifest = cli.build_manifest(
+        draft, tmp_path / "sizing-inputs.json", blank_manifest()
+    )
     replaced = b"X" * first.stat().st_size
     assert len(replaced) == first.stat().st_size
     first.write_bytes(replaced)
@@ -333,7 +359,9 @@ def test_a_file_changed_between_draft_and_verification_is_detected(tmp_path: Pat
     assert raised.value.refusal is cli.Refusal.DIGEST_MISMATCH
 
 
-def test_a_draft_whose_entries_were_rewritten_is_refused_by_the_assembly(tmp_path: Path) -> None:
+def test_a_draft_whose_entries_were_rewritten_is_refused_by_the_assembly(
+    tmp_path: Path,
+) -> None:
     """A draft whose entries no longer fold to its own digest is not a round trip."""
     sources = tmp_path / "sources"
     (first,) = build_sources(sources, names=("a.csv.gz",))
@@ -355,7 +383,9 @@ def test_the_drafted_bytes_are_the_stored_bytes_not_the_decompressed_stream(
     draft = generate(sources, [first.name])
     stored = first.read_bytes()
     assert draft.entries[0].sha256 == hashlib.sha256(stored).hexdigest()
-    assert draft.entries[0].sha256 != hashlib.sha256(gzip.decompress(stored)).hexdigest()
+    assert (
+        draft.entries[0].sha256 != hashlib.sha256(gzip.decompress(stored)).hexdigest()
+    )
     assert draft.entries[0].compressed_bytes == len(stored)
 
 
@@ -367,7 +397,10 @@ def test_the_member_ceiling_is_refused_with_its_own_type(tmp_path: Path) -> None
     sources = tmp_path / "sources"
     (first,) = build_sources(sources, names=("a.csv.gz",))
     refused(
-        sources, [first.name], Refusal.MEMBER_CEILING, member_bytes=first.stat().st_size - 1
+        sources,
+        [first.name],
+        Refusal.MEMBER_CEILING,
+        member_bytes=first.stat().st_size - 1,
     )
 
 
@@ -376,7 +409,12 @@ def test_the_total_ceiling_is_refused_with_its_own_type(tmp_path: Path) -> None:
     sources = tmp_path / "sources"
     (first, second) = build_sources(sources)
     combined = first.stat().st_size + second.stat().st_size
-    refused(sources, [first.name, second.name], Refusal.TOTAL_CEILING, total_bytes=combined - 1)
+    refused(
+        sources,
+        [first.name, second.name],
+        Refusal.TOTAL_CEILING,
+        total_bytes=combined - 1,
+    )
 
 
 def test_the_ceilings_are_exact_boundaries(tmp_path: Path) -> None:
@@ -414,12 +452,16 @@ def test_an_unbounded_or_nonfinite_bound_is_refused(
     refused(sources, [first.name], Refusal.INVALID_BOUND, **overrides)
 
 
-def test_a_nonfinite_bound_is_refused_even_if_the_model_is_bypassed(tmp_path: Path) -> None:
+def test_a_nonfinite_bound_is_refused_even_if_the_model_is_bypassed(
+    tmp_path: Path,
+) -> None:
     """A model built with ``model_construct`` still cannot smuggle an infinite bound."""
     sources = tmp_path / "sources"
     (first,) = build_sources(sources, names=("a.csv.gz",))
     bounds = cli.InventoryBounds.model_construct(
-        max_member_bytes=math.inf, max_total_bytes=TOTAL_BYTES, max_elapsed_seconds=SECONDS
+        max_member_bytes=math.inf,
+        max_total_bytes=TOTAL_BYTES,
+        max_elapsed_seconds=SECONDS,
     )
     paths = cli.resolve_relative_inputs(sources, [first.name])
     with pytest.raises(cli.SizingError) as raised:
@@ -435,14 +477,22 @@ def test_a_member_over_the_production_member_charge_is_refused(tmp_path: Path) -
     refused(sources, [first.name], Refusal.PRODUCTION_MEMBER_CEILING, manifest=tight)
 
 
-def test_an_inventory_over_the_production_total_charge_is_refused(tmp_path: Path) -> None:
+def test_an_inventory_over_the_production_total_charge_is_refused(
+    tmp_path: Path,
+) -> None:
     """Members that together exceed the production total are refused."""
     sources = tmp_path / "sources"
     (first, second) = build_sources(sources)
     combined = first.stat().st_size + second.stat().st_size
-    tight = settings(max_member_compressed_bytes=combined - 1, max_total_compressed_bytes=combined - 1)
+    tight = settings(
+        max_member_compressed_bytes=combined - 1,
+        max_total_compressed_bytes=combined - 1,
+    )
     refused(
-        sources, [first.name, second.name], Refusal.PRODUCTION_TOTAL_CEILING, manifest=tight
+        sources,
+        [first.name, second.name],
+        Refusal.PRODUCTION_TOTAL_CEILING,
+        manifest=tight,
     )
 
 
@@ -502,7 +552,9 @@ def test_a_deadline_that_expires_between_members_stops_the_walk(tmp_path: Path) 
 # --- Private draft ownership -------------------------------------------------
 
 
-def test_the_private_draft_keeps_the_paths_the_shared_brief_never_sees(tmp_path: Path) -> None:
+def test_the_private_draft_keeps_the_paths_the_shared_brief_never_sees(
+    tmp_path: Path,
+) -> None:
     """Paths live in the private draft; the shared copy is counts and digests only."""
     sources = tmp_path / "sources"
     (first, second) = build_sources(sources)
@@ -562,7 +614,9 @@ def test_a_refused_command_writes_no_document(
     }[relative]
     draft_path = tmp_path / "private" / "sizing-inputs.json"
     brief_path = tmp_path / "shared" / "inventory-brief.json"
-    code = cli.inventory_main(brief_arguments(sources, names, draft_path, brief_path, **overrides))
+    code = cli.inventory_main(
+        brief_arguments(sources, names, draft_path, brief_path, **overrides)
+    )
     assert code == EXIT_REFUSED
     assert not draft_path.exists() and not brief_path.exists()
 
@@ -572,10 +626,14 @@ def test_an_occupant_is_never_replaced_by_a_new_draft(tmp_path: Path) -> None:
     sources = tmp_path / "sources"
     (first,) = build_sources(sources, names=("a.csv.gz",))
     draft_path = tmp_path / "private" / "sizing-inputs.json"
-    cli.write_private_draft(draft_path, generate(sources, [first.name]), source_root=sources)
+    cli.write_private_draft(
+        draft_path, generate(sources, [first.name]), source_root=sources
+    )
     kept = draft_path.read_text(encoding="utf-8")
     with pytest.raises(cli.SizingError) as raised:
-        cli.write_private_draft(draft_path, generate(sources, [first.name]), source_root=sources)
+        cli.write_private_draft(
+            draft_path, generate(sources, [first.name]), source_root=sources
+        )
     assert raised.value.refusal is Refusal.DRAFT_OCCUPIED
     assert draft_path.read_text(encoding="utf-8") == kept
 
@@ -586,7 +644,9 @@ def test_a_draft_inside_the_source_tree_is_refused(tmp_path: Path) -> None:
     (first,) = build_sources(sources, names=("a.csv.gz",))
     draft_path = sources / "sizing-inputs.json"
     with pytest.raises(cli.SizingError) as raised:
-        cli.write_private_draft(draft_path, generate(sources, [first.name]), source_root=sources)
+        cli.write_private_draft(
+            draft_path, generate(sources, [first.name]), source_root=sources
+        )
     assert raised.value.refusal is Refusal.ROOT_INSIDE_SOURCES
     assert not draft_path.exists()
 
@@ -600,7 +660,11 @@ def test_a_symlinked_ancestor_cannot_redirect_the_draft(tmp_path: Path) -> None:
     alias = owned / "alias"
     alias.symlink_to(sources, target_is_directory=True)
     with pytest.raises(cli.SizingError) as raised:
-        cli.write_private_draft(alias / "sizing-inputs.json", generate(sources, [first.name]), source_root=sources)
+        cli.write_private_draft(
+            alias / "sizing-inputs.json",
+            generate(sources, [first.name]),
+            source_root=sources,
+        )
     assert raised.value.refusal is Refusal.ROOT_INSIDE_SOURCES
     assert not (sources / "sizing-inputs.json").exists()
 
@@ -608,7 +672,9 @@ def test_a_symlinked_ancestor_cannot_redirect_the_draft(tmp_path: Path) -> None:
 # --- No discovery, no source mutation ---------------------------------------
 
 
-def test_the_generator_opens_sources_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_generator_opens_sources_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """No source byte is written or decompressed: every source open is ``rb``."""
     sources = tmp_path / "sources"
     (first, second) = build_sources(sources)
@@ -652,12 +718,16 @@ def test_the_generator_never_discovers_or_walks_the_tree(
 # --- Round trip --------------------------------------------------------------
 
 
-def test_the_draft_round_trips_through_the_existing_manifest_validation(tmp_path: Path) -> None:
+def test_the_draft_round_trips_through_the_existing_manifest_validation(
+    tmp_path: Path,
+) -> None:
     """Approved draft entries become the manifest's own input tuple, order intact."""
     sources = tmp_path / "sources"
     (first, second) = build_sources(sources)
     draft = generate(sources, [second.name, first.name])
-    manifest = cli.build_manifest(draft, tmp_path / "sizing-inputs.json", blank_manifest())
+    manifest = cli.build_manifest(
+        draft, tmp_path / "sizing-inputs.json", blank_manifest()
+    )
     assert manifest.inputs == draft.entries
     assert [entry.path for entry in manifest.inputs] == [second.name, first.name]
     assert cli.ordered_contents_digest(manifest.inputs) == draft.ordered_contents_sha256
@@ -668,10 +738,12 @@ def test_the_draft_round_trips_through_the_existing_manifest_validation(tmp_path
     assert reparsed.inputs == draft.entries
     assert cli.expected_members(reparsed) == (
         ExpectedMember(
-            compressed_bytes=draft.entries[0].compressed_bytes, sha256=draft.entries[0].sha256
+            compressed_bytes=draft.entries[0].compressed_bytes,
+            sha256=draft.entries[0].sha256,
         ),
         ExpectedMember(
-            compressed_bytes=draft.entries[1].compressed_bytes, sha256=draft.entries[1].sha256
+            compressed_bytes=draft.entries[1].compressed_bytes,
+            sha256=draft.entries[1].sha256,
         ),
     )
 
@@ -681,7 +753,9 @@ def test_the_draft_round_trips_through_staged_byte_verification(tmp_path: Path) 
     sources = tmp_path / "sources"
     (first, second) = build_sources(sources)
     draft = generate(sources, [first.name, second.name])
-    manifest = cli.build_manifest(draft, tmp_path / "sizing-inputs.json", blank_manifest())
+    manifest = cli.build_manifest(
+        draft, tmp_path / "sizing-inputs.json", blank_manifest()
+    )
     paths = cli.resolve_inputs(manifest, sources)
     assert paths == (first.resolve(), second.resolve())
     cli.verify_inputs(manifest, paths)
@@ -699,7 +773,9 @@ def test_an_approved_draft_drives_the_real_preparation_path(tmp_path: Path) -> N
     sources = tmp_path / "sources"
     (first, second) = build_sources(sources)
     draft = generate(sources, [second.name, first.name])
-    manifest = cli.build_manifest(draft, tmp_path / "sizing-inputs.json", blank_manifest())
+    manifest = cli.build_manifest(
+        draft, tmp_path / "sizing-inputs.json", blank_manifest()
+    )
     paths = cli.resolve_inputs(manifest, sources)
     report = adapter.prepare_capacity(
         paths,
@@ -742,7 +818,9 @@ def test_the_assembly_refuses_an_effort_that_cannot_verify_the_draft(
     (first,) = build_sources(sources, names=("a.csv.gz",))
     draft = generate(sources, [first.name])
     with pytest.raises(cli.SizingError) as raised:
-        cli.build_manifest(draft, tmp_path / "sizing-inputs.json", blank_manifest(**overrides))
+        cli.build_manifest(
+            draft, tmp_path / "sizing-inputs.json", blank_manifest(**overrides)
+        )
     assert raised.value.refusal is Refusal.DRAFT_ENVELOPE
 
 

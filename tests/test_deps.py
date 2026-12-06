@@ -58,7 +58,9 @@ from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
-from mkobi.db.repositories.registration_request_repo import RegistrationRequestRepository
+from mkobi.db.repositories.registration_request_repo import (
+    RegistrationRequestRepository,
+)
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.db.session import (
     get_dashboard_query_session,
@@ -96,7 +98,9 @@ class TestGetDbDependency:
 class TestGetCurrentUserDependency:
     """Tests for get_current_user_dependency with token authentication."""
 
-    async def test_valid_token_returns_user(self, async_client, test_user: dict) -> None:
+    async def test_valid_token_returns_user(
+        self, async_client, test_user: dict
+    ) -> None:
         """Test that valid token returns correct user data."""
         response = await async_client.get(
             "/auth/me",
@@ -871,7 +875,9 @@ async def test_production_package_snapshot_is_still_repeatable_read(
 class TestRoleRequirements:
     """Tests for role requirement dependencies."""
 
-    async def test_viewer_can_access_viewer_endpoint(self, async_client, async_db_session) -> None:
+    async def test_viewer_can_access_viewer_endpoint(
+        self, async_client, async_db_session
+    ) -> None:
         """Test that viewer role can access viewer-level endpoints."""
         # Create a viewer user
         repo = UserRepository()
@@ -882,7 +888,10 @@ class TestRoleRequirements:
             role=UserRole.VIEWER,
         )
         await async_db_session.commit()
-        token = create_access_token({"user_id": str(viewer_user.id), "email": viewer_user.email})
+        token = create_access_token({
+            "user_id": str(viewer_user.id),
+            "email": viewer_user.email,
+        })
 
         # Access /auth/me which requires viewer role
         response = await async_client.get(
@@ -891,7 +900,9 @@ class TestRoleRequirements:
         )
         assert response.status_code == status.HTTP_200_OK
 
-    async def test_editor_can_access_viewer_endpoint(self, async_client, async_db_session) -> None:
+    async def test_editor_can_access_viewer_endpoint(
+        self, async_client, async_db_session
+    ) -> None:
         """Test that editor role can access viewer-level endpoints."""
         repo = UserRepository()
         editor_user = await repo.create(
@@ -901,7 +912,10 @@ class TestRoleRequirements:
             role=UserRole.EDITOR,
         )
         await async_db_session.commit()
-        token = create_access_token({"user_id": str(editor_user.id), "email": editor_user.email})
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
 
         response = await async_client.get(
             "/auth/me",
@@ -909,7 +923,9 @@ class TestRoleRequirements:
         )
         assert response.status_code == status.HTTP_200_OK
 
-    async def test_admin_can_access_viewer_endpoint(self, async_client, test_user) -> None:
+    async def test_admin_can_access_viewer_endpoint(
+        self, async_client, test_user
+    ) -> None:
         """Test that admin role can access viewer-level endpoints."""
         response = await async_client.get(
             "/auth/me",
@@ -930,7 +946,10 @@ class TestRoleRequirements:
             role=UserRole.VIEWER,
         )
         await async_db_session.commit()
-        token = create_access_token({"user_id": str(viewer_user.id), "email": viewer_user.email})
+        token = create_access_token({
+            "user_id": str(viewer_user.id),
+            "email": viewer_user.email,
+        })
 
         # Viewer should get 403 when accessing admin-only endpoint
         response = await async_client.get(
@@ -974,7 +993,10 @@ class TestDashboardAccessDependencies:
             permission="view",
         )
         await async_db_session.commit()
-        token = create_access_token({"user_id": str(viewer_user.id), "email": viewer_user.email})
+        token = create_access_token({
+            "user_id": str(viewer_user.id),
+            "email": viewer_user.email,
+        })
 
         # Access dashboard
         response = await async_client.get(
@@ -1004,7 +1026,10 @@ class TestDashboardAccessDependencies:
             role=UserRole.VIEWER,
         )
         await async_db_session.commit()
-        token = create_access_token({"user_id": str(viewer_user.id), "email": viewer_user.email})
+        token = create_access_token({
+            "user_id": str(viewer_user.id),
+            "email": viewer_user.email,
+        })
 
         # Try to access dashboard
         response = await async_client.get(
@@ -1047,7 +1072,10 @@ class TestDashboardAccessDependencies:
             permission="edit",
         )
         await async_db_session.commit()
-        token = create_access_token({"user_id": str(editor_user.id), "email": editor_user.email})
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
 
         # Editor with edit permission can now update the dashboard
         response = await async_client.put(
@@ -1087,7 +1115,10 @@ class TestDashboardAccessDependencies:
             permission="view",
         )
         await async_db_session.commit()
-        token = create_access_token({"user_id": str(viewer_user.id), "email": viewer_user.email})
+        token = create_access_token({
+            "user_id": str(viewer_user.id),
+            "email": viewer_user.email,
+        })
 
         # Try to update dashboard (PUT endpoint requires admin role)
         response = await async_client.put(
@@ -1131,7 +1162,10 @@ class TestDashboardAccessDependencies:
             permission="admin",
         )
         await async_db_session.commit()
-        token = create_access_token({"user_id": str(editor_user.id), "email": editor_user.email})
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
 
         # Delete endpoint now checks dashboard admin permission
         response = await async_client.delete(
@@ -1191,7 +1225,10 @@ class TestDashboardAccessDependencies:
             permission="edit",
         )
         await async_db_session.commit()
-        token = create_access_token({"user_id": str(editor_user.id), "email": editor_user.email})
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
 
         # Try to delete dashboard (admin-only)
         response = await async_client.delete(
@@ -1387,8 +1424,7 @@ class TestExportSurface:
 
         unexported = sorted(public_defined - set(exported) - known_internal)
         assert unexported == [], (
-            "public symbols defined in deps.py are missing from __all__: "
-            f"{unexported}"
+            f"public symbols defined in deps.py are missing from __all__: {unexported}"
         )
 
 

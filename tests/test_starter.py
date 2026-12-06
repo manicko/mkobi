@@ -40,28 +40,31 @@ class TestEnsureAdminUserPlaceholderCheck:
     # Every value below is refused by the shared composite. The set spans all
     # four clauses so each branch is driven through the starter path, not just
     # the exact WEAK_PASSWORDS membership test.
-    @pytest.mark.parametrize("weak_password", [
-        # exact WEAK_PASSWORDS members
-        "password",
-        "123456",
-        "admin",
-        "secret",
-        "test",
-        "admin@example.com",
-        "change_me_admin_password",
-        "CHANGE_ME",
-        "change_me",
-        "placeholder",
-        "postgres",
-        # change_me prefix but not an exact member
-        "CHANGE_ME_GENERATE_STRONG_PASSWORD",
-        "change_me_generate_strong_secret",
-        # empty / whitespace-only
-        "",
-        "        ",
-        # below the minimum length
-        "Ab1!",
-    ])
+    @pytest.mark.parametrize(
+        "weak_password",
+        [
+            # exact WEAK_PASSWORDS members
+            "password",
+            "123456",
+            "admin",
+            "secret",
+            "test",
+            "admin@example.com",
+            "change_me_admin_password",
+            "CHANGE_ME",
+            "change_me",
+            "placeholder",
+            "postgres",
+            # change_me prefix but not an exact member
+            "CHANGE_ME_GENERATE_STRONG_PASSWORD",
+            "change_me_generate_strong_secret",
+            # empty / whitespace-only
+            "",
+            "        ",
+            # below the minimum length
+            "Ab1!",
+        ],
+    )
     def test_ensure_admin_user_rejects_placeholder_password(
         self, monkeypatch, weak_password
     ):
@@ -79,9 +82,7 @@ class TestEnsureAdminUserPlaceholderCheck:
 
         # The starter is constructed at the production tier, the tier at which
         # the guard refuses; the shared composite still runs in every tier.
-        starter = DatabaseStarter(
-            DatabaseStarterConfig(env=EnvironmentEnum.PRODUCTION)
-        )
+        starter = DatabaseStarter(DatabaseStarterConfig(env=EnvironmentEnum.PRODUCTION))
 
         # This should raise ValueError before any database session is acquired.
         import asyncio
@@ -89,9 +90,7 @@ class TestEnsureAdminUserPlaceholderCheck:
         with pytest.raises(ValueError, match="known placeholder value"):
             asyncio.run(starter.ensure_admin_user())
 
-    def test_ensure_admin_user_warns_and_proceeds_in_development(
-        self, monkeypatch
-    ):
+    def test_ensure_admin_user_warns_and_proceeds_in_development(self, monkeypatch):
         """Verify a weak password warns and proceeds in the development tier."""
         monkeypatch.setenv("ADMIN_PASSWORD", "CHANGE_ME_GENERATE_STRONG_PASSWORD")
         monkeypatch.setenv("ADMIN_USERNAME", "test_admin")
@@ -220,9 +219,7 @@ def _pin_admin_session(monkeypatch, session: _FakeAdminSession) -> None:
     async def _sessionlocal():
         return lambda: session
 
-    monkeypatch.setattr(
-        "mkobi.db.session.get_async_sessionlocal", _sessionlocal
-    )
+    monkeypatch.setattr("mkobi.db.session.get_async_sessionlocal", _sessionlocal)
 
 
 class _RecordingAdminSession(_FakeAdminSession):
@@ -304,9 +301,7 @@ class TestEnsureAdminUserConflictOutcome:
             m == "Admin user created: fresh_admin@example.com" for m in messages
         ), messages
         # The already-exists message must not be emitted on the created path.
-        assert not any(
-            "already existed" in m for m in messages
-        ), messages
+        assert not any("already existed" in m for m in messages), messages
 
     def test_configured_address_is_canonicalized_before_the_upsert(self, monkeypatch):
         """The bootstrap row is written in the canonical account identity.
@@ -416,9 +411,7 @@ class TestEnsureAdminUserConflictOutcome:
         captured, restore = _capture_starter_logs()
 
         # Even at the production tier an existing admin row is not refused.
-        starter = DatabaseStarter(
-            DatabaseStarterConfig(env=EnvironmentEnum.PRODUCTION)
-        )
+        starter = DatabaseStarter(DatabaseStarterConfig(env=EnvironmentEnum.PRODUCTION))
 
         import asyncio
 
@@ -434,9 +427,7 @@ class TestEnsureAdminUserConflictOutcome:
         assert occupant[1] in already[0], already[0]
         assert not any("created:" in m for m in messages), messages
 
-    def test_existing_non_admin_warns_and_proceeds_in_development(
-        self, monkeypatch
-    ):
+    def test_existing_non_admin_warns_and_proceeds_in_development(self, monkeypatch):
         """A non-admin occupant warns, names its id and role, and proceeds."""
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongT3stP@ss!")
         monkeypatch.setenv("ADMIN_USERNAME", "occupied_admin@example.com")
@@ -464,9 +455,7 @@ class TestEnsureAdminUserConflictOutcome:
         finally:
             restore()
 
-        warnings = [
-            r.getMessage() for r in captured if r.levelno >= 30
-        ]
+        warnings = [r.getMessage() for r in captured if r.levelno >= 30]
         occupied = [m for m in warnings if "non-admin user" in m]
         assert occupied, warnings
         assert occupant[0] in occupied[0], occupied[0]
@@ -487,9 +476,7 @@ class TestEnsureAdminUserConflictOutcome:
             _FakeAdminSession(insert_rowcount=0, occupant=occupant),
         )
 
-        starter = DatabaseStarter(
-            DatabaseStarterConfig(env=EnvironmentEnum.PRODUCTION)
-        )
+        starter = DatabaseStarter(DatabaseStarterConfig(env=EnvironmentEnum.PRODUCTION))
 
         import asyncio
 
@@ -791,7 +778,9 @@ class TestRecreateTestDatabaseGuards:
         """
         factory = _RecordingEngineFactory()
         monkeypatch.setattr(starter_module, "create_async_engine", factory)
-        monkeypatch.setattr(DatabaseStarter, "_apply_migrations", _noop_apply_migrations)
+        monkeypatch.setattr(
+            DatabaseStarter, "_apply_migrations", _noop_apply_migrations
+        )
 
         starter = DatabaseStarter(
             DatabaseStarterConfig(
@@ -827,7 +816,9 @@ class TestRecreateTestDatabaseGuards:
         """
         factory = _RecordingEngineFactory()
         monkeypatch.setattr(starter_module, "create_async_engine", factory)
-        monkeypatch.setattr(DatabaseStarter, "_apply_migrations", _noop_apply_migrations)
+        monkeypatch.setattr(
+            DatabaseStarter, "_apply_migrations", _noop_apply_migrations
+        )
 
         starter = DatabaseStarter(
             DatabaseStarterConfig(
@@ -959,9 +950,7 @@ class TestRecreateTestDatabaseGuards:
             "release_test_database_recreate_lock",
             _record_release,
         )
-        monkeypatch.setattr(
-            DatabaseStarter, "_apply_migrations", _record_migrate
-        )
+        monkeypatch.setattr(DatabaseStarter, "_apply_migrations", _record_migrate)
 
         starter = DatabaseStarter(
             DatabaseStarterConfig(
@@ -979,12 +968,16 @@ class TestRecreateTestDatabaseGuards:
         # returns; this ordering is the whole point of the fix.
         assert order == ["acquire", "migrate", "release"], order
 
-    @pytest.mark.parametrize("db_name", ["bidb_test", "bidb_test_gw0", "bidb_test_w1", "bidb_test_a1b2c3d4"])
+    @pytest.mark.parametrize(
+        "db_name", ["bidb_test", "bidb_test_gw0", "bidb_test_w1", "bidb_test_a1b2c3d4"]
+    )
     def test_accepts_convention_names(self, monkeypatch, db_name):
         """Worker-isolated names from conftest's convention are accepted."""
         factory = _RecordingEngineFactory()
         monkeypatch.setattr(starter_module, "create_async_engine", factory)
-        monkeypatch.setattr(DatabaseStarter, "_apply_migrations", _noop_apply_migrations)
+        monkeypatch.setattr(
+            DatabaseStarter, "_apply_migrations", _noop_apply_migrations
+        )
         _pin_configured_env(monkeypatch, EnvironmentEnum.TEST)
 
         starter = DatabaseStarter(
@@ -1012,9 +1005,7 @@ class TestRecreateTestDatabaseCliGuard:
         # The CLI reads the configured tier through get_config(); pin it to a
         # production stub so no real production settings are required.
         _pin_configured_env(monkeypatch, EnvironmentEnum.PRODUCTION)
-        monkeypatch.setattr(
-            "sys.argv", ["mkobi.db.starter", "--recreate-test-db"]
-        )
+        monkeypatch.setattr("sys.argv", ["mkobi.db.starter", "--recreate-test-db"])
 
         with pytest.raises(UnsafeTestDatabaseRecreationError, match="not 'test'"):
             main()
@@ -1117,9 +1108,7 @@ class TestVerifyRolePrivileges:
         finally:
             restore()
 
-        warnings = [
-            r.getMessage() for r in captured if r.levelno >= 30
-        ]
+        warnings = [r.getMessage() for r in captured if r.levelno >= 30]
         assert any("mkobi_app" in m and "absent" in m for m in warnings), warnings
 
     def test_createdb_privilege_warns(self, monkeypatch):
@@ -1138,12 +1127,8 @@ class TestVerifyRolePrivileges:
         finally:
             restore()
 
-        warnings = [
-            r.getMessage() for r in captured if r.levelno >= 30
-        ]
-        assert any(
-            "mkobi_app" in m and "CREATEDB" in m for m in warnings
-        ), warnings
+        warnings = [r.getMessage() for r in captured if r.levelno >= 30]
+        assert any("mkobi_app" in m and "CREATEDB" in m for m in warnings), warnings
 
     def test_no_createdb_no_warning(self, monkeypatch):
         """A present role without CREATEDB produces no warning."""
@@ -1161,9 +1146,7 @@ class TestVerifyRolePrivileges:
         finally:
             restore()
 
-        warnings = [
-            r.getMessage() for r in captured if r.levelno >= 30
-        ]
+        warnings = [r.getMessage() for r in captured if r.levelno >= 30]
         assert warnings == [], warnings
 
     def test_role_name_is_bound_not_interpolated(self, monkeypatch):
@@ -1197,7 +1180,7 @@ class TestGetAlembicRevisionNamesFault:
 
         class _RaisingConnectContext:
             async def __aenter__(self):
-                raise RuntimeError("relation \"alembic_version\" does not exist")
+                raise RuntimeError('relation "alembic_version" does not exist')
 
             async def __aexit__(self, *exc_info):
                 return False
@@ -1218,12 +1201,8 @@ class TestGetAlembicRevisionNamesFault:
             restore()
 
         assert result is None
-        warnings = [
-            r.getMessage() for r in captured if r.levelno >= 30
-        ]
-        assert any(
-            "Could not read alembic_version" in m for m in warnings
-        ), warnings
+        warnings = [r.getMessage() for r in captured if r.levelno >= 30]
+        assert any("Could not read alembic_version" in m for m in warnings), warnings
 
 
 class TestStartupCleanupOldLogs:
@@ -1348,7 +1327,6 @@ class TestStartupCleanupOldLogs:
         # that raises on connect would prove it, but the fixture engine suffices
         # because the assertion is on the return, not on connection counting.
         await starter.cleanup_old_logs()
-
 
 
 class _LifecycleResult:
@@ -1552,9 +1530,7 @@ class TestStartupResetIsExplicit:
         """
         statements = self._run_startup(monkeypatch, EnvironmentEnum.TEST, True)
 
-        schema_idx = next(
-            i for i, s in enumerate(statements) if "alembic_version" in s
-        )
+        schema_idx = next(i for i, s in enumerate(statements) if "alembic_version" in s)
         drop_idx = next(i for i, s in enumerate(statements) if "DROP DATABASE" in s)
         admin_idx = next(
             i for i, s in enumerate(statements) if "INSERT INTO users" in s
@@ -1574,9 +1550,7 @@ class TestStartupResetIsExplicit:
         assert any("DROP DATABASE" in s for s in statements), statements
         assert any("CREATE DATABASE" in s for s in statements), statements
 
-    def test_production_startup_without_the_flag_issues_no_reset(
-        self, monkeypatch
-    ):
+    def test_production_startup_without_the_flag_issues_no_reset(self, monkeypatch):
         """A production startup with the flag unset issues no reset statement.
 
         Belt to the old condition's braces: at the production tier the flag's
@@ -1584,9 +1558,7 @@ class TestStartupResetIsExplicit:
         thing standing between production and a recreation attempt. With the
         tier disjunct gone, the startup simply does not call the reset at all.
         """
-        statements = self._run_startup(
-            monkeypatch, EnvironmentEnum.PRODUCTION, False
-        )
+        statements = self._run_startup(monkeypatch, EnvironmentEnum.PRODUCTION, False)
 
         resets = [
             s for s in statements if "DROP DATABASE" in s or "CREATE DATABASE" in s
@@ -1641,7 +1613,8 @@ class TestStartupResetIsExplicit:
         destructive = [
             s
             for s in statements
-            if "DROP DATABASE" in s or "CREATE DATABASE" in s
+            if "DROP DATABASE" in s
+            or "CREATE DATABASE" in s
             or "pg_terminate_backend" in s
         ]
         assert destructive == [], statements

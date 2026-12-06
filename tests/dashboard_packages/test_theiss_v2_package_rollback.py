@@ -54,8 +54,10 @@ from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch
 from mkobi.db.models.user import User
 from mkobi.models.enums import UserRole
-from tests.dashboard_packages import theiss_v2_package_rollback as rollback
-from tests.dashboard_packages import theiss_v2_package_rollback_stage as stage
+from tests.dashboard_packages import (
+    theiss_v2_package_rollback as rollback,
+    theiss_v2_package_rollback_stage as stage,
+)
 
 pytestmark = pytest.mark.usefixtures("setup_test_database")
 
@@ -76,12 +78,18 @@ def _unpooled_sessions() -> tuple[Any, Any]:
     different loop``, and which loop runs first depends on test ordering, so the
     rehearsal opens and closes one connection per session instead.
     """
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from sqlalchemy.ext.asyncio import (
+        AsyncSession,
+        async_sessionmaker,
+        create_async_engine,
+    )
     from sqlalchemy.pool import NullPool
 
     from tests.conftest import TEST_ASYNC_DB_URL
 
-    engine = create_async_engine(TEST_ASYNC_DB_URL, poolclass=NullPool, pool_pre_ping=True)
+    engine = create_async_engine(
+        TEST_ASYNC_DB_URL, poolclass=NullPool, pool_pre_ping=True
+    )
     maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     return engine, maker
 
@@ -92,16 +100,22 @@ async def seed_admin(maker: Any) -> None:
     async with maker() as db:
         stored = await db.get(User, rollback.SYNTHETIC_ADMIN_ID)
         if stored is None:
-            db.add(User(
-                id=rollback.SYNTHETIC_ADMIN_ID, email=email,
-                password_hash=hash_password(REHEARSAL_PASSWORD),
-                role=UserRole.ADMIN, is_active=True,
-            ))
+            db.add(
+                User(
+                    id=rollback.SYNTHETIC_ADMIN_ID,
+                    email=email,
+                    password_hash=hash_password(REHEARSAL_PASSWORD),
+                    role=UserRole.ADMIN,
+                    is_active=True,
+                )
+            )
         else:
             stored.password_hash = hash_password(REHEARSAL_PASSWORD)
             stored.is_active = True
         await db.commit()
-        assert await db.scalar(select(User.password_hash).where(User.id == rollback.SYNTHETIC_ADMIN_ID))
+        assert await db.scalar(
+            select(User.password_hash).where(User.id == rollback.SYNTHETIC_ADMIN_ID)
+        )
 
 
 @pytest.fixture(scope="module")
@@ -123,9 +137,8 @@ def rehearsal_redis() -> Iterator[Any]:
     """
     from _pytest.monkeypatch import MonkeyPatch
 
-    from tests.conftest import MockRedis
-
     import mkobi.core.redis_client as redis_module
+    from tests.conftest import MockRedis
 
     client = MockRedis()
     patcher = MonkeyPatch()
@@ -148,7 +161,9 @@ async def rehearsal_db() -> AsyncIterator[Any]:
 
 @pytest.fixture(scope="module")
 async def rehearsal(
-    rehearsal_state: dict[str, Any], rehearsal_db: Any, rehearsal_redis: Any,
+    rehearsal_state: dict[str, Any],
+    rehearsal_db: Any,
+    rehearsal_redis: Any,
 ) -> rollback.Rehearsal:
     """Run the whole forward/reverse rehearsal once and return its evidence.
 
@@ -163,7 +178,10 @@ async def rehearsal(
 
     async def drive(batch_id: str, generation: int) -> None:
         await run_ingestion_batch(
-            UUID(batch_id), generation, maker=rehearsal_db, config=get_config(),
+            UUID(batch_id),
+            generation,
+            maker=rehearsal_db,
+            config=get_config(),
         )
 
     async def session() -> AsyncIterator[Any]:
@@ -198,7 +216,9 @@ async def rehearsal(
 
 
 @pytest.fixture(scope="module")
-async def rehearsal_cleanup(rehearsal: rollback.Rehearsal, rehearsal_db: Any) -> AsyncIterator[None]:
+async def rehearsal_cleanup(
+    rehearsal: rollback.Rehearsal, rehearsal_db: Any
+) -> AsyncIterator[None]:
     """Remove the rehearsal's own dashboard, batches and rows when it is over."""
     yield
     await rollback.discard(rehearsal_db, (rehearsal.dashboard_id,))
@@ -229,7 +249,10 @@ async def test_identities_are_recorded_before_any_apply(
     assert rehearsal.downgrade.after.fingerprint == rollback.FROZEN_V1_FINGERPRINT[0]
     assert rehearsal.upgrade.after.definition_revision == 2
     # The publication is between them and is not part of either transition.
-    assert rehearsal.upgrade.before.published_revision == rehearsal.published.published_revision
+    assert (
+        rehearsal.upgrade.before.published_revision
+        == rehearsal.published.published_revision
+    )
 
 
 async def test_v1_to_v2_switch_is_data_invalidating_and_preserves_runtime_identities(
@@ -251,8 +274,10 @@ async def test_v1_to_v2_switch_is_data_invalidating_and_preserves_runtime_identi
     assert upgrade.preview["definition_revision"] == before.definition_revision + 1
     assert after.definition_revision == before.definition_revision + 1
     # The packaged resource's own identity, not a copy of the stored one.
-    assert (upgrade.preview["fingerprint"],
-            upgrade.preview["data_contract_fingerprint"]) == rollback.PACKAGED_FINGERPRINT
+    assert (
+        upgrade.preview["fingerprint"],
+        upgrade.preview["data_contract_fingerprint"],
+    ) == rollback.PACKAGED_FINGERPRINT
     assert after.fingerprint == rollback.PACKAGED_FINGERPRINT[0]
     assert after.fingerprint != before.fingerprint
     # The version bump moved the retained-data contract: this is the whole point.
@@ -267,15 +292,22 @@ async def test_v1_to_v2_switch_is_data_invalidating_and_preserves_runtime_identi
     # Chart and layout runtime identities are the retained-data identity: they must
     # not move. Both sides are read on the *same* dashboard, so this is an exact
     # value comparison -- every runtime id, not only the key set.
-    assert after.runtime_identities["graphs"] == upgrade.before.runtime_identities["graphs"]
-    assert after.runtime_identities["layouts"] == (
-        upgrade.before.runtime_identities["layouts"])
+    assert (
+        after.runtime_identities["graphs"]
+        == upgrade.before.runtime_identities["graphs"]
+    )
+    assert (
+        after.runtime_identities["layouts"]
+        == (upgrade.before.runtime_identities["layouts"])
+    )
     assert len(after.runtime_identities["graphs"]) == 11
     # The retained controls keep their runtime id; the definition that adds
     # display-group rows grants those *new* ids and never reuses the removed ones.
     for key in after.runtime_identities["filters"]:
-        assert (after.runtime_identities["filters"][key]
-                == upgrade.before.runtime_identities["filters"][key])
+        assert (
+            after.runtime_identities["filters"][key]
+            == upgrade.before.runtime_identities["filters"][key]
+        )
     assert after.layout_headings == rollback.PACKAGED_LAYOUT_HEADINGS
     # The apply itself does not rewrite rows: the pre-reset census is untouched.
     assert upgrade.retained_rows == rehearsal.after_publish.retained_rows
@@ -296,7 +328,8 @@ async def test_the_unacknowledged_upgrade_is_refused_before_any_write(
     assert refusal.code == "VALIDATION_ERROR"
     assert rehearsal.upgrade.changed is True
     assert rehearsal.upgrade.before.definition_revision == (
-        rehearsal.upgrade.after.definition_revision - 1)
+        rehearsal.upgrade.after.definition_revision - 1
+    )
 
 
 async def test_the_invalidated_data_is_refused_then_reset_and_reimported(
@@ -378,8 +411,10 @@ async def test_v2_to_v1_rollback_is_data_invalidating_and_restores_the_presentat
     entities = {change["entity"] for change in downgrade.preview["changes"]}
     assert {"graph", "filter", "layout"} <= entities
 
-    assert (downgrade.preview["fingerprint"],
-            downgrade.preview["data_contract_fingerprint"]) == rollback.FROZEN_V1_FINGERPRINT
+    assert (
+        downgrade.preview["fingerprint"],
+        downgrade.preview["data_contract_fingerprint"],
+    ) == rollback.FROZEN_V1_FINGERPRINT
     assert after.fingerprint == rollback.FROZEN_V1_FINGERPRINT[0]
     assert after.fingerprint == rehearsal.before.fingerprint
     # The reverse moves the data contract back to V1 and invalidates one more epoch.
@@ -395,14 +430,24 @@ async def test_v2_to_v1_rollback_is_data_invalidating_and_restores_the_presentat
     # Changed: the filter identity map grows from 4 to 6 as the V1 display-group
     # brand and advertiser controls return; the retained controls keep their ids.
     assert set(before.runtime_identities["filters"]) == {
-        "category", "period", "audience", "profile-year",
+        "category",
+        "period",
+        "audience",
+        "profile-year",
     }
     assert set(after.runtime_identities["filters"]) == {
-        "category", "period", "audience", "advertiser", "brand", "profile-year",
+        "category",
+        "period",
+        "audience",
+        "advertiser",
+        "brand",
+        "profile-year",
     }
     for key in before.runtime_identities["filters"]:
-        assert (after.runtime_identities["filters"][key]
-                == before.runtime_identities["filters"][key])
+        assert (
+            after.runtime_identities["filters"][key]
+            == before.runtime_identities["filters"][key]
+        )
 
     # Changed: the V1 presentation places no headings.
     assert after.layout_headings == ()
@@ -418,7 +463,8 @@ async def test_v2_to_v1_rollback_is_data_invalidating_and_restores_the_presentat
     assert downgrade.query.code == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
     assert rehearsal.legacy_request_after_rollback.status == 409
     assert rehearsal.legacy_request_after_rollback.code == (
-        "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE")
+        "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+    )
 
 
 # --- The definition and epoch fence ------------------------------------------
@@ -437,7 +483,9 @@ async def test_a_request_pinned_to_the_pre_apply_generation_is_refused(
     assert stale.status == 409
     assert stale.code == "DASHBOARD_PACKAGE_GENERATION_CONFLICT"
     assert stale.expected_definition_revision == rehearsal.before.definition_revision
-    assert stale.actual_definition_revision == rehearsal.upgrade.after.definition_revision
+    assert (
+        stale.actual_definition_revision == rehearsal.upgrade.after.definition_revision
+    )
     assert stale.actual_fingerprint == rehearsal.upgrade.after.fingerprint
 
 
@@ -484,7 +532,8 @@ async def test_a_v1_shaped_request_is_refused_under_the_invalidated_epoch(
 
 
 async def test_a_batch_prepared_under_the_old_binding_cannot_publish(
-    rehearsal: rollback.Rehearsal, rehearsal_db: Any,
+    rehearsal: rollback.Rehearsal,
+    rehearsal_db: Any,
 ) -> None:
     """The fenced batch fails after the apply and writes no rows.
 
@@ -502,7 +551,9 @@ async def test_a_batch_prepared_under_the_old_binding_cannot_publish(
     # the typed ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`` code in its detail text.
     assert "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" in fence.error
     assert fence.published_revision_after == 1
-    assert fence.retained_fingerprint_after == rehearsal.after_publish.retained_fingerprint
+    assert (
+        fence.retained_fingerprint_after == rehearsal.after_publish.retained_fingerprint
+    )
     assert fence.retained_rows_after == rehearsal.after_publish.retained_rows
 
     async with rehearsal_db() as db:
@@ -511,15 +562,16 @@ async def test_a_batch_prepared_under_the_old_binding_cannot_publish(
         assert batch.status.value == "failed"
         assert batch.result is None
         retained = await db.scalar(
-            select(func.count()).select_from(AggregatedData).where(
-                AggregatedData.dashboard_id == rehearsal.dashboard_id
-            )
+            select(func.count())
+            .select_from(AggregatedData)
+            .where(AggregatedData.dashboard_id == rehearsal.dashboard_id)
         )
     assert int(retained or 0) == rehearsal.after_publish.retained_rows
 
 
 async def test_a_batch_prepared_under_the_v2_binding_cannot_publish_after_the_reverse(
-    rehearsal: rollback.Rehearsal, rehearsal_db: Any,
+    rehearsal: rollback.Rehearsal,
+    rehearsal_db: Any,
 ) -> None:
     """The reverse prepared-batch fence mirrors the forward one.
 
@@ -536,7 +588,10 @@ async def test_a_batch_prepared_under_the_v2_binding_cannot_publish_after_the_re
     # The reverse invalidated the data again, so the worker refuses the batch with
     # the typed ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`` code in its detail text.
     assert "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" in fence.error
-    assert fence.published_revision_after == rehearsal.reset.republication.published_revision
+    assert (
+        fence.published_revision_after
+        == rehearsal.reset.republication.published_revision
+    )
     assert fence.retained_fingerprint_after == rehearsal.reset.retained_fingerprint
     assert fence.retained_rows_after == rehearsal.reset.retained_rows
 
@@ -546,9 +601,9 @@ async def test_a_batch_prepared_under_the_v2_binding_cannot_publish_after_the_re
         assert batch.status.value == "failed"
         assert batch.result is None
         retained = await db.scalar(
-            select(func.count()).select_from(AggregatedData).where(
-                AggregatedData.dashboard_id == rehearsal.dashboard_id
-            )
+            select(func.count())
+            .select_from(AggregatedData)
+            .where(AggregatedData.dashboard_id == rehearsal.dashboard_id)
         )
     assert int(retained or 0) == rehearsal.reset.retained_rows
 
@@ -557,7 +612,8 @@ async def test_a_batch_prepared_under_the_v2_binding_cannot_publish_after_the_re
 
 
 async def test_the_rehearsal_only_touched_one_dashboard_it_created(
-    rehearsal: rollback.Rehearsal, rehearsal_db: Any,
+    rehearsal: rollback.Rehearsal,
+    rehearsal_db: Any,
 ) -> None:
     """The run owns exactly one dashboard, used by both transitions.
 
@@ -566,9 +622,13 @@ async def test_the_rehearsal_only_touched_one_dashboard_it_created(
     transitions name its id.
     """
     async with rehearsal_db() as db:
-        owned_dashboards = list(await db.scalars(
-            select(Dashboard.id).where(Dashboard.created_by == rollback.SYNTHETIC_ADMIN_ID)
-        ))
+        owned_dashboards = list(
+            await db.scalars(
+                select(Dashboard.id).where(
+                    Dashboard.created_by == rollback.SYNTHETIC_ADMIN_ID
+                )
+            )
+        )
     assert owned_dashboards == [rehearsal.dashboard_id]
     assert rehearsal.dashboard_id == UUID(rehearsal.downgrade.dashboard_id)
     assert rehearsal.upgrade.dashboard_id == rehearsal.downgrade.dashboard_id
@@ -579,8 +639,10 @@ async def test_the_evidence_is_sanitized_and_names_the_owned_project(
 ) -> None:
     """The artifact carries identities and commands, never a secret or a gate claim."""
     document = rollback.evidence_document(
-        rehearsal, project=stage.DEFAULT_PROJECT,
-        compose_path=Path(stage.COMPOSE_FILE_NAME), base_url="http://rehearsal",
+        rehearsal,
+        project=stage.DEFAULT_PROJECT,
+        compose_path=Path(stage.COMPOSE_FILE_NAME),
+        base_url="http://rehearsal",
     )
     assert document["schema"] == rollback.EVIDENCE_SCHEMA
     assert document["project"] == "mkobi-088-candidate"
@@ -608,14 +670,18 @@ async def test_the_evidence_is_sanitized_and_names_the_owned_project(
     assert deltas["reset_epoch"]["preserved"] is False
     # What must survive is the dashboard and the exact chart/layout identities.
     for preserved in (
-        "dashboard_id", "runtime_identities.graphs", "runtime_identities.layouts",
+        "dashboard_id",
+        "runtime_identities.graphs",
+        "runtime_identities.layouts",
     ):
         assert deltas[preserved]["preserved"] is True
         assert deltas[preserved]["changed"] is False
     assert document["fences"]["stale_generation_after_upgrade"]["status"] == 409
     assert document["fences"]["stale_generation_after_rollback"]["status"] == 409
-    assert (document["fences"]["stale_generation_after_rollback_code"]
-            == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE")
+    assert (
+        document["fences"]["stale_generation_after_rollback_code"]
+        == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+    )
     assert document["fences"]["prepared_publication_after_upgrade"] == "failed"
     assert document["fences"]["prepared_publication_after_rollback"] == "failed"
     assert document["identities"]["frozen_v1"] == list(rollback.FROZEN_V1_FINGERPRINT)
@@ -632,8 +698,10 @@ async def test_the_evidence_is_sanitized_and_names_the_owned_project(
     assert "$TOKEN" in document["commands"]["reverse_apply"]
 
     handoff = stage.handoff_document(
-        document, project=stage.DEFAULT_PROJECT,
-        compose_path=Path(stage.COMPOSE_FILE_NAME), base_url="http://rehearsal",
+        document,
+        project=stage.DEFAULT_PROJECT,
+        compose_path=Path(stage.COMPOSE_FILE_NAME),
+        base_url="http://rehearsal",
     )
     assert handoff["schema"] == stage.BROWSER_HANDOFF_SCHEMA
     assert handoff["inferred_release_authorization"] is False
@@ -641,31 +709,40 @@ async def test_the_evidence_is_sanitized_and_names_the_owned_project(
     assert handoff["credentials"]["admin_password_kind"].startswith("inline synthetic")
 
 
-async def test_the_disposable_project_never_targets_a_long_lived_stack(tmp_path: Path) -> None:
+async def test_the_disposable_project_never_targets_a_long_lived_stack(
+    tmp_path: Path,
+) -> None:
     """The rendered project is task-scoped, binds host paths and owns its volumes."""
     repository = Path(__file__).resolve().parents[2]
     document = stage.render_compose(
-        project=stage.DEFAULT_PROJECT, port=18188, repository=repository,
-        app_image=stage.DEFAULT_APP_IMAGE, init_scripts=repository / "docker" / "init-scripts",
+        project=stage.DEFAULT_PROJECT,
+        port=18188,
+        repository=repository,
+        app_image=stage.DEFAULT_APP_IMAGE,
+        init_scripts=repository / "docker" / "init-scripts",
     )
     assert document["name"] == "mkobi-088-candidate"
     assert set(document["services"]) == {"db", "redis", "migrate", "app", "rq-worker"}
     volumes = document["services"]["db"]["volumes"]
-    assert any(str(repository / "docker" / "init-scripts").replace("\\", "/") in item
-               for item in volumes), "the init scripts must be mounted from a host path"
+    assert any(
+        str(repository / "docker" / "init-scripts").replace("\\", "/") in item
+        for item in volumes
+    ), "the init scripts must be mounted from a host path"
     published = document["services"]["app"]["ports"]
     assert published == ["127.0.0.1:18188:8000"]
     for forbidden in ("mkobi", "mkobi-test"):
         with pytest.raises(rollback.RehearsalRefused):
             stage.render_compose(
-                project=forbidden, port=18188, repository=repository,
+                project=forbidden,
+                port=18188,
+                repository=repository,
                 app_image=stage.DEFAULT_APP_IMAGE,
                 init_scripts=repository / "docker" / "init-scripts",
             )
     assert stage.teardown_command(
-        stage.DEFAULT_PROJECT, tmp_path / stage.COMPOSE_FILE_NAME,
+        stage.DEFAULT_PROJECT,
+        tmp_path / stage.COMPOSE_FILE_NAME,
     ).endswith("down -v --remove-orphans")
-
 
 
 def test_the_absent_network_proof_refuses_a_long_lived_project(tmp_path: Path) -> None:
@@ -684,17 +761,22 @@ def test_the_absent_network_proof_refuses_a_long_lived_project(tmp_path: Path) -
             stage.start_command(forbidden, tmp_path / stage.COMPOSE_FILE_NAME)
 
 
-def test_the_handoff_names_the_staged_commands_and_states_the_scope(tmp_path: Path) -> None:
+def test_the_handoff_names_the_staged_commands_and_states_the_scope(
+    tmp_path: Path,
+) -> None:
     """The handoff repeats the disposable commands and makes no release claim."""
     compose = tmp_path / stage.COMPOSE_FILE_NAME
     handoff = stage.handoff_document(
-        {"synthetic_only": True}, project=stage.DEFAULT_PROJECT,
-        compose_path=compose, base_url="http://127.0.0.1:18188",
+        {"synthetic_only": True},
+        project=stage.DEFAULT_PROJECT,
+        compose_path=compose,
+        base_url="http://127.0.0.1:18188",
     )
     assert handoff["schema"] == stage.BROWSER_HANDOFF_SCHEMA
     assert handoff["api"] == "http://127.0.0.1:18188/api/v1"
     assert handoff["start_command"].startswith(
-        f"docker compose -p {stage.DEFAULT_PROJECT} -f ")
+        f"docker compose -p {stage.DEFAULT_PROJECT} -f "
+    )
     assert handoff["start_command"].endswith("up -d --wait")
     assert handoff["teardown_command"].endswith("down -v --remove-orphans")
     assert stage.DEFAULT_PROJECT in handoff["absent_network_check"]

@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.interfaces.repository_interfaces import IProcessingConfigRepository
 from mkobi.interfaces.service_interfaces import IProcessingConfigService
+from mkobi.models.enums import DashboardPermission
 from mkobi.models.processing_configs import ProcessingConfigRead
 from mkobi.models.types import ProcessingSettingsModel
-from mkobi.models.enums import DashboardPermission
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,11 @@ logger = logging.getLogger(__name__)
 class ProcessingConfigService(IProcessingConfigService):
     """Processing configuration management service."""
 
-    def __init__(self, config_repo: IProcessingConfigRepository, guard: ManagedDashboardGuard | None = None) -> None:
+    def __init__(
+        self,
+        config_repo: IProcessingConfigRepository,
+        guard: ManagedDashboardGuard | None = None,
+    ) -> None:
         """Initialize service with injected repository.
 
         Args:
@@ -59,7 +63,9 @@ class ProcessingConfigService(IProcessingConfigService):
         if metric_agg is not None:
             merged = settings.model_dump()
             merged["metric_agg"] = metric_agg
-            return cast(ProcessingSettingsModel, ProcessingSettingsModel.model_validate(merged))
+            return cast(
+                ProcessingSettingsModel, ProcessingSettingsModel.model_validate(merged)
+            )
         return settings
 
     def _extract_metric_agg_from_settings(
@@ -128,14 +134,12 @@ class ProcessingConfigService(IProcessingConfigService):
         metric_agg = self._extract_metric_agg_from_settings(stored_settings)
         return cast(
             ProcessingConfigRead,
-            ProcessingConfigRead.model_validate(
-                {
-                    "dashboard_id": config_obj.dashboard_id,
-                    "settings": stored_settings,
-                    "updated_at": config_obj.updated_at,
-                    "metric_agg": metric_agg,
-                }
-            ),
+            ProcessingConfigRead.model_validate({
+                "dashboard_id": config_obj.dashboard_id,
+                "settings": stored_settings,
+                "updated_at": config_obj.updated_at,
+                "metric_agg": metric_agg,
+            }),
         )
 
     async def upsert(
@@ -178,9 +182,7 @@ class ProcessingConfigService(IProcessingConfigService):
 
         existing = await self.config_repo.get(dashboard_id, db)
         if existing:
-            updated = await self.config_repo.update(
-                dashboard_id, db, settings=stored
-            )
+            updated = await self.config_repo.update(dashboard_id, db, settings=stored)
             if updated is None:
                 raise ValueError(
                     f"Failed to update config for dashboard {dashboard_id}"
@@ -193,14 +195,14 @@ class ProcessingConfigService(IProcessingConfigService):
             updated_settings = ProcessingSettingsModel.model_validate(updated.settings)
             return cast(
                 ProcessingConfigRead,
-                ProcessingConfigRead.model_validate(
-                    {
-                        "dashboard_id": updated.dashboard_id,
-                        "settings": updated_settings,
-                        "updated_at": updated.updated_at,
-                        "metric_agg": self._extract_metric_agg_from_settings(updated_settings),
-                    }
-                ),
+                ProcessingConfigRead.model_validate({
+                    "dashboard_id": updated.dashboard_id,
+                    "settings": updated_settings,
+                    "updated_at": updated.updated_at,
+                    "metric_agg": self._extract_metric_agg_from_settings(
+                        updated_settings
+                    ),
+                }),
             )
         else:
             created = await self.config_repo.create(
@@ -219,14 +221,14 @@ class ProcessingConfigService(IProcessingConfigService):
             created_settings = ProcessingSettingsModel.model_validate(created.settings)
             return cast(
                 ProcessingConfigRead,
-                ProcessingConfigRead.model_validate(
-                    {
-                        "dashboard_id": created.dashboard_id,
-                        "settings": created_settings,
-                        "updated_at": created.updated_at,
-                        "metric_agg": self._extract_metric_agg_from_settings(created_settings),
-                    }
-                ),
+                ProcessingConfigRead.model_validate({
+                    "dashboard_id": created.dashboard_id,
+                    "settings": created_settings,
+                    "updated_at": created.updated_at,
+                    "metric_agg": self._extract_metric_agg_from_settings(
+                        created_settings
+                    ),
+                }),
             )
 
     async def delete(self, dashboard_id: UUID, db: AsyncSession) -> bool:
@@ -263,7 +265,9 @@ class ProcessingConfigService(IProcessingConfigService):
         metric_agg: str | None = None,
     ) -> ProcessingConfigRead:
         """Create processing config for dashboard."""
-        return await self.upsert(dashboard_id, db, settings=settings, metric_agg=metric_agg)
+        return await self.upsert(
+            dashboard_id, db, settings=settings, metric_agg=metric_agg
+        )
 
     async def get_processing_config_by_dashboard(
         self, dashboard_id: UUID, db: AsyncSession
@@ -279,7 +283,9 @@ class ProcessingConfigService(IProcessingConfigService):
         metric_agg: str | None = None,
     ) -> ProcessingConfigRead | None:
         """Update processing config."""
-        return await self.upsert(dashboard_id, db, settings=settings, metric_agg=metric_agg)
+        return await self.upsert(
+            dashboard_id, db, settings=settings, metric_agg=metric_agg
+        )
 
     async def delete_processing_config(
         self, dashboard_id: UUID, db: AsyncSession

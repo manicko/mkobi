@@ -124,7 +124,9 @@ class TestDbPoolExhaustion:
             checked_out = pool.checkedout()
 
             # All connections should be returned to the pool
-            assert checked_out == 0, f"Expected 0 checked out connections, got {checked_out}"
+            assert checked_out == 0, (
+                f"Expected 0 checked out connections, got {checked_out}"
+            )
 
         finally:
             # Clean up
@@ -184,14 +186,14 @@ class TestDbPoolExhaustion:
                 assert result.scalar_one() == 1
 
             checked_out = pool.checkedout()
-            assert checked_out == 0, f"Expected 0 checked out connections after error, got {checked_out}"
+            assert checked_out == 0, (
+                f"Expected 0 checked out connections after error, got {checked_out}"
+            )
 
         finally:
             await engine.dispose()
 
-    async def test_pool_max_overflow_behavior(
-        self, setup_test_database: None
-    ) -> None:
+    async def test_pool_max_overflow_behavior(self, setup_test_database: None) -> None:
         """Test pool creation with overflow connections.
 
         Verifies that when max_overflow is configured, the pool can create
@@ -238,14 +240,14 @@ class TestDbPoolExhaustion:
             pool = engine.pool
             if pool is not None:
                 checked_out = pool.checkedout()
-                assert checked_out == 0, f"Expected 0 checked out connections, got {checked_out}"
+                assert checked_out == 0, (
+                    f"Expected 0 checked out connections, got {checked_out}"
+                )
 
         finally:
             await engine.dispose()
 
-    async def test_pool_timeout_on_exhaustion(
-        self, setup_test_database: None
-    ) -> None:
+    async def test_pool_timeout_on_exhaustion(self, setup_test_database: None) -> None:
         """Test that pool respects timeout when exhausted.
 
         Verifies that when the pool is fully checked out and no overflow is
@@ -258,8 +260,9 @@ class TestDbPoolExhaustion:
         test asserted exactly that inverted outcome). With a real checkout the
         single connection is held, so the second request MUST time out.
         """
-        from mkobi.config import get_config
         from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
+
+        from mkobi.config import get_config
 
         config = get_config()
         # ``str()`` never returns None, so the old ``db_url is None`` skip guard
@@ -318,8 +321,12 @@ class TestDbPoolExhaustion:
             # With pool_timeout=1 and the only connection held, the second
             # request must time out after ~1s rather than succeed.
             assert timed_out is True, "Second request should have raised a pool timeout"
-            assert second_succeeded is False, "Second request must not have acquired a connection"
-            assert elapsed_time >= 1.0, f"Should have waited the full timeout, waited {elapsed_time}s"
+            assert second_succeeded is False, (
+                "Second request must not have acquired a connection"
+            )
+            assert elapsed_time >= 1.0, (
+                f"Should have waited the full timeout, waited {elapsed_time}s"
+            )
 
         finally:
             await engine.dispose()
@@ -415,9 +422,7 @@ class TestApplicationPoolWiring:
             await factory.dispose_all()
             clear_config_cache()
 
-    async def test_real_engine_reports_public_pool_settings(
-        self, monkeypatch
-    ) -> None:
+    async def test_real_engine_reports_public_pool_settings(self, monkeypatch) -> None:
         """A real engine exposes the configured values through the public API.
 
         A fake factory never validates kwargs: an unrecognised keyword raises
@@ -530,9 +535,7 @@ class TestStarterEngineIsDeliberatelyDifferent:
 
         monkeypatch.setattr(DatabaseStarter, "_check_db_connection", _noop_check)
         monkeypatch.setattr(DatabaseStarter, "_verify_role_privileges", _noop_verify)
-        monkeypatch.setattr(
-            DatabaseStarter, "_get_alembic_revision", _stop_at_revision
-        )
+        monkeypatch.setattr(DatabaseStarter, "_get_alembic_revision", _stop_at_revision)
 
         starter = DatabaseStarter(
             DatabaseStarterConfig(

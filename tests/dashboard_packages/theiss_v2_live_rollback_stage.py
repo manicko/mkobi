@@ -58,6 +58,8 @@ import httpx
 
 from tests.dashboard_packages import theiss_v2_package_rollback_stage as stage
 from tests.dashboard_packages.theiss_v2_package_rollback import (
+    _AUDIENCE as AUDIENCE,
+    API_PREFIX,
     DEFAULT_TIMEOUT,
     ENTITY_SCOPE,
     FORWARD_DASHBOARD_NAME,
@@ -69,10 +71,6 @@ from tests.dashboard_packages.theiss_v2_package_rollback import (
     create_and_finalize,
     sample_batch_data,
     settle,
-)
-from tests.dashboard_packages.theiss_v2_package_rollback import (
-    API_PREFIX,
-    _AUDIENCE as AUDIENCE,
 )
 
 logger = logging.getLogger(__name__)
@@ -173,7 +171,13 @@ RESOURCE_ANCHOR_FILE_BUDGET = 32
 
 
 #: Refuse any network or project name that belongs to another stack.
-FORBIDDEN_PROJECTS = ("mkobi", "mkobi-test", "mkobi-test-tqpilot", "mko-bazuna", "qdrant")
+FORBIDDEN_PROJECTS = (
+    "mkobi",
+    "mkobi-test",
+    "mkobi-test-tqpilot",
+    "mko-bazuna",
+    "qdrant",
+)
 
 #: Only a terminal batch state is settled; anything else may still be running.
 TERMINAL_BATCH_STATES = frozenset({"completed", "failed", "cancelled"})
@@ -272,7 +276,10 @@ def overlay_allowlist(resource_root: Path) -> set[str]:
 
 
 def render_variant_dockerfile(
-    *, base_image: str, resource_root: Path | None, owner: str | None = None,
+    *,
+    base_image: str,
+    resource_root: Path | None,
+    owner: str | None = None,
 ) -> str:
     """Render the minimal Dockerfile the V1 overlay is built from.
 
@@ -297,7 +304,10 @@ def render_variant_dockerfile(
 
 
 def stage_v1_context(
-    context: Path, resource_root: Path, *, owner: str | None = None,
+    context: Path,
+    resource_root: Path,
+    *,
+    owner: str | None = None,
 ) -> Path:
     """Write the resource-only scratch context the V1 overlay is built from.
 
@@ -314,7 +324,9 @@ def stage_v1_context(
         shutil.copyfile(Path(resource_root) / role_file, context / role_file)
     (context / V1_DOCKERFILE_NAME).write_text(
         render_variant_dockerfile(
-            base_image=DEFAULT_APP_IMAGE, resource_root=resource_root, owner=owner,
+            base_image=DEFAULT_APP_IMAGE,
+            resource_root=resource_root,
+            owner=owner,
         ),
         encoding="utf-8",
     )
@@ -331,8 +343,12 @@ def load_pinned_base(path: Path) -> Mapping[str, Any]:
 
 
 def variant_build_plan(
-    *, base_image: str = DEFAULT_APP_IMAGE, staging: BuildStaging,
-    base_identity: Mapping[str, Any], source_revision: str, token: str,
+    *,
+    base_image: str = DEFAULT_APP_IMAGE,
+    staging: BuildStaging,
+    base_identity: Mapping[str, Any],
+    source_revision: str,
+    token: str,
 ) -> dict[str, Any]:
     """Both variants: one resolved base, one recorded build each.
 
@@ -353,7 +369,9 @@ def variant_build_plan(
             "overlay": overlay,
             "dockerfile": V1_DOCKERFILE_NAME if overlay else None,
             "context": V1_CONTEXT_DIR if overlay else None,
-            "allowlist": sorted(overlay_allowlist(FROZEN_V1_RESOURCE)) if overlay else [],
+            "allowlist": sorted(overlay_allowlist(FROZEN_V1_RESOURCE))
+            if overlay
+            else [],
         })
     return {
         "base_image": base_image,
@@ -368,7 +386,10 @@ def variant_build_plan(
 
 
 def variant_build_record(
-    variant: Mapping[str, Any], *, staging: BuildStaging, base_image: str,
+    variant: Mapping[str, Any],
+    *,
+    staging: BuildStaging,
+    base_image: str,
 ) -> dict[str, Any]:
     """The exact ``docker build`` one plan entry executes, as a recorded record.
 
@@ -411,7 +432,10 @@ def variant_build_record(
 
 
 def build_variants(
-    *, staging: BuildStaging, plan: Mapping[str, Any], build: Callable[..., str],
+    *,
+    staging: BuildStaging,
+    plan: Mapping[str, Any],
+    build: Callable[..., str],
 ) -> dict[str, dict[str, Any]]:
     """Execute the plan's build records in order and return what each built.
 
@@ -430,7 +454,12 @@ def build_variants(
 
 
 def stage_runtime(
-    workdir: Path, repository: Path, *, token: str, port: int, project: str,
+    workdir: Path,
+    repository: Path,
+    *,
+    token: str,
+    port: int,
+    project: str,
 ) -> BuildStaging:
     """Write the rehearsal's own Compose documents, V1 context and run marker.
 
@@ -449,10 +478,14 @@ def stage_runtime(
             {
                 "token": token,
                 "project": project,
-                "tags": {variant: variant_tag(variant, token=token) for variant in VARIANTS},
+                "tags": {
+                    variant: variant_tag(variant, token=token) for variant in VARIANTS
+                },
             },
-            indent=2, sort_keys=True,
-        ) + "\n",
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
         encoding="utf-8",
     )
     return staging
@@ -466,7 +499,9 @@ def cleanup_arguments(workdir: Path) -> dict[str, Any]:
     compose_path = workdir / f"v1-{COMPOSE_FILE_NAME}"
     return {
         "compose": _compose(project, compose_path, "down", "-v", "--remove-orphans"),
-        "images": [["docker", "image", "rm", tag] for tag in sorted(run["tags"].values())],
+        "images": [
+            ["docker", "image", "rm", tag] for tag in sorted(run["tags"].values())
+        ],
     }
 
 
@@ -590,7 +625,10 @@ def _require_project(project: str) -> str:
     for forbidden in FORBIDDEN_PROJECTS:
         if forbidden in {"mkobi", "mkobi-test"}:
             continue
-        if project == forbidden or project.startswith((f"{forbidden}-", f"{forbidden}_")):
+        if project == forbidden or project.startswith((
+            f"{forbidden}-",
+            f"{forbidden}_",
+        )):
             raise LiveRollbackRefused(
                 f"{project!r} belongs to another stack; a rehearsal needs its own "
                 "task-scoped project name"
@@ -638,12 +676,21 @@ def sequence_plan() -> list[dict[str, Any]]:
 
 def batches_are_settled(statuses: Mapping[str, int]) -> bool:
     """Whether no owned batch is still active; only terminal states are settled."""
-    return not any(count for status, count in statuses.items() if status not in TERMINAL_BATCH_STATES)
+    return not any(
+        count
+        for status, count in statuses.items()
+        if status not in TERMINAL_BATCH_STATES
+    )
 
 
 def render_compose(
-    *, project: str, port: int, repository: Path, init_scripts: Path,
-    variant: str = "v1", token: str,
+    *,
+    project: str,
+    port: int,
+    repository: Path,
+    init_scripts: Path,
+    variant: str = "v1",
+    token: str,
 ) -> dict[str, Any]:
     """The 088 disposable project, with a variant-pinned API and worker.
 
@@ -656,11 +703,15 @@ def render_compose(
     another rehearsal's images.
     """
     tag = variant_tag(variant, token=token)
-    document: dict[str, Any] = dict(stage.render_compose(
-        project=_require_project(project), port=port, repository=Path(repository),
-        app_image=tag,
-        init_scripts=Path(init_scripts),
-    ))
+    document: dict[str, Any] = dict(
+        stage.render_compose(
+            project=_require_project(project),
+            port=port,
+            repository=Path(repository),
+            app_image=tag,
+            init_scripts=Path(init_scripts),
+        )
+    )
     for service in SWITCH_SERVICES:
         document["services"][service]["image"] = tag
     document["services"]["redis"]["volumes"] = ["redis_data:/data"]
@@ -695,7 +746,10 @@ class TransitionFacts:
 
 #: The identities a version-changing transition is allowed to move.
 MOVABLE_FIELDS = frozenset({
-    "definition_revision", "fingerprint", "data_contract_fingerprint", "reset_epoch",
+    "definition_revision",
+    "fingerprint",
+    "data_contract_fingerprint",
+    "reset_epoch",
 })
 
 
@@ -708,7 +762,10 @@ def _fingerprint_variant(fingerprint: str) -> str:
 
 
 def transition_verdict(
-    *, transition: str, before: TransitionFacts, after: TransitionFacts,
+    *,
+    transition: str,
+    before: TransitionFacts,
+    after: TransitionFacts,
     preview_requires_acknowledgement: bool,
 ) -> dict[str, Any]:
     """What one live transition must move and what it must preserve.
@@ -727,8 +784,13 @@ def transition_verdict(
         )
     moved = {
         field: {"before": getattr(before, field), "after": getattr(after, field)}
-        for field in ("definition_revision", "fingerprint", "data_contract_fingerprint",
-                      "published_revision", "reset_epoch")
+        for field in (
+            "definition_revision",
+            "fingerprint",
+            "data_contract_fingerprint",
+            "published_revision",
+            "reset_epoch",
+        )
         if getattr(before, field) != getattr(after, field)
     }
     offending = sorted(set(moved) - MOVABLE_FIELDS)
@@ -765,8 +827,12 @@ def transition_verdict(
         "published_revision": after.published_revision,
         "reset_epoch": after.reset_epoch,
         "preserved": sorted(
-            field for field in ("data_contract_fingerprint", "published_revision",
-                                "reset_epoch")
+            field
+            for field in (
+                "data_contract_fingerprint",
+                "published_revision",
+                "reset_epoch",
+            )
             if field not in moved
         ),
         "moved": moved,
@@ -774,7 +840,10 @@ def transition_verdict(
 
 
 def fence_verdict(
-    *, status: int, code: str | None, expected: TransitionFacts,
+    *,
+    status: int,
+    code: str | None,
+    expected: TransitionFacts,
     actual: TransitionFacts,
 ) -> dict[str, Any]:
     """The stale generation is refused, and only its definition identity differs.
@@ -807,7 +876,10 @@ def fence_verdict(
 
 
 def evidence_document(
-    evidence: Mapping[str, Any], *, project: str, compose_path: Path,
+    evidence: Mapping[str, Any],
+    *,
+    project: str,
+    compose_path: Path,
 ) -> dict[str, Any]:
     """The sanitized artifact: identities, trail and the EI-2 statements."""
     return {
@@ -828,6 +900,8 @@ def evidence_document(
         ),
         **dict(evidence),
     }
+
+
 # --- The live driver ----------------------------------------------------------
 #
 # Everything below talks to Docker and to the running project. It is not imported
@@ -849,13 +923,21 @@ def _require_docker(executable: str | None = None) -> str:
 
 
 def _run(
-    arguments: Sequence[str], *, what: str, timeout: float = 1800.0,
-    environment: Mapping[str, str] | None = None, quiet: bool = False,
+    arguments: Sequence[str],
+    *,
+    what: str,
+    timeout: float = 1800.0,
+    environment: Mapping[str, str] | None = None,
+    quiet: bool = False,
 ) -> str:
     """Run one command, refusing on a non-zero exit with the real output."""
     completed = subprocess.run(
-        list(arguments), check=False, capture_output=True, text=True,
-        timeout=timeout, env={**os.environ, **dict(environment or {})},
+        list(arguments),
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env={**os.environ, **dict(environment or {})},
     )
     if completed.returncode != 0:
         raise LiveRollbackRefused(
@@ -870,24 +952,39 @@ def _run(
 def _compose(project: str, compose_path: Path, *arguments: str) -> list[str]:
     """The validated compose invocation as an argument vector."""
     return [
-        "docker", "compose", "-p", _require_project(project),
-        "-f", str(compose_path), *arguments,
+        "docker",
+        "compose",
+        "-p",
+        _require_project(project),
+        "-f",
+        str(compose_path),
+        *arguments,
     ]
 
 
 def _write_compose(
-    workdir: Path, project: str, port: int, repository: Path, *, token: str,
+    workdir: Path,
+    project: str,
+    port: int,
+    repository: Path,
+    *,
+    token: str,
 ) -> dict[str, Path]:
     """Render one project document per variant into the disposable workspace."""
     paths: dict[str, Path] = {}
     for variant in VARIANTS:
         document = render_compose(
-            project=project, port=port, repository=repository, variant=variant,
-            token=token, init_scripts=repository / "docker" / "init-scripts",
+            project=project,
+            port=port,
+            repository=repository,
+            variant=variant,
+            token=token,
+            init_scripts=repository / "docker" / "init-scripts",
         )
         path = workdir / f"{variant}-{COMPOSE_FILE_NAME}"
         path.write_text(
-            json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8",
+            json.dumps(document, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
         )
         paths[variant] = path
     return paths
@@ -908,7 +1005,8 @@ def _free_port(start: int = 18196, attempts: int = 20) -> int:
 def image_identity(tag: str, *, runner: Callable[..., str] = _run) -> dict[str, Any]:
     """The immutable identity of one image: id, repo digests, platform, config."""
     image_id = runner(
-        ["docker", "inspect", "--format", "{{.Id}}", tag], what=f"inspect {tag}",
+        ["docker", "inspect", "--format", "{{.Id}}", tag],
+        what=f"inspect {tag}",
     ).strip()
     repo_digests = runner(
         ["docker", "inspect", "--format", "{{json .RepoDigests}}", tag],
@@ -931,13 +1029,16 @@ def image_identity(tag: str, *, runner: Callable[..., str] = _run) -> dict[str, 
         "config_digest": hashlib.sha256(
             runner(
                 ["docker", "inspect", "--format", "{{json .Config}}", tag],
-                what=f"inspect config {tag}", quiet=True,
+                what=f"inspect config {tag}",
+                quiet=True,
             ).encode("utf-8")
         ).hexdigest(),
     }
 
 
-def resolve_base(*, image: str, repository: Path, revision: str, runner: Callable[..., str] = _run) -> dict[str, Any]:
+def resolve_base(
+    *, image: str, repository: Path, revision: str, runner: Callable[..., str] = _run
+) -> dict[str, Any]:
     """Resolve the selected base image exactly once and pin its identity.
 
     The image must exist locally at the pinned source revision: a base built from
@@ -966,23 +1067,36 @@ def resource_context_delta(resource_root: Path | None) -> dict[str, list[str]]:
     """
     if resource_root is None:
         return {"added": [], "changed": [], "removed": []}
-    return {"added": sorted(overlay_allowlist(Path(resource_root))), "changed": [], "removed": []}
+    return {
+        "added": sorted(overlay_allowlist(Path(resource_root))),
+        "changed": [],
+        "removed": [],
+    }
 
 
 def anchor_file_count(tag: str, *, runner: Callable[..., str] = _run) -> int:
     """How many files a built image's anchor holds."""
     output = runner(
         [
-            "docker", "run", "--rm", "--entrypoint", "/bin/sh", tag, "-c",
+            "docker",
+            "run",
+            "--rm",
+            "--entrypoint",
+            "/bin/sh",
+            tag,
+            "-c",
             f"find {REGISTRY_ANCHOR} -type f | wc -l",
         ],
-        what=f"count anchor files {tag}", quiet=True,
+        what=f"count anchor files {tag}",
+        quiet=True,
     )
     return int(output.strip().splitlines()[-1])
 
 
 def served_resource_plan(
-    *, base_image: str, base_identity: Mapping[str, Any],
+    *,
+    base_image: str,
+    base_identity: Mapping[str, Any],
     variant_anchor_delta: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     """The resource-only plan the images were built against, as evidence.
@@ -1015,7 +1129,8 @@ def load_expected_served_resources() -> dict[str, dict[str, Any]]:
 
 
 def assert_resource_only_delta(
-    plan: Mapping[str, Any], expected: Mapping[str, Mapping[str, Any]],
+    plan: Mapping[str, Any],
+    expected: Mapping[str, Mapping[str, Any]],
 ) -> None:
     """Refuse unless the served plan and its anchor delta are the intended pair.
 
@@ -1051,8 +1166,14 @@ def probe_image_resource(tag: str) -> ResourceFacts:
     """Load the resource the image serves, through the image's own interpreter."""
     output = _run(
         [
-            "docker", "run", "--rm", "--entrypoint", "/app/.venv/bin/python", tag,
-            "-c", load_probe(),
+            "docker",
+            "run",
+            "--rm",
+            "--entrypoint",
+            "/app/.venv/bin/python",
+            tag,
+            "-c",
+            load_probe(),
         ],
         what=f"probe {tag}",
     )
@@ -1065,7 +1186,8 @@ def probe_image_resource(tag: str) -> ResourceFacts:
 def application_revision(repository: Path) -> str:
     """The revision both variants are built from."""
     return _run(
-        ["git", "-C", str(repository), "rev-parse", "HEAD"], what="git rev-parse HEAD",
+        ["git", "-C", str(repository), "rev-parse", "HEAD"],
+        what="git rev-parse HEAD",
     ).strip()
 
 
@@ -1075,13 +1197,13 @@ def _wait_for_health(project: str, compose_path: Path, timeout: float = 300.0) -
     while time.monotonic() < deadline:
         listing = _run(
             [*_compose(project, compose_path, "ps", "--format", "json")],
-            what="compose ps", quiet=True,
+            what="compose ps",
+            quiet=True,
         )
-        rows = [
-            json.loads(line) for line in listing.splitlines() if line.strip()
-        ]
-        states = {row.get("Service"): (row.get("State"), row.get("Health"))
-                  for row in rows}
+        rows = [json.loads(line) for line in listing.splitlines() if line.strip()]
+        states = {
+            row.get("Service"): (row.get("State"), row.get("Health")) for row in rows
+        }
         healthy = all(
             state == "running" and health in ("healthy", "", None)
             for state, health in states.values()
@@ -1093,7 +1215,9 @@ def _wait_for_health(project: str, compose_path: Path, timeout: float = 300.0) -
 
 
 def _settle_worker(
-    project: str, compose_path: Path, timeout: float = 120.0,
+    project: str,
+    compose_path: Path,
+    timeout: float = 120.0,
 ) -> dict[str, Any]:
     """Wait until the active worker holds no pending or scheduled job.
 
@@ -1115,10 +1239,18 @@ def _settle_worker(
     while time.monotonic() < deadline:
         output = _run(
             _compose(
-                project, compose_path, "exec", "-T", "rq-worker",
-                "/app/.venv/bin/python", "-c", script,
+                project,
+                compose_path,
+                "exec",
+                "-T",
+                "rq-worker",
+                "/app/.venv/bin/python",
+                "-c",
+                script,
             ),
-            what="settle worker", quiet=True, timeout=60,
+            what="settle worker",
+            quiet=True,
+            timeout=60,
         )
         last = json.loads(output.strip().splitlines()[-1])
         if not any(last.values()):
@@ -1138,21 +1270,32 @@ def _container_image(project: str, compose_path: Path, service: str) -> str:
     """
     container = _run(
         _compose(project, compose_path, "ps", "-a", "-q", service),
-        what=f"container id of {service}", quiet=True,
+        what=f"container id of {service}",
+        quiet=True,
     ).strip()
     if not container:
         raise LiveRollbackRefused(f"service {service} has no container")
     return _run(
         ["docker", "inspect", "--format", "{{.Image}}", container],
-        what=f"image of {service}", quiet=True,
+        what=f"image of {service}",
+        quiet=True,
     ).strip()
 
 
 def _partial_project_volumes(project: str) -> None:
     """Prove the project owns no volumes at all after teardown."""
     names = _run(
-        ["docker", "volume", "ls", "--filter", f"name={project}", "--format", "{{.Name}}"],
-        what="volume ls", quiet=True,
+        [
+            "docker",
+            "volume",
+            "ls",
+            "--filter",
+            f"name={project}",
+            "--format",
+            "{{.Name}}",
+        ],
+        what="volume ls",
+        quiet=True,
     ).split()
     owned = sorted(name for name in names if name.startswith(f"{project}_"))
     if owned:
@@ -1160,7 +1303,12 @@ def _partial_project_volumes(project: str) -> None:
 
 
 def switch_to(
-    project: str, compose_path: Path, variant: str, *, token: str, timeout: float = 300.0,
+    project: str,
+    compose_path: Path,
+    variant: str,
+    *,
+    token: str,
+    timeout: float = 300.0,
 ) -> dict[str, Any]:
     """Settle the worker, then recreate only the API and the worker.
 
@@ -1173,8 +1321,14 @@ def switch_to(
     command = switch_command(project, variant, compose_path)
     _run(
         _compose(
-            project, compose_path, "up", "-d", "--no-deps", "--wait",
-            "--force-recreate", *SWITCH_SERVICES,
+            project,
+            compose_path,
+            "up",
+            "-d",
+            "--no-deps",
+            "--wait",
+            "--force-recreate",
+            *SWITCH_SERVICES,
         ),
         what=f"switch to {variant}",
         timeout=timeout,
@@ -1186,16 +1340,22 @@ def switch_to(
         "compose_file": str(compose_path),
         "image_tag": variant_tag(variant, token=token),
         "settled_queue": settled,
-        "images": {service: _container_image(project, compose_path, service)
-                   for service in SWITCH_SERVICES},
-        "untouched_images": {service: _container_image(project, compose_path, service)
-                             for service in ("db", "redis", "migrate")},
+        "images": {
+            service: _container_image(project, compose_path, service)
+            for service in SWITCH_SERVICES
+        },
+        "untouched_images": {
+            service: _container_image(project, compose_path, service)
+            for service in ("db", "redis", "migrate")
+        },
     }
 
 
-
 async def _query(
-    api: PackageApi, token: str, dashboard_id: UUID, body: Mapping[str, Any],
+    api: PackageApi,
+    token: str,
+    dashboard_id: UUID,
+    body: Mapping[str, Any],
 ) -> dict[str, Any]:
     """One observed managed query: its status, its code and its generation."""
     status, payload = await api.query(token, dashboard_id, body)
@@ -1204,7 +1364,9 @@ async def _query(
         return {
             "status": status,
             "generation": TransitionFacts.from_generation(generation).__dict__,
-            "chart_ids": [str(chart.get("chart_id")) for chart in payload.get("charts") or ()],
+            "chart_ids": [
+                str(chart.get("chart_id")) for chart in payload.get("charts") or ()
+            ],
             "coverage": payload.get("coverage"),
             "raw_generation": dict(generation),
         }
@@ -1216,7 +1378,9 @@ async def _query(
     }
 
 
-def _stale_body(chart_ids: Sequence[str], generation: Mapping[str, Any]) -> dict[str, Any]:
+def _stale_body(
+    chart_ids: Sequence[str], generation: Mapping[str, Any]
+) -> dict[str, Any]:
     """A V1-shaped request pinned to exactly one observed generation.
 
     The generation is copied verbatim: pinning three of its four fields would
@@ -1235,17 +1399,29 @@ def _stale_body(chart_ids: Sequence[str], generation: Mapping[str, Any]) -> dict
 
 
 async def _publish(
-    api: PackageApi, token: str, dashboard_id: UUID, filename: str,
+    api: PackageApi,
+    token: str,
+    dashboard_id: UUID,
+    filename: str,
 ) -> dict[str, Any]:
     """Publish one synthetic round through the API and wait for the real worker."""
     finalized = await create_and_finalize(
-        api, token, dashboard_id, filename, sample_batch_data(),
+        api,
+        token,
+        dashboard_id,
+        filename,
+        sample_batch_data(),
     )
     batch_id = str(finalized["id"])
     status = await settle(
-        api, token, dashboard_id, batch_id, int(finalized["generation"]),
+        api,
+        token,
+        dashboard_id,
+        batch_id,
+        int(finalized["generation"]),
         budgets=Budgets(status=PollBudget(timeout=DEFAULT_TIMEOUT, interval=1.0)),
-        until="completed", deliver=None,
+        until="completed",
+        deliver=None,
     )
     return {
         "batch_id": batch_id,
@@ -1256,22 +1432,33 @@ async def _publish(
 
 
 async def rehearse_live(
-    *, project: str, compose_paths: Mapping[str, Path], base_url: str,
-    repository: Path, run_id: str,
-    images: Mapping[str, str], resource_facts: Mapping[str, ResourceFacts],
+    *,
+    project: str,
+    compose_paths: Mapping[str, Path],
+    base_url: str,
+    repository: Path,
+    run_id: str,
+    images: Mapping[str, str],
+    resource_facts: Mapping[str, ResourceFacts],
     evidence: dict[str, Any],
 ) -> dict[str, Any]:
     """Drive the fixed V1 -> V2 -> V1 trail over HTTP on one dashboard."""
     if evidence["application_revision"] != application_revision(repository):
         raise LiveRollbackRefused("the staged evidence names another revision")
-    if any(evidence["images"][variant]["id"] != images[variant] for variant in VARIANTS):
+    if any(
+        evidence["images"][variant]["id"] != images[variant] for variant in VARIANTS
+    ):
         raise LiveRollbackRefused("the staged evidence names another image")
-    api = PackageApi(httpx.AsyncClient(
-        base_url=f"{base_url.rstrip('/')}{API_PREFIX}", timeout=120.0,
-    ))
+    api = PackageApi(
+        httpx.AsyncClient(
+            base_url=f"{base_url.rstrip('/')}{API_PREFIX}",
+            timeout=120.0,
+        )
+    )
     try:
         token = await api.login(
-            stage.SYNTHETIC_ADMIN_USERNAME, stage.SYNTHETIC_ADMIN_PASSWORD,
+            stage.SYNTHETIC_ADMIN_USERNAME,
+            stage.SYNTHETIC_ADMIN_PASSWORD,
         )
         # Step 1: the first activation under the V1 image is the route's own
         # provisioning, so the dashboard is a real V1 install on disk. No
@@ -1286,7 +1473,10 @@ async def rehearse_live(
         # The baseline is the V1 generation the publication left in place, read
         # through the V1-shaped request the resource accepts.
         baseline = await _query(
-            api, token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
+            api,
+            token,
+            dashboard_id,
+            _v1_shaped_request(MARKET_CHART_IDS),
         )
         if baseline["status"] != 200:
             raise LiveRollbackRefused(f"the V1 baseline read answered {baseline!r}")
@@ -1295,41 +1485,66 @@ async def rehearse_live(
                 f"the V1 image served {baseline['generation']['fingerprint']}"
             )
         evidence["baseline"] = baseline
-        steps: list[dict[str, Any]] = [{
-            "step": 1, "variant": "v1", "definition_revision": 1,
-            "served_by_image": images["v1"], "query": baseline,
-        }]
+        steps: list[dict[str, Any]] = [
+            {
+                "step": 1,
+                "variant": "v1",
+                "definition_revision": 1,
+                "served_by_image": images["v1"],
+                "query": baseline,
+            }
+        ]
 
         # Step 2: forward, V1 -> V2, after the switch has recreated app+worker.
         before = TransitionFacts.from_generation(baseline["generation"])
         switched = switch_to(project, compose_paths["v2"], "v2", token=run_id)
         preview = await api.preview(token, dashboard_id)
         applied = await api.apply(token, dashboard_id)
-        scoped = await _query(api, token, dashboard_id, {
-            "chart_ids": list(MARKET_CHART_IDS),
-            "audience": AUDIENCE,
-            "entity_scope": dict(ENTITY_SCOPE),
-        })
+        scoped = await _query(
+            api,
+            token,
+            dashboard_id,
+            {
+                "chart_ids": list(MARKET_CHART_IDS),
+                "audience": AUDIENCE,
+                "entity_scope": dict(ENTITY_SCOPE),
+            },
+        )
         if scoped["status"] != 200:
             raise LiveRollbackRefused(f"the V2 scoped read answered {scoped!r}")
         after = TransitionFacts.from_generation(scoped["generation"])
         forward = transition_verdict(
-            transition="forward", before=before, after=after,
-            preview_requires_acknowledgement=bool(preview.get("requires_acknowledgement")),
+            transition="forward",
+            before=before,
+            after=after,
+            preview_requires_acknowledgement=bool(
+                preview.get("requires_acknowledgement")
+            ),
         )
         if forward["fingerprint"] != "v2":
             raise LiveRollbackRefused("the forward transition did not serve V2")
-        stale = await _query(api, token, dashboard_id, _stale_body(
-            MARKET_CHART_IDS, baseline["generation"],
-        ))
+        stale = await _query(
+            api,
+            token,
+            dashboard_id,
+            _stale_body(
+                MARKET_CHART_IDS,
+                baseline["generation"],
+            ),
+        )
         forward_fence = fence_verdict(
-            status=stale["status"], code=stale.get("code"),
-            expected=before, actual=after,
+            status=stale["status"],
+            code=stale.get("code"),
+            expected=before,
+            actual=after,
         )
         steps.append({
-            "step": 2, "variant": "v2", "transition": forward,
+            "step": 2,
+            "variant": "v2",
+            "transition": forward,
             "definition_revision": after.definition_revision,
-            "served_by_image": images["v2"], "switch": switched,
+            "served_by_image": images["v2"],
+            "switch": switched,
             "preview": {
                 "status": 200,
                 "changes": len(preview.get("changes") or ()),
@@ -1347,30 +1562,48 @@ async def rehearse_live(
         preview = await api.preview(token, dashboard_id)
         applied = await api.apply(token, dashboard_id)
         restored = await _query(
-            api, token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
+            api,
+            token,
+            dashboard_id,
+            _v1_shaped_request(MARKET_CHART_IDS),
         )
         if restored["status"] != 200:
             raise LiveRollbackRefused(f"the V1-shaped read answered {restored!r}")
         final = TransitionFacts.from_generation(restored["generation"])
         reverse = transition_verdict(
-            transition="reverse", before=previous, after=final,
-            preview_requires_acknowledgement=bool(preview.get("requires_acknowledgement")),
+            transition="reverse",
+            before=previous,
+            after=final,
+            preview_requires_acknowledgement=bool(
+                preview.get("requires_acknowledgement")
+            ),
         )
         if reverse["fingerprint"] != "v1":
             raise LiveRollbackRefused("the reverse transition did not restore V1")
         if forward["published_revision"] != reverse["published_revision"]:
             raise LiveRollbackRefused("the reverse changed the publication")
-        stale = await _query(api, token, dashboard_id, _stale_body(
-            MARKET_CHART_IDS, scoped["generation"],
-        ))
+        stale = await _query(
+            api,
+            token,
+            dashboard_id,
+            _stale_body(
+                MARKET_CHART_IDS,
+                scoped["generation"],
+            ),
+        )
         reverse_fence = fence_verdict(
-            status=stale["status"], code=stale.get("code"),
-            expected=previous, actual=final,
+            status=stale["status"],
+            code=stale.get("code"),
+            expected=previous,
+            actual=final,
         )
         steps.append({
-            "step": 3, "variant": "v1", "transition": reverse,
+            "step": 3,
+            "variant": "v1",
+            "transition": reverse,
             "definition_revision": final.definition_revision,
-            "served_by_image": images["v1"], "switch": switched,
+            "served_by_image": images["v1"],
+            "switch": switched,
             "preview": {
                 "status": 200,
                 "changes": len(preview.get("changes") or ()),
@@ -1413,12 +1646,16 @@ PREPARED_FENCE_NOTE = (
 
 
 def teardown(
-    project: str, compose_path: Path, *, workdir: Path | None = None,
+    project: str,
+    compose_path: Path,
+    *,
+    workdir: Path | None = None,
 ) -> dict[str, Any]:
     """Tear the project down, remove this run's images, prove both are gone."""
     _run(
         _compose(project, compose_path, "down", "-v", "--remove-orphans"),
-        what="teardown", timeout=300,
+        what="teardown",
+        timeout=300,
     )
     remaining = stage.project_networks(project)
     if remaining:
@@ -1438,7 +1675,10 @@ def teardown(
 
 
 def _container_runs_base(
-    project: str, compose_path: Path, service: str, base_image_id: str,
+    project: str,
+    compose_path: Path,
+    service: str,
+    base_image_id: str,
 ) -> bool:
     """Whether a running container's image is the resolved base image itself."""
     return _container_image(project, compose_path, service) == base_image_id
@@ -1477,8 +1717,15 @@ class Rehearsal:
 
 
 def prepare_rehearsal(
-    *, project: str, workdir: Path, repository: Path, token: str, port: int,
-    base_image: str, runner: Callable[..., str] = _run, docker: str | None = None,
+    *,
+    project: str,
+    workdir: Path,
+    repository: Path,
+    token: str,
+    port: int,
+    base_image: str,
+    runner: Callable[..., str] = _run,
+    docker: str | None = None,
 ) -> Rehearsal:
     """Resolve the one base image and stage the resource-only build inputs.
 
@@ -1504,25 +1751,40 @@ def prepare_rehearsal(
             f"project {project} already exists; a rehearsal needs a clean project"
         )
     revision = application_revision(repo)
-    pinned = resolve_base(image=base_image, repository=repo, revision=revision, runner=runner)
+    pinned = resolve_base(
+        image=base_image, repository=repo, revision=revision, runner=runner
+    )
     staging = stage_runtime(workdir, repo, token=token, port=port, project=project)
     staging.root.mkdir(parents=True, exist_ok=True)
     staging.pinned_base.write_text(
-        json.dumps(pinned, indent=2, sort_keys=True) + "\n", encoding="utf-8",
+        json.dumps(pinned, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
     )
     plan = variant_build_plan(
-        base_image=base_image, staging=staging, base_identity=pinned,
-        source_revision=revision, token=token,
+        base_image=base_image,
+        staging=staging,
+        base_identity=pinned,
+        source_revision=revision,
+        token=token,
     )
     return Rehearsal(
-        repository=repo, workdir=workdir, project=project, token=token,
-        base_image=base_image, revision=revision, pinned_base=pinned,
-        staging=staging, plan=plan,
+        repository=repo,
+        workdir=workdir,
+        project=project,
+        token=token,
+        base_image=base_image,
+        revision=revision,
+        pinned_base=pinned,
+        staging=staging,
+        plan=plan,
     )
 
 
 def build_and_probe(
-    rehearsal: Rehearsal, *, runner: Runner, prober: Prober,
+    rehearsal: Rehearsal,
+    *,
+    runner: Runner,
+    prober: Prober,
 ) -> dict[str, Any]:
     """Build every planned variant and prove each serves its recorded resource.
 
@@ -1542,14 +1804,16 @@ def build_and_probe(
     verify_variants(facts)
     served = {
         **served_resource_plan(
-            base_image=rehearsal.base_image, base_identity=rehearsal.pinned_base,
+            base_image=rehearsal.base_image,
+            base_identity=rehearsal.pinned_base,
             variant_anchor_delta={
                 variant: resource_context_delta(variant_resource(variant))
                 for variant in VARIANTS
             },
         ),
         "anchor_file_count": anchor_file_count(
-            variant_tag("v2", token=rehearsal.token), runner=runner,
+            variant_tag("v2", token=rehearsal.token),
+            runner=runner,
         ),
     }
     assert_resource_only_delta(served, load_expected_served_resources())
@@ -1562,7 +1826,9 @@ def build_and_probe(
 
 
 def run(
-    *, project: str = DEFAULT_PROJECT, workdir: Path = DEFAULT_WORKDIR,
+    *,
+    project: str = DEFAULT_PROJECT,
+    workdir: Path = DEFAULT_WORKDIR,
     repository: Path | None = None,
 ) -> dict[str, Any]:
     """Resolve one base, build both variants from scratch, run the trail, tear down."""
@@ -1572,8 +1838,12 @@ def run(
     port = _free_port()
     base_image = os.environ.get(APP_IMAGE_ENV, DEFAULT_APP_IMAGE)
     rehearsal = prepare_rehearsal(
-        project=project, workdir=workdir, repository=repo, token=token,
-        port=port, base_image=base_image,
+        project=project,
+        workdir=workdir,
+        repository=repo,
+        token=token,
+        port=port,
+        base_image=base_image,
     )
     compose_path = rehearsal.compose_path
     evidence: dict[str, Any] = {
@@ -1599,14 +1869,23 @@ def run(
         })
         _run(
             _compose(
-                project, compose_path, "up", "-d", "--wait",
-                "--no-deps", "db", "redis", "migrate",
+                project,
+                compose_path,
+                "up",
+                "-d",
+                "--wait",
+                "--no-deps",
+                "db",
+                "redis",
+                "migrate",
             ),
-            what="start db, broker and migrate", timeout=600,
+            what="start db, broker and migrate",
+            timeout=600,
         )
         _run(
             _compose(project, compose_path, "up", "-d", "--wait"),
-            what="start the project", timeout=600,
+            what="start the project",
+            timeout=600,
         )
         _wait_for_health(project, compose_path)
         evidence["start_image_check"] = {
@@ -1620,12 +1899,20 @@ def run(
             variant: ResourceFacts.from_probe(built["resource_facts"][variant])
             for variant in VARIANTS
         }
-        rehearsed = asyncio.run(rehearse_live(
-            project=project, compose_paths=rehearsal.compose_paths(),
-            base_url=f"http://127.0.0.1:{port}", repository=repo, run_id=token,
-            images={variant: evidence["images"][variant]["id"] for variant in VARIANTS},
-            resource_facts=facts, evidence=evidence,
-        ))
+        rehearsed = asyncio.run(
+            rehearse_live(
+                project=project,
+                compose_paths=rehearsal.compose_paths(),
+                base_url=f"http://127.0.0.1:{port}",
+                repository=repo,
+                run_id=token,
+                images={
+                    variant: evidence["images"][variant]["id"] for variant in VARIANTS
+                },
+                resource_facts=facts,
+                evidence=evidence,
+            )
+        )
         rehearsed["teardown"] = teardown(project, compose_path, workdir=workdir)
         rehearsed["outcome"] = "IMPLEMENTATION_COMPLETE"
     except BaseException as error:  # noqa: BLE001 - the evidence must record it
@@ -1634,14 +1921,18 @@ def run(
         logger.exception("the live rehearsal failed")
         try:
             rehearsed["teardown_after_failure"] = teardown(
-                project, compose_path, workdir=workdir,
+                project,
+                compose_path,
+                workdir=workdir,
             )
         except Exception as cleanup_error:  # noqa: BLE001
             rehearsed["teardown_after_failure"] = repr(cleanup_error)
         raise
     finally:
         document = evidence_document(
-            rehearsed, project=project, compose_path=compose_path,
+            rehearsed,
+            project=project,
+            compose_path=compose_path,
         )
         (workdir / EVIDENCE_NAME).write_text(
             json.dumps(document, indent=2, sort_keys=True, default=str) + "\n",

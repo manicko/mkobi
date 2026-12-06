@@ -34,9 +34,7 @@ async def test_documented_covered_entry_point_runs_one_query(
     async with async_test_engine.connect() as connection:
         constant = (await connection.execute(text("SELECT 1"))).scalar_one()
         user_emails = (
-            (await connection.execute(select(User.email).limit(1)))
-            .scalars()
-            .all()
+            (await connection.execute(select(User.email).limit(1))).scalars().all()
         )
 
     assert constant == 1

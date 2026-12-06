@@ -60,8 +60,8 @@ class TestGetMyDashboards:
         self, async_client: AsyncClient, async_db_session
     ) -> None:
         """Test that dashboard list includes permission field for non-admin users."""
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create a non-admin user
         user_repo = UserRepository()
@@ -92,7 +92,10 @@ class TestGetMyDashboards:
         )
         await async_db_session.flush()
 
-        token = create_access_token({"user_id": str(editor_user.id), "email": editor_user.email})
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         response = await async_client.get("/dashboards/my")
@@ -100,9 +103,7 @@ class TestGetMyDashboards:
         data = response.json()
 
         # Find the dashboard in the response
-        dashboard_data = next(
-            (d for d in data if d["id"] == str(dashboard.id)), None
-        )
+        dashboard_data = next((d for d in data if d["id"] == str(dashboard.id)), None)
         assert dashboard_data is not None, "Dashboard not found in response"
         assert "permission" in dashboard_data, "permission field missing from response"
         assert dashboard_data["permission"] == DashboardPermission.EDIT.value
@@ -144,8 +145,8 @@ class TestGetDashboardDetail:
     ) -> None:
         """Test getting dashboard without access returns 403 for non-admin."""
         # Create a viewer user (non-admin) to test access control
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository()
         viewer_user = await user_repo.create(
@@ -173,7 +174,10 @@ class TestGetDashboardDetail:
         await async_db_session.flush()
 
         # Login as viewer (no access to this dashboard)
-        token = create_access_token({"user_id": str(viewer_user.id), "email": viewer_user.email})
+        token = create_access_token({
+            "user_id": str(viewer_user.id),
+            "email": viewer_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         # No access granted - should return 403 Forbidden
@@ -185,8 +189,9 @@ class TestGetDashboardDetail:
     ) -> None:
         """Test getting non-existent dashboard returns 404."""
         from uuid import uuid4
-        from mkobi.db.repositories.user_repo import UserRepository
+
         from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository()
         viewer_user = await user_repo.create(
@@ -198,7 +203,10 @@ class TestGetDashboardDetail:
         await async_db_session.flush()
 
         # Login as viewer
-        token = create_access_token({"user_id": str(viewer_user.id), "email": viewer_user.email})
+        token = create_access_token({
+            "user_id": str(viewer_user.id),
+            "email": viewer_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         # Request non-existent dashboard
@@ -660,9 +668,10 @@ class TestUpdateDashboard:
         # Login as editor (no access to this dashboard)
         from mkobi.core.security import create_access_token
 
-        token = create_access_token(
-            {"user_id": str(editor_user.id), "email": editor_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         # Editor has role but no access grant - should return 403
@@ -717,9 +726,10 @@ class TestUpdateDashboard:
         # Login as editor (with access)
         from mkobi.core.security import create_access_token
 
-        token = create_access_token(
-            {"user_id": str(editor_user.id), "email": editor_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         # Editor has role AND access grant - should succeed
@@ -829,9 +839,10 @@ class TestDeleteDashboard:
         # Login as editor (with edit but not admin access)
         from mkobi.core.security import create_access_token
 
-        token = create_access_token(
-            {"user_id": str(editor_user.id), "email": editor_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         # Editor has role and edit access but NOT admin access - should fail
@@ -883,9 +894,10 @@ class TestDeleteDashboard:
         # Login as editor (with admin access on this dashboard)
         from mkobi.core.security import create_access_token
 
-        token = create_access_token(
-            {"user_id": str(editor_user.id), "email": editor_user.email}
-        )
+        token = create_access_token({
+            "user_id": str(editor_user.id),
+            "email": editor_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         # Editor has role and admin access on dashboard - should succeed
@@ -901,8 +913,8 @@ class TestAccessControl:
     ) -> None:
         """Test accessing dashboard without access returns 403 for non-admin."""
         # Create a viewer user (non-admin) to test access control
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository()
         viewer_user = await user_repo.create(
@@ -930,7 +942,10 @@ class TestAccessControl:
         await async_db_session.flush()
 
         # Login as viewer (no access to this dashboard)
-        token = create_access_token({"user_id": str(viewer_user.id), "email": viewer_user.email})
+        token = create_access_token({
+            "user_id": str(viewer_user.id),
+            "email": viewer_user.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         # No access granted - should return 403 Forbidden
@@ -993,8 +1008,8 @@ class TestGetDashboardsAdmin:
         self, async_client: AsyncClient, async_db_session
     ) -> None:
         """Test getting all dashboards without admin role (403)."""
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.core.security import create_access_token
+        from mkobi.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository()
         viewer_user = await user_repo.create(
@@ -1153,9 +1168,7 @@ class TestDashboardFilterTypeBoundary:
             created_by=test_user["id"],
             config={
                 "graph_types": ["bar"],
-                "filters": [
-                    {"field": "price", "type": "range", "min": 0, "max": 100}
-                ],
+                "filters": [{"field": "price", "type": "range", "min": 0, "max": 100}],
             },
         )
         await async_db_session.flush()

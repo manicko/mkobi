@@ -12,8 +12,8 @@ from fastapi import status
 from httpx import AsyncClient
 
 from mkobi.models.data import (
-    MAX_FILTER_KEYS,
     MAX_FILTER_KEY_LENGTH,
+    MAX_FILTER_KEYS,
     MAX_FILTER_PAYLOAD_BYTES,
     MAX_FILTER_VALUE_LENGTH,
 )
@@ -188,7 +188,7 @@ class TestFilterPayloadBounds:
 
         Discriminates the membership branch: today a list is a 422. Set
         equality, not a count, so an "any non-empty list" stub cannot pass.
-       """
+        """
         dashboard_id, graph_id = await _dashboard_with_rows(
             async_db_session, test_user["id"], rows=5
         )
@@ -214,9 +214,7 @@ class TestFilterPayloadBounds:
         for value in ("Filter-cat-1", "Filter-cat-3"):
             scalar = await authenticated_client.get(
                 _url(dashboard_id, graph_id),
-                params=_params(
-                    dashboard_id, graph_id, json.dumps({"category": value})
-                ),
+                params=_params(dashboard_id, graph_id, json.dumps({"category": value})),
             )
             assert scalar.status_code == status.HTTP_200_OK
             assert scalar.json()["graphs"][0]["returned_rows"] == 1
@@ -257,9 +255,7 @@ class TestFilterPayloadBounds:
 
         response = await authenticated_client.get(
             _url(dashboard_id, graph_id),
-            params=_params(
-                dashboard_id, graph_id, json.dumps({"category": []})
-            ),
+            params=_params(dashboard_id, graph_id, json.dumps({"category": []})),
         )
 
         assert response.status_code == status.HTTP_200_OK
@@ -358,9 +354,7 @@ class TestFilterPayloadBounds:
         """
         from mkobi.models.data import AggregatedFiltersRequest
 
-        request = AggregatedFiltersRequest(
-            filters={"category": ["a" * 200, "b" * 200]}
-        )
+        request = AggregatedFiltersRequest(filters={"category": ["a" * 200, "b" * 200]})
         assert request.filters["category"] == ["a" * 200, "b" * 200]
 
 
@@ -455,9 +449,7 @@ class TestFilterValueAdmissibilityBackstop:
 
         response = await authenticated_client.get(
             _url(dashboard_id, graph_id),
-            params=_params(
-                dashboard_id, graph_id, json.dumps({"price": ["0", "100"]})
-            ),
+            params=_params(dashboard_id, graph_id, json.dumps({"price": ["0", "100"]})),
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
@@ -511,4 +503,3 @@ class TestFilterValueAdmissibilityBackstop:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["graphs"][0]["returned_rows"] == 2
-

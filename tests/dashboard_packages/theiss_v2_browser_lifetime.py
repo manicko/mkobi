@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -35,9 +35,7 @@ CONSUMED_SIDECAR_NAME = "browser-handoff.consumed.json"
 LIFETIME_BLOCK = "lifetime"
 
 #: The retention rule, recorded verbatim in the artifact so it is read, not remembered.
-TEARDOWN_DUE = (
-    "the stage must be torn down at or before expires_at, or when the handoff is consumed"
-)
+TEARDOWN_DUE = "the stage must be torn down at or before expires_at, or when the handoff is consumed"
 
 
 class LifetimeRefused(ValueError):
@@ -105,7 +103,9 @@ class Consumption:
         if values["at"] is not None:
             parse_iso(str(values["at"]))
         return cls(
-            at=values["at"], by=values["by"], evidence=values["evidence"],
+            at=values["at"],
+            by=values["by"],
+            evidence=values["evidence"],
         )
 
     @property
@@ -176,7 +176,11 @@ class RetentionRecord:
 
     @classmethod
     def begin(
-        cls, *, project: str, lifetime_minutes: int, started_at: datetime,
+        cls,
+        *,
+        project: str,
+        lifetime_minutes: int,
+        started_at: datetime,
     ) -> RetentionRecord:
         """Start one lifetime from the process clock; the expiry is derived."""
         return cls(
@@ -192,16 +196,22 @@ class RetentionRecord:
 
     def with_consumption(self, consumed: Consumption) -> RetentionRecord:
         return RetentionRecord(
-            project=self.project, started_at=self.started_at,
-            expires_at=self.expires_at, lifetime_minutes=self.lifetime_minutes,
-            consumed=consumed, liveness=self.liveness,
+            project=self.project,
+            started_at=self.started_at,
+            expires_at=self.expires_at,
+            lifetime_minutes=self.lifetime_minutes,
+            consumed=consumed,
+            liveness=self.liveness,
         )
 
     def with_liveness(self, liveness: Liveness) -> RetentionRecord:
         return RetentionRecord(
-            project=self.project, started_at=self.started_at,
-            expires_at=self.expires_at, lifetime_minutes=self.lifetime_minutes,
-            consumed=self.consumed, liveness=liveness,
+            project=self.project,
+            started_at=self.started_at,
+            expires_at=self.expires_at,
+            lifetime_minutes=self.lifetime_minutes,
+            consumed=self.consumed,
+            liveness=liveness,
         )
 
     def as_payload(self) -> dict[str, Any]:
@@ -311,7 +321,9 @@ def stale_project(
     if previous.consumed.consumed or not previous.expired(now):
         return None
     return StaleProject(
-        project=project, expires_at=previous.expires_at, remaining=tuple(listed),
+        project=project,
+        expires_at=previous.expires_at,
+        remaining=tuple(listed),
     )
 
 

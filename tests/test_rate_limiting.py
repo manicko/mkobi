@@ -143,9 +143,9 @@ class TestRateLimitingIntegration:
         )
 
         # The limiter must have classified this request against the DI client.
-        assert any(
-            key.startswith("register-request:") for key in di_client._data
-        ), "the register-request limiter must count against the DI-provided client"
+        assert any(key.startswith("register-request:") for key in di_client._data), (
+            "the register-request limiter must count against the DI-provided client"
+        )
 
     async def test_rate_limit_reset_allow_writes(
         self, async_client, async_db_session, strict_redis
@@ -292,7 +292,10 @@ class TestRateLimitingIntegration:
         for i in range(max_attempts):
             response = await async_client.post(
                 "/auth/login",
-                json={"email": "budget_user_a@example.com", "password": "wrong_password"},
+                json={
+                    "email": "budget_user_a@example.com",
+                    "password": "wrong_password",
+                },
             )
             assert response.status_code == status.HTTP_401_UNAUTHORIZED, (
                 f"attempt {i + 1} on A should be processed, got {response.status_code}"
@@ -391,7 +394,10 @@ class TestRateLimitingIntegration:
         # shared peer ceiling, not any identifier bound, is doing the work.
         response = await async_client.post(
             "/auth/login",
-            json={"email": "rotate_user_fresh@example.com", "password": "wrong_password"},
+            json={
+                "email": "rotate_user_fresh@example.com",
+                "password": "wrong_password",
+            },
         )
         assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, (
             "a fresh identifier must not escape the shared peer ceiling"
@@ -430,7 +436,10 @@ class TestRateLimitingIntegration:
         for i in range(peer_max_attempts):
             response = await async_client.post(
                 "/auth/login",
-                json={"email": "ceiling_user@example.com", "password": "wrong_password"},
+                json={
+                    "email": "ceiling_user@example.com",
+                    "password": "wrong_password",
+                },
             )
             if i < 5:
                 assert response.status_code == status.HTTP_401_UNAUTHORIZED, (
@@ -632,16 +641,22 @@ class TestAsyncRateLimiterUnit:
 
         # Make 5 requests (at limit)
         for i in range(5):
-            allowed, retry_after = await limiter.check_rate_limit(key, max_attempts=5, ttl=60)
+            allowed, retry_after = await limiter.check_rate_limit(
+                key, max_attempts=5, ttl=60
+            )
             assert allowed is True, f"Attempt {i + 1} should be allowed"
 
         # 6th request should be blocked
-        allowed, retry_after = await limiter.check_rate_limit(key, max_attempts=5, ttl=60)
+        allowed, retry_after = await limiter.check_rate_limit(
+            key, max_attempts=5, ttl=60
+        )
         assert allowed is False, "6th attempt should be blocked"
         assert retry_after is not None, "retry_after should be returned when blocked"
         assert retry_after > 0, "retry_after should be positive"
 
-    async def test_check_rate_limit_returns_ttl_when_blocked(self, strict_redis) -> None:
+    async def test_check_rate_limit_returns_ttl_when_blocked(
+        self, strict_redis
+    ) -> None:
         """Test that check_rate_limit returns TTL when rate limit is exceeded."""
         from mkobi.core.security import AsyncRateLimiter
 
@@ -652,10 +667,11 @@ class TestAsyncRateLimiterUnit:
         await strict_redis.setex(key, 120, "5")
 
         # Request should be blocked and TTL returned
-        allowed, retry_after = await limiter.check_rate_limit(key, max_attempts=5, ttl=60)
+        allowed, retry_after = await limiter.check_rate_limit(
+            key, max_attempts=5, ttl=60
+        )
         assert allowed is False
         assert retry_after is not None
-
 
 
 class _FailingRedis:

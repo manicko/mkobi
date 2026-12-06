@@ -1,13 +1,16 @@
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
-
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 from uuid import UUID
 
-from mkobi.models.enums import AggregationFunctionEnum, DashboardPermission, GraphType
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
 from mkobi.models.dashboard_name import DashboardName
-from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
+from mkobi.models.dashboard_package import (
+    DashboardPackageBinding,
+    DashboardPackageDataState,
+)
+from mkobi.models.enums import AggregationFunctionEnum, DashboardPermission, GraphType
 from mkobi.models.layout import LayoutRead
 
 # The single published bound for a dashboard description. ``DashboardCreate`` and
@@ -392,7 +395,7 @@ class DashboardUpdate(BaseModel):
     config: DashboardWriteConfig | None = None
     layout_id: UUID | None = None
 
-    @field_validator('name', mode='before')
+    @field_validator("name", mode="before")
     @classmethod
     def reject_explicit_null_name(cls, v: object) -> object:
         """Refuse an explicit ``null`` while an omitted field keeps patch semantics.
@@ -403,7 +406,7 @@ class DashboardUpdate(BaseModel):
         caller supplied the key; ``exclude_unset`` then never emits the field.
         """
         if v is None:
-            raise ValueError('Dashboard name cannot be null')
+            raise ValueError("Dashboard name cannot be null")
         return v
 
     model_config = ConfigDict(

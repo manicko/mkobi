@@ -45,8 +45,10 @@ import httpx
 
 from mkobi.models.dashboard_package import definition_fingerprints
 from mkobi.services.managed_dashboard_guard import package_binding, package_data_state
-from tests.dashboard_packages import theiss_v2_live_fixture as fixture
-from tests.dashboard_packages import theiss_v2_package_rollback as rollback
+from tests.dashboard_packages import (
+    theiss_v2_live_fixture as fixture,
+    theiss_v2_package_rollback as rollback,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +59,11 @@ DASHBOARDS_ROUTE = "/dashboards"
 DASHBOARD_ROUTE_PREFIX = "/dashboard"
 LOGIN_ROUTE = "/login"
 BROWSER_ROUTE_KEYS: tuple[str, ...] = (
-    "login", "dashboards", "owned", "retained_v1", "unmanaged",
+    "login",
+    "dashboards",
+    "owned",
+    "retained_v1",
+    "unmanaged",
 )
 
 #: The stage's own vocabulary for the dashboard that belongs to no package.
@@ -231,7 +237,9 @@ class BoundDashboard:
             "required_capabilities": list(self.required_capabilities),
             "published_revision": self.published_revision,
             "publication_counts": dict(sorted(self.publication_counts.items())),
-            "v1_shape_proof": None if self.v1_shape is None else self.v1_shape.as_payload(),
+            "v1_shape_proof": None
+            if self.v1_shape is None
+            else self.v1_shape.as_payload(),
         }
 
 
@@ -259,10 +267,15 @@ class Targets:
 
     def staged(self, role: str) -> StagedDashboard:
         """The stage's own record of one dashboard (for the routes and the handoff)."""
-        entry = {entry.role: entry for entry in (self.owned, self.v1, self.unmanaged)}[role]
+        entry = {entry.role: entry for entry in (self.owned, self.v1, self.unmanaged)}[
+            role
+        ]
         return StagedDashboard(
-            role=entry.role, dashboard_id=entry.dashboard_id, name=entry.name,
-            owner_verified=entry.owner_verified, access_entries=entry.access_entries,
+            role=entry.role,
+            dashboard_id=entry.dashboard_id,
+            name=entry.name,
+            owner_verified=entry.owner_verified,
+            access_entries=entry.access_entries,
         )
 
     def as_payload(self) -> dict[str, Any]:
@@ -310,15 +323,16 @@ def _require(response: httpx.Response, expected: int, what: str) -> dict[str, An
 
 def _client(base_url: str, timeout: float) -> httpx.AsyncClient:
     return httpx.AsyncClient(
-        base_url=f"{base_url.rstrip('/')}{API_PREFIX}", timeout=timeout,
+        base_url=f"{base_url.rstrip('/')}{API_PREFIX}",
+        timeout=timeout,
     )
-
-
 
 
 @contextlib.asynccontextmanager
 async def _transport(
-    base_url: str, timeout: float, client: httpx.AsyncClient | None,
+    base_url: str,
+    timeout: float,
+    client: httpx.AsyncClient | None,
 ) -> AsyncIterator[httpx.AsyncClient]:
     """The caller's client when one is given, otherwise this call's own socket client.
 
@@ -351,13 +365,18 @@ def frozen_v1_source(override: Path | None = None) -> tuple[Path, str]:
 
 
 async def read_binding(
-    *, base_url: str, token: str, dashboard_id: UUID, timeout: float = 30.0,
+    *,
+    base_url: str,
+    token: str,
+    dashboard_id: UUID,
+    timeout: float = 30.0,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """The stored package facts of one dashboard, read back from the API."""
     async with _transport(base_url, timeout, client) as connection:
         response = await connection.get(
-            DASHBOARD_PATH.format(dashboard_id=dashboard_id), headers=_bearer(token),
+            DASHBOARD_PATH.format(dashboard_id=dashboard_id),
+            headers=_bearer(token),
         )
     body = _require(response, 200, f"dashboard read for {dashboard_id}")
     config = body.get("config") if isinstance(body.get("config"), dict) else {}
@@ -391,7 +410,12 @@ async def read_binding(
 
 
 async def seed_frozen_v1(
-    *, base_url: str, token: str, name: str, source: Path, timeout: float = 120.0,
+    *,
+    base_url: str,
+    token: str,
+    name: str,
+    source: Path,
+    timeout: float = 120.0,
     client: httpx.AsyncClient | None = None,
 ) -> UUID:
     """Create a dashboard genuinely bound to the frozen V1 definition.
@@ -410,12 +434,18 @@ async def seed_frozen_v1(
 
 
 async def require_frozen_v1_binding(
-    *, base_url: str, token: str, dashboard_id: UUID,
+    *,
+    base_url: str,
+    token: str,
+    dashboard_id: UUID,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Refuse anything that is not the frozen V1 binding the handoff will claim."""
     facts = await read_binding(
-        base_url=base_url, token=token, dashboard_id=dashboard_id, client=client,
+        base_url=base_url,
+        token=token,
+        dashboard_id=dashboard_id,
+        client=client,
     )
     expected = rollback.FROZEN_V1_FINGERPRINT
     if (
@@ -445,8 +475,13 @@ async def require_frozen_v1_binding(
 
 
 async def apply_package(
-    *, base_url: str, token: str, name: str, package_key: str = "theiss",
-    timeout: float = 60.0, client: httpx.AsyncClient | None = None,
+    *,
+    base_url: str,
+    token: str,
+    name: str,
+    package_key: str = "theiss",
+    timeout: float = 60.0,
+    client: httpx.AsyncClient | None = None,
 ) -> UUID:
     """Apply the packaged definition, creating the **owned** dashboard it lands on.
 
@@ -459,18 +494,23 @@ async def apply_package(
     """
     async with _transport(base_url, timeout, client) as connection:
         preview = await connection.post(
-            PREVIEW_PATH.format(package_key=package_key), json={},
+            PREVIEW_PATH.format(package_key=package_key),
+            json={},
             headers=_bearer(token),
         )
         preview_body = _require(preview, 200, "package preview")
         if preview_body.get("requires_acknowledgement"):
-            raise TargetRefused("the package would invalidate retained data on the target")
+            raise TargetRefused(
+                "the package would invalidate retained data on the target"
+            )
         applied = _require(
             await connection.post(
-                APPLY_PATH.format(package_key=package_key), json={"name": name},
+                APPLY_PATH.format(package_key=package_key),
+                json={"name": name},
                 headers=_bearer(token),
             ),
-            200, "package apply",
+            200,
+            "package apply",
         )
     if not applied.get("dashboard_id"):
         raise TargetRefused("the package apply returned no dashboard identifier")
@@ -478,12 +518,18 @@ async def apply_package(
 
 
 async def require_packaged_binding(
-    *, base_url: str, token: str, dashboard_id: UUID,
+    *,
+    base_url: str,
+    token: str,
+    dashboard_id: UUID,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Refuse anything that is not the packaged V2 binding of the owned dashboard."""
     facts = await read_binding(
-        base_url=base_url, token=token, dashboard_id=dashboard_id, client=client,
+        base_url=base_url,
+        token=token,
+        dashboard_id=dashboard_id,
+        client=client,
     )
     expected = definition_fingerprints(rollback.load_dashboard_package("theiss"))
     if (
@@ -507,7 +553,11 @@ async def require_packaged_binding(
 
 
 async def verify_dashboard_ownership(
-    *, base_url: str, token: str, dashboard_id: UUID, timeout: float = 30.0,
+    *,
+    base_url: str,
+    token: str,
+    dashboard_id: UUID,
+    timeout: float = 30.0,
     client: httpx.AsyncClient | None = None,
 ) -> int:
     """Prove the caller owns ``dashboard_id`` before anything is written to it.
@@ -520,7 +570,8 @@ async def verify_dashboard_ownership(
     """
     async with _transport(base_url, timeout, client) as connection:
         detail = await connection.get(
-            DASHBOARD_PATH.format(dashboard_id=dashboard_id), headers=_bearer(token),
+            DASHBOARD_PATH.format(dashboard_id=dashboard_id),
+            headers=_bearer(token),
         )
         if detail.status_code != 200:
             raise OwnershipRefused(
@@ -550,24 +601,35 @@ async def verify_dashboard_ownership(
 
 
 async def create_dashboard(
-    *, base_url: str, token: str, name: str, timeout: float = 30.0,
+    *,
+    base_url: str,
+    token: str,
+    name: str,
+    timeout: float = 30.0,
     client: httpx.AsyncClient | None = None,
 ) -> UUID:
     """Create one empty dashboard the stage then owns, returning its UUID."""
     async with _transport(base_url, timeout, client) as connection:
         response = await connection.post(
-            "/dashboards/", json={"name": name}, headers=_bearer(token),
+            "/dashboards/",
+            json={"name": name},
+            headers=_bearer(token),
         )
-    body = _require(response, 201 if response.status_code == 201 else 200,
-                    "dashboard creation")
+    body = _require(
+        response, 201 if response.status_code == 201 else 200, "dashboard creation"
+    )
     if not body.get("id"):
         raise TargetRefused("dashboard creation returned no identifier")
     return UUID(str(body["id"]))
 
 
 async def require_owned_then(
-    *, base_url: str, token: str, entry: StagedDashboard,
-    write: Callable[[], Awaitable[Any]], client: httpx.AsyncClient | None = None,
+    *,
+    base_url: str,
+    token: str,
+    entry: StagedDashboard,
+    write: Callable[[], Awaitable[Any]],
+    client: httpx.AsyncClient | None = None,
 ) -> Any:
     """Prove the caller owns ``entry`` and only then run the write.
 
@@ -580,7 +642,9 @@ async def require_owned_then(
             f"the {entry.role} dashboard was never ownership-verified; refusing the write"
         )
     await verify_dashboard_ownership(
-        base_url=base_url, token=token, dashboard_id=entry.dashboard_id,
+        base_url=base_url,
+        token=token,
+        dashboard_id=entry.dashboard_id,
         client=client,
     )
     return await write()
@@ -598,9 +662,14 @@ async def _pause(seconds: float) -> None:
 
 
 async def await_terminal_status(
-    initial: Mapping[str, Any], *, base_url: str, token: str,
-    deadline: float = PUBLICATION_TIMEOUT_SECONDS, clock: Clock = time.monotonic,
-    sleep: Sleeper = _pause, request_status: StatusReader | None = None,
+    initial: Mapping[str, Any],
+    *,
+    base_url: str,
+    token: str,
+    deadline: float = PUBLICATION_TIMEOUT_SECONDS,
+    clock: Clock = time.monotonic,
+    sleep: Sleeper = _pause,
+    request_status: StatusReader | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Poll a batch from its ``initial`` envelope to ``completed``, or refuse.
@@ -628,7 +697,8 @@ async def await_terminal_status(
                     BATCH_PATH.format(dashboard_id=dashboard, batch_id=batch_id),
                     headers=_bearer(token),
                 ),
-                200, "batch status",
+                200,
+                "batch status",
             )
         return body
 
@@ -655,9 +725,16 @@ async def await_terminal_status(
 
 
 async def publish_fixture(
-    *, base_url: str, token: str, dashboard_id: UUID, filename: str, payload: bytes,
-    timeout: float = 30.0, deadline: float = PUBLICATION_TIMEOUT_SECONDS,
-    clock: Clock = time.monotonic, sleep: Sleeper = _pause,
+    *,
+    base_url: str,
+    token: str,
+    dashboard_id: UUID,
+    filename: str,
+    payload: bytes,
+    timeout: float = 30.0,
+    deadline: float = PUBLICATION_TIMEOUT_SECONDS,
+    clock: Clock = time.monotonic,
+    sleep: Sleeper = _pause,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Publish one CSV member through the public batch API and await the worker.
@@ -672,7 +749,8 @@ async def publish_fixture(
                 json={"members": [{"filename": filename, "extension": "csv"}]},
                 headers=_bearer(token),
             ),
-            201, "batch creation",
+            201,
+            "batch creation",
         )
         members = created.get("members")
         if not isinstance(members, list) or len(members) != 1:
@@ -681,30 +759,39 @@ async def publish_fixture(
         _require(
             await connection.put(
                 MEMBER_PATH.format(
-                    dashboard_id=dashboard_id, batch_id=batch_id,
+                    dashboard_id=dashboard_id,
+                    batch_id=batch_id,
                     member_id=str(members[0]["id"]),
                 ),
                 files={"file": (filename, payload, "text/csv")},
                 headers=_bearer(token),
             ),
-            200, "member upload",
+            200,
+            "member upload",
         )
         _require(
             await connection.post(
                 FINALIZE_PATH.format(dashboard_id=dashboard_id, batch_id=batch_id),
                 headers=_bearer(token),
             ),
-            202, "finalize",
+            202,
+            "finalize",
         )
         last = _require(
             await connection.get(
                 BATCH_PATH.format(dashboard_id=dashboard_id, batch_id=batch_id),
                 headers=_bearer(token),
             ),
-            200, "batch status",
+            200,
+            "batch status",
         )
     terminal = await await_terminal_status(
-        last, base_url=base_url, token=token, deadline=deadline, clock=clock, sleep=sleep,
+        last,
+        base_url=base_url,
+        token=token,
+        deadline=deadline,
+        clock=clock,
+        sleep=sleep,
         client=client,
     )
     raw_result = terminal.get("result")
@@ -729,12 +816,18 @@ async def publish_fixture(
 
 
 async def _query(
-    *, base_url: str, token: str, dashboard_id: UUID, body: Mapping[str, Any],
-    timeout: float = 60.0, client: httpx.AsyncClient | None = None,
+    *,
+    base_url: str,
+    token: str,
+    dashboard_id: UUID,
+    body: Mapping[str, Any],
+    timeout: float = 60.0,
+    client: httpx.AsyncClient | None = None,
 ) -> tuple[int, dict[str, Any]]:
     async with _transport(base_url, timeout, client) as connection:
         response = await connection.post(
-            QUERY_PATH.format(dashboard_id=dashboard_id), json=dict(body),
+            QUERY_PATH.format(dashboard_id=dashboard_id),
+            json=dict(body),
             headers=_bearer(token),
         )
     decoded = _body(response)
@@ -776,7 +869,12 @@ def _complete_rows(body: Mapping[str, Any]) -> dict[str, int]:
 
 
 async def require_v1_shape(
-    *, base_url: str, token: str, v1: UUID, owned: UUID, manifest: FixtureExpectations,
+    *,
+    base_url: str,
+    token: str,
+    v1: UUID,
+    owned: UUID,
+    manifest: FixtureExpectations,
     client: httpx.AsyncClient | None = None,
 ) -> V1ShapeProof:
     """Prove the retained dashboard answers the V1 contract and the owned one V2.
@@ -791,7 +889,9 @@ async def require_v1_shape(
     4. the owned V2 dashboard refuses the legacy request outright.
     """
     status, body = await _query(
-        base_url=base_url, token=token, dashboard_id=v1,
+        base_url=base_url,
+        token=token,
+        dashboard_id=v1,
         body=legacy_request(manifest),
         client=client,
     )
@@ -824,7 +924,9 @@ async def require_v1_shape(
         )
 
     scope_status, scope_body = await _query(
-        base_url=base_url, token=token, dashboard_id=v1,
+        base_url=base_url,
+        token=token,
+        dashboard_id=v1,
         body=scoped_request(manifest),
         client=client,
     )
@@ -837,7 +939,9 @@ async def require_v1_shape(
         )
 
     mirror_status, mirror_body = await _query(
-        base_url=base_url, token=token, dashboard_id=owned,
+        base_url=base_url,
+        token=token,
+        dashboard_id=owned,
         body=legacy_request(manifest),
         client=client,
     )
@@ -886,7 +990,9 @@ def _centre_value(axis: object) -> float:
     """
     if isinstance(axis, Mapping):
         if axis.get("reason") is not None:
-            raise TargetRefused(f"the G11 centre is not placeable: {axis.get('reason')!r}")
+            raise TargetRefused(
+                f"the G11 centre is not placeable: {axis.get('reason')!r}"
+            )
         return _axis_number(axis.get("value"))
     return _axis_number(axis)
 
@@ -909,7 +1015,11 @@ def centres_of(chart: Mapping[str, Any]) -> dict[str, float]:
 
 
 async def derive_centres(
-    *, base_url: str, token: str, dashboard_id: UUID, manifest: FixtureExpectations,
+    *,
+    base_url: str,
+    token: str,
+    dashboard_id: UUID,
+    manifest: FixtureExpectations,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, float]:
     """The G11 centres the owned dashboard's own answer states.
@@ -930,7 +1040,10 @@ async def derive_centres(
         },
     }
     status, answer = await _query(
-        base_url=base_url, token=token, dashboard_id=dashboard_id, body=body,
+        base_url=base_url,
+        token=token,
+        dashboard_id=dashboard_id,
+        body=body,
         client=client,
     )
     if status != 200:
@@ -939,7 +1052,8 @@ async def derive_centres(
         )
     charts = [chart for chart in answer.get("charts") or [] if isinstance(chart, dict)]
     scatter = next(
-        (chart for chart in charts if chart.get("chart_id") == SCATTER_CHART_ID), None,
+        (chart for chart in charts if chart.get("chart_id") == SCATTER_CHART_ID),
+        None,
     )
     if scatter is None or scatter.get("status") != "complete":
         raise TargetRefused(
@@ -952,8 +1066,13 @@ async def derive_centres(
 
 
 def _bound(
-    *, role: str, entry: StagedDashboard, origin: str, facts: Mapping[str, Any],
-    bound_by: str, publication: Mapping[str, Any] | None,
+    *,
+    role: str,
+    entry: StagedDashboard,
+    origin: str,
+    facts: Mapping[str, Any],
+    bound_by: str,
+    publication: Mapping[str, Any] | None,
     shape: V1ShapeProof | None = None,
 ) -> BoundDashboard:
     return BoundDashboard(
@@ -969,28 +1088,42 @@ def _bound(
         version=facts.get("version"),
         definition_revision=facts.get("definition_revision"),
         required_capabilities=tuple(facts.get("required_capabilities") or ()),
-        published_revision=None if publication is None else publication["published_revision"],
+        published_revision=None
+        if publication is None
+        else publication["published_revision"],
         publication_counts={} if publication is None else dict(publication["counts"]),
         v1_shape=shape,
     )
 
 
 async def _stage_dashboard(
-    *, base_url: str, token: str, role: str, name: str, dashboard_id: UUID,
+    *,
+    base_url: str,
+    token: str,
+    role: str,
+    name: str,
+    dashboard_id: UUID,
     client: httpx.AsyncClient | None = None,
 ) -> StagedDashboard:
     """Ownership first, then the record: never the other way round."""
     entries = await verify_dashboard_ownership(
-        base_url=base_url, token=token, dashboard_id=dashboard_id, client=client,
+        base_url=base_url,
+        token=token,
+        dashboard_id=dashboard_id,
+        client=client,
     )
     return StagedDashboard(
-        role=role, dashboard_id=dashboard_id, name=name,
-        owner_verified=True, access_entries=entries,
+        role=role,
+        dashboard_id=dashboard_id,
+        name=name,
+        owner_verified=True,
+        access_entries=entries,
     )
 
 
 def _prepare(
-    workspace: Path, frozen_v1: Path | None,
+    workspace: Path,
+    frozen_v1: Path | None,
 ) -> tuple[fixture.LiveFixture, Path]:
     """Write the fixture beside the workspace and validate the frozen V1 source.
 
@@ -1055,60 +1188,113 @@ async def populate(
     origin = base_url.rstrip("/")
 
     unmanaged_id = await create_dashboard(
-        base_url=base_url, token=token, name=unmanaged_name, client=client,
+        base_url=base_url,
+        token=token,
+        name=unmanaged_name,
+        client=client,
     )
     unmanaged = await _stage_dashboard(
-        base_url=base_url, token=token, role=UNMANAGED, client=client,
-        name=unmanaged_name, dashboard_id=unmanaged_id,
+        base_url=base_url,
+        token=token,
+        role=UNMANAGED,
+        client=client,
+        name=unmanaged_name,
+        dashboard_id=unmanaged_id,
     )
 
     v1_id = await seed_frozen_v1(
-        base_url=base_url, token=token, name=v1_name, source=source, client=client,
+        base_url=base_url,
+        token=token,
+        name=v1_name,
+        source=source,
+        client=client,
     )
     v1 = await _stage_dashboard(
-        base_url=base_url, token=token, role=fixture.ROLE_V1, client=client,
-        name=v1_name, dashboard_id=v1_id,
+        base_url=base_url,
+        token=token,
+        role=fixture.ROLE_V1,
+        client=client,
+        name=v1_name,
+        dashboard_id=v1_id,
     )
     v1_facts = await require_frozen_v1_binding(
-        base_url=base_url, token=token, dashboard_id=v1_id, client=client,
+        base_url=base_url,
+        token=token,
+        dashboard_id=v1_id,
+        client=client,
     )
 
     owned_id = await apply_package(
-        base_url=base_url, token=token, name=owned_name, client=client,
+        base_url=base_url,
+        token=token,
+        name=owned_name,
+        client=client,
     )
     owned = await _stage_dashboard(
-        base_url=base_url, token=token, role=fixture.ROLE_PRIMARY, client=client,
-        name=owned_name, dashboard_id=owned_id,
+        base_url=base_url,
+        token=token,
+        role=fixture.ROLE_PRIMARY,
+        client=client,
+        name=owned_name,
+        dashboard_id=owned_id,
     )
     owned_facts = await require_packaged_binding(
-        base_url=base_url, token=token, dashboard_id=owned_id, client=client,
+        base_url=base_url,
+        token=token,
+        dashboard_id=owned_id,
+        client=client,
     )
 
     payload = live.csv_bytes
     v1_publication = await require_owned_then(
-        base_url=base_url, token=token, entry=v1, client=client,
+        base_url=base_url,
+        token=token,
+        entry=v1,
+        client=client,
         write=lambda: publish_fixture(
-            base_url=base_url, token=token, dashboard_id=v1_id, client=client,
-            filename=fixture.CSV_NAME, payload=payload,
+            base_url=base_url,
+            token=token,
+            dashboard_id=v1_id,
+            client=client,
+            filename=fixture.CSV_NAME,
+            payload=payload,
         ),
     )
     owned_publication = await require_owned_then(
-        base_url=base_url, token=token, entry=owned, client=client,
+        base_url=base_url,
+        token=token,
+        entry=owned,
+        client=client,
         write=lambda: publish_fixture(
-            base_url=base_url, token=token, dashboard_id=owned_id, client=client,
-            filename=fixture.CSV_NAME, payload=payload,
+            base_url=base_url,
+            token=token,
+            dashboard_id=owned_id,
+            client=client,
+            filename=fixture.CSV_NAME,
+            payload=payload,
         ),
     )
 
     shape = await require_v1_shape(
-        base_url=base_url, token=token, v1=v1_id, owned=owned_id,
-        manifest=expectations, client=client,
+        base_url=base_url,
+        token=token,
+        v1=v1_id,
+        owned=owned_id,
+        manifest=expectations,
+        client=client,
     )
     centres = await derive_centres(
-        base_url=base_url, token=token, dashboard_id=owned_id, client=client, manifest=expectations,
+        base_url=base_url,
+        token=token,
+        dashboard_id=owned_id,
+        client=client,
+        manifest=expectations,
     )
     unmanaged_facts = await read_binding(
-        base_url=base_url, token=token, dashboard_id=unmanaged_id, client=client,
+        base_url=base_url,
+        token=token,
+        dashboard_id=unmanaged_id,
+        client=client,
     )
     if unmanaged_facts["fingerprint"] is not None:
         raise TargetRefused(
@@ -1117,22 +1303,33 @@ async def populate(
         )
     logger.info(
         "Populated the 082 target: retained V1 revision %s, owned V2 revision %s",
-        v1_publication["published_revision"], owned_publication["published_revision"],
+        v1_publication["published_revision"],
+        owned_publication["published_revision"],
     )
     return Targets(
         owned=_bound(
-            role=fixture.ROLE_PRIMARY, entry=owned, origin=origin, facts=owned_facts,
+            role=fixture.ROLE_PRIMARY,
+            entry=owned,
+            origin=origin,
+            facts=owned_facts,
             bound_by="public package apply (unmodified route)",
             publication=owned_publication,
         ),
         v1=_bound(
-            role=fixture.ROLE_V1, entry=v1, origin=origin, facts=v1_facts,
+            role=fixture.ROLE_V1,
+            entry=v1,
+            origin=origin,
+            facts=v1_facts,
             bound_by="frozen V1 definition seeded through the definition seam",
-            publication=v1_publication, shape=shape,
+            publication=v1_publication,
+            shape=shape,
         ),
         unmanaged=_bound(
-            role=UNMANAGED, entry=unmanaged, origin=origin,
-            facts=unmanaged_facts, bound_by="ordinary dashboard, no package",
+            role=UNMANAGED,
+            entry=unmanaged,
+            origin=origin,
+            facts=unmanaged_facts,
+            bound_by="ordinary dashboard, no package",
             publication=None,
         ),
         frozen_v1_revision=fixture.FROZEN_V1_REVISION,
@@ -1141,6 +1338,7 @@ async def populate(
         expected_centres=centres,
         fixture_root=Path(workspace) / "fixture",
     )
+
 
 def fixture_expectations(raw: bytes) -> FixtureExpectations:
     """The filter values the fixture's own manifest names.
@@ -1163,7 +1361,3 @@ def fixture_expectations(raw: bytes) -> FixtureExpectations:
         )
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise TargetRefused(f"the fixture manifest is not readable: {exc}") from exc
-
-
-
-

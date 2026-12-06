@@ -216,7 +216,9 @@ class TestRecreationLockPlacement:
         """
         factory = _RecordingEngineFactory()
         monkeypatch.setattr(starter_module, "create_async_engine", factory)
-        monkeypatch.setattr(DatabaseStarter, "_apply_migrations", _noop_apply_migrations)
+        monkeypatch.setattr(
+            DatabaseStarter, "_apply_migrations", _noop_apply_migrations
+        )
         _pin_configured_env(monkeypatch, EnvironmentEnum.TEST)
 
         starter = DatabaseStarter(
@@ -244,7 +246,9 @@ class TestRecreationLockPlacement:
         """The session lock is released in the same path that took it."""
         factory = _RecordingEngineFactory()
         monkeypatch.setattr(starter_module, "create_async_engine", factory)
-        monkeypatch.setattr(DatabaseStarter, "_apply_migrations", _noop_apply_migrations)
+        monkeypatch.setattr(
+            DatabaseStarter, "_apply_migrations", _noop_apply_migrations
+        )
         _pin_configured_env(monkeypatch, EnvironmentEnum.TEST)
 
         starter = DatabaseStarter(
@@ -314,15 +318,11 @@ class TestRecreationLockKeyIsPerName:
 
     def test_different_names_take_different_keys(self):
         """The two xdist-style names take distinct keys, so they run in parallel."""
-        assert derive_lock_key("bidb_test_gw0") != derive_lock_key(
-            "bidb_test_gw1"
-        )
+        assert derive_lock_key("bidb_test_gw0") != derive_lock_key("bidb_test_gw1")
 
     def test_same_name_takes_the_same_key(self):
         """The key is a stable digest, identical in every process."""
-        assert derive_lock_key("bidb_test") == derive_lock_key(
-            "bidb_test"
-        )
+        assert derive_lock_key("bidb_test") == derive_lock_key("bidb_test")
 
     def test_key_is_in_its_own_namespace(self):
         """The key is prefixed with this module's namespace, not a shared one."""
@@ -333,7 +333,9 @@ class TestRecreationLockKeyIsPerName:
         """A run records exactly one lock, bound to its own database's key."""
         factory = _RecordingEngineFactory()
         monkeypatch.setattr(starter_module, "create_async_engine", factory)
-        monkeypatch.setattr(DatabaseStarter, "_apply_migrations", _noop_apply_migrations)
+        monkeypatch.setattr(
+            DatabaseStarter, "_apply_migrations", _noop_apply_migrations
+        )
         _pin_configured_env(monkeypatch, EnvironmentEnum.TEST)
 
         starter = DatabaseStarter(

@@ -437,6 +437,7 @@ class ErrorCode(StrEnum):
     PROCESSING_IN_PROGRESS = "PROCESSING_IN_PROGRESS"
     INVALID_TRANSITION = "INVALID_TRANSITION"
 
+
 class CorsOriginsPlaceholder(StrEnum):
     """Placeholder CORS origins refused by the production tier.
 

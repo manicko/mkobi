@@ -56,10 +56,16 @@ from enum import StrEnum
 from pathlib import Path
 from typing import cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from mkobi.config import ManagedBatchSettings
-
 from tests.dashboard_packages.theiss_measure_sources import contains as _contains
 from tests.dashboard_packages.theiss_prepare_capacity import (
     CapacityCancelled,
@@ -349,7 +355,9 @@ class CgroupPeak(BaseModel):
         """A counter is either measured or typed as absent -- never both, never neither."""
         absent = self.unavailable is not None
         if absent == (self.value_bytes is not None):
-            raise ValueError("a cgroup counter states exactly one of value or unavailable")
+            raise ValueError(
+                "a cgroup counter states exactly one of value or unavailable"
+            )
         if self.value_bytes is not None and self.value_bytes < 0:
             raise ValueError("a cgroup counter value cannot be negative")
         return self
@@ -389,7 +397,9 @@ class SizingRunManifest(BaseModel):
     artifact_id: str = Field(min_length=1, max_length=200)
     worker_image_digest: str = Field(pattern=IMAGE_DIGEST_PATTERN)
     wheel_sha256: str = Field(pattern=DIGEST_PATTERN)
-    inputs: tuple[ManifestInput, ...] = Field(min_length=1, max_length=MAX_MANIFEST_INPUTS)
+    inputs: tuple[ManifestInput, ...] = Field(
+        min_length=1, max_length=MAX_MANIFEST_INPUTS
+    )
     settings: ManagedBatchSettings
     max_elapsed_seconds: float = Field(gt=0)
     max_member_bytes: int = Field(gt=0)
@@ -406,7 +416,9 @@ class SizingRunManifest(BaseModel):
 
     @field_validator("inputs")
     @classmethod
-    def unique_inputs(cls, value: tuple[ManifestInput, ...]) -> tuple[ManifestInput, ...]:
+    def unique_inputs(
+        cls, value: tuple[ManifestInput, ...]
+    ) -> tuple[ManifestInput, ...]:
         paths = [entry.path for entry in value]
         if len(set(paths)) != len(paths):
             raise ValueError("manifest input paths must be unique")
@@ -415,7 +427,10 @@ class SizingRunManifest(BaseModel):
     @model_validator(mode="after")
     def envelope_names_the_candidate(self) -> SizingRunManifest:
         """The envelope must run the same image the candidate names."""
-        if self.envelope is not None and self.envelope.worker_image_digest != self.worker_image_digest:
+        if (
+            self.envelope is not None
+            and self.envelope.worker_image_digest != self.worker_image_digest
+        ):
             raise ValueError("the envelope must name the manifest's worker image")
         return self
 
@@ -428,11 +443,15 @@ def load_manifest(path: Path) -> SizingRunManifest:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        raise SizingError(Refusal.INVALID_MANIFEST, "the manifest is not readable JSON") from error
+        raise SizingError(
+            Refusal.INVALID_MANIFEST, "the manifest is not readable JSON"
+        ) from error
     try:
         manifest: SizingRunManifest = SizingRunManifest.model_validate(payload)
     except ValidationError as error:
-        raise SizingError(Refusal.INVALID_MANIFEST, "the manifest failed validation") from error
+        raise SizingError(
+            Refusal.INVALID_MANIFEST, "the manifest failed validation"
+        ) from error
     if manifest.schema_version != SCHEMA_VERSION:
         raise SizingError(Refusal.SCHEMA_VERSION, "unsupported manifest schema version")
     return manifest
@@ -453,7 +472,9 @@ def resolve_inputs(
     if check_cancelled is not None:
         check_cancelled()
     if not root.is_dir():
-        raise SizingError(Refusal.PATH_ESCAPE, "the approved source root is not a directory")
+        raise SizingError(
+            Refusal.PATH_ESCAPE, "the approved source root is not a directory"
+        )
     resolved: list[Path] = []
     seen: set[Path] = set()
     for entry in manifest.inputs:
@@ -461,11 +482,17 @@ def resolve_inputs(
             check_cancelled()
         candidate = (root / entry.path).resolve()
         if candidate == root or not _contains(root, candidate):
-            raise SizingError(Refusal.PATH_ESCAPE, "an input path escapes the approved source root")
+            raise SizingError(
+                Refusal.PATH_ESCAPE, "an input path escapes the approved source root"
+            )
         if not candidate.is_file():
-            raise SizingError(Refusal.UNSUPPORTED_PATH, "an input path is not a regular file")
+            raise SizingError(
+                Refusal.UNSUPPORTED_PATH, "an input path is not a regular file"
+            )
         if candidate in seen:
-            raise SizingError(Refusal.DUPLICATE_INPUT, "two inputs resolve to the same file")
+            raise SizingError(
+                Refusal.DUPLICATE_INPUT, "two inputs resolve to the same file"
+            )
         seen.add(candidate)
         resolved.append(candidate)
     return tuple(resolved)
@@ -484,11 +511,18 @@ def ensure_owned_roots(source_root: Path, scratch_root: Path, output_dir: Path) 
     output = output_dir.resolve()
     for label, location in (("scratch", scratch), ("report", output)):
         if _contains(root, location) or _contains(location, root):
-            raise SizingError(Refusal.ROOT_INSIDE_SOURCES, f"the {label} root must be outside the source tree")
+            raise SizingError(
+                Refusal.ROOT_INSIDE_SOURCES,
+                f"the {label} root must be outside the source tree",
+            )
     if _contains(scratch, output) or _contains(output, scratch):
-        raise SizingError(Refusal.OVERLAPPING_ROOTS, "the scratch and report roots must not overlap")
+        raise SizingError(
+            Refusal.OVERLAPPING_ROOTS, "the scratch and report roots must not overlap"
+        )
     if output.exists() and not output.is_dir():
-        raise SizingError(Refusal.OVERLAPPING_ROOTS, "the report parent is not a directory")
+        raise SizingError(
+            Refusal.OVERLAPPING_ROOTS, "the report parent is not a directory"
+        )
     return output
 
 
@@ -520,7 +554,9 @@ def _run_identifier(manifest: SizingRunManifest) -> str:
     id is operator-supplied text, and the suffix makes two runs of one candidate
     distinct without exposing a host path.
     """
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", manifest.artifact_id).strip("-.")[:48] or "run"
+    slug = (
+        re.sub(r"[^A-Za-z0-9._-]+", "-", manifest.artifact_id).strip("-.")[:48] or "run"
+    )
     return f"{slug}-{secrets.token_hex(6)}"
 
 
@@ -550,7 +586,8 @@ def _digest(
             projected = read + len(block)
             if projected > limit:
                 raise SizingError(
-                    Refusal.SIZE_MISMATCH, "an input grew past its approved size during the run"
+                    Refusal.SIZE_MISMATCH,
+                    "an input grew past its approved size during the run",
                 )
             digest.update(block)
             read = projected
@@ -574,14 +611,20 @@ def verify_inputs(
             check_cancelled()
         size = path.stat().st_size
         if size != entry.compressed_bytes:
-            raise SizingError(Refusal.SIZE_MISMATCH, "an input size disagrees with the manifest")
+            raise SizingError(
+                Refusal.SIZE_MISMATCH, "an input size disagrees with the manifest"
+            )
         if check_cancelled is not None:
             check_cancelled()
         if size > manifest.max_member_bytes:
-            raise SizingError(Refusal.SIZE_MISMATCH, "an input exceeds the declared member bound")
+            raise SizingError(
+                Refusal.SIZE_MISMATCH, "an input exceeds the declared member bound"
+            )
         limit = min(entry.compressed_bytes, manifest.max_member_bytes)
         if _digest(path, limit, check_cancelled) != entry.sha256:
-            raise SizingError(Refusal.DIGEST_MISMATCH, "an input digest disagrees with the manifest")
+            raise SizingError(
+                Refusal.DIGEST_MISMATCH, "an input digest disagrees with the manifest"
+            )
 
 
 # --- The private inventory generator -----------------------------------------
@@ -603,7 +646,9 @@ def _bound(value: int | float, name: str) -> float:
     state is not a bound, so it is refused rather than widened.
     """
     if not isinstance(value, (int, float)) or isinstance(value, bool):
-        raise SizingError(InventoryRefusal.INVALID_BOUND, f"{name} must be a number, not a default")
+        raise SizingError(
+            InventoryRefusal.INVALID_BOUND, f"{name} must be a number, not a default"
+        )
     if value != value or value == float("inf") or value == float("-inf"):
         raise SizingError(InventoryRefusal.INVALID_BOUND, f"{name} must be finite")
     if value <= 0:
@@ -664,11 +709,14 @@ def _relative_parts(relative: str) -> tuple[str, ...]:
     if not relative:
         raise SizingError(InventoryRefusal.UNSUPPORTED_PATH, "an input path is empty")
     if relative.startswith(("/", "\\")) or ":" in relative or "\\" in relative:
-        raise SizingError(InventoryRefusal.PATH_ESCAPE, "an input path is not a relative POSIX path")
+        raise SizingError(
+            InventoryRefusal.PATH_ESCAPE, "an input path is not a relative POSIX path"
+        )
     parts = relative.split("/")
     if any(part in ("", ".", "..") for part in parts):
         raise SizingError(
-            InventoryRefusal.PATH_ESCAPE, "an input path contains '.', '..' or an empty part"
+            InventoryRefusal.PATH_ESCAPE,
+            "an input path contains '.', '..' or an empty part",
         )
     return tuple(parts)
 
@@ -690,7 +738,9 @@ def resolve_relative_inputs(
     if check_cancelled is not None:
         check_cancelled()
     if not root.is_dir():
-        raise SizingError(InventoryRefusal.PATH_ESCAPE, "the owned source root is not a directory")
+        raise SizingError(
+            InventoryRefusal.PATH_ESCAPE, "the owned source root is not a directory"
+        )
     resolved: list[Path] = []
     seen: set[Path] = set()
     for relative_entry in relative:
@@ -699,7 +749,8 @@ def resolve_relative_inputs(
         candidate = (root / "/".join(_relative_parts(relative_entry))).resolve()
         if candidate == root or not _contains(root, candidate):
             raise SizingError(
-                InventoryRefusal.PATH_ESCAPE, "an input path escapes the owned source root"
+                InventoryRefusal.PATH_ESCAPE,
+                "an input path escapes the owned source root",
             )
         if not candidate.is_file():
             raise SizingError(
@@ -761,7 +812,8 @@ def describe_inputs(
             ) from unreadable
         if size > bounds.max_member_bytes:
             raise SizingError(
-                InventoryRefusal.MEMBER_CEILING, "an input exceeds the draft member ceiling"
+                InventoryRefusal.MEMBER_CEILING,
+                "an input exceeds the draft member ceiling",
             )
         if settings is not None and size > settings.max_member_compressed_bytes:
             raise SizingError(
@@ -770,7 +822,8 @@ def describe_inputs(
             )
         if total + size > bounds.max_total_bytes:
             raise SizingError(
-                InventoryRefusal.TOTAL_CEILING, "the inventory exceeds the draft total ceiling"
+                InventoryRefusal.TOTAL_CEILING,
+                "the inventory exceeds the draft total ceiling",
             )
         if settings is not None and total + size > settings.max_total_compressed_bytes:
             raise SizingError(
@@ -800,7 +853,9 @@ def _ordered_inputs_digest(entries: Sequence[ManifestInput]) -> str:
     """
     digest = hashlib.sha256()
     for entry in entries:
-        digest.update(f"{entry.compressed_bytes}:{entry.sha256}:{entry.path}\n".encode())
+        digest.update(
+            f"{entry.compressed_bytes}:{entry.sha256}:{entry.path}\n".encode()
+        )
     return digest.hexdigest()
 
 
@@ -821,7 +876,9 @@ class InventoryDraft(BaseModel):
     state: str = Field(default="draft", min_length=1)
     approved: bool = False
     sanitized: bool = True
-    entries: tuple[ManifestInput, ...] = Field(min_length=1, max_length=MAX_MANIFEST_INPUTS)
+    entries: tuple[ManifestInput, ...] = Field(
+        min_length=1, max_length=MAX_MANIFEST_INPUTS
+    )
     ordered_contents_sha256: str = Field(pattern=DIGEST_PATTERN)
     ordered_inputs_sha256: str = Field(pattern=DIGEST_PATTERN)
     member_count: int = Field(gt=0)
@@ -854,7 +911,9 @@ class InventoryDraft(BaseModel):
         """The document's own claims must fold from its ordered entries."""
         if self.member_count != len(self.entries):
             raise ValueError("member_count must equal the entry count")
-        if self.total_compressed_bytes != sum(entry.compressed_bytes for entry in self.entries):
+        if self.total_compressed_bytes != sum(
+            entry.compressed_bytes for entry in self.entries
+        ):
             raise ValueError("total_compressed_bytes must equal the entry total")
         if self.ordered_contents_sha256 != ordered_contents_digest(self.entries):
             raise ValueError("ordered_contents_sha256 must fold from the entries")
@@ -871,7 +930,9 @@ class InventoryDraft(BaseModel):
 
     def folded_digest(self) -> str:
         """The digest a verifier recomputes over the document body."""
-        return hashlib.sha256(_draft_document(self.payload()).encode("utf-8")).hexdigest()
+        return hashlib.sha256(
+            _draft_document(self.payload()).encode("utf-8")
+        ).hexdigest()
 
     def document(self) -> dict[str, object]:
         """The complete document, including its own digest."""
@@ -921,7 +982,9 @@ def _elapsed_deadline(started: float, max_elapsed_seconds: float) -> Callable[[]
 
     def bounded() -> None:
         if time.perf_counter() >= deadline:
-            raise CapacityCancelled(f"the draft deadline of {max_elapsed_seconds:g}s elapsed")
+            raise CapacityCancelled(
+                f"the draft deadline of {max_elapsed_seconds:g}s elapsed"
+            )
 
     return bounded
 
@@ -965,7 +1028,8 @@ def generate_inventory(
     bounds = _bounds(max_member_bytes, max_total_bytes, max_elapsed_seconds).charged()
     if not len(relative):
         raise SizingError(
-            InventoryRefusal.INVALID_MANIFEST, "an inventory must name at least one member"
+            InventoryRefusal.INVALID_MANIFEST,
+            "an inventory must name at least one member",
         )
     if len(relative) > MAX_MANIFEST_INPUTS:
         raise SizingError(
@@ -982,7 +1046,9 @@ def generate_inventory(
         entries = describe_inputs(paths, ordered, bounds, charges, guarded)
         elapsed()
     except CapacityCancelled as expired:
-        raise SizingError(InventoryRefusal.DEADLINE, "the draft deadline elapsed") from expired
+        raise SizingError(
+            InventoryRefusal.DEADLINE, "the draft deadline elapsed"
+        ) from expired
     effective_member, effective_total = effective_ceilings(bounds, charges)
     body: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
@@ -1005,7 +1071,9 @@ def generate_inventory(
             None if charges is None else charges.max_total_compressed_bytes
         ),
     }
-    body["report_sha256"] = hashlib.sha256(_draft_document(body).encode("utf-8")).hexdigest()
+    body["report_sha256"] = hashlib.sha256(
+        _draft_document(body).encode("utf-8")
+    ).hexdigest()
     try:
         draft: InventoryDraft = InventoryDraft.model_validate(body)
     except ValidationError as invalid:
@@ -1041,7 +1109,9 @@ def _owned_directory(destination: Path, source_root: Path) -> Path:
     return parent
 
 
-def write_private_draft(destination: Path, draft: InventoryDraft, *, source_root: Path) -> Path:
+def write_private_draft(
+    destination: Path, draft: InventoryDraft, *, source_root: Path
+) -> Path:
     """Write the private draft to a caller-owned path, never replacing one.
 
     ``open("x")`` is the reservation: the filesystem decides, so a second draft
@@ -1058,7 +1128,8 @@ def write_private_draft(destination: Path, draft: InventoryDraft, *, source_root
             stream.write(_draft_document(draft.document()) + "\n")
     except FileExistsError as occupied:
         raise SizingError(
-            InventoryRefusal.DRAFT_OCCUPIED, "the private draft destination already exists"
+            InventoryRefusal.DRAFT_OCCUPIED,
+            "the private draft destination already exists",
         ) from occupied
     return target
 
@@ -1080,7 +1151,9 @@ def build_manifest(
     """
     if draft.report_sha256 != draft.folded_digest():
         logger.warning("a private draft does not reproduce its own digest")
-        raise SizingError(InventoryRefusal.DRAFT_REPLACED, "the private draft was modified")
+        raise SizingError(
+            InventoryRefusal.DRAFT_REPLACED, "the private draft was modified"
+        )
     document: dict[str, object] = (
         assembly.model_dump(mode="json")
         if isinstance(assembly, SizingRunManifest)
@@ -1091,12 +1164,15 @@ def build_manifest(
     # is named as such before the model re-states it as a shape error.
     deadline = document.get("max_elapsed_seconds")
     if not isinstance(deadline, (int, float)) or not math.isfinite(float(deadline)):
-        raise SizingError(InventoryRefusal.DRAFT_ENVELOPE, "the approved deadline must be finite")
+        raise SizingError(
+            InventoryRefusal.DRAFT_ENVELOPE, "the approved deadline must be finite"
+        )
     try:
         manifest: SizingRunManifest = SizingRunManifest.model_validate(document)
     except ValidationError as invalid:
         raise SizingError(
-            InventoryRefusal.INVALID_MANIFEST, "the assembled manifest failed validation"
+            InventoryRefusal.INVALID_MANIFEST,
+            "the assembled manifest failed validation",
         ) from invalid
     if manifest.schema_version != SCHEMA_VERSION:
         raise SizingError(Refusal.SCHEMA_VERSION, "unsupported manifest schema version")
@@ -1112,7 +1188,9 @@ def _verify_draft_effort(draft: InventoryDraft, manifest: SizingRunManifest) -> 
             InventoryRefusal.DRAFT_ENVELOPE,
             "the approved deadline is shorter than the inventory draft took",
         )
-    if manifest.max_member_bytes < max(entry.compressed_bytes for entry in draft.entries):
+    if manifest.max_member_bytes < max(
+        entry.compressed_bytes for entry in draft.entries
+    ):
         raise SizingError(
             InventoryRefusal.DRAFT_ENVELOPE,
             "the approved member ceiling is below a drafted member",
@@ -1193,7 +1271,6 @@ def _write_brief(destination: Path, draft: InventoryDraft) -> Path:
 # --- Evidence ----------------------------------------------------------------
 
 
-
 def _atomic_write(
     payload: Mapping[str, object],
     output: Path,
@@ -1225,7 +1302,9 @@ def evidence_digest(document: Mapping[str, object]) -> str:
     """Recompute the digest a verifier compares against ``report_sha256``."""
     body = dict(document)
     body.pop("report_sha256", None)
-    return hashlib.sha256(json.dumps(body, indent=2, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        json.dumps(body, indent=2, sort_keys=True).encode("utf-8")
+    ).hexdigest()
 
 
 def _candidate(manifest: SizingRunManifest) -> dict[str, str]:
@@ -1245,7 +1324,9 @@ def _ordered_digest(manifest: SizingRunManifest) -> str:
     """
     digest = hashlib.sha256()
     for entry in manifest.inputs:
-        digest.update(f"{entry.compressed_bytes}:{entry.sha256}:{entry.path}\n".encode())
+        digest.update(
+            f"{entry.compressed_bytes}:{entry.sha256}:{entry.path}\n".encode()
+        )
     return digest.hexdigest()
 
 
@@ -1347,7 +1428,9 @@ def _run_evidence(
         "candidate": _candidate(manifest),
         "inventory_sha256": _ordered_digest(manifest),
         "envelope": (
-            None if approved is None or observed is None else _envelope_evidence(approved, observed)
+            None
+            if approved is None or observed is None
+            else _envelope_evidence(approved, observed)
         ),
         # Distinct from every other charge recorded here: ``adapter.resource``
         # carries the process RSS peak and the scratch tree high-water, while
@@ -1597,12 +1680,16 @@ def _filesystem_kind(mount_point: Path) -> ScratchBacking | None:
         target = str(mount_point.resolve())
         best = ""
         kind = ""
-        for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+        for line in (
+            Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines()
+        ):
             fields = line.split()
             # mountinfo: id parent major:minor root mountpoint options ... - fstype ...
             separator = fields.index("-")
             entry_point = fields[4]
-            if target == entry_point or target.startswith(entry_point.rstrip("/") + "/"):
+            if target == entry_point or target.startswith(
+                entry_point.rstrip("/") + "/"
+            ):
                 if len(entry_point) >= len(best):
                     best, kind = entry_point, fields[separator + 1]
     except (OSError, ValueError, IndexError):
@@ -1682,7 +1769,9 @@ def operator_command(
     """
     envelope = manifest.envelope
     if envelope is None:
-        raise SizingError(Refusal.ENVELOPE_INCOMPLETE, "the manifest states no container envelope")
+        raise SizingError(
+            Refusal.ENVELOPE_INCOMPLETE, "the manifest states no container envelope"
+        )
     scratch = f"/scratch:size={envelope.scratch_bytes},exec"
     inner = (
         f"PATH=/app/.venv/bin:$PATH; timeout --signal=KILL {outer_hard_timeout(manifest)} "
@@ -1691,24 +1780,42 @@ def operator_command(
         "--source-root /inputs --scratch-root /scratch --output-dir /report --envelope-bound"
     )
     return [
-        "docker", "run", "--rm",
-        "--network", "none",
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
         "--read-only",
-        "--cpus", format_cpu_quota(envelope.cpu_quota),
-        "--memory", str(envelope.memory_bytes),
-        "--memory-swap", str(envelope.memory_swap_total),
-        "--pids-limit", "256",
-        "--ulimit", "nofile=4096",
-        "--tmpfs", "/tmp:size=1g,exec",
-        "--tmpfs", scratch,
-        "-v", f"{work / 'inputs'}:/inputs:ro",
-        "-v", f"{work / 'probe'}:/probe:ro",
-        "-v", f"{work / 'evidence'}:/report",
-        "-v", f"{manifest_path}:/manifest.json:ro",
-        "-e", "PYTHONPATH=/probe",
-        "-w", "/tmp",
+        "--cpus",
+        format_cpu_quota(envelope.cpu_quota),
+        "--memory",
+        str(envelope.memory_bytes),
+        "--memory-swap",
+        str(envelope.memory_swap_total),
+        "--pids-limit",
+        "256",
+        "--ulimit",
+        "nofile=4096",
+        "--tmpfs",
+        "/tmp:size=1g,exec",
+        "--tmpfs",
+        scratch,
+        "-v",
+        f"{work / 'inputs'}:/inputs:ro",
+        "-v",
+        f"{work / 'probe'}:/probe:ro",
+        "-v",
+        f"{work / 'evidence'}:/report",
+        "-v",
+        f"{manifest_path}:/manifest.json:ro",
+        "-e",
+        "PYTHONPATH=/probe",
+        "-w",
+        "/tmp",
         _pinned_reference(envelope),
-        "bash", "-lc", inner,
+        "bash",
+        "-lc",
+        inner,
     ]
 
 
@@ -1751,7 +1858,9 @@ def main(
             arguments.source_root, arguments.scratch_root, arguments.output_dir
         )
     except SizingError as refusal:
-        logger.error("sizing run cannot establish a report root: %s", refusal.refusal.value)
+        logger.error(
+            "sizing run cannot establish a report root: %s", refusal.refusal.value
+        )
         return EXIT_REFUSED
     try:
         manifest = load_manifest(arguments.manifest)
@@ -1792,7 +1901,9 @@ def main(
         if manifest is not None and output is not None:
             high_water = footer()
             _atomic_write(
-                _runner_evidence(manifest, StopReason.CANCELLED, started, observed, high_water),
+                _runner_evidence(
+                    manifest, StopReason.CANCELLED, started, observed, high_water
+                ),
                 output,
             )
         return EXIT_STOPPED
@@ -1824,7 +1935,10 @@ def main(
         logger.info("sizing run cancelled: %s", stopped)
         high_water = footer()
         _atomic_write(
-            _runner_evidence(manifest, StopReason.CANCELLED, started, observed, high_water), output
+            _runner_evidence(
+                manifest, StopReason.CANCELLED, started, observed, high_water
+            ),
+            output,
         )
         (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
@@ -1834,10 +1948,16 @@ def main(
         # The bounded scratch mount is an outer bound: a full disk surfaces here
         # as whatever the runtime raises, so it is named as a resource stop rather
         # than lumped in with an unexplained in-process failure.
-        reason = StopReason.RESOURCE_EXHAUSTED if _is_disk_exhaustion(stopped) else StopReason.RUNNER_STOP
+        reason = (
+            StopReason.RESOURCE_EXHAUSTED
+            if _is_disk_exhaustion(stopped)
+            else StopReason.RUNNER_STOP
+        )
         logger.warning("sizing run stopped in process: %s", type(stopped).__name__)
         high_water = footer()
-        _atomic_write(_runner_evidence(manifest, reason, started, observed, high_water), output)
+        _atomic_write(
+            _runner_evidence(manifest, reason, started, observed, high_water), output
+        )
         (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
 
@@ -1852,9 +1972,7 @@ def main(
     cleanup_ok = report.cleanup is CleanupState.COMPLETE
     if not cleanup_ok:
         logger.warning("sizing run stopped: the preparation scratch child survived")
-    complete = (
-        report.state is CapacityState.COMPLETE and contents_match and cleanup_ok
-    )
+    complete = report.state is CapacityState.COMPLETE and contents_match and cleanup_ok
     if complete:
         stop_reason: StopReason | None = None
     elif not cleanup_ok:
@@ -1872,7 +1990,12 @@ def main(
     high_water = footer()
     _atomic_write(
         _run_evidence(
-            manifest, report, stop_reason, time.perf_counter() - started, observed, high_water
+            manifest,
+            report,
+            stop_reason,
+            time.perf_counter() - started,
+            observed,
+            high_water,
         ),
         output,
     )
@@ -1903,7 +2026,9 @@ def _runner_evidence(
         "candidate": _candidate(manifest),
         "inventory_sha256": _ordered_digest(manifest),
         "envelope": (
-            None if approved is None or observed is None else _envelope_evidence(approved, observed)
+            None
+            if approved is None or observed is None
+            else _envelope_evidence(approved, observed)
         ),
         "cgroup": None if cgroup is None else cgroup.model_dump(mode="json"),
         "elapsed_seconds": round(time.perf_counter() - started, 6),

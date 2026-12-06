@@ -46,7 +46,11 @@ from typing import Any
 
 import polars as pl
 
-from mkobi.models.dashboard_query import ChartResult, DashboardPackageQueryResponse, TypedValue
+from mkobi.models.dashboard_query import (
+    ChartResult,
+    DashboardPackageQueryResponse,
+    TypedValue,
+)
 from mkobi.models.enums import (
     DashboardQueryValueReason,
     PackageMeasureFamily,
@@ -57,21 +61,43 @@ logger = logging.getLogger(__name__)
 
 #: Documented import allow-list, asserted by ``test_oracle_imports...``.
 ALLOWED_IMPORT_ROOTS: frozenset[str] = frozenset({
-    "__future__", "argparse", "collections", "csv", "dataclasses", "datetime",
-    "json", "logging", "pathlib", "sys", "typing", "polars",
-    "mkobi.models.dashboard_query", "mkobi.models.enums",
+    "__future__",
+    "argparse",
+    "collections",
+    "csv",
+    "dataclasses",
+    "datetime",
+    "json",
+    "logging",
+    "pathlib",
+    "sys",
+    "typing",
+    "polars",
+    "mkobi.models.dashboard_query",
+    "mkobi.models.enums",
 })
 
 ENTITY_MODE_BRAND = "brand"
 ENTITY_MODE_ADVERTISER = "advertiser"
 OTHERS_ID = "others"
-MEASURES: tuple[str, ...] = ("RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum")
+MEASURES: tuple[str, ...] = (
+    "RtgPerSum",
+    "StandRtgPerSum",
+    "SalesRtgPerSum",
+    "StandSalesRtgPerSum",
+)
 FAMILIES: dict[PackageMeasureFamily, tuple[str, str]] = {
     PackageMeasureFamily.ORDINARY: ("RtgPerSum", "StandRtgPerSum"),
     PackageMeasureFamily.SALES: ("SalesRtgPerSum", "StandSalesRtgPerSum"),
 }
 SEGMENTS: tuple[str, ...] = (
-    "duration_seconds", "ad_type", "distribution", "prime_status", "position", "channel")
+    "duration_seconds",
+    "ad_type",
+    "distribution",
+    "prime_status",
+    "position",
+    "channel",
+)
 
 #: The frozen Theiss V2 chart vocabulary the oracle understands, keyed by code.
 STANDARD_CHARTS: dict[str, dict[str, Any]] = {
@@ -91,13 +117,23 @@ STANDARD_CHARTS: dict[str, dict[str, Any]] = {
 #: The analytical projection the oracle computes for itself; canonical name -> kind.
 PROJECTION: dict[str, str] = {
     "date": "date",
-    "audience": "text", "category": "text", "advertiser": "text", "brand": "text",
-    "ad_type": "text", "distribution": "text", "prime_status": "text",
-    "position": "text", "source_channel": "text",
-    "RtgPerSum": "measure", "StandRtgPerSum": "measure",
-    "SalesRtgPerSum": "measure", "StandSalesRtgPerSum": "measure",
+    "audience": "text",
+    "category": "text",
+    "advertiser": "text",
+    "brand": "text",
+    "ad_type": "text",
+    "distribution": "text",
+    "prime_status": "text",
+    "position": "text",
+    "source_channel": "text",
+    "RtgPerSum": "measure",
+    "StandRtgPerSum": "measure",
+    "SalesRtgPerSum": "measure",
+    "StandSalesRtgPerSum": "measure",
     "duration_seconds": "number",
-    "iso_year": "int", "iso_week": "int", "channel": "text",
+    "iso_year": "int",
+    "iso_week": "int",
+    "channel": "text",
 }
 NUMERIC_RATINGS: tuple[str, ...] = (*MEASURES, "duration_seconds")
 
@@ -112,14 +148,19 @@ def project_source(frame: pl.DataFrame) -> pl.DataFrame:
     the ISO parts, the display channel and the typed numeric columns itself so
     no production projection helper is involved.
     """
-    required = tuple(name for name in PROJECTION if name not in {"iso_year", "iso_week", "channel"})
+    required = tuple(
+        name for name in PROJECTION if name not in {"iso_year", "iso_week", "channel"}
+    )
     absent = sorted(set(required) - set(frame.columns))
     if absent:
         raise ValueError(f"source slice is missing columns: {', '.join(absent)}")
     typed = frame.select([
         pl.col("date").cast(pl.Date).alias("date"),
-        *(pl.col(name).cast(pl.String).alias(name) for name, kind in PROJECTION.items()
-          if kind == "text" and name not in {"channel"}),
+        *(
+            pl.col(name).cast(pl.String).alias(name)
+            for name, kind in PROJECTION.items()
+            if kind == "text" and name not in {"channel"}
+        ),
         *(pl.col(name).cast(pl.Float64).alias(name) for name in NUMERIC_RATINGS),
     ])
     return typed.with_columns(
@@ -131,7 +172,9 @@ def project_source(frame: pl.DataFrame) -> pl.DataFrame:
 
 def raw_to_source(frame: pl.DataFrame) -> pl.DataFrame:
     """Project raw export rows into the oracle's slice, folding eligibility by hand."""
-    competitors = [str(value).strip().lower() for value in frame["Competitor"].to_list()]
+    competitors = [
+        str(value).strip().lower() for value in frame["Competitor"].to_list()
+    ]
     rows: list[dict[str, Any]] = []
     for index, row in enumerate(frame.iter_rows(named=True)):
         if competitors[index] != "yes":
@@ -153,14 +196,27 @@ def raw_to_source(frame: pl.DataFrame) -> pl.DataFrame:
             "StandSalesRtgPerSum": _number(row["StandSalesRtgPerSum"]),
             "duration_seconds": _number(row["adStandardDuration"]),
         })
-    typed = pl.DataFrame(rows, schema={
-        "date": pl.String, "audience": pl.String, "category": pl.String, "advertiser": pl.String,
-        "brand": pl.String, "ad_type": pl.String, "distribution": pl.String,
-        "prime_status": pl.String, "position": pl.String, "source_channel": pl.String,
-        "RtgPerSum": pl.Float64, "StandRtgPerSum": pl.Float64, "SalesRtgPerSum": pl.Float64,
-        "StandSalesRtgPerSum": pl.Float64, "duration_seconds": pl.Float64,
-    }, orient="row").with_columns(
-        pl.col("date").str.strptime(pl.Date, "%Y-%m-%d", strict=True))
+    typed = pl.DataFrame(
+        rows,
+        schema={
+            "date": pl.String,
+            "audience": pl.String,
+            "category": pl.String,
+            "advertiser": pl.String,
+            "brand": pl.String,
+            "ad_type": pl.String,
+            "distribution": pl.String,
+            "prime_status": pl.String,
+            "position": pl.String,
+            "source_channel": pl.String,
+            "RtgPerSum": pl.Float64,
+            "StandRtgPerSum": pl.Float64,
+            "SalesRtgPerSum": pl.Float64,
+            "StandSalesRtgPerSum": pl.Float64,
+            "duration_seconds": pl.Float64,
+        },
+        orient="row",
+    ).with_columns(pl.col("date").str.strptime(pl.Date, "%Y-%m-%d", strict=True))
     return project_source(typed)
 
 
@@ -207,7 +263,8 @@ class OracleContext:
     date_end: date | None = None
     duration_scale_seconds: float = 20.0
     families: Mapping[PackageMeasureFamily, tuple[str, str]] = field(
-        default_factory=lambda: dict(FAMILIES))
+        default_factory=lambda: dict(FAMILIES)
+    )
 
     def validated(self) -> OracleContext:
         if self.measure not in MEASURES:
@@ -384,7 +441,9 @@ class Fact:
     standard: float
 
 
-def _facts(source: pl.DataFrame, ctx: OracleContext, *, raw: str, standard: str) -> list[Fact]:
+def _facts(
+    source: pl.DataFrame, ctx: OracleContext, *, raw: str, standard: str
+) -> list[Fact]:
     facts: list[Fact] = []
     for row in source.iter_rows(named=True):
         if row["audience"] != ctx.audience:
@@ -393,12 +452,22 @@ def _facts(source: pl.DataFrame, ctx: OracleContext, *, raw: str, standard: str)
             continue
         if ctx.date_end is not None and row["date"] > ctx.date_end:
             continue
-        entity = row["brand"] if ctx.entity_mode == ENTITY_MODE_BRAND else row["advertiser"]
-        facts.append(Fact(
-            day=row["date"], entity=entity, channel=row["channel"],
-            segment_values={segment: _segment_label(row, segment) for segment in SEGMENTS},
-            measure=float(row[ctx.measure]), raw=float(row[raw]), standard=float(row[standard]),
-        ))
+        entity = (
+            row["brand"] if ctx.entity_mode == ENTITY_MODE_BRAND else row["advertiser"]
+        )
+        facts.append(
+            Fact(
+                day=row["date"],
+                entity=entity,
+                channel=row["channel"],
+                segment_values={
+                    segment: _segment_label(row, segment) for segment in SEGMENTS
+                },
+                measure=float(row[ctx.measure]),
+                raw=float(row[raw]),
+                standard=float(row[standard]),
+            )
+        )
     return facts
 
 
@@ -425,14 +494,18 @@ def _grouped(facts: Iterable[Fact], ctx: OracleContext) -> dict[str, list[Fact]]
 
 def _volume_rank(buckets: Mapping[str, list[Fact]]) -> list[str]:
     """Selected entities by descending volume then id; the pooled group always last."""
-    named = sorted((name for name in buckets if name != OTHERS_ID),
-                   key=lambda name: (-sum(fact.measure for fact in buckets[name]), name))
+    named = sorted(
+        (name for name in buckets if name != OTHERS_ID),
+        key=lambda name: (-sum(fact.measure for fact in buckets[name]), name),
+    )
     return named + ([OTHERS_ID] if OTHERS_ID in buckets else [])
 
 
 def _substitute_year(day: date, cutoff: date) -> date:
     """The cutoff's month and day inside ``day``'s year, clipped to that month's length."""
-    return date(day.year, cutoff.month, min(cutoff.day, _month_length(day.year, cutoff.month)))
+    return date(
+        day.year, cutoff.month, min(cutoff.day, _month_length(day.year, cutoff.month))
+    )
 
 
 def _month_length(year: int, month: int) -> int:
@@ -449,7 +522,9 @@ def _within_md_window(day: date, cutoff: date) -> bool:
 
 
 def expected_chart(
-    spec: Mapping[str, Any], source: pl.DataFrame, ctx: OracleContext,
+    spec: Mapping[str, Any],
+    source: pl.DataFrame,
+    ctx: OracleContext,
 ) -> tuple[dict[str, Any], ChartExpectation]:
     """Derive one chart expectation; returns an empty scope override and the expectation."""
     ctx = ctx.validated()
@@ -461,7 +536,9 @@ def expected_chart(
     if period == PackagePeriodPolicy.ISO_WEEK_PREVIOUS_YEAR:
         return {}, _weekly(code, source, ctx, raw=raw, standard=standard)
     if period == PackagePeriodPolicy.CALENDAR_YEAR:
-        return {}, _annual(code, source, ctx, raw=raw, standard=standard, eligible_share=code == "G02")
+        return {}, _annual(
+            code, source, ctx, raw=raw, standard=standard, eligible_share=code == "G02"
+        )
     if code == "G11":
         return {}, _scatter(code, source, ctx, raw=raw, standard=standard)
     segment = spec["segment"]
@@ -484,15 +561,26 @@ def _measure_family(measure: str) -> PackageMeasureFamily | None:
     return None
 
 
-def _empty(code: str, ctx: OracleContext, period: PackagePeriodPolicy) -> ChartExpectation:
+def _empty(
+    code: str, ctx: OracleContext, period: PackagePeriodPolicy
+) -> ChartExpectation:
     return ChartExpectation(
-        code=code, measure=ctx.measure, status="empty", scope=ScopeExpectation(period=period),
-        reason=DashboardQueryValueReason.NO_DATA)
+        code=code,
+        measure=ctx.measure,
+        status="empty",
+        scope=ScopeExpectation(period=period),
+        reason=DashboardQueryValueReason.NO_DATA,
+    )
 
 
 def _annual(
-    code: str, source: pl.DataFrame, ctx: OracleContext, *,
-    raw: str, standard: str, eligible_share: bool,
+    code: str,
+    source: pl.DataFrame,
+    ctx: OracleContext,
+    *,
+    raw: str,
+    standard: str,
+    eligible_share: bool,
 ) -> ChartExpectation:
     facts = _facts(source, ctx, raw=raw, standard=standard)
     buckets = _grouped(facts, ctx)
@@ -502,17 +590,30 @@ def _annual(
     rows: list[RowExpectation] = []
     for group in _volume_rank_year_major(buckets):
         for year, total in _year_totals(buckets[group]).items():
-            rows.append(RowExpectation(
-                key={"year": year, "group": group}, value=Expectation(value=total),
-                share=share(total, year_totals[year]) if eligible_share else None))
+            rows.append(
+                RowExpectation(
+                    key={"year": year, "group": group},
+                    value=Expectation(value=total),
+                    share=share(total, year_totals[year]) if eligible_share else None,
+                )
+            )
     if not rows:
         return _empty(code, ctx, PackagePeriodPolicy.CALENDAR_YEAR)
-    ordered = sorted(rows, key=lambda row: (int(row.key["year"]) if row.key["year"] is not None else 0,
-                                            str(row.key["group"])))
+    ordered = sorted(
+        rows,
+        key=lambda row: (
+            int(row.key["year"]) if row.key["year"] is not None else 0,
+            str(row.key["group"]),
+        ),
+    )
     return ChartExpectation(
-        code=code, measure=ctx.measure, status="complete",
+        code=code,
+        measure=ctx.measure,
+        status="complete",
         scope=ScopeExpectation(period=PackagePeriodPolicy.CALENDAR_YEAR),
-        rows=tuple(ordered), groups=tuple(_volume_rank(buckets)))
+        rows=tuple(ordered),
+        groups=tuple(_volume_rank(buckets)),
+    )
 
 
 def _volume_rank_year_major(buckets: Mapping[str, list[Fact]]) -> list[str]:
@@ -527,7 +628,12 @@ def _year_totals(facts: Iterable[Fact]) -> dict[int, float]:
 
 
 def _comparable_ytd(
-    code: str, source: pl.DataFrame, ctx: OracleContext, *, raw: str, standard: str,
+    code: str,
+    source: pl.DataFrame,
+    ctx: OracleContext,
+    *,
+    raw: str,
+    standard: str,
 ) -> ChartExpectation:
     """Comparable YTD: the cutoff is the trade date, clipped to any explicit interval end."""
     facts = _facts(source, ctx, raw=raw, standard=standard)
@@ -537,37 +643,70 @@ def _comparable_ytd(
     if ctx.date_end is not None and ctx.date_end < cutoff:
         cutoff = ctx.date_end
     first_year = min(fact.day.year for fact in facts)
-    window_facts = [fact for fact in facts
-                    if fact.day.year >= first_year and _within_md_window(fact.day, cutoff)]
+    window_facts = [
+        fact
+        for fact in facts
+        if fact.day.year >= first_year and _within_md_window(fact.day, cutoff)
+    ]
     if not window_facts:
         return _empty(code, ctx, PackagePeriodPolicy.COMPARABLE_YTD)
     buckets = _grouped(window_facts, ctx)
     windows = tuple(
         WindowExpectation(
-            year=year, start=date(year, 1, 1), end=_substitute_year(date(year, 1, 1), cutoff),
-            observed_start=min(fact.day for fact in window_facts if fact.day.year == year),
-            observed_end=max(fact.day for fact in window_facts if fact.day.year == year))
-        for year in sorted({fact.day.year for fact in window_facts}))
+            year=year,
+            start=date(year, 1, 1),
+            end=_substitute_year(date(year, 1, 1), cutoff),
+            observed_start=min(
+                fact.day for fact in window_facts if fact.day.year == year
+            ),
+            observed_end=max(
+                fact.day for fact in window_facts if fact.day.year == year
+            ),
+        )
+        for year in sorted({fact.day.year for fact in window_facts})
+    )
     rows: list[RowExpectation] = []
     for group in _volume_rank_year_major(buckets):
         for year, total in _year_totals(buckets[group]).items():
-            rows.append(RowExpectation(key={"year": year, "group": group}, value=Expectation(value=total)))
-    ordered = sorted(rows, key=lambda row: (int(row.key["year"]) if row.key["year"] is not None else 0,
-                                            str(row.key["group"])))
+            rows.append(
+                RowExpectation(
+                    key={"year": year, "group": group}, value=Expectation(value=total)
+                )
+            )
+    ordered = sorted(
+        rows,
+        key=lambda row: (
+            int(row.key["year"]) if row.key["year"] is not None else 0,
+            str(row.key["group"]),
+        ),
+    )
     return ChartExpectation(
-        code=code, measure=ctx.measure, status="complete",
-        scope=ScopeExpectation(period=PackagePeriodPolicy.COMPARABLE_YTD, cutoff=cutoff, windows=windows),
-        rows=tuple(ordered), groups=tuple(_volume_rank(buckets)))
+        code=code,
+        measure=ctx.measure,
+        status="complete",
+        scope=ScopeExpectation(
+            period=PackagePeriodPolicy.COMPARABLE_YTD, cutoff=cutoff, windows=windows
+        ),
+        rows=tuple(ordered),
+        groups=tuple(_volume_rank(buckets)),
+    )
 
 
 def _weekly(
-    code: str, source: pl.DataFrame, ctx: OracleContext, *, raw: str, standard: str,
+    code: str,
+    source: pl.DataFrame,
+    ctx: OracleContext,
+    *,
+    raw: str,
+    standard: str,
 ) -> ChartExpectation:
     facts = _facts(source, ctx, raw=raw, standard=standard)
     totals: dict[tuple[int, int], float] = {}
     for fact in facts:
         iso_year, iso_week, _ = fact.day.isocalendar()
-        totals[(iso_year, iso_week)] = totals.get((iso_year, iso_week), 0.0) + fact.measure
+        totals[(iso_year, iso_week)] = (
+            totals.get((iso_year, iso_week), 0.0) + fact.measure
+        )
     if not totals:
         return _empty(code, ctx, PackagePeriodPolicy.ISO_WEEK_PREVIOUS_YEAR)
     rows: list[RowExpectation] = []
@@ -584,13 +723,22 @@ def _weekly(
         rows.append(RowExpectation(key=key, value=Expectation(value=total)))
         comparisons.append(ComparisonExpectation(key=key, prior=prior))
     return ChartExpectation(
-        code=code, measure=ctx.measure, status="complete",
+        code=code,
+        measure=ctx.measure,
+        status="complete",
         scope=ScopeExpectation(period=PackagePeriodPolicy.ISO_WEEK_PREVIOUS_YEAR),
-        rows=tuple(rows), comparisons=tuple(comparisons), groups=tuple(_volume_rank(_grouped(facts, ctx))))
+        rows=tuple(rows),
+        comparisons=tuple(comparisons),
+        groups=tuple(_volume_rank(_grouped(facts, ctx))),
+    )
 
 
 def _profile(
-    code: str, source: pl.DataFrame, ctx: OracleContext, *, segment: str,
+    code: str,
+    source: pl.DataFrame,
+    ctx: OracleContext,
+    *,
+    segment: str,
 ) -> ChartExpectation:
     raw, standard = _family_pair(ctx)
     facts = _facts(source, ctx, raw=raw, standard=standard)
@@ -606,21 +754,34 @@ def _profile(
             per_segment[label] = per_segment.get(label, 0.0) + fact.measure
         for label in sorted(per_segment, key=_segment_sort_key(segment)):
             total = per_segment[label]
-            rows.append(RowExpectation(
-                key={"group": group, "segment": label}, value=Expectation(value=total),
-                share=share(total, group_total)))
+            rows.append(
+                RowExpectation(
+                    key={"group": group, "segment": label},
+                    value=Expectation(value=total),
+                    share=share(total, group_total),
+                )
+            )
         if segment == "duration_seconds":
-            annotations.append(AnnotationExpectation(
-                key=group,
-                value=share(ctx.duration_scale_seconds * sum(f.standard for f in members),
-                            sum(f.raw for f in members))))
+            annotations.append(
+                AnnotationExpectation(
+                    key=group,
+                    value=share(
+                        ctx.duration_scale_seconds * sum(f.standard for f in members),
+                        sum(f.raw for f in members),
+                    ),
+                )
+            )
     if not rows:
         return _empty(code, ctx, PackagePeriodPolicy.PROFILE_YEAR)
     return ChartExpectation(
-        code=code, measure=ctx.measure, status="complete",
+        code=code,
+        measure=ctx.measure,
+        status="complete",
         scope=ScopeExpectation(period=PackagePeriodPolicy.PROFILE_YEAR),
-        rows=tuple(_order_profile_rows(rows)), groups=tuple(_volume_rank(buckets)),
-        annotations=tuple(sorted(annotations, key=lambda annotation: annotation.key)))
+        rows=tuple(_order_profile_rows(rows)),
+        groups=tuple(_volume_rank(buckets)),
+        annotations=tuple(sorted(annotations, key=lambda annotation: annotation.key)),
+    )
 
 
 def _segment_sort_key(segment: str):
@@ -642,7 +803,12 @@ def _order_profile_rows(rows: Sequence[RowExpectation]) -> list[RowExpectation]:
 
 
 def _scatter(
-    code: str, source: pl.DataFrame, ctx: OracleContext, *, raw: str, standard: str,
+    code: str,
+    source: pl.DataFrame,
+    ctx: OracleContext,
+    *,
+    raw: str,
+    standard: str,
 ) -> ChartExpectation:
     """G11: pooled per-group weekly weights, displayed summaries and market centres."""
     facts = _facts(source, ctx, raw=raw, standard=standard)
@@ -657,33 +823,63 @@ def _scatter(
         iso_year = fact.day.isocalendar()[0]
         return iso_year == year and start <= fact.day <= end
 
-    current = [f for f in facts if in_year(f, current_year, current_start, ctx.reference_date)]
-    prior = ([f for f in facts if in_year(f, prior_year, prior_start, prior_end)]
-             if not prior_missing else [])
+    current = [
+        f for f in facts if in_year(f, current_year, current_start, ctx.reference_date)
+    ]
+    prior = (
+        [f for f in facts if in_year(f, prior_year, prior_start, prior_end)]
+        if not prior_missing
+        else []
+    )
     current_pool = _weekly_pool(current, ctx)
     prior_pool = _weekly_pool(prior, ctx)
     present = set(current_pool) | set(prior_pool)
-    displayed = [group for group in _volume_rank(_grouped(current + prior, ctx)) if group in present]
+    displayed = [
+        group
+        for group in _volume_rank(_grouped(current + prior, ctx))
+        if group in present
+    ]
     scatter: list[ScatterExpectation] = []
     for year, pool in ((current_year, current_pool), (prior_year, prior_pool)):
         for group in displayed:
             stats = pool.get(group)
             if stats is not None:
-                scatter.append(ScatterExpectation(iso_year=year, group=group, numerator=stats[0],
-                                                  active_weeks=float(stats[1])))
-    summaries = tuple(
-        _summary(scatter, year) for year in (current_year, prior_year))
-    centres = _market_centres(facts, current_year, current_start, ctx.reference_date,
-                              prior_year, prior_start, prior_end, prior_missing)
+                scatter.append(
+                    ScatterExpectation(
+                        iso_year=year,
+                        group=group,
+                        numerator=stats[0],
+                        active_weeks=float(stats[1]),
+                    )
+                )
+    summaries = tuple(_summary(scatter, year) for year in (current_year, prior_year))
+    centres = _market_centres(
+        facts,
+        current_year,
+        current_start,
+        ctx.reference_date,
+        prior_year,
+        prior_start,
+        prior_end,
+        prior_missing,
+    )
     if not scatter:
         return _empty(code, ctx, PackagePeriodPolicy.PROFILE_YEAR)
     return ChartExpectation(
-        code=code, measure=ctx.measure, status="complete",
+        code=code,
+        measure=ctx.measure,
+        status="complete",
         scope=ScopeExpectation(period=PackagePeriodPolicy.PROFILE_YEAR),
-        scatter=tuple(scatter), groups=tuple(displayed), summaries=summaries, centres=centres)
+        scatter=tuple(scatter),
+        groups=tuple(displayed),
+        summaries=summaries,
+        centres=centres,
+    )
 
 
-def _weekly_pool(facts: Iterable[Fact], ctx: OracleContext) -> dict[str, tuple[float, int]]:
+def _weekly_pool(
+    facts: Iterable[Fact], ctx: OracleContext
+) -> dict[str, tuple[float, int]]:
     """Per display group: pooled numerator and the number of weeks strictly above the threshold."""
     weeks: dict[str, dict[int, float]] = {}
     for fact in facts:
@@ -692,40 +888,66 @@ def _weekly_pool(facts: Iterable[Fact], ctx: OracleContext) -> dict[str, tuple[f
         bucket = weeks.setdefault(group, {})
         bucket[iso_week] = bucket.get(iso_week, 0.0) + fact.measure
     return {
-        group: (sum(bucket.values()),
-                sum(1 for total in bucket.values() if total > ctx.active_week_threshold))
+        group: (
+            sum(bucket.values()),
+            sum(1 for total in bucket.values() if total > ctx.active_week_threshold),
+        )
         for group, bucket in weeks.items()
     }
 
 
 def _summary(scatter: Sequence[ScatterExpectation], year: int) -> SummaryExpectation:
     mean_aww, mean_active = _displayed_means(scatter, year)
-    return SummaryExpectation(iso_year=year, mean_aww=mean_aww, mean_active_weeks=mean_active)
+    return SummaryExpectation(
+        iso_year=year, mean_aww=mean_aww, mean_active_weeks=mean_active
+    )
 
 
-def _displayed_means(scatter: Sequence[ScatterExpectation], year: int) -> tuple[Expectation, Expectation]:
+def _displayed_means(
+    scatter: Sequence[ScatterExpectation], year: int
+) -> tuple[Expectation, Expectation]:
     """Arithmetic means over displayed groups of one year; undefined AWW is excluded."""
-    averages = [point.value.value for point in scatter
-                if point.iso_year == year and point.value.value is not None]
+    averages = [
+        point.value.value
+        for point in scatter
+        if point.iso_year == year and point.value.value is not None
+    ]
     actives = [point.active_weeks for point in scatter if point.iso_year == year]
-    mean_aww = (Expectation(value=sum(averages) / len(averages)) if averages
-                else Expectation(reason=DashboardQueryValueReason.NO_DEFINED_AWW))
-    mean_active = Expectation(value=sum(actives) / len(actives)) if actives else Expectation(
-        reason=DashboardQueryValueReason.NO_DATA)
+    mean_aww = (
+        Expectation(value=sum(averages) / len(averages))
+        if averages
+        else Expectation(reason=DashboardQueryValueReason.NO_DEFINED_AWW)
+    )
+    mean_active = (
+        Expectation(value=sum(actives) / len(actives))
+        if actives
+        else Expectation(reason=DashboardQueryValueReason.NO_DATA)
+    )
     return mean_aww, mean_active
 
 
 def _market_centres(
-    facts: Iterable[Fact], current_year: int, current_start: date, current_end: date,
-    prior_year: int, prior_start: date, prior_end: date, prior_missing: bool,
+    facts: Iterable[Fact],
+    current_year: int,
+    current_start: date,
+    current_end: date,
+    prior_year: int,
+    prior_start: date,
+    prior_end: date,
+    prior_missing: bool,
 ) -> CentreExpectation:
     """x = mean observed weeks across entities, y = market AWW; both over the whole market."""
     per_entity: dict[str, dict[int, float]] = {}
     for fact in facts:
         iso_year, iso_week, _ = fact.day.isocalendar()
-        in_current = iso_year == current_year and current_start <= fact.day <= current_end
-        in_prior = (not prior_missing and iso_year == prior_year
-                    and prior_start <= fact.day <= prior_end)
+        in_current = (
+            iso_year == current_year and current_start <= fact.day <= current_end
+        )
+        in_prior = (
+            not prior_missing
+            and iso_year == prior_year
+            and prior_start <= fact.day <= prior_end
+        )
         if not (in_current or in_prior):
             continue
         weeks = per_entity.setdefault(fact.entity, {})
@@ -736,8 +958,10 @@ def _market_centres(
     market_size = len(per_entity)
     market_weeks = sum(len(weeks) for weeks in per_entity.values())
     market_rating = sum(sum(weeks.values()) for weeks in per_entity.values())
-    return CentreExpectation(x_center=average(market_weeks, market_size),
-                             y_center=average(market_rating, market_weeks))
+    return CentreExpectation(
+        x_center=average(market_weeks, market_size),
+        y_center=average(market_rating, market_weeks),
+    )
 
 
 # --- Composition and publication ----------------------------------------------
@@ -763,24 +987,41 @@ def publish(expectations: ChartExpectations, *, reference_date: date) -> dict[st
     """
     return {
         "generation": {
-            "dashboard_id": "00000000-0000-0000-0000-000000000000", "package_key": "theiss",
-            "schema_version": 1, "version": "2.0.0", "definition_revision": 1,
-            "data_contract_fingerprint": "contract", "fingerprint": "fingerprint",
-            "published_revision": 1, "reset_epoch": 0,
+            "dashboard_id": "00000000-0000-0000-0000-000000000000",
+            "package_key": "theiss",
+            "schema_version": 1,
+            "version": "2.0.0",
+            "definition_revision": 1,
+            "data_contract_fingerprint": "contract",
+            "fingerprint": "fingerprint",
+            "published_revision": 1,
+            "reset_epoch": 0,
         },
         "context": {
             "measures": {
-                "selected": "RtgPerSum", "selected_label": "Rating",
-                "family": PackageMeasureFamily.ORDINARY.value, "standardized": False, "catalog": [],
+                "selected": "RtgPerSum",
+                "selected_label": "Rating",
+                "family": PackageMeasureFamily.ORDINARY.value,
+                "standardized": False,
+                "catalog": [],
             },
-            "controls": [], "business_timezone": "UTC",
+            "controls": [],
+            "business_timezone": "UTC",
             "reference_date": reference_date.isoformat(),
         },
-        "charts": [_published_chart(expectation) for expectation in expectations.charts.values()],
+        "charts": [
+            _published_chart(expectation)
+            for expectation in expectations.charts.values()
+        ],
         "options": [],
-        "coverage": {"observed_start": None, "observed_end": None,
-                     "observed_date_count": 0, "observed_gaps": False},
-        "total_returned_rows": 0, "output_limit_reached": False,
+        "coverage": {
+            "observed_start": None,
+            "observed_end": None,
+            "observed_date_count": 0,
+            "observed_gaps": False,
+        },
+        "total_returned_rows": 0,
+        "output_limit_reached": False,
     }
 
 
@@ -790,29 +1031,54 @@ def _published_chart(expectation: ChartExpectation) -> dict[str, Any]:
         "status": expectation.status,
         "scope": {"audience": None},
         "groups": [_group_payload(group) for group in expectation.groups],
-        "rows": [{"key": dict(row.key), "values": _values_payload(row)} for row in expectation.rows],
-        "comparisons": [{"key": dict(prior.key),
-                         "values": {"prior": _typed(prior.prior).model_dump(mode="json", exclude_none=True)}}
-                        for prior in expectation.comparisons],
+        "rows": [
+            {"key": dict(row.key), "values": _values_payload(row)}
+            for row in expectation.rows
+        ],
+        "comparisons": [
+            {
+                "key": dict(prior.key),
+                "values": {
+                    "prior": _typed(prior.prior).model_dump(
+                        mode="json", exclude_none=True
+                    )
+                },
+            }
+            for prior in expectation.comparisons
+        ],
         "annotations": [
-            {"key": annotation.key, "kind": "duration_average", "dimensions": {"group": annotation.key},
-             "value": _typed(annotation.value).model_dump(mode="json", exclude_none=True)}
-            for annotation in expectation.annotations],
+            {
+                "key": annotation.key,
+                "kind": "duration_average",
+                "dimensions": {"group": annotation.key},
+                "value": _typed(annotation.value).model_dump(
+                    mode="json", exclude_none=True
+                ),
+            }
+            for annotation in expectation.annotations
+        ],
         "scatter_points": _scatter_points_payload(expectation.scatter),
-        "scatter_summaries": [_summary_payload(summary) for summary in expectation.summaries],
+        "scatter_summaries": [
+            _summary_payload(summary) for summary in expectation.summaries
+        ],
         "true_row_count": len(expectation.rows),
         "returned_row_count": len(expectation.rows),
     }
     if expectation.status == "empty":
-        payload["unavailable_reason"] = (expectation.reason or DashboardQueryValueReason.NO_DATA).value
+        payload["unavailable_reason"] = (
+            expectation.reason or DashboardQueryValueReason.NO_DATA
+        ).value
     return payload
 
 
-def _scatter_points_payload(scatter: Sequence[ScatterExpectation]) -> list[dict[str, Any]]:
+def _scatter_points_payload(
+    scatter: Sequence[ScatterExpectation],
+) -> list[dict[str, Any]]:
     """The historical flat scatter shape; served so the refusal path sees a real payload."""
     return [
         {
-            "group": _group_payload(point.group), "iso_year": point.iso_year,
+            "group": _group_payload(point.group),
+            "iso_year": point.iso_year,
             "x": {"value": point.active_weeks},
             "y": _typed(point.value).model_dump(mode="json", exclude_none=True),
             "active_weeks": {"value": point.active_weeks},
@@ -825,7 +1091,9 @@ def _summary_payload(summary: SummaryExpectation) -> dict[str, Any]:
     return {
         "iso_year": summary.iso_year,
         "mean_aww": _typed(summary.mean_aww).model_dump(mode="json", exclude_none=True),
-        "mean_active_weeks": _typed(summary.mean_active_weeks).model_dump(mode="json", exclude_none=True),
+        "mean_active_weeks": _typed(summary.mean_active_weeks).model_dump(
+            mode="json", exclude_none=True
+        ),
     }
 
 
@@ -861,7 +1129,8 @@ CURRENT_PROFILE_SCATTER_FIELD = "profile_scatter"
 
 
 def compare_response(
-    response: DashboardPackageQueryResponse, expectations: ChartExpectations,
+    response: DashboardPackageQueryResponse,
+    expectations: ChartExpectations,
 ) -> ComparisonReport:
     """Compare only the published chart payloads; never the generation or scope echoes.
 
@@ -888,7 +1157,9 @@ def compare_response(
             continue
         compared_charts += 1
         if chart.status.value != expected.status:
-            mismatches.append(f"{code} status: published {chart.status.value}, oracle {expected.status}")
+            mismatches.append(
+                f"{code} status: published {chart.status.value}, oracle {expected.status}"
+            )
             continue
         if expected.status != "complete":
             continue
@@ -901,13 +1172,18 @@ def compare_response(
         if refusal is not None:
             mismatches.append(refusal)
             unsupported += 1
-    return ComparisonReport(ok=not mismatches, compared_charts=compared_charts,
-                            compared_rows=compared_rows, mismatches=tuple(mismatches),
-                            unsupported_comparisons=unsupported)
+    return ComparisonReport(
+        ok=not mismatches,
+        compared_charts=compared_charts,
+        compared_rows=compared_rows,
+        mismatches=tuple(mismatches),
+        unsupported_comparisons=unsupported,
+    )
 
 
 def _current_charts(
-    response: DashboardPackageQueryResponse, codes: Sequence[str],
+    response: DashboardPackageQueryResponse,
+    codes: Sequence[str],
 ) -> list[ChartResult]:
     """Captured charts whose ids this historical helper cannot resolve to a code.
 
@@ -921,21 +1197,30 @@ def _current_charts(
 
 
 def _unsupported_current_id(chart: ChartResult) -> str:
-    nested = (" with a nested profile_scatter capture"
-              if chart.profile_scatter is not None else "")
-    return (f"chart {chart.chart_id}: unsupported current chart id{nested}; "
-            "the historical fixture oracle cannot map it to a G-code or verify it")
+    nested = (
+        " with a nested profile_scatter capture"
+        if chart.profile_scatter is not None
+        else ""
+    )
+    return (
+        f"chart {chart.chart_id}: unsupported current chart id{nested}; "
+        "the historical fixture oracle cannot map it to a G-code or verify it"
+    )
 
 
 def _compare_scatter(
-    code: str, chart: ChartResult, expected: ChartExpectation,
+    code: str,
+    chart: ChartResult,
+    expected: ChartExpectation,
 ) -> str | None:
     """Refuse any scatter expectation: the historical helper cannot verify its numeric payload."""
     if not (expected.scatter or expected.summaries or expected.centres is not None):
         return None
-    return (_scatter_refusal(code, chart)
-            or f"{code} scatter: unsupported historical oracle contract; "
-               "the numeric payload is not verified")
+    return (
+        _scatter_refusal(code, chart)
+        or f"{code} scatter: unsupported historical oracle contract; "
+        "the numeric payload is not verified"
+    )
 
 
 def _scatter_refusal(code: str, chart: ChartResult) -> str | None:
@@ -943,13 +1228,19 @@ def _scatter_refusal(code: str, chart: ChartResult) -> str | None:
     if chart.profile_scatter is not None:
         return f"{code} scatter: unsupported {CURRENT_PROFILE_SCATTER_FIELD} capture; not verified"
     if not chart.scatter_points:
-        return f"{code} scatter: published no point; the scatter payload is not verified"
+        return (
+            f"{code} scatter: published no point; the scatter payload is not verified"
+        )
     if not chart.scatter_summaries:
-        return f"{code} scatter: published no summary; the scatter payload is not verified"
+        return (
+            f"{code} scatter: published no summary; the scatter payload is not verified"
+        )
     return None
 
 
-def _compare_rows(code: str, chart: Any, expected: ChartExpectation) -> tuple[int, list[str]]:
+def _compare_rows(
+    code: str, chart: Any, expected: ChartExpectation
+) -> tuple[int, list[str]]:
     """Compare expected rows; return how many were found and the disagreements."""
     problems: list[str] = []
     compared = 0
@@ -964,36 +1255,53 @@ def _compare_rows(code: str, chart: Any, expected: ChartExpectation) -> tuple[in
             want: Expectation = row.value if name == "value" else row.share  # type: ignore[assignment]
             if want is None:
                 continue
-            problems += _compare_cell(f"{code} rows[{index}].{name}", actual.values.get(name), want)
+            problems += _compare_cell(
+                f"{code} rows[{index}].{name}", actual.values.get(name), want
+            )
     return compared, problems
 
 
-def _compare_comparisons(code: str, chart: Any, expected: ChartExpectation) -> list[str]:
+def _compare_comparisons(
+    code: str, chart: Any, expected: ChartExpectation
+) -> list[str]:
     problems: list[str] = []
     found = {_key_digest(line.key): line for line in chart.comparisons}
     for index, comparison in enumerate(expected.comparisons):
         actual = found.get(_key_digest(comparison.key))
         if actual is None:
-            problems.append(f"{code} {_key_text(comparison.key)}: missing prior comparison")
+            problems.append(
+                f"{code} {_key_text(comparison.key)}: missing prior comparison"
+            )
             continue
-        problems += _compare_cell(f"{code} comparisons[{index}].prior", actual.values.get("prior"),
-                                  comparison.prior)
+        problems += _compare_cell(
+            f"{code} comparisons[{index}].prior",
+            actual.values.get("prior"),
+            comparison.prior,
+        )
     return problems
 
 
-def _compare_annotations(code: str, chart: Any, expected: ChartExpectation) -> list[str]:
+def _compare_annotations(
+    code: str, chart: Any, expected: ChartExpectation
+) -> list[str]:
     problems: list[str] = []
     found = {annotation.key: annotation for annotation in chart.annotations}
     for annotation in expected.annotations:
         actual = found.get(annotation.key)
         if actual is None:
-            problems.append(f"{code} annotation {annotation.key}: missing from the capture")
+            problems.append(
+                f"{code} annotation {annotation.key}: missing from the capture"
+            )
             continue
-        problems += _compare_cell(f"{code} annotations[{annotation.key}]", actual.value, annotation.value)
+        problems += _compare_cell(
+            f"{code} annotations[{annotation.key}]", actual.value, annotation.value
+        )
     return problems
 
 
-def _compare_cell(label: str, actual: TypedValue | None, expected: Expectation) -> list[str]:
+def _compare_cell(
+    label: str, actual: TypedValue | None, expected: Expectation
+) -> list[str]:
     published = _describe(actual)
     want = _describe_expectation(expected)
     if published == want:
@@ -1056,12 +1364,22 @@ def load_context(payload: Mapping[str, Any]) -> OracleContext:
         audience=str(payload["audience"]),
         measure=str(payload.get("measure", "RtgPerSum")),
         entity_mode=str(payload.get("entity_mode", ENTITY_MODE_BRAND)),
-        entity_selection=tuple(str(value) for value in payload.get("entity_selection", ())),
+        entity_selection=tuple(
+            str(value) for value in payload.get("entity_selection", ())
+        ),
         display_brands=tuple(str(value) for value in payload.get("display_brands", ())),
         active_week_threshold=float(payload.get("active_week_threshold", 0.0)),
         reference_date=date.fromisoformat(str(payload["reference_date"])),
-        date_start=(date.fromisoformat(str(payload["date_start"])) if payload.get("date_start") else None),
-        date_end=(date.fromisoformat(str(payload["date_end"])) if payload.get("date_end") else None),
+        date_start=(
+            date.fromisoformat(str(payload["date_start"]))
+            if payload.get("date_start")
+            else None
+        ),
+        date_end=(
+            date.fromisoformat(str(payload["date_end"]))
+            if payload.get("date_end")
+            else None
+        ),
         duration_scale_seconds=float(payload.get("duration_scale_seconds", 20.0)),
     )
 
@@ -1086,7 +1404,8 @@ def run(inputs: OracleInputs) -> ComparisonReport:
     ctx = load_context(json.loads(inputs.context_json.read_text(encoding="utf-8")))
     source = read_slice(inputs.slice_csv)
     response = DashboardPackageQueryResponse.model_validate(
-        json.loads(inputs.response_json.read_text(encoding="utf-8")))
+        json.loads(inputs.response_json.read_text(encoding="utf-8"))
+    )
     return compare_response(response, evaluate(source, ctx))
 
 
@@ -1100,25 +1419,32 @@ def main(argv: Iterable[str] | None = None) -> int:
     one exits 1 and is never silently omitted.
     """
     parser = argparse.ArgumentParser(
-        description="HISTORICAL FIXTURE ORACLE for legacy Theiss V2 chart ids; not the G-REAL-DATA gate")
+        description="HISTORICAL FIXTURE ORACLE for legacy Theiss V2 chart ids; not the G-REAL-DATA gate"
+    )
     parser.add_argument("--slice", required=True, type=Path, dest="slice_csv")
     parser.add_argument("--response", required=True, type=Path, dest="response_json")
     parser.add_argument("--context", required=True, type=Path, dest="context_json")
     parser.add_argument("--out", type=Path, default=None)
     arguments = parser.parse_args(list(argv) if argv is not None else None)
-    inputs = OracleInputs(slice_csv=arguments.slice_csv, response_json=arguments.response_json,
-                          context_json=arguments.context_json)
+    inputs = OracleInputs(
+        slice_csv=arguments.slice_csv,
+        response_json=arguments.response_json,
+        context_json=arguments.context_json,
+    )
     report = run(inputs)
     rendered = json.dumps(report_payload(report), indent=2, sort_keys=True)
     if arguments.out is not None:
         arguments.out.write_text(rendered, encoding="utf-8")
     else:
         sys.stdout.write(rendered + "\n")
-    logger.info("oracle compared %d charts, %d rows, %d unsupported, ok=%s",
-                report.compared_charts, report.compared_rows,
-                report.unsupported_comparisons, report.ok)
+    logger.info(
+        "oracle compared %d charts, %d rows, %d unsupported, ok=%s",
+        report.compared_charts,
+        report.compared_rows,
+        report.unsupported_comparisons,
+        report.ok,
+    )
     return 0 if report.ok else 1
-
 
 
 if __name__ == "__main__":

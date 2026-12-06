@@ -54,12 +54,18 @@ class _StackInfo(TypedDict):
 def _checkout(directory: Path, *, linked: bool = False, nested: bool = False) -> Path:
     """Copy the shipping script and template into a synthetic checkout."""
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "Makefile.ps1").write_text(_MAKEFILE.read_text(encoding="utf-8"), encoding="utf-8")
-    (directory / ".env.example").write_text(_TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8")
+    (directory / "Makefile.ps1").write_text(
+        _MAKEFILE.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (directory / ".env.example").write_text(
+        _TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8"
+    )
     if nested:
         (directory.parent / ".git").mkdir(exist_ok=True)
     if linked:
-        (directory / ".git").write_text("gitdir: C:/synthetic/linked\n", encoding="utf-8")
+        (directory / ".git").write_text(
+            "gitdir: C:/synthetic/linked\n", encoding="utf-8"
+        )
     return directory
 
 
@@ -94,7 +100,9 @@ def _run(
 def _stack_info(checkout: Path, extra_env: dict[str, str] | None = None) -> _StackInfo:
     result = _run(checkout, "stack-info", "--json", extra_env=extra_env)
     assert result.returncode == 0, result.stdout + result.stderr
-    line = next(line for line in reversed(result.stdout.splitlines()) if line.startswith("{"))
+    line = next(
+        line for line in reversed(result.stdout.splitlines()) if line.startswith("{")
+    )
     return cast(_StackInfo, json.loads(line))
 
 
@@ -276,7 +284,9 @@ def test_stack_info_reports_ready_env_without_values(tmp_path: Path) -> None:
     result = _run(checkout, "stack-info", "--json")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    record = json.loads(next(line for line in result.stdout.splitlines() if line.startswith("{")))
+    record = json.loads(
+        next(line for line in result.stdout.splitlines() if line.startswith("{"))
+    )
     assert record["env"]["ready"] is True
     assert record["env"]["missing"] == []
     for secret in secrets:

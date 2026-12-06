@@ -96,6 +96,7 @@ class TestEditedOperationsPublishNamedShapes:
                 "not a declared component"
             )
 
+
 class TestCredentialResponsesNameTheReadField:
     """The credential responses publish a NAMED field the caller must read."""
 

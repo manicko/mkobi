@@ -14,8 +14,10 @@ Contains Repository pattern implementations for all models:
 
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+from mkobi.db.repositories.dashboard_filter_values_repo import (
+    DashboardFilterValuesRepository,
+)
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.processing_config_repo import ProcessingConfigRepository

@@ -35,8 +35,10 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from tests.dashboard_packages import theiss_v2_browser_targets as targets
-from tests.dashboard_packages import theiss_v2_live_fixture as fixture
+from tests.dashboard_packages import (
+    theiss_v2_browser_targets as targets,
+    theiss_v2_live_fixture as fixture,
+)
 from tests.dashboard_packages.test_theiss_v2_browser_stage import (  # noqa: F401
     _StageActor,
     live_db_override,
@@ -86,39 +88,58 @@ def prepared(
 
     async def _run() -> dict[str, Any]:
         unmanaged_id = await targets.create_dashboard(
-            base_url=live_origin, token=token, name=names["unmanaged"],
+            base_url=live_origin,
+            token=token,
+            name=names["unmanaged"],
         )
         stage_actor.dashboard_ids.add(unmanaged_id)
         unmanaged = await targets._stage_dashboard(
-            base_url=live_origin, token=token, role=targets.UNMANAGED,
-            name=names["unmanaged"], dashboard_id=unmanaged_id,
+            base_url=live_origin,
+            token=token,
+            role=targets.UNMANAGED,
+            name=names["unmanaged"],
+            dashboard_id=unmanaged_id,
         )
         v1_id = await targets.seed_frozen_v1(
-            base_url=live_origin, token=token, name=names["v1"],
+            base_url=live_origin,
+            token=token,
+            name=names["v1"],
             source=targets.COMMITTED_FROZEN_V1,
         )
         stage_actor.dashboard_ids.add(v1_id)
         v1 = await targets._stage_dashboard(
-            base_url=live_origin, token=token, role=fixture.ROLE_V1,
-            name=names["v1"], dashboard_id=v1_id,
+            base_url=live_origin,
+            token=token,
+            role=fixture.ROLE_V1,
+            name=names["v1"],
+            dashboard_id=v1_id,
         )
         owned_id = await targets.apply_package(
-            base_url=live_origin, token=token, name=names["owned"],
+            base_url=live_origin,
+            token=token,
+            name=names["owned"],
         )
         stage_actor.dashboard_ids.add(owned_id)
         owned = await targets._stage_dashboard(
-            base_url=live_origin, token=token, role=fixture.ROLE_PRIMARY,
-            name=names["owned"], dashboard_id=owned_id,
+            base_url=live_origin,
+            token=token,
+            role=fixture.ROLE_PRIMARY,
+            name=names["owned"],
+            dashboard_id=owned_id,
         )
         return {
             "v1": v1,
             "owned": owned,
             "unmanaged": unmanaged,
             "v1_facts": await targets.require_frozen_v1_binding(
-                base_url=live_origin, token=token, dashboard_id=v1_id,
+                base_url=live_origin,
+                token=token,
+                dashboard_id=v1_id,
             ),
             "owned_facts": await targets.require_packaged_binding(
-                base_url=live_origin, token=token, dashboard_id=owned_id,
+                base_url=live_origin,
+                token=token,
+                dashboard_id=owned_id,
             ),
         }
 
@@ -150,7 +171,9 @@ def _delete_dashboards(override: Any, dashboard_ids: list[UUID]) -> None:
         provider = override()
         session = await anext(provider)
         try:
-            await session.execute(delete(Dashboard).where(Dashboard.id.in_(dashboard_ids)))
+            await session.execute(
+                delete(Dashboard).where(Dashboard.id.in_(dashboard_ids))
+            )
             await session.commit()
         finally:
             await provider.aclose()
@@ -175,11 +198,16 @@ def test_an_ordinary_dashboard_cannot_stand_in_for_the_v1_binding(
     prepared: dict[str, Any],
 ) -> None:
     """A dashboard merely *named* V1 is refused by the binding proof."""
-    with pytest.raises(targets.TargetRefused, match="not bound to the frozen V1 resource"):
-        asyncio.run(targets.require_frozen_v1_binding(
-            base_url=prepared["origin"], token=prepared["token"],
-            dashboard_id=prepared["unmanaged"].dashboard_id,
-        ))
+    with pytest.raises(
+        targets.TargetRefused, match="not bound to the frozen V1 resource"
+    ):
+        asyncio.run(
+            targets.require_frozen_v1_binding(
+                base_url=prepared["origin"],
+                token=prepared["token"],
+                dashboard_id=prepared["unmanaged"].dashboard_id,
+            )
+        )
 
 
 def test_the_owned_dashboard_is_bound_by_the_unmodified_public_apply(
@@ -195,10 +223,13 @@ def test_the_owned_dashboard_is_bound_by_the_unmodified_public_apply(
 
 def test_the_unmanaged_dashboard_has_no_binding(prepared: dict[str, Any]) -> None:
     """The third route entry point is a plain dashboard no package manages."""
-    facts = asyncio.run(targets.read_binding(
-        base_url=prepared["origin"], token=prepared["token"],
-        dashboard_id=prepared["unmanaged"].dashboard_id,
-    ))
+    facts = asyncio.run(
+        targets.read_binding(
+            base_url=prepared["origin"],
+            token=prepared["token"],
+            dashboard_id=prepared["unmanaged"].dashboard_id,
+        )
+    )
     assert facts["fingerprint"] is None
     assert facts["required_capabilities"] == ()
 
@@ -209,19 +240,27 @@ def test_the_v1_dashboard_answers_the_legacy_shape_and_refuses_the_v2_one(
     """The stored V1 definition decides the shape, not the dashboard's name."""
     origin, token = prepared["origin"], prepared["token"]
     v1 = prepared["v1"].dashboard_id
-    status, body = asyncio.run(targets._query(
-        base_url=origin, token=token, dashboard_id=v1,
-        body=targets.legacy_request(prepared["expectations"]),
-    ))
+    status, body = asyncio.run(
+        targets._query(
+            base_url=origin,
+            token=token,
+            dashboard_id=v1,
+            body=targets.legacy_request(prepared["expectations"]),
+        )
+    )
     assert status == 200
     assert "entity_scope" not in body
     assert body["generation"]["fingerprint"] == targets.FROZEN_V1_FINGERPRINT[0]
     assert body["generation"]["version"] == "1.0.0"
 
-    refused_status, refused = asyncio.run(targets._query(
-        base_url=origin, token=token, dashboard_id=v1,
-        body=targets.scoped_request(prepared["expectations"]),
-    ))
+    refused_status, refused = asyncio.run(
+        targets._query(
+            base_url=origin,
+            token=token,
+            dashboard_id=v1,
+            body=targets.scoped_request(prepared["expectations"]),
+        )
+    )
     assert refused_status == 422
     assert "does not support entity_scope" in refused["detail"]
 
@@ -229,11 +268,14 @@ def test_the_v1_dashboard_answers_the_legacy_shape_and_refuses_the_v2_one(
 def test_the_owned_dashboard_refuses_the_legacy_shape(prepared: dict[str, Any]) -> None:
     """The mirrored refusal: the V2 definition requires a scope and no legacy field."""
     expectations = prepared["expectations"]
-    status, body = asyncio.run(targets._query(
-        base_url=prepared["origin"], token=prepared["token"],
-        dashboard_id=prepared["owned"].dashboard_id,
-        body=targets.legacy_request(expectations),
-    ))
+    status, body = asyncio.run(
+        targets._query(
+            base_url=prepared["origin"],
+            token=prepared["token"],
+            dashboard_id=prepared["owned"].dashboard_id,
+            body=targets.legacy_request(expectations),
+        )
+    )
     assert status == 422
     assert "requires entity_scope" in body["detail"]
 
@@ -243,18 +285,27 @@ def test_the_shape_proof_refuses_an_unpopulated_v1_dashboard(
 ) -> None:
     """The positive shape needs rows: an empty answer is a refusal, not a proof."""
     with pytest.raises(targets.TargetRefused, match="not populated"):
-        asyncio.run(targets.require_v1_shape(
-            base_url=prepared["origin"], token=prepared["token"],
-            v1=prepared["v1"].dashboard_id, owned=prepared["owned"].dashboard_id,
-            manifest=prepared["expectations"],
-        ))
+        asyncio.run(
+            targets.require_v1_shape(
+                base_url=prepared["origin"],
+                token=prepared["token"],
+                v1=prepared["v1"].dashboard_id,
+                owned=prepared["owned"].dashboard_id,
+                manifest=prepared["expectations"],
+            )
+        )
 
 
-def test_a_write_is_refused_before_ownership_is_proven(prepared: dict[str, Any]) -> None:
+def test_a_write_is_refused_before_ownership_is_proven(
+    prepared: dict[str, Any],
+) -> None:
     """A record that was never ownership-verified cannot be published into."""
     unverified = targets.StagedDashboard(
-        role=fixture.ROLE_V1, dashboard_id=prepared["v1"].dashboard_id,
-        name="never verified", owner_verified=False, access_entries=0,
+        role=fixture.ROLE_V1,
+        dashboard_id=prepared["v1"].dashboard_id,
+        name="never verified",
+        owner_verified=False,
+        access_entries=0,
     )
     written: list[bool] = []
 
@@ -262,10 +313,14 @@ def test_a_write_is_refused_before_ownership_is_proven(prepared: dict[str, Any])
         written.append(True)
 
     with pytest.raises(targets.OwnershipRefused):
-        asyncio.run(targets.require_owned_then(
-            base_url=prepared["origin"], token=prepared["token"],
-            entry=unverified, write=_write,
-        ))
+        asyncio.run(
+            targets.require_owned_then(
+                base_url=prepared["origin"],
+                token=prepared["token"],
+                entry=unverified,
+                write=_write,
+            )
+        )
     assert written == [], "nothing may be written before ownership is proven"
 
 
@@ -279,15 +334,20 @@ def test_ownership_of_a_foreign_dashboard_is_refused(prepared: dict[str, Any]) -
         written.append(True)
 
     with pytest.raises(targets.OwnershipRefused):
-        asyncio.run(targets.require_owned_then(
-            base_url=prepared["origin"], token=prepared["token"],
-            entry=targets.StagedDashboard(
-                role=fixture.ROLE_V1,
-                dashboard_id=UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
-                name="foreign", owner_verified=True, access_entries=1,
-            ),
-            write=_write,
-        ))
+        asyncio.run(
+            targets.require_owned_then(
+                base_url=prepared["origin"],
+                token=prepared["token"],
+                entry=targets.StagedDashboard(
+                    role=fixture.ROLE_V1,
+                    dashboard_id=UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+                    name="foreign",
+                    owner_verified=True,
+                    access_entries=1,
+                ),
+                write=_write,
+            )
+        )
     assert written == []
 
 
@@ -304,11 +364,16 @@ def test_an_unconsumed_batch_is_refused_within_its_bound() -> None:
     """
     ticks = iter(range(10_000))
     with pytest.raises(targets.TargetRefused, match="no worker is consuming"):
-        asyncio.run(targets.await_terminal_status(
-            _batch_status(status="queued").model_dump(mode="json"),
-            base_url="http://unused", token="unused",
-            deadline=0.5, clock=lambda: float(next(ticks)), sleep=_no_wait,
-        ))
+        asyncio.run(
+            targets.await_terminal_status(
+                _batch_status(status="queued").model_dump(mode="json"),
+                base_url="http://unused",
+                token="unused",
+                deadline=0.5,
+                clock=lambda: float(next(ticks)),
+                sleep=_no_wait,
+            )
+        )
 
 
 def _batch_status(*, status: str) -> Any:
@@ -332,6 +397,8 @@ def _batch_status(*, status: str) -> Any:
 
 async def _no_wait(_seconds: float) -> None:
     return None
+
+
 # --- Pure contracts ----------------------------------------------------------
 
 
@@ -367,7 +434,8 @@ def test_the_fixture_manifest_is_the_only_source_of_the_expectations() -> None:
 def test_g11_centres_come_from_the_charts_own_placement() -> None:
     """The centre is read from the scatter's typed placement, a reason refuses it."""
     chart: dict[str, Any] = {
-        "chart_id": "weekly-weight-scatter", "status": "complete",
+        "chart_id": "weekly-weight-scatter",
+        "status": "complete",
         "profile_scatter": {
             "points": [{"id": "brand:Pilot"}],
             "x_center": {"value": 7.5, "reason": None},
@@ -377,7 +445,11 @@ def test_g11_centres_come_from_the_charts_own_placement() -> None:
     assert targets.centres_of(chart) == {"x_center": 7.5, "y_center": 1300 / 15}
     scatter: dict[str, Any] = dict(chart["profile_scatter"])
     unplaced: dict[str, Any] = {
-        **chart, "profile_scatter": {**scatter, "x_center": {"value": None, "reason": "no_data"}},
+        **chart,
+        "profile_scatter": {
+            **scatter,
+            "x_center": {"value": None, "reason": "no_data"},
+        },
     }
     with pytest.raises(targets.TargetRefused, match="not placeable"):
         targets.centres_of(unplaced)
@@ -394,12 +466,3 @@ def test_the_frozen_v1_source_is_validated_before_it_is_seeded() -> None:
             Path(tempfile.mkdtemp(prefix="082-prepare-")),
             Path(__file__).resolve().parents[2] / fixture.V1_RESOURCE_DIR,
         )
-
-
-
-
-
-
-
-
-

@@ -6,14 +6,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
+from mkobi.models.dashboard_package import (
+    DashboardPackageBinding,
+    DashboardPackageDataState,
+)
 from mkobi.models.enums import (
     ErrorCode,
     FileExtensionEnum,
     IngestionBatchStatus,
+    IngestionCleanupStatus,
     IngestionDeliveryStatus,
     IngestionMemberStatus,
-    IngestionCleanupStatus,
 )
 
 # The reserved metric key carrying observation counts beside the measures. Its
@@ -214,9 +217,7 @@ def effective_chunk_rows(policy: AcceptedExecutionPolicy, live_chunk_rows: int) 
     return min(live_chunk_rows, policy.max_aggregate_rows)
 
 
-def managed_upload_attempt_allowance(
-    max_members: int, expected_members: int
-) -> int:
+def managed_upload_attempt_allowance(max_members: int, expected_members: int) -> int:
     """The per-actor member-transfer budget one authorized batch may spend.
 
     The floor keeps the abuse guard a small batch already had, ``max_members``
@@ -377,7 +378,9 @@ class BlankNumericCellDiagnostics(BatchContract):
     def details_never_exceed_totals(self) -> "BlankNumericCellDiagnostics":
         if self.affected_rows == 0 and self.blank_cells == 0:
             if self.columns or self.samples:
-                raise ValueError("Diagnostics without an affected record carry no details")
+                raise ValueError(
+                    "Diagnostics without an affected record carry no details"
+                )
         if self.affected_rows > self.blank_cells:
             raise ValueError("Blank cells cannot be fewer than affected records")
         if len(self.samples) > self.affected_rows:
@@ -400,7 +403,9 @@ def _legacy_counts(payload: dict[str, Any]) -> BatchCounts:
     return validated
 
 
-def blank_diagnostics_of(payload: dict[str, Any] | None) -> BlankNumericCellDiagnostics | None:
+def blank_diagnostics_of(
+    payload: dict[str, Any] | None,
+) -> BlankNumericCellDiagnostics | None:
     """Return the stored diagnostics of one member payload, or ``None``.
 
     A payload written before this contract is a bare row accounting and carries
@@ -413,7 +418,9 @@ def blank_diagnostics_of(payload: dict[str, Any] | None) -> BlankNumericCellDiag
         return None
     if isinstance(stored, BlankNumericCellDiagnostics):
         return stored
-    validated: BlankNumericCellDiagnostics = BlankNumericCellDiagnostics.model_validate(stored)
+    validated: BlankNumericCellDiagnostics = BlankNumericCellDiagnostics.model_validate(
+        stored
+    )
     return validated
 
 
@@ -559,14 +566,10 @@ class PairObservation(BatchContract):
         sums = (self.raw_sum, self.standard_sum)
         if not self.joint_observed:
             if any(sum is not None for sum in sums):
-                raise ValueError(
-                    "A pair without a joint observation has no pair sums"
-                )
+                raise ValueError("A pair without a joint observation has no pair sums")
             return self
         if any(sum is None for sum in sums):
-            raise ValueError(
-                "A jointly observed pair states both of its sums"
-            )
+            raise ValueError("A jointly observed pair states both of its sums")
         return self
 
 
@@ -595,7 +598,9 @@ class AggregateCoverage(BatchContract):
     @model_validator(mode="after")
     def counts_within_their_population(self) -> "AggregateCoverage":
         marginals = [
-            item.observed for item in self.measures.values() if item.observed is not None
+            item.observed
+            for item in self.measures.values()
+            if item.observed is not None
         ]
         joints = [
             item.joint_observed
@@ -622,9 +627,7 @@ class AggregateCoverage(BatchContract):
         raw, separator, standard = key.partition("__")
         if not separator:
             return ()
-        return tuple(
-            name for name in (raw, standard) if name in self.measures
-        )
+        return tuple(name for name in (raw, standard) if name in self.measures)
 
 
 def coverage_of(metrics: dict[str, Any]) -> AggregateCoverage | None:
@@ -659,7 +662,10 @@ class BatchInput(BatchContract):
             raise ValueError("Batch inputs must be CSV or CSV.gz")
         if not self.filename.lower().endswith("." + self.extension.value.lstrip(".")):
             raise ValueError("Filename must match declared input kind")
-        if any(c in self.filename for c in ("/", "\\", "\0")) or self.filename in (".", ".."):
+        if any(c in self.filename for c in ("/", "\\", "\0")) or self.filename in (
+            ".",
+            "..",
+        ):
             raise ValueError("Filename must be a display basename")
         return self
 

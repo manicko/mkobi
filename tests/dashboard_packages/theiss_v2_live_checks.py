@@ -145,9 +145,15 @@ REQUIRED_ENV: tuple[str, ...] = (
 
 # The isolated target is a loopback or an explicit container host. Any public
 # host is refused before a single credential leaves the process.
-ISOLATED_HOSTS: frozenset[str] = frozenset(
-    {"localhost", "127.0.0.1", "::1", "test-app", "app", "mkobi-test", "testserver"}
-)
+ISOLATED_HOSTS: frozenset[str] = frozenset({
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "test-app",
+    "app",
+    "mkobi-test",
+    "testserver",
+})
 
 # --- Probe bounds ------------------------------------------------------------
 
@@ -191,17 +197,27 @@ CATEGORY_CONTROL_ID = "category"
 ROW_BUDGET_VERDICT = "row_budget_mismatch"
 # The statuses a chart result may carry; a response with any other status is not
 # a chart result this probe can reconcile.
-CHART_STATUSES: frozenset[str] = frozenset({"complete", "empty", "output_limit", "unavailable"})
+CHART_STATUSES: frozenset[str] = frozenset({
+    "complete",
+    "empty",
+    "output_limit",
+    "unavailable",
+})
 OUTPUT_LIMIT_STATUS = "output_limit"
 _ROW_STATUSES: dict[str, str] = {
-    "COMPLETE": "complete", "EMPTY": "empty", "OUTPUT_LIMIT": "output_limit",
+    "COMPLETE": "complete",
+    "EMPTY": "empty",
+    "OUTPUT_LIMIT": "output_limit",
     "UNAVAILABLE": "unavailable",
 }
 # The manifest key attesting the effective cap (written by the fixture handoff).
 EVIDENCE_MANIFEST_KEY = fixture.DASHBOARD_ROW_EVIDENCE
 # The scoped budget reads and the combined one; the combined scope's name is
 # also the lookup key in the report evidence.
-SCOPED_BUDGET_SCOPES: tuple[str, ...] = ("budget_scope_market", "budget_scope_structure")
+SCOPED_BUDGET_SCOPES: tuple[str, ...] = (
+    "budget_scope_market",
+    "budget_scope_structure",
+)
 COMBINED_BUDGET_SCOPE = "budget_scope_combined"
 _SCOPE_LABEL_PREFIX = re.compile(r"^budget_scope_")
 
@@ -217,9 +233,12 @@ ZIP_REFUSED_FILENAME = "dv2-probe-member.zip"
 REFUSED_BATCH_STATUS = 422
 
 FAILED_STEP_STATUSES: frozenset[str] = frozenset({"failed", "cancelled", "expired"})
-PENDING_STEP_STATUSES: frozenset[str] = frozenset(
-    {"admitting", "queued", "preparing", "publishing"}
-)
+PENDING_STEP_STATUSES: frozenset[str] = frozenset({
+    "admitting",
+    "queued",
+    "preparing",
+    "publishing",
+})
 SCATTER_FOUND = "profile_scatter"
 
 # The one start and one terminal request the probe issues for publication.
@@ -251,8 +270,14 @@ class ProbeHttpClient(Protocol):
     """One request/response exchange, so the probe never owns a transport."""
 
     def fetch(
-        self, method: str, url: str, *, headers: dict[str, str],
-        json_body: Any = None, files: Any = None, timeout: float,
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json_body: Any = None,
+        files: Any = None,
+        timeout: float,
         operation: str = "unknown",
     ) -> tuple[int, Any]:
         """Return ``(status_code, decoded_json)`` or raise a transport error.
@@ -286,7 +311,9 @@ class ProbeTarget:
     @classmethod
     def from_environment(cls, environment: Mapping[str, str]) -> ProbeTarget:
         """Read the complete two-origin target from environment values, refusing any gap."""
-        missing = [name for name in REQUIRED_ENV if not environment.get(name, "").strip()]
+        missing = [
+            name for name in REQUIRED_ENV if not environment.get(name, "").strip()
+        ]
         if missing:
             raise ProbeConfigurationError(
                 "Missing probe environment variables: " + ", ".join(missing)
@@ -355,7 +382,9 @@ class ExpectedGeneration:
 
     def stale_payload(self) -> dict[str, Any]:
         """A generation that cannot match: the revision one past the expected one."""
-        revision = None if self.published_revision is None else self.published_revision + 1
+        revision = (
+            None if self.published_revision is None else self.published_revision + 1
+        )
         if revision is None:
             # No data is published, so any revision is incompatible with "none".
             revision = 1
@@ -485,8 +514,7 @@ def _optional_row_evidence(document: dict[str, Any]) -> dict[str, Any] | None:
     if raw is None:
         return None
     if not isinstance(raw, dict) or not all(
-        isinstance(raw.get(key), dict)
-        for key in ("recommended", "scoped", "effective")
+        isinstance(raw.get(key), dict) for key in ("recommended", "scoped", "effective")
     ):
         raise ProbeConfigurationError(
             f"Fixture manifest {EVIDENCE_MANIFEST_KEY} must carry recommended, scoped and "
@@ -521,7 +549,9 @@ def _expected_generation(raw: Any, label: str) -> ExpectedGeneration:
     )
 
 
-def _optional_generation(document: dict[str, Any], key: str) -> ExpectedGeneration | None:
+def _optional_generation(
+    document: dict[str, Any], key: str
+) -> ExpectedGeneration | None:
     """Read an optional role generation, refusing a malformed one."""
     raw = document.get(key)
     if raw is None:
@@ -544,7 +574,9 @@ def require_fixture_digest(manifest: ProbeManifest, csv_bytes: bytes) -> None:
             "Fixture manifest carries no csv.sha256; the uploaded bytes cannot be verified"
         )
     if not csv_bytes:
-        raise ProbeConfigurationError("Fixture CSV is empty; refuse to upload an empty member")
+        raise ProbeConfigurationError(
+            "Fixture CSV is empty; refuse to upload an empty member"
+        )
     actual = hashlib.sha256(csv_bytes).hexdigest()
     if actual != manifest.csv_sha256.lower():
         raise ProbeConfigurationError(
@@ -569,7 +601,9 @@ def parse_batch_status(payload: Any) -> BatchStatus:
 def parse_publication(result: BatchPublicationResult | None) -> int:
     """The published revision a completed batch reports; no result is a refusal."""
     if result is None:
-        raise _ProbeRefusal("missing_result", "the completed batch reports no publication result")
+        raise _ProbeRefusal(
+            "missing_result", "the completed batch reports no publication result"
+        )
     if result.published_revision is None:
         raise _ProbeRefusal(
             "missing_result", "the publication result carries no published revision"
@@ -584,7 +618,8 @@ def _parse_preview(payload: Any) -> DashboardPackagePreview:
         return DashboardPackagePreview.model_validate(payload)
     except ValidationError as exc:
         raise _ProbeRefusal(
-            "invalid_response", f"preview does not match its public model ({exc.error_count()} problems)"
+            "invalid_response",
+            f"preview does not match its public model ({exc.error_count()} problems)",
         ) from exc
 
 
@@ -763,14 +798,22 @@ def run_probe(
     try:
         return _execute(run)
     except _ProbeDeadline:
-        _emit(logging.WARNING, f"DV2 probe reached its deadline after {len(run.steps)} steps")
-        return _report(run, "deadline_expired", "probe deadline expired before the run completed")
+        _emit(
+            logging.WARNING,
+            f"DV2 probe reached its deadline after {len(run.steps)} steps",
+        )
+        return _report(
+            run, "deadline_expired", "probe deadline expired before the run completed"
+        )
     except ProbeTransportFailure as exc:
         if clock.monotonic() >= deadline:
             # A failure that lands on the deadline is a deadline exit.
-            _emit(logging.WARNING, "DV2 probe hit its deadline during a transport failure")
+            _emit(
+                logging.WARNING, "DV2 probe hit its deadline during a transport failure"
+            )
             return _report(
-                run, "deadline_expired", "probe deadline expired during a request")
+                run, "deadline_expired", "probe deadline expired during a request"
+            )
         # ``exc.detail`` was sanitized where the failure happened (the adapter
         # named the failure class, or the request path named it), so it is used
         # verbatim: re-wrapping it would bury the real failure class.
@@ -779,9 +822,12 @@ def run_probe(
     except (TimeoutError, ConnectionError, OSError) as exc:
         if clock.monotonic() >= deadline:
             # A timeout or reset that lands on the deadline is a deadline exit.
-            _emit(logging.WARNING, "DV2 probe hit its deadline during a transport failure")
+            _emit(
+                logging.WARNING, "DV2 probe hit its deadline during a transport failure"
+            )
             return _report(
-                run, "deadline_expired", "probe deadline expired during a request")
+                run, "deadline_expired", "probe deadline expired during a request"
+            )
         # A built-in transport error: the evidence keeps its class and a capped
         # message, never an unbounded traceback or multi-line payload.
         detail = (
@@ -857,9 +903,16 @@ def _remaining(run: _Run) -> float:
 
 
 def _request(
-    run: _Run, method: str, path: str, *, json_body: Any = None,
-    files: Any = None, authed: bool = True, expect: int | tuple[int, ...] = (200,),
-    base_url: str | None = None, token: str | None = None,
+    run: _Run,
+    method: str,
+    path: str,
+    *,
+    json_body: Any = None,
+    files: Any = None,
+    authed: bool = True,
+    expect: int | tuple[int, ...] = (200,),
+    base_url: str | None = None,
+    token: str | None = None,
 ) -> tuple[int, Any]:
     """One bounded request; a deadline shortfall or non-expected status ends the run.
 
@@ -883,7 +936,11 @@ def _request(
     url = urljoin(origin + "/", f"{API_PREFIX}{path}")
     try:
         status, payload = run.client.fetch(
-            method, url, headers=headers, json_body=json_body, files=files,
+            method,
+            url,
+            headers=headers,
+            json_body=json_body,
+            files=files,
             timeout=min(remaining, MAX_REQUEST_TIMEOUT),
             operation=_operation_name(path),
         )
@@ -948,7 +1005,10 @@ def _transport_detail(method: str, path: str, exc: BaseException) -> str:
 
 def _login(run: _Run) -> None:
     _, payload = _request(
-        run, "POST", "/auth/login", authed=False,
+        run,
+        "POST",
+        "/auth/login",
+        authed=False,
         json_body={"email": run.target.username, "password": run.target.password},
     )
     run.token = str(payload.get("access_token", ""))
@@ -964,7 +1024,10 @@ def _login_secondary(run: _Run) -> None:
     queries, so the separate API is never mutated by the budget check.
     """
     _, payload = _request(
-        run, "POST", "/auth/login", authed=False,
+        run,
+        "POST",
+        "/auth/login",
+        authed=False,
         json_body={
             "email": run.target.low_budget_username,
             "password": run.target.low_budget_password,
@@ -973,7 +1036,9 @@ def _login_secondary(run: _Run) -> None:
     )
     run.secondary_token = str(payload.get("access_token", ""))
     if not run.secondary_token:
-        raise _ProbeRefusal("unexpected_status", "the second origin returned no access token")
+        raise _ProbeRefusal(
+            "unexpected_status", "the second origin returned no access token"
+        )
 
 
 def _provision_marked_dashboard(run: _Run) -> None:
@@ -988,7 +1053,9 @@ def _provision_marked_dashboard(run: _Run) -> None:
     """
     owned = str(run.target.dashboard_id)
     _, preview_payload = _request(
-        run, "POST", PREVIEW_PATH.format(package=PROBE_PACKAGE_KEY),
+        run,
+        "POST",
+        PREVIEW_PATH.format(package=PROBE_PACKAGE_KEY),
         json_body={"dashboard_id": owned},
     )
     preview = _parse_preview(preview_payload)
@@ -1003,7 +1070,9 @@ def _provision_marked_dashboard(run: _Run) -> None:
             "the package would invalidate retained data on the owned target; refusing to apply",
         )
     _, apply_payload = _request(
-        run, "POST", APPLY_PATH.format(package=PROBE_PACKAGE_KEY),
+        run,
+        "POST",
+        APPLY_PATH.format(package=PROBE_PACKAGE_KEY),
         json_body={"dashboard_id": owned, "name": PROBE_DASHBOARD_NAME},
     )
     applied = _parse_apply(apply_payload)
@@ -1022,11 +1091,14 @@ def _provision_marked_dashboard(run: _Run) -> None:
             "preexisting_publication",
             "the owned target already publishes data; the fixture needs an empty target",
         )
-    run.steps.append(StepEvidence(
-        "provision_marked", "ok",
-        f"owned dashboard {run.target.dashboard_id} applied "
-        f"(definition revision {applied.preview.definition_revision})",
-    ))
+    run.steps.append(
+        StepEvidence(
+            "provision_marked",
+            "ok",
+            f"owned dashboard {run.target.dashboard_id} applied "
+            f"(definition revision {applied.preview.definition_revision})",
+        )
+    )
 
 
 def _provision_v1_dashboard(run: _Run) -> None:
@@ -1036,10 +1108,13 @@ def _provision_v1_dashboard(run: _Run) -> None:
     override is applied, so its frozen binding stays outside this probe. The
     probe only proves the binding answers without any V2 field.
     """
-    run.steps.append(StepEvidence(
-        "provision_v1", "bound",
-        f"retained V1 dashboard {run.target.v1_dashboard_id} supplied by the target",
-    ))
+    run.steps.append(
+        StepEvidence(
+            "provision_v1",
+            "bound",
+            f"retained V1 dashboard {run.target.v1_dashboard_id} supplied by the target",
+        )
+    )
 
 
 def _probe_zip_refusal(run: _Run) -> None:
@@ -1053,7 +1128,9 @@ def _probe_zip_refusal(run: _Run) -> None:
     """
     dashboard = run.target.dashboard_id
     _, problem = _request(
-        run, "POST", CREATE_BATCH_PATH.format(dashboard=dashboard),
+        run,
+        "POST",
+        CREATE_BATCH_PATH.format(dashboard=dashboard),
         json_body={"members": [{"filename": ZIP_REFUSED_FILENAME, "extension": "csv"}]},
         expect=REFUSED_BATCH_STATUS,
     )
@@ -1070,10 +1147,13 @@ def _probe_zip_refusal(run: _Run) -> None:
             f"synthetic {ZIP_REFUSED_FILENAME} batch admission was not refused "
             f"with a {ErrorCode.VALIDATION_ERROR} request-validation problem",
         )
-    run.steps.append(StepEvidence(
-        "zip_refusal", "ok",
-        f"{ZIP_REFUSED_FILENAME} declared as csv refused before the fixture admission",
-    ))
+    run.steps.append(
+        StepEvidence(
+            "zip_refusal",
+            "ok",
+            f"{ZIP_REFUSED_FILENAME} declared as csv refused before the fixture admission",
+        )
+    )
 
 
 def _publish_fixture(run: _Run) -> None:
@@ -1088,27 +1168,35 @@ def _publish_fixture(run: _Run) -> None:
     _probe_zip_refusal(run)
     dashboard = run.target.dashboard_id
     _, created = _request(
-        run, "POST", CREATE_BATCH_PATH.format(dashboard=dashboard),
+        run,
+        "POST",
+        CREATE_BATCH_PATH.format(dashboard=dashboard),
         json_body={"members": [{"filename": run.csv_name, "extension": "csv"}]},
         expect=201,
     )
     batch_id = created["id"]
     member = created["members"][0]["id"]
     _request(
-        run, "PUT",
+        run,
+        "PUT",
         MEMBER_PATH.format(dashboard=dashboard, batch=batch_id, member=member),
         files={"file": (run.csv_name, run.csv_bytes, BATCH_MEMBER_MEDIA_TYPE)},
     )
     _request(
-        run, "POST", FINALIZE_PATH.format(dashboard=dashboard, batch=batch_id),
+        run,
+        "POST",
+        FINALIZE_PATH.format(dashboard=dashboard, batch=batch_id),
         expect=202,
     )
     status = _await_batch(run, dashboard, batch_id)
     run.published_revision = parse_publication(status.result)
-    run.steps.append(StepEvidence(
-        "publish", "ok",
-        f"batch {batch_id} published at revision {run.published_revision}",
-    ))
+    run.steps.append(
+        StepEvidence(
+            "publish",
+            "ok",
+            f"batch {batch_id} published at revision {run.published_revision}",
+        )
+    )
 
 
 def _await_batch(run: _Run, dashboard: UUID, batch_id: str) -> BatchStatus:
@@ -1116,7 +1204,8 @@ def _await_batch(run: _Run, dashboard: UUID, batch_id: str) -> BatchStatus:
     interval = POLL_INITIAL_INTERVAL
     while True:
         _, payload = _request(
-            run, "GET",
+            run,
+            "GET",
             BATCH_STATUS_PATH.format(dashboard=dashboard, batch=batch_id),
         )
         status = parse_batch_status(payload)
@@ -1142,18 +1231,31 @@ def _await_batch(run: _Run, dashboard: UUID, batch_id: str) -> BatchStatus:
         raise _ProbeRefusal("batch_failed", f"unexpected batch phase {phase!r}")
 
 
-def _query(run: _Run, dashboard: UUID, body: dict[str, Any],
-           *, expect: int | tuple[int, ...] = (200,),
-           base_url: str | None = None, token: str | None = None) -> Any:
+def _query(
+    run: _Run,
+    dashboard: UUID,
+    body: dict[str, Any],
+    *,
+    expect: int | tuple[int, ...] = (200,),
+    base_url: str | None = None,
+    token: str | None = None,
+) -> Any:
     _, payload = _request(
-        run, "POST", f"/dashboards/{dashboard}/package-query",
-        json_body=body, expect=expect, base_url=base_url, token=token,
+        run,
+        "POST",
+        f"/dashboards/{dashboard}/package-query",
+        json_body=body,
+        expect=expect,
+        base_url=base_url,
+        token=token,
     )
     return payload
 
 
 def _observed_generation(
-    run: _Run, payload: Any, generation: ExpectedGeneration | None = None,
+    run: _Run,
+    payload: Any,
+    generation: ExpectedGeneration | None = None,
 ) -> dict[str, Any]:
     """Require the generation the target reports to match the expected one.
 
@@ -1168,7 +1270,12 @@ def _observed_generation(
     if not isinstance(observed, dict):
         raise _ProbeRefusal("invalid_response", "query response carries no generation")
     expected = (generation or run.manifest.generation).request_payload()
-    for field_name in ("published_revision", "reset_epoch", "definition_revision", "fingerprint"):
+    for field_name in (
+        "published_revision",
+        "reset_epoch",
+        "definition_revision",
+        "fingerprint",
+    ):
         if observed.get(field_name) != expected[field_name]:
             raise _ProbeRefusal(
                 "generation_mismatch",
@@ -1193,7 +1300,9 @@ def _filter_context(run: _Run, category: str) -> dict[str, Any]:
     return _filter_context_from(run.manifest, category)
 
 
-def _scoped_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[str, Any]:
+def _scoped_body(
+    run: _Run, chart_ids: tuple[str, ...], category: str
+) -> dict[str, Any]:
     body: dict[str, Any] = {
         "chart_ids": list(chart_ids),
         "measure": run.manifest.measure,
@@ -1206,7 +1315,9 @@ def _scoped_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[s
     return body
 
 
-def _budget_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[str, Any]:
+def _budget_body(
+    run: _Run, chart_ids: tuple[str, ...], category: str
+) -> dict[str, Any]:
     """One independent-budget request: the shared filter context plus its chart set."""
     return _budget_body_from(run.manifest, chart_ids, category)
 
@@ -1236,15 +1347,27 @@ def _probe_options(run: _Run) -> None:
         (0, "options_first_page"),
         (page_limit, "options_second_page"),
     ):
-        payload = _query(run, run.target.dashboard_id, {
-            **base,
-            "options": [{"control_id": OPTIONS_CONTROL_ID, "offset": offset,
-                         "limit": page_limit}],
-            "expected_generation": run.manifest.generation.request_payload(),
-        })
+        payload = _query(
+            run,
+            run.target.dashboard_id,
+            {
+                **base,
+                "options": [
+                    {
+                        "control_id": OPTIONS_CONTROL_ID,
+                        "offset": offset,
+                        "limit": page_limit,
+                    }
+                ],
+                "expected_generation": run.manifest.generation.request_payload(),
+            },
+        )
         value_count = _require_options(
-            payload, name, control_id=OPTIONS_CONTROL_ID,
-            offset=offset, limit=page_limit,
+            payload,
+            name,
+            control_id=OPTIONS_CONTROL_ID,
+            offset=offset,
+            limit=page_limit,
             expected_total=run.manifest.paging_total_count,
         )
         values = [item.value for item in _option_page(payload, name).values]
@@ -1252,36 +1375,59 @@ def _probe_options(run: _Run) -> None:
         run.steps.append(StepEvidence(name, "ok", f"{value_count} candidates"))
     _require_complete_pages(run, paged, expected)
     for query in fixture.SEARCH_QUERIES:
-        payload = _query(run, run.target.dashboard_id, {
-            **base,
-            "options": [{"control_id": OPTIONS_CONTROL_ID, "search": query, "limit": 20}],
-            "expected_generation": run.manifest.generation.request_payload(),
-        })
+        payload = _query(
+            run,
+            run.target.dashboard_id,
+            {
+                **base,
+                "options": [
+                    {"control_id": OPTIONS_CONTROL_ID, "search": query, "limit": 20}
+                ],
+                "expected_generation": run.manifest.generation.request_payload(),
+            },
+        )
         search_expected: tuple[str, ...] = run.manifest.search_cases.get(query, ())
         _require_options(
-            payload, f"search:{query}", control_id=OPTIONS_CONTROL_ID,
-            offset=0, limit=20, expected_total=len(search_expected),
+            payload,
+            f"search:{query}",
+            control_id=OPTIONS_CONTROL_ID,
+            offset=0,
+            limit=20,
+            expected_total=len(search_expected),
         )
         _require_literal_search(payload, query, search_expected)
-    categories = _query(run, run.target.dashboard_id, {
-        **base,
-        "options": [{"control_id": CATEGORY_CONTROL_ID, "limit": 50}],
-        "expected_generation": run.manifest.generation.request_payload(),
-    })
-    category_count = _require_options(
-        categories, "options_categories", control_id=CATEGORY_CONTROL_ID,
-        offset=0, limit=50,
+    categories = _query(
+        run,
+        run.target.dashboard_id,
+        {
+            **base,
+            "options": [{"control_id": CATEGORY_CONTROL_ID, "limit": 50}],
+            "expected_generation": run.manifest.generation.request_payload(),
+        },
     )
-    run.steps.append(StepEvidence(
-        "options_categories", "ok", f"{category_count} categories",
-    ))
+    category_count = _require_options(
+        categories,
+        "options_categories",
+        control_id=CATEGORY_CONTROL_ID,
+        offset=0,
+        limit=50,
+    )
+    run.steps.append(
+        StepEvidence(
+            "options_categories",
+            "ok",
+            f"{category_count} categories",
+        )
+    )
     run.steps.append(StepEvidence("options", "ok", "options-only discovery completed"))
 
 
 def _option_page(payload: Any, name: str) -> OptionPage:
     """Validate one options-only answer against the production ``OptionPage`` model."""
     if not isinstance(payload, dict):
-        raise _ProbeRefusal("invalid_response", f"{name}: response is not a JSON object")
+        raise _ProbeRefusal(
+            "invalid_response", f"{name}: response is not a JSON object"
+        )
     pages = payload.get("options")
     if not isinstance(pages, list) or len(pages) != 1:
         raise _ProbeRefusal(
@@ -1299,8 +1445,13 @@ def _option_page(payload: Any, name: str) -> OptionPage:
 
 
 def _require_options(
-    payload: Any, name: str, *, control_id: str,
-    offset: int, limit: int, expected_total: int | None = None,
+    payload: Any,
+    name: str,
+    *,
+    control_id: str,
+    offset: int,
+    limit: int,
+    expected_total: int | None = None,
 ) -> int:
     """One option page must echo its control, offset and limit and carry unique IDs.
 
@@ -1333,7 +1484,8 @@ def _require_options(
     values = [item.value for item in page.values]
     if len(values) != len(set(values)):
         raise _ProbeRefusal(
-            "invalid_response", f"{name}: the page repeats a candidate; IDs must be unique"
+            "invalid_response",
+            f"{name}: the page repeats a candidate; IDs must be unique",
         )
     if len(values) > limit:
         raise _ProbeRefusal(
@@ -1344,7 +1496,9 @@ def _require_options(
 
 
 def _require_complete_pages(
-    run: _Run, observed: Sequence[str], expected: tuple[str, ...],
+    run: _Run,
+    observed: Sequence[str],
+    expected: tuple[str, ...],
 ) -> None:
     """The observed pages must be the fixture's complete relation, in order, once.
 
@@ -1375,7 +1529,9 @@ def _require_complete_pages(
 
 
 def _require_literal_search(
-    payload: Any, query: str, expected: tuple[str, ...],
+    payload: Any,
+    query: str,
+    expected: tuple[str, ...],
 ) -> None:
     """One literal search must answer exactly its expected ordered candidates."""
     page = _option_page(payload, f"search:{query}")
@@ -1390,38 +1546,53 @@ def _require_literal_search(
 
 def _probe_market(run: _Run) -> list[dict[str, Any]]:
     """G01-G04 under the market category at the expected generation."""
-    payload = _query(run, run.target.dashboard_id,
-                     _scoped_body(run, MARKET_CHART_IDS, run.manifest.category))
+    payload = _query(
+        run,
+        run.target.dashboard_id,
+        _scoped_body(run, MARKET_CHART_IDS, run.manifest.category),
+    )
     _observed_generation(run, payload)
     charts = {chart["chart_id"]: chart for chart in payload.get("charts", [])}
     for chart_id in MARKET_CHART_IDS:
         if charts.get(chart_id, {}).get("status") not in {"complete", "empty"}:
             raise _ProbeRefusal(
-                "invalid_response", f"market chart {chart_id} returned {charts.get(chart_id)}"
+                "invalid_response",
+                f"market chart {chart_id} returned {charts.get(chart_id)}",
             )
-    run.steps.append(StepEvidence(
-        "market", "ok", f"{len(charts)} market charts at revision "
-        f"{payload.get('generation', {}).get('published_revision')}",
-    ))
+    run.steps.append(
+        StepEvidence(
+            "market",
+            "ok",
+            f"{len(charts)} market charts at revision "
+            f"{payload.get('generation', {}).get('published_revision')}",
+        )
+    )
     return list(charts.values())
 
 
 def _probe_structure(run: _Run) -> list[dict[str, Any]]:
     """G05-G11 under the geometry category; the scatter must carry the 002 centres."""
-    payload = _query(run, run.target.dashboard_id,
-                     _scoped_body(run, STRUCTURE_CHART_IDS, run.manifest.geometry_category))
+    payload = _query(
+        run,
+        run.target.dashboard_id,
+        _scoped_body(run, STRUCTURE_CHART_IDS, run.manifest.geometry_category),
+    )
     _observed_generation(run, payload)
     charts = {chart["chart_id"]: chart for chart in payload.get("charts", [])}
     for chart_id in STRUCTURE_CHART_IDS:
         if charts.get(chart_id, {}).get("status") not in {"complete", "empty"}:
             raise _ProbeRefusal(
-                "invalid_response", f"structure chart {chart_id} returned {charts.get(chart_id)}"
+                "invalid_response",
+                f"structure chart {chart_id} returned {charts.get(chart_id)}",
             )
     _require_centres(run, charts.get(SCATTER_CHART_ID, {}))
-    run.steps.append(StepEvidence(
-        "structure", "ok",
-        f"{len(charts)} structure charts; G11 centres {run.manifest.expected_centres}",
-    ))
+    run.steps.append(
+        StepEvidence(
+            "structure",
+            "ok",
+            f"{len(charts)} structure charts; G11 centres {run.manifest.expected_centres}",
+        )
+    )
     return list(charts.values())
 
 
@@ -1440,8 +1611,11 @@ def _probe_stale_generation(run: _Run) -> None:
     body = _scoped_body(run, MARKET_CHART_IDS, run.manifest.category)
     body["expected_generation"] = run.manifest.generation.stale_payload()
     status, payload = _request(
-        run, "POST", f"/dashboards/{run.target.dashboard_id}/package-query",
-        json_body=body, expect=(409,),
+        run,
+        "POST",
+        f"/dashboards/{run.target.dashboard_id}/package-query",
+        json_body=body,
+        expect=(409,),
     )
     if status != 409 or payload.get("code") != "DASHBOARD_PACKAGE_GENERATION_CONFLICT":
         raise _ProbeRefusal(
@@ -1473,9 +1647,12 @@ def _probe_v1(run: _Run) -> None:
         raise _ProbeRefusal("invalid_response", "V1 response carries a V2 entity scope")
     charts = payload.get("charts")
     if not isinstance(charts, list) or not charts:
-        raise _ProbeRefusal("invalid_response", "V1 response carries no usable chart result")
+        raise _ProbeRefusal(
+            "invalid_response", "V1 response carries no usable chart result"
+        )
     usable = [
-        chart for chart in charts
+        chart
+        for chart in charts
         if isinstance(chart, dict)
         and chart.get("status") == "complete"
         and isinstance(chart.get("returned_row_count"), int)
@@ -1488,11 +1665,14 @@ def _probe_v1(run: _Run) -> None:
         )
     if run.manifest.v1_generation is not None:
         _observed_generation(run, payload, run.manifest.v1_generation)
-    run.steps.append(StepEvidence(
-        "v1", "ok",
-        f"V1 dashboard answered {len(charts)} charts, {len(usable)} with usable rows, "
-        "no V2 fields",
-    ))
+    run.steps.append(
+        StepEvidence(
+            "v1",
+            "ok",
+            f"V1 dashboard answered {len(charts)} charts, {len(usable)} with usable rows, "
+            "no V2 fields",
+        )
+    )
 
 
 def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
@@ -1519,12 +1699,18 @@ def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
     scoped_scopes: list[str] = []
     totals: dict[str, int] = {}
     for chart_ids, name in zip(
-        (MARKET_CHART_IDS, STRUCTURE_CHART_IDS), SCOPED_BUDGET_SCOPES, strict=True,
+        (MARKET_CHART_IDS, STRUCTURE_CHART_IDS),
+        SCOPED_BUDGET_SCOPES,
+        strict=True,
     ):
         body = _budget_body(run, chart_ids, category)
         scoped_bodies.append(body)
         payload = _query(
-            run, dashboard, body, base_url=origin, token=run.secondary_token,
+            run,
+            dashboard,
+            body,
+            base_url=origin,
+            token=run.secondary_token,
         )
         if payload.get("output_limit_reached"):
             raise _ProbeRefusal(
@@ -1542,14 +1728,21 @@ def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
         scoped_scopes.append(name)
     combined_body = _budget_body(run, MARKETS_PLUS_STRUCTURE, category)
     _require_constant_context(run, scoped_bodies, combined_body)
-    combined = _query(run, dashboard, combined_body, base_url=origin, token=run.secondary_token)
+    combined = _query(
+        run, dashboard, combined_body, base_url=origin, token=run.secondary_token
+    )
     if not combined.get("output_limit_reached"):
         raise _ProbeRefusal(
-            "invalid_response", "the combined request did not hit the low-budget total row budget"
+            "invalid_response",
+            "the combined request did not hit the low-budget total row budget",
         )
     _observed_generation(run, combined, run.manifest.secondary)
     totals[COMBINED_BUDGET_SCOPE] = _require_row_budget_contract(
-        run, combined, COMBINED_BUDGET_SCOPE, MARKETS_PLUS_STRUCTURE, cap,
+        run,
+        combined,
+        COMBINED_BUDGET_SCOPE,
+        MARKETS_PLUS_STRUCTURE,
+        cap,
     )
     _require_limited_combined(totals, cap)
     evidence = BudgetEvidence(
@@ -1564,13 +1757,16 @@ def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
         ),
         recalculated_row_count=0,
     )
-    run.steps.append(StepEvidence(
-        "independent_budgets", "ok",
-        "two scoped requests complete; the combined request is output-limited and carries "
-        f"no rows ({totals[SCOPED_BUDGET_SCOPES[0]]} + "
-        f"{totals[SCOPED_BUDGET_SCOPES[1]]} rows <= the effective cap {cap['max_rows_total']}, "
-        f"the complete combined read is {cap['combined_complete_rows']} rows)",
-    ))
+    run.steps.append(
+        StepEvidence(
+            "independent_budgets",
+            "ok",
+            "two scoped requests complete; the combined request is output-limited and carries "
+            f"no rows ({totals[SCOPED_BUDGET_SCOPES[0]]} + "
+            f"{totals[SCOPED_BUDGET_SCOPES[1]]} rows <= the effective cap {cap['max_rows_total']}, "
+            f"the complete combined read is {cap['combined_complete_rows']} rows)",
+        )
+    )
     return evidence
 
 
@@ -1630,7 +1826,9 @@ def _attested_row_cap(manifest: ProbeManifest) -> dict[str, Any]:
     # largest one the capture actually observed.
     observed_widest = _observed_widest_chart(evidence)
     for name, cap in (
-        ("effective", effective), ("configured", configured), ("scoped", scoped),
+        ("effective", effective),
+        ("configured", configured),
+        ("scoped", scoped),
     ):
         if cap["max_rows_per_graph"] > observed_widest:
             raise _ProbeRefusal(
@@ -1715,7 +1913,10 @@ def _row_cap(evidence: Mapping[str, Any], name: str) -> dict[str, int]:
 
 
 def _require_row_budget_contract(
-    run: _Run | None, payload: Any, name: str, chart_ids: tuple[str, ...],
+    run: _Run | None,
+    payload: Any,
+    name: str,
+    chart_ids: tuple[str, ...],
     cap: Mapping[str, Any],
 ) -> int:
     """Reconcile one budget response against the effective cap; return its total.
@@ -1738,10 +1939,14 @@ def _require_row_budget_contract(
     a budget to certify.
     """
     if not isinstance(payload, dict):
-        raise _ProbeRefusal(ROW_BUDGET_VERDICT, f"{name}: response is not a JSON object")
+        raise _ProbeRefusal(
+            ROW_BUDGET_VERDICT, f"{name}: response is not a JSON object"
+        )
     charts = payload.get("charts")
     if not isinstance(charts, list) or not charts:
-        raise _ProbeRefusal(ROW_BUDGET_VERDICT, f"{name}: the response carries no charts")
+        raise _ProbeRefusal(
+            ROW_BUDGET_VERDICT, f"{name}: the response carries no charts"
+        )
     returned: dict[str, int] = {}
     for chart in charts:
         if not isinstance(chart, dict):
@@ -1790,7 +1995,9 @@ def _require_row_budget_contract(
                 "the service refuses with OUTPUT_LIMIT returns no rows and consumes nothing",
             )
     over_graph = {
-        chart_id: rows for chart_id, rows in returned.items() if rows > cap["max_rows_per_graph"]
+        chart_id: rows
+        for chart_id, rows in returned.items()
+        if rows > cap["max_rows_per_graph"]
     }
     if over_graph:
         widest = max(over_graph, key=over_graph.__getitem__)
@@ -1816,7 +2023,8 @@ def _require_row_budget_contract(
 
 
 def _require_limited_combined(
-    totals: Mapping[str, int], cap: Mapping[str, Any],
+    totals: Mapping[str, int],
+    cap: Mapping[str, Any],
 ) -> None:
     """The combined read must be limited *and* strictly below the complete read.
 
@@ -1865,12 +2073,20 @@ def _carries_payload(chart: Mapping[str, Any]) -> bool:
     """
     return any(
         chart.get(key)
-        for key in ("rows", "comparisons", "annotations", "scatter_points", "scatter_summaries")
+        for key in (
+            "rows",
+            "comparisons",
+            "annotations",
+            "scatter_points",
+            "scatter_summaries",
+        )
     )
 
 
 def _require_constant_context(
-    run: _Run, scoped_bodies: Sequence[dict[str, Any]], combined_body: dict[str, Any],
+    run: _Run,
+    scoped_bodies: Sequence[dict[str, Any]],
+    combined_body: dict[str, Any],
 ) -> None:
     """The combined request must differ from every scoped one by ``chart_ids`` only.
 
@@ -1880,7 +2096,9 @@ def _require_constant_context(
     """
     for scoped in scoped_bodies:
         context = {key: value for key, value in scoped.items() if key != "chart_ids"}
-        combined_context = {key: value for key, value in combined_body.items() if key != "chart_ids"}
+        combined_context = {
+            key: value for key, value in combined_body.items() if key != "chart_ids"
+        }
         if context != combined_context:
             raise _ProbeRefusal(
                 "invalid_response",
@@ -1889,7 +2107,10 @@ def _require_constant_context(
 
 
 def _require_scoped_chart_set(
-    run: _Run, payload: Any, chart_ids: tuple[str, ...], name: str,
+    run: _Run,
+    payload: Any,
+    chart_ids: tuple[str, ...],
+    name: str,
 ) -> None:
     """A scoped answer must carry exactly the requested charts and usable rows.
 
@@ -1898,10 +2119,14 @@ def _require_scoped_chart_set(
     the data it was meant to read.
     """
     if not isinstance(payload, dict):
-        raise _ProbeRefusal("invalid_response", f"{name}: response is not a JSON object")
+        raise _ProbeRefusal(
+            "invalid_response", f"{name}: response is not a JSON object"
+        )
     charts = payload.get("charts")
     if not isinstance(charts, list) or not charts:
-        raise _ProbeRefusal("invalid_response", f"{name}: the scoped response carries no charts")
+        raise _ProbeRefusal(
+            "invalid_response", f"{name}: the scoped response carries no charts"
+        )
     returned = [chart.get("chart_id") for chart in charts]
     if sorted(returned) != sorted(chart_ids):
         raise _ProbeRefusal(
@@ -1921,7 +2146,9 @@ def _require_scoped_chart_set(
                 "invalid_response",
                 f"{name}: chart {chart.get('chart_id')} returned no usable rows",
             )
-    run.steps.append(StepEvidence(name, "ok", f"{len(returned)} scoped charts with usable rows"))
+    run.steps.append(
+        StepEvidence(name, "ok", f"{len(returned)} scoped charts with usable rows")
+    )
 
 
 MARKETS_PLUS_STRUCTURE: tuple[str, ...] = (*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS)
@@ -1939,10 +2166,16 @@ def _centres_from(charts: list[dict[str, Any]]) -> dict[str, float]:
 
 
 def _report(
-    run: _Run, verdict: str, detail: str, *,
-    chart_ids: tuple[str, ...] = (), generation: Mapping[str, Any] | None = None,
-    centres: Mapping[str, float] | None = None, budget: BudgetEvidence | None = None,
-    extra_chart_count: int = 0, published_revision: int | None = None,
+    run: _Run,
+    verdict: str,
+    detail: str,
+    *,
+    chart_ids: tuple[str, ...] = (),
+    generation: Mapping[str, Any] | None = None,
+    centres: Mapping[str, float] | None = None,
+    budget: BudgetEvidence | None = None,
+    extra_chart_count: int = 0,
+    published_revision: int | None = None,
 ) -> ProbeReport:
     report = ProbeReport(
         verdict=verdict,
@@ -1987,12 +2220,20 @@ class _HttpxTransport:
         import httpx
 
         self._client = httpx.Client(
-            follow_redirects=False, trust_env=False, timeout=MAX_REQUEST_TIMEOUT,
+            follow_redirects=False,
+            trust_env=False,
+            timeout=MAX_REQUEST_TIMEOUT,
         )
 
     def fetch(
-        self, method: str, url: str, *, headers: dict[str, str],
-        json_body: Any = None, files: Any = None, timeout: float,
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json_body: Any = None,
+        files: Any = None,
+        timeout: float,
         operation: str = "unknown",
     ) -> tuple[int, Any]:
         """One exchange; returns ``(status, decoded_json)`` or raises the typed failure."""
@@ -2000,7 +2241,11 @@ class _HttpxTransport:
 
         try:
             response = self._client.request(
-                method, url, headers=headers, json=json_body, files=files,
+                method,
+                url,
+                headers=headers,
+                json=json_body,
+                files=files,
                 timeout=timeout,
             )
         except (httpx.RequestError, OSError) as exc:
@@ -2018,7 +2263,10 @@ class _HttpxTransport:
 
 
 def probe_from_environment(
-    environment: Mapping[str, str], *, manifest_path: Path, csv_path: Path,
+    environment: Mapping[str, str],
+    *,
+    manifest_path: Path,
+    csv_path: Path,
 ) -> ProbeReport:
     """Build the injected collaborators from their real implementations and run.
 
@@ -2096,12 +2344,19 @@ def scoped_run_command(
     The second-origin variables are documented in this module's docstring.
     """
     return [
-        python, "-m", __name__,
-        "--base-url", base_url,
-        "--dashboard-id", str(dashboard_id),
-        "--manifest", str(manifest_path),
-        "--csv", str(csv_path),
-        "--timeout", f"{timeout_seconds:g}",
+        python,
+        "-m",
+        __name__,
+        "--base-url",
+        base_url,
+        "--dashboard-id",
+        str(dashboard_id),
+        "--manifest",
+        str(manifest_path),
+        "--csv",
+        str(csv_path),
+        "--timeout",
+        f"{timeout_seconds:g}",
     ]
 
 
@@ -2113,16 +2368,24 @@ def _main(argv: Sequence[str] | None = None) -> int:
         description="Headless DV2 probe against one owned, isolated dashboard target.",
     )
     parser.add_argument("--base-url", required=True, help="isolated API base URL")
-    parser.add_argument("--dashboard-id", required=True, help="the dashboard this run owns")
-    parser.add_argument("--manifest", required=True, type=Path, help="fixture manifest JSON")
+    parser.add_argument(
+        "--dashboard-id", required=True, help="the dashboard this run owns"
+    )
+    parser.add_argument(
+        "--manifest", required=True, type=Path, help="fixture manifest JSON"
+    )
     parser.add_argument("--csv", required=True, type=Path, help="fixture CSV bytes")
-    parser.add_argument("--timeout", type=float, default=120.0, help="bounded run deadline")
+    parser.add_argument(
+        "--timeout", type=float, default=120.0, help="bounded run deadline"
+    )
     arguments = parser.parse_args(argv)
     environment = dict(os.environ)
     environment[ENV_BASE_URL] = arguments.base_url
     environment[ENV_DASHBOARD_ID] = arguments.dashboard_id
     report = probe_from_environment(
-        environment, manifest_path=arguments.manifest, csv_path=arguments.csv,
+        environment,
+        manifest_path=arguments.manifest,
+        csv_path=arguments.csv,
     )
     sys.stdout.write(serialize_report(report) + "\n")
     return 0 if report.verdict == "completed" else 1
@@ -2147,20 +2410,26 @@ def mark_probe_generation(
         manifest_bytes,
         generation.request_payload(),
         secondary_generation=(
-            None if secondary_generation is None else secondary_generation.request_payload()
+            None
+            if secondary_generation is None
+            else secondary_generation.request_payload()
         ),
-        v1_generation=None if v1_generation is None else v1_generation.request_payload(),
+        v1_generation=None
+        if v1_generation is None
+        else v1_generation.request_payload(),
     )
-
-
 
 
 # --- Independent-budget recheck (task 077) -----------------------------------
 
 
 def recheck_independent_budgets(
-    *, target: ProbeTarget, client: ProbeHttpClient, clock: ProbeClock,
-    manifest: ProbeManifest, timeout_seconds: float = MAX_REQUEST_TIMEOUT,
+    *,
+    target: ProbeTarget,
+    client: ProbeHttpClient,
+    clock: ProbeClock,
+    manifest: ProbeManifest,
+    timeout_seconds: float = MAX_REQUEST_TIMEOUT,
 ) -> ProbeReport:
     """Drive only the independent-budget step and return its synthetic verdict.
 
@@ -2192,7 +2461,10 @@ def recheck_independent_budgets(
         _emit(logging.WARNING, f"Budget recheck refused: {exc.detail}")
         return _report(run, exc.verdict, exc.detail)
     return _report(
-        run, "completed", "independent budgets rechecked", budget=budget,
+        run,
+        "completed",
+        "independent budgets rechecked",
+        budget=budget,
         chart_ids=(*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS),
     )
 
@@ -2211,15 +2483,18 @@ def _filter_context_from(manifest: ProbeManifest, category: str) -> dict[str, An
         "audience": manifest.audience,
         "profile_year": manifest.geometry_year,
         "entity_scope": {
-            "dimension_mode": "brand", "category_ids": [category], "entity_ids": [],
+            "dimension_mode": "brand",
+            "category_ids": [category],
+            "entity_ids": [],
         },
         "expected_generation": manifest.secondary.request_payload(),
     }
 
 
-
 def _budget_body_from(
-    manifest: ProbeManifest, chart_ids: tuple[str, ...], category: str,
+    manifest: ProbeManifest,
+    chart_ids: tuple[str, ...],
+    category: str,
 ) -> dict[str, Any]:
     """One independent-budget request body built from the manifest alone.
 
@@ -2228,7 +2503,6 @@ def _budget_body_from(
     shape and the recheck never compares a test-side copy against itself.
     """
     return {"chart_ids": list(chart_ids), **_filter_context_from(manifest, category)}
-
 
 
 class _SystemClock:
@@ -2278,7 +2552,8 @@ class RecordedBudgetReconciliation:
 
 
 def reconcile_recorded_budget(
-    responses: Sequence[Any], *,
+    responses: Sequence[Any],
+    *,
     effective_max_rows_total: int | None = None,
     configured_max_rows_total: int | None = None,
     effective_max_rows_per_graph: int | None = None,
@@ -2304,9 +2579,13 @@ def reconcile_recorded_budget(
             projected = fixture.dashboard_row_evidence_from_record(record)
         except fixture.RowBudgetRefused as exc:
             return RecordedBudgetReconciliation(
-                verdict=ROW_BUDGET_VERDICT, detail=f"the record attests no cap: {exc}",
-                effective_max_rows_total=0, configured_max_rows_total=0,
-                effective_max_rows_per_graph=0, combined_total=0, scoped_totals={},
+                verdict=ROW_BUDGET_VERDICT,
+                detail=f"the record attests no cap: {exc}",
+                effective_max_rows_total=0,
+                configured_max_rows_total=0,
+                effective_max_rows_per_graph=0,
+                combined_total=0,
+                scoped_totals={},
             )
         evidence = projected
         recorded_totals = {
@@ -2319,7 +2598,8 @@ def reconcile_recorded_budget(
         # the attestation, so it replaces the projection's cap blocks and keeps
         # only what the record itself observed.
         configured = (
-            effective_max_rows_total if configured_max_rows_total is None
+            effective_max_rows_total
+            if configured_max_rows_total is None
             else configured_max_rows_total
         )
         recorded = evidence or {}
@@ -2329,16 +2609,23 @@ def reconcile_recorded_budget(
             or 0
         )
         evidence = {
-            "recommended": recorded.get("recommended") or {
+            "recommended": recorded.get("recommended")
+            or {
                 "max_rows_total": HANDBOOK_PACKAGED_MAX_ROWS_TOTAL,
                 "max_rows_per_graph": HANDBOOK_PACKAGED_MAX_ROWS_PER_GRAPH,
             },
-            "scoped": {"max_rows_total": max(effective_max_rows_total, configured) + 1,
-                       "max_rows_per_graph": per_graph},
-            "effective": {"max_rows_total": effective_max_rows_total,
-                          "max_rows_per_graph": per_graph},
-            "configured": {"max_rows_total": configured,
-                           "max_rows_per_graph": per_graph},
+            "scoped": {
+                "max_rows_total": max(effective_max_rows_total, configured) + 1,
+                "max_rows_per_graph": per_graph,
+            },
+            "effective": {
+                "max_rows_total": effective_max_rows_total,
+                "max_rows_per_graph": per_graph,
+            },
+            "configured": {
+                "max_rows_total": configured,
+                "max_rows_per_graph": per_graph,
+            },
             "observed_scoped_totals": recorded.get("observed_scoped_totals") or {},
             "observed_chart_rows": recorded.get("observed_chart_rows") or {},
             "combined_complete_rows": recorded.get("combined_complete_rows"),
@@ -2348,11 +2635,13 @@ def reconcile_recorded_budget(
     if isinstance(cap, RecordedBudgetReconciliation):
         # The attested cap itself was refused; report it with the record's scopes.
         return RecordedBudgetReconciliation(
-            verdict=cap.verdict, detail=cap.detail,
+            verdict=cap.verdict,
+            detail=cap.detail,
             effective_max_rows_total=cap.effective_max_rows_total,
             configured_max_rows_total=cap.configured_max_rows_total,
             effective_max_rows_per_graph=cap.effective_max_rows_per_graph,
-            combined_total=0, scoped_totals=scoped_totals,
+            combined_total=0,
+            scoped_totals=scoped_totals,
         )
     names = (*SCOPED_BUDGET_SCOPES, COMBINED_BUDGET_SCOPE)
     if len(responses) != len(names):
@@ -2362,7 +2651,8 @@ def reconcile_recorded_budget(
             effective_max_rows_total=cap["max_rows_total"],
             configured_max_rows_total=cap["configured_max_rows_total"],
             effective_max_rows_per_graph=cap["max_rows_per_graph"],
-            combined_total=0, scoped_totals={},
+            combined_total=0,
+            scoped_totals={},
         )
     if scoped_totals:
         # A record that states its scoped totals must state the complete combined
@@ -2372,32 +2662,38 @@ def reconcile_recorded_budget(
             return RecordedBudgetReconciliation(
                 verdict=ROW_BUDGET_VERDICT,
                 detail="the record attests no complete combined read to bound the captured "
-                       "scoped totals",
+                "scoped totals",
                 effective_max_rows_total=cap["max_rows_total"],
                 configured_max_rows_total=cap["configured_max_rows_total"],
                 effective_max_rows_per_graph=cap["max_rows_per_graph"],
-                combined_total=0, scoped_totals=scoped_totals,
+                combined_total=0,
+                scoped_totals=scoped_totals,
             )
     try:
         cap = _require_scoped_totals(cap, scoped_totals)
         totals = {
             name: _require_row_budget_contract(None, payload, name, chart_ids, cap)
             for name, payload, chart_ids in zip(
-                names, responses, (MARKET_CHART_IDS, STRUCTURE_CHART_IDS, MARKETS_PLUS_STRUCTURE),
+                names,
+                responses,
+                (MARKET_CHART_IDS, STRUCTURE_CHART_IDS, MARKETS_PLUS_STRUCTURE),
                 strict=True,
             )
         }
         _require_limited_combined(totals, cap)
     except _ProbeRefusal as exc:
         return RecordedBudgetReconciliation(
-            verdict=exc.verdict, detail=exc.detail,
+            verdict=exc.verdict,
+            detail=exc.detail,
             effective_max_rows_total=cap["max_rows_total"],
             configured_max_rows_total=cap["configured_max_rows_total"],
             effective_max_rows_per_graph=cap["max_rows_per_graph"],
-            combined_total=0, scoped_totals=scoped_totals,
+            combined_total=0,
+            scoped_totals=scoped_totals,
         )
     return RecordedBudgetReconciliation(
-        verdict="completed", detail="the recorded responses satisfy the effective cap",
+        verdict="completed",
+        detail="the recorded responses satisfy the effective cap",
         effective_max_rows_total=cap["max_rows_total"],
         configured_max_rows_total=cap["configured_max_rows_total"],
         effective_max_rows_per_graph=cap["max_rows_per_graph"],
@@ -2409,31 +2705,47 @@ def reconcile_recorded_budget(
 def _reconciled_cap(evidence: Mapping[str, Any] | None) -> Any:
     """The attested caps of a recorded reconciliation, or a refusal naming the gap."""
     try:
-        return _attested_row_cap(ProbeManifest(
-            generation=ExpectedGeneration(None, 0, 0, ""), audience="", measure="",
-            category="", geometry_category="", geometry_year=0, paging_category="",
-            paging_total_count=0, paging_page_limit=0, expected_option_values=(),
-            search_cases={}, expected_centres={}, csv_sha256="",
-            row_evidence=dict(evidence) if evidence is not None else None,
-        ))
+        return _attested_row_cap(
+            ProbeManifest(
+                generation=ExpectedGeneration(None, 0, 0, ""),
+                audience="",
+                measure="",
+                category="",
+                geometry_category="",
+                geometry_year=0,
+                paging_category="",
+                paging_total_count=0,
+                paging_page_limit=0,
+                expected_option_values=(),
+                search_cases={},
+                expected_centres={},
+                csv_sha256="",
+                row_evidence=dict(evidence) if evidence is not None else None,
+            )
+        )
     except _ProbeRefusal as exc:
         return RecordedBudgetReconciliation(
-            verdict=exc.verdict, detail=exc.detail, effective_max_rows_total=0,
-            configured_max_rows_total=0, effective_max_rows_per_graph=0,
-            combined_total=0, scoped_totals={},
+            verdict=exc.verdict,
+            detail=exc.detail,
+            effective_max_rows_total=0,
+            configured_max_rows_total=0,
+            effective_max_rows_per_graph=0,
+            combined_total=0,
+            scoped_totals={},
         )
 
 
 def _require_scoped_totals(
-    cap: dict[str, Any], scoped_totals: Mapping[str, int],
+    cap: dict[str, Any],
+    scoped_totals: Mapping[str, int],
 ) -> dict[str, Any]:
     """Refuse a recorded capture whose scoped totals are not the ones it certifies."""
     declared = tuple(sorted(scoped_totals))
     # A record names its scopes plainly (``market``/``structure``); the probe's
     # own request names carry the ``budget_scope_`` prefix.
-    if declared != tuple(sorted(
-        _SCOPE_LABEL_PREFIX.sub("", scope) for scope in SCOPED_BUDGET_SCOPES
-    )):
+    if declared != tuple(
+        sorted(_SCOPE_LABEL_PREFIX.sub("", scope) for scope in SCOPED_BUDGET_SCOPES)
+    ):
         raise _ProbeRefusal(
             ROW_BUDGET_VERDICT,
             f"the record attests the scopes {', '.join(declared)}, expected "

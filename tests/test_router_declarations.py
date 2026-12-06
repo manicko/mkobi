@@ -24,7 +24,7 @@ duplication was invisible before this module.
 from typing import Any
 
 from fastapi import FastAPI, status
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
 
 from mkobi.app import API_PREFIX
 

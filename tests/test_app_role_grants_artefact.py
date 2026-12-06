@@ -106,9 +106,9 @@ def test_alembic_contains_no_role_ddl() -> None:
 
 def test_deployment_doc_records_the_restore_contract() -> None:
     """The deployment doc states the role is not in a dump and the remedy."""
-    doc = (
-        _REPO_ROOT / "docs" / "10-deployment" / "deployment.md"
-    ).read_text(encoding="utf-8")
+    doc = (_REPO_ROOT / "docs" / "10-deployment" / "deployment.md").read_text(
+        encoding="utf-8"
+    )
     assert "app-role-grants.sql" in doc
     assert "not part of a database dump" in doc
     assert "failed grants" in doc

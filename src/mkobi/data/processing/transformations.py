@@ -107,7 +107,9 @@ def apply_transformations(
     result = df
 
     # 1. Row filtering (where conditions)
-    filter_list: list[Any] | None = filters if filters is not None else config.get("filters") if config else None
+    filter_list: list[Any] | None = (
+        filters if filters is not None else config.get("filters") if config else None
+    )
     if filter_list:
         logger.debug("Applying filters: %s", filter_list)
         result = _apply_filters(result, filter_list)
@@ -142,7 +144,9 @@ def apply_transformations(
     computed_fields = config.get("computed_fields") if config else None
     if computed_fields:
         logger.debug("Adding computed fields: %s", computed_fields)
-        result = _add_computed_fields(result, cast(list[dict[str, Any]], computed_fields))
+        result = _add_computed_fields(
+            result, cast(list[dict[str, Any]], computed_fields)
+        )
 
     # 5. Column renaming
     rename_map = config.get("rename")

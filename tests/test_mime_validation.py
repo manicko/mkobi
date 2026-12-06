@@ -25,13 +25,12 @@ module adds no new finding ID.
 
 import gzip
 import tempfile
+import uuid
 from pathlib import Path
 
 import pytest
 from fastapi import status
 from httpx import AsyncClient
-
-import uuid
 
 from mkobi.core.security import create_access_token, hash_password
 from mkobi.db.models.dashboard import Dashboard
@@ -189,7 +188,9 @@ class TestMimeTypeValidation:
         # Real gzip content - gzip magic bytes are 0x1f 0x8b
         csv_content = b"date,category,revenue\n2023-01-01,A,100.5\n"
 
-        with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv.gz", delete=False) as f:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv.gz", delete=False
+        ) as f:
             with gzip.GzipFile(fileobj=f, mode="wb") as gz:
                 gz.write(csv_content)
             gz_path = Path(f.name)
@@ -240,7 +241,10 @@ class TestMimeTypeValidation:
                 )
 
             # Empty file should be rejected
-            assert response.status_code in (status.HTTP_422_UNPROCESSABLE_CONTENT, status.HTTP_400_BAD_REQUEST)
+            assert response.status_code in (
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status.HTTP_400_BAD_REQUEST,
+            )
         finally:
             empty_path.unlink(missing_ok=True)
 
@@ -445,7 +449,9 @@ class TestValidateMimeType:
     as ``AppException(ErrorCode.INVALID_FILE_TYPE)``, the project's own error type.
     """
 
-    def test_validate_csv_mime_passes(self, tmp_path: Path, valid_csv_content: bytes) -> None:
+    def test_validate_csv_mime_passes(
+        self, tmp_path: Path, valid_csv_content: bytes
+    ) -> None:
         """validate_mime_type should pass and return the detected CSV MIME type."""
         from mkobi.models.enums import MimeTypeEnum
         from mkobi.services.file_processing import validate_mime_type
@@ -467,7 +473,10 @@ class TestValidateMimeType:
 
         # Should not raise; both gzip members map to .csv.gz.
         detected = validate_mime_type(gz_file)
-        assert detected in (MimeTypeEnum.APPLICATION_GZIP, MimeTypeEnum.APPLICATION_X_GZIP)
+        assert detected in (
+            MimeTypeEnum.APPLICATION_GZIP,
+            MimeTypeEnum.APPLICATION_X_GZIP,
+        )
 
     def test_validate_invalid_mime_raises(self, tmp_path: Path) -> None:
         """validate_mime_type should raise AppException(INVALID_FILE_TYPE)."""
@@ -483,17 +492,22 @@ class TestValidateMimeType:
         assert exc_info.value.code == ErrorCode.INVALID_FILE_TYPE
         assert "Detected MIME type" in exc_info.value.detail
 
+
 class TestConfiguredCsvSeparator:
     def test_small_semicolon_csv_uses_explicit_trusted_separator(self, tmp_path):
         from mkobi.services.file_processing import validate_file
+
         path = tmp_path / "small.csv"
         path.write_text("field;value\nalpha;beta\n", encoding="utf-8")
-        size, mime = validate_file(path, "small.csv", "image/png", 1024, csv_separator=";")
+        size, mime = validate_file(
+            path, "small.csv", "image/png", 1024, csv_separator=";"
+        )
         assert size > 0 and mime.extension.value == "csv"
 
     def test_plain_single_column_is_still_refused(self, tmp_path):
         from mkobi.services.file_processing import validate_file
         from mkobi.utils.exceptions import AppException
+
         path = tmp_path / "spoof.csv"
         path.write_text("plain text without delimiters\n", encoding="utf-8")
         with pytest.raises(AppException):

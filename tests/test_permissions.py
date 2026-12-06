@@ -109,8 +109,8 @@ class TestCheckDashboardAccess:
     async def test_admin_bypass(self, async_db_session):
         """Admin gets access without explicit access record."""
         from mkobi.core.security import hash_password
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create admin user
         user_repo = UserRepository()
@@ -144,8 +144,8 @@ class TestCheckDashboardAccess:
         """Viewer with view permission gets access."""
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.access_repo import AccessRepository
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create viewer user
         user_repo = UserRepository()
@@ -188,8 +188,8 @@ class TestCheckDashboardAccess:
     async def test_viewer_no_access(self, async_db_session):
         """Viewer without access record gets denied."""
         from mkobi.core.security import hash_password
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create viewer user
         user_repo = UserRepository()
@@ -223,8 +223,8 @@ class TestCheckDashboardAccess:
         """Editor with edit permission can edit."""
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.access_repo import AccessRepository
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create editor user
         user_repo = UserRepository()
@@ -268,8 +268,8 @@ class TestCheckDashboardAccess:
         """Viewer with view permission cannot edit."""
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.access_repo import AccessRepository
-        from mkobi.db.repositories.user_repo import UserRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.user_repo import UserRepository
 
         # Create viewer user
         user_repo = UserRepository()
@@ -386,9 +386,7 @@ class TestCheckDashboardAccessPermissionVocabulary:
         )
 
     @pytest.mark.asyncio
-    async def test_ladder_refuses_insufficient_member(
-        self, async_db_session
-    ) -> None:
+    async def test_ladder_refuses_insufficient_member(self, async_db_session) -> None:
         """A ``view`` grant does not satisfy a required ``edit`` member."""
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.access_repo import AccessRepository

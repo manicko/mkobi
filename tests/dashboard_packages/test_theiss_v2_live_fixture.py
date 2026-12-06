@@ -22,8 +22,10 @@ from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.models.dashboard_package import definition_fingerprints
 from mkobi.models.enums import DashboardQueryGroupKind
-from tests.dashboard_packages import theiss_v2_live_checks as probe
-from tests.dashboard_packages import theiss_v2_live_fixture as fixture
+from tests.dashboard_packages import (
+    theiss_v2_live_checks as probe,
+    theiss_v2_live_fixture as fixture,
+)
 from tests.dashboard_packages.test_resource_contracts import (
     THEISS_FINGERPRINTS,
     V1_THEISS_FINGERPRINTS,
@@ -56,8 +58,11 @@ def _read_rows(live: fixture.LiveFixture) -> list[dict[str, str]]:
     source is meant to be read.
     """
     frame = pl.read_csv(
-        live.csv_path, separator=live.delimiter, encoding=live.encoding,
-        infer_schema=False, null_values=[],
+        live.csv_path,
+        separator=live.delimiter,
+        encoding=live.encoding,
+        infer_schema=False,
+        null_values=[],
     )
     return [{key: str(value) for key, value in row.items()} for row in frame.to_dicts()]
 
@@ -99,7 +104,9 @@ def test_regeneration_in_place_is_stable(tmp_path: Path) -> None:
     assert again.manifest_bytes == first.manifest_bytes
 
 
-def test_source_is_semicolon_utf8_with_the_actual_theiss_headers(tmp_path: Path) -> None:
+def test_source_is_semicolon_utf8_with_the_actual_theiss_headers(
+    tmp_path: Path,
+) -> None:
     """The CSV is a real Theiss source file, not a reshaped copy."""
     live = _generated(tmp_path)
     assert (live.delimiter, live.encoding) == (";", "utf-8")
@@ -117,7 +124,9 @@ def test_source_is_semicolon_utf8_with_the_actual_theiss_headers(tmp_path: Path)
     assert {line.count(";") for line in lines} == {len(header) - 1}
 
 
-def test_currency_decimal_comma_is_used_and_reads_back_as_integer_units(tmp_path: Path) -> None:
+def test_currency_decimal_comma_is_used_and_reads_back_as_integer_units(
+    tmp_path: Path,
+) -> None:
     """Ratings are integral but written with the resource's decimal separator."""
     live = _generated(tmp_path)
     text = live.csv_path.read_text(encoding="utf-8")
@@ -151,32 +160,54 @@ def test_eligibility_flags_are_accepted_or_rejected_verbatim(tmp_path: Path) -> 
 def test_geometry_category_excludes_paging_and_second_year_rows(tmp_path: Path) -> None:
     """The geometry category is isolated to one audience, one year and its two points."""
     live = _generated(tmp_path)
-    rows = [row for row in _read_rows(live) if row["articleLevel4Name_clean"] == GEOMETRY_CATEGORY]
+    rows = [
+        row
+        for row in _read_rows(live)
+        if row["articleLevel4Name_clean"] == GEOMETRY_CATEGORY
+    ]
     eligible = [row for row in rows if row["Competitor"] == "yes"]
     assert {row["targetAudience"] for row in eligible} == {"A20-54"}
-    assert {fixture.parse_source_date(str(row["researchDate"])).year for row in eligible} == {2025}
+    assert {
+        fixture.parse_source_date(str(row["researchDate"])).year for row in eligible
+    } == {2025}
     assert {row["brandName_clean"] for row in eligible} == {"Pilot", "Second"}
     assert not any(row["articleLevel4Name_clean"] == PAGING_CATEGORY for row in rows)
     # No paging or second-year label may appear under the geometry category.
     all_rows = _read_rows(live)
     assert not {
-        row["brandName_clean"] for row in all_rows
+        row["brandName_clean"]
+        for row in all_rows
         if row["articleLevel4Name_clean"] == GEOMETRY_CATEGORY
     } & {"Year Brand", "Paging Advertiser"}
 
 
-def test_wide_category_holds_the_geo_cross_section_and_isolated_geometry_alias(tmp_path: Path) -> None:
+def test_wide_category_holds_the_geo_cross_section_and_isolated_geometry_alias(
+    tmp_path: Path,
+) -> None:
     """The wide market category carries A, B, the observed zero and the OTHERS alias."""
     live = _generated(tmp_path)
-    rows = [row for row in _read_rows(live) if row["articleLevel4Name_clean"] == WIDE_CATEGORY]
+    rows = [
+        row
+        for row in _read_rows(live)
+        if row["articleLevel4Name_clean"] == WIDE_CATEGORY
+    ]
     eligible = [row for row in rows if row["Competitor"] == "yes"]
     brands = {row["brandName_clean"] for row in eligible}
     # "OTHERS" and "OTHERS Alias" are both real wide-category labels; neither is
     # the synthetic pool, which the service adds per request.
-    assert brands == {"Wide A", "Wide B", "Wide Zero", "OTHERS", "OTHERS Alias", "Wide Alias"}
+    assert brands == {
+        "Wide A",
+        "Wide B",
+        "Wide Zero",
+        "OTHERS",
+        "OTHERS Alias",
+        "Wide Alias",
+    }
     zero_rows = [row for row in eligible if row["brandName_clean"] == "Wide Zero"]
     assert zero_rows
-    assert all(float(str(row["RtgPerSum"]).replace(",", ".")) == 0.0 for row in zero_rows)
+    assert all(
+        float(str(row["RtgPerSum"]).replace(",", ".")) == 0.0 for row in zero_rows
+    )
 
 
 # --- Literal geometry arithmetic --------------------------------------------
@@ -211,13 +242,21 @@ def test_geometry_centres_are_exactly_x_7_5_and_y_1300_over_15(tmp_path: Path) -
     assert centres["market_rating"] == 1300
 
 
-def test_second_year_is_observed_and_does_not_leak_into_the_geometry_year(tmp_path: Path) -> None:
+def test_second_year_is_observed_and_does_not_leak_into_the_geometry_year(
+    tmp_path: Path,
+) -> None:
     """A separate year provides real prior-year facts without touching the geometry."""
     live = _generated(tmp_path)
     all_rows = _read_rows(live)
-    second = [row for row in all_rows if row["articleLevel4Name_clean"] == SECOND_YEAR_CATEGORY]
+    second = [
+        row
+        for row in all_rows
+        if row["articleLevel4Name_clean"] == SECOND_YEAR_CATEGORY
+    ]
     eligible = [row for row in second if row["Competitor"] == "yes"]
-    assert {fixture.parse_source_date(str(row["researchDate"])).year for row in eligible} == {2024}
+    assert {
+        fixture.parse_source_date(str(row["researchDate"])).year for row in eligible
+    } == {2024}
     assert live.manifest["expected"]["second_year"]["observed_year"] == 2024
     geometry_years = {
         fixture.parse_source_date(str(row["researchDate"])).year
@@ -228,7 +267,9 @@ def test_second_year_is_observed_and_does_not_leak_into_the_geometry_year(tmp_pa
     assert {row["brandName_clean"] for row in eligible}.isdisjoint({"Pilot", "Second"})
 
 
-def test_wide_market_entities_keep_others_last_and_the_observed_zero(tmp_path: Path) -> None:
+def test_wide_market_entities_keep_others_last_and_the_observed_zero(
+    tmp_path: Path,
+) -> None:
     """Named entities sort by descending rating; ``others`` is last and always present.
 
     Hand-derived totals for the wide category (eligible rows only):
@@ -252,12 +293,22 @@ def test_wide_market_entities_keep_others_last_and_the_observed_zero(tmp_path: P
         (DashboardQueryGroupKind.OTHERS.value, "OTHERS"),
     ]
     assert [entity["value"] for entity in entities] == [
-        1430.0, 700.0, 700.0, 600.0, 330.0, 0.0, 0.0,
+        1430.0,
+        700.0,
+        700.0,
+        600.0,
+        330.0,
+        0.0,
+        0.0,
     ]
     named = entities[:-1]
     assert [entity["id"] for entity in named] == [
-        "brand:Wide A", "brand:OTHERS", "brand:OTHERS Alias",
-        "brand:Wide B", "brand:Wide Alias", "brand:Wide Zero",
+        "brand:Wide A",
+        "brand:OTHERS",
+        "brand:OTHERS Alias",
+        "brand:Wide B",
+        "brand:Wide Alias",
+        "brand:Wide Zero",
     ]
     # The synthetic pool keeps its reserved id and label, distinct from the real one.
     assert entities[-1]["id"] == "others"
@@ -271,7 +322,9 @@ def test_wide_market_entities_keep_others_last_and_the_observed_zero(tmp_path: P
     assert market["rank_tiebreak"] == "c_collation"
 
 
-def test_wide_market_observes_year_boundaries_and_an_observed_zero(tmp_path: Path) -> None:
+def test_wide_market_observes_year_boundaries_and_an_observed_zero(
+    tmp_path: Path,
+) -> None:
     """G03 comparable YTD becomes defined only once two calendar years exist."""
     live = _generated(tmp_path)
     market = live.manifest["expected"]["market"]
@@ -279,7 +332,11 @@ def test_wide_market_observes_year_boundaries_and_an_observed_zero(tmp_path: Pat
     assert calendars == {2024, 2025}
     assert [year["role"] for year in market["calendar_years"]] == ["prior", "current"]
     assert market["synthetic_others_present"] is True
-    rows = [row for row in _read_rows(live) if row["articleLevel4Name_clean"] == WIDE_CATEGORY]
+    rows = [
+        row
+        for row in _read_rows(live)
+        if row["articleLevel4Name_clean"] == WIDE_CATEGORY
+    ]
     years = {fixture.parse_source_date(str(row["researchDate"])).year for row in rows}
     assert years == calendars
 
@@ -290,7 +347,11 @@ def test_wide_market_observes_year_boundaries_and_an_observed_zero(tmp_path: Pat
 def test_paging_category_has_more_labels_than_one_option_page(tmp_path: Path) -> None:
     """201+ eligible labels force a second page at the 200-row option cap."""
     live = _generated(tmp_path)
-    rows = [row for row in _read_rows(live) if row["articleLevel4Name_clean"] == PAGING_CATEGORY]
+    rows = [
+        row
+        for row in _read_rows(live)
+        if row["articleLevel4Name_clean"] == PAGING_CATEGORY
+    ]
     labels = {row["brandName_clean"] for row in rows if row["Competitor"] == "yes"}
     assert live.manifest["expected"]["paging"]["total_count"] == len(labels)
     assert live.manifest["expected"]["paging"]["total_count"] >= (
@@ -299,7 +360,9 @@ def test_paging_category_has_more_labels_than_one_option_page(tmp_path: Path) ->
     assert live.manifest["expected"]["paging"]["pages_required"] == 2
 
 
-def test_paging_literal_others_and_alias_have_distinct_identities(tmp_path: Path) -> None:
+def test_paging_literal_others_and_alias_have_distinct_identities(
+    tmp_path: Path,
+) -> None:
     """``OTHERS`` inside the paging category is a real label, listed exactly once."""
     live = _generated(tmp_path)
     paging = live.manifest["expected"]["paging"]
@@ -327,31 +390,50 @@ def test_escaped_search_treats_like_wildcards_literally(
     """Search characters are matched literally; ``%``, ``_`` and ``\\`` never wildcard."""
     live = _generated(tmp_path)
     assert live.manifest["expected"]["search"][search] == expected
-    rows = [row for row in _read_rows(live) if row["articleLevel4Name_clean"] == PAGING_CATEGORY]
-    candidates = sorted({row["brandName_clean"] for row in rows if row["Competitor"] == "yes"})
+    rows = [
+        row
+        for row in _read_rows(live)
+        if row["articleLevel4Name_clean"] == PAGING_CATEGORY
+    ]
+    candidates = sorted({
+        row["brandName_clean"] for row in rows if row["Competitor"] == "yes"
+    })
     assert fixture.literal_search(candidates, search) == expected
 
 
-def test_paging_category_does_not_disturb_market_or_geometry_counts(tmp_path: Path) -> None:
+def test_paging_category_does_not_disturb_market_or_geometry_counts(
+    tmp_path: Path,
+) -> None:
     """Each scenario category is isolated; adding labels cannot move the centres."""
     live = _generated(tmp_path)
     counts = live.manifest["counts"]
     assert counts["paging_eligible_rows"] == PAGING_LABEL_COUNT
     assert counts["geometry_eligible_rows"] == counts["geometry_facts"] == 15
-    assert counts["wide_eligible_rows"] == counts["market_facts"] + 2  # + 2 prior-year rows
+    assert (
+        counts["wide_eligible_rows"] == counts["market_facts"] + 2
+    )  # + 2 prior-year rows
     by_category = live.manifest["expected"]["rating_units_by_category"]
     assert set(by_category) == {
-        WIDE_CATEGORY, GEOMETRY_CATEGORY, PAGING_CATEGORY, SECOND_YEAR_CATEGORY,
+        WIDE_CATEGORY,
+        GEOMETRY_CATEGORY,
+        PAGING_CATEGORY,
+        SECOND_YEAR_CATEGORY,
     }
     assert by_category[GEOMETRY_CATEGORY] == 1300
     assert live.manifest["expected"]["geometry"]["centres"]["market_rating"] == 1300.0
     assert counts["eligible_source_rows"] == sum(
-        counts[key] for key in (
-            "geometry_eligible_rows", "wide_eligible_rows",
-            "paging_eligible_rows", "second_year_eligible_rows",
+        counts[key]
+        for key in (
+            "geometry_eligible_rows",
+            "wide_eligible_rows",
+            "paging_eligible_rows",
+            "second_year_eligible_rows",
         )
     )
-    assert counts["source_rows"] == counts["eligible_source_rows"] + counts["ineligible_source_rows"]
+    assert (
+        counts["source_rows"]
+        == counts["eligible_source_rows"] + counts["ineligible_source_rows"]
+    )
 
 
 # --- Overrides and the V1 data contract -------------------------------------
@@ -361,7 +443,9 @@ def _four_overrides(live: fixture.LiveFixture) -> DashboardPackageDefinition:
     """Load V1 and overlay exactly the four owned override files."""
     document = load_dashboard_package("theiss").model_dump(mode="json")
     for role in fixture.OVERRIDE_ROLES:
-        document[role] = json.loads((live.overrides_dir / f"{role}.json").read_text("utf-8"))
+        document[role] = json.loads(
+            (live.overrides_dir / f"{role}.json").read_text("utf-8")
+        )
     return DashboardPackageDefinition.model_validate_json(json.dumps(document))
 
 
@@ -371,7 +455,9 @@ def test_overrides_are_exactly_the_four_named_files(tmp_path: Path) -> None:
     assert fixture.OVERRIDE_ROLES == ("manifest", "charts", "filters", "layout")
     written = sorted(path.name for path in live.overrides_dir.glob("*.json"))
     assert written == sorted(f"{role}.json" for role in fixture.OVERRIDE_ROLES)
-    assert live.manifest["overrides"] == [f"{role}.json" for role in live.override_roles]
+    assert live.manifest["overrides"] == [
+        f"{role}.json" for role in live.override_roles
+    ]
 
 
 def test_four_overrides_change_presentation_and_carry_the_versioned_data_contract(
@@ -409,7 +495,9 @@ def test_generated_overrides_match_the_trusted_design_fixture_byte_for_byte(
 # --- Output ownership -------------------------------------------------------
 
 
-def test_generator_writes_only_inside_the_explicit_owned_directory(tmp_path: Path) -> None:
+def test_generator_writes_only_inside_the_explicit_owned_directory(
+    tmp_path: Path,
+) -> None:
     """Everything the generator emits lives under the caller-supplied directory."""
     owned = tmp_path / "some" / "owned" / "dir"
     live = fixture.generate_live_fixture(owned)
@@ -441,7 +529,9 @@ def test_generator_refuses_an_unowned_destination(tmp_path: Path) -> None:
     assert fixture.generate_live_fixture(owned).csv_path.is_relative_to(owned)
 
 
-def test_manifest_records_the_fixed_dates_and_deterministic_seed(tmp_path: Path) -> None:
+def test_manifest_records_the_fixed_dates_and_deterministic_seed(
+    tmp_path: Path,
+) -> None:
     """The manifest fixes dates and a seed so 003 can reproduce the same target."""
     live = _generated(tmp_path)
     manifest = live.manifest
@@ -450,6 +540,7 @@ def test_manifest_records_the_fixed_dates_and_deterministic_seed(tmp_path: Path)
         assert manifest[key]
     assert manifest["date_from"] < manifest["date_to"]
     assert all(field in manifest for field in ("audiences", "categories", "measures"))
+
 
 # --- Presentation handoff (task 074) ----------------------------------------
 
@@ -477,7 +568,9 @@ def _host_git_archive(destination: Path) -> Path:
     resource = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
     with zipfile.ZipFile(destination, "w") as archive:
         for name in fixture.RESOURCE_FILENAMES:
-            archive.writestr(f"{fixture.V1_RESOURCE_DIR}/{name}", (resource / name).read_bytes())
+            archive.writestr(
+                f"{fixture.V1_RESOURCE_DIR}/{name}", (resource / name).read_bytes()
+            )
     return destination
 
 
@@ -498,14 +591,15 @@ def test_the_committed_frozen_v1_fixture_is_v1_and_moves_the_retained_data() -> 
     assert definition_fingerprints(definition)[0] != packaged[0]
 
 
-
-
 def _budget_inputs() -> fixture.BudgetInputs:
     """The default synthetic capture every handoff test calibrates from."""
     results, client, manifest = _capture(generation=SYNTHETIC_GENERATION)
     return fixture.BudgetInputs(
-        target=_capture_target(), client=client, clock=_FrozenClock(),
-        manifest=manifest, results=results,
+        target=_capture_target(),
+        client=client,
+        clock=_FrozenClock(),
+        manifest=manifest,
+        results=results,
     )
 
 
@@ -519,7 +613,9 @@ def _handoff(tmp_path: Path, frozen_v1: Path) -> fixture.PresentationHandoff:
     )
 
 
-def test_handoff_binds_two_distinct_origins_and_the_three_dashboard_roles(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_handoff_binds_two_distinct_origins_and_the_three_dashboard_roles(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """The handoff names both origins and exactly the three probe roles."""
     handoff = _handoff(tmp_path, frozen_v1_zip)
     binding = handoff.binding
@@ -540,22 +636,30 @@ def test_handoff_binds_two_distinct_origins_and_the_three_dashboard_roles(tmp_pa
     assert primary.generation["published_revision"] is None
     # Credentials never cross origins: each role names its own variables.
     assert (primary.username_env, primary.password_env) == (
-        "MKOBI_DV2_USERNAME", "MKOBI_DV2_PASSWORD")
+        "MKOBI_DV2_USERNAME",
+        "MKOBI_DV2_PASSWORD",
+    )
     assert (low.username_env, low.password_env) == (
-        "MKOBI_DV2_LOW_BUDGET_USERNAME", "MKOBI_DV2_LOW_BUDGET_PASSWORD")
+        "MKOBI_DV2_LOW_BUDGET_USERNAME",
+        "MKOBI_DV2_LOW_BUDGET_PASSWORD",
+    )
     assert primary.dashboard_id_env == "MKOBI_DV2_DASHBOARD_ID"
     assert v1.dashboard_id_env == "MKOBI_DV2_V1_DASHBOARD_ID"
     assert low.dashboard_id_env == "MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID"
 
 
-def test_probe_preconditions_are_verifiable_before_any_write(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_probe_preconditions_are_verifiable_before_any_write(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """The declared handoff passes every pre-write check and records the identities."""
     handoff = _handoff(tmp_path, frozen_v1_zip)
     document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
     manifest = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
     assert fixture._preconditions_problems(document, manifest) == []
     assert document["distinct_origins"] is True
-    assert document["definition_revision"] == SYNTHETIC_GENERATION["definition_revision"]
+    assert (
+        document["definition_revision"] == SYNTHETIC_GENERATION["definition_revision"]
+    )
     assert document["dashboards"]["primary"]["expect_empty"] is True
     assert document["dashboards"]["low_budget"]["expect_publishes_fixture"] is True
     assert document["retained_data"]["agree"] is False
@@ -570,7 +674,9 @@ def test_probe_preconditions_are_verifiable_before_any_write(tmp_path: Path, fro
             assert "test-password" not in text
 
 
-def test_preconditions_refuse_an_aliased_origin(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_preconditions_refuse_an_aliased_origin(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """A single-origin handoff is refused before the probe could write."""
     handoff = _handoff(tmp_path, frozen_v1_zip)
     document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
@@ -579,11 +685,15 @@ def test_preconditions_refuse_an_aliased_origin(tmp_path: Path, frozen_v1_zip: P
     problems = fixture._preconditions_problems(document, manifest)
     assert any("distinct" in problem for problem in problems)
     del document["dashboards"]["v1_retained"]
-    assert any("three dashboard roles" in problem
-               for problem in fixture._preconditions_problems(document, manifest))
+    assert any(
+        "three dashboard roles" in problem
+        for problem in fixture._preconditions_problems(document, manifest)
+    )
 
 
-def test_preconditions_refuse_a_guessed_budget_and_a_swapped_contract(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_preconditions_refuse_a_guessed_budget_and_a_swapped_contract(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """A budget not read from the fixture and a wrong fingerprint contract fail."""
     handoff = _handoff(tmp_path, frozen_v1_zip)
     document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
@@ -593,13 +703,16 @@ def test_preconditions_refuse_a_guessed_budget_and_a_swapped_contract(tmp_path: 
     document["retained_data"]["differ_from_v1"] = False
     document["retained_data"]["differ"] = False
     problems = fixture._preconditions_problems(document, manifest)
-    assert any("max_rows_total must come from the fixture manifest" in p for p in problems)
+    assert any(
+        "max_rows_total must come from the fixture manifest" in p for p in problems
+    )
     assert any("retained-data contract must move" in p for p in problems)
     assert any("definition fingerprints must differ" in p for p in problems)
 
 
 def test_preconditions_refuse_a_per_graph_cap_wider_than_the_observed_charts(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """The attested per-graph bound is bounded by the widest observed chart.
 
@@ -654,14 +767,18 @@ def _live_handoff(tmp_path: Path, frozen_v1: Path) -> fixture.PresentationHandof
         frozen_v1,
         generation=dict(results["generation"]),
         budget_inputs=fixture.BudgetInputs(
-            target=_capture_target(), client=client, clock=_FrozenClock(),
-            manifest=manifest, results=results,
+            target=_capture_target(),
+            client=client,
+            clock=_FrozenClock(),
+            manifest=manifest,
+            results=results,
         ),
     )
 
 
 def test_preconditions_bound_attested_caps_but_never_the_recommended_default(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """The packaged ``recommended`` block is provenance, not an attestation.
 
@@ -687,20 +804,27 @@ def test_preconditions_bound_attested_caps_but_never_the_recommended_default(
     assert packaged > widest
     assert fixture._preconditions_problems(document, manifest) == []
     # W-1 remains closed: the same inflation on an *attested* block is refused.
-    inflated = document | {"budget": document["budget"] | {
-        "effective": {"max_rows_total": document["budget"]["effective"]["max_rows_total"],
-                      "max_rows_per_graph": 90000},
-    }}
+    inflated = document | {
+        "budget": document["budget"]
+        | {
+            "effective": {
+                "max_rows_total": document["budget"]["effective"]["max_rows_total"],
+                "max_rows_per_graph": 90000,
+            },
+        }
+    }
     problems = fixture._preconditions_problems(inflated, manifest)
     assert any(
-        "effective max_rows_per_graph must not exceed the widest observed chart" in problem
+        "effective max_rows_per_graph must not exceed the widest observed chart"
+        in problem
         for problem in problems
     )
     assert not any("recommended" in problem for problem in problems)
 
 
 def test_versioned_data_fingerprints_differ_from_v1_and_definition_fingerprints_differ(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """V1 and V2 differ in both the definition and the versioned data contract."""
     handoff = _handoff(tmp_path, frozen_v1_zip)
@@ -710,22 +834,30 @@ def test_versioned_data_fingerprints_differ_from_v1_and_definition_fingerprints_
     assert handoff.v2.data_fingerprint == THEISS_FINGERPRINTS[1]
     assert handoff.v2.data_fingerprint != V1_THEISS_FINGERPRINTS[1]
     assert handoff.v1.definition_fingerprint == V1_THEISS_FINGERPRINTS[0]
-    assert handoff.v2.definition_fingerprint == definition_fingerprints(
-        load_theiss_design_v2())[0]
+    assert (
+        handoff.v2.definition_fingerprint
+        == definition_fingerprints(load_theiss_design_v2())[0]
+    )
     assert handoff.v2.definition_fingerprint != V1_THEISS_FINGERPRINTS[0]
 
 
-def test_fixture_row_budget_is_read_from_the_manifest_not_guessed(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_fixture_row_budget_is_read_from_the_manifest_not_guessed(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """The manifest records the probe-test budget; the handoff records the derived one."""
     live = _generated(tmp_path)
     budget = live.manifest["budget"]
     assert budget["source"] == fixture.PROBE_DEFAULT_BUDGET.source
     assert budget["max_rows_total"] == fixture.PROBE_DEFAULT_BUDGET.max_rows_total
-    assert budget["max_rows_per_graph"] == fixture.PROBE_DEFAULT_BUDGET.max_rows_per_graph
+    assert (
+        budget["max_rows_per_graph"] == fixture.PROBE_DEFAULT_BUDGET.max_rows_per_graph
+    )
     assert budget["bulk_chart_count"] == 11
     assert budget["bulk_read_exceeds_total"] is True
     handoff = _handoff(tmp_path, frozen_v1_zip)
-    handoff_budget = json.loads(handoff.handoff_path.read_text(encoding="utf-8"))["budget"]
+    handoff_budget = json.loads(handoff.handoff_path.read_text(encoding="utf-8"))[
+        "budget"
+    ]
     assert handoff.budget.max_rows_total == handoff_budget["max_rows_total"]
     assert handoff_budget["source"] == fixture.BUDGET_SOURCE
     assert "DATA__MAX_ROWS_TOTAL" in handoff.runbook_path.read_text(encoding="utf-8")
@@ -784,14 +916,27 @@ class _CaptureClient:
         self.last_combined: dict[str, Any] = {}
         # The finite cap this client serves under, from the same evidence the
         # manifest attests (task 081); every chart consumes from one budget.
-        self.max_rows_total = _capture_row_evidence(rows)["configured"]["max_rows_total"]
+        self.max_rows_total = _capture_row_evidence(rows)["configured"][
+            "max_rows_total"
+        ]
 
     def fetch(
-        self, method: str, url: str, *, headers: dict[str, str], json_body: Any = None,
-        files: Any = None, timeout: float, operation: str = "unknown",
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json_body: Any = None,
+        files: Any = None,
+        timeout: float,
+        operation: str = "unknown",
     ) -> tuple[int, Any]:
         if str(url).endswith("/api/v1/auth/login"):
-            return 200, {"access_token": "capture.token", "token_type": "bearer", "user": {}}
+            return 200, {
+                "access_token": "capture.token",
+                "token_type": "bearer",
+                "user": {},
+            }
         body = dict(json_body or {})
         self.bodies.append(body)
         chart_ids = list(body.get("chart_ids") or ())
@@ -823,13 +968,17 @@ class _CaptureClient:
             if wanted <= remaining:
                 remaining -= wanted
                 charts.append({
-                    "chart_id": chart_id, "status": "complete",
-                    "returned_row_count": wanted, "true_row_count": wanted,
+                    "chart_id": chart_id,
+                    "status": "complete",
+                    "returned_row_count": wanted,
+                    "true_row_count": wanted,
                 })
                 continue
             charts.append({
-                "chart_id": chart_id, "status": "output_limit",
-                "returned_row_count": 0, "true_row_count": wanted,
+                "chart_id": chart_id,
+                "status": "output_limit",
+                "returned_row_count": 0,
+                "true_row_count": wanted,
                 "unavailable_reason": "output_limit",
             })
         return {
@@ -837,7 +986,8 @@ class _CaptureClient:
             "charts": charts,
             "total_returned_rows": sum(item["returned_row_count"] for item in charts),
             "output_limit_reached": any(
-                item["status"] == "output_limit" for item in charts),
+                item["status"] == "output_limit" for item in charts
+            ),
         }
 
     def _limited(self, chart_ids: list[str]) -> dict[str, Any]:
@@ -848,8 +998,11 @@ class _CaptureClient:
         so the charts that fit stay complete, the first that does not fit is
         limited, and every later chart is limited too with zero rows.
         """
-        rows_by_id = {chart_id: count for counts in self.rows.values()
-                      for chart_id, count in counts.items()}
+        rows_by_id = {
+            chart_id: count
+            for counts in self.rows.values()
+            for chart_id, count in counts.items()
+        }
         charts: list[dict[str, Any]] = []
         remaining = self.max_rows_total
         exhausted = False
@@ -858,14 +1011,18 @@ class _CaptureClient:
             if not exhausted and wanted <= remaining:
                 remaining -= wanted
                 charts.append({
-                    "chart_id": chart_id, "status": "complete",
-                    "returned_row_count": wanted, "true_row_count": wanted,
+                    "chart_id": chart_id,
+                    "status": "complete",
+                    "returned_row_count": wanted,
+                    "true_row_count": wanted,
                 })
                 continue
             exhausted = True
             charts.append({
-                "chart_id": chart_id, "status": "output_limit",
-                "returned_row_count": 0, "true_row_count": wanted,
+                "chart_id": chart_id,
+                "status": "output_limit",
+                "returned_row_count": 0,
+                "true_row_count": wanted,
                 "unavailable_reason": "output_limit",
             })
         return {
@@ -914,9 +1071,15 @@ def _capture_row_evidence(
     through :func:`fixture.dashboard_row_evidence`, so the synthetic capture is
     bound to exactly what preparation would write.
     """
-    captured = rows or {"market": dict(CAPTURE_ROWS_MARKET),
-                        "structure": dict(CAPTURE_ROWS_STRUCTURE)}
-    chart_counts = {chart_id: count for counts in captured.values() for chart_id, count in counts.items()}
+    captured = rows or {
+        "market": dict(CAPTURE_ROWS_MARKET),
+        "structure": dict(CAPTURE_ROWS_STRUCTURE),
+    }
+    chart_counts = {
+        chart_id: count
+        for counts in captured.values()
+        for chart_id, count in counts.items()
+    }
     totals = {name: sum(counts.values()) for name, counts in captured.items()}
     interval = fixture.RowBudget(
         max_rows_total=max(totals.values()),
@@ -944,8 +1107,10 @@ def _capture(
     rows: dict[str, dict[str, int]] | None = None,
 ) -> tuple[dict[str, Any], _CaptureClient, probe.ProbeManifest]:
     """Capture the three secondary results and recheck them with the real probe."""
-    captured_rows = rows or {"market": dict(CAPTURE_ROWS_MARKET),
-                             "structure": dict(CAPTURE_ROWS_STRUCTURE)}
+    captured_rows = rows or {
+        "market": dict(CAPTURE_ROWS_MARKET),
+        "structure": dict(CAPTURE_ROWS_STRUCTURE),
+    }
     manifest = _capture_manifest(generation)
     target = probe.ProbeTarget(
         base_url=CAPTURE_ORIGIN,
@@ -960,14 +1125,20 @@ def _capture(
     )
     client = _CaptureClient(captured_rows)
     recheck = probe.recheck_independent_budgets(
-        target=target, client=client, clock=_FrozenClock(), manifest=manifest,
+        target=target,
+        client=client,
+        clock=_FrozenClock(),
+        manifest=manifest,
     )
     assert recheck.verdict == "completed"
     results = {
         "generation": manifest.generation.request_payload(),
-        "market": [captured_rows["market"][chart_id] for chart_id in probe.MARKET_CHART_IDS],
+        "market": [
+            captured_rows["market"][chart_id] for chart_id in probe.MARKET_CHART_IDS
+        ],
         "structure": [
-            captured_rows["structure"][chart_id] for chart_id in probe.STRUCTURE_CHART_IDS
+            captured_rows["structure"][chart_id]
+            for chart_id in probe.STRUCTURE_CHART_IDS
         ],
         "combined": client.last_combined,
     }
@@ -982,7 +1153,9 @@ class _FrozenClock:
         raise AssertionError("calibration must not wait")
 
 
-def test_a_captured_multi_row_answer_derives_the_interval_from_observed_totals() -> None:
+def test_a_captured_multi_row_answer_derives_the_interval_from_observed_totals() -> (
+    None
+):
     """The interval is derived, not the packaged default (audit-075-080 §1.2)."""
     results, _client, _manifest = _capture()
     interval = fixture.derive_row_budget(results)
@@ -1017,10 +1190,12 @@ def test_the_interval_derivation_is_independent_of_the_packaged_defaults() -> No
     assert interval.max_rows_total < interval.combined_total
     # The packaged default would be "genuinely" below the combined total too, so
     # the proof is that the interval tracks the capture.
-    smaller_results, _client2, _manifest2 = _capture(rows={
-        "market": {chart_id: 3 for chart_id in probe.MARKET_CHART_IDS},
-        "structure": {chart_id: 2 for chart_id in probe.STRUCTURE_CHART_IDS},
-    })
+    smaller_results, _client2, _manifest2 = _capture(
+        rows={
+            "market": {chart_id: 3 for chart_id in probe.MARKET_CHART_IDS},
+            "structure": {chart_id: 2 for chart_id in probe.STRUCTURE_CHART_IDS},
+        }
+    )
     smaller = fixture.derive_row_budget(smaller_results)
     assert smaller.max_rows_per_graph == 3
     assert smaller.max_rows_total == 14
@@ -1047,7 +1222,9 @@ def test_the_interval_derivation_is_independent_of_the_packaged_defaults() -> No
         ("combined_not_limited", None),
     ],
 )
-def test_a_bad_capture_cannot_certify_a_budget(mutation: str, reason: str | None) -> None:
+def test_a_bad_capture_cannot_certify_a_budget(
+    mutation: str, reason: str | None
+) -> None:
     """A partial, stale, duplicate or wrong-context capture is a typed refusal."""
     results, _client, _manifest = _capture()
     market = results["market"]
@@ -1107,7 +1284,9 @@ def test_a_running_total_combined_read_is_refused() -> None:
         "total_returned_rows": sum(running_total),
         "charts": [
             {"chart_id": chart_id, "status": "output_limit", "returned_row_count": rows}
-            for chart_id, rows in zip(probe.MARKETS_PLUS_STRUCTURE, running_total, strict=True)
+            for chart_id, rows in zip(
+                probe.MARKETS_PLUS_STRUCTURE, running_total, strict=True
+            )
         ],
     }
     complete = sum(CAPTURE_ROWS_MARKET.values()) + sum(CAPTURE_ROWS_STRUCTURE.values())
@@ -1116,28 +1295,35 @@ def test_a_running_total_combined_read_is_refused() -> None:
         fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
     # The probe's own recheck refuses the same shape before any interval is derived.
     refused = probe.recheck_independent_budgets(
-        target=_capture_target(), client=_RunningTotalCombined({
+        target=_capture_target(),
+        client=_RunningTotalCombined({
             "market": dict(CAPTURE_ROWS_MARKET),
             "structure": dict(CAPTURE_ROWS_STRUCTURE),
         }),
-        clock=_FrozenClock(), manifest=manifest,
+        clock=_FrozenClock(),
+        manifest=manifest,
     )
     assert refused.verdict == probe.ROW_BUDGET_VERDICT
     assert "limited chart" in refused.detail
     with pytest.raises(fixture.RowBudgetRefused, match="recheck"):
         fixture.calibrate_row_budget(
-            target=_capture_target(), client=_RunningTotalCombined({
+            target=_capture_target(),
+            client=_RunningTotalCombined({
                 "market": dict(CAPTURE_ROWS_MARKET),
                 "structure": dict(CAPTURE_ROWS_STRUCTURE),
             }),
-            clock=_FrozenClock(), manifest=manifest, results=results,
+            clock=_FrozenClock(),
+            manifest=manifest,
+            results=results,
         )
 
 
 class _RunningTotalCombined(_CaptureClient):
     """A capture client whose combined read keeps the rows of limited charts."""
 
-    def _limited(self, chart_ids: list[str], returned_total: int | None = None) -> dict[str, Any]:
+    def _limited(
+        self, chart_ids: list[str], returned_total: int | None = None
+    ) -> dict[str, Any]:
         if returned_total is None:
             returned_total = 45
         remaining = returned_total
@@ -1146,8 +1332,10 @@ class _RunningTotalCombined(_CaptureClient):
             rows = min(remaining, 15)
             remaining -= rows
             charts.append({
-                "chart_id": chart_id, "status": "output_limit",
-                "returned_row_count": rows, "true_row_count": 40_000,
+                "chart_id": chart_id,
+                "status": "output_limit",
+                "returned_row_count": rows,
+                "true_row_count": 40_000,
             })
         return {
             **self._envelope(self.bodies[-1]),
@@ -1181,25 +1369,36 @@ def test_no_interval_exists_when_a_scope_covers_the_combined_total() -> None:
 
 def test_a_stale_recheck_cannot_certify_a_budget() -> None:
     """The probe itself must refuse: a scoped answer at another generation is stale."""
-    rows = {"market": dict(CAPTURE_ROWS_MARKET),
-            "structure": dict(CAPTURE_ROWS_STRUCTURE)}
+    rows = {
+        "market": dict(CAPTURE_ROWS_MARKET),
+        "structure": dict(CAPTURE_ROWS_STRUCTURE),
+    }
     manifest = _capture_manifest(CAPTURE_GENERATION)
     target = probe.ProbeTarget(
-        base_url=CAPTURE_ORIGIN, username="p", password="p",
+        base_url=CAPTURE_ORIGIN,
+        username="p",
+        password="p",
         dashboard_id=CAPTURE_DASHBOARD_ID,
-        low_budget_base_url="http://127.0.0.1:8003", low_budget_username="l",
-        low_budget_password="l", low_budget_dashboard_id=CAPTURE_DASHBOARD_ID,
+        low_budget_base_url="http://127.0.0.1:8003",
+        low_budget_username="l",
+        low_budget_password="l",
+        low_budget_dashboard_id=CAPTURE_DASHBOARD_ID,
         v1_dashboard_id=CAPTURE_DASHBOARD_ID,
     )
 
     class _Stale(_CaptureClient):
-        def _complete(self, chart_ids: list[str], counts: dict[str, int]) -> dict[str, Any]:
+        def _complete(
+            self, chart_ids: list[str], counts: dict[str, int]
+        ) -> dict[str, Any]:
             payload = super()._complete(chart_ids, counts)
             payload["generation"] = {**payload["generation"], "reset_epoch": 99}
             return payload
 
     recheck = probe.recheck_independent_budgets(
-        target=target, client=_Stale(rows), clock=_FrozenClock(), manifest=manifest,
+        target=target,
+        client=_Stale(rows),
+        clock=_FrozenClock(),
+        manifest=manifest,
     )
     assert recheck.verdict == "generation_mismatch"
     assert recheck.budget is None
@@ -1230,8 +1429,11 @@ def test_calibration_calls_every_scoped_request_and_the_combined_read() -> None:
     """The calibration drives the three public API results and records both outcomes."""
     results, client, manifest = _capture()
     calibrated = fixture.calibrate_row_budget(
-        target=_capture_target(), client=client, clock=_FrozenClock(),
-        manifest=manifest, results=results,
+        target=_capture_target(),
+        client=client,
+        clock=_FrozenClock(),
+        manifest=manifest,
+        results=results,
     )
     assert calibrated.interval.max_rows_total >= 84_000
     assert calibrated.recheck.verdict == "completed"
@@ -1252,11 +1454,14 @@ def test_calibration_refuses_a_capture_the_probe_does_not_confirm() -> None:
 
     with pytest.raises(fixture.RowBudgetRefused, match="recheck"):
         fixture.calibrate_row_budget(
-            target=_capture_target(), client=_Unlimited({
+            target=_capture_target(),
+            client=_Unlimited({
                 "market": dict(CAPTURE_ROWS_MARKET),
                 "structure": dict(CAPTURE_ROWS_STRUCTURE),
             }),
-            clock=_FrozenClock(), manifest=manifest, results=results,
+            clock=_FrozenClock(),
+            manifest=manifest,
+            results=results,
         )
 
 
@@ -1265,7 +1470,9 @@ def test_a_duplicate_scoped_chart_cannot_certify_a_budget() -> None:
     results, _, manifest = _capture()
 
     class _Duplicate(_CaptureClient):
-        def _complete(self, chart_ids: list[str], counts: dict[str, int]) -> dict[str, Any]:
+        def _complete(
+            self, chart_ids: list[str], counts: dict[str, int]
+        ) -> dict[str, Any]:
             payload = super()._complete(chart_ids, counts)
             if chart_ids == list(probe.MARKET_CHART_IDS):
                 payload["charts"][1] = dict(payload["charts"][0])
@@ -1274,16 +1481,24 @@ def test_a_duplicate_scoped_chart_cannot_certify_a_budget() -> None:
     with pytest.raises(fixture.RowBudgetRefused):
         fixture.calibrate_row_budget(
             target=_capture_target(),
-            client=_Duplicate({"market": dict(CAPTURE_ROWS_MARKET),
-                               "structure": dict(CAPTURE_ROWS_STRUCTURE)}),
-            clock=_FrozenClock(), manifest=manifest, results=results,
+            client=_Duplicate({
+                "market": dict(CAPTURE_ROWS_MARKET),
+                "structure": dict(CAPTURE_ROWS_STRUCTURE),
+            }),
+            clock=_FrozenClock(),
+            manifest=manifest,
+            results=results,
         )
 
 
-def test_a_synthetic_live_recheck_with_the_derived_budget_trips_the_combined_read() -> None:
+def test_a_synthetic_live_recheck_with_the_derived_budget_trips_the_combined_read() -> (
+    None
+):
     """The derived interval admits both scopes and limits the combined read."""
     results, _client, manifest = _capture()
-    interval = fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
+    interval = fixture.derive_row_budget(
+        results, expected_generation=CAPTURE_GENERATION
+    )
     per_graph = interval.max_rows_per_graph
     market = sum(CAPTURE_ROWS_MARKET.values())
     structure = sum(CAPTURE_ROWS_STRUCTURE.values())
@@ -1291,7 +1506,9 @@ def test_a_synthetic_live_recheck_with_the_derived_budget_trips_the_combined_rea
     class _Budgeted(_CaptureClient):
         """One target configured with the derived interval; the limit is enforced."""
 
-        def _complete(self, chart_ids: list[str], counts: dict[str, int]) -> dict[str, Any]:
+        def _complete(
+            self, chart_ids: list[str], counts: dict[str, int]
+        ) -> dict[str, Any]:
             payload = super()._complete(chart_ids, counts)
             if payload["total_returned_rows"] > interval.max_rows_total:
                 return self._limited(chart_ids)
@@ -1299,11 +1516,13 @@ def test_a_synthetic_live_recheck_with_the_derived_budget_trips_the_combined_rea
             return payload
 
     recheck = probe.recheck_independent_budgets(
-        target=_capture_target(), client=_Budgeted({
+        target=_capture_target(),
+        client=_Budgeted({
             "market": dict(CAPTURE_ROWS_MARKET),
             "structure": dict(CAPTURE_ROWS_STRUCTURE),
         }),
-        clock=_FrozenClock(), manifest=manifest,
+        clock=_FrozenClock(),
+        manifest=manifest,
     )
     assert recheck.verdict == "completed"
     assert market <= interval.max_rows_total
@@ -1312,47 +1531,68 @@ def test_a_synthetic_live_recheck_with_the_derived_budget_trips_the_combined_rea
 
 def _capture_target() -> probe.ProbeTarget:
     return probe.ProbeTarget(
-        base_url=CAPTURE_ORIGIN, username="p", password="p",
+        base_url=CAPTURE_ORIGIN,
+        username="p",
+        password="p",
         dashboard_id=CAPTURE_DASHBOARD_ID,
-        low_budget_base_url="http://127.0.0.1:8003", low_budget_username="l",
-        low_budget_password="l", low_budget_dashboard_id=CAPTURE_DASHBOARD_ID,
+        low_budget_base_url="http://127.0.0.1:8003",
+        low_budget_username="l",
+        low_budget_password="l",
+        low_budget_dashboard_id=CAPTURE_DASHBOARD_ID,
         v1_dashboard_id=CAPTURE_DASHBOARD_ID,
     )
 
 
 def _calibrated_handoff(
-    tmp_path: Path, frozen_v1: Path,
-    *, rows: dict[str, dict[str, int]] | None = None,
+    tmp_path: Path,
+    frozen_v1: Path,
+    *,
+    rows: dict[str, dict[str, int]] | None = None,
     budget_inputs: fixture.BudgetInputs | None = None,
 ) -> fixture.PresentationHandoff:
     """Prepare the handoff from a synthetic capture instead of a live target."""
     results, client, manifest = _capture(generation=SYNTHETIC_GENERATION, rows=rows)
     return fixture.prepare_presentation_fixture(
-        tmp_path / "workspace", frozen_v1,
+        tmp_path / "workspace",
+        frozen_v1,
         generation=dict(SYNTHETIC_GENERATION),
-        budget_inputs=budget_inputs or fixture.BudgetInputs(
-            target=_capture_target(), client=client, clock=_FrozenClock(),
-            manifest=manifest, results=results,
+        budget_inputs=budget_inputs
+        or fixture.BudgetInputs(
+            target=_capture_target(),
+            client=client,
+            clock=_FrozenClock(),
+            manifest=manifest,
+            results=results,
         ),
     )
 
 
 def test_the_handoff_publishes_the_measured_interval_not_the_packaged_default(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """The handoff, its manifest and the runbook carry the derived bounds."""
     handoff = _calibrated_handoff(tmp_path, frozen_v1_zip)
     handoff_doc = json.loads(handoff.handoff_path.read_text(encoding="utf-8"))
-    manifest_doc = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
+    manifest_doc = json.loads(
+        handoff.published_manifest_path.read_text(encoding="utf-8")
+    )
     conditions = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
-    for document in (handoff_doc["budget"], manifest_doc["budget"], conditions["budget"]):
+    for document in (
+        handoff_doc["budget"],
+        manifest_doc["budget"],
+        conditions["budget"],
+    ):
         assert document["max_rows_total"] == handoff.budget.max_rows_total
         assert document["max_rows_per_graph"] == handoff.budget.max_rows_per_graph
         assert 84_000 <= document["max_rows_total"] < 101_200
         assert document["max_rows_per_graph"] == 21_000
         assert document["bulk_read_exceeds_total"] is True
         assert document["source"] == fixture.BUDGET_SOURCE
-        assert document["observed_scoped_totals"] == {"market": 84_000, "structure": 17_200}
+        assert document["observed_scoped_totals"] == {
+            "market": 84_000,
+            "structure": 17_200,
+        }
         assert document["low_budget_max_rows_total"] < document["max_rows_total"]
         assert document["low_budget_max_rows_total"] >= document["max_rows_per_graph"]
     assert handoff.budget.max_rows_total != DataSettings().max_rows_total
@@ -1363,50 +1603,69 @@ def test_the_handoff_publishes_the_measured_interval_not_the_packaged_default(
 
 
 def test_a_capture_the_probe_cannot_confirm_refuses_preparation(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """Preparation fails closed when the capture is not a certifying one."""
     results, client, manifest = _capture(generation=SYNTHETIC_GENERATION)
     results["market"] = results["market"][:-1]
     with pytest.raises(fixture.RowBudgetRefused):
         fixture.prepare_presentation_fixture(
-            tmp_path / "workspace", frozen_v1_zip,
+            tmp_path / "workspace",
+            frozen_v1_zip,
             generation=dict(SYNTHETIC_GENERATION),
             budget_inputs=fixture.BudgetInputs(
-                target=_capture_target(), client=client, clock=_FrozenClock(),
-                manifest=manifest, results=results,
+                target=_capture_target(),
+                client=client,
+                clock=_FrozenClock(),
+                manifest=manifest,
+                results=results,
             ),
         )
     assert not (tmp_path / "workspace" / "handoff.json").exists()
 
 
 def test_preparation_without_a_calibration_needs_an_observed_interval(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """Without a capture the packaged default cannot stand in for the interval."""
     with pytest.raises(fixture.RowBudgetRefused):
         fixture.prepare_presentation_fixture(
-            tmp_path / "workspace", frozen_v1_zip,
+            tmp_path / "workspace",
+            frozen_v1_zip,
             generation=dict(SYNTHETIC_GENERATION),
             budget_inputs=fixture.BudgetInputs(
-                target=None, client=None, clock=None, manifest=None, results=None,
+                target=None,
+                client=None,
+                clock=None,
+                manifest=None,
+                results=None,
             ),
         )
 
 
-def test_handoff_writes_only_inside_the_owned_workspace(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_handoff_writes_only_inside_the_owned_workspace(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """Every staged artifact lives under the workspace; the source archive is untouched."""
     workspace = tmp_path / "owned-workspace"
     source = frozen_v1_zip
     before = source.read_bytes()
     handoff = fixture.prepare_presentation_fixture(
-        workspace, source, generation=dict(SYNTHETIC_GENERATION),
+        workspace,
+        source,
+        generation=dict(SYNTHETIC_GENERATION),
         budget_inputs=_budget_inputs(),
     )
     produced = {path.resolve() for path in workspace.rglob("*") if path.is_file()}
     for path in (
-        handoff.handoff_path, handoff.probe_preconditions, handoff.runbook_path,
-        handoff.manifest_path, handoff.csv_path, handoff.published_manifest_path,
+        handoff.handoff_path,
+        handoff.probe_preconditions,
+        handoff.runbook_path,
+        handoff.manifest_path,
+        handoff.csv_path,
+        handoff.published_manifest_path,
     ):
         assert path.resolve() in produced
         assert path.resolve().is_relative_to(workspace.resolve())
@@ -1416,12 +1675,16 @@ def test_handoff_writes_only_inside_the_owned_workspace(tmp_path: Path, frozen_v
     assert not list(tmp_path.glob("*.json"))
 
 
-def test_handoff_refuses_the_shipped_resource_as_the_frozen_source(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_handoff_refuses_the_shipped_resource_as_the_frozen_source(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """The packaged V2 tree can never stand in for the frozen V1 resource."""
     shipped = Path(fixture.__file__).resolve().parents[2] / fixture.V1_RESOURCE_DIR
     with pytest.raises(ValueError, match="must not be the shipped packaged resource"):
         fixture.prepare_presentation_fixture(
-            tmp_path / "workspace", shipped, generation=dict(SYNTHETIC_GENERATION),
+            tmp_path / "workspace",
+            shipped,
+            generation=dict(SYNTHETIC_GENERATION),
         )
 
 
@@ -1434,7 +1697,9 @@ def test_a_frozen_source_that_is_not_v1_is_refused(tmp_path: Path) -> None:
         (source / name).write_bytes((shipped / name).read_bytes())
     with pytest.raises(ValueError, match="share a retained-data fingerprint"):
         fixture.prepare_presentation_fixture(
-            tmp_path / "workspace", source, generation=dict(SYNTHETIC_GENERATION),
+            tmp_path / "workspace",
+            source,
+            generation=dict(SYNTHETIC_GENERATION),
         )
     empty = tmp_path / "empty-v1"
     empty.mkdir()
@@ -1442,7 +1707,9 @@ def test_a_frozen_source_that_is_not_v1_is_refused(tmp_path: Path) -> None:
         fixture.read_frozen_v1(empty)
 
 
-def test_generation_binding_is_required_and_validated(tmp_path: Path, frozen_v1_zip: Path, monkeypatch) -> None:
+def test_generation_binding_is_required_and_validated(
+    tmp_path: Path, frozen_v1_zip: Path, monkeypatch
+) -> None:
     """An unbound, stale or malformed generation is refused before staging."""
     source = frozen_v1_zip
     monkeypatch.delenv(fixture.GENERATION_ENV, raising=False)
@@ -1450,22 +1717,26 @@ def test_generation_binding_is_required_and_validated(tmp_path: Path, frozen_v1_
         fixture.prepare_presentation_fixture(tmp_path / "w0", source)
     with pytest.raises(ValueError, match="published revision"):
         fixture.prepare_presentation_fixture(
-            tmp_path / "w1", source,
+            tmp_path / "w1",
+            source,
             generation={**SYNTHETIC_GENERATION, "published_revision": 0},
         )
     with pytest.raises(ValueError, match="64-character hex"):
         fixture.prepare_presentation_fixture(
-            tmp_path / "w2", source,
+            tmp_path / "w2",
+            source,
             generation={**SYNTHETIC_GENERATION, "fingerprint": "nope"},
         )
     monkeypatch.setenv(fixture.GENERATION_ENV, json.dumps(SYNTHETIC_GENERATION))
     handoff = fixture.prepare_presentation_fixture(
-        tmp_path / "w3", source, budget_inputs=_budget_inputs())
+        tmp_path / "w3", source, budget_inputs=_budget_inputs()
+    )
     assert handoff.binding.generation == SYNTHETIC_GENERATION
 
 
 def test_probe_manifest_is_bound_and_the_published_copy_stays_the_002_manifest(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """The probe runs the constrained copy; the published copy keeps its fingerprints."""
     handoff = _handoff(tmp_path, frozen_v1_zip)
@@ -1481,18 +1752,24 @@ def test_probe_manifest_is_bound_and_the_published_copy_stays_the_002_manifest(
     # published copy stays the 002 manifest and carries no such block.
     assert "dashboard_row_evidence" in probe
     assert "dashboard_row_evidence" not in published
-    assert fixture.bind_generation(
-        handoff.published_manifest_path.read_bytes(),
-        SYNTHETIC_GENERATION,
-        secondary_generation=handoff.binding.roles.secondary.as_payload(),
-        v1_generation=handoff.binding.roles.v1.as_payload(),
-    ) == json.dumps(
-        {
-            key: value for key, value in probe.items()
-            if key != "dashboard_row_evidence"
-        },
-        indent=2, sort_keys=True,
-    ).encode("utf-8") + b"\n"
+    assert (
+        fixture.bind_generation(
+            handoff.published_manifest_path.read_bytes(),
+            SYNTHETIC_GENERATION,
+            secondary_generation=handoff.binding.roles.secondary.as_payload(),
+            v1_generation=handoff.binding.roles.v1.as_payload(),
+        )
+        == json.dumps(
+            {
+                key: value
+                for key, value in probe.items()
+                if key != "dashboard_row_evidence"
+            },
+            indent=2,
+            sort_keys=True,
+        ).encode("utf-8")
+        + b"\n"
+    )
     # Nothing that is not the fixture and the role generations differs.
     published.pop("generation", None)
     for key in ("generation", "secondary_generation", "v1_generation"):
@@ -1544,8 +1821,11 @@ def test_the_effective_cap_derives_from_the_recorded_079_calibration() -> None:
     reconciliation, not a live capture.
     """
     evidence = fixture.dashboard_row_evidence_from_record(
-        {"max_rows_total": 42, "max_rows_per_graph": 15,
-         "observed_scoped_totals": {"market": 39, "structure": 42}},
+        {
+            "max_rows_total": 42,
+            "max_rows_per_graph": 15,
+            "observed_scoped_totals": {"market": 39, "structure": 42},
+        },
     )
     assert evidence["scoped"] == {"max_rows_total": 42, "max_rows_per_graph": 15}
     assert evidence["configured"] == {"max_rows_total": 42, "max_rows_per_graph": 15}
@@ -1559,15 +1839,20 @@ def test_the_effective_cap_projection_refuses_a_broken_calibration() -> None:
         {"max_rows_total": 0, "max_rows_per_graph": 15},
         {"max_rows_total": 15, "max_rows_per_graph": 15},
         {"max_rows_total": 42},
-        {"max_rows_total": 42, "max_rows_per_graph": 15,
-         "observed_scoped_totals": {"market": 50}},
+        {
+            "max_rows_total": 42,
+            "max_rows_per_graph": 15,
+            "observed_scoped_totals": {"market": 50},
+        },
         {"max_rows_total": "42", "max_rows_per_graph": 15},
     ):
         with pytest.raises(fixture.RowBudgetRefused):
             fixture.dashboard_row_evidence_from_record(broken)
 
 
-def test_the_probe_manifest_attests_the_effective_cap(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_the_probe_manifest_attests_the_effective_cap(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """The probe manifest carries the separation; the published copy stays the 002 one."""
     handoff = _calibrated_handoff(tmp_path, frozen_v1_zip)
     probe = json.loads(handoff.manifest_path.read_text(encoding="utf-8"))
@@ -1589,38 +1874,60 @@ def test_the_probe_manifest_attests_the_effective_cap(tmp_path: Path, frozen_v1_
         assert document["budget"]["recommended"] == evidence["recommended"]
     # Running preparation twice still produces identical evidence.
     again = _calibrated_handoff(tmp_path / "second", frozen_v1_zip)
-    assert json.loads(again.manifest_path.read_text(encoding="utf-8"))[
-        "dashboard_row_evidence"] == evidence
+    assert (
+        json.loads(again.manifest_path.read_text(encoding="utf-8"))[
+            "dashboard_row_evidence"
+        ]
+        == evidence
+    )
 
 
 def test_the_handoff_is_repeatable(tmp_path: Path, frozen_v1_zip: Path) -> None:
     """Two preparations from the same inputs produce identical identities and bytes."""
     source = frozen_v1_zip
     first = fixture.prepare_presentation_fixture(
-        tmp_path / "first", source, generation=dict(SYNTHETIC_GENERATION),
-        budget_inputs=_budget_inputs())
+        tmp_path / "first",
+        source,
+        generation=dict(SYNTHETIC_GENERATION),
+        budget_inputs=_budget_inputs(),
+    )
     second = fixture.prepare_presentation_fixture(
-        tmp_path / "second", source, generation=dict(SYNTHETIC_GENERATION),
-        budget_inputs=_budget_inputs())
+        tmp_path / "second",
+        source,
+        generation=dict(SYNTHETIC_GENERATION),
+        budget_inputs=_budget_inputs(),
+    )
     assert first.csv_sha256 == second.csv_sha256
     assert first.manifest_path.read_bytes() == second.manifest_path.read_bytes()
     assert first.published_manifest_path.read_bytes() == (
-        second.published_manifest_path.read_bytes())
+        second.published_manifest_path.read_bytes()
+    )
     assert first.runbook_path.read_text(encoding="utf-8").replace(
-        str(tmp_path / "first"), "<root>") == second.runbook_path.read_text(
-        encoding="utf-8").replace(str(tmp_path / "second"), "<root>")
+        str(tmp_path / "first"), "<root>"
+    ) == second.runbook_path.read_text(encoding="utf-8").replace(
+        str(tmp_path / "second"), "<root>"
+    )
 
     def identities(handoff: fixture.PresentationHandoff) -> dict[str, object]:
         return {
             "resources": {
-                "v1": (handoff.v1.definition_fingerprint, handoff.v1.data_fingerprint,
-                       [path.name for path in handoff.v1.files]),
-                "v2": (handoff.v2.definition_fingerprint, handoff.v2.data_fingerprint,
-                       [path.name for path in handoff.v2.files]),
+                "v1": (
+                    handoff.v1.definition_fingerprint,
+                    handoff.v1.data_fingerprint,
+                    [path.name for path in handoff.v1.files],
+                ),
+                "v2": (
+                    handoff.v2.definition_fingerprint,
+                    handoff.v2.data_fingerprint,
+                    [path.name for path in handoff.v2.files],
+                ),
             },
             "generation": handoff.binding.generation,
-            "budget": (handoff.budget.max_rows_total, handoff.budget.max_rows_per_graph,
-                       handoff.budget.chart_counts),
+            "budget": (
+                handoff.budget.max_rows_total,
+                handoff.budget.max_rows_per_graph,
+                handoff.budget.chart_counts,
+            ),
             "roles": sorted(handoff.binding.dashboards),
         }
 
@@ -1634,11 +1941,14 @@ def test_the_handoff_is_repeatable(tmp_path: Path, frozen_v1_zip: Path) -> None:
         (second_doc, str(tmp_path / "second"), str(tmp_path / "first")),
     ):
         document["workspace"] = document["workspace"].replace(root, "<root>")
-        document["fixture"]["manifest"] = document["fixture"]["manifest"].replace(root, "<root>")
+        document["fixture"]["manifest"] = document["fixture"]["manifest"].replace(
+            root, "<root>"
+        )
         document["fixture"]["csv"] = document["fixture"]["csv"].replace(root, "<root>")
         for stage in ("v1", "v2"):
             document["resources"][stage]["directory"] = document["resources"][stage][
-                "directory"].replace(root, "<root>")
+                "directory"
+            ].replace(root, "<root>")
         assert other not in json.dumps(document)
     assert first_doc == second_doc
 
@@ -1688,31 +1998,40 @@ def _disposable_compose_project(tmp_path: Path, frozen_v1: Path) -> Path:
     path.write_text(json.dumps(compose, indent=2), encoding="utf-8")
     return path
 
+
 def _compose_config(project: Path) -> dict[str, Any] | None:
     """Render the disposable project; ``None`` when this environment has no docker CLI."""
     import shutil
     import subprocess
 
     executable = shutil.which("docker")
-    if executable is None:  # pragma: no cover - the container image has no docker binary
+    if (
+        executable is None
+    ):  # pragma: no cover - the container image has no docker binary
         return None
     completed = subprocess.run(
         [executable, "compose", "-f", str(project), "config", "--format", "json"],
-        check=False, capture_output=True,
+        check=False,
+        capture_output=True,
     )
     if completed.returncode != 0:
-        pytest.fail(f"docker compose config failed: {completed.stderr.decode(errors='replace')}")
+        pytest.fail(
+            f"docker compose config failed: {completed.stderr.decode(errors='replace')}"
+        )
     return cast(dict[str, Any], json.loads(completed.stdout))
 
 
 def test_disposable_compose_project_binds_two_origins_and_two_budgets(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """The disposable project declares two isolated origins and two row budgets."""
     handoff = _handoff(tmp_path, frozen_v1_zip)
     project = _disposable_compose_project(tmp_path, frozen_v1_zip)
     rendered = json.loads(project.read_text(encoding="utf-8"))
-    budget = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))["budget"]
+    budget = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))[
+        "budget"
+    ]
     assert rendered["name"].startswith("mkobi-handoff-")
     assert rendered["name"] not in {"mkobi", "mkobi-test"}
     services = rendered["services"]
@@ -1727,18 +2046,22 @@ def test_disposable_compose_project_binds_two_origins_and_two_budgets(
     assert low_total < primary_total
     assert low_total >= max(budget["chart_rows"].values())
     assert services["primary"]["environment"]["DATA__MAX_ROWS_PER_GRAPH"] == (
-        str(budget["max_rows_per_graph"]))
+        str(budget["max_rows_per_graph"])
+    )
 
 
 def test_docker_compose_config_accepts_the_disposable_project(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """Where a docker CLI exists, `docker compose -p <disposable> config` resolves it."""
     handoff = _handoff(tmp_path, frozen_v1_zip)
     project = _disposable_compose_project(tmp_path, frozen_v1_zip)
     config = _compose_config(project)
     if config is None:  # pragma: no cover - exercised on the operator host
-        pytest.skip("docker CLI is unavailable; the rendered project is asserted separately")
+        pytest.skip(
+            "docker CLI is unavailable; the rendered project is asserted separately"
+        )
     assert config is not None
     assert config["name"] == json.loads(project.read_text(encoding="utf-8"))["name"]
     services = config["services"]
@@ -1752,18 +2075,29 @@ def test_docker_compose_config_accepts_the_disposable_project(
     assert low_total < primary_total
 
 
-
 # --- Role generation binding (task 078) --------------------------------------
 
 
 def _role_generations(**overrides: dict[str, object]) -> fixture.RoleGenerations:
     """Three role generations: primary first publication, retained V1, secondary V2."""
-    primary = {"published_revision": 1, "reset_epoch": 0, "definition_revision": 1,
-               "fingerprint": "0f" * 32}
-    secondary = {"published_revision": 7, "reset_epoch": 2, "definition_revision": 1,
-                 "fingerprint": "0f" * 32}
-    v1 = {"published_revision": 4, "reset_epoch": 1, "definition_revision": 1,
-          "fingerprint": V1_THEISS_FINGERPRINTS[0]}
+    primary = {
+        "published_revision": 1,
+        "reset_epoch": 0,
+        "definition_revision": 1,
+        "fingerprint": "0f" * 32,
+    }
+    secondary = {
+        "published_revision": 7,
+        "reset_epoch": 2,
+        "definition_revision": 1,
+        "fingerprint": "0f" * 32,
+    }
+    v1 = {
+        "published_revision": 4,
+        "reset_epoch": 1,
+        "definition_revision": 1,
+        "fingerprint": V1_THEISS_FINGERPRINTS[0],
+    }
     return fixture.RoleGenerations.model_validate({
         "primary": {**primary, **overrides.get("primary", {})},
         "secondary": {**secondary, **overrides.get("secondary", {})},
@@ -1772,15 +2106,22 @@ def _role_generations(**overrides: dict[str, object]) -> fixture.RoleGenerations
 
 
 def _role_handoff(
-    tmp_path: Path, frozen_v1: Path, *, role_generations: fixture.RoleGenerations,
+    tmp_path: Path,
+    frozen_v1: Path,
+    *,
+    role_generations: fixture.RoleGenerations,
 ) -> fixture.PresentationHandoff:
     # The captured rows are read from the secondary origin, so the capture must
     # be bound to the secondary's own generation.
     results, client, manifest = _capture(
-        generation=role_generations.secondary.as_payload())
+        generation=role_generations.secondary.as_payload()
+    )
     budget_inputs = fixture.BudgetInputs(
-        target=_capture_target(), client=client, clock=_FrozenClock(),
-        manifest=manifest, results=results,
+        target=_capture_target(),
+        client=client,
+        clock=_FrozenClock(),
+        manifest=manifest,
+        results=results,
     )
     return fixture.prepare_presentation_fixture(
         tmp_path / "workspace",
@@ -1791,10 +2132,13 @@ def _role_handoff(
 
 
 def test_handoff_records_separate_v1_primary_and_secondary_generations(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """Each role records its own generation: V1 fingerprint, empty primary, V2 secondary."""
-    handoff = _role_handoff(tmp_path, frozen_v1_zip, role_generations=_role_generations())
+    handoff = _role_handoff(
+        tmp_path, frozen_v1_zip, role_generations=_role_generations()
+    )
     document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
     roles = document["role_generations"]
     assert roles["primary"]["published_revision"] == 1
@@ -1805,52 +2149,74 @@ def test_handoff_records_separate_v1_primary_and_secondary_generations(
     assert roles["secondary"]["published_revision"] == 7
     # The primary's observed (empty) precondition is not a publication.
     assert document["dashboards"]["primary"]["expect_empty"] is True
-    assert document["dashboards"]["primary"]["expect_generation"]["published_revision"] is None
+    assert (
+        document["dashboards"]["primary"]["expect_generation"]["published_revision"]
+        is None
+    )
     binding = handoff.binding
-    assert binding.dashboards[fixture.ROLE_LOW_BUDGET].generation["published_revision"] == 7
-    assert binding.dashboards[fixture.ROLE_V1].generation["fingerprint"] == (
-        V1_THEISS_FINGERPRINTS[0])
+    assert (
+        binding.dashboards[fixture.ROLE_LOW_BUDGET].generation["published_revision"]
+        == 7
+    )
+    assert (
+        binding.dashboards[fixture.ROLE_V1].generation["fingerprint"]
+        == (V1_THEISS_FINGERPRINTS[0])
+    )
     assert binding.generation["published_revision"] == 1
 
 
 def test_handoff_refuses_a_v2_fingerprint_in_the_v1_role(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """The V1 role must carry the pinned V1 fingerprint, never the V2 one."""
     with pytest.raises(ValueError, match="V1"):
         _role_handoff(
-            tmp_path, frozen_v1_zip,
+            tmp_path,
+            frozen_v1_zip,
             role_generations=_role_generations(v1={"fingerprint": "ab" * 32}),
         )
     assert not (tmp_path / "workspace" / "handoff.json").exists()
 
 
-def test_handoff_refuses_an_empty_v1_dashboard(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_handoff_refuses_an_empty_v1_dashboard(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """A retained V1 dashboard that has published nothing cannot bind the V1 role."""
     with pytest.raises(ValueError, match="V1"):
         _role_handoff(
-            tmp_path, frozen_v1_zip,
+            tmp_path,
+            frozen_v1_zip,
             role_generations=_role_generations(v1={"published_revision": None}),
         )
 
 
-def test_handoff_refuses_a_republished_v1_binding(tmp_path: Path, frozen_v1_zip: Path) -> None:
+def test_handoff_refuses_a_republished_v1_binding(
+    tmp_path: Path, frozen_v1_zip: Path
+) -> None:
     """The retained V1 binding keeps the fixture's definition revision; a change is refused."""
     with pytest.raises(ValueError, match="V1"):
         _role_handoff(
-            tmp_path, frozen_v1_zip,
+            tmp_path,
+            frozen_v1_zip,
             role_generations=_role_generations(v1={"definition_revision": 2}),
         )
 
 
 def test_handoff_handles_distinct_primary_and_secondary_revisions(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """A secondary at its own revision never aliases the primary's first publication."""
-    handoff = _role_handoff(tmp_path, frozen_v1_zip, role_generations=_role_generations())
+    handoff = _role_handoff(
+        tmp_path, frozen_v1_zip, role_generations=_role_generations()
+    )
     document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
     roles = document["role_generations"]
-    assert roles["secondary"]["published_revision"] != roles["primary"]["expect_first_publication"]
+    assert (
+        roles["secondary"]["published_revision"]
+        != roles["primary"]["expect_first_publication"]
+    )
     manifest = json.loads(handoff.manifest_path.read_text(encoding="utf-8"))
     assert manifest["secondary_generation"] == roles["secondary"]
     assert manifest["v1_generation"]["fingerprint"] == roles["v1"]["fingerprint"]
@@ -1858,12 +2224,15 @@ def test_handoff_handles_distinct_primary_and_secondary_revisions(
 
 
 def test_the_rendered_probe_invocation_is_executable_and_shell_quoted(
-    tmp_path: Path, frozen_v1_zip: Path,
+    tmp_path: Path,
+    frozen_v1_zip: Path,
 ) -> None:
     """The runbook's probe command is one shell-quoted argv that names the probe."""
     import shlex
 
-    handoff = _role_handoff(tmp_path, frozen_v1_zip, role_generations=_role_generations())
+    handoff = _role_handoff(
+        tmp_path, frozen_v1_zip, role_generations=_role_generations()
+    )
     command = fixture.probe_invocation(handoff)
     argv = shlex.split(command)
     assert argv[1:3] == ["-m", "tests.dashboard_packages.theiss_v2_live_checks"]

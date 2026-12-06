@@ -99,7 +99,9 @@ def _aggregates(graph_id: object, count: int) -> list[dict]:
 
 def _aggregate_write_count(statements: list[str]) -> int:
     """Count the aggregate writes in a captured statement list."""
-    return sum(1 for statement in statements if "INSERT INTO aggregated_data" in statement)
+    return sum(
+        1 for statement in statements if "INSERT INTO aggregated_data" in statement
+    )
 
 
 @pytest.fixture
@@ -125,9 +127,7 @@ def statement_counter(async_test_engine: AsyncEngine) -> Iterator[list[str]]:
     try:
         yield statements
     finally:
-        event.remove(
-            async_test_engine.sync_engine, "before_cursor_execute", _record
-        )
+        event.remove(async_test_engine.sync_engine, "before_cursor_execute", _record)
 
 
 @pytest.fixture
@@ -157,9 +157,7 @@ def executed_aggregate_writes(
     try:
         yield writes
     finally:
-        event.remove(
-            async_test_engine.sync_engine, "before_cursor_execute", _record
-        )
+        event.remove(async_test_engine.sync_engine, "before_cursor_execute", _record)
 
 
 # --- 1. Statement count ---------------------------------------------------
@@ -227,12 +225,16 @@ async def test_same_dims_written_twice_is_one_row(
         )
 
     rows = (
-        await async_db_session.execute(
-            select(AggregatedData).where(
-                AggregatedData.dashboard_id == dashboard.id
+        (
+            await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 1
     assert rows[0].dims == {"region": "A"}
 
@@ -266,12 +268,16 @@ async def test_empty_selection_with_and_without_clear_old(
         == 0
     )
     remaining = (
-        await async_db_session.execute(
-            select(AggregatedData).where(
-                AggregatedData.dashboard_id == dashboard.id
+        (
+            await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(remaining) == 1
 
     # With clear_old an empty selection still clears.
@@ -282,12 +288,16 @@ async def test_empty_selection_with_and_without_clear_old(
         == 0
     )
     remaining = (
-        await async_db_session.execute(
-            select(AggregatedData).where(
-                AggregatedData.dashboard_id == dashboard.id
+        (
+            await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(remaining) == 0
 
 
@@ -318,12 +328,16 @@ async def test_overwrite_then_append_is_one_row(
     )
 
     rows = (
-        await async_db_session.execute(
-            select(AggregatedData).where(
-                AggregatedData.dashboard_id == dashboard.id
+        (
+            await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 1
 
 
@@ -346,9 +360,7 @@ async def test_hand_built_aggregate_lands_and_conflicts(
 
     await manager.save_aggregates(
         dashboard_id=dashboard.id,
-        aggregates=[
-            {"graph_id": graph.id, "dims": {"region": 1}, "metrics": {"v": 1}}
-        ],
+        aggregates=[{"graph_id": graph.id, "dims": {"region": 1}, "metrics": {"v": 1}}],
         clear_old=True,
     )
     await manager.save_aggregates(
@@ -360,12 +372,16 @@ async def test_hand_built_aggregate_lands_and_conflicts(
     )
 
     rows = (
-        await async_db_session.execute(
-            select(AggregatedData).where(
-                AggregatedData.dashboard_id == dashboard.id
+        (
+            await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 1
     assert rows[0].dims == {"region": "1"}
 
@@ -476,28 +492,30 @@ async def test_published_dims_and_metrics_read_back_unchanged(
 
     await manager.save_aggregates(
         dashboard_id=dashboard.id,
-        aggregates=[
-            {"graph_id": graph.id, "dims": sent_dims, "metrics": sent_metrics}
-        ],
+        aggregates=[{"graph_id": graph.id, "dims": sent_dims, "metrics": sent_metrics}],
         clear_old=False,
     )
 
     stored = (
-        await async_db_session.execute(
-            text(
-                "SELECT dims, dims::text AS dims_text, metrics,"
-                " jsonb_typeof(metrics -> 'revenue_sum') AS revenue_type,"
-                " jsonb_typeof(metrics -> 'is_partial') AS bool_type,"
-                " jsonb_typeof(metrics -> 'label') AS label_type,"
-                " jsonb_typeof(metrics -> 'blank_measure') AS null_type,"
-                " jsonb_typeof(metrics -> 'nested') AS object_type,"
-                " jsonb_typeof(metrics -> 'tags') AS array_type,"
-                " jsonb_typeof(metrics -> '__mkobi_coverage') AS coverage_type"
-                " FROM aggregated_data WHERE dashboard_id = :dashboard_id"
-            ),
-            {"dashboard_id": dashboard.id},
+        (
+            await async_db_session.execute(
+                text(
+                    "SELECT dims, dims::text AS dims_text, metrics,"
+                    " jsonb_typeof(metrics -> 'revenue_sum') AS revenue_type,"
+                    " jsonb_typeof(metrics -> 'is_partial') AS bool_type,"
+                    " jsonb_typeof(metrics -> 'label') AS label_type,"
+                    " jsonb_typeof(metrics -> 'blank_measure') AS null_type,"
+                    " jsonb_typeof(metrics -> 'nested') AS object_type,"
+                    " jsonb_typeof(metrics -> 'tags') AS array_type,"
+                    " jsonb_typeof(metrics -> '__mkobi_coverage') AS coverage_type"
+                    " FROM aggregated_data WHERE dashboard_id = :dashboard_id"
+                ),
+                {"dashboard_id": dashboard.id},
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
     assert len(stored) == 1
     row = stored[0]
 
@@ -527,20 +545,22 @@ async def test_published_dims_and_metrics_read_back_unchanged(
     replaced = {"revenue_sum": 1.0, "blank_measure": 0}
     await manager.save_aggregates(
         dashboard_id=dashboard.id,
-        aggregates=[
-            {"graph_id": graph.id, "dims": sent_dims, "metrics": replaced}
-        ],
+        aggregates=[{"graph_id": graph.id, "dims": sent_dims, "metrics": replaced}],
         clear_old=False,
     )
     after = (
-        await async_db_session.execute(
-            text(
-                "SELECT dims::text AS dims_text, metrics FROM aggregated_data"
-                " WHERE dashboard_id = :dashboard_id"
-            ),
-            {"dashboard_id": dashboard.id},
+        (
+            await async_db_session.execute(
+                text(
+                    "SELECT dims::text AS dims_text, metrics FROM aggregated_data"
+                    " WHERE dashboard_id = :dashboard_id"
+                ),
+                {"dashboard_id": dashboard.id},
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
     assert len(after) == 1
     assert after[0]["dims_text"] == row["dims_text"]
     assert after[0]["metrics"] == replaced

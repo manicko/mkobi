@@ -117,7 +117,10 @@ class TestValidateDataframe:
 
     def test_validate_dataframe_empty(self):
         """Test empty dataframe returns errors."""
-        df = pl.DataFrame({"id": [], "name": []}).cast({"id": pl.Int64, "name": pl.Utf8})
+        df = pl.DataFrame({"id": [], "name": []}).cast({
+            "id": pl.Int64,
+            "name": pl.Utf8,
+        })
         errors = validate_dataframe(df, {})
         assert any("empty" in err.lower() for err in errors)
 
@@ -415,9 +418,7 @@ class TestDataValidatorFiniteness:
         result = validator.validate(df)
 
         assert result.is_valid is False
-        assert any(
-            "non-finite" in err and "revenue" in err for err in result.errors
-        )
+        assert any("non-finite" in err and "revenue" in err for err in result.errors)
 
     def test_non_finite_nan_in_metric_column_is_refused(self):
         """Test nan in a float metric column is refused and named."""
@@ -426,9 +427,7 @@ class TestDataValidatorFiniteness:
         result = validator.validate(df)
 
         assert result.is_valid is False
-        assert any(
-            "non-finite" in err and "revenue" in err for err in result.errors
-        )
+        assert any("non-finite" in err and "revenue" in err for err in result.errors)
 
     def test_finite_float_frame_still_passes(self):
         """Test a frame with only finite float values still validates."""
@@ -449,9 +448,7 @@ class TestDataValidatorFiniteness:
         result = validator.validate(df)
 
         assert result.is_valid is False
-        finiteness_errors = [
-            err for err in result.errors if "non-finite" in err
-        ]
+        finiteness_errors = [err for err in result.errors if "non-finite" in err]
         assert len(finiteness_errors) == 1
         assert "revenue" in finiteness_errors[0]
         assert "cost" not in finiteness_errors[0]

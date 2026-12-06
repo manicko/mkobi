@@ -92,8 +92,7 @@ async def api_case(managed_case):
 def _member_declarations(count):
     """Short descriptors, so the count policy is what refuses, not the JSON bound."""
     return [
-        {"filename": f"member{i:04d}.csv", "extension": "csv"}
-        for i in range(count)
+        {"filename": f"member{i:04d}.csv", "extension": "csv"} for i in range(count)
     ]
 
 
@@ -197,9 +196,7 @@ async def legacy_upload_client(api_case, tmp_path, monkeypatch):
         directory.mkdir(parents=True, exist_ok=True)
         return directory
 
-    monkeypatch.setattr(
-        "mkobi.api.routes.upload.get_user_temp_dir", _user_temp_dir
-    )
+    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _user_temp_dir)
 
     async def database():
         async with maker() as db:
@@ -387,9 +384,7 @@ async def test_member_policy_bounds_are_enforced_in_both_paths(
         else:
             assert response.status_code == 422, response.text
             assert response.headers["content-type"] == "application/problem+json"
-            assert (
-                response.json()["detail"] == "Managed batch member limit exceeded"
-            )
+            assert response.json()["detail"] == "Managed batch member limit exceeded"
     else:
         result = await _create_through_service(
             service, activated.dashboard_id, maker, declarations
@@ -520,7 +515,8 @@ async def test_zip_or_unsupported_batch_admission_is_refused_without_durable_row
     # offending member carries the refusal reason.
     assert isinstance(problem["errors"], list) and problem["errors"]
     member_errors = [
-        error for error in problem["errors"]
+        error
+        for error in problem["errors"]
         if error["loc"][:3] == ["body", "members", 0]
     ]
     assert member_errors, problem["errors"]
@@ -725,18 +721,15 @@ def test_managed_upload_attempt_allowance_is_the_max_of_floor_inventory_and_cap(
         managed_upload_attempt_allowance(max_members=1, expected_members=1)
         == MANAGED_UPLOAD_ATTEMPT_FLOOR
     )
-    assert managed_upload_attempt_allowance(
-        max_members=500, expected_members=1
-    ) == 500
-    assert managed_upload_attempt_allowance(
-        max_members=1, expected_members=500
-    ) == 500
-    assert managed_upload_attempt_allowance(
-        max_members=64, expected_members=35
-    ) == MANAGED_UPLOAD_ATTEMPT_FLOOR
-    assert managed_upload_attempt_allowance(
-        max_members=500, expected_members=137
-    ) == 500
+    assert managed_upload_attempt_allowance(max_members=500, expected_members=1) == 500
+    assert managed_upload_attempt_allowance(max_members=1, expected_members=500) == 500
+    assert (
+        managed_upload_attempt_allowance(max_members=64, expected_members=35)
+        == MANAGED_UPLOAD_ATTEMPT_FLOOR
+    )
+    assert (
+        managed_upload_attempt_allowance(max_members=500, expected_members=137) == 500
+    )
 
 
 async def test_managed_upload_quota_covers_the_full_admitted_inventory(
@@ -903,9 +896,7 @@ async def test_managed_refusal_leaves_the_legacy_upload_quota_intact(
     assert managed.status_code == 429, managed.text
 
     legacy, dashboard_id = legacy_upload_client
-    request = {
-        "file": ("legacy.csv", b"measure,value\nrevenue,1\n", "text/csv")
-    }
+    request = {"file": ("legacy.csv", b"measure,value\nrevenue,1\n", "text/csv")}
     for attempt in range(100):
         accepted = await legacy.post(f"/upload/{dashboard_id}", files=request)
         assert accepted.status_code == 201, (attempt, accepted.text)
@@ -949,29 +940,44 @@ async def test_http_load_serializes_current_warning_generation(api_case):
         and accepted.json()["prepared_members"] == 0
     )
 
-async def test_cancelled_admission_rolls_back_owned_transaction_and_lock(managed_case, monkeypatch):
+
+async def test_cancelled_admission_rolls_back_owned_transaction_and_lock(
+    managed_case, monkeypatch
+):
     import asyncio
+
     from sqlalchemy import text
+
     from mkobi.db.advisory_lock import dashboard_rebuild_lock_key
     from mkobi.db.models.ingestion_batch import IngestionBatch
     from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+
     maker, service, activated, _ = managed_case
     identities = []
     original = service.repo.create_admission
+
     async def interrupted(admission, *args):
         await original(admission, *args)
         identities.append(admission.id)
         raise asyncio.CancelledError
+
     monkeypatch.setattr(service.repo, "create_admission", interrupted)
     async with maker() as db:
         with pytest.raises(asyncio.CancelledError):
-            await service.create(activated.dashboard_id,
-                BatchCreateRequest(members=(BatchInput(filename="x.csv", extension="csv"),)), db)
+            await service.create(
+                activated.dashboard_id,
+                BatchCreateRequest(
+                    members=(BatchInput(filename="x.csv", extension="csv"),)
+                ),
+                db,
+            )
         assert not db.in_transaction()
     async with maker() as observer:
         assert await observer.get(IngestionBatch, identities[0]) is None
-        assert await observer.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"),
-            {"key": dashboard_rebuild_lock_key(activated.dashboard_id)})
+        assert await observer.scalar(
+            text("SELECT pg_try_advisory_xact_lock(:key)"),
+            {"key": dashboard_rebuild_lock_key(activated.dashboard_id)},
+        )
 
 
 async def _admit_through_api(client, base, *, compressed=False):
@@ -1026,7 +1032,11 @@ async def test_status_advertises_the_observation_window(
     cancelled = await client.post(batch + "/cancel")
 
     for response in (
-        created, uploaded, finalized.json(), fetched.json(), cancelled.json(),
+        created,
+        uploaded,
+        finalized.json(),
+        fetched.json(),
+        cancelled.json(),
     ):
         assert response["observation_window_seconds"] == advertised
     assert fetched.status_code == 200 and cancelled.status_code == 200
@@ -1071,12 +1081,14 @@ async def test_status_projects_the_persisted_deadline_and_database_server_time(
     assert abs((server_time - observed_at).total_seconds()) < 5
     # One coherent pair: the client-derived remaining window matches the
     # persisted relation within this test's read latency, never a process clock.
-    assert abs(
-        (
-            (deadline - server_time)
-            - (persisted.admission_deadline - observed_at)
-        ).total_seconds()
-    ) < 5
+    assert (
+        abs(
+            (
+                (deadline - server_time) - (persisted.admission_deadline - observed_at)
+            ).total_seconds()
+        )
+        < 5
+    )
     assert value["observation_window_seconds"] == (
         admitted_seconds + OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS
     )
@@ -1096,9 +1108,15 @@ def test_observation_window_is_optional_and_positive():
     assert OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS == 300
 
     base = {
-        "id": uuid4(), "dashboard_id": uuid4(), "generation": 0,
-        "status": "queued", "members": (), "uploaded_members": 0,
-        "prepared_members": 0, "progress": 0, "cleanup_status": "pending",
+        "id": uuid4(),
+        "dashboard_id": uuid4(),
+        "generation": 0,
+        "status": "queued",
+        "members": (),
+        "uploaded_members": 0,
+        "prepared_members": 0,
+        "progress": 0,
+        "cleanup_status": "pending",
         "server_time": datetime.now(UTC),
     }
     assert BatchStatus(**base).observation_window_seconds is None
@@ -1463,7 +1481,10 @@ async def test_unreadable_stored_policy_is_refused_without_coercion(api_case, st
         await db.commit()
 
     member = (
-        base + "/ingestion-batches/" + value["id"] + "/members/"
+        base
+        + "/ingestion-batches/"
+        + value["id"]
+        + "/members/"
         + value["members"][0]["id"]
     )
     refused = await client.put(
@@ -1643,9 +1664,9 @@ async def test_capabilities_publish_the_value_a_new_admission_freezes(
     advertised = value["max_member_compressed_bytes"]
     assert advertised == min(cap_mb * 1024**2, managed)
     accepted = await _create_one_member(client, base)
-    assert (
-        await _stored_policy(maker, UUID(accepted["id"]))
-    )["max_member_compressed_bytes"] == advertised
+    assert (await _stored_policy(maker, UUID(accepted["id"])))[
+        "max_member_compressed_bytes"
+    ] == advertised
 
 
 async def test_new_admissions_see_changed_settings_while_accepted_batches_keep_theirs(
@@ -1662,9 +1683,9 @@ async def test_new_admissions_see_changed_settings_while_accepted_batches_keep_t
     )
     config.upload.max_file_size_mb = 100
     first = await _create_one_member(client, base)
-    assert (
-        await _stored_policy(maker, UUID(first["id"]))
-    )["max_member_compressed_bytes"] == 2 * 1024**2
+    assert (await _stored_policy(maker, UUID(first["id"])))[
+        "max_member_compressed_bytes"
+    ] == 2 * 1024**2
 
     config.managed_batch = config.managed_batch.model_copy(
         update={
@@ -1675,12 +1696,12 @@ async def test_new_admissions_see_changed_settings_while_accepted_batches_keep_t
     config.upload.max_file_size_mb = 1
     second = await _create_one_member(client, base)
 
-    assert (
-        await _stored_policy(maker, UUID(second["id"]))
-    )["max_member_compressed_bytes"] == 1 * 1024**2
-    assert (
-        await _stored_policy(maker, UUID(first["id"]))
-    )["max_member_compressed_bytes"] == 2 * 1024**2
+    assert (await _stored_policy(maker, UUID(second["id"])))[
+        "max_member_compressed_bytes"
+    ] == 1 * 1024**2
+    assert (await _stored_policy(maker, UUID(first["id"])))[
+        "max_member_compressed_bytes"
+    ] == 2 * 1024**2
 
 
 async def test_capabilities_authorization_for_editor_and_viewer(api_case):

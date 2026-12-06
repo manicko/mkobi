@@ -72,5 +72,7 @@ class TestUnhandled500SecurityHeaders:
         """
         from mkobi.core.security_headers import build_security_headers
 
-        actual = {name.lower(): value for name, value in build_security_headers().items()}
+        actual = {
+            name.lower(): value for name, value in build_security_headers().items()
+        }
         assert actual == _EXPECTED_HEADERS

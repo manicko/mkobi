@@ -1,27 +1,34 @@
 """Tests for processing logs functionality."""
 
-import pytest
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import delete
 
-from mkobi.models.enums import GraphType, ProcessingStatus
-from mkobi.models.processing_logs import ProcessingLogFilter, ProcessingLogRead, ProcessingLogCreate
+from mkobi.data.storage.manager import StorageManager
+from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.models.graphs import Graph
+from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
-from mkobi.services.processing_log_service import ProcessingLogService, _validate_transition
+from mkobi.models.enums import GraphType, ProcessingStatus
+from mkobi.models.processing_logs import (
+    ProcessingLogCreate,
+    ProcessingLogFilter,
+    ProcessingLogRead,
+)
+from mkobi.services.processing_log_service import (
+    ProcessingLogService,
+    _validate_transition,
+)
+from mkobi.utils.exceptions import AppException, ErrorCode
 from mkobi.workers.data_worker import (
     cleanup_stale_processing_logs,
     mark_orphaned_uploaded_logs_failed,
 )
-from mkobi.db.models.processing_logs import ProcessingLog
-from mkobi.db.models.aggregated_data import AggregatedData
-from mkobi.db.models.dashboard import Dashboard
-from mkobi.db.models.graphs import Graph
-from mkobi.data.storage.manager import StorageManager
-from mkobi.utils.exceptions import AppException, ErrorCode
 
 
 class TestProcessingLogModelShape:
@@ -180,7 +187,9 @@ class TestProcessingLogRepository:
 
         # Clean up any existing logs with None dashboard_id for test isolation
         from sqlalchemy import delete
+
         from mkobi.db.models.processing_logs import ProcessingLog
+
         await async_db_session.execute(
             delete(ProcessingLog).where(ProcessingLog.dashboard_id.is_(None))
         )
@@ -213,7 +222,9 @@ class TestProcessingLogRepository:
 
         # Clean up any existing COMPLETED logs with None dashboard_id for test isolation
         from sqlalchemy import delete
+
         from mkobi.db.models.processing_logs import ProcessingLog
+
         await async_db_session.execute(
             delete(ProcessingLog).where(
                 ProcessingLog.status == ProcessingStatus.COMPLETED,
@@ -247,6 +258,7 @@ class TestProcessingLogService:
     def service(self, async_db_session):
         """Create service with repository."""
         from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+
         repo = ProcessingLogRepository()
         return ProcessingLogService(repo)
 
@@ -271,7 +283,9 @@ class TestProcessingLogService:
 
         # Update to completed
         result = await service.update_to_completed(
-            log.id, "All good", async_db_session,
+            log.id,
+            "All good",
+            async_db_session,
         )
 
         assert result is not None
@@ -298,7 +312,9 @@ class TestProcessingLogService:
         """Test getting filtered logs via service."""
         # Clean up any existing COMPLETED logs with None dashboard_id for test isolation
         from sqlalchemy import delete
+
         from mkobi.db.models.processing_logs import ProcessingLog
+
         await async_db_session.execute(
             delete(ProcessingLog).where(
                 ProcessingLog.status == ProcessingStatus.COMPLETED,
@@ -329,7 +345,9 @@ class TestProcessingLogService:
         assert test_logs[0].status == ProcessingStatus.COMPLETED
 
     @pytest.mark.asyncio
-    async def test_update_processing_log_with_finished_at(self, service, async_db_session):
+    async def test_update_processing_log_with_finished_at(
+        self, service, async_db_session
+    ):
         """Test update_processing_log with custom finished_at timestamp."""
         # Create a log and set to PROCESSING status for valid transition to COMPLETED
         log = await service.create_started_log(None, async_db_session)
@@ -356,7 +374,9 @@ class TestProcessingLogService:
         assert diff < 1.0, "finished_at should be close to the custom timestamp"
 
     @pytest.mark.asyncio
-    async def test_update_processing_log_invalid_finished_at(self, service, async_db_session):
+    async def test_update_processing_log_invalid_finished_at(
+        self, service, async_db_session
+    ):
         """Test update_processing_log with invalid finished_at format."""
         # Create a log and set to PROCESSING status for valid transition to COMPLETED
         log = await service.create_started_log(None, async_db_session)
@@ -388,6 +408,7 @@ class TestStaleProcessingCleanup:
 
         # Clean up any existing PROCESSING logs with None dashboard_id for test isolation
         from sqlalchemy import delete
+
         await async_db_session.execute(
             delete(ProcessingLog).where(
                 ProcessingLog.status == ProcessingStatus.PROCESSING,
@@ -406,7 +427,12 @@ class TestStaleProcessingCleanup:
         )
         # Manually set started_at to simulate old entry
         from sqlalchemy import update as sa_update
-        stmt = sa_update(ProcessingLog).where(ProcessingLog.id == stale_log.id).values({"started_at": old_time})
+
+        stmt = (
+            sa_update(ProcessingLog)
+            .where(ProcessingLog.id == stale_log.id)
+            .values({"started_at": old_time})
+        )
         await async_db_session.execute(stmt)
         await async_db_session.commit()
 
@@ -427,13 +453,18 @@ class TestStaleProcessingCleanup:
         )
 
         # Run cleanup with 30 minute timeout, passing the test session
-        await cleanup_stale_processing_logs(timeout_minutes=30, session=async_db_session)
+        await cleanup_stale_processing_logs(
+            timeout_minutes=30, session=async_db_session
+        )
 
         # Verify stale log is now FAILED
         updated_stale = await repo.get_by_id(stale_log.id, db=async_db_session)
         assert updated_stale is not None
         assert updated_stale.status == ProcessingStatus.FAILED
-        assert "Worker timeout" in updated_stale.message or updated_stale.message is not None
+        assert (
+            "Worker timeout" in updated_stale.message
+            or updated_stale.message is not None
+        )
 
         # Verify fresh log is still PROCESSING
         fresh = await repo.get_by_id(fresh_log.id, db=async_db_session)
@@ -452,7 +483,9 @@ class TestStaleProcessingCleanup:
 
         # Delete any stale entries from previous runs to ensure test isolation
         from sqlalchemy import delete
+
         from mkobi.db.models.processing_logs import ProcessingLog
+
         await async_db_session.execute(
             delete(ProcessingLog).where(
                 ProcessingLog.status == ProcessingStatus.PROCESSING,
@@ -470,7 +503,9 @@ class TestStaleProcessingCleanup:
         )
 
         # Run cleanup with test session
-        count = await cleanup_stale_processing_logs(timeout_minutes=30, session=async_db_session)
+        count = await cleanup_stale_processing_logs(
+            timeout_minutes=30, session=async_db_session
+        )
 
         assert count == 0, "Should have marked 0 entries as FAILED"
 
@@ -480,57 +515,39 @@ class TestStateTransitionValidation:
 
     def test_valid_transition_started_to_uploaded(self):
         """Test valid transition from STARTED to UPLOADED."""
-        _validate_transition(
-            ProcessingStatus.STARTED, ProcessingStatus.UPLOADED
-        )
+        _validate_transition(ProcessingStatus.STARTED, ProcessingStatus.UPLOADED)
 
     def test_valid_transition_started_to_failed(self):
         """Test valid transition from STARTED to FAILED."""
-        _validate_transition(
-            ProcessingStatus.STARTED, ProcessingStatus.FAILED
-        )
+        _validate_transition(ProcessingStatus.STARTED, ProcessingStatus.FAILED)
 
     def test_valid_transition_started_to_queued(self):
         """Test valid transition from STARTED to QUEUED."""
-        _validate_transition(
-            ProcessingStatus.STARTED, ProcessingStatus.QUEUED
-        )
+        _validate_transition(ProcessingStatus.STARTED, ProcessingStatus.QUEUED)
 
     def test_valid_transition_queued_to_processing(self):
         """Test valid transition from QUEUED to PROCESSING."""
-        _validate_transition(
-            ProcessingStatus.QUEUED, ProcessingStatus.PROCESSING
-        )
+        _validate_transition(ProcessingStatus.QUEUED, ProcessingStatus.PROCESSING)
 
     def test_valid_transition_uploaded_to_processing(self):
         """Test valid transition from UPLOADED to PROCESSING."""
-        _validate_transition(
-            ProcessingStatus.UPLOADED, ProcessingStatus.PROCESSING
-        )
+        _validate_transition(ProcessingStatus.UPLOADED, ProcessingStatus.PROCESSING)
 
     def test_valid_transition_uploaded_to_failed(self):
         """Test valid transition from UPLOADED to FAILED."""
-        _validate_transition(
-            ProcessingStatus.UPLOADED, ProcessingStatus.FAILED
-        )
+        _validate_transition(ProcessingStatus.UPLOADED, ProcessingStatus.FAILED)
 
     def test_valid_transition_processing_to_completed(self):
         """Test valid transition from PROCESSING to COMPLETED."""
-        _validate_transition(
-            ProcessingStatus.PROCESSING, ProcessingStatus.COMPLETED
-        )
+        _validate_transition(ProcessingStatus.PROCESSING, ProcessingStatus.COMPLETED)
 
     def test_valid_transition_processing_to_failed(self):
         """Test valid transition from PROCESSING to FAILED."""
-        _validate_transition(
-            ProcessingStatus.PROCESSING, ProcessingStatus.FAILED
-        )
+        _validate_transition(ProcessingStatus.PROCESSING, ProcessingStatus.FAILED)
 
     def test_same_status_transition_allowed(self):
         """Test that same status transition is allowed (no-op)."""
-        _validate_transition(
-            ProcessingStatus.STARTED, ProcessingStatus.STARTED
-        )
+        _validate_transition(ProcessingStatus.STARTED, ProcessingStatus.STARTED)
 
     def test_invalid_transition_completed_to_processing(self):
         """Test that COMPLETED -> PROCESSING is blocked."""
@@ -544,25 +561,19 @@ class TestStateTransitionValidation:
     def test_invalid_transition_completed_to_failed(self):
         """Test that COMPLETED -> FAILED is blocked."""
         with pytest.raises(AppException) as exc_info:
-            _validate_transition(
-                ProcessingStatus.COMPLETED, ProcessingStatus.FAILED
-            )
+            _validate_transition(ProcessingStatus.COMPLETED, ProcessingStatus.FAILED)
         assert exc_info.value.code == ErrorCode.INVALID_TRANSITION
 
     def test_invalid_transition_failed_to_completed(self):
         """Test that FAILED -> COMPLETED is blocked."""
         with pytest.raises(AppException) as exc_info:
-            _validate_transition(
-                ProcessingStatus.FAILED, ProcessingStatus.COMPLETED
-            )
+            _validate_transition(ProcessingStatus.FAILED, ProcessingStatus.COMPLETED)
         assert exc_info.value.code == ErrorCode.INVALID_TRANSITION
 
     def test_invalid_transition_started_to_processing(self):
         """Test that STARTED -> PROCESSING is blocked (must go through UPLOADED)."""
         with pytest.raises(AppException) as exc_info:
-            _validate_transition(
-                ProcessingStatus.STARTED, ProcessingStatus.PROCESSING
-            )
+            _validate_transition(ProcessingStatus.STARTED, ProcessingStatus.PROCESSING)
         assert exc_info.value.code == ErrorCode.INVALID_TRANSITION
 
     def test_invalid_transition_queued_to_failed(self):
@@ -573,25 +584,19 @@ class TestStateTransitionValidation:
         transition map.
         """
         with pytest.raises(AppException) as exc_info:
-            _validate_transition(
-                ProcessingStatus.QUEUED, ProcessingStatus.FAILED
-            )
+            _validate_transition(ProcessingStatus.QUEUED, ProcessingStatus.FAILED)
         assert exc_info.value.code == ErrorCode.INVALID_TRANSITION
 
     def test_invalid_transition_queued_to_completed(self):
         """Test that QUEUED -> COMPLETED is blocked (must go through PROCESSING)."""
         with pytest.raises(AppException) as exc_info:
-            _validate_transition(
-                ProcessingStatus.QUEUED, ProcessingStatus.COMPLETED
-            )
+            _validate_transition(ProcessingStatus.QUEUED, ProcessingStatus.COMPLETED)
         assert exc_info.value.code == ErrorCode.INVALID_TRANSITION
 
     def test_invalid_transition_started_to_completed(self):
         """Test that STARTED -> COMPLETED is blocked (must go through PROCESSING)."""
         with pytest.raises(AppException) as exc_info:
-            _validate_transition(
-                ProcessingStatus.STARTED, ProcessingStatus.COMPLETED
-            )
+            _validate_transition(ProcessingStatus.STARTED, ProcessingStatus.COMPLETED)
         assert exc_info.value.code == ErrorCode.INVALID_TRANSITION
 
     @pytest.mark.asyncio
@@ -634,9 +639,9 @@ class TestDurableProcessingTransitions:
         """
         import polars as pl
 
-        from mkobi.workers.data_worker import _process_csv_file_async
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.workers.data_worker import _process_csv_file_async
 
         task_id = uuid4()
         task_file = tmp_path / f"{task_id}.csv"
@@ -699,8 +704,9 @@ class TestDurableProcessingTransitions:
             await probe()
             return inserted
 
-        with patch.object(CSVLoader, "load_csv", return_value=valid_frame), patch.object(
-            StorageManager, "save_aggregates", new=save_then_probe
+        with (
+            patch.object(CSVLoader, "load_csv", return_value=valid_frame),
+            patch.object(StorageManager, "save_aggregates", new=save_then_probe),
         ):
             await _process_csv_file_async(
                 file_path_str=str(task_file),
@@ -727,9 +733,9 @@ class TestDurableProcessingTransitions:
         """COMPLETED and its aggregate rows are visible together afterwards."""
         import polars as pl
 
-        from mkobi.workers.data_worker import _process_csv_file_async
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.workers.data_worker import _process_csv_file_async
 
         task_id = uuid4()
         task_file = tmp_path / f"{task_id}.csv"
@@ -814,7 +820,7 @@ class TestDurableProcessingTransitions:
         transaction has exited. The failure is classified as PROCESSING_FAILED
         and no aggregates are persisted.
         """
-        from mkobi.workers.data_worker import _process_csv_file_async, CSVLoader
+        from mkobi.workers.data_worker import CSVLoader, _process_csv_file_async
 
         task_id = uuid4()
         failed_dashboard_id = uuid4()
@@ -837,9 +843,12 @@ class TestDurableProcessingTransitions:
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
 
         raised: BaseException | None = None
-        with patch.object(CSVLoader, "load_csv", return_value=valid_frame), patch(
-            "mkobi.workers.data_worker._store_aggregates",
-            new=AsyncMock(side_effect=RuntimeError("forced failure")),
+        with (
+            patch.object(CSVLoader, "load_csv", return_value=valid_frame),
+            patch(
+                "mkobi.workers.data_worker._store_aggregates",
+                new=AsyncMock(side_effect=RuntimeError("forced failure")),
+            ),
         ):
             try:
                 await _process_csv_file_async(
@@ -917,9 +926,7 @@ class TestDurableProcessingTransitions:
             .values(status=ProcessingStatus.PROCESSING, started_at=old_time)
         )
         await async_db_session.commit()
-        await cleanup_stale_processing_logs(
-            timeout_minutes=1, session=async_db_session
-        )
+        await cleanup_stale_processing_logs(timeout_minutes=1, session=async_db_session)
         refreshed = await ProcessingLogRepository().get_by_id(
             task_id, db=async_db_session
         )
@@ -951,11 +958,12 @@ class TestCompletionMessageSurvivesWarningTruncation:
         prefix, the message is exactly the cap length, and the truncation marker
         is present so a reader knows the summary was shortened.
         """
+        from sqlalchemy import update as sa_update
+
         from mkobi.workers.data_worker import (
             PROCESSING_LOG_MESSAGE_MAX_LENGTH,
             _compose_completion_message,
         )
-        from sqlalchemy import update as sa_update
 
         task_id = uuid4()
         await async_db_session.execute(
@@ -985,9 +993,7 @@ class TestCompletionMessageSurvivesWarningTruncation:
             .values(status=ProcessingStatus.COMPLETED, message=composed)
         )
         await async_db_session.commit()
-        stored = await ProcessingLogRepository().get_by_id(
-            task_id, db=async_db_session
-        )
+        stored = await ProcessingLogRepository().get_by_id(task_id, db=async_db_session)
         assert stored is not None
         assert stored.message is not None
         # The sentence is intact as the prefix -- not displaced, not mangled.

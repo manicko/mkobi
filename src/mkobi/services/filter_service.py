@@ -32,7 +32,9 @@ class FilterService(IFilterService):
     Uses injected FilterRepository for data access.
     """
 
-    def __init__(self, filter_repo: IFilterRepository, guard: ManagedDashboardGuard | None = None) -> None:
+    def __init__(
+        self, filter_repo: IFilterRepository, guard: ManagedDashboardGuard | None = None
+    ) -> None:
         """Initialize service with injected repository.
 
         Args:
@@ -307,7 +309,7 @@ class FilterService(IFilterService):
             logger.error("Filter name too long: %s (length: %s)", name, len(name))
             raise ValueError("Filter name must not exceed 255 characters")
 
-        if not re.match(r'^[a-zA-Zа-яА-Я0-9\s\-_.]+$', name):
+        if not re.match(r"^[a-zA-Zа-яА-Я0-9\s\-_.]+$", name):
             logger.error("Invalid characters in filter name: %s", name)
             raise ValueError(
                 "Filter name can only contain letters, digits, "
@@ -331,12 +333,8 @@ class FilterService(IFilterService):
             logger.error("Filter config cannot be empty")
             raise ValueError("Filter config cannot be empty")
 
-        if 'field' not in config:
+        if "field" not in config:
             logger.error("Filter config missing required field 'field'")
             raise ValueError(
-                "Filter config must contain 'field' "
-                "specifying the field to filter"
+                "Filter config must contain 'field' specifying the field to filter"
             )
-
-
-

@@ -28,9 +28,7 @@ _MIN_MODULES = 85
 def _modules() -> list[Path]:
     """Return every ``.py`` file under ``tests/``, excluding ``__pycache__``."""
     return sorted(
-        path
-        for path in _TESTS_DIR.rglob("*.py")
-        if "__pycache__" not in path.parts
+        path for path in _TESTS_DIR.rglob("*.py") if "__pycache__" not in path.parts
     )
 
 

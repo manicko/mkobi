@@ -9,38 +9,38 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
-from mkobi.models.user import (
-    UserBase,
-    UserCreate,
-    UserRead,
-    UserDB,
-    UserUpdate,
-)
-from mkobi.models.enums import UserRole, DashboardPermission, GraphType, FilterType
-from mkobi.models.dashboard import (
-    DashboardConfig,
-    DashboardCreate,
-    DashboardRead,
-    DashboardUpdate,
-    DashboardSummary,
-)
-from mkobi.models.dashboard_package import DashboardPackageApplyRequest
-from mkobi.models.data import (
-    DataUpload,
-    ProcessingConfig,
-    ProcessingResult,
-    AggregatedData,
+from mkobi.models.access import (
+    AccessCheck,
+    AccessGrant,
 )
 from mkobi.models.auth import (
+    ChangePasswordRequest,
     LoginRequest,
     Token,
     TokenData,
     TokenWithUser,
-    ChangePasswordRequest,
 )
-from mkobi.models.access import (
-    AccessCheck,
-    AccessGrant,
+from mkobi.models.dashboard import (
+    DashboardConfig,
+    DashboardCreate,
+    DashboardRead,
+    DashboardSummary,
+    DashboardUpdate,
+)
+from mkobi.models.dashboard_package import DashboardPackageApplyRequest
+from mkobi.models.data import (
+    AggregatedData,
+    DataUpload,
+    ProcessingConfig,
+    ProcessingResult,
+)
+from mkobi.models.enums import DashboardPermission, FilterType, GraphType, UserRole
+from mkobi.models.user import (
+    UserBase,
+    UserCreate,
+    UserDB,
+    UserRead,
+    UserUpdate,
 )
 
 
@@ -223,6 +223,7 @@ class TestDashboardModels:
     def test_dashboard_summary_with_permission(self):
         """Test DashboardSummary model includes permission field."""
         from datetime import datetime
+
         summary = DashboardSummary(
             id=uuid.UUID("550e8400-e29b-41d4-a716-446655440000"),
             name="Test Dashboard",
@@ -237,6 +238,7 @@ class TestDashboardModels:
     def test_dashboard_summary_permission_serialization(self):
         """Test DashboardSummary permission field serializes correctly."""
         from datetime import datetime
+
         summary = DashboardSummary(
             id=uuid.UUID("550e8400-e29b-41d4-a716-446655440000"),
             name="Test Dashboard",
@@ -322,18 +324,26 @@ class TestDataModels:
 
     def test_processing_config_valid(self):
         """Test valid processing configuration."""
-        from mkobi.models.transformation_configs import (
-            AggregationConfig,
-            FilterConfig,
-        )
         from mkobi.models.enums import (
             AggregationFunctionEnum,
             FilterOperatorEnum,
         )
-        
+        from mkobi.models.transformation_configs import (
+            AggregationConfig,
+            FilterConfig,
+        )
+
         config = ProcessingConfig(
-            filters=[FilterConfig(column="year", operator=FilterOperatorEnum.GTE, value=2020)],
-            aggregations=[AggregationConfig(column="revenue", function=AggregationFunctionEnum.SUM, alias="total_revenue")],
+            filters=[
+                FilterConfig(column="year", operator=FilterOperatorEnum.GTE, value=2020)
+            ],
+            aggregations=[
+                AggregationConfig(
+                    column="revenue",
+                    function=AggregationFunctionEnum.SUM,
+                    alias="total_revenue",
+                )
+            ],
             groupby=["category", "region"],
         )
         assert len(config.filters) == 1

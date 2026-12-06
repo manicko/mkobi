@@ -44,13 +44,15 @@ class TestDashboardRebuildLockKey:
 
     def test_key_is_distinct_for_different_dashboards(self):
         """Different UUIDs must yield different keys."""
-        assert dashboard_rebuild_lock_key(uuid4()) != dashboard_rebuild_lock_key(uuid4())
+        assert dashboard_rebuild_lock_key(uuid4()) != dashboard_rebuild_lock_key(
+            uuid4()
+        )
 
     def test_key_is_within_signed_int64_range(self):
         """An out-of-range key is a hard asyncpg ``DataError``, not a truncation."""
         for _ in range(64):
             key = dashboard_rebuild_lock_key(uuid4())
-            assert -2**63 <= key <= 2**63 - 1
+            assert -(2**63) <= key <= 2**63 - 1
 
 
 class TestAdminPopulationLockKey:
@@ -204,7 +206,9 @@ class TestRebuildLockExclusion:
                 await acquire_dashboard_rebuild_lock(
                     waiter, dashboard_id, task_id=None, timeout_ms=300
                 )
-            assert getattr(exc_info.value.orig, "sqlstate", None) == LOCK_TIMEOUT_SQLSTATE
+            assert (
+                getattr(exc_info.value.orig, "sqlstate", None) == LOCK_TIMEOUT_SQLSTATE
+            )
             # The failed waiter must not have disturbed the holder.
             assert await self._holder_still_locks(async_session_maker, dashboard_id)
         finally:
@@ -243,9 +247,7 @@ class TestRebuildLockExclusion:
         """
         holder = await self._acquire(async_session_maker, uuid4())
         try:
-            waiter = await self._acquire(
-                async_session_maker, uuid4(), timeout_ms=500
-            )
+            waiter = await self._acquire(async_session_maker, uuid4(), timeout_ms=500)
             await waiter.rollback()
             await waiter.close()
         finally:
@@ -347,7 +349,9 @@ class TestLockTimeoutDoesNotLeak:
                 await acquire_dashboard_rebuild_lock(
                     waiter, dashboard_id, task_id=None, timeout_ms=300
                 )
-            assert getattr(exc_info.value.orig, "sqlstate", None) == LOCK_TIMEOUT_SQLSTATE
+            assert (
+                getattr(exc_info.value.orig, "sqlstate", None) == LOCK_TIMEOUT_SQLSTATE
+            )
         finally:
             await waiter.rollback()
             await holder.rollback()
@@ -374,15 +378,20 @@ class TestLockTimeoutDoesNotLeak:
 async def test_managed_guard_explicit_timeout_and_legacy_default(async_session_maker):
     from mkobi.config import get_config
     from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
     guard = ManagedDashboardGuard()
     identity = uuid4()
     async with async_session_maker() as db:
-        await guard.lock_dashboard(identity, db, authorize=False, timeout_ms=5000, load_relationships=False)
+        await guard.lock_dashboard(
+            identity, db, authorize=False, timeout_ms=5000, load_relationships=False
+        )
         assert await db.scalar(text("SELECT current_setting('lock_timeout')")) == "5s"
         await db.rollback()
         await guard.lock_dashboard(identity, db, authorize=False)
         milliseconds = get_config().database.lock_timeout_ms
-        actual = await db.scalar(text("SELECT current_setting('lock_timeout')::interval"))
+        actual = await db.scalar(
+            text("SELECT current_setting('lock_timeout')::interval")
+        )
         assert actual.total_seconds() == milliseconds / 1000
         await db.rollback()
 
@@ -390,14 +399,21 @@ async def test_managed_guard_explicit_timeout_and_legacy_default(async_session_m
 @pytest.mark.asyncio
 async def test_managed_guard_contended_wait_honors_explicit_bound(async_session_maker):
     import time
+
     from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
     identity = uuid4()
     async with async_session_maker() as holder, async_session_maker() as waiting:
         await acquire_dashboard_rebuild_lock(holder, identity)
         started = time.monotonic()
         with pytest.raises(DBAPIError):
-            await ManagedDashboardGuard().lock_dashboard(identity, waiting, authorize=False,
-                timeout_ms=5000, load_relationships=False)
+            await ManagedDashboardGuard().lock_dashboard(
+                identity,
+                waiting,
+                authorize=False,
+                timeout_ms=5000,
+                load_relationships=False,
+            )
         elapsed = time.monotonic() - started
         assert 4.8 <= elapsed < 8
         await waiting.rollback()

@@ -41,8 +41,8 @@ from sqlalchemy import (
     Integer,
     Select,
     String,
-    any_,
     and_,
+    any_,
     bindparam,
     case,
     cast,
@@ -75,12 +75,20 @@ _AUDIENCE = "audience"
 _CATEGORY = "category"
 _ADVERTISER = "advertiser"
 _DURATION = "duration_seconds"
-_MEASURE_KEYS = frozenset(
-    {"RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"}
-)
-_PROFILE_SEGMENT_KEYS = frozenset(
-    {"duration_seconds", "ad_type", "distribution", "prime_status", "position", "channel"}
-)
+_MEASURE_KEYS = frozenset({
+    "RtgPerSum",
+    "StandRtgPerSum",
+    "SalesRtgPerSum",
+    "StandSalesRtgPerSum",
+})
+_PROFILE_SEGMENT_KEYS = frozenset({
+    "duration_seconds",
+    "ad_type",
+    "distribution",
+    "prime_status",
+    "position",
+    "channel",
+})
 #: The distinct-text vocabularies the grouped option pass can compute.
 _OPTION_VOCABULARY_KEYS = frozenset({_CATEGORY, _AUDIENCE, _ADVERTISER, _BRAND, "year"})
 
@@ -265,7 +273,9 @@ class DashboardQueryRepository:
         """
         if measure not in _MEASURE_KEYS:
             raise ValueError(f"Unsupported measure: {measure}")
-        return cast(Model.metrics[COVERAGE_KEY]["measures"][measure]["observed"].astext, Integer)
+        return cast(
+            Model.metrics[COVERAGE_KEY]["measures"][measure]["observed"].astext, Integer
+        )
 
     @staticmethod
     def _measure_coverage_available(measure: str) -> Any:
@@ -285,7 +295,10 @@ class DashboardQueryRepository:
         """
         value = self._measure_value(measure)
         observed = case(
-            (self._measure_coverage_available(measure), self._measure_observed(measure)),
+            (
+                self._measure_coverage_available(measure),
+                self._measure_observed(measure),
+            ),
             else_=literal(0),
         )
         return value, observed
@@ -326,7 +339,9 @@ class DashboardQueryRepository:
 
     @staticmethod
     def _bound_civil_date(
-        value: date, *, finite: bool,
+        value: date,
+        *,
+        finite: bool,
     ) -> date | ColumnElement[date]:
         # asyncpg maps the Python endpoint dates to PostgreSQL infinities.
         if finite and value in (date.min, date.max):
@@ -334,8 +349,12 @@ class DashboardQueryRepository:
         return value
 
     def row_conditions(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        *, finite_date_bounds: bool = False,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        *,
+        finite_date_bounds: bool = False,
     ) -> list[Any]:
         """Equality/list/period predicates with every client value bound.
 
@@ -355,9 +374,15 @@ class DashboardQueryRepository:
         if scope.category is not None:
             conditions.append(Model.dims[_CATEGORY].astext == scope.category)
         if scope.entity_scope and scope.entity_scope.category_ids:
-            conditions.append(_matches_values(Model.dims[_CATEGORY].astext, tuple(scope.entity_scope.category_ids)))
+            conditions.append(
+                _matches_values(
+                    Model.dims[_CATEGORY].astext, tuple(scope.entity_scope.category_ids)
+                )
+            )
         if scope.advertisers:
-            conditions.append(_matches_values(Model.dims[_ADVERTISER].astext, scope.advertisers))
+            conditions.append(
+                _matches_values(Model.dims[_ADVERTISER].astext, scope.advertisers)
+            )
         finite_date_bounds = finite_date_bounds or (
             scope.entity_scope is not None and scope.profile_year is not None
         )
@@ -379,14 +404,20 @@ class DashboardQueryRepository:
             if not selected:
                 return kind
             return case(
-                (_matches_values(self._entity_value(scope.entity_scope), selected), kind),
+                (
+                    _matches_values(self._entity_value(scope.entity_scope), selected),
+                    kind,
+                ),
                 else_=literal(DashboardQueryGroupKind.OTHERS.value),
             )
         brand = Model.dims[_BRAND].astext
         if not scope.display_brands:
             return literal(DashboardQueryGroupKind.OTHERS.value)
         return case(
-            (_matches_values(brand, scope.display_brands), literal(DashboardQueryGroupKind.BRAND.value)),
+            (
+                _matches_values(brand, scope.display_brands),
+                literal(DashboardQueryGroupKind.BRAND.value),
+            ),
             else_=literal(DashboardQueryGroupKind.OTHERS.value),
         )
 
@@ -411,13 +442,21 @@ class DashboardQueryRepository:
 
     @staticmethod
     def _entity_value(scope: QueryEntityScope) -> Any:
-        key = _BRAND if scope.dimension_mode == DashboardQueryDimensionMode.BRAND else _ADVERTISER
+        key = (
+            _BRAND
+            if scope.dimension_mode == DashboardQueryDimensionMode.BRAND
+            else _ADVERTISER
+        )
         return Model.dims[key].astext
 
     def _filtered_relation(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
         extra_columns: dict[str, Any] | None = None,
-        *, finite_date_bounds: bool = False,
+        *,
+        finite_date_bounds: bool = False,
     ) -> Any:
         """Eligible rows carrying typed date, group kind/value and the measure.
 
@@ -437,7 +476,10 @@ class DashboardQueryRepository:
         for name, expression in (extra_columns or {}).items():
             columns.append(expression.label(name))
         conditions = self.row_conditions(
-            graph_id, dashboard_id, scope, finite_date_bounds=finite_date_bounds,
+            graph_id,
+            dashboard_id,
+            scope,
+            finite_date_bounds=finite_date_bounds,
         )
         return select(*columns).where(*conditions).subquery()
 
@@ -483,7 +525,9 @@ class DashboardQueryRepository:
         """
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
-            graph_id, dashboard_id, scope,
+            graph_id,
+            dashboard_id,
+            scope,
             extra_columns={
                 "measure_observed": observed,
                 "fact_count": self._row_fact_count(),
@@ -508,8 +552,12 @@ class DashboardQueryRepository:
         )
 
     async def _count_and_fetch(
-        self, query: Select[Any], budget: int, db: AsyncSession,
-        *, all_columns: bool = False,
+        self,
+        query: Select[Any],
+        budget: int,
+        db: AsyncSession,
+        *,
+        all_columns: bool = False,
     ) -> tuple[int, Sequence[Any]]:
         """Count the complete final relation, then fetch it only when it fits.
 
@@ -517,9 +565,12 @@ class DashboardQueryRepository:
         reduction reads the observation counts beside its values; without it the
         bounded transfer executes the statement exactly as it was built.
         """
-        count = int(await db.scalar(
-            select(func.count()).select_from(query.order_by(None).subquery())
-        ) or 0)
+        count = int(
+            await db.scalar(
+                select(func.count()).select_from(query.order_by(None).subquery())
+            )
+            or 0
+        )
         if count == 0 or count > budget:
             return count, []
         rows = await db.execute(query.limit(budget))
@@ -529,8 +580,12 @@ class DashboardQueryRepository:
         return count, fetched
 
     async def market_entity_rank(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list[str]]:
         """Count named groups and return their IDs in global volume order when bounded.
 
@@ -547,7 +602,8 @@ class DashboardQueryRepository:
             .where(typed.c.group_value.is_not(None))
             .group_by(named_value)
             .order_by(
-                func.sum(typed.c.measure_value).desc().nulls_last(), named_value,
+                func.sum(typed.c.measure_value).desc().nulls_last(),
+                named_value,
             )
         )
         count, rows = await self._count_and_fetch(query, budget, db)
@@ -555,15 +611,24 @@ class DashboardQueryRepository:
         return count, [f"{mode}:{row.group_value}" for row in rows]
 
     async def annual_totals(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list[AnnualTotal]]:
         """Count and bound the complete G01/G03 annual display-group relation."""
         relation = self._annual_relation(graph_id, dashboard_id, scope)
         count, rows = await self._count_and_fetch(
             select(relation).order_by(
-                relation.c.year, relation.c.group_kind, relation.c.group_value,
-            ), budget, db, all_columns=True,
+                relation.c.year,
+                relation.c.group_kind,
+                relation.c.group_value,
+            ),
+            budget,
+            db,
+            all_columns=True,
         )
         return count, [
             AnnualTotal(
@@ -574,8 +639,12 @@ class DashboardQueryRepository:
         ]
 
     async def annual_shares(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list[AnnualShare]]:
         """Count/fetch G02 groups with their complete eligible-year totals.
 
@@ -586,81 +655,131 @@ class DashboardQueryRepository:
         a second, independent year reduction.
         """
         annual = self._annual_relation(graph_id, dashboard_id, scope)
-        query = (
-            select(
-                annual,
-                func.sum(annual.c.total).over(partition_by=annual.c.year).label("year_total"),
-                func.sum(annual.c.observed_facts).over(
-                    partition_by=annual.c.year
-                ).label("year_observed"),
-            )
-            .order_by(annual.c.year, annual.c.group_kind, annual.c.group_value)
-        )
+        query = select(
+            annual,
+            func
+            .sum(annual.c.total)
+            .over(partition_by=annual.c.year)
+            .label("year_total"),
+            func
+            .sum(annual.c.observed_facts)
+            .over(partition_by=annual.c.year)
+            .label("year_observed"),
+        ).order_by(annual.c.year, annual.c.group_kind, annual.c.group_value)
         count, rows = await self._count_and_fetch(query, budget, db, all_columns=True)
         return count, [
             AnnualShare(
                 row=(
-                    int(r.year), r.group_kind, r.group_value,
-                    _measure_total(r.total), _measure_total(r.year_total),
+                    int(r.year),
+                    r.group_kind,
+                    r.group_value,
+                    _measure_total(r.total),
+                    _measure_total(r.year_total),
                 ),
                 coverage=_observed_bucket(r),
                 denominator=_observed_bucket(
-                    r, observed="year_observed", value="year_total", facts="bucket_facts",
+                    r,
+                    observed="year_observed",
+                    value="year_total",
+                    facts="bucket_facts",
                 ),
             )
             for r in rows
         ]
 
     async def comparable_ytd_bounds(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        db: AsyncSession,
     ) -> tuple[date | None, date | None]:
         """Find eligible dates in the global interval before the display fold."""
         day = self._typed_date()
-        conditions = self.row_conditions(graph_id, dashboard_id, scope, finite_date_bounds=True)
-        bounds = (await db.execute(select(func.min(day), func.max(day)).where(*conditions))).one()
+        conditions = self.row_conditions(
+            graph_id, dashboard_id, scope, finite_date_bounds=True
+        )
+        bounds = (
+            await db.execute(select(func.min(day), func.max(day)).where(*conditions))
+        ).one()
         return bounds[0], bounds[1]
 
     async def comparable_ytd_totals(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        first_year: int, cutoff: date, budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        first_year: int,
+        cutoff: date,
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list[tuple[int, str, str | None, float | None, date, date]]]:
         """Count and bound year/group totals with each year's observed bounds."""
         window_scope = RowScope(
-            audience=scope.audience, measure=scope.measure, entity_scope=scope.entity_scope,
-            date_start=date(first_year, 1, 1), date_end=cutoff,
+            audience=scope.audience,
+            measure=scope.measure,
+            entity_scope=scope.entity_scope,
+            date_start=date(first_year, 1, 1),
+            date_end=cutoff,
         )
-        typed = self._filtered_relation(graph_id, dashboard_id, window_scope, finite_date_bounds=True)
+        typed = self._filtered_relation(
+            graph_id, dashboard_id, window_scope, finite_date_bounds=True
+        )
         year = extract("year", typed.c.typed_date)
         month = extract("month", typed.c.typed_date)
         day = extract("day", typed.c.typed_date)
         grouped = (
             select(
-                year.label("year"), typed.c.group_kind, typed.c.group_value,
+                year.label("year"),
+                typed.c.group_kind,
+                typed.c.group_value,
                 func.sum(typed.c.measure_value).label("total"),
                 func.min(typed.c.typed_date).label("first_day"),
                 func.max(typed.c.typed_date).label("last_day"),
             )
-            .where(or_(month < cutoff.month, and_(month == cutoff.month, day <= cutoff.day)))
+            .where(
+                or_(
+                    month < cutoff.month, and_(month == cutoff.month, day <= cutoff.day)
+                )
+            )
             .group_by(year, typed.c.group_kind, typed.c.group_value)
             .subquery()
         )
         query = select(
-            grouped.c.year, grouped.c.group_kind, grouped.c.group_value, grouped.c.total,
-            func.min(grouped.c.first_day).over(partition_by=grouped.c.year).label("observed_start"),
-            func.max(grouped.c.last_day).over(partition_by=grouped.c.year).label("observed_end"),
+            grouped.c.year,
+            grouped.c.group_kind,
+            grouped.c.group_value,
+            grouped.c.total,
+            func
+            .min(grouped.c.first_day)
+            .over(partition_by=grouped.c.year)
+            .label("observed_start"),
+            func
+            .max(grouped.c.last_day)
+            .over(partition_by=grouped.c.year)
+            .label("observed_end"),
         ).order_by(grouped.c.year, grouped.c.group_kind, grouped.c.group_value)
         count, rows = await self._count_and_fetch(query, budget, db)
         return count, [
             (
-                int(row.year), row.group_kind, row.group_value, _measure_total(row.total),
-                row.observed_start, row.observed_end,
+                int(row.year),
+                row.group_kind,
+                row.group_value,
+                _measure_total(row.total),
+                row.observed_start,
+                row.observed_end,
             )
             for row in rows
         ]
 
     async def comparable_ytd_census(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        first_year: int, cutoff: date, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        first_year: int,
+        cutoff: date,
+        db: AsyncSession,
     ) -> tuple[int, int, bool]:
         """Source-fact census over the same comparable YTD window as the totals.
 
@@ -672,12 +791,17 @@ class DashboardQueryRepository:
         chart's coverage stays correct when the row budget refuses the buckets.
         """
         window_scope = RowScope(
-            audience=scope.audience, measure=scope.measure, entity_scope=scope.entity_scope,
-            date_start=date(first_year, 1, 1), date_end=cutoff,
+            audience=scope.audience,
+            measure=scope.measure,
+            entity_scope=scope.entity_scope,
+            date_start=date(first_year, 1, 1),
+            date_end=cutoff,
         )
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
-            graph_id, dashboard_id, window_scope,
+            graph_id,
+            dashboard_id,
+            window_scope,
             extra_columns={
                 "measure_observed": observed,
                 "fact_count": self._row_fact_count(),
@@ -686,16 +810,24 @@ class DashboardQueryRepository:
         )
         month = extract("month", typed.c.typed_date)
         day = extract("day", typed.c.typed_date)
-        row = (await db.execute(
-            select(
-                func.sum(typed.c.fact_count).label("facts"),
-                func.sum(typed.c.measure_observed).label("observed"),
-                func.bool_or(typed.c.row_covered).label("covered"),
-                func.count().label("rows"),
-            ).where(or_(month < cutoff.month, and_(month == cutoff.month, day <= cutoff.day)))
-        )).one()
+        row = (
+            await db.execute(
+                select(
+                    func.sum(typed.c.fact_count).label("facts"),
+                    func.sum(typed.c.measure_observed).label("observed"),
+                    func.bool_or(typed.c.row_covered).label("covered"),
+                    func.count().label("rows"),
+                ).where(
+                    or_(
+                        month < cutoff.month,
+                        and_(month == cutoff.month, day <= cutoff.day),
+                    )
+                )
+            )
+        ).one()
         covered_rows = (
-            bool(row.covered) if int(row.rows or 0) > 0
+            bool(row.covered)
+            if int(row.rows or 0) > 0
             else await self._graph_is_covered(dashboard_id, graph_id, db)
         )
         return int(row.facts or 0), int(row.observed or 0), covered_rows
@@ -703,13 +835,19 @@ class DashboardQueryRepository:
     # --- Weekly comparison (G04) --------------------------------------------
 
     async def weekly_current(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        budget: int, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        budget: int,
+        db: AsyncSession,
     ) -> tuple[int, list[WeeklyTotal]]:
         """Count current ISO-year/week/group buckets before bounded transfer."""
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
-            graph_id, dashboard_id, scope,
+            graph_id,
+            dashboard_id,
+            scope,
             extra_columns={
                 "measure_observed": observed,
                 "fact_count": self._row_fact_count(),
@@ -719,7 +857,8 @@ class DashboardQueryRepository:
         iso_week = extract("week", typed.c.typed_date)
         query = (
             select(
-                iso_year.label("iso_year"), iso_week.label("iso_week"),
+                iso_year.label("iso_year"),
+                iso_week.label("iso_week"),
                 typed.c.group_kind.label("group_kind"),
                 typed.c.group_value.label("group_value"),
                 func.sum(typed.c.measure_value).label("total"),
@@ -734,7 +873,10 @@ class DashboardQueryRepository:
         return count, [
             WeeklyTotal(
                 row=(
-                    int(r.iso_year), int(r.iso_week), r.group_kind, r.group_value,
+                    int(r.iso_year),
+                    int(r.iso_week),
+                    r.group_kind,
+                    r.group_value,
                     _measure_total(r.total),
                 ),
                 coverage=_observed_bucket(r),
@@ -764,15 +906,16 @@ class DashboardQueryRepository:
             category=scope.category,
             advertisers=scope.advertisers,
             profile_year=None,
-            entity_scope=(scope.entity_scope.model_copy(update={"entity_ids": []})
-                          if scope.entity_scope is not None else None),
+            entity_scope=(
+                scope.entity_scope.model_copy(update={"entity_ids": []})
+                if scope.entity_scope is not None
+                else None
+            ),
         )
         typed = self._filtered_relation(graph_id, dashboard_id, prior_scope)
         iso_year = extract("isoyear", typed.c.typed_date)
         iso_week = extract("week", typed.c.typed_date)
-        wanted = [
-            and_(iso_year == y, iso_week == w) for y, w in sorted(set(iso_pairs))
-        ]
+        wanted = [and_(iso_year == y, iso_week == w) for y, w in sorted(set(iso_pairs))]
         rows = await db.execute(
             select(
                 iso_year.label("iso_year"),
@@ -823,7 +966,9 @@ class DashboardQueryRepository:
             raise ValueError(f"Unsupported segment key: {segment_key}")
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
-            graph_id, dashboard_id, scope,
+            graph_id,
+            dashboard_id,
+            scope,
             extra_columns={
                 "segment": self._segment_value(segment_key),
                 "measure_observed": observed,
@@ -845,47 +990,58 @@ class DashboardQueryRepository:
             .subquery()
         )
         group_partition = (grouped.c.group_kind, grouped.c.group_value)
-        query = (
-            select(
+        query = select(
+            grouped.c.group_kind,
+            grouped.c.group_value,
+            grouped.c.segment,
+            grouped.c.segment_total,
+            grouped.c.observed_facts,
+            grouped.c.bucket_facts,
+            grouped.c.covered,
+            func
+            .sum(grouped.c.segment_total)
+            .over(partition_by=group_partition)
+            .label("group_total"),
+            func
+            .sum(grouped.c.observed_facts)
+            .over(partition_by=group_partition)
+            .label("group_observed"),
+            func
+            .sum(grouped.c.bucket_facts)
+            .over(partition_by=group_partition)
+            .label("group_facts"),
+            func
+            .bool_or(grouped.c.covered)
+            .over(partition_by=group_partition)
+            .label("group_covered"),
+        ).order_by(grouped.c.group_kind, grouped.c.group_value, grouped.c.segment)
+        if rank_segments:
+            segment_volume = func.sum(grouped.c.segment_total).over(
+                partition_by=grouped.c.segment
+            )
+            query = query.order_by(None).order_by(
+                segment_volume.desc().nulls_last(),
+                grouped.c.segment.collate("C"),
                 grouped.c.group_kind,
                 grouped.c.group_value,
-                grouped.c.segment,
-                grouped.c.segment_total,
-                grouped.c.observed_facts,
-                grouped.c.bucket_facts,
-                grouped.c.covered,
-                func.sum(grouped.c.segment_total).over(
-                    partition_by=group_partition
-                ).label("group_total"),
-                func.sum(grouped.c.observed_facts).over(
-                    partition_by=group_partition
-                ).label("group_observed"),
-                func.sum(grouped.c.bucket_facts).over(
-                    partition_by=group_partition
-                ).label("group_facts"),
-                func.bool_or(grouped.c.covered).over(
-                    partition_by=group_partition
-                ).label("group_covered"),
-            )
-            .order_by(grouped.c.group_kind, grouped.c.group_value, grouped.c.segment)
-        )
-        if rank_segments:
-            segment_volume = func.sum(grouped.c.segment_total).over(partition_by=grouped.c.segment)
-            query = query.order_by(None).order_by(
-                segment_volume.desc().nulls_last(), grouped.c.segment.collate("C"),
-                grouped.c.group_kind, grouped.c.group_value,
             )
         count, rows = await self._count_and_fetch(query, budget, db)
         return count, [
             SegmentShare(
                 row=(
-                    r.group_kind, r.group_value, str(r.segment),
-                    _measure_total(r.segment_total), _measure_total(r.group_total),
+                    r.group_kind,
+                    r.group_value,
+                    str(r.segment),
+                    _measure_total(r.segment_total),
+                    _measure_total(r.group_total),
                 ),
                 coverage=_observed_bucket(r, value="segment_total"),
                 group=_observed_bucket(
-                    r, observed="group_observed", value="group_total",
-                    covered="group_covered", facts="group_facts",
+                    r,
+                    observed="group_observed",
+                    value="group_total",
+                    covered="group_covered",
+                    facts="group_facts",
                 ),
             )
             for r in rows
@@ -910,7 +1066,9 @@ class DashboardQueryRepository:
         if segment_key not in _PROFILE_SEGMENT_KEYS:
             raise ValueError(f"Unsupported segment key: {segment_key}")
         typed = self._filtered_relation(
-            graph_id, dashboard_id, scope,
+            graph_id,
+            dashboard_id,
+            scope,
             extra_columns={
                 "segment": self._segment_value(segment_key),
                 "fact_count": self._row_fact_count(),
@@ -928,8 +1086,7 @@ class DashboardQueryRepository:
                     ),
                 ).label("missing_facts"),
                 segmented.label("rendered_segments"),
-            )
-            .group_by(typed.c.group_kind, typed.c.group_value)
+            ).group_by(typed.c.group_kind, typed.c.group_value)
         )
         return {
             (r.group_kind, r.group_value): int(r.missing_facts or 0)
@@ -962,7 +1119,9 @@ class DashboardQueryRepository:
             raise ValueError("Unsupported duration family measure")
         raw_observed = self._measure_observed(raw_measure)
         standard_observed = self._measure_observed(standard_measure)
-        pair = Model.metrics[COVERAGE_KEY]["pairs"][_pair_key(raw_measure, standard_measure)]
+        pair = Model.metrics[COVERAGE_KEY]["pairs"][
+            _pair_key(raw_measure, standard_measure)
+        ]
         # Materialize the group kind/value columns once in a subquery: grouping
         # by the raw CASE expressions re-emits them with fresh bind markers, so
         # PostgreSQL cannot match them to the SELECT list and refuses the query.
@@ -1000,7 +1159,10 @@ class DashboardQueryRepository:
                     # A fact the family's own numeric dimension does not carry
                     # (a blank duration) is excluded from this ratio only.
                     func.sum(
-                        case((typed.c.duration.is_(None), typed.c.fact_count), else_=literal(0)),
+                        case(
+                            (typed.c.duration.is_(None), typed.c.fact_count),
+                            else_=literal(0),
+                        ),
                     ).label("missing_dimension"),
                     func.bool_or(typed.c.covered).label("covered"),
                 )
@@ -1028,21 +1190,34 @@ class DashboardQueryRepository:
         }
 
     async def latest_profile_year(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        db: AsyncSession,
     ) -> int | None:
         """Resolve the default year with one scalar over the complete row context."""
         year = await db.scalar(
-            select(func.max(extract("year", self._typed_date())))
-            .where(*self.row_conditions(
-                graph_id, dashboard_id, scope, finite_date_bounds=scope.entity_scope is not None,
-            ))
+            select(func.max(extract("year", self._typed_date()))).where(
+                *self.row_conditions(
+                    graph_id,
+                    dashboard_id,
+                    scope,
+                    finite_date_bounds=scope.entity_scope is not None,
+                )
+            )
         )
         return int(year) if year is not None else None
 
     async def scope_census(
-        self, graph_id: UUID, dashboard_id: UUID,
-        scope: RowScope | None, db: AsyncSession, *,
-        date_start: date | None = None, date_end: date | None = None,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope | None,
+        db: AsyncSession,
+        *,
+        date_start: date | None = None,
+        date_end: date | None = None,
     ) -> tuple[int, int, bool]:
         """The chart scope's source-fact population and its coverage state.
 
@@ -1075,25 +1250,29 @@ class DashboardQueryRepository:
             if date_start is not None:
                 start: Any = (
                     cast(literal(date_start.isoformat()), Date)
-                    if date_start in (date.min, date.max) else date_start
+                    if date_start in (date.min, date.max)
+                    else date_start
                 )
                 conditions.append(typed_day >= start)
             if date_end is not None:
                 end: Any = (
                     cast(literal(date_end.isoformat()), Date)
-                    if date_end in (date.min, date.max) else date_end
+                    if date_end in (date.min, date.max)
+                    else date_end
                 )
                 conditions.append(typed_day <= end)
         covered = Model.metrics[COVERAGE_KEY].is_not(None)
-        row = (await db.execute(
-            select(
-                func.sum(self._row_fact_count()).label("facts"),
-                func.sum(
-                    case((covered, self._row_fact_count()), else_=literal(0)),
-                ).label("covered_facts"),
-                func.count().label("rows"),
-            ).where(*conditions)
-        )).one()
+        row = (
+            await db.execute(
+                select(
+                    func.sum(self._row_fact_count()).label("facts"),
+                    func.sum(
+                        case((covered, self._row_fact_count()), else_=literal(0)),
+                    ).label("covered_facts"),
+                    func.count().label("rows"),
+                ).where(*conditions)
+            )
+        ).one()
         covered_rows = (
             int(row.covered_facts or 0) > 0
             if int(row.rows or 0) > 0
@@ -1102,7 +1281,10 @@ class DashboardQueryRepository:
         return (int(row.facts or 0), int(row.covered_facts or 0), covered_rows)
 
     async def _graph_is_covered(
-        self, dashboard_id: UUID, graph_id: UUID, db: AsyncSession,
+        self,
+        dashboard_id: UUID,
+        graph_id: UUID,
+        db: AsyncSession,
     ) -> bool:
         """Whether the graph holds at least one row that states coverage.
 
@@ -1111,7 +1293,8 @@ class DashboardQueryRepository:
         empty window while a fully legacy store keeps its legacy payload.
         """
         found = await db.scalar(
-            select(literal(1)).select_from(Model)
+            select(literal(1))
+            .select_from(Model)
             .where(
                 Model.dashboard_id == dashboard_id,
                 Model.graph_id == graph_id,
@@ -1126,61 +1309,110 @@ class DashboardQueryRepository:
     def _option_value_expression(self, dim_key: str) -> Any:
         """The allowlisted text expression one data-derived vocabulary selects."""
         if dim_key == "year":
-            return cast(extract("year", self._typed_date()), Model.dims[_DATE].astext.type)
+            return cast(
+                extract("year", self._typed_date()), Model.dims[_DATE].astext.type
+            )
         if dim_key == _AUDIENCE:
             return self._audience_key()
         return Model.dims[dim_key].astext
 
     def _option_row_conditions(
-        self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: RowScope,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        dim_key: str,
+        context: RowScope,
     ) -> list[Any]:
         """The eligibility predicate of one vocabulary's own option context."""
         return self.row_conditions(
-            graph_id, dashboard_id, context,
+            graph_id,
+            dashboard_id,
+            context,
             finite_date_bounds=dim_key == "year" and context.entity_scope is not None,
         )
 
     async def option_page(
-        self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: RowScope,
-        exclude_values: tuple[str, ...], selected_values: tuple[str, ...],
-        offset: int, limit: int, db: AsyncSession, *, search: str | None = None,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        dim_key: str,
+        context: RowScope,
+        exclude_values: tuple[str, ...],
+        selected_values: tuple[str, ...],
+        offset: int,
+        limit: int,
+        db: AsyncSession,
+        *,
+        search: str | None = None,
     ) -> tuple[int, list[str], list[str]]:
         """Return exact candidate count, SQL page and bounded selected membership."""
         if dim_key == "date":
             complete = await self._observed_bounds(graph_id, dashboard_id, context, db)
             candidates = [v for v in complete if v not in exclude_values]
-            return len(candidates), candidates[offset:offset + limit], [v for v in selected_values if v in complete]
+            return (
+                len(candidates),
+                candidates[offset : offset + limit],
+                [v for v in selected_values if v in complete],
+            )
         if dim_key not in _OPTION_VOCABULARY_KEYS:
             raise ValueError(f"Unsupported option dimension: {dim_key}")
         value = self._option_value_expression(dim_key)
-        conditions = self._option_row_conditions(graph_id, dashboard_id, dim_key, context)
+        conditions = self._option_row_conditions(
+            graph_id, dashboard_id, dim_key, context
+        )
         complete_relation = (
-            select(value.label("value")).distinct()
+            select(value.label("value"))
+            .distinct()
             .where(*conditions, value.is_not(None))
             .subquery()
         )
         candidates = select(complete_relation.c.value)
         if exclude_values:
-            candidates = candidates.where(~_matches_values(complete_relation.c.value, exclude_values))
+            candidates = candidates.where(
+                ~_matches_values(complete_relation.c.value, exclude_values)
+            )
         if search is not None:
-            candidates = candidates.where(complete_relation.c.value.icontains(search, autoescape=True))
-        count = int(await db.scalar(select(func.count()).select_from(candidates.subquery())) or 0)
+            candidates = candidates.where(
+                complete_relation.c.value.icontains(search, autoescape=True)
+            )
+        count = int(
+            await db.scalar(select(func.count()).select_from(candidates.subquery()))
+            or 0
+        )
         page = (
-            list(await db.scalars(candidates.order_by(complete_relation.c.value).offset(offset).limit(limit)))
-            if count > offset else []
+            list(
+                await db.scalars(
+                    candidates
+                    .order_by(complete_relation.c.value)
+                    .offset(offset)
+                    .limit(limit)
+                )
+            )
+            if count > offset
+            else []
         )
         valid = (
-            list(await db.scalars(
-                select(complete_relation.c.value)
-                .where(_matches_values(complete_relation.c.value, selected_values))
-                .order_by(complete_relation.c.value).limit(len(set(selected_values)))
-            )) if selected_values else []
+            list(
+                await db.scalars(
+                    select(complete_relation.c.value)
+                    .where(_matches_values(complete_relation.c.value, selected_values))
+                    .order_by(complete_relation.c.value)
+                    .limit(len(set(selected_values)))
+                )
+            )
+            if selected_values
+            else []
         )
         return count, page, valid
 
     async def option_vocabularies(
-        self, graph_id: UUID, dashboard_id: UUID, context: RowScope,
-        requests: Sequence[OptionVocabularyRequest], db: AsyncSession, *,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        context: RowScope,
+        requests: Sequence[OptionVocabularyRequest],
+        db: AsyncSession,
+        *,
         finite_date_bounds: bool,
     ) -> list[tuple[int, list[str], list[str]]]:
         """Serve several data-derived vocabularies from one scan of the option graph.
@@ -1209,13 +1441,20 @@ class DashboardQueryRepository:
                 raise ValueError(f"Unsupported option dimension: {request.dim_key}")
             expressions.append(self._option_value_expression(request.dim_key))
         lateral_values = lateral(
-            func.unnest(
+            func
+            .unnest(
                 array(expressions, type_=String()),
-                array([literal(index) for index in range(len(requests))], type_=Integer()),
-            ).table_valued("value", "control").render_derived()
+                array(
+                    [literal(index) for index in range(len(requests))], type_=Integer()
+                ),
+            )
+            .table_valued("value", "control")
+            .render_derived()
         )
         conditions = self.row_conditions(
-            graph_id, dashboard_id, context,
+            graph_id,
+            dashboard_id,
+            context,
             finite_date_bounds=finite_date_bounds,
         )
         rows = (
@@ -1234,19 +1473,26 @@ class DashboardQueryRepository:
             else_=literal(False),
         )
         candidates = select(
-            rows.c.control, rows.c.value, candidate.label("candidate"),
+            rows.c.control,
+            rows.c.value,
+            candidate.label("candidate"),
         ).subquery("option_candidates")
         windowed = select(
             candidates.c.control,
             candidates.c.value,
             candidates.c.candidate,
-            func.count().filter(candidates.c.candidate)
-            .over(partition_by=candidates.c.control).label("total_count"),
-            func.row_number()
+            func
+            .count()
+            .filter(candidates.c.candidate)
+            .over(partition_by=candidates.c.control)
+            .label("total_count"),
+            func
+            .row_number()
             .over(
                 partition_by=[candidates.c.control, candidates.c.candidate],
                 order_by=candidates.c.value,
-            ).label("rank"),
+            )
+            .label("rank"),
         ).subquery("option_window")
         page = or_(*[
             and_(
@@ -1262,12 +1508,16 @@ class DashboardQueryRepository:
                 windowed.c.control == index,
                 _matches_values(windowed.c.value, request.selected_values),
             )
-            for index, request in enumerate(requests) if request.selected_values
+            for index, request in enumerate(requests)
+            if request.selected_values
         ]
         statement = (
             select(
-                windowed.c.control, windowed.c.value,
-                windowed.c.candidate, windowed.c.total_count, windowed.c.rank,
+                windowed.c.control,
+                windowed.c.value,
+                windowed.c.candidate,
+                windowed.c.total_count,
+                windowed.c.rank,
                 page.label("in_page"),
             )
             .where(or_(windowed.c.rank == 1, page, *membership))
@@ -1287,21 +1537,28 @@ class DashboardQueryRepository:
             (
                 totals[index],
                 pages[index],
-                [value for value in dict.fromkeys(request.selected_values) if value in observed[index]],
+                [
+                    value
+                    for value in dict.fromkeys(request.selected_values)
+                    if value in observed[index]
+                ],
             )
             for index, request in enumerate(requests)
         ]
 
     @staticmethod
     def _option_candidate(
-        value: ColumnElement[Any], request: OptionVocabularyRequest,
+        value: ColumnElement[Any],
+        request: OptionVocabularyRequest,
     ) -> ColumnElement[bool]:
         """A value's candidate flag: not its own selection, matching any search."""
         candidate: Any = literal(True)
         if request.exclude_values:
             candidate = and_(candidate, ~_matches_values(value, request.exclude_values))
         if request.search is not None:
-            candidate = and_(candidate, value.icontains(request.search, autoescape=True))
+            candidate = and_(
+                candidate, value.icontains(request.search, autoescape=True)
+            )
         return candidate
 
     async def _observed_bounds(
@@ -1321,8 +1578,17 @@ class DashboardQueryRepository:
     # --- Scatter (G11) ------------------------------------------------------
 
     async def profile_scatter(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int, int, int, int], list[tuple[str, float, int, int, int, int]]]:
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        budget: int,
+        db: AsyncSession,
+    ) -> tuple[
+        int,
+        tuple[int, float, int, int, int, int],
+        list[tuple[str, float, int, int, int, int]],
+    ]:
         """Return visible count, market tuple, and points.
 
         Exactly one point per real entity **that has at least one observed
@@ -1343,8 +1609,10 @@ class DashboardQueryRepository:
         point transfer below is refused.
         """
         if (
-            scope.entity_scope is None or scope.profile_year is None
-            or scope.date_start is None or scope.date_end is None
+            scope.entity_scope is None
+            or scope.profile_year is None
+            or scope.date_start is None
+            or scope.date_end is None
         ):
             raise ValueError("Profile scatter requires a bounded structure scope")
         day = self._typed_date()
@@ -1385,13 +1653,17 @@ class DashboardQueryRepository:
                 func.sum(
                     case(
                         (
-                            and_(weeks.c.week_covered, weeks.c.week_rating_observed > 0),
+                            and_(
+                                weeks.c.week_covered, weeks.c.week_rating_observed > 0
+                            ),
                             literal(1),
                         ),
                         # A legacy week has no stored count, so its rating is an
                         # observation exactly when the week carried a value.
                         (
-                            and_(~weeks.c.week_covered, weeks.c.week_rating.is_not(None)),
+                            and_(
+                                ~weeks.c.week_covered, weeks.c.week_rating.is_not(None)
+                            ),
                             literal(1),
                         ),
                         else_=literal(0),
@@ -1410,7 +1682,9 @@ class DashboardQueryRepository:
             .subquery()
         )
         selected = tuple(scope.entity_scope.entity_ids)
-        visible = _matches_values(entities.c.entity, selected) if selected else literal(True)
+        visible = (
+            _matches_values(entities.c.entity, selected) if selected else literal(True)
+        )
         # A drawable point is a visible real entity that actually has an observed
         # selected-rating week; an entirely unrated entity is not drawn at all.
         in_scope = and_(visible, entities.c.rating_weeks > 0)
@@ -1418,40 +1692,52 @@ class DashboardQueryRepository:
         # the request scopes counts in the coverage population, including an
         # unrated one that contributes no point. It is an aggregate row, so the
         # population is available even when the chart truncates below.
-        summary = (await db.execute(select(
-            func.count().filter(in_scope).label("visible_count"),
-            func.count().label("entity_count"),
-            func.sum(entities.c.total_rating).label("market_rating"),
-            func.sum(entities.c.observed_weeks).label("market_weeks"),
-            func.sum(entities.c.rating_weeks).label("market_rating_weeks"),
-            func.sum(
-                case((visible, entities.c.entity_facts), else_=literal(0)),
-            ).label("scoped_facts"),
-            # The numerator over the same selected entities, so the truncated
-            # path can still state the exact pair without a partial payload.
-            func.sum(
-                case((visible, entities.c.rating_facts), else_=literal(0)),
-            ).label("scoped_observed"),
-        ).select_from(entities))).one()
+        summary = (
+            await db.execute(
+                select(
+                    func.count().filter(in_scope).label("visible_count"),
+                    func.count().label("entity_count"),
+                    func.sum(entities.c.total_rating).label("market_rating"),
+                    func.sum(entities.c.observed_weeks).label("market_weeks"),
+                    func.sum(entities.c.rating_weeks).label("market_rating_weeks"),
+                    func.sum(
+                        case((visible, entities.c.entity_facts), else_=literal(0)),
+                    ).label("scoped_facts"),
+                    # The numerator over the same selected entities, so the truncated
+                    # path can still state the exact pair without a partial payload.
+                    func.sum(
+                        case((visible, entities.c.rating_facts), else_=literal(0)),
+                    ).label("scoped_observed"),
+                ).select_from(entities)
+            )
+        ).one()
         count = int(summary.visible_count)
         market_size = int(summary.entity_count)
         market = (
             (
-                market_size, float(summary.market_rating), int(summary.market_weeks),
-                int(summary.market_rating_weeks), int(summary.scoped_facts or 0),
+                market_size,
+                float(summary.market_rating),
+                int(summary.market_weeks),
+                int(summary.market_rating_weeks),
+                int(summary.scoped_facts or 0),
                 int(summary.scoped_observed or 0),
             )
-            if market_size else (0, 0.0, 0, 0, 0, 0)
+            if market_size
+            else (0, 0.0, 0, 0, 0, 0)
         )
         if count == 0 or count > budget:
             return count, market, []
         rows = (await db.execute(select(entities).where(in_scope).limit(budget))).all()
         if len(rows) != count:
-            raise RuntimeError("Managed profile scatter count changed inside its snapshot")
+            raise RuntimeError(
+                "Managed profile scatter count changed inside its snapshot"
+            )
         points: list[tuple[str, float, int, int, int, int]] = [
             (
-                str(row.entity), float(row.total_rating),
-                int(row.observed_weeks), int(row.rating_weeks),
+                str(row.entity),
+                float(row.total_rating),
+                int(row.observed_weeks),
+                int(row.rating_weeks),
                 0 if row.rating_facts is None else int(row.rating_facts),
                 0 if row.entity_facts is None else int(row.entity_facts),
             )
@@ -1460,7 +1746,11 @@ class DashboardQueryRepository:
         return count, market, points
 
     def _scatter_window(
-        self, typed: Any, iso_year: int, start: date, end: date,
+        self,
+        typed: Any,
+        iso_year: int,
+        start: date,
+        end: date,
     ) -> Any:
         """One ISO YTD window shared by union counting and weekly projection."""
         return and_(
@@ -1470,21 +1760,35 @@ class DashboardQueryRepository:
         )
 
     async def scatter_group_count(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        windows: tuple[tuple[int, date, date], ...], db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        windows: tuple[tuple[int, date, date], ...],
+        db: AsyncSession,
     ) -> int:
         """Count actual distinct displayed groups across both eligible YTD windows."""
         typed = self._filtered_relation(graph_id, dashboard_id, scope)
         groups = (
-            select(typed.c.group_kind, typed.c.group_value).distinct()
-            .where(_any_of([self._scatter_window(typed, year, start, end) for year, start, end in windows]))
+            select(typed.c.group_kind, typed.c.group_value)
+            .distinct()
+            .where(
+                _any_of([
+                    self._scatter_window(typed, year, start, end)
+                    for year, start, end in windows
+                ])
+            )
             .subquery()
         )
         return int(await db.scalar(select(func.count()).select_from(groups)) or 0)
 
     async def scatter_window_census(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        windows: tuple[tuple[int, date, date], ...], db: AsyncSession,
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        windows: tuple[tuple[int, date, date], ...],
+        db: AsyncSession,
     ) -> tuple[int, int, bool]:
         """Source-fact census over the union of the scatter's ISO YTD windows.
 
@@ -1496,36 +1800,50 @@ class DashboardQueryRepository:
         """
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
-            graph_id, dashboard_id, scope,
+            graph_id,
+            dashboard_id,
+            scope,
             extra_columns={
                 "measure_observed": observed,
                 "fact_count": self._row_fact_count(),
             },
         )
-        row = (await db.execute(
-            select(
-                func.sum(typed.c.fact_count).label("facts"),
-                func.sum(typed.c.measure_observed).label("observed"),
-                func.bool_or(typed.c.row_covered).label("covered"),
-                func.count().label("rows"),
-            ).where(
-                _any_of([
-                    self._scatter_window(typed, iso_year, start, end)
-                    for iso_year, start, end in windows
-                ])
+        row = (
+            await db.execute(
+                select(
+                    func.sum(typed.c.fact_count).label("facts"),
+                    func.sum(typed.c.measure_observed).label("observed"),
+                    func.bool_or(typed.c.row_covered).label("covered"),
+                    func.count().label("rows"),
+                ).where(
+                    _any_of([
+                        self._scatter_window(typed, iso_year, start, end)
+                        for iso_year, start, end in windows
+                    ])
+                )
             )
-        )).one()
+        ).one()
         covered_rows = (
-            bool(row.covered) if int(row.rows or 0) > 0
+            bool(row.covered)
+            if int(row.rows or 0) > 0
             else await self._graph_is_covered(dashboard_id, graph_id, db)
         )
         return int(row.facts or 0), int(row.observed or 0), covered_rows
 
     async def scatter_weekly(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        window_start: date, window_end: date, iso_year: int,
-        weekly_budget: int, db: AsyncSession,
-    ) -> tuple[list[tuple[str, str | None, int, float | None]], list[tuple[str, str | None, int, int]]]:
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        window_start: date,
+        window_end: date,
+        iso_year: int,
+        weekly_budget: int,
+        db: AsyncSession,
+    ) -> tuple[
+        list[tuple[str, str | None, int, float | None]],
+        list[tuple[str, str | None, int, int]],
+    ]:
         """Fetch complete weekly sums, bounded by 53 times the accepted union size.
 
         Returns the observed weekly buckets (the first list) and, separately per
@@ -1536,7 +1854,9 @@ class DashboardQueryRepository:
         """
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
-            graph_id, dashboard_id, scope,
+            graph_id,
+            dashboard_id,
+            scope,
             extra_columns={
                 "measure_observed": observed,
                 "fact_count": self._row_fact_count(),
@@ -1569,7 +1889,9 @@ class DashboardQueryRepository:
         for group in dict.fromkeys((r.group_kind, r.group_value) for r in rows):
             group_rows = [r for r in rows if _same_group(r, group)]
             counts.append((
-                group[0], group[1], len(group_rows),
+                group[0],
+                group[1],
+                len(group_rows),
                 sum(1 for bucket in group_rows if int(bucket.observed_facts) > 0),
             ))
         return weeks, counts
@@ -1601,8 +1923,12 @@ def _measure_total(value: Any) -> float | None:
 
 
 def _observed_bucket(
-    row: Any, *, observed: str = "observed_facts", value: str = "total",
-    covered: str = "covered", facts: str = "bucket_facts",
+    row: Any,
+    *,
+    observed: str = "observed_facts",
+    value: str = "total",
+    covered: str = "covered",
+    facts: str = "bucket_facts",
 ) -> ObservedBucket:
     """Read one reduction bucket: its source-fact population and observation.
 
@@ -1639,6 +1965,8 @@ def _any_of(conditions: list[Any]) -> Any:
     return or_(*conditions) if conditions else literal(False)
 
 
-def _matches_values(column: ColumnElement[Any], values: tuple[str, ...]) -> ColumnElement[bool]:
+def _matches_values(
+    column: ColumnElement[Any], values: tuple[str, ...]
+) -> ColumnElement[bool]:
     """Bind a whole selection as one typed array, below the asyncpg parameter limit."""
     return column == any_(bindparam(None, list(values), type_=ARRAY(String())))

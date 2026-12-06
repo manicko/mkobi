@@ -224,7 +224,8 @@ def frozen_v1_definition(root: Path) -> DashboardPackageDefinition:
 def layout_headings(definition: DashboardPackageDefinition) -> tuple[str, ...]:
     """The presentation headings a definition places, in order (absent ones omitted)."""
     return tuple(
-        section.heading for section in definition.layout.sections
+        section.heading
+        for section in definition.layout.sections
         if section.heading is not None
     )
 
@@ -249,7 +250,9 @@ class PackageApi:
         except ValueError:
             return None
 
-    def _require(self, response: httpx.Response, expected: int, what: str) -> dict[str, Any]:
+    def _require(
+        self, response: httpx.Response, expected: int, what: str
+    ) -> dict[str, Any]:
         body = self._body(response)
         if response.status_code != expected or not isinstance(body, dict):
             raise RehearsalRefused(
@@ -260,7 +263,8 @@ class PackageApi:
     async def login(self, username: str, password: str) -> str:
         """Authenticate for real: the route verifies the stored hash and mints a JWT."""
         response = await self.client.post(
-            "/auth/login", json={"email": username, "password": password},
+            "/auth/login",
+            json={"email": username, "password": password},
         )
         body = self._require(response, 200, "login")
         token = body.get("access_token")
@@ -269,8 +273,11 @@ class PackageApi:
         return str(token)
 
     async def preview(
-        self, token: str, dashboard_id: UUID,
-        *, definition: DashboardPackageDefinition | None = None,
+        self,
+        token: str,
+        dashboard_id: UUID,
+        *,
+        definition: DashboardPackageDefinition | None = None,
     ) -> dict[str, Any]:
         """Inspect a definition against the target without any persistent write."""
         from _pytest.monkeypatch import MonkeyPatch
@@ -287,14 +294,19 @@ class PackageApi:
         try:
             response = await self.client.post(
                 PREVIEW_PATH.format(package_key=PACKAGE_KEY),
-                json={"dashboard_id": str(dashboard_id)}, headers=self._bearer(token),
+                json={"dashboard_id": str(dashboard_id)},
+                headers=self._bearer(token),
             )
         finally:
             patcher.undo()
         return self._require(response, 200, "package preview")
 
     async def create_dashboard(
-        self, token: str, name: str, *, definition: DashboardPackageDefinition | None = None,
+        self,
+        token: str,
+        name: str,
+        *,
+        definition: DashboardPackageDefinition | None = None,
     ) -> UUID:
         """Create an owned dashboard by applying the package with no target.
 
@@ -306,12 +318,17 @@ class PackageApi:
         """
         body = await self._apply(token, {"name": name}, definition)
         if not body.get("dashboard_id"):
-            raise RehearsalRefused("the creating apply returned no dashboard identifier")
+            raise RehearsalRefused(
+                "the creating apply returned no dashboard identifier"
+            )
         return UUID(str(body["dashboard_id"]))
 
     async def apply(
-        self, token: str, dashboard_id: UUID,
-        *, definition: DashboardPackageDefinition | None = None,
+        self,
+        token: str,
+        dashboard_id: UUID,
+        *,
+        definition: DashboardPackageDefinition | None = None,
         acknowledge_data_invalidation: bool = False,
     ) -> dict[str, Any]:
         """Activate a definition against the target; the route commits.
@@ -326,7 +343,11 @@ class PackageApi:
         return await self._apply(token, payload, definition)
 
     async def apply_expecting(
-        self, token: str, dashboard_id: UUID, *, expected: int,
+        self,
+        token: str,
+        dashboard_id: UUID,
+        *,
+        expected: int,
         definition: DashboardPackageDefinition | None = None,
     ) -> tuple[int, dict[str, Any]]:
         """POST the apply route expecting a non-200 answer, e.g. the ack refusal."""
@@ -345,7 +366,8 @@ class PackageApi:
         try:
             response = await self.client.post(
                 APPLY_PATH.format(package_key=PACKAGE_KEY),
-                json=payload, headers=self._bearer(token),
+                json=payload,
+                headers=self._bearer(token),
             )
         finally:
             patcher.undo()
@@ -358,7 +380,9 @@ class PackageApi:
         return response.status_code, body if isinstance(body, dict) else {}
 
     async def _apply(
-        self, token: str, payload: Mapping[str, Any],
+        self,
+        token: str,
+        payload: Mapping[str, Any],
         definition: DashboardPackageDefinition | None,
     ) -> dict[str, Any]:
         """POST the apply route, with the registry lookup optionally replaced."""
@@ -376,25 +400,33 @@ class PackageApi:
         try:
             response = await self.client.post(
                 APPLY_PATH.format(package_key=PACKAGE_KEY),
-                json=dict(payload), headers=self._bearer(token),
+                json=dict(payload),
+                headers=self._bearer(token),
             )
         finally:
             patcher.undo()
         return self._require(response, 200, "package apply")
 
     async def query(
-        self, token: str, dashboard_id: UUID, body: Mapping[str, Any],
+        self,
+        token: str,
+        dashboard_id: UUID,
+        body: Mapping[str, Any],
     ) -> tuple[int, dict[str, Any]]:
         """Run one managed query and return ``(status, body)``, whatever the status."""
         response = await self.client.post(
-            QUERY_PATH.format(dashboard_id=dashboard_id), json=dict(body),
+            QUERY_PATH.format(dashboard_id=dashboard_id),
+            json=dict(body),
             headers=self._bearer(token),
         )
         payload = self._body(response)
         return response.status_code, payload if isinstance(payload, dict) else {}
 
     async def create_batch(
-        self, token: str, dashboard_id: UUID, filename: str,
+        self,
+        token: str,
+        dashboard_id: UUID,
+        filename: str,
     ) -> dict[str, Any]:
         """Declare one member up front; the API answers 201 ``BatchStatus``."""
         response = await self.client.post(
@@ -405,20 +437,29 @@ class PackageApi:
         return self._require(response, 201, "batch creation")
 
     async def upload_member(
-        self, token: str, dashboard_id: UUID, batch_id: str, member_id: str,
-        filename: str, payload: bytes,
+        self,
+        token: str,
+        dashboard_id: UUID,
+        batch_id: str,
+        member_id: str,
+        filename: str,
+        payload: bytes,
     ) -> dict[str, Any]:
         """Stream one member; the filename is display text, the body is the file."""
         response = await self.client.put(
             MEMBER_PATH.format(
-                dashboard_id=dashboard_id, batch_id=batch_id, member_id=member_id,
+                dashboard_id=dashboard_id,
+                batch_id=batch_id,
+                member_id=member_id,
             ),
             files={"file": (filename, payload, "text/csv")},
             headers=self._bearer(token),
         )
         return self._require(response, 200, "member upload")
 
-    async def finalize(self, token: str, dashboard_id: UUID, batch_id: str) -> dict[str, Any]:
+    async def finalize(
+        self, token: str, dashboard_id: UUID, batch_id: str
+    ) -> dict[str, Any]:
         """Accept the admission; answers 202 before the worker consumes it."""
         response = await self.client.post(
             FINALIZE_PATH.format(dashboard_id=dashboard_id, batch_id=batch_id),
@@ -426,7 +467,9 @@ class PackageApi:
         )
         return self._require(response, 202, "finalize")
 
-    async def batch(self, token: str, dashboard_id: UUID, batch_id: str) -> dict[str, Any]:
+    async def batch(
+        self, token: str, dashboard_id: UUID, batch_id: str
+    ) -> dict[str, Any]:
         """Read the authoritative status, counts and revisions."""
         response = await self.client.get(
             BATCH_PATH.format(dashboard_id=dashboard_id, batch_id=batch_id),
@@ -441,7 +484,8 @@ class PackageApi:
         and answers the new ``data_state`` (``status=empty``, ``reset_epoch+1``).
         """
         response = await self.client.delete(
-            CLEAR_PATH.format(dashboard_id=dashboard_id), headers=self._bearer(token),
+            CLEAR_PATH.format(dashboard_id=dashboard_id),
+            headers=self._bearer(token),
         )
         return self._require(response, 200, "data clear")
 
@@ -495,20 +539,30 @@ class Observation:
         code = body.get("code")
         generation = body.get("generation")
         charts = tuple(body.get("charts") or ())
-        totals = tuple(sorted(
-            (
-                str(chart.get("chart_id")),
-                int(chart.get("true_row_count") or chart.get("returned_row_count") or 0),
+        totals = tuple(
+            sorted(
+                (
+                    str(chart.get("chart_id")),
+                    int(
+                        chart.get("true_row_count")
+                        or chart.get("returned_row_count")
+                        or 0
+                    ),
+                )
+                for chart in charts
             )
-            for chart in charts
-        ))
+        )
         ids = tuple(str(chart.get("chart_id")) for chart in charts)
         if status != 200 or not isinstance(generation, dict):
             return cls(
-                status=status, published_revision=None, reset_epoch=-1,
-                definition_revision=-1, fingerprint="",
+                status=status,
+                published_revision=None,
+                reset_epoch=-1,
+                definition_revision=-1,
+                fingerprint="",
                 code=str(code) if code is not None else None,
-                chart_ids=ids, chart_totals=totals,
+                chart_ids=ids,
+                chart_totals=totals,
             )
         return cls(
             status=status,
@@ -722,9 +776,15 @@ def identity_of(config: Mapping[str, Any]) -> Identity:
         published_revision=state.published_revision,
         reset_epoch=state.reset_epoch,
         runtime_identities={
-            "graphs": {key: str(value) for key, value in binding.runtime_ids.graphs.items()},
-            "filters": {key: str(value) for key, value in binding.runtime_ids.filters.items()},
-            "layouts": {key: str(value) for key, value in binding.runtime_ids.layouts.items()},
+            "graphs": {
+                key: str(value) for key, value in binding.runtime_ids.graphs.items()
+            },
+            "filters": {
+                key: str(value) for key, value in binding.runtime_ids.filters.items()
+            },
+            "layouts": {
+                key: str(value) for key, value in binding.runtime_ids.layouts.items()
+            },
         },
         layout_headings=layout_headings(binding.snapshot),
     )
@@ -751,9 +811,10 @@ async def retained_state(maker: Any, dashboard_id: UUID) -> Retained:
         rows = (
             await db.execute(
                 select(
-                    AggregatedData.graph_id, AggregatedData.dims, AggregatedData.metrics,
-                )
-                .where(AggregatedData.dashboard_id == dashboard_id)
+                    AggregatedData.graph_id,
+                    AggregatedData.dims,
+                    AggregatedData.metrics,
+                ).where(AggregatedData.dashboard_id == dashboard_id)
             )
         ).all()
         access = (
@@ -771,8 +832,7 @@ async def retained_state(maker: Any, dashboard_id: UUID) -> Retained:
     # brand and advertiser rows give way to V2's entity scope, and return when the
     # reverse restores them); the retained rows stay untouched either way.
     local_keys = {
-        runtime: key
-        for key, runtime in recorded.runtime_identities["graphs"].items()
+        runtime: key for key, runtime in recorded.runtime_identities["graphs"].items()
     }
     # A chart identity is only a claim; the rows the graph owns are the data.
     # Rows are ordered by their own content, never by an insertion id or a
@@ -827,15 +887,23 @@ async def discard(maker: Any, dashboard_ids: Sequence[UUID]) -> None:
                     IngestionBatch.context["dashboard_id"].astext == str(dashboard_id)
                 )
             )
-            await db.execute(delete(AggregatedData).where(
-                AggregatedData.dashboard_id == dashboard_id))
-            await db.execute(delete(DashboardAccess).where(
-                DashboardAccess.dashboard_id == dashboard_id))
+            await db.execute(
+                delete(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard_id
+                )
+            )
+            await db.execute(
+                delete(DashboardAccess).where(
+                    DashboardAccess.dashboard_id == dashboard_id
+                )
+            )
             await db.execute(delete(Dashboard).where(Dashboard.id == dashboard_id))
-            await db.execute(delete(Filter).where(
-                Filter.name.startswith(f"pkg.{dashboard_id}.")))
-            await db.execute(delete(Layout).where(
-                Layout.name.startswith(f"pkg.{dashboard_id}.")))
+            await db.execute(
+                delete(Filter).where(Filter.name.startswith(f"pkg.{dashboard_id}."))
+            )
+            await db.execute(
+                delete(Layout).where(Layout.name.startswith(f"pkg.{dashboard_id}."))
+            )
         await db.execute(delete(User).where(User.id == SYNTHETIC_ADMIN_ID))
         await db.commit()
 
@@ -844,25 +912,42 @@ async def discard(maker: Any, dashboard_ids: Sequence[UUID]) -> None:
 
 
 async def create_and_finalize(
-    api: PackageApi, token: str, dashboard_id: UUID, filename: str, payload: bytes,
+    api: PackageApi,
+    token: str,
+    dashboard_id: UUID,
+    filename: str,
+    payload: bytes,
 ) -> dict[str, Any]:
     """Declare -> upload -> finalize one single-member batch; answers 202."""
     created = await api.create_batch(token, dashboard_id, filename)
     batch_id = str(created["id"])
     members = created["members"]
     if len(members) != 1:
-        raise RehearsalRefused(f"the batch declared {len(members)} members, expected one")
+        raise RehearsalRefused(
+            f"the batch declared {len(members)} members, expected one"
+        )
     await api.upload_member(
-        token, dashboard_id, batch_id, str(members[0]["id"]),
-        str(members[0]["filename"]), payload,
+        token,
+        dashboard_id,
+        batch_id,
+        str(members[0]["id"]),
+        str(members[0]["filename"]),
+        payload,
     )
     finalized = await api.finalize(token, dashboard_id, batch_id)
     return {**finalized, "id": batch_id}
 
 
 async def settle(
-    api: PackageApi, token: str, dashboard_id: UUID, batch_id: str, generation: int,
-    *, budgets: Budgets, until: str, deliver: Deliver | None,
+    api: PackageApi,
+    token: str,
+    dashboard_id: UUID,
+    batch_id: str,
+    generation: int,
+    *,
+    budgets: Budgets,
+    until: str,
+    deliver: Deliver | None,
 ) -> dict[str, Any]:
     """Consume the queued batch with the driver, then poll its own status.
 
@@ -888,15 +973,27 @@ async def settle(
 
 
 async def publish_round(
-    api: PackageApi, token: str, dashboard_id: UUID, filename: str, payload: bytes,
-    *, budgets: Budgets, deliver: Deliver | None,
+    api: PackageApi,
+    token: str,
+    dashboard_id: UUID,
+    filename: str,
+    payload: bytes,
+    *,
+    budgets: Budgets,
+    deliver: Deliver | None,
 ) -> PublishedRound:
     """Publish one synthetic round and return what the worker recorded."""
     finalized = await create_and_finalize(api, token, dashboard_id, filename, payload)
     batch_id = str(finalized["id"])
     completed = await settle(
-        api, token, dashboard_id, batch_id, int(finalized["generation"]),
-        budgets=budgets, until="completed", deliver=deliver,
+        api,
+        token,
+        dashboard_id,
+        batch_id,
+        int(finalized["generation"]),
+        budgets=budgets,
+        until="completed",
+        deliver=deliver,
     )
     if str(completed.get("status")) != "completed":
         raise RehearsalRefused(
@@ -957,8 +1054,13 @@ def _identity_changes(old: Identity, new: Identity) -> list[str]:
     """Every recorded identity that moved, as readable ``field: old -> new`` text."""
     moved: list[str] = []
     for name in (
-        "definition_revision", "fingerprint", "data_contract_fingerprint",
-        "published_revision", "reset_epoch", "runtime_identities", "layout_headings",
+        "definition_revision",
+        "fingerprint",
+        "data_contract_fingerprint",
+        "published_revision",
+        "reset_epoch",
+        "runtime_identities",
+        "layout_headings",
     ):
         before, after = getattr(old, name), getattr(new, name)
         if before == after:
@@ -1001,15 +1103,22 @@ def _require_definition_switch(step: str, transition: Transition) -> None:
             "retained-data contract and a v1 <-> v2 apply must invalidate the data"
         )
     moved = _identity_changes(transition.before, transition.after)
-    allowed = tuple(f"{name}:" for name in (*MOVABLE_IDENTITIES, *MOVED_DATA_IDENTITIES))
+    allowed = tuple(
+        f"{name}:" for name in (*MOVABLE_IDENTITIES, *MOVED_DATA_IDENTITIES)
+    )
     offending = [
-        item for item in moved
-        if not item.startswith(allowed) and not item.startswith("runtime_identities.filters:")
+        item
+        for item in moved
+        if not item.startswith(allowed)
+        and not item.startswith("runtime_identities.filters:")
     ]
     if offending:
-        raise RehearsalRefused(f"{step} moved an identity it must preserve: {offending}")
+        raise RehearsalRefused(
+            f"{step} moved an identity it must preserve: {offending}"
+        )
     if transition.after.data_contract_fingerprint == (
-            transition.before.data_contract_fingerprint):
+        transition.before.data_contract_fingerprint
+    ):
         raise RehearsalRefused(
             f"{step} kept the data contract; a versioned switch must change it"
         )
@@ -1018,22 +1127,31 @@ def _require_definition_switch(step: str, transition: Transition) -> None:
             f"{step} did not advance the data epoch exactly once: "
             f"{transition.before.reset_epoch} -> {transition.after.reset_epoch}"
         )
-    if transition.before.runtime_identities["graphs"] != (
-            transition.after.runtime_identities["graphs"]):
+    if (
+        transition.before.runtime_identities["graphs"]
+        != (transition.after.runtime_identities["graphs"])
+    ):
         raise RehearsalRefused(f"{step} moved chart runtime identities")
-    if transition.before.runtime_identities["layouts"] != (
-            transition.after.runtime_identities["layouts"]):
+    if (
+        transition.before.runtime_identities["layouts"]
+        != (transition.after.runtime_identities["layouts"])
+    ):
         raise RehearsalRefused(f"{step} moved the layout runtime identity")
-    if transition.after.definition_revision != transition.preview["definition_revision"]:
+    if (
+        transition.after.definition_revision
+        != transition.preview["definition_revision"]
+    ):
         raise RehearsalRefused(
             f"{step} previewed revision {transition.preview['definition_revision']} but "
             f"applied {transition.after.definition_revision}"
         )
-    if (transition.after.fingerprint,
-            transition.after.data_contract_fingerprint) != (
-                transition.preview["fingerprint"],
-                transition.preview["data_contract_fingerprint"],):
-        raise RehearsalRefused(f"{step} recorded a binding the preview did not describe")
+    if (transition.after.fingerprint, transition.after.data_contract_fingerprint) != (
+        transition.preview["fingerprint"],
+        transition.preview["data_contract_fingerprint"],
+    ):
+        raise RehearsalRefused(
+            f"{step} recorded a binding the preview did not describe"
+        )
     if transition.data_state.get("status") != "reupload_required":
         raise RehearsalRefused(
             f"{step} left the data status {transition.data_state.get('status')!r}, "
@@ -1042,7 +1160,10 @@ def _require_definition_switch(step: str, transition: Transition) -> None:
 
 
 def _require_applied(
-    step: str, body: Mapping[str, Any], before: Identity, after: Identity,
+    step: str,
+    body: Mapping[str, Any],
+    before: Identity,
+    after: Identity,
 ) -> None:
     """A transition that moved the definition is an apply, never an empty sync.
 
@@ -1064,8 +1185,12 @@ def _require_applied(
 
 
 def _require_fence(
-    step: str, fence: PreparedFence, expected_status: str, *,
-    published_revision_after_publish: int | None, retained: Retained,
+    step: str,
+    fence: PreparedFence,
+    expected_status: str,
+    *,
+    published_revision_after_publish: int | None,
+    retained: Retained,
 ) -> None:
     """A refused prepared batch leaves the publication and the retained rows alone.
 
@@ -1094,7 +1219,9 @@ def _require_fence(
         )
 
 
-def _require_data_incompatible(step: str, status: int, body: Mapping[str, Any]) -> str | None:
+def _require_data_incompatible(
+    step: str, status: int, body: Mapping[str, Any]
+) -> str | None:
     """The invalidated data is refused with the typed code, never served stale.
 
     This runs *before* the reset: an upgrade that quietly kept serving the old
@@ -1123,7 +1250,9 @@ def _require_generation_conflict(step: str, stale: StaleRequest) -> None:
         )
 
 
-def _require_census_agrees(step: str, before: PublishedRound, after: PublishedRound) -> None:
+def _require_census_agrees(
+    step: str, before: PublishedRound, after: PublishedRound
+) -> None:
     """A re-import of the same source republishes the same chart census."""
     if before.counts != after.counts:
         raise RehearsalRefused(
@@ -1132,9 +1261,14 @@ def _require_census_agrees(step: str, before: PublishedRound, after: PublishedRo
 
 
 def _stale_request(
-    label: str, status: int, body: Mapping[str, Any], expected: Observation,
+    label: str,
+    status: int,
+    body: Mapping[str, Any],
+    expected: Observation,
 ) -> StaleRequest:
-    details = (body.get("details") if isinstance(body.get("details"), dict) else {}) or {}
+    details = (
+        body.get("details") if isinstance(body.get("details"), dict) else {}
+    ) or {}
     actual = details.get("actual") or {}
     code = body.get("code")
     return StaleRequest(
@@ -1184,7 +1318,9 @@ async def rehearse(
     # managed and grants its owner access. Running it with the frozen V1 resource
     # puts a real V1 install on disk -- every chart, filter, layout and processing
     # row the packaged definition later updates.
-    dashboard_id = await api.create_dashboard(token, FORWARD_DASHBOARD_NAME, definition=v1)
+    dashboard_id = await api.create_dashboard(
+        token, FORWARD_DASHBOARD_NAME, definition=v1
+    )
     before = await identity(maker, dashboard_id)
     if (before.fingerprint, before.data_contract_fingerprint) != FROZEN_V1_FINGERPRINT:
         raise RehearsalRefused(
@@ -1200,21 +1336,32 @@ async def rehearse(
 
     payload = sample_batch_data()
     published = await publish_round(
-        api, token, dashboard_id, "rehearsal-088.csv", payload,
-        budgets=budgets, deliver=deliver,
+        api,
+        token,
+        dashboard_id,
+        "rehearsal-088.csv",
+        payload,
+        budgets=budgets,
+        deliver=deliver,
     )
     if published.published_revision != 1:
         raise RehearsalRefused(
             f"the first publication reported revision {published.published_revision}"
         )
     after_publish = await retained_state(maker, dashboard_id)
-    notify(Phase.PUBLISHED, f"revision {published.published_revision} "
-                            f"rows={after_publish.retained_rows}")
+    notify(
+        Phase.PUBLISHED,
+        f"revision {published.published_revision} rows={after_publish.retained_rows}",
+    )
 
     # Prepare a batch under the *current* binding and do not deliver it yet: the
     # upgrade below moves the definition underneath it, and that is the fence.
     prepared = await create_and_finalize(
-        api, token, dashboard_id, "rehearsal-088-fenced.csv", payload,
+        api,
+        token,
+        dashboard_id,
+        "rehearsal-088-fenced.csv",
+        payload,
     )
     prepared_batch_id = str(prepared["id"])
     notify(Phase.PREPARED, f"batch {prepared_batch_id}")
@@ -1222,7 +1369,9 @@ async def rehearse(
     # The baseline is read under V1, which has no entity scope, so it uses the V1
     # shaped request; the switch under V2 is compared against it after the apply.
     baseline_status, baseline_body = await api.query(
-        token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
+        token,
+        dashboard_id,
+        _v1_shaped_request(MARKET_CHART_IDS),
     )
     baseline_query = Observation.from_response(baseline_status, baseline_body)
     if baseline_query.status != 200:
@@ -1244,7 +1393,9 @@ async def rehearse(
     # data-invalidating change, so the *unacknowledged* apply must be refused and
     # leave the dashboard exactly as it was.
     refusal_status, refusal_body = await api.apply_expecting(
-        token, dashboard_id, expected=422,
+        token,
+        dashboard_id,
+        expected=422,
     )
     upgrade_refusal = Refusal(
         status=refusal_status,
@@ -1259,7 +1410,9 @@ async def rehearse(
     if await identity(maker, dashboard_id) != pre_apply:
         raise RehearsalRefused("the refused upgrade still moved the stored identity")
     upgrade_apply = await api.apply(
-        token, dashboard_id, acknowledge_data_invalidation=True,
+        token,
+        dashboard_id,
+        acknowledge_data_invalidation=True,
     )
     upgrade_after = await identity(maker, dashboard_id)
     upgrade_retained = await retained_state(maker, dashboard_id)
@@ -1273,13 +1426,17 @@ async def rehearse(
         after=upgrade_after,
         retained_fingerprint=upgrade_retained.retained_fingerprint,
         retained_rows=upgrade_retained.retained_rows,
-        query=Observation.from_response(*await api.query(
-            token, dashboard_id, {
-                "chart_ids": list(MARKET_CHART_IDS),
-                "audience": _AUDIENCE,
-                "entity_scope": dict(ENTITY_SCOPE),
-            },
-        )),
+        query=Observation.from_response(
+            *await api.query(
+                token,
+                dashboard_id,
+                {
+                    "chart_ids": list(MARKET_CHART_IDS),
+                    "audience": _AUDIENCE,
+                    "entity_scope": dict(ENTITY_SCOPE),
+                },
+            )
+        ),
     )
     _require_definition_switch("upgrade", upgrade)
     _require_applied("upgrade", upgrade_apply, pre_apply, upgrade_after)
@@ -1291,16 +1448,24 @@ async def rehearse(
     # The upgrade replaced the retained-data contract, so serving the old rows
     # under the new definition is refused -- before any reset. This is the read
     # fence the version bump exists to create.
-    invalidated_status, invalidated_body = await api.query(token, dashboard_id, {
-        "chart_ids": list(MARKET_CHART_IDS),
-        "audience": _AUDIENCE,
-        "entity_scope": dict(ENTITY_SCOPE),
-    })
-    _require_data_incompatible("after the upgrade", invalidated_status, invalidated_body)
+    invalidated_status, invalidated_body = await api.query(
+        token,
+        dashboard_id,
+        {
+            "chart_ids": list(MARKET_CHART_IDS),
+            "audience": _AUDIENCE,
+            "entity_scope": dict(ENTITY_SCOPE),
+        },
+    )
+    _require_data_incompatible(
+        "after the upgrade", invalidated_status, invalidated_body
+    )
     # After the version switch the data epoch is invalidated, so the legacy
     # V1-shaped read is refused for data incompatibility (not merely for shape).
     legacy_status, legacy_body = await api.query(
-        token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
+        token,
+        dashboard_id,
+        _v1_shaped_request(MARKET_CHART_IDS),
     )
     legacy_under_v2 = Refusal(
         status=legacy_status,
@@ -1310,7 +1475,9 @@ async def rehearse(
         ),
     )
     if (legacy_status, legacy_under_v2.code) != (
-            409, "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"):
+        409,
+        "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE",
+    ):
         raise RehearsalRefused(
             f"the V1 shaped request answered {legacy_status} under the invalidated "
             f"epoch, expected 409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
@@ -1321,8 +1488,14 @@ async def rehearse(
     # identity differs from the pinned one.
     # A batch prepared under the old binding must not publish against the new one.
     fenced = await settle(
-        api, token, dashboard_id, prepared_batch_id, int(prepared["generation"]),
-        budgets=budgets, until="failed", deliver=deliver,
+        api,
+        token,
+        dashboard_id,
+        prepared_batch_id,
+        int(prepared["generation"]),
+        budgets=budgets,
+        until="failed",
+        deliver=deliver,
     )
     fenced_retained = await retained_state(maker, dashboard_id)
     fenced_identity = await identity(maker, dashboard_id)
@@ -1341,7 +1514,9 @@ async def rehearse(
             f"the prepared batch settled as {prepared_fence.status!r}, not failed"
         )
     _require_fence(
-        "after the upgrade", prepared_fence, "failed",
+        "after the upgrade",
+        prepared_fence,
+        "failed",
         published_revision_after_publish=published.published_revision,
         retained=after_publish,
     )
@@ -1364,18 +1539,27 @@ async def rehearse(
             f"{upgrade_after.reset_epoch} -> {clear_state.get('reset_epoch')}"
         )
     republication = await publish_round(
-        api, token, dashboard_id, "rehearsal-088-reimport.csv", payload,
-        budgets=budgets, deliver=deliver,
+        api,
+        token,
+        dashboard_id,
+        "rehearsal-088-reimport.csv",
+        payload,
+        budgets=budgets,
+        deliver=deliver,
     )
     _require_census_agrees("re-import", published, republication)
     v2_retained = await retained_state(maker, dashboard_id)
     if v2_retained.retained_rows == 0:
         raise RehearsalRefused("the re-import published no retained rows")
-    v2_query_status, v2_query_body = await api.query(token, dashboard_id, {
-        "chart_ids": list(MARKET_CHART_IDS),
-        "audience": _AUDIENCE,
-        "entity_scope": dict(ENTITY_SCOPE),
-    })
+    v2_query_status, v2_query_body = await api.query(
+        token,
+        dashboard_id,
+        {
+            "chart_ids": list(MARKET_CHART_IDS),
+            "audience": _AUDIENCE,
+            "entity_scope": dict(ENTITY_SCOPE),
+        },
+    )
     v2_query = Observation.from_response(v2_query_status, v2_query_body)
     if v2_query.status != 200:
         raise RehearsalRefused(
@@ -1389,7 +1573,9 @@ async def rehearse(
     reset = ResetRound(
         refused_status=invalidated_status,
         refused_code=_require_data_incompatible(
-            "after the upgrade", invalidated_status, invalidated_body,
+            "after the upgrade",
+            invalidated_status,
+            invalidated_body,
         ),
         reset_epoch_before=upgrade_after.reset_epoch,
         reset_epoch_after_clear=int(clear_state.get("reset_epoch", -1)),
@@ -1399,19 +1585,27 @@ async def rehearse(
         retained_fingerprint=v2_retained.retained_fingerprint,
         census_agrees=published.counts == republication.counts,
     )
-    notify(Phase.REIMPORTED, f"revision {republication.published_revision} "
-                             f"rows={v2_retained.retained_rows}")
+    notify(
+        Phase.REIMPORTED,
+        f"revision {republication.published_revision} rows={v2_retained.retained_rows}",
+    )
 
     # With the epoch valid again, the pre-upgrade generation is a pure definition
     # fence: the pinned values carry the pre-apply definition revision and
     # fingerprint, and only those differ from what the re-imported dashboard serves.
-    stale_status, stale_body = await api.query(token, dashboard_id, {
-        "chart_ids": list(MARKET_CHART_IDS),
-        "audience": _AUDIENCE,
-        "entity_scope": dict(ENTITY_SCOPE),
-        "expected_generation": baseline_query.projection(),
-    })
-    stale = _stale_request("pre-upgrade generation", stale_status, stale_body, baseline_query)
+    stale_status, stale_body = await api.query(
+        token,
+        dashboard_id,
+        {
+            "chart_ids": list(MARKET_CHART_IDS),
+            "audience": _AUDIENCE,
+            "entity_scope": dict(ENTITY_SCOPE),
+            "expected_generation": baseline_query.projection(),
+        },
+    )
+    stale = _stale_request(
+        "pre-upgrade generation", stale_status, stale_body, baseline_query
+    )
     _require_generation_conflict("after the upgrade", stale)
 
     # --- Reverse: V2 -> V1 on the same dashboard ----------------------------
@@ -1423,20 +1617,32 @@ async def rehearse(
     pre_reverse = await identity(maker, dashboard_id)
     # Prepare a batch under the V2 binding and hold it: the reverse is the fence.
     reverse_prepared = await create_and_finalize(
-        api, token, dashboard_id, "rehearsal-088-reverse-fenced.csv", payload,
+        api,
+        token,
+        dashboard_id,
+        "rehearsal-088-reverse-fenced.csv",
+        payload,
     )
     downgrade_preview = await api.preview(token, dashboard_id, definition=v1)
     downgrade_refusal_status, downgrade_refusal_body = await api.apply_expecting(
-        token, dashboard_id, expected=422, definition=v1,
+        token,
+        dashboard_id,
+        expected=422,
+        definition=v1,
     )
     if (downgrade_refusal_status, downgrade_refusal_body.get("code")) != (
-            422, "VALIDATION_ERROR"):
+        422,
+        "VALIDATION_ERROR",
+    ):
         raise RehearsalRefused(
             f"the unacknowledged reverse answered {downgrade_refusal_status} "
             f"{downgrade_refusal_body.get('code')!r}, expected 422 VALIDATION_ERROR"
         )
     downgrade_apply = await api.apply(
-        token, dashboard_id, definition=v1, acknowledge_data_invalidation=True,
+        token,
+        dashboard_id,
+        definition=v1,
+        acknowledge_data_invalidation=True,
     )
     downgrade_after = await identity(maker, dashboard_id)
     downgrade_retained = await retained_state(maker, dashboard_id)
@@ -1450,15 +1656,20 @@ async def rehearse(
         after=downgrade_after,
         retained_fingerprint=downgrade_retained.retained_fingerprint,
         retained_rows=downgrade_retained.retained_rows,
-        query=Observation.from_response(*await api.query(
-            token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
-        )),
+        query=Observation.from_response(
+            *await api.query(
+                token,
+                dashboard_id,
+                _v1_shaped_request(MARKET_CHART_IDS),
+            )
+        ),
     )
     _require_definition_switch("reverse", downgrade)
     _require_applied("reverse", downgrade_apply, pre_reverse, downgrade_after)
-    if (downgrade_after.fingerprint,
-            downgrade_after.data_contract_fingerprint) != (
-                FROZEN_V1_FINGERPRINT[0], FROZEN_V1_FINGERPRINT[1],):
+    if (downgrade_after.fingerprint, downgrade_after.data_contract_fingerprint) != (
+        FROZEN_V1_FINGERPRINT[0],
+        FROZEN_V1_FINGERPRINT[1],
+    ):
         raise RehearsalRefused("the reverse did not apply the frozen V1 definition")
     if downgrade_after.layout_headings != ():
         raise RehearsalRefused("the reverse kept the V2 presentation headings")
@@ -1478,8 +1689,13 @@ async def rehearse(
     # The reverse prepared-batch fence: the batch was accepted under V2 and the
     # binding has since moved, so the worker must refuse it.
     reverse_fenced = await settle(
-        api, token, dashboard_id, str(reverse_prepared["id"]),
-        int(reverse_prepared["generation"]), budgets=budgets, until="failed",
+        api,
+        token,
+        dashboard_id,
+        str(reverse_prepared["id"]),
+        int(reverse_prepared["generation"]),
+        budgets=budgets,
+        until="failed",
         deliver=deliver,
     )
     reverse_fenced_retained = await retained_state(maker, dashboard_id)
@@ -1495,7 +1711,9 @@ async def rehearse(
         retained_rows_after=reverse_fenced_retained.retained_rows,
     )
     _require_fence(
-        "after the reverse", reverse_prepared_fence, "failed",
+        "after the reverse",
+        reverse_prepared_fence,
+        "failed",
         published_revision_after_publish=republication.published_revision,
         retained=v2_retained,
     )
@@ -1505,22 +1723,33 @@ async def rehearse(
     # read gets), *not* the generation conflict -- there is no valid epoch on which
     # the generation fence could be observed after a version switch, which is why
     # the generation fence is proven after the re-import above instead.
-    reverse_stale_status, reverse_stale_body = await api.query(token, dashboard_id, {
-        "chart_ids": list(MARKET_CHART_IDS),
-        "audience": _AUDIENCE,
-        "entity_scope": dict(ENTITY_SCOPE),
-        "expected_generation": v2_query.projection(),
-    })
+    reverse_stale_status, reverse_stale_body = await api.query(
+        token,
+        dashboard_id,
+        {
+            "chart_ids": list(MARKET_CHART_IDS),
+            "audience": _AUDIENCE,
+            "entity_scope": dict(ENTITY_SCOPE),
+            "expected_generation": v2_query.projection(),
+        },
+    )
     reverse_stale = _stale_request(
-        "pre-rollback generation", reverse_stale_status, reverse_stale_body, v2_query,
+        "pre-rollback generation",
+        reverse_stale_status,
+        reverse_stale_body,
+        v2_query,
     )
     reverse_stale_code = _require_data_incompatible(
-        "after the reverse", reverse_stale_status, reverse_stale_body,
+        "after the reverse",
+        reverse_stale_status,
+        reverse_stale_body,
     )
     # After the reverse the data is invalidated again, so the V1 shaped request is
     # refused for data incompatibility, not served from the V2 rows.
     restored_status, restored_body = await api.query(
-        token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
+        token,
+        dashboard_id,
+        _v1_shaped_request(MARKET_CHART_IDS),
     )
     restored = Observation.from_response(restored_status, restored_body)
     _require_data_incompatible("after the reverse", restored_status, restored_body)
@@ -1564,7 +1793,9 @@ LIVE_REVERSE_REQUIREMENT = (
 #: retained-data contract and the data epoch are deliberately absent: processor
 #: version 2 makes a v1 <-> v2 switch move both, so they are recorded as changed.
 REVERSE_PRESERVED = (
-    "dashboard_id", "runtime_identities.graphs", "runtime_identities.layouts",
+    "dashboard_id",
+    "runtime_identities.graphs",
+    "runtime_identities.layouts",
 )
 
 
@@ -1577,23 +1808,30 @@ def reverse_identity_delta(rehearsal: Rehearsal) -> list[dict[str, Any]]:
     """
     before, after = rehearsal.downgrade.before, rehearsal.downgrade.after
     values: dict[str, tuple[Any, Any]] = {
-        "dashboard_id": (rehearsal.downgrade.dashboard_id, rehearsal.downgrade.dashboard_id),
+        "dashboard_id": (
+            rehearsal.downgrade.dashboard_id,
+            rehearsal.downgrade.dashboard_id,
+        ),
         "definition_revision": (before.definition_revision, after.definition_revision),
         "fingerprint": (before.fingerprint, after.fingerprint),
         "data_contract_fingerprint": (
-            before.data_contract_fingerprint, after.data_contract_fingerprint,
+            before.data_contract_fingerprint,
+            after.data_contract_fingerprint,
         ),
         "reset_epoch": (before.reset_epoch, after.reset_epoch),
         "published_revision": (before.published_revision, after.published_revision),
         "layout_headings": (before.layout_headings, after.layout_headings),
         "runtime_identities.graphs": (
-            before.runtime_identities["graphs"], after.runtime_identities["graphs"],
+            before.runtime_identities["graphs"],
+            after.runtime_identities["graphs"],
         ),
         "runtime_identities.layouts": (
-            before.runtime_identities["layouts"], after.runtime_identities["layouts"],
+            before.runtime_identities["layouts"],
+            after.runtime_identities["layouts"],
         ),
         "runtime_identities.filters": (
-            before.runtime_identities["filters"], after.runtime_identities["filters"],
+            before.runtime_identities["filters"],
+            after.runtime_identities["filters"],
         ),
     }
     return [
@@ -1609,7 +1847,11 @@ def reverse_identity_delta(rehearsal: Rehearsal) -> list[dict[str, Any]]:
 
 
 def evidence_document(
-    rehearsal: Rehearsal, *, project: str, compose_path: Path, base_url: str,
+    rehearsal: Rehearsal,
+    *,
+    project: str,
+    compose_path: Path,
+    base_url: str,
 ) -> dict[str, Any]:
     """The sanitized rehearsal artifact and the exact public commands.
 
@@ -1645,7 +1887,9 @@ def evidence_document(
         "reverse_identity_delta": reverse_identity_delta(rehearsal),
         "fences": {
             "stale_generation_after_upgrade": _jsonable(rehearsal.stale_after_upgrade),
-            "stale_generation_after_rollback": _jsonable(rehearsal.stale_after_rollback),
+            "stale_generation_after_rollback": _jsonable(
+                rehearsal.stale_after_rollback
+            ),
             "stale_generation_after_rollback_code": rehearsal.stale_after_rollback_code,
             "prepared_publication_after_upgrade": rehearsal.prepared_fence.status,
             "prepared_publication_after_rollback": rehearsal.reverse_prepared_fence.status,
@@ -1670,39 +1914,39 @@ def public_commands(origin: str, dashboard_id: UUID) -> dict[str, str]:
     """
     api = f"{origin}{API_PREFIX}"
     package = f"{api}{PACKAGE_PATH.format(package_key=PACKAGE_KEY)}"
-    body = "{\"dashboard_id\":\"$DASHBOARD\"}"
+    body = '{"dashboard_id":"$DASHBOARD"}'
     return {
         "login": (
             f"curl -sS -X POST {api}/auth/login -H 'Content-Type: application/json' "
-            f"-d '{{\"email\":\"{SYNTHETIC_ADMIN_USERNAME}\",\"password\":\"$PASSWORD\"}}'"
+            f'-d \'{{"email":"{SYNTHETIC_ADMIN_USERNAME}","password":"$PASSWORD"}}\''
         ),
         "preview": (
-            f"curl -sS -X POST {package}/preview -H \"Authorization: Bearer $TOKEN\" "
+            f'curl -sS -X POST {package}/preview -H "Authorization: Bearer $TOKEN" '
             f"-H 'Content-Type: application/json' -d '{body}'"
         ),
         "apply": (
-            f"curl -sS -X POST {package}/apply -H \"Authorization: Bearer $TOKEN\" "
+            f'curl -sS -X POST {package}/apply -H "Authorization: Bearer $TOKEN" '
             f"-H 'Content-Type: application/json' -d '{body}'"
         ),
         "reverse_preview": (
             "# second invocation on the same $DASHBOARD; frozen V1 definition injected. "
-            f"curl -sS -X POST {package}/preview -H \"Authorization: Bearer $TOKEN\" "
+            f'curl -sS -X POST {package}/preview -H "Authorization: Bearer $TOKEN" '
             f"-H 'Content-Type: application/json' -d '{body}'"
         ),
         "reverse_apply": (
             "# second invocation on the same $DASHBOARD; frozen V1 definition injected. "
-            f"curl -sS -X POST {package}/apply -H \"Authorization: Bearer $TOKEN\" "
+            f'curl -sS -X POST {package}/apply -H "Authorization: Bearer $TOKEN" '
             f"-H 'Content-Type: application/json' -d '{body}'"
         ),
         "resource_switch": (
             f"curl -sS -X POST {api}{QUERY_PATH.format(dashboard_id=dashboard_id)} "
             f"-H \"Authorization: Bearer $TOKEN\" -H 'Content-Type: application/json' "
-            f"-d '{{\"chart_ids\":{list(MARKET_CHART_IDS)!r},\"entity_scope\":"
+            f'-d \'{{"chart_ids":{list(MARKET_CHART_IDS)!r},"entity_scope":'
             f"{json.dumps(ENTITY_SCOPE)}}}'"
         ),
         "stale_request": (
             f"curl -sS -X POST {api}{QUERY_PATH.format(dashboard_id=dashboard_id)} "
             f"-H \"Authorization: Bearer $TOKEN\" -H 'Content-Type: application/json' "
-            "-d '{\"entity_scope\":{...},\"expected_generation\":$GENERATION}'"
+            '-d \'{"entity_scope":{...},"expected_generation":$GENERATION}\''
         ),
     }

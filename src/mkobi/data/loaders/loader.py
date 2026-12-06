@@ -65,10 +65,14 @@ def detect_file_type(filename: str) -> FileExtensionEnum:
     filename_lower = filename.lower()
 
     if filename_lower.endswith(".csv.gz"):
-        logger.debug("Detected file type: %s for file: %s", FileExtensionEnum.CSV_GZ, filename)
+        logger.debug(
+            "Detected file type: %s for file: %s", FileExtensionEnum.CSV_GZ, filename
+        )
         return FileExtensionEnum.CSV_GZ
     elif filename_lower.endswith(".csv"):
-        logger.debug("Detected file type: %s for file: %s", FileExtensionEnum.CSV, filename)
+        logger.debug(
+            "Detected file type: %s for file: %s", FileExtensionEnum.CSV, filename
+        )
         return FileExtensionEnum.CSV
     else:
         error_msg = f"Unsupported file type: {filename}"
@@ -266,15 +270,27 @@ class CSVLoader:
             if not file_path.exists():
                 raise FileNotFoundError(f"File not found: {file_path}")
             if self._is_gzip_file(file_path):
-                expanded = self._measure_decompressed_size(file_path, self.config.max_file_size)
+                expanded = self._measure_decompressed_size(
+                    file_path, self.config.max_file_size
+                )
             else:
                 self._validate_file_size(file_path)
                 expanded = file_path.stat().st_size
-            aliases = {"utf-8": "utf8", "utf-8-sig": "utf8", "utf8-lossy": "utf8-lossy", "utf8": "utf8"}
+            aliases = {
+                "utf-8": "utf8",
+                "utf-8-sig": "utf8",
+                "utf8-lossy": "utf8-lossy",
+                "utf8": "utf8",
+            }
             if encoding not in aliases:
                 raise ValueError("Unsupported managed CSV encoding")
-            source = pl.scan_csv(file_path, separator=separator, encoding=aliases[encoding],
-                                 has_header=has_header, infer_schema=False)
+            source = pl.scan_csv(
+                file_path,
+                separator=separator,
+                encoding=aliases[encoding],
+                has_header=has_header,
+                infer_schema=False,
+            )
             names = set(source.collect_schema().names())
             if set(self.config.required_columns) - names:
                 # Internal trigger only: the handler below converts this (and the
@@ -283,12 +299,19 @@ class CSVLoader:
                 raise ValueError("Missing required managed source columns")
             return source, expanded
         except (_PolarsPanicException, *_MALFORMED_ARCHIVE_ERRORS) as exc:
-            raise AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="Invalid managed CSV archive or reader input") from exc
+            raise AppException(
+                code=ErrorCode.INVALID_FILE_TYPE,
+                detail="Invalid managed CSV archive or reader input",
+            ) from exc
         except (pl.exceptions.PolarsError, ValueError) as exc:
-            raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed CSV source") from exc
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed CSV source"
+            ) from exc
 
     @staticmethod
-    def checked_batches(source: pl.LazyFrame, chunk_rows: int) -> Generator[pl.DataFrame, None, None]:
+    def checked_batches(
+        source: pl.LazyFrame, chunk_rows: int
+    ) -> Generator[pl.DataFrame, None, None]:
         """Keep deferred parser/validation errors inside the checked boundary."""
         if chunk_rows <= 0:
             raise ValueError("Managed chunk size must be positive")
@@ -297,9 +320,14 @@ class CSVLoader:
             iterator = source.collect_batches(chunk_size=chunk_rows, engine="streaming")
             yield from iterator
         except (_PolarsPanicException, *_MALFORMED_ARCHIVE_ERRORS) as exc:
-            raise AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="Invalid managed CSV archive or reader input") from exc
+            raise AppException(
+                code=ErrorCode.INVALID_FILE_TYPE,
+                detail="Invalid managed CSV archive or reader input",
+            ) from exc
         except (pl.exceptions.PolarsError, ValueError) as exc:
-            raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source values") from exc
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source values"
+            ) from exc
         finally:
             if iterator is not None:
                 close = getattr(iterator, "close", None)
@@ -323,7 +351,9 @@ class CSVLoader:
         """
         return self.load_csv(file_path)
 
-    def _read_csv_via_scan(self, file_path: Path, config: dict[str, Any] | None = None) -> pl.DataFrame:
+    def _read_csv_via_scan(
+        self, file_path: Path, config: dict[str, Any] | None = None
+    ) -> pl.DataFrame:
         """Read CSV by scanning through Polars' lazy query engine, then collect.
 
         The name states what the branch does. It is **not** lazy in its result:
@@ -474,7 +504,9 @@ class CSVLoader:
                     )
         return total
 
-    def _validate_file_size(self, file_path: Path, max_size_mb: float | None = None) -> float:
+    def _validate_file_size(
+        self, file_path: Path, max_size_mb: float | None = None
+    ) -> float:
         """Validate file size against the configured ceiling.
 
         For a plain ``.csv`` the ceiling is compared against ``st_size``, which
@@ -524,7 +556,9 @@ class CSVLoader:
         logger.info("File size %s: %.2f MB", file_path, file_size_mb)
         return file_size_mb
 
-    def _read_csv(self, file_path: Path, config: dict[str, Any] | None = None) -> pl.DataFrame:
+    def _read_csv(
+        self, file_path: Path, config: dict[str, Any] | None = None
+    ) -> pl.DataFrame:
         """Read CSV file (supports gzip compression).
 
         A read that fails because the bytes cannot be decoded or parsed raises
@@ -603,9 +637,7 @@ class CSVLoader:
         ]
 
         if missing_columns:
-            error_msg = (
-                f"Missing required columns: {', '.join(missing_columns)}"
-            )
+            error_msg = f"Missing required columns: {', '.join(missing_columns)}"
             logger.error(error_msg)
             raise AppException(
                 code=ErrorCode.VALIDATION_ERROR,

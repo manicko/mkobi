@@ -51,23 +51,34 @@ def _source_mapping() -> dict[str, str]:
 def _numeric_fields() -> list[str]:
     """All four ratings are independent supplied sums, never reconstructed."""
     return [
-        "RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum",
-        "StandSalesRtgPerSum", "duration_seconds",
+        "RtgPerSum",
+        "StandRtgPerSum",
+        "SalesRtgPerSum",
+        "StandSalesRtgPerSum",
+        "duration_seconds",
     ]
 
 
 def _text_fields() -> list[str]:
     return [
-        "audience", "category", "advertiser", "brand", "ad_type",
-        "distribution", "prime_status", "position",
+        "audience",
+        "category",
+        "advertiser",
+        "brand",
+        "ad_type",
+        "distribution",
+        "prime_status",
+        "position",
     ]
 
 
 def processing_definition() -> PackageProcessingDefinition:
     """The packaged processing contract: delimiter, separator and field mappings."""
     document = files("mkobi.dashboard_packages.theiss").joinpath("processing.json")
-    definition: PackageProcessingDefinition = PackageProcessingDefinition.model_validate_json(
-        document.read_text(encoding="utf-8")
+    definition: PackageProcessingDefinition = (
+        PackageProcessingDefinition.model_validate_json(
+            document.read_text(encoding="utf-8")
+        )
     )
     return definition
 
@@ -84,11 +95,12 @@ def metrics_definition() -> PackageMetricsDefinition:
 def _validate_eligibility(batch: pl.DataFrame) -> pl.DataFrame:
     """Reject unavailable or unrecognized eligibility rather than guessing yes."""
     invalid = batch.filter(
-        pl.col("competitor").is_null()
-        | ~pl.col("competitor").is_in(["yes", "no"])
+        pl.col("competitor").is_null() | ~pl.col("competitor").is_in(["yes", "no"])
     ).height
     if invalid:
-        raise ValueError(f"Competitor: {invalid} invalid eligibility values; expected yes or no")
+        raise ValueError(
+            f"Competitor: {invalid} invalid eligibility values; expected yes or no"
+        )
     return batch
 
 
@@ -137,7 +149,9 @@ def _validate_decimal_tokens(
     return batch
 
 
-def _validate_retained_observed(batch: pl.DataFrame, numeric: list[str]) -> pl.DataFrame:
+def _validate_retained_observed(
+    batch: pl.DataFrame, numeric: list[str]
+) -> pl.DataFrame:
     """The version 1 retained rule, except a declared numeric field may be null.
 
     Text, dates and every other retained column keep the version 1 rule, so a
@@ -167,7 +181,8 @@ def _validate_ads(batch: pl.DataFrame) -> pl.DataFrame:
         pl.col("date").dt.week().alias("iso_week"),
         pl.col("date").dt.truncate("1w").alias("week_start"),
         pl.col("source_channel").str.split(" (").list.first().alias("channel"),
-        pl.when(pl.col("prime_status").str.to_lowercase() == "n/a")
+        pl
+        .when(pl.col("prime_status").str.to_lowercase() == "n/a")
         .then(pl.lit("Unknown"))
         .otherwise(pl.col("prime_status"))
         .alias("prime_status"),
@@ -186,17 +201,22 @@ def prepare_source(source: pl.LazyFrame) -> pl.LazyFrame:
     available = set(source.collect_schema().names())
     missing = set(mapping) - available
     if missing:
-        raise ValueError("Missing required source columns: " + ", ".join(sorted(missing)))
+        raise ValueError(
+            "Missing required source columns: " + ", ".join(sorted(missing))
+        )
     if "QuantitySum" in available:
         mapping["QuantitySum"] = "placements"
-    projected = source.select(
-        [pl.col(raw).alias(canonical) for raw, canonical in mapping.items()]
-    ).with_columns(
+    projected = source.select([
+        pl.col(raw).alias(canonical) for raw, canonical in mapping.items()
+    ]).with_columns(
         pl.col("competitor").cast(pl.String).str.strip_chars().str.to_lowercase()
     )
-    eligible = projected.map_batches(
-        _validate_eligibility, **_BARRIER
-    ).filter(pl.col("competitor") == "yes").drop("competitor")
+    eligible = (
+        projected
+        .map_batches(_validate_eligibility, **_BARRIER)
+        .filter(pl.col("competitor") == "yes")
+        .drop("competitor")
+    )
     numeric = _numeric_fields()
     if "QuantitySum" in available:
         numeric.append("placements")
@@ -204,8 +224,12 @@ def prepare_source(source: pl.LazyFrame) -> pl.LazyFrame:
     parsed = eligible.with_columns(
         pl.col("date").cast(pl.String).str.strptime(pl.Date, "%Y-%m-%d", strict=True),
         *[
-            pl.col(name).cast(pl.String).str.strip_chars()
-            .str.replace_all(",", ".").cast(pl.Float64, strict=True)
+            pl
+            .col(name)
+            .cast(pl.String)
+            .str.strip_chars()
+            .str.replace_all(",", ".")
+            .cast(pl.Float64, strict=True)
             for name in numeric
         ],
         *[pl.col(name).cast(pl.String).str.strip_chars() for name in text],
@@ -216,7 +240,8 @@ def prepare_source(source: pl.LazyFrame) -> pl.LazyFrame:
         pl.col("date").dt.week().alias("iso_week"),
         pl.col("date").dt.truncate("1w").alias("week_start"),
         pl.col("source_channel").str.split(" (").list.first().alias("channel"),
-        pl.when(pl.col("prime_status").str.to_lowercase() == "n/a")
+        pl
+        .when(pl.col("prime_status").str.to_lowercase() == "n/a")
         .then(pl.lit("Unknown"))
         .otherwise(pl.col("prime_status"))
         .alias("prime_status"),
@@ -243,7 +268,9 @@ def prepare_source_v2(
     available = set(source.collect_schema().names())
     missing = {item.source for item in definition.fields if item.required} - available
     if missing:
-        raise ValueError("Missing required source columns: " + ", ".join(sorted(missing)))
+        raise ValueError(
+            "Missing required source columns: " + ", ".join(sorted(missing))
+        )
     # One resolution, shared with the batch diagnostics: a declared ``source``
     # matches only a header spelled exactly the same, so both consumers agree.
     resolved = resolve_source_columns(definition, available)
@@ -255,32 +282,46 @@ def prepare_source_v2(
         for canonical in projected
         if canonical in resolved
     }
-    projected = source.select(
-        [pl.col(raw).alias(canonical) for raw, canonical in mapping.items()]
-    ).with_columns(
+    projected = source.select([
+        pl.col(raw).alias(canonical) for raw, canonical in mapping.items()
+    ]).with_columns(
         pl.col("competitor").cast(pl.String).str.strip_chars().str.to_lowercase()
     )
-    eligible = projected.map_batches(
-        _validate_eligibility, **_BARRIER
-    ).filter(pl.col("competitor") == "yes").drop("competitor")
+    eligible = (
+        projected
+        .map_batches(_validate_eligibility, **_BARRIER)
+        .filter(pl.col("competitor") == "yes")
+        .drop("competitor")
+    )
     numeric = [name for name in numeric_fields(definition) if name in mapping.values()]
     separator = definition.decimal_separator
-    observed = eligible.with_columns(
-        *[pl.col(name).cast(pl.String).str.strip_chars() for name in numeric]
-    ).map_batches(
+    observed = eligible.with_columns(*[
+        pl.col(name).cast(pl.String).str.strip_chars() for name in numeric
+    ]).map_batches(
         lambda batch: _validate_decimal_tokens(batch, numeric, separator), **_BARRIER
     )
-    parsed = _validate_ads(observed.with_columns(
-        pl.col("date").cast(pl.String).str.strptime(pl.Date, "%Y-%m-%d", strict=True),
-        *[
-            # The token barrier above already refused every malformed nonblank
-            # cell, so only a blank cell reaches this non-strict cast as null.
-            pl.col(name).str.replace_all(separator, ".").cast(pl.Float64, strict=False)
-            for name in numeric
-        ],
-        *[pl.col(name).cast(pl.String).str.strip_chars() for name in _text_fields()],
-        pl.col("source_channel").cast(pl.String),
-    ))
+    parsed = _validate_ads(
+        observed.with_columns(
+            pl
+            .col("date")
+            .cast(pl.String)
+            .str.strptime(pl.Date, "%Y-%m-%d", strict=True),
+            *[
+                # The token barrier above already refused every malformed nonblank
+                # cell, so only a blank cell reaches this non-strict cast as null.
+                pl
+                .col(name)
+                .str.replace_all(separator, ".")
+                .cast(pl.Float64, strict=False)
+                for name in numeric
+            ],
+            *[
+                pl.col(name).cast(pl.String).str.strip_chars()
+                for name in _text_fields()
+            ],
+            pl.col("source_channel").cast(pl.String),
+        )
+    )
     return parsed.map_batches(
         lambda batch: _validate_retained_observed(batch, numeric), **_BARRIER
     )

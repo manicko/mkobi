@@ -1,7 +1,7 @@
 """Tests for CORS preflight (OPTIONS) requests."""
 
 import pytest
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
 
 from mkobi.app import create_app
 
@@ -48,16 +48,20 @@ class TestCORSPreflight:
         every cross-origin request.
         """
         import os
+
         os.environ.setdefault("ENV", "test")
         os.environ.setdefault("JWT__SECRET_KEY", "test_secret_key_change_in_production")
         os.environ.setdefault("CORS_ORIGINS", '["http://localhost:3000"]')
 
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
 
         app = create_app()
         transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
             yield client
 
     async def test_cors_preflight_returns_200(self, cors_client: AsyncClient) -> None:

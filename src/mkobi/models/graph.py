@@ -1,11 +1,11 @@
 from datetime import datetime
 from typing import Any
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mkobi.models.enums import GraphType
 from mkobi.models.types import GraphConfigDict
-
 
 # The keys ``GraphConfigDict`` declares. Computed once from the TypedDict's own
 # annotations so the refusal set cannot drift from the declared vocabulary.
@@ -118,7 +118,9 @@ class GraphCreate(GraphBase):
 
     @field_validator("config", mode="before")
     @classmethod
-    def reject_unknown_config_keys(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+    def reject_unknown_config_keys(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
         """Refuse a key inside ``config`` that ``GraphConfigDict`` does not declare."""
         return _reject_unknown_config_keys(value)
 
@@ -139,7 +141,10 @@ class GraphUpdate(BaseModel):
             "example": {
                 "name": "Updated Sales by Category",
                 "type": "line",
-                "config": {"xaxis": {"title": "Category"}, "yaxis": {"title": "Revenue"}},
+                "config": {
+                    "xaxis": {"title": "Category"},
+                    "yaxis": {"title": "Revenue"},
+                },
                 "dimensions": ["category"],
                 "metrics": ["revenue"],
             }
@@ -157,7 +162,9 @@ class GraphUpdate(BaseModel):
 
     @field_validator("config", mode="before")
     @classmethod
-    def reject_unknown_config_keys(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+    def reject_unknown_config_keys(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
         """Refuse a key inside ``config`` that ``GraphConfigDict`` does not declare."""
         return _reject_unknown_config_keys(value)
 

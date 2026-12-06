@@ -133,7 +133,9 @@ class TestServedAndDeclaredPathsAgree:
             f"{API_PREFIX}/graphs/",
             f"{API_PREFIX}/admin/logs/",
         }
-        assert expected <= declared, f"missing declared slash paths: {expected - declared}"
+        assert expected <= declared, (
+            f"missing declared slash paths: {expected - declared}"
+        )
 
         # The no-slash variants of exactly these four paths are not declared.
         for path in COLLECTION_PATHS:
@@ -154,7 +156,9 @@ class TestServedAndDeclaredPathsAgree:
         """
         schema = _app().openapi()
         trailing = {
-            p for p in schema["paths"] if p.endswith("/") and p.startswith(f"{API_PREFIX}/")
+            p
+            for p in schema["paths"]
+            if p.endswith("/") and p.startswith(f"{API_PREFIX}/")
         }
         expected = {
             f"{API_PREFIX}/users/",
@@ -243,7 +247,9 @@ class TestApplicationLevelRedirectGoverns:
         import ast
         from pathlib import Path
 
-        routes_dir = Path(__file__).resolve().parent.parent / "src" / "mkobi" / "api" / "routes"
+        routes_dir = (
+            Path(__file__).resolve().parent.parent / "src" / "mkobi" / "api" / "routes"
+        )
         offenders: list[str] = []
         for path in sorted(routes_dir.glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))

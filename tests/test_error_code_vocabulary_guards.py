@@ -50,18 +50,14 @@ class TestGuardDetectsDrift:
         truncated = dict(_ERROR_CODE_STATUS_MAP)
         removed = next(iter(truncated))
         del truncated[removed]
-        monkeypatch.setattr(
-            exceptions_module, "_ERROR_CODE_STATUS_MAP", truncated
-        )
+        monkeypatch.setattr(exceptions_module, "_ERROR_CODE_STATUS_MAP", truncated)
         with pytest.raises(RuntimeError, match="status map drift"):
             _assert_error_vocabulary_is_complete()
 
     def test_unexpected_status_key_is_detected(self, monkeypatch):
         extended = dict(_ERROR_CODE_STATUS_MAP)
         extended["NOT_A_REAL_CODE"] = 500  # type: ignore[index]
-        monkeypatch.setattr(
-            exceptions_module, "_ERROR_CODE_STATUS_MAP", extended
-        )
+        monkeypatch.setattr(exceptions_module, "_ERROR_CODE_STATUS_MAP", extended)
         with pytest.raises(RuntimeError, match="status map drift"):
             _assert_error_vocabulary_is_complete()
 
@@ -69,9 +65,7 @@ class TestGuardDetectsDrift:
         truncated = dict(_ERROR_CODE_TITLE_MAP)
         removed = next(iter(truncated))
         del truncated[removed]
-        monkeypatch.setattr(
-            exceptions_module, "_ERROR_CODE_TITLE_MAP", truncated
-        )
+        monkeypatch.setattr(exceptions_module, "_ERROR_CODE_TITLE_MAP", truncated)
         with pytest.raises(RuntimeError, match="title map drift"):
             _assert_error_vocabulary_is_complete()
 

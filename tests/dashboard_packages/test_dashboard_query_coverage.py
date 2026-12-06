@@ -24,20 +24,20 @@ from sqlalchemy import delete
 
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
-from mkobi.models.ingestion_batch import COVERAGE_KEY
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.layout import Layout
+from mkobi.db.repositories.dashboard_query_repo import RowScope
 from mkobi.models.dashboard_package import DashboardPackageApplyResult
 from mkobi.models.dashboard_query import (
     DashboardPackageQueryRequest,
     DashboardPackageQueryResponse,
 )
-from mkobi.db.repositories.dashboard_query_repo import RowScope
 from mkobi.models.enums import (
     DashboardQueryRowStatus,
     DashboardQueryValueReason,
     PackagePeriodPolicy,
 )
+from mkobi.models.ingestion_batch import COVERAGE_KEY
 from mkobi.services.dashboard_query_service import (
     _ScopeCensus,
     _weekly_scatter_coverage,
@@ -81,23 +81,37 @@ async def covered_env(async_session_maker, package_env):
         yield _Covered(maker, service, result)
     finally:
         async with maker() as db:
-            await db.execute(delete(AggregatedData).where(
-                AggregatedData.dashboard_id == result.dashboard_id))
-            await db.execute(delete(Dashboard).where(Dashboard.id == result.dashboard_id))
-            await db.execute(delete(Filter).where(
-                Filter.name.startswith(f"pkg.{result.dashboard_id}.")))
-            await db.execute(delete(Layout).where(
-                Layout.name.startswith(f"pkg.{result.dashboard_id}.")))
+            await db.execute(
+                delete(AggregatedData).where(
+                    AggregatedData.dashboard_id == result.dashboard_id
+                )
+            )
+            await db.execute(
+                delete(Dashboard).where(Dashboard.id == result.dashboard_id)
+            )
+            await db.execute(
+                delete(Filter).where(
+                    Filter.name.startswith(f"pkg.{result.dashboard_id}.")
+                )
+            )
+            await db.execute(
+                delete(Layout).where(
+                    Layout.name.startswith(f"pkg.{result.dashboard_id}.")
+                )
+            )
             await db.commit()
 
 
-async def _query(env: _Covered, *, rows: list[dict[str, Any]] | None = None,
-                 **kwargs: Any) -> DashboardPackageQueryResponse:
+async def _query(
+    env: _Covered, *, rows: list[dict[str, Any]] | None = None, **kwargs: Any
+) -> DashboardPackageQueryResponse:
     """Seed the scenario's coverage rows, then run the public managed query."""
     if rows is not None:
         await fx.seed_observed(env.maker, env.result, rows)
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]), **kwargs,
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
+        **kwargs,
     )
     return await env.service.query(env.result.dashboard_id, request)
 
@@ -109,6 +123,7 @@ def _chart(response: DashboardPackageQueryResponse, env: _Covered, code: str):
 
 
 # --- Explicit zero is an observation ----------------------------------------
+
 
 async def test_explicit_zero_is_an_observation_not_missing(covered_env: _Covered):
     """A stored zero keeps its exact chart total and reports itself observed.
@@ -124,11 +139,14 @@ async def test_explicit_zero_is_an_observation_not_missing(covered_env: _Covered
         fx.observed_row(fx.CURRENT_ROWS[1]),
         fx.observed_row(fx.CURRENT_ROWS[2]),
     ]
-    response = await _query(covered_env, rows=rows, chart_ids=[covered_env.chart("G01")])
+    response = await _query(
+        covered_env, rows=rows, chart_ids=[covered_env.chart("G01")]
+    )
     chart = _chart(response, covered_env, "G01")
     assert chart.status == DashboardQueryRowStatus.COMPLETE
-    totals = {(row.key["year"], row.key["group"]): row.values["value"]
-              for row in chart.rows}
+    totals = {
+        (row.key["year"], row.key["group"]): row.values["value"] for row in chart.rows
+    }
     a = totals[(CURRENT_YEAR, "brand:A")]
     assert a.value == 150.0 and a.reason is None
     coverage = chart.metric_coverage
@@ -149,10 +167,16 @@ async def test_all_missing_scope_is_unavailable_with_no_data(covered_env: _Cover
     with ``NO_DATA``, and the chart's coverage states the measure was never
     observed instead of presenting a zero total.
     """
-    rows = [fx.observed_row(current, covered=("RtgPerSum", "StandRtgPerSum"))
-            for current in fx.CURRENT_ROWS]
-    response = await _query(covered_env, rows=rows, measure="SalesRtgPerSum",
-                            chart_ids=[covered_env.chart("G01")])
+    rows = [
+        fx.observed_row(current, covered=("RtgPerSum", "StandRtgPerSum"))
+        for current in fx.CURRENT_ROWS
+    ]
+    response = await _query(
+        covered_env,
+        rows=rows,
+        measure="SalesRtgPerSum",
+        chart_ids=[covered_env.chart("G01")],
+    )
     chart = _chart(response, covered_env, "G01")
     assert chart.rows
     for row in chart.rows:
@@ -167,7 +191,10 @@ async def test_all_missing_scope_is_unavailable_with_no_data(covered_env: _Cover
 
 # --- Incomplete coverage ----------------------------------------------------
 
-async def test_incomplete_bucket_sums_observed_and_reports_coverage(covered_env: _Covered):
+
+async def test_incomplete_bucket_sums_observed_and_reports_coverage(
+    covered_env: _Covered,
+):
     """A mixed bucket keeps the observed sum and states how many source facts it covers.
 
     The chart reads three source facts and one ``(2026, brand:A)`` key. Every
@@ -181,10 +208,14 @@ async def test_incomplete_bucket_sums_observed_and_reports_coverage(covered_env:
         fx.observed_row(fx.CURRENT_ROWS[1], covered=("StandRtgPerSum",)),
         fx.observed_row(fx.CURRENT_ROWS[2]),
     ]
-    response = await _query(covered_env, rows=rows, chart_ids=[covered_env.chart("G01")])
+    response = await _query(
+        covered_env, rows=rows, chart_ids=[covered_env.chart("G01")]
+    )
     chart = _chart(response, covered_env, "G01")
-    values = {(row.key["year"], row.key["group"]): row.values["value"].value
-              for row in chart.rows}
+    values = {
+        (row.key["year"], row.key["group"]): row.values["value"].value
+        for row in chart.rows
+    }
     # A holds two source facts, of which one observed RtgPerSum -> 100.
     assert values[(CURRENT_YEAR, "brand:A")] == 100.0
     assert values[(CURRENT_YEAR, "brand:B")] == 250.0
@@ -196,7 +227,9 @@ async def test_incomplete_bucket_sums_observed_and_reports_coverage(covered_env:
     assert coverage.unavailable_reason is None
 
 
-async def test_one_bucket_with_several_source_facts_counts_every_fact(covered_env: _Covered):
+async def test_one_bucket_with_several_source_facts_counts_every_fact(
+    covered_env: _Covered,
+):
     """A single ``(year, group)`` key read from two source facts reports two.
 
     Task 124 stores ``eligible_facts`` and ``measures[m].observed`` as
@@ -208,7 +241,9 @@ async def test_one_bucket_with_several_source_facts_counts_every_fact(covered_en
     a_first = fx.with_ratings(fx.CURRENT_ROWS[0], (100.0, 50.0, 300.0, 90.0))
     a_second = fx.with_ratings(fx.CURRENT_ROWS[1], (250.0, 150.0, 200.0, 140.0))
     rows = [fx.observed_row(a_first), fx.observed_row(a_second)]
-    response = await _query(covered_env, rows=rows, chart_ids=[covered_env.chart("G01")])
+    response = await _query(
+        covered_env, rows=rows, chart_ids=[covered_env.chart("G01")]
+    )
     chart = _chart(response, covered_env, "G01")
     (row,) = [row for row in chart.rows if row.key["group"] == "brand:A"]
     assert row.values["value"].value == 350.0
@@ -219,6 +254,7 @@ async def test_one_bucket_with_several_source_facts_counts_every_fact(covered_en
 
 
 # --- Jointly observed duration ratio ----------------------------------------
+
 
 async def test_source_fact_denominator_includes_unobserved_facts(covered_env: _Covered):
     """``observed_facts`` is the source-fact population, not its observed part.
@@ -234,7 +270,9 @@ async def test_source_fact_denominator_includes_unobserved_facts(covered_env: _C
         fx.observed_row(fx.CURRENT_ROWS[1], covered=("StandRtgPerSum",)),
         fx.observed_row(fx.CURRENT_ROWS[2]),
     ]
-    response = await _query(covered_env, rows=rows, chart_ids=[covered_env.chart("G01")])
+    response = await _query(
+        covered_env, rows=rows, chart_ids=[covered_env.chart("G01")]
+    )
     coverage = _chart(response, covered_env, "G01").metric_coverage
     assert coverage is not None
     assert coverage.measures["RtgPerSum"].observed == 2
@@ -261,8 +299,12 @@ async def test_duration_average_reads_the_joint_pair_sums(covered_env: _Covered)
             pair_sums={("RtgPerSum", "StandRtgPerSum"): (40.0, 10.0)},
         ),
     ]
-    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
-                            chart_ids=[covered_env.chart("G05")])
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G05")],
+    )
     chart = _chart(response, covered_env, "G05")
     averages = {annotation.key: annotation.value for annotation in chart.annotations}
     # A's own pair sums are empty, so only the explicitly paired B fact decides:
@@ -284,8 +326,12 @@ async def test_jointly_observed_pair_drives_the_average(covered_env: _Covered):
         fx.observed_row(fx.CURRENT_ROWS[1]),
         fx.observed_row(fx.CURRENT_ROWS[2]),
     ]
-    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
-                            chart_ids=[covered_env.chart("G05")])
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G05")],
+    )
     chart = _chart(response, covered_env, "G05")
     averages = {annotation.key: annotation.value for annotation in chart.annotations}
     # The paired family of A is the second fact alone: 20 * 150 / 150 = 20.
@@ -300,8 +346,12 @@ async def test_zero_denominator_average_stays_unavailable(covered_env: _Covered)
     """The unchanged zero-denominator rule survives a fully observed zero raw sum."""
     source = fx.with_ratings(fx.CURRENT_ROWS[2], (0.0, 0.0, 0.0, 0.0))
     rows = [fx.observed_row(fx.CURRENT_ROWS[1]), fx.observed_row(source)]
-    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
-                            chart_ids=[covered_env.chart("G05")])
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G05")],
+    )
     chart = _chart(response, covered_env, "G05")
     averages = {annotation.key: annotation.value for annotation in chart.annotations}
     assert averages["brand:B"].value is None
@@ -309,6 +359,7 @@ async def test_zero_denominator_average_stays_unavailable(covered_env: _Covered)
 
 
 # --- Missing numeric chart dimension ----------------------------------------
+
 
 async def test_missing_duration_keeps_the_fact_for_other_charts(covered_env: _Covered):
     """A fact without a duration is excluded from the duration chart only.
@@ -323,19 +374,24 @@ async def test_missing_duration_keeps_the_fact_for_other_charts(covered_env: _Co
         fx.observed_row(fx.CURRENT_ROWS[2], blank=True),
     ]
     response = await _query(
-        covered_env, rows=rows, profile_year=CURRENT_YEAR,
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
         chart_ids=[covered_env.chart("G01"), covered_env.chart("G05")],
     )
     annual = _chart(response, covered_env, "G01")
-    totals = {(row.key["year"], row.key["group"]): row.values["value"].value
-              for row in annual.rows}
+    totals = {
+        (row.key["year"], row.key["group"]): row.values["value"].value
+        for row in annual.rows
+    }
     assert totals[(CURRENT_YEAR, "brand:B")] == 250.0
 
     profile = _chart(response, covered_env, "G05")
     segments = {(row.key["group"], row.key["segment"]) for row in profile.rows}
     assert ("brand:B", "0") not in segments
     assert {(group, segment) for group, segment in segments if group == "brand:A"} == {
-        ("brand:A", "10"), ("brand:A", "20"),
+        ("brand:A", "10"),
+        ("brand:A", "20"),
     }
     coverage = profile.metric_coverage
     assert coverage is not None
@@ -352,7 +408,10 @@ async def test_missing_duration_keeps_the_fact_for_other_charts(covered_env: _Co
 
 # --- Observed zero week versus an all-missing week --------------------------
 
-async def test_observed_zero_week_and_missing_week_are_distinguished(covered_env: _Covered):
+
+async def test_observed_zero_week_and_missing_week_are_distinguished(
+    covered_env: _Covered,
+):
     """A zero-rating week is an observation; a week missing the rating is not.
 
     A has two observed weeks: ISO 2026-02 rated 0 and ISO 2026-03 rated 150. B
@@ -368,14 +427,21 @@ async def test_observed_zero_week_and_missing_week_are_distinguished(covered_env
         fx.observed_row(fx.CURRENT_ROWS[1]),
         fx.observed_row(fx.CURRENT_ROWS[2], covered=("StandRtgPerSum",)),
     ]
-    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
-                            chart_ids=[covered_env.chart("G11")])
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
+    )
     chart = _chart(response, covered_env, "G11")
     assert chart.profile_scatter is not None
     points = {point.group.id: point for point in chart.profile_scatter.points}
     # B's only week never carried the selected rating, so it has no point.
     assert set(points) == {"brand:A"}
-    assert (points["brand:A"].total_rating, points["brand:A"].observed_weeks) == (150.0, 2)
+    assert (points["brand:A"].total_rating, points["brand:A"].observed_weeks) == (
+        150.0,
+        2,
+    )
     # A's zero week is observed and carries an observed rating: its average uses
     # every week the rating was supplied for, so 150 / 2.
     assert points["brand:A"].aww == pytest.approx(75.0)
@@ -408,12 +474,16 @@ async def test_selection_does_not_move_the_market_centres(covered_env: _Covered)
         fx.observed_row(first),
         fx.observed_row(fx.CURRENT_ROWS[1]),
         fx.observed_row(fx.CURRENT_ROWS[2]),
-        fx.observed_row(replace(fx.CURRENT_ROWS[2], brand="C"), covered=("StandRtgPerSum",)),
+        fx.observed_row(
+            replace(fx.CURRENT_ROWS[2], brand="C"), covered=("StandRtgPerSum",)
+        ),
     ]
     await fx.seed_observed(covered_env.maker, covered_env.result, rows)
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A"]),
-        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
     )
     response = await covered_env.service.query(covered_env.result.dashboard_id, request)
     chart = _chart(response, covered_env, "G11")
@@ -435,10 +505,16 @@ async def test_genuine_zero_rating_keeps_a_point(covered_env: _Covered):
     """
     rows = [
         fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[0], (0.0, 50.0, 300.0, 90.0))),
-        fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[1], (0.0, 150.0, 200.0, 140.0))),
+        fx.observed_row(
+            fx.with_ratings(fx.CURRENT_ROWS[1], (0.0, 150.0, 200.0, 140.0))
+        ),
     ]
-    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
-                            chart_ids=[covered_env.chart("G11")])
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
+    )
     chart = _chart(response, covered_env, "G11")
     assert chart.profile_scatter is not None
     points = {point.group.id: point for point in chart.profile_scatter.points}
@@ -464,8 +540,12 @@ async def test_partly_rated_entity_counts_both_weeks_on_x_but_rated_weeks_in_aww
         fx.observed_row(first),
         fx.observed_row(fx.CURRENT_ROWS[1], covered=("StandRtgPerSum",)),
     ]
-    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
-                            chart_ids=[covered_env.chart("G11")])
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
+    )
     chart = _chart(response, covered_env, "G11")
     assert chart.profile_scatter is not None
     points = {point.group.id: point for point in chart.profile_scatter.points}
@@ -490,25 +570,37 @@ async def test_entirely_unrated_entity_contributes_no_point(covered_env: _Covere
         fx.observed_row(fx.CURRENT_ROWS[1]),
         fx.observed_row(fx.CURRENT_ROWS[2], covered=("StandRtgPerSum",)),
     ]
-    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
-                            chart_ids=[covered_env.chart("G11")])
+    response = await _query(
+        covered_env,
+        rows=rows,
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
+    )
     chart = _chart(response, covered_env, "G11")
     assert chart.profile_scatter is not None
     assert {point.group.id for point in chart.profile_scatter.points} == {"brand:A"}
 
 
-async def test_all_missing_scope_has_no_points_and_an_unavailable_centre(covered_env: _Covered):
+async def test_all_missing_scope_has_no_points_and_an_unavailable_centre(
+    covered_env: _Covered,
+):
     """A scope where the selected measure is unobserved is an unavailable chart.
 
     Every current fact omits ``SalesRtgPerSum``. There is no observed rating at
     all, so the scatter is empty, its Y centre is unavailable with ``NO_DATA``,
     and its coverage states the measure was never observed.
     """
-    rows = [fx.observed_row(current, covered=("RtgPerSum", "StandRtgPerSum"))
-            for current in fx.CURRENT_ROWS]
-    response = await _query(covered_env, rows=rows, measure="SalesRtgPerSum",
-                            profile_year=CURRENT_YEAR,
-                            chart_ids=[covered_env.chart("G11")])
+    rows = [
+        fx.observed_row(current, covered=("RtgPerSum", "StandRtgPerSum"))
+        for current in fx.CURRENT_ROWS
+    ]
+    response = await _query(
+        covered_env,
+        rows=rows,
+        measure="SalesRtgPerSum",
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
+    )
     chart = _chart(response, covered_env, "G11")
     assert chart.status == DashboardQueryRowStatus.EMPTY
     assert chart.profile_scatter is not None
@@ -524,7 +616,9 @@ async def test_all_missing_scope_has_no_points_and_an_unavailable_centre(covered
     assert chart.profile_scatter.y_center.reason == DashboardQueryValueReason.NO_DATA
 
 
-async def test_aggregate_with_mixed_source_facts_sums_observed_counts(covered_env: _Covered):
+async def test_aggregate_with_mixed_source_facts_sums_observed_counts(
+    covered_env: _Covered,
+):
     """A partly observed aggregate reports its stored observed count, not its population.
 
     One stored row for brand A stands for three eligible source facts
@@ -533,11 +627,17 @@ async def test_aggregate_with_mixed_source_facts_sums_observed_counts(covered_en
     the summed observed count (2), never the aggregate's whole fact population,
     while the scope census stays 3.
     """
-    row = fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[0], (150.0, 50.0, 300.0, 90.0)))
+    row = fx.observed_row(
+        fx.with_ratings(fx.CURRENT_ROWS[0], (150.0, 50.0, 300.0, 90.0))
+    )
     row["metrics"][COVERAGE_KEY]["eligible_facts"] = 3
     row["metrics"][COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] = 2
-    response = await _query(covered_env, rows=[row], profile_year=CURRENT_YEAR,
-                            chart_ids=[covered_env.chart("G11")])
+    response = await _query(
+        covered_env,
+        rows=[row],
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
+    )
     chart = _chart(response, covered_env, "G11")
     assert chart.profile_scatter is not None
     points = {point.group.id: point for point in chart.profile_scatter.points}
@@ -551,7 +651,9 @@ async def test_aggregate_with_mixed_source_facts_sums_observed_counts(covered_en
     assert coverage.measured_facts == 3
 
 
-async def test_scatter_budget_bounds_drawable_points_not_the_population(covered_env: _Covered):
+async def test_scatter_budget_bounds_drawable_points_not_the_population(
+    covered_env: _Covered,
+):
     """The G11 row budget counts drawable rated entities, never unrated ones.
 
     Three real entities exist, but only two can be drawn: A is rated, B's only
@@ -569,8 +671,10 @@ async def test_scatter_budget_bounds_drawable_points_not_the_population(covered_
     await fx.seed_observed(covered_env.maker, covered_env.result, rows)
     covered_env.service.max_rows_per_graph = covered_env.service.max_rows_total = 1
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
-        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
     )
     response = await covered_env.service.query(covered_env.result.dashboard_id, request)
     chart = _chart(response, covered_env, "G11")
@@ -590,16 +694,23 @@ async def test_legacy_store_scatter_keeps_points_and_centres(covered_env: _Cover
     """
     await fx.seed_bases(covered_env.maker, covered_env.result)
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
-        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
     )
     response = await covered_env.service.query(covered_env.result.dashboard_id, request)
-    (chart,) = [c for c in response.model_dump(mode="json")["charts"]
-                if c["chart_id"] == covered_env.chart("G11")]
+    (chart,) = [
+        c
+        for c in response.model_dump(mode="json")["charts"]
+        if c["chart_id"] == covered_env.chart("G11")
+    ]
     assert "metric_coverage" not in chart
     scatter = chart["profile_scatter"]
-    points = {(point["group"]["id"], point["total_rating"], point["observed_weeks"])
-              for point in scatter["points"]}
+    points = {
+        (point["group"]["id"], point["total_rating"], point["observed_weeks"])
+        for point in scatter["points"]
+    }
     # A: 100 + 150 = 250 over two weeks; B: 250 over one week.
     assert points == {("brand:A", 250.0, 2), ("brand:B", 250.0, 1)}
     assert scatter["x_center"] == {"value": 1.5, "reason": None}
@@ -608,6 +719,7 @@ async def test_legacy_store_scatter_keeps_points_and_centres(covered_env: _Cover
 
 
 # --- The scatter pair describes one selected scope ---------------------------
+
 
 async def test_scatter_coverage_pair_is_scoped_to_the_selection(covered_env: _Covered):
     """Under a selection, numerator and denominator describe the same scope.
@@ -626,8 +738,10 @@ async def test_scatter_coverage_pair_is_scoped_to_the_selection(covered_env: _Co
     ]
     await fx.seed_observed(covered_env.maker, covered_env.result, rows)
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A"]),
-        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
     )
     response = await covered_env.service.query(covered_env.result.dashboard_id, request)
     chart = _chart(response, covered_env, "G11")
@@ -642,7 +756,9 @@ async def test_scatter_coverage_pair_is_scoped_to_the_selection(covered_env: _Co
     assert [point.group.id for point in chart.profile_scatter.points] == ["brand:A"]
 
 
-async def test_scatter_selection_pair_excludes_an_unselected_entity(covered_env: _Covered):
+async def test_scatter_selection_pair_excludes_an_unselected_entity(
+    covered_env: _Covered,
+):
     """An unselected entity's facts never reach the denominator.
 
     A is fully rated and B is not selected at all, so the pair is A's two
@@ -655,12 +771,15 @@ async def test_scatter_selection_pair_excludes_an_unselected_entity(covered_env:
     ]
     await fx.seed_observed(covered_env.maker, covered_env.result, rows)
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A"]),
-        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
     )
     response = await covered_env.service.query(covered_env.result.dashboard_id, request)
     serialized = next(
-        chart for chart in response.model_dump(mode="json")["charts"]
+        chart
+        for chart in response.model_dump(mode="json")["charts"]
         if chart["chart_id"] == covered_env.chart("G11")
     )
     coverage = serialized["metric_coverage"]
@@ -670,7 +789,9 @@ async def test_scatter_selection_pair_excludes_an_unselected_entity(covered_env:
     assert coverage["measured_facts"] == 2
 
 
-async def test_scatter_unselected_query_pairs_the_scope_population(covered_env: _Covered):
+async def test_scatter_unselected_query_pairs_the_scope_population(
+    covered_env: _Covered,
+):
     """Without a selection the pair is the chart scope's own population.
 
     A (two facts, one of them unobserved) and B (one fact, observed) are both in
@@ -684,8 +805,10 @@ async def test_scatter_unselected_query_pairs_the_scope_population(covered_env: 
     ]
     await fx.seed_observed(covered_env.maker, covered_env.result, rows)
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(),
-        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
     )
     response = await covered_env.service.query(covered_env.result.dashboard_id, request)
     coverage = _chart(response, covered_env, "G11").metric_coverage
@@ -716,8 +839,10 @@ async def test_scatter_unrated_entity_stays_in_the_denominator(covered_env: _Cov
     ]
     await fx.seed_observed(covered_env.maker, covered_env.result, rows)
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
-        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
     )
     response = await covered_env.service.query(covered_env.result.dashboard_id, request)
     chart = _chart(response, covered_env, "G11")
@@ -746,14 +871,18 @@ async def test_scatter_truncation_keeps_the_scoped_population(covered_env: _Cove
     """
     rows = [
         fx.observed_row(fx.CURRENT_ROWS[0]),
-        fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[1], (150.0, 150.0, 200.0, 140.0))),
+        fx.observed_row(
+            fx.with_ratings(fx.CURRENT_ROWS[1], (150.0, 150.0, 200.0, 140.0))
+        ),
         fx.observed_row(replace(fx.CURRENT_ROWS[0], brand="C")),
     ]
     await fx.seed_observed(covered_env.maker, covered_env.result, rows)
     covered_env.service.max_rows_per_graph = covered_env.service.max_rows_total = 1
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
-        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G11")],
     )
     response = await covered_env.service.query(covered_env.result.dashboard_id, request)
     chart = _chart(response, covered_env, "G11")
@@ -770,11 +899,13 @@ async def test_scatter_truncation_keeps_the_scoped_population(covered_env: _Cove
 
 # --- Serialized shape -------------------------------------------------------
 
+
 async def test_serialized_chart_carries_metric_coverage_keys(covered_env: _Covered):
     """The wire object is present with the exact per-measure key vocabulary."""
     rows = [fx.observed_row(current) for current in fx.CURRENT_ROWS]
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
         chart_ids=[covered_env.chart("G01")],
     )
     await fx.seed_observed(covered_env.maker, covered_env.result, rows)
@@ -803,11 +934,13 @@ async def test_legacy_rows_outside_the_window_do_not_cover_it(covered_env: _Cove
     rows = [fx.observed_row(current) for current in fx.CURRENT_ROWS]
     await fx.seed_observed(covered_env.maker, covered_env.result, rows)
     await fx.seed_observed(
-        covered_env.maker, covered_env.result,
+        covered_env.maker,
+        covered_env.result,
         [fx.stored_row(prior) for prior in fx.PRIOR_ROWS],
     )
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
         date_interval={"start": "2025-01-01", "end": "2025-12-31"},
         chart_ids=[covered_env.chart("G01")],
     )
@@ -825,9 +958,15 @@ async def test_empty_window_over_a_covered_store_reports_covered(covered_env: _C
     chart is covered (``strict``) and its measure was never observed.
     """
     rows = [fx.observed_row(current) for current in fx.CURRENT_ROWS]
-    response = await _query(covered_env, rows=rows, date_interval={
-        "start": "2030-01-01", "end": "2030-12-31",
-    }, chart_ids=[covered_env.chart("G01")])
+    response = await _query(
+        covered_env,
+        rows=rows,
+        date_interval={
+            "start": "2030-01-01",
+            "end": "2030-12-31",
+        },
+        chart_ids=[covered_env.chart("G01")],
+    )
     chart = _chart(response, covered_env, "G01")
     assert chart.status == DashboardQueryRowStatus.EMPTY
     coverage = chart.metric_coverage
@@ -849,7 +988,8 @@ async def test_empty_window_over_legacy_rows_is_not_covered(covered_env: _Covere
     """
     await fx.seed_bases(covered_env.maker, covered_env.result)
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
         date_interval={"start": "2030-01-01", "end": "2030-12-31"},
         chart_ids=[covered_env.chart("G01")],
     )
@@ -866,15 +1006,22 @@ async def test_scope_with_no_rows_at_all_is_a_distinct_state(covered_env: _Cover
     payload (no ``metric_coverage``) rather than asserting a covered store from
     an empty census where ``0 == 0`` would otherwise look conclusive.
     """
-    response = await _query(covered_env, date_interval={
-        "start": "2030-01-01", "end": "2030-12-31",
-    }, chart_ids=[covered_env.chart("G01")])
+    response = await _query(
+        covered_env,
+        date_interval={
+            "start": "2030-01-01",
+            "end": "2030-12-31",
+        },
+        chart_ids=[covered_env.chart("G01")],
+    )
     (chart,) = response.model_dump(mode="json")["charts"]
     assert chart["status"] == "empty"
     assert "metric_coverage" not in chart
 
 
-async def test_legacy_store_omits_metric_coverage_and_keeps_legacy_values(covered_env: _Covered):
+async def test_legacy_store_omits_metric_coverage_and_keeps_legacy_values(
+    covered_env: _Covered,
+):
     """A store without the reserved object keeps today's keys and numbers.
 
     The legacy bases are the repository's pre-coverage fixture, so the annual
@@ -885,17 +1032,21 @@ async def test_legacy_store_omits_metric_coverage_and_keeps_legacy_values(covere
     """
     await fx.seed_bases(covered_env.maker, covered_env.result)
     request = fx.scoped_request(
-        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
         chart_ids=[covered_env.chart("G01"), covered_env.chart("G02")],
     )
     response = await covered_env.service.query(covered_env.result.dashboard_id, request)
     payload = response.model_dump(mode="json")
     for chart in payload["charts"]:
         assert "metric_coverage" not in chart
-    annual = next(c for c in payload["charts"]
-                  if c["chart_id"] == covered_env.chart("G01"))
-    values = {(row["key"]["year"], row["key"]["group"]): row["values"]["value"]["value"]
-              for row in annual["rows"]}
+    annual = next(
+        c for c in payload["charts"] if c["chart_id"] == covered_env.chart("G01")
+    )
+    values = {
+        (row["key"]["year"], row["key"]["group"]): row["values"]["value"]["value"]
+        for row in annual["rows"]
+    }
     assert values == {
         (2025, "brand:A"): 40.0,
         (2025, "brand:B"): 60.0,
@@ -903,10 +1054,13 @@ async def test_legacy_store_omits_metric_coverage_and_keeps_legacy_values(covere
         (CURRENT_YEAR, "brand:B"): 250.0,
     }
     assert annual["status"] == "complete"
-    share = next(c for c in payload["charts"]
-                 if c["chart_id"] == covered_env.chart("G02"))
-    shares = {(row["key"]["year"], row["key"]["group"]): row["values"]["share"]["value"]
-              for row in share["rows"]}
+    share = next(
+        c for c in payload["charts"] if c["chart_id"] == covered_env.chart("G02")
+    )
+    shares = {
+        (row["key"]["year"], row["key"]["group"]): row["values"]["share"]["value"]
+        for row in share["rows"]
+    }
     # The observed 2025 total is 100 (A 40 + B 60) and 2026 is 500 (250 + 250),
     # so A holds 0.4 of 2025 and 0.5 of 2026.
     assert shares[(2025, "brand:A")] == pytest.approx(0.4)
@@ -917,7 +1071,8 @@ async def test_legacy_store_omits_metric_coverage_and_keeps_legacy_values(covere
 def test_query_request_still_validates_without_coverage(covered_env: _Covered):
     """The request contract is untouched: a plain chart query stays valid."""
     DashboardPackageQueryRequest.model_validate({
-        "audience": fx.AUDIENCE, "entity_scope": fx.entity_scope(),
+        "audience": fx.AUDIENCE,
+        "entity_scope": fx.entity_scope(),
     })
 
 
@@ -940,19 +1095,31 @@ _LEGACY_SCATTER = next(
 
 
 async def _legacy_scatter_chart(
-    env: _Covered, payload: list[dict[str, Any]], *,
-    measure: str = "RtgPerSum", display_brands: tuple[str, ...] = ("A",),
+    env: _Covered,
+    payload: list[dict[str, Any]],
+    *,
+    measure: str = "RtgPerSum",
+    display_brands: tuple[str, ...] = ("A",),
 ) -> Any:
     """Seed stored rows, then run the legacy weekly scatter's real reduction."""
     await fx.seed_observed(env.maker, env.result, payload)
     graph_id = env.result.binding.runtime_ids.graphs[env.chart("G11")]
     scope_base = RowScope(
-        audience=fx.AUDIENCE, measure=measure, display_brands=display_brands,
+        audience=fx.AUDIENCE,
+        measure=measure,
+        display_brands=display_brands,
     )
     async with env.maker() as db:
         chart, _ = await env.service._scatter_chart(
-            _LEGACY_SCATTER, graph_id, env.result.dashboard_id, scope_base, measure,
-            0.0, REFERENCE_DATE, 1000, db,
+            _LEGACY_SCATTER,
+            graph_id,
+            env.result.dashboard_id,
+            scope_base,
+            measure,
+            0.0,
+            REFERENCE_DATE,
+            1000,
+            db,
         )
     return chart
 
@@ -961,7 +1128,10 @@ def test_weekly_scatter_coverage_reports_source_facts_not_weeks():
     """The numerator is the passed source-fact count; rated weeks stay separate."""
     census = _ScopeCensus(facts=10, covered_facts=10, store_covered=True)
     coverage = _weekly_scatter_coverage(
-        "RtgPerSum", [("brand", "A", 1, 1), ("brand", "B", 1, 0)], census, 4,
+        "RtgPerSum",
+        [("brand", "A", 1, 1), ("brand", "B", 1, 0)],
+        census,
+        4,
     )
     assert coverage is not None
     assert coverage.observed_facts == 10
@@ -1000,7 +1170,9 @@ def test_weekly_scatter_coverage_legacy_store_is_absent():
     assert _weekly_scatter_coverage("RtgPerSum", [], census, 0) is None
 
 
-async def test_legacy_scatter_counts_source_facts_across_both_windows(covered_env: _Covered):
+async def test_legacy_scatter_counts_source_facts_across_both_windows(
+    covered_env: _Covered,
+):
     """Both current and prior windows contribute their stored source facts once.
 
     A on 2026-01-05 and 2026-01-06 (one ISO week, one group) plus B on 2026-01-12
@@ -1028,7 +1200,9 @@ async def test_legacy_scatter_counts_source_facts_across_both_windows(covered_en
     assert coverage.ratio_observed_weeks == 4
 
 
-async def test_legacy_scatter_pools_selected_entities_with_others(covered_env: _Covered):
+async def test_legacy_scatter_pools_selected_entities_with_others(
+    covered_env: _Covered,
+):
     """A non-displayed brand folding to Others still counts once in the window."""
     payload = [fx.observed_row(fx.CURRENT_ROWS[0]), fx.observed_row(fx.CURRENT_ROWS[2])]
     chart = await _legacy_scatter_chart(covered_env, payload, display_brands=("A",))
@@ -1041,7 +1215,9 @@ async def test_legacy_scatter_pools_selected_entities_with_others(covered_env: _
 
 async def test_legacy_scatter_zero_is_an_observed_fact(covered_env: _Covered):
     """A stored zero is one observed source fact, never a missing one."""
-    payload = [fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[0], (0.0, 50.0, 300.0, 90.0)))]
+    payload = [
+        fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[0], (0.0, 50.0, 300.0, 90.0)))
+    ]
     chart = await _legacy_scatter_chart(covered_env, payload)
     coverage = chart.metric_coverage
     assert coverage is not None
@@ -1073,7 +1249,9 @@ async def test_legacy_scatter_legacy_store_omits_coverage(covered_env: _Covered)
     assert chart.metric_coverage is None
 
 
-async def test_legacy_scatter_sums_every_fact_in_one_week_and_group(covered_env: _Covered):
+async def test_legacy_scatter_sums_every_fact_in_one_week_and_group(
+    covered_env: _Covered,
+):
     """Several source facts in one (week, group) bucket are counted once each.
 
     Three A facts air in one ISO week (2026-01-05 and 2026-01-06) and therefore

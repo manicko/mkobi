@@ -22,7 +22,9 @@ class DashboardPackageManifestPivot:
     version: str
 
     @classmethod
-    def from_manifest(cls, manifest: DashboardPackageManifest) -> "DashboardPackageManifestPivot":
+    def from_manifest(
+        cls, manifest: DashboardPackageManifest
+    ) -> "DashboardPackageManifestPivot":
         """Project the declared package identity without loading more resources."""
         return cls(key=manifest.key, title=manifest.title, version=manifest.version)
 

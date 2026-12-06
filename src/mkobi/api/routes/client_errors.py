@@ -39,7 +39,9 @@ def _bounded(value: str, *, name: str, truncated: dict[str, int]) -> str:
     return value
 
 
-def _bounded_error(error: dict[str, Any], *, truncated: dict[str, int]) -> dict[str, str]:
+def _bounded_error(
+    error: dict[str, Any], *, truncated: dict[str, int]
+) -> dict[str, str]:
     """Render ``error`` as the three fields the caller sends, each bounded.
 
     ``error`` is ``dict[str, Any]``, so a Pydantic ``max_length`` on the field
@@ -80,7 +82,9 @@ async def report_client_error(payload: ClientErrorPayload, request: Request) -> 
         fail_closed=config.rate_limiter_fail_closed,
     )
     rate_limit_key = f"client-errors:{client_ip}"
-    allowed, retry_after = await rate_limiter.check_rate_limit(rate_limit_key, max_attempts=100, ttl=3600)
+    allowed, retry_after = await rate_limiter.check_rate_limit(
+        rate_limit_key, max_attempts=100, ttl=3600
+    )
     if not allowed:
         logger.warning(
             "Rate limit exceeded for client-errors endpoint",
@@ -98,7 +102,9 @@ async def report_client_error(payload: ClientErrorPayload, request: Request) -> 
     truncated: dict[str, int] = {}
     error_fields = _bounded_error(payload.error, truncated=truncated)
     bounded_url = _bounded(payload.url, name="url", truncated=truncated)
-    bounded_user_agent = _bounded(payload.userAgent, name="userAgent", truncated=truncated)
+    bounded_user_agent = _bounded(
+        payload.userAgent, name="userAgent", truncated=truncated
+    )
     bounded_component_stack = (
         _bounded(payload.componentStack, name="componentStack", truncated=truncated)
         if payload.componentStack is not None
@@ -108,7 +114,8 @@ async def report_client_error(payload: ClientErrorPayload, request: Request) -> 
     # The untruncated length of every capped value is logged beside it, in the
     # same ERROR record, so the cap is auditable rather than silent.
     truncation_note = (
-        " | truncated=" + ",".join(f"{name}:{length}" for name, length in truncated.items())
+        " | truncated="
+        + ",".join(f"{name}:{length}" for name, length in truncated.items())
         if truncated
         else ""
     )

@@ -48,8 +48,10 @@ from mkobi.models.dashboard_package import (
 )
 from mkobi.models.enums import IngestionBatchStatus as State
 from mkobi.models.user import UserRead
-from tests.dashboard_packages import query_fixtures as fx
-from tests.dashboard_packages import test_batch_publication as publication
+from tests.dashboard_packages import (
+    query_fixtures as fx,
+    test_batch_publication as publication,
+)
 from tests.dashboard_packages.test_batch_preparation import input_bytes
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
 
@@ -261,7 +263,10 @@ async def test_agent_parity_full_chain(agent_client, managed_case):
     # --- 5. Full chart package-query over the published data ---------------
     query = await agent_client.post(
         base + "/package-query",
-        json={"audience": fx.AUDIENCE, "entity_scope": fx.entity_scope(entities=["A", "B"])},
+        json={
+            "audience": fx.AUDIENCE,
+            "entity_scope": fx.entity_scope(entities=["A", "B"]),
+        },
     )
     assert query.status_code == 200, query.text
     body = query.json()

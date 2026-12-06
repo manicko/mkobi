@@ -1,6 +1,7 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict
 from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
 
 from mkobi.models.enums import ProcessingStatus
 from mkobi.models.list_pagination import DEFAULT_LIST_LIMIT, DEFAULT_LIST_SKIP

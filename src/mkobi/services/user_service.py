@@ -9,8 +9,8 @@ Implements IUserService interface for dependency injection.
 """
 
 import logging
-from uuid import UUID
 from typing import cast
+from uuid import UUID
 
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -231,9 +231,7 @@ class UserService(IUserService):
             await db.rollback()
             winner = await self.user_repo.get_by_email(email, db)
             if winner is not None:
-                logger.warning(
-                    "Unique-index conflict on users.email: %s", email
-                )
+                logger.warning("Unique-index conflict on users.email: %s", email)
                 raise ValueError(f"User with email '{email}' already exists") from None
             # Not the duplicate-email race: surface the driver error unchanged.
             raise
@@ -346,7 +344,9 @@ class UserService(IUserService):
                 is raised.
             SQLAlchemyError: On any other database error.
         """
-        logger.info("Updating user active status: id=%s, is_active=%s", user_id, is_active)
+        logger.info(
+            "Updating user active status: id=%s, is_active=%s", user_id, is_active
+        )
 
         try:
             target = await _enforce_last_active_admin(

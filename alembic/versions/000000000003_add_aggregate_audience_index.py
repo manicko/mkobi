@@ -25,8 +25,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from alembic import context, op
 from sqlalchemy import text
+
+from alembic import context, op
 
 revision: str = "000000000003"
 down_revision: str | None = "000000000002"

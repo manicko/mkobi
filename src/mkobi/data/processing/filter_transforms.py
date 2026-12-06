@@ -44,9 +44,9 @@ def _apply_filters(
             operator = condition.get("operator")
             value = condition.get("value")
         else:
-            column = getattr(condition, 'column', None)
-            operator = getattr(condition, 'operator', None)
-            value = getattr(condition, 'value', None)
+            column = getattr(condition, "column", None)
+            operator = getattr(condition, "operator", None)
+            value = getattr(condition, "value", None)
 
         if not column or not operator:
             continue
@@ -67,7 +67,7 @@ def _apply_filters(
             )
 
         # Handle operator from FilterOperatorEnum or string
-        op_value = operator.value if hasattr(operator, 'value') else operator
+        op_value = operator.value if hasattr(operator, "value") else operator
 
         if op_value == FilterOperatorEnum.EQ.value:
             result = result.filter(pl.col(column) == value)

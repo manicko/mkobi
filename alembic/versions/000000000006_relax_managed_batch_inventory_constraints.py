@@ -35,8 +35,9 @@ and the data exactly as they were. Nothing is ever truncated or deleted.
 from __future__ import annotations
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql as pg
+
+from alembic import op
 
 revision: str = "000000000006"
 down_revision: str | None = "000000000005"
@@ -139,9 +140,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Refuse lossy retained data, then restore the original inventory bounds."""
-    op.execute(
-        f"LOCK TABLE {BATCHES_TABLE}, {MEMBERS_TABLE} IN ACCESS EXCLUSIVE MODE"
-    )
+    op.execute(f"LOCK TABLE {BATCHES_TABLE}, {MEMBERS_TABLE} IN ACCESS EXCLUSIVE MODE")
     _refuse_incompatible_retained_rows()
     op.drop_constraint(BATCH_COUNT_CONSTRAINT, BATCHES_TABLE, type_="check")
     op.create_check_constraint(

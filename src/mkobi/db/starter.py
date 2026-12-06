@@ -21,12 +21,13 @@ from datetime import datetime, timedelta
 from typing import cast
 from urllib.parse import urlparse, urlunparse
 
-from alembic import command
 from alembic.config import Config
 from asyncpg.exceptions import InvalidPasswordError
 from sqlalchemy import DDL, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from alembic import command
 from mkobi.config import (
     LOGS_RETENTION_DAYS_DEFAULT,
     get_config,
@@ -172,10 +173,12 @@ class DatabaseStarter:
                 return
             except TimeoutError:
                 if attempt < max_retries - 1:
-                    delay = 2 ** attempt
+                    delay = 2**attempt
                     logger.warning(
                         "DB connection attempt %d/%d timed out. Retrying in %ds...",
-                        attempt + 1, max_retries, delay,
+                        attempt + 1,
+                        max_retries,
+                        delay,
                     )
                     await asyncio.sleep(delay)
                 else:
@@ -184,19 +187,20 @@ class DatabaseStarter:
                     ) from None
             except (InvalidPasswordError, OSError) as e:
                 if attempt < max_retries - 1:
-                    delay = 2 ** attempt
+                    delay = 2**attempt
                     logger.warning(
                         "DB connection attempt %d/%d failed: %s. Retrying in %ds...",
-                        attempt + 1, max_retries, e, delay,
+                        attempt + 1,
+                        max_retries,
+                        e,
+                        delay,
                     )
                     await asyncio.sleep(delay)
                 else:
                     raise
             except Exception as e:
                 logger.error("Main database not accessible: %s", e)
-                raise DatabaseNotFoundError(
-                    f"Main database not accessible: {e}"
-                ) from e
+                raise DatabaseNotFoundError(f"Main database not accessible: {e}") from e
 
     async def _get_alembic_revision(self) -> str | None:
         """Get current alembic revision from database.
@@ -208,8 +212,11 @@ class DatabaseStarter:
         try:
             # Query the alembic_version table directly to avoid asyncio.run issues
             from sqlalchemy import text
+
             async with self._main_engine.connect() as conn:
-                result = await conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))
+                result = await conn.execute(
+                    text("SELECT version_num FROM alembic_version LIMIT 1")
+                )
                 row = result.fetchone()
                 if row:
                     return cast(str, row[0])
@@ -284,6 +291,7 @@ class DatabaseStarter:
         # Run development seeders (creates test_media_dash dashboard in dev)
         if self._config.env == EnvironmentEnum.DEVELOPMENT:
             from mkobi.db.dev_seeders import run_dev_seeders
+
             await run_dev_seeders()
 
         # Clean up old processing logs based on retention policy
@@ -324,7 +332,9 @@ class DatabaseStarter:
             )
 
         test_url = self._config.test_database_url or get_config().test_database_url
-        admin_url = self._config.test_admin_database_url or get_config().test_admin_database_url
+        admin_url = (
+            self._config.test_admin_database_url or get_config().test_admin_database_url
+        )
         if not test_url:
             logger.warning("Test database URL not configured, skipping")
             return
@@ -360,7 +370,9 @@ class DatabaseStarter:
             parsed_admin.scheme,
             parsed_admin.netloc,
             "/postgres",  # Connect to postgres db for CREATE DATABASE
-            None, None, None
+            None,
+            None,
+            None,
         ))
 
         # Create engine connected to 'postgres' database with autocommit
@@ -402,10 +414,15 @@ class DatabaseStarter:
 
                     # Use DDL constructs with properly quoted identifier (defense-in-depth)
                     await conn.execute(
-                        DDL("DROP DATABASE IF EXISTS %(name)s", context={"name": quoted_db_name})
+                        DDL(
+                            "DROP DATABASE IF EXISTS %(name)s",
+                            context={"name": quoted_db_name},
+                        )
                     )
                     await conn.execute(
-                        DDL("CREATE DATABASE %(name)s", context={"name": quoted_db_name})
+                        DDL(
+                            "CREATE DATABASE %(name)s", context={"name": quoted_db_name}
+                        )
                     )
 
                     # Grant CONNECT to the application role on the new test
@@ -418,7 +435,10 @@ class DatabaseStarter:
                     app_role = get_config().database.user
                     quoted_app_role = conn.dialect.identifier_preparer.quote(app_role)
                     await conn.execute(
-                        DDL("GRANT CONNECT ON DATABASE %(name)s TO %(role)s", context={"name": quoted_db_name, "role": quoted_app_role})
+                        DDL(
+                            "GRANT CONNECT ON DATABASE %(name)s TO %(role)s",
+                            context={"name": quoted_db_name, "role": quoted_app_role},
+                        )
                     )
 
                     # Connect to the new DB to grant schema privileges. The
@@ -435,9 +455,13 @@ class DatabaseStarter:
                         parsed_admin.scheme,
                         parsed_admin.netloc,
                         f"/{db_name}",
-                        None, None, None
+                        None,
+                        None,
+                        None,
                     ))
-                    test_admin_engine = create_async_engine(test_admin_url, isolation_level="AUTOCOMMIT")
+                    test_admin_engine = create_async_engine(
+                        test_admin_url, isolation_level="AUTOCOMMIT"
+                    )
                     try:
                         async with test_admin_engine.connect() as grant_conn:
                             # One explicit transaction around the five grants:
@@ -457,17 +481,39 @@ class DatabaseStarter:
                             # (as quoted_db_name is) rather than bound as a
                             # value; text() would bind it as the literal $1 and
                             # PostgreSQL would reject 'TO $1'.
-                            quoted_app_role = grant_conn.dialect.identifier_preparer.quote(app_role)
+                            quoted_app_role = (
+                                grant_conn.dialect.identifier_preparer.quote(app_role)
+                            )
                             async with grant_conn.begin():
                                 # Grant schema privileges to the application role
-                                await grant_conn.execute(text(f"GRANT USAGE, CREATE ON SCHEMA public TO {quoted_app_role}"))
+                                await grant_conn.execute(
+                                    text(
+                                        f"GRANT USAGE, CREATE ON SCHEMA public TO {quoted_app_role}"
+                                    )
+                                )
                                 # Grant table and sequence privileges on existing objects
-                                await grant_conn.execute(text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {quoted_app_role}"))
+                                await grant_conn.execute(
+                                    text(
+                                        f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {quoted_app_role}"
+                                    )
+                                )
                                 # Grant USAGE on all sequences in the schema
-                                await grant_conn.execute(text(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {quoted_app_role}"))
+                                await grant_conn.execute(
+                                    text(
+                                        f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {quoted_app_role}"
+                                    )
+                                )
                                 # Set default privileges for future objects
-                                await grant_conn.execute(text(f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {quoted_app_role}"))
-                                await grant_conn.execute(text(f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO {quoted_app_role}"))
+                                await grant_conn.execute(
+                                    text(
+                                        f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {quoted_app_role}"
+                                    )
+                                )
+                                await grant_conn.execute(
+                                    text(
+                                        f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO {quoted_app_role}"
+                                    )
+                                )
                     finally:
                         await test_admin_engine.dispose()
 
@@ -527,7 +573,9 @@ class DatabaseStarter:
             return
 
         # Use admin URL for database drop (requires superuser privileges)
-        admin_url = self._config.test_admin_database_url or get_config().test_admin_database_url
+        admin_url = (
+            self._config.test_admin_database_url or get_config().test_admin_database_url
+        )
         if not admin_url:
             raise ValueError(
                 "Admin database URL is required for test database drop. "
@@ -557,7 +605,9 @@ class DatabaseStarter:
             parsed_admin.scheme,
             parsed_admin.netloc,
             "/postgres",  # Connect to postgres db for DROP DATABASE
-            None, None, None
+            None,
+            None,
+            None,
         ))
 
         # Create engine connected to 'postgres' database with autocommit
@@ -590,7 +640,10 @@ class DatabaseStarter:
 
                     # Use DDL constructs with properly quoted identifier (defense-in-depth)
                     await conn.execute(
-                        DDL("DROP DATABASE IF EXISTS %(name)s", context={"name": quoted_db_name})
+                        DDL(
+                            "DROP DATABASE IF EXISTS %(name)s",
+                            context={"name": quoted_db_name},
+                        )
                     )
                 finally:
                     await release_test_database_recreate_lock(conn, str(db_name))
@@ -738,13 +791,10 @@ class DatabaseStarter:
                 # in both tiers, but only production refuses to continue, the
                 # same environment scoping as the weak-password guard above.
                 message = (
-                    "Admin address is occupied by a non-admin user: %s "
-                    "(id=%s, role=%s)"
+                    "Admin address is occupied by a non-admin user: %s (id=%s, role=%s)"
                 )
                 if self._config.env == EnvironmentEnum.PRODUCTION:
-                    raise ValueError(
-                        message % (admin_email, occupant[0], occupant[1])
-                    )
+                    raise ValueError(message % (admin_email, occupant[0], occupant[1]))
                 logger.warning(message, admin_email, occupant[0], occupant[1])
             else:
                 # A conflict was reported but no row could be read back. This

@@ -1,3 +1,4 @@
+from mkobi.models.access import AccessGrantResponse
 from mkobi.models.auth import (
     CredentialIssuedResponse,
     LoginRequest,
@@ -11,7 +12,6 @@ from mkobi.models.auth import (
     TokenData,
     TokenWithUser,
 )
-from mkobi.models.access import AccessGrantResponse
 from mkobi.models.data import (
     AggregatedData,
     AggregatedDataResponse,
@@ -29,6 +29,25 @@ from mkobi.models.data import (
     ProcessingStatusResponse,
     UploadResponse,
     ValidationResult,
+)
+from mkobi.models.enums import (
+    AggregationFunctionEnum,
+    BarmodeEnum,
+    ButtonVariant,
+    ComponentSize,
+    DashboardPermission,
+    EnvironmentEnum,
+    ErrorCode,
+    FileExtensionEnum,
+    FilterType,
+    GraphType,
+    MimeTypeEnum,
+    OrientationEnum,
+    ProcessingStatus,
+    RegistrationStatus,
+    UploadMode,
+    UserRole,
+    YoyModeEnum,
 )
 from mkobi.models.error_response import ErrorResponse
 from mkobi.models.filters import (
@@ -55,7 +74,6 @@ from mkobi.models.processing_logs import (
     ProcessingLogRead,
     ProcessingLogUpdate,
 )
-from mkobi.models.user import UserCreate, UserDB, UserRead, UserUpdate
 from mkobi.models.transformation_configs import (
     AggregationConfig,
     CustomMetricConfig,
@@ -63,25 +81,7 @@ from mkobi.models.transformation_configs import (
     ShareConfig,
     YoyConfig,
 )
-from mkobi.models.enums import (
-    AggregationFunctionEnum,
-    BarmodeEnum,
-    ButtonVariant,
-    ComponentSize,
-    DashboardPermission,
-    ErrorCode,
-    EnvironmentEnum,
-    FileExtensionEnum,
-    FilterType,
-    GraphType,
-    MimeTypeEnum,
-    OrientationEnum,
-    ProcessingStatus,
-    RegistrationStatus,
-    UploadMode,
-    UserRole,
-    YoyModeEnum,
-)
+from mkobi.models.user import UserCreate, UserDB, UserRead, UserUpdate
 
 __all__ = [
     "ErrorCode",

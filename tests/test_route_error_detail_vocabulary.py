@@ -43,12 +43,9 @@ _FORBIDDEN_PATTERNS = ("detail=str(", 'detail=f"')
 # Accepted interpolations, pinned by the exact stripped source line so a *new*
 # site cannot hide behind a module-level exemption. Each entry names the value
 # and why disclosing it is intended; see the module docstring.
-_ALLOWED_LINES: frozenset[str] = frozenset(
-    {
-        'detail=f"File size exceeds maximum limit of '
-        '{config.upload.max_file_size_mb}MB",',
-    }
-)
+_ALLOWED_LINES: frozenset[str] = frozenset({
+    'detail=f"File size exceeds maximum limit of {config.upload.max_file_size_mb}MB",',
+})
 
 
 def _route_modules() -> list[Path]:

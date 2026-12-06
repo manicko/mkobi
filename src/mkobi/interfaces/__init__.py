@@ -6,25 +6,24 @@ and improve code testability.
 """
 
 from mkobi.interfaces.repository_interfaces import (
-    IRepository,
-    IUserRepository,
-    IDashboardRepository,
     IAccessRepository,
     IAggregatedDataRepository,
+    IDashboardRepository,
     IFilterRepository,
+    IGraphRepository,
     IProcessingConfigRepository,
     IProcessingLogRepository,
-    IGraphRepository,
+    IRepository,
+    IUserRepository,
 )
-
 from mkobi.interfaces.service_interfaces import (
     IAuthService,
-    IUserService,
     IDashboardService,
-    IFilterService,
     IDataService,
+    IFilterService,
     IProcessingConfigService,
     IProcessingLogService,
+    IUserService,
 )
 
 __all__ = [

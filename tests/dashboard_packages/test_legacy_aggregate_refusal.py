@@ -48,9 +48,9 @@ from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import ErrorCode, GraphType, UserRole
 from tests.dashboard_packages import query_fixtures as fx
 from tests.test_aggregated_read_path import (
-    _StatementCounter,
     _assert_compatibility_projection,
     _normalize,
+    _StatementCounter,
 )
 
 #: The exact problem document §10.1 fixes. ``details.use.path`` is the route
@@ -106,13 +106,16 @@ def _read_doc(relative: str) -> str:
 async def _drop_managed_rows(maker: Any, dashboard_id: UUID, actor: UUID) -> None:
     """Remove every durable row the managed fixtures create (they commit)."""
     async with maker() as db:
-        await db.execute(delete(AggregatedData).where(
-            AggregatedData.dashboard_id == dashboard_id))
+        await db.execute(
+            delete(AggregatedData).where(AggregatedData.dashboard_id == dashboard_id)
+        )
         await db.execute(delete(Dashboard).where(Dashboard.id == dashboard_id))
-        await db.execute(delete(Filter).where(
-            Filter.name.startswith(f"pkg.{dashboard_id}.")))
-        await db.execute(delete(Layout).where(
-            Layout.name.startswith(f"pkg.{dashboard_id}.")))
+        await db.execute(
+            delete(Filter).where(Filter.name.startswith(f"pkg.{dashboard_id}."))
+        )
+        await db.execute(
+            delete(Layout).where(Layout.name.startswith(f"pkg.{dashboard_id}."))
+        )
         await db.execute(delete(User).where(User.id == actor))
         await db.commit()
 
@@ -127,10 +130,14 @@ async def populated_managed_env(async_session_maker) -> AsyncIterator[Any]:
     """
     actor = uuid4()
     async with async_session_maker() as db:
-        db.add(User(
-            id=actor, email=f"{actor}@legacy-refusal.example.com",
-            password_hash="unused", role=UserRole.ADMIN,
-        ))
+        db.add(
+            User(
+                id=actor,
+                email=f"{actor}@legacy-refusal.example.com",
+                password_hash="unused",
+                role=UserRole.ADMIN,
+            )
+        )
         await db.commit()
     result = await fx.activated(async_session_maker, actor)
     async with async_session_maker() as db:
@@ -154,10 +161,14 @@ async def empty_managed_env(async_session_maker) -> AsyncIterator[Any]:
     """A package-bound dashboard with no retained rows at all."""
     actor = uuid4()
     async with async_session_maker() as db:
-        db.add(User(
-            id=actor, email=f"{actor}@legacy-empty.example.com",
-            password_hash="unused", role=UserRole.ADMIN,
-        ))
+        db.add(
+            User(
+                id=actor,
+                email=f"{actor}@legacy-empty.example.com",
+                password_hash="unused",
+                role=UserRole.ADMIN,
+            )
+        )
         await db.commit()
     result = await fx.activated(async_session_maker, actor)
     try:
@@ -270,7 +281,8 @@ class TestManagedDashboardRefusal:
         # One scalar config projection per request -- the binding decision --
         # and no entity load. A ``SELECT dashboards.*`` would fail the shape.
         config_reads = [
-            statement for statement in statements
+            statement
+            for statement in statements
             if " from dashboards" in f" {statement.lower()} "
         ]
         assert len(config_reads) == 2, statements
@@ -300,9 +312,10 @@ class TestPrecedence:
         )
         assert outsider is not None
         await async_db_session.flush()
-        token = create_access_token(
-            {"user_id": str(outsider.id), "email": outsider.email}
-        )
+        token = create_access_token({
+            "user_id": str(outsider.id),
+            "email": outsider.email,
+        })
 
         response = await async_client.get(
             "/data/aggregated",
@@ -369,20 +382,24 @@ class TestPrecedence:
         result = populated_managed_env
         foreign_dashboard = UUID("19300000-0000-4000-8000-000000000701")
         foreign_graph = UUID("19300000-0000-4000-8000-000000000702")
-        async_db_session.add(Dashboard(
-            id=foreign_dashboard,
-            name=f"legacy-foreign-{uuid4().hex[:8]}",
-            config={"graph_types": ["bar"]},
-        ))
-        async_db_session.add(Graph(
-            id=foreign_graph,
-            dashboard_id=foreign_dashboard,
-            name="foreign graph",
-            type=GraphType.BAR,
-            config={},
-            dimensions=["category"],
-            metrics=["revenue"],
-        ))
+        async_db_session.add(
+            Dashboard(
+                id=foreign_dashboard,
+                name=f"legacy-foreign-{uuid4().hex[:8]}",
+                config={"graph_types": ["bar"]},
+            )
+        )
+        async_db_session.add(
+            Graph(
+                id=foreign_graph,
+                dashboard_id=foreign_dashboard,
+                name="foreign graph",
+                type=GraphType.BAR,
+                config={},
+                dimensions=["category"],
+                metrics=["revenue"],
+            )
+        )
         await async_db_session.flush()
 
         missing = await authenticated_client.get(
@@ -441,8 +458,7 @@ class TestPrecedence:
             assert response.status_code == status.HTTP_409_CONFLICT
             assert response.headers["content-type"].startswith(PROBLEM_JSON)
             assert (
-                response.json()["code"]
-                == ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE
+                response.json()["code"] == ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE
             )
 
         statements = [_normalize(statement) for statement in counter.statements]
@@ -456,28 +472,42 @@ class TestUnmanagedBodiesAreUnchanged:
     """Both unmanaged forms keep their pre-change bytes."""
 
     async def _seed_byte_pin(self, db: Any) -> None:
-        db.add(Dashboard(
-            id=PINNED_DASHBOARD,
-            name=f"byte-pin-{uuid4().hex[:8]}",
-            config={"graph_types": ["bar"]},
-        ))
-        db.add(Graph(
-            id=PINNED_GRAPH,
-            dashboard_id=PINNED_DASHBOARD,
-            name="pinned graph",
-            type=GraphType.BAR,
-            config={"title": "Pinned", "layout": {"title": "Pinned"}},
-            dimensions=["category"],
-            metrics=["revenue"],
-        ))
-        db.add(AggregatedData(
-            id=PINNED_ROW_IDS[0], dashboard_id=PINNED_DASHBOARD,
-            graph_id=PINNED_GRAPH, dims={"category": "A"}, metrics={"revenue": 10},
-        ))
-        db.add(AggregatedData(
-            id=PINNED_ROW_IDS[1], dashboard_id=PINNED_DASHBOARD,
-            graph_id=PINNED_GRAPH, dims={"category": "B"}, metrics={"revenue": 20},
-        ))
+        db.add(
+            Dashboard(
+                id=PINNED_DASHBOARD,
+                name=f"byte-pin-{uuid4().hex[:8]}",
+                config={"graph_types": ["bar"]},
+            )
+        )
+        db.add(
+            Graph(
+                id=PINNED_GRAPH,
+                dashboard_id=PINNED_DASHBOARD,
+                name="pinned graph",
+                type=GraphType.BAR,
+                config={"title": "Pinned", "layout": {"title": "Pinned"}},
+                dimensions=["category"],
+                metrics=["revenue"],
+            )
+        )
+        db.add(
+            AggregatedData(
+                id=PINNED_ROW_IDS[0],
+                dashboard_id=PINNED_DASHBOARD,
+                graph_id=PINNED_GRAPH,
+                dims={"category": "A"},
+                metrics={"revenue": 10},
+            )
+        )
+        db.add(
+            AggregatedData(
+                id=PINNED_ROW_IDS[1],
+                dashboard_id=PINNED_DASHBOARD,
+                graph_id=PINNED_GRAPH,
+                dims={"category": "B"},
+                metrics={"revenue": 20},
+            )
+        )
         await db.flush()
 
     async def test_both_forms_serve_the_pre_change_bytes(
@@ -519,9 +549,7 @@ class TestPublishedContractAgreement:
         from mkobi.app import API_PREFIX
         from mkobi.main import app
 
-        operation = app.openapi()["paths"][
-            f"{API_PREFIX}/data/aggregated"
-        ]["get"]
+        operation = app.openapi()["paths"][f"{API_PREFIX}/data/aggregated"]["get"]
         response = operation["responses"]["409"]
         content = response["content"]
         assert PROBLEM_JSON in content

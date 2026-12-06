@@ -102,9 +102,11 @@ class TestErrorResponseFormat:
             role=UserRole.VIEWER,
         )
         await async_db_session.commit()
-        token = create_access_token(
-            {"user_id": str(user.id), "email": user.email, "role": user.role}
-        )
+        token = create_access_token({
+            "user_id": str(user.id),
+            "email": user.email,
+            "role": user.role,
+        })
 
         response = await async_client.get(
             "/dashboards/00000000-0000-0000-0000-000000000000",
@@ -131,9 +133,11 @@ class TestErrorResponseFormat:
             role=UserRole.VIEWER,
         )
         await async_db_session.commit()
-        viewer_token = create_access_token(
-            {"user_id": str(viewer.id), "email": viewer.email, "role": viewer.role}
-        )
+        viewer_token = create_access_token({
+            "user_id": str(viewer.id),
+            "email": viewer.email,
+            "role": viewer.role,
+        })
 
         response = await async_client.get(
             "/admin/users",
@@ -201,9 +205,11 @@ class TestErrorResponseFormat:
             role=UserRole.VIEWER,
         )
         await async_db_session.commit()
-        token = create_access_token(
-            {"user_id": str(user.id), "email": user.email, "role": user.role}
-        )
+        token = create_access_token({
+            "user_id": str(user.id),
+            "email": user.email,
+            "role": user.role,
+        })
 
         response = await async_client.get(
             "/dashboards/00000000-0000-0000-0000-000000000000",
@@ -227,9 +233,11 @@ class TestErrorResponseFormat:
             role=UserRole.VIEWER,
         )
         await async_db_session.commit()
-        token = create_access_token(
-            {"user_id": str(user.id), "email": user.email, "role": user.role}
-        )
+        token = create_access_token({
+            "user_id": str(user.id),
+            "email": user.email,
+            "role": user.role,
+        })
 
         response = await async_client.get(
             "/dashboards/00000000-0000-0000-0000-000000000000",

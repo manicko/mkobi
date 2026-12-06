@@ -58,7 +58,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-
 # --- Recorder ----------------------------------------------------------------
 
 
@@ -442,13 +441,17 @@ def write_evidence(directory: Path, payload: dict[str, Any]) -> Path:
     """Write ``report.json`` once, after the measurement, outside every span."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "report.json"
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True, default=_json_default))
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, default=_json_default)
+    )
     return path
 
 
 def write_json(path: Path, payload: Any) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True, default=_json_default))
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, default=_json_default)
+    )
     return path
 
 

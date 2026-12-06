@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4, UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Column,
@@ -87,6 +87,16 @@ class Filter(Base):
 dashboard_filters = Table(
     "dashboard_filters",
     Base.metadata,
-    Column("dashboard_id", PG_UUID(as_uuid=True), ForeignKey("dashboards.id", ondelete="CASCADE"), primary_key=True),
-    Column("filter_id", PG_UUID(as_uuid=True), ForeignKey("filters.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "dashboard_id",
+        PG_UUID(as_uuid=True),
+        ForeignKey("dashboards.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "filter_id",
+        PG_UUID(as_uuid=True),
+        ForeignKey("filters.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
 )

@@ -20,14 +20,14 @@ from mkobi.api.schemas.responses import (
     error_429,
     error_500,
 )
+from mkobi.models.enums import ErrorCode
 from mkobi.models.processing_configs import (
     ProcessingConfigRead,
     ProcessingConfigUpdate,
 )
-from mkobi.models.enums import ErrorCode
 from mkobi.models.user import UserRead
-from mkobi.utils.exceptions import AppException
 from mkobi.services.processing_config_service import ProcessingConfigService
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,9 @@ async def get_config_endpoint(
     dashboard_id: UUID,
     current_user: UserRead = Depends(require_dashboard_read_access),
     db: AsyncSession = Depends(get_db_dependency),
-    processing_config_service: ProcessingConfigService = Depends(get_processing_config_service),
+    processing_config_service: ProcessingConfigService = Depends(
+        get_processing_config_service
+    ),
 ) -> ProcessingConfigRead:
     """Get processing config by dashboard ID with access control.
 
@@ -79,7 +81,9 @@ async def get_config_endpoint(
     )
 
     try:
-        config = await processing_config_service.get_by_dashboard_id(dashboard_id, db=db)
+        config = await processing_config_service.get_by_dashboard_id(
+            dashboard_id, db=db
+        )
         if config is None:
             raise AppException(
                 code=ErrorCode.PROCESSING_CONFIG_NOT_FOUND,
@@ -114,7 +118,9 @@ async def upsert_config_endpoint(
     config_update: ProcessingConfigUpdate,
     current_user: UserRead = Depends(require_dashboard_write_access),
     db: AsyncSession = Depends(get_db_dependency),
-    processing_config_service: ProcessingConfigService = Depends(get_processing_config_service),
+    processing_config_service: ProcessingConfigService = Depends(
+        get_processing_config_service
+    ),
 ) -> ProcessingConfigRead:
     """Upsert processing config with dashboard access control.
 
@@ -187,7 +193,9 @@ async def delete_config_endpoint(
     dashboard_id: UUID,
     current_user: UserRead = Depends(require_dashboard_write_access),
     db: AsyncSession = Depends(get_db_dependency),
-    processing_config_service: ProcessingConfigService = Depends(get_processing_config_service),
+    processing_config_service: ProcessingConfigService = Depends(
+        get_processing_config_service
+    ),
 ) -> None:
     """Delete processing config with dashboard access control.
 

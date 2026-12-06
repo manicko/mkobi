@@ -1,34 +1,35 @@
 """Data service tests - integration tests verifying actual database state."""
+
+import gzip
+import io
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
-import tempfile
-import gzip
-import io
 
 import pytest
 
+from mkobi.core.permissions import DashboardPermissionError
+from mkobi.core.security import hash_password
+from mkobi.db.repositories.access_repo import AccessRepository
+from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+from mkobi.db.repositories.dashboard_repo import DashboardRepository
+from mkobi.db.repositories.graph_repo import GraphRepository
+from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import (
+    ErrorCode,
     ProcessingStatus as ProcessingStatusEnum,
     UploadMode,
 )
-from mkobi.models.enums import ErrorCode
-from mkobi.utils.exceptions import AppException
+from mkobi.models.graph import GraphCreate
+from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.data_service import DataService
 from mkobi.services.graph_service import GraphService
-from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
-from mkobi.db.repositories.graph_repo import GraphRepository
-from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
-from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.db.repositories.access_repo import AccessRepository
-from mkobi.services.dashboard_service import DashboardService
-from mkobi.core.security import hash_password
-from mkobi.models.graph import GraphCreate
-from mkobi.core.permissions import DashboardPermissionError
-
+from mkobi.utils.exceptions import AppException
 
 # ========== Integration Tests for DataService ==========
+
 
 @pytest.mark.asyncio
 class TestDataServiceIntegration:
@@ -87,7 +88,9 @@ class TestDataServiceIntegration:
         return DashboardService(DashboardRepository(), AccessRepository())
 
     @pytest.fixture
-    async def test_dashboard(self, async_db_session, owner_user, dashboard_service_for_test):
+    async def test_dashboard(
+        self, async_db_session, owner_user, dashboard_service_for_test
+    ):
         """Create a test dashboard."""
         dashboard = await dashboard_service_for_test.create_dashboard(
             name=f"Test Dashboard {uuid4().hex[:8]}",
@@ -100,7 +103,12 @@ class TestDataServiceIntegration:
     # --- process_upload tests ---
 
     async def test_process_upload_creates_log_record(
-        self, data_service, async_db_session, test_dashboard, log_repo, valid_csv_content
+        self,
+        data_service,
+        async_db_session,
+        test_dashboard,
+        log_repo,
+        valid_csv_content,
     ):
         """Test successful file upload creates processing log in database."""
         csv_content = valid_csv_content
@@ -110,7 +118,9 @@ class TestDataServiceIntegration:
             tmp_path = Path(tmp.name)
 
         try:
-            with patch("mkobi.services.data_service.check_dashboard_access", return_value=True):
+            with patch(
+                "mkobi.services.data_service.check_dashboard_access", return_value=True
+            ):
                 with patch(
                     "mkobi.services.file_processing.enqueue_job",
                     return_value="rq-job-1",
@@ -149,7 +159,12 @@ class TestDataServiceIntegration:
             tmp_path.unlink(missing_ok=True)
 
     async def test_process_upload_creates_log_for_dashboard(
-        self, data_service, async_db_session, test_dashboard, log_repo, valid_csv_content
+        self,
+        data_service,
+        async_db_session,
+        test_dashboard,
+        log_repo,
+        valid_csv_content,
     ):
         """Test upload creates log record with correct dashboard association."""
         csv_content = valid_csv_content
@@ -159,7 +174,9 @@ class TestDataServiceIntegration:
             tmp_path = Path(tmp.name)
 
         try:
-            with patch("mkobi.services.data_service.check_dashboard_access", return_value=True):
+            with patch(
+                "mkobi.services.data_service.check_dashboard_access", return_value=True
+            ):
                 with patch(
                     "mkobi.services.file_processing.enqueue_job",
                     return_value="rq-job-2",
@@ -181,7 +198,9 @@ class TestDataServiceIntegration:
             # Verify log exists in database (not mock assertion)
             logs = await log_repo.get_by_dashboard(test_dashboard.id, async_db_session)
             assert len(logs) >= 1
-            found_log = next((log_item for log_item in logs if log_item.id == result.task_id), None)
+            found_log = next(
+                (log_item for log_item in logs if log_item.id == result.task_id), None
+            )
             assert found_log is not None
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -197,7 +216,9 @@ class TestDataServiceIntegration:
             tmp_path = Path(tmp.name)
 
         try:
-            with patch("mkobi.services.data_service.check_dashboard_access", return_value=False):
+            with patch(
+                "mkobi.services.data_service.check_dashboard_access", return_value=False
+            ):
                 with pytest.raises(DashboardPermissionError):
                     await data_service.process_upload(
                         file_path=tmp_path,
@@ -226,7 +247,9 @@ class TestDataServiceIntegration:
             tmp_path = Path(tmp.name)
 
         try:
-            with patch("mkobi.services.data_service.check_dashboard_access", return_value=True):
+            with patch(
+                "mkobi.services.data_service.check_dashboard_access", return_value=True
+            ):
                 with patch(
                     "mkobi.services.file_processing.enqueue_job",
                     return_value="rq-job-3",
@@ -252,7 +275,11 @@ class TestDataServiceIntegration:
             tmp_path.unlink(missing_ok=True)
 
     async def test_stored_name_derives_from_bytes_not_filename(
-        self, data_service, async_db_session, test_dashboard, valid_csv_content,
+        self,
+        data_service,
+        async_db_session,
+        test_dashboard,
+        valid_csv_content,
         per_user_upload_tree,
     ):
         """The producer names the artefact after its bytes (D-06-P = (a)).
@@ -334,7 +361,9 @@ class TestDataServiceIntegration:
         graph_id = uuid4()
 
         result = await data_service.get_aggregated_data(
-            dashboard_id, graph_id, db=async_db_session,
+            dashboard_id,
+            graph_id,
+            db=async_db_session,
         )
 
         assert result == []
@@ -359,7 +388,10 @@ class TestDataServiceIntegration:
         test_filters = {"year": 2023, "category": "Electronics"}
 
         result = await data_service.get_aggregated_data(
-            test_dashboard.id, graph.id, db=async_db_session, filters=test_filters,
+            test_dashboard.id,
+            graph.id,
+            db=async_db_session,
+            filters=test_filters,
         )
 
         assert result == []
@@ -396,7 +428,9 @@ class TestDataServiceIntegration:
             db=async_db_session,
         )
 
-        result = await data_service.get_available_metrics(test_dashboard.id, db=async_db_session)
+        result = await data_service.get_available_metrics(
+            test_dashboard.id, db=async_db_session
+        )
 
         assert set(result) == {"revenue", "sales", "profit"}
 
@@ -405,14 +439,18 @@ class TestDataServiceIntegration:
     ):
         """Test available metrics returns empty when no graphs exist."""
         # Create a separate dashboard with no graphs
-        empty_dashboard = await DashboardService(DashboardRepository(), AccessRepository()).create_dashboard(
+        empty_dashboard = await DashboardService(
+            DashboardRepository(), AccessRepository()
+        ).create_dashboard(
             name=f"Empty Dashboard {uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=owner_user.id,
             db=async_db_session,
         )
 
-        result = await data_service.get_available_metrics(empty_dashboard.id, db=async_db_session)
+        result = await data_service.get_available_metrics(
+            empty_dashboard.id, db=async_db_session
+        )
 
         assert result == []
 
@@ -427,6 +465,7 @@ class TestDataServiceIntegration:
 
 
 # --- Processing status lifecycle integration tests ---
+
 
 @pytest.mark.asyncio
 class TestProcessingStatusLifecycleIntegration:
@@ -487,12 +526,19 @@ class TestProcessingStatusLifecycleIntegration:
         return DashboardService(DashboardRepository(), AccessRepository())
 
     async def test_status_response_is_processing(
-        self, data_service, async_db_session, log_repo, test_log, dashboard_service_for_test
+        self,
+        data_service,
+        async_db_session,
+        log_repo,
+        test_log,
+        dashboard_service_for_test,
     ):
         """Verify status response reports the stored log status."""
         log, dashboard = test_log
 
-        with patch("mkobi.services.data_service.check_dashboard_access", return_value=True):
+        with patch(
+            "mkobi.services.data_service.check_dashboard_access", return_value=True
+        ):
             result = await data_service.get_processing_status(
                 task_id=log.id,
                 user_id=uuid4(),
@@ -504,7 +550,12 @@ class TestProcessingStatusLifecycleIntegration:
         assert result.dashboard_id == dashboard.id
 
     async def test_filename_is_never_null_and_is_display_only(
-        self, data_service, async_db_session, log_repo, test_log, dashboard_service_for_test
+        self,
+        data_service,
+        async_db_session,
+        log_repo,
+        test_log,
+        dashboard_service_for_test,
     ):
         """``filename`` is always a string, never ``None`` (wire compatibility).
 
@@ -516,9 +567,13 @@ class TestProcessingStatusLifecycleIntegration:
         """
         log, _dashboard = test_log
 
-        with patch("mkobi.services.data_service.check_dashboard_access", return_value=True):
+        with patch(
+            "mkobi.services.data_service.check_dashboard_access", return_value=True
+        ):
             with_message = await data_service.get_processing_status(
-                task_id=log.id, user_id=uuid4(), db=async_db_session,
+                task_id=log.id,
+                user_id=uuid4(),
+                db=async_db_session,
             )
 
         assert isinstance(with_message.filename, str)
@@ -535,9 +590,13 @@ class TestProcessingStatusLifecycleIntegration:
         )
         await async_db_session.commit()
 
-        with patch("mkobi.services.data_service.check_dashboard_access", return_value=True):
+        with patch(
+            "mkobi.services.data_service.check_dashboard_access", return_value=True
+        ):
             without_message = await data_service.get_processing_status(
-                task_id=log.id, user_id=uuid4(), db=async_db_session,
+                task_id=log.id,
+                user_id=uuid4(),
+                db=async_db_session,
             )
 
         assert without_message.filename == "unknown"
@@ -586,6 +645,7 @@ class TestFalseClaimSelectorRemoved:
 
 
 # --- Validation tests (keeping as unit tests since they test utility functions) ---
+
 
 @pytest.mark.asyncio
 class TestFileValidation:
@@ -664,7 +724,9 @@ class TestFileValidation:
         finally:
             tmp_path.unlink(missing_ok=True)
 
-    async def test_validate_file_invalid_extension(self, data_service, valid_csv_content):
+    async def test_validate_file_invalid_extension(
+        self, data_service, valid_csv_content
+    ):
         """Test validation rejects .txt extension.
 
         Note: With MIME detection from content using python-magic/libmagic, a .txt file
@@ -803,7 +865,10 @@ class TestFileValidation:
         This test uses the actual libmagic detection to ensure MIME validation
         works correctly in the Docker container where libmagic1 is installed.
         """
-        from mkobi.services.file_processing import validate_file, detect_mime_type_from_content
+        from mkobi.services.file_processing import (
+            detect_mime_type_from_content,
+            validate_file,
+        )
 
         # Test 1: CSV file content should be detected as text/csv
         csv_file = tmp_path / "test_mime.csv"
@@ -869,6 +934,7 @@ class TestFileValidation:
 
 # --- _normalize_json_keys tests ---
 
+
 @pytest.mark.asyncio
 class TestJsonbKeyNormalization:
     """Tests for JSONB dims key normalization (sorted keys)."""
@@ -891,7 +957,9 @@ class TestJsonbKeyNormalization:
         return DashboardService(DashboardRepository(), AccessRepository())
 
     @pytest.fixture
-    async def test_dashboard(self, async_db_session, owner_user, dashboard_service_for_test):
+    async def test_dashboard(
+        self, async_db_session, owner_user, dashboard_service_for_test
+    ):
         """Create a test dashboard."""
         dashboard = await dashboard_service_for_test.create_dashboard(
             name=f"Test Dashboard {uuid4().hex[:8]}",
@@ -905,6 +973,7 @@ class TestJsonbKeyNormalization:
     def storage_manager(self, async_db_session):
         """Create StorageManager instance."""
         from mkobi.data.storage.manager import StorageManager
+
         return StorageManager(db=async_db_session)
 
     async def test_save_aggregates_dims_keys_are_sorted(
@@ -949,8 +1018,9 @@ class TestJsonbKeyNormalization:
         assert saved == 1
 
         # Retrieve the stored data and verify keys are sorted
-        from mkobi.db.models.aggregated_data import AggregatedData
         from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
 
         result = await async_db_session.execute(
             select(AggregatedData.dims).where(
@@ -1011,8 +1081,9 @@ class TestJsonbKeyNormalization:
         assert saved == 1
 
         # Retrieve the stored data and verify keys are sorted at all levels
-        from mkobi.db.models.aggregated_data import AggregatedData
         from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
 
         result = await async_db_session.execute(
             select(AggregatedData.dims).where(
@@ -1034,6 +1105,7 @@ class TestJsonbKeyNormalization:
 
 # --- Concurrent APPEND upload tests ---
 
+
 @pytest.mark.asyncio
 class TestConcurrentAppendUploads:
     """Tests for concurrent APPEND mode uploads to verify data integrity.
@@ -1046,6 +1118,7 @@ class TestConcurrentAppendUploads:
     def storage_manager(self, async_db_session):
         """Create StorageManager instance."""
         from mkobi.data.storage.manager import StorageManager
+
         return StorageManager(db=async_db_session)
 
     @pytest.fixture
@@ -1066,7 +1139,9 @@ class TestConcurrentAppendUploads:
         return user
 
     @pytest.fixture
-    async def test_dashboard(self, async_db_session, owner_user, dashboard_service_for_test):
+    async def test_dashboard(
+        self, async_db_session, owner_user, dashboard_service_for_test
+    ):
         """Create a test dashboard."""
         dashboard = await dashboard_service_for_test.create_dashboard(
             name=f"Test Dashboard {uuid4().hex[:8]}",
@@ -1153,8 +1228,9 @@ class TestConcurrentAppendUploads:
         assert saved_second == 2
 
         # Retrieve all data and verify integrity
-        from mkobi.db.models.aggregated_data import AggregatedData
         from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
 
         result = await async_db_session.execute(
             select(AggregatedData).where(
@@ -1169,8 +1245,7 @@ class TestConcurrentAppendUploads:
 
         # Convert to dict for easier verification
         data_by_category = {
-            rec.dims["category"]: rec.metrics["revenue_sum"]
-            for rec in records
+            rec.dims["category"]: rec.metrics["revenue_sum"] for rec in records
         }
 
         # Verify all expected categories are present
@@ -1210,8 +1285,16 @@ class TestConcurrentAppendUploads:
 
         # First upload - categories A and B
         first_upload = [
-            {"graph_id": graph.id, "dims": {"category": "A"}, "metrics": {"revenue_sum": 100}},
-            {"graph_id": graph.id, "dims": {"category": "B"}, "metrics": {"revenue_sum": 200}},
+            {
+                "graph_id": graph.id,
+                "dims": {"category": "A"},
+                "metrics": {"revenue_sum": 100},
+            },
+            {
+                "graph_id": graph.id,
+                "dims": {"category": "B"},
+                "metrics": {"revenue_sum": 200},
+            },
         ]
         await storage_manager.save_aggregates(
             dashboard_id=test_dashboard.id,
@@ -1221,8 +1304,16 @@ class TestConcurrentAppendUploads:
 
         # Second upload - categories C and D (non-overlapping)
         second_upload = [
-            {"graph_id": graph.id, "dims": {"category": "C"}, "metrics": {"revenue_sum": 300}},
-            {"graph_id": graph.id, "dims": {"category": "D"}, "metrics": {"revenue_sum": 400}},
+            {
+                "graph_id": graph.id,
+                "dims": {"category": "C"},
+                "metrics": {"revenue_sum": 300},
+            },
+            {
+                "graph_id": graph.id,
+                "dims": {"category": "D"},
+                "metrics": {"revenue_sum": 400},
+            },
         ]
         await storage_manager.save_aggregates(
             dashboard_id=test_dashboard.id,
@@ -1231,8 +1322,9 @@ class TestConcurrentAppendUploads:
         )
 
         # Verify all 4 categories are present with correct values
-        from mkobi.db.models.aggregated_data import AggregatedData
         from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
 
         result = await async_db_session.execute(
             select(AggregatedData).where(

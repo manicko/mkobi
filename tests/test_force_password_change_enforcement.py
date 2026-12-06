@@ -97,7 +97,9 @@ class TestFlaggedUserAllowList:
     async def test_flagged_user_reaches_get_me(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        user = await _create_flagged_user(async_db_session, "flagged_me_test@example.com")
+        user = await _create_flagged_user(
+            async_db_session, "flagged_me_test@example.com"
+        )
         headers = {"Authorization": f"Bearer {_token_for(user)}"}
 
         response = await async_client.get("/auth/me", headers=headers)
@@ -129,7 +131,9 @@ class TestFlaggedUserAllowList:
     async def test_flagged_user_reaches_logout(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        user = await _create_flagged_user(async_db_session, "flagged_logout_test@example.com")
+        user = await _create_flagged_user(
+            async_db_session, "flagged_logout_test@example.com"
+        )
         headers = {"Authorization": f"Bearer {_token_for(user)}"}
 
         response = await async_client.post("/auth/logout", headers=headers)
@@ -139,9 +143,7 @@ class TestFlaggedUserAllowList:
     async def test_flagged_user_reaches_refresh(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        await _create_flagged_user(
-            async_db_session, "flagged_refresh_test@example.com"
-        )
+        await _create_flagged_user(async_db_session, "flagged_refresh_test@example.com")
         refresh_cookie = await _login_and_get_refresh_cookie(
             async_client, "flagged_refresh_test@example.com"
         )
@@ -171,9 +173,13 @@ class TestPasswordChangeCompletionPredicate:
             )
 
         assert (
-            is_password_change_completion_path("GET", "/api/v1/users/00000000-0000-0000-0000-000000000000")
+            is_password_change_completion_path(
+                "GET", "/api/v1/users/00000000-0000-0000-0000-000000000000"
+            )
             is False
         )
         assert is_password_change_completion_path("GET", "/api/v1/auth/login") is False
         # Method matters: the allow-list is not path-only.
-        assert is_password_change_completion_path("DELETE", "/api/v1/auth/logout") is False
+        assert (
+            is_password_change_completion_path("DELETE", "/api/v1/auth/logout") is False
+        )

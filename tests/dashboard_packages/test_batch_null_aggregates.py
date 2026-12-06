@@ -12,12 +12,12 @@ from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
-import pytest
 import polars as pl
+import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from mkobi.config import get_config, ManagedBatchSettings
+from mkobi.config import ManagedBatchSettings, get_config
 from mkobi.data.processing.package_batch import (
     aggregate_record,
     iter_prepared_graph_chunks,
@@ -103,7 +103,9 @@ def test_all_null_measure_is_null_not_zero(tmp_path):
     coverage = metrics["__mkobi_coverage"]
     assert coverage["measures"]["RtgPerSum"] == {"observed": 0}
     assert coverage["pairs"]["RtgPerSum__StandRtgPerSum"] == {
-        "joint_observed": 0, "raw_sum": None, "standard_sum": None,
+        "joint_observed": 0,
+        "raw_sum": None,
+        "standard_sum": None,
     }
 
 
@@ -180,7 +182,6 @@ def test_v1_binding_still_refuses_a_blank_declared_number(tmp_path):
     assert not list(staging.root.rglob("*.parquet"))
 
 
-
 def test_counts_invariant_holds_with_blank_member(tmp_path):
     """Blanks are observations of a row, never an exclusion."""
     rows = [
@@ -208,7 +209,6 @@ def test_nonfinite_measure_still_refused_with_nulls_allowed(tmp_path):
     with pytest.raises(AppException) as raised:
         prepare_batch(*inputs, ManagedBatchSettings())
     assert raised.value.code == ErrorCode.VALIDATION_ERROR
-
 
 
 # --- Partition invariance ----------------------------------------------------
@@ -295,9 +295,9 @@ def test_observed_zero_merged_with_nonzero_keeps_the_observation(tmp_path):
 
 def test_all_null_member_never_observes_a_zero(tmp_path):
     """An all-null part must not turn an unobserved measure into ``0.0``."""
-    metrics = _aggregate(
-        tmp_path, "null-part", [[_row()], [_row(RtgPerSum="8")]]
-    )["2024-01-03"]
+    metrics = _aggregate(tmp_path, "null-part", [[_row()], [_row(RtgPerSum="8")]])[
+        "2024-01-03"
+    ]
     assert metrics["RtgPerSum"] == 8.0
     assert metrics["StandRtgPerSum"] is None
     coverage = metrics["__mkobi_coverage"]
@@ -361,10 +361,14 @@ LEGACY_METRICS = {
         },
         "pairs": {
             "RtgPerSum__StandRtgPerSum": {
-                "joint_observed": 1, "raw_sum": 10.0, "standard_sum": 4.0,
+                "joint_observed": 1,
+                "raw_sum": 10.0,
+                "standard_sum": 4.0,
             },
             "SalesRtgPerSum__StandSalesRtgPerSum": {
-                "joint_observed": 0, "raw_sum": None, "standard_sum": None,
+                "joint_observed": 0,
+                "raw_sum": None,
+                "standard_sum": None,
             },
         },
     },
@@ -402,6 +406,7 @@ def test_legacy_and_covered_parts_are_order_independent(tmp_path):
     forward = _aggregate_over([covered[0], legacy], template)
     reversed_parts = _aggregate_over([legacy, covered[0]], template)
     assert forward == reversed_parts == {"2024-01-03": LEGACY_METRICS}
+
 
 # --- Publication -------------------------------------------------------------
 
@@ -445,7 +450,9 @@ async def _publish(case, rows):
             activated.dashboard_id,
             BatchCreateRequest(
                 members=tuple(
-                    BatchInput(filename=f"m{i}.csv.gz", extension=FileExtensionEnum.CSV_GZ)
+                    BatchInput(
+                        filename=f"m{i}.csv.gz", extension=FileExtensionEnum.CSV_GZ
+                    )
                     for i in range(len(rows))
                 )
             ),
@@ -459,8 +466,12 @@ async def _publish(case, rows):
                     yield data[offset : offset + 8192]
 
             await service.upload_member(
-                activated.dashboard_id, status.id, member.id, chunks(),
-                "application/gzip", db,
+                activated.dashboard_id,
+                status.id,
+                member.id,
+                chunks(),
+                "application/gzip",
+                db,
             )
         batch = await service.finalize(activated.dashboard_id, status.id, db)
     await run_ingestion_batch(batch.id, batch.generation, maker=maker, config=config)
@@ -472,8 +483,9 @@ async def _stored_rows(case):
     async with maker() as db:
         return (
             await db.execute(
-                select(AggregatedData.graph_id, AggregatedData.dims, AggregatedData.metrics)
-                .where(AggregatedData.dashboard_id == activated.dashboard_id)
+                select(
+                    AggregatedData.graph_id, AggregatedData.dims, AggregatedData.metrics
+                ).where(AggregatedData.dashboard_id == activated.dashboard_id)
             )
         ).all()
 
@@ -492,12 +504,16 @@ async def test_published_row_keeps_null_and_coverage_object_verbatim(managed_cas
         row = await db.get(IngestionBatch, batch.id)
         assert row is not None and row.status == State.COMPLETED
         stored = (
-            await db.execute(
-                select(AggregatedData.metrics).where(
-                    AggregatedData.dashboard_id == activated.dashboard_id
+            (
+                await db.execute(
+                    select(AggregatedData.metrics).where(
+                        AggregatedData.dashboard_id == activated.dashboard_id
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     assert stored
     assert all(item["RtgPerSum"] == 12.0 for item in stored)
     assert all(item["StandRtgPerSum"] == 11.0 for item in stored)
@@ -551,14 +567,13 @@ async def owned_dashboard(managed_case):
                         AggregatedData.dashboard_id == dashboard_id
                     )
                 )
-                await db.execute(
-                    Graph.__table__.delete().where(Graph.id == graph_id)
-                )
+                await db.execute(Graph.__table__.delete().where(Graph.id == graph_id))
                 await db.execute(
                     Dashboard.__table__.delete().where(Dashboard.id == dashboard_id)
                 )
             await db.execute(User.__table__.delete().where(User.id == owner))
             await db.commit()
+
 
 @asynccontextmanager
 async def owned_graph(maker, owner, created) -> AsyncIterator[tuple[Any, Any, Any]]:
@@ -566,9 +581,7 @@ async def owned_graph(maker, owner, created) -> AsyncIterator[tuple[Any, Any, An
     dashboard_id, graph_id = uuid4(), uuid4()
     created.append((dashboard_id, graph_id))
     async with maker() as db:
-        db.add(
-            Dashboard(id=dashboard_id, name=f"cov-{dashboard_id}", created_by=owner)
-        )
+        db.add(Dashboard(id=dashboard_id, name=f"cov-{dashboard_id}", created_by=owner))
         db.add(
             Graph(
                 id=graph_id,
@@ -613,17 +626,27 @@ async def _persist_metrics(maker, owner, created, metrics) -> dict[str, Any]:
     async with owned_graph(maker, owner, created) as (db, dashboard_id, graph_id):
         await StorageManager(db).save_aggregates(
             dashboard_id,
-            [{"graph_id": graph_id, "dims": {"date": "2024-01-03"}, "metrics": metrics}],
+            [
+                {
+                    "graph_id": graph_id,
+                    "dims": {"date": "2024-01-03"},
+                    "metrics": metrics,
+                }
+            ],
             clear_old=False,
         )
         await db.commit()
         stored = await db.execute(
-            select(AggregatedData.dashboard_id, AggregatedData.graph_id,
-                   AggregatedData.metrics)
-            .where(AggregatedData.dashboard_id == dashboard_id)
+            select(
+                AggregatedData.dashboard_id,
+                AggregatedData.graph_id,
+                AggregatedData.metrics,
+            ).where(AggregatedData.dashboard_id == dashboard_id)
         )
         rows = stored.all()
-    assert [(row.dashboard_id, row.graph_id) for row in rows] == [(dashboard_id, graph_id)]
+    assert [(row.dashboard_id, row.graph_id) for row in rows] == [
+        (dashboard_id, graph_id)
+    ]
     return rows[0].metrics
 
 
@@ -656,6 +679,7 @@ async def test_legacy_record_without_coverage_publishes_and_reads_unchanged(
     assert stored == legacy
     assert "__mkobi_coverage" not in stored
     assert coverage_of(stored) is None
+
 
 # --- Coverage contract -------------------------------------------------------
 
@@ -708,6 +732,3 @@ def test_pair_sums_are_stated_exactly_when_jointly_observed():
     with pytest.raises(ValidationError, match="no pair sums"):
         PairObservation(joint_observed=None, raw_sum=1.0, standard_sum=None)
     assert PairObservation(joint_observed=None).raw_sum is None
-
-
-

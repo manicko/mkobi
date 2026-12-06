@@ -12,8 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
     get_db_dependency,
-    require_dashboard_read_access,
     get_filter_values_service,
+    require_dashboard_read_access,
 )
 from mkobi.api.schemas.responses import (
     error_401,
@@ -83,8 +83,11 @@ async def get_filter_values_endpoint(
     )
     try:
         values, total_values = await filter_values_service.get_filter_values(
-            dashboard_id=dashboard_id, filter_name=filter_name, db=db,
-            limit=limit, skip=skip,
+            dashboard_id=dashboard_id,
+            filter_name=filter_name,
+            db=db,
+            limit=limit,
+            skip=skip,
         )
         return FilterValuesResponse(
             filter_name=filter_name, values=values, total_values=total_values

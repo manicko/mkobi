@@ -46,7 +46,11 @@ class SeedingRefused(targets.TargetRefused):
 
 
 def staged_environment(
-    *, host: str, port: int, user: str, password: str,
+    *,
+    host: str,
+    port: int,
+    user: str,
+    password: str,
 ) -> dict[str, str]:
     """The settings that point an in-process app at one staged project's database.
 
@@ -106,7 +110,8 @@ def _clear_process_caches() -> None:
 
     clear_config_cache()
     for factory in (
-        redis_client.get_redis_client, redis_client.get_async_redis_client,
+        redis_client.get_redis_client,
+        redis_client.get_async_redis_client,
     ):
         clear = getattr(factory, "cache_clear", None)
         if clear is not None:
@@ -128,7 +133,8 @@ async def in_process_app() -> AsyncIterator[httpx.AsyncClient]:
 async def login(client: httpx.AsyncClient, *, username: str, password: str) -> str:
     """Authenticate through the public route, exactly as the browser does."""
     response = await client.post(
-        "/auth/login", json={"email": username, "password": password},
+        "/auth/login",
+        json={"email": username, "password": password},
     )
     body = targets._require(response, 200, "in-process login")
     token = body.get("access_token")
@@ -161,12 +167,19 @@ async def populate(
     with bound_to_staged_project(environment):
         async with in_process_app() as client:
             token = await login(
-                client, username=admin_username, password=admin_password,
+                client,
+                username=admin_username,
+                password=admin_password,
             )
             return await targets.populate(
-                base_url=str(client.base_url), token=token, workspace=workspace,
-                v1_name=v1_name, owned_name=owned_name,
-                unmanaged_name=unmanaged_name, frozen_v1=frozen_v1, client=client,
+                base_url=str(client.base_url),
+                token=token,
+                workspace=workspace,
+                v1_name=v1_name,
+                owned_name=owned_name,
+                unmanaged_name=unmanaged_name,
+                frozen_v1=frozen_v1,
+                client=client,
             )
 
 
@@ -177,5 +190,3 @@ def fixture_expectations(fixture_root: Path) -> targets.FixtureExpectations:
     return targets.fixture_expectations(
         (Path(fixture_root) / fixture.MANIFEST_NAME).read_bytes(),
     )
-
-

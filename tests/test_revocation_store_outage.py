@@ -140,9 +140,11 @@ class TestRevocationStoreOutage:
         self, async_client: AsyncClient, async_db_session
     ) -> None:
         user = await _create_user(async_db_session, "outage_refresh@example.com")
-        refresh_token = create_refresh_token(
-            {"sub": str(user.id), "email": user.email, "role": user.role}
-        )
+        refresh_token = create_refresh_token({
+            "sub": str(user.id),
+            "email": user.email,
+            "role": user.role,
+        })
 
         # ``exists`` succeeds (no refresh jti revoked); ``get`` faults only on
         # the user-level marker read, not on the rate limiter's reads.

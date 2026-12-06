@@ -4,17 +4,17 @@ Tests the full flow: upload -> process -> data flow with overwrite mode.
 Processing log verification is included.
 """
 
-from collections.abc import Generator
 import tempfile
+import uuid
+from collections.abc import Generator
 from pathlib import Path
 from uuid import UUID
-import uuid
 
 import pytest
 from fastapi import status
 from httpx import AsyncClient
 
-from mkobi.core.security import hash_password, create_access_token
+from mkobi.core.security import create_access_token, hash_password
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
@@ -47,9 +47,7 @@ def e2e_upload_dir(monkeypatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(
         "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
     )
-    monkeypatch.setattr(
-        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
-    )
+    monkeypatch.setattr("mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir)
     return base
 
 

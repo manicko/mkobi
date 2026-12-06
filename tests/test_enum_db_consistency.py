@@ -146,7 +146,9 @@ class TestDashboardPermissionEnumConsistency:
         )
 
     @pytest.mark.asyncio
-    async def test_dashboard_permission_can_insert(self, async_db_session, test_user: dict[str, Any]):
+    async def test_dashboard_permission_can_insert(
+        self, async_db_session, test_user: dict[str, Any]
+    ):
         """Verify all DashboardPermission values can be inserted into database."""
         from uuid import uuid4
 
