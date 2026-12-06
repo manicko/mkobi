@@ -32,11 +32,11 @@ All fixed values in the system are defined as `StrEnum` classes in `src/mkobi/mo
 | -- | ------------------------ | ----------------------------------------------- | --------------------- | ------------------------ |
 | 1  | `UserRole`               | `admin`, `editor`, `viewer`                     | `user_role`           | `users`                  |
 | 2  | `DashboardPermission`    | `view`, `edit`, `admin`                         | `dashboard_permission_level` | `dashboard_access` |
-| 3  | `GraphType`              | `bar`, `line`, `pie`, `table`                   | `graph_type`          | `graphs`                 |
+| 3  | `GraphType`              | `bar`, `line`, `pie`, `table`, `scatter`        | `graph_type`          | `graphs`                 |
 | 4  | `FilterType`             | `select`, `multiselect`, `range` (**retired, inert**), `date` | `filter_type`         | `filters`                |
 | 5  | `RegistrationStatus`     | `pending`, `approved`, `rejected`               | `registration_status` | `registration_requests`  |
 | 6  | `UploadMode`             | `overwrite`, `append`                           | —                     | API parameter            |
-| 7  | `ProcessingStatus`       | `started`, `uploaded`, `processing`, `completed`, `failed` | `processing_status` | `processing_logs` |
+| 7  | `ProcessingStatus`       | `started`, `uploaded`, `queued`, `processing`, `completed`, `failed` | `processing_status` | `processing_logs` |
 | 8  | `EnvironmentEnum`        | `production`, `staging`, `development`, `test`  | —                     | Configuration            |
 | 9  | `MimeTypeEnum`           | `text/csv`, `application/gzip`, `application/x-gzip` | —              | Upload validation        |
 | 10 | `FileExtensionEnum`      | `csv`, `csv.gz`                                 | —                     | Upload validation        |
@@ -119,6 +119,7 @@ class GraphType(StrEnum):
     LINE = "line"
     PIE = "pie"
     TABLE = "table"
+    SCATTER = "scatter"
 ```
 
 | Value    | Plotly Equivalent                                |
@@ -127,6 +128,7 @@ class GraphType(StrEnum):
 | `line`   | `plotly.graph_objects.Scatter` (mode=lines)      |
 | `pie`    | `plotly.graph_objects.Pie`                       |
 | `table`  | HTML `<table>`                                   |
+| `scatter`| `plotly.graph_objects.Scatter` (mode=markers)    |
 
 **PostgreSQL ENUM:** `graph_type`
 **Table:** `graphs.type`
@@ -230,6 +232,7 @@ Defines the lifecycle of data processing tasks.
 class ProcessingStatus(StrEnum):
     STARTED = "started"
     UPLOADED = "uploaded"
+    QUEUED = "queued"
     PROCESSING = "processing"
     COMPLETED = "completed"
     FAILED = "failed"
@@ -239,14 +242,14 @@ class ProcessingStatus(StrEnum):
 | ------------ | ---------------------------------------- |
 | `started`    | Processing task created                  |
 | `uploaded`   | File uploaded to temporary storage       |
+| `queued`     | Admitted and awaiting processing         |
 | `processing` | Data being parsed and aggregated         |
 | `completed`  | Final state after success (post-processing) |
 | `failed`     | Processing encountered an error          |
 
-> There is **no** `success` value. It was a legacy alias of `completed` and was
-> removed from the PostgreSQL ENUM by revision `4479eb53fd4e`; that revision's
-> reverse declares the same five values in the same order, so a downgrade does
-> not reintroduce it either. The code writes `completed`, never `success`.
+> There is **no** `success` value. It was a legacy alias of `completed` and is
+> not in the current schema: the baseline declares the six-value set above, and
+> the code writes `completed`, never `success`.
 
 **PostgreSQL ENUM:** `processing_status`
 **Table:** `processing_logs.status`
@@ -574,9 +577,9 @@ The following 6 StrEnum classes have corresponding PostgreSQL ENUM types:
 | ----------------------------- | -------------------- | ----------------------------------------------- |
 | `user_role`                   | `UserRole`           | `admin`, `editor`, `viewer`                     |
 | `dashboard_permission_level`  | `DashboardPermission`| `view`, `edit`, `admin`                         |
-| `graph_type`                  | `GraphType`          | `bar`, `line`, `pie`, `table`                   |
+| `graph_type`                  | `GraphType`          | `bar`, `line`, `pie`, `table`, `scatter` (added by revision `000000000001`) |
 | `filter_type`                 | `FilterType`         | `select`, `multiselect`, `range` (**retired, inert**), `date` |
-| `processing_status`           | `ProcessingStatus`   | `started`, `uploaded`, `processing`, `completed`, `failed` |
+| `processing_status`           | `ProcessingStatus`   | `started`, `queued`, `uploaded`, `processing`, `completed`, `failed` |
 | `registration_status`         | `RegistrationStatus` | `pending`, `approved`, `rejected`               |
 
 **Note:** PostgreSQL ENUM types are created in the initial migration using `checkfirst=True` for idempotency:

@@ -5,18 +5,27 @@ Revises: (base)
 Create Date: 2026-10-25 12:00:00.000000
 
 This is the sole base revision of the Alembic chain (``down_revision = None``).
-It reproduces the HEAD schema object-by-object as captured in
-``.ai/tmp/schema-delta-report.md``: 6 enum types, 12 tables, every index
+Its own object set is fixed: 6 enum types, 12 tables, every baseline index
 (including the GIN index and the unique expression index), the
-``update_updated_at_column()`` trigger function and its 4 triggers.
+``update_updated_at_column()`` trigger function and its 4 triggers. The later
+revisions are additive and each states the object it contributes, so the HEAD
+schema is this baseline plus its successors - rendered and counted by
+``alembic upgrade head --sql`` (currently 14 application tables and 9
+PostgreSQL enum types at HEAD, not 12 and 6). The index total is deliberately
+not restated here, because it changes with every index revision.
 
 The historical 12-step chain has been collapsed into this file. The
 ``processing_status`` enum carries its final value set and order
 (``started, queued, uploaded, processing, completed, failed``); the
 ``users_email_length_check`` CHECK constraint and the
 ``idx_dashboard_filters_dashboard_id`` index are deliberately absent; and the
-``d4e5f6a7b8c9`` dims data rewrite is omitted, because a fresh database has no
-``aggregated_data`` rows to migrate.
+historical ``d4e5f6a7b8c9`` dims data rewrite is omitted, because a fresh
+database has no ``aggregated_data`` rows to migrate.
+
+Revision id ``000000000004`` is deliberately unused. It is reserved for an
+unmerged candidate revision; the cascade revision that would otherwise have
+taken it was renumbered to ``000000000005`` in commit ``9e4d5690`` so the
+reservation stays free. It must never be minted.
 
 """
 

@@ -242,6 +242,14 @@ Notes on the copy-pasteable form:
 
 ---
 
+### 2.3 Revision numbering: the reserved `000000000004`
+
+The chain's revision ids are not contiguous: `000000000004` is deliberately unused. It is reserved for an unmerged candidate revision, and the cascade revision that would otherwise have taken that id was renumbered to `000000000005` in commit `9e4d5690` so the reservation stays free. It must not be minted.
+
+The operative rule for a new revision is to resolve the next free id from the committed chain with `uv run alembic heads`, never from a guessed literal and never from the reserved `000000000004`. The next revision takes the successor of the current head; when the head is `000000000006`, that id is `000000000007`.
+
+---
+
 ## 3. The half-migration hazard
 
 A migration body is not atomic across every revision in this chain. When a
@@ -458,6 +466,45 @@ Rehearse on the disposable database from section 2, never on a shared one:
    `IncompatibleDowngradeRefused` while `alembic_version`, both constraint
    expressions and every row are unchanged.
 4. Drop the scratch database and run `.\Makefile.ps1 migration-check`.
+
+---
+
+## 7. Deferred: retiring the stored `range` type (`C14-17`)
+
+The retired `range` member of `FilterType` and the live `filter_type` PostgreSQL label are **inert but still present**. Their removal is deferred out of this release and assigned to `C14-17`: nothing in the current release executes it, opens a migration, or changes a stored row. This section records the gate a later release must pass first.
+
+### 7.1 Read-only inventory (run first)
+
+Before any decision, take a read-only inventory of what a removal would have to move:
+
+```sql
+-- How many filters of each type are stored, and how many are `range`?
+SELECT type, count(*) FROM filters GROUP BY type;
+-- Which dashboards bind a `range` filter?
+SELECT df.dashboard_id, df.filter_id
+  FROM dashboard_filters df
+  JOIN filters f ON f.id = df.filter_id
+ WHERE f.type = 'range';
+```
+
+Also enumerate any config or option values a `range` filter carries through the supported store, so the disposition covers the whole footprint and not only the `filters.type` column.
+
+### 7.2 Sign-off and the populated-deployment risk
+
+Removing a stored enum label needs either a PostgreSQL enum narrowing (a type rebuild) or a deliberately retained inert label. A populated deployment whose inventory still holds `range` rows may therefore **refuse** the removal until those rows are disposed of. The decision requires the Product Owner and the database owner, and it is taken outside a migration.
+
+### 7.3 Eventual sequence (a later release)
+
+1. An approved data disposition for the inventoried `range` rows (delete, retype, or keep).
+2. PostgreSQL enum narrowing, or a retained inert label when narrowing is unsafe.
+3. Remove `FilterType.RANGE` and the transitional read/UI paths, with the OpenAPI update in the same change.
+
+### 7.4 Coordination points
+
+- [Plan 16 — chart-presentation contract](../../.ai/plans/postaudit/dashboard-chart-performance/16-chart-presentation-contract-remediation-plan.md) owns the canonical filter binding.
+- [Plan 13 — client tier](../../.ai/plans/postaudit/dashboard-chart-performance/13-client-tier-remediation-plan.md) owns the compatibility tests.
+
+Until that release lands the member must stay: a stored `range` row still has to round-trip through `FilterType` on the read path, and deleting the label would make the read model assert something the database still allows. The full retirement note lives in [Enums](./enums.md).
 
 ---
 

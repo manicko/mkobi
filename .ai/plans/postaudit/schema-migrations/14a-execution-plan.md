@@ -698,7 +698,7 @@ Staging rule: explicit paths only (`git add <path>`); never `git add -A` in this
 
 | Block | Status | Implementor | Commit | Evidence | Notes |
 | --- | --- | --- | --- | --- | --- |
-| B1 — documentation corrections | pending | — | — | — | must land before B2 (004 reservation) |
+| B1 — documentation corrections | done | implementor | `docs(db): record the chain derivation and correct stale schema references` (this commit) | 7-file diff; `alembic heads` still `000000000006`; `d4e5f6a7b8c9` zero in `docs/` (only the baseline omission record in `alembic/`); `4479eb53fd4e` zero in `enums.md`; `scatter`/`queued` exactly 4 sites each; `000000000004` in the baseline docstring and policy §2.3; policy §7 `C14-17` gate; `test_migration_index_policy.py` + `test_app_role_grants_artefact.py` 13 passed | must land before B2 (004 reservation) |
 | B2 — MIG-001 index, head, rehearsals, measurements | pending | — | — | — | pre-authoring `alembic heads` gate |
 | B3 — MIG-003 refusal + rollback floor | pending | — | — | — | probe-based; transactional rollback proof |
 | B4 — MIG-006 helper removal | pending | — | — | — | no new test; grep + import + lint + suites |
