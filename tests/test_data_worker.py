@@ -1,6 +1,7 @@
 """Tests for data worker background functions."""
 import asyncio
 import os
+from contextlib import ExitStack
 from datetime import datetime, timedelta, UTC
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -54,6 +55,7 @@ class FakeAsyncRedis:
         self._ttls: dict[str, int] = {}
         self.fail_mode = False
         self.closed = False
+        self.eval_calls = 0
 
     def _check(self) -> None:
         if self.fail_mode:
@@ -74,6 +76,7 @@ class FakeAsyncRedis:
 
     async def eval(self, script, numkeys, *args):
         self._check()
+        self.eval_calls += 1
         key, token = args[0], args[1]
         current = self._data.get(key)
         if current != token:
@@ -93,6 +96,237 @@ class FakeAsyncRedis:
         """Simulate the key's TTL lapsing."""
         self._data.pop(key, None)
         self._ttls.pop(key, None)
+
+
+async def _instant_sleep(_seconds: float) -> None:
+    """Test time source: yields to the event loop without waiting."""
+    await asyncio.sleep(0)
+
+
+async def _run_for(ticks: int) -> None:
+    """Yield the event loop a fixed number of times."""
+    for _ in range(ticks):
+        await asyncio.sleep(0.005)
+
+
+async def _run_until(predicate, ticks: int = 200) -> bool:
+    """Yield until ``predicate`` is true or the tick budget runs out."""
+    for _ in range(ticks):
+        if predicate():
+            return True
+        await asyncio.sleep(0.005)
+    return predicate()
+
+
+async def _stop_task(task) -> None:
+    """Cancel a loop task and join it."""
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+
+class _VirtualClock:
+    """Deterministic time source: nothing sleeps in real time.
+
+    A future is registered for every sleep and only resolved when the driver
+    advances virtual time to its deadline, so renewal and work interleave as
+    they would against a real clock.
+    """
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self._waiters: list[tuple[float, asyncio.Future[None]]] = []
+
+    async def sleep(self, seconds: float) -> None:
+        if seconds <= 0:
+            await asyncio.sleep(0)
+            return
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._waiters.append((self.now + seconds, future))
+        try:
+            await future
+        except asyncio.CancelledError:
+            self._waiters = [waiter for waiter in self._waiters if waiter[1] is not future]
+            raise
+
+    def pending(self) -> bool:
+        return bool(self._waiters)
+
+    def advance(self) -> bool:
+        """Jump to the earliest deadline and wake every sleeper due by then."""
+        if not self._waiters:
+            return False
+        deadline = min(deadline for deadline, _ in self._waiters)
+        self.now = deadline
+        due = [waiter for waiter in self._waiters if waiter[0] <= deadline]
+        self._waiters = [waiter for waiter in self._waiters if waiter[0] > deadline]
+        for _, future in due:
+            if not future.done():
+                future.set_result(None)
+        return True
+
+
+async def _drive_clock_until(
+    clock: _VirtualClock, predicate, max_steps: int = 20000
+) -> bool:
+    """Yield and advance the virtual clock until ``predicate`` holds.
+
+    Several yields are given before each advance so every participant has had a
+    chance to register its next wake-up; advancing the moment a single sleeper
+    exists would let one task's long wait overtake another task's shorter one.
+    """
+    idle = 0
+    for _ in range(max_steps):
+        if predicate():
+            return True
+        await asyncio.sleep(0)
+        idle += 1
+        if idle < 10:
+            continue
+        clock.advance()
+        idle = 0
+    return predicate()
+
+
+class _ExpiringRedis(FakeAsyncRedis):
+    """Fake Redis whose TTLs actually lapse as virtual time advances.
+
+    ``expired_observed`` counts every access that found the key already gone,
+    which is what proves a renewal kept ownership rather than simply re-electing
+    after a lapse; ``renewals`` counts successful compare-and-expires.
+    """
+
+    def __init__(self, clock: _VirtualClock) -> None:
+        super().__init__()
+        self.clock = clock
+        self._expiries: dict[str, float] = {}
+        self.expired_observed = 0
+        self.renewals = 0
+
+    def _expire_if_due(self, key: str) -> None:
+        deadline = self._expiries.get(key)
+        if deadline is not None and self.clock.now >= deadline:
+            self.expired_observed += 1
+            self._data.pop(key, None)
+            self._expiries.pop(key, None)
+
+    async def set(self, key, value, nx=False, ex=None):
+        self._check()
+        self._expire_if_due(key)
+        if nx and key in self._data:
+            return None
+        self._data[key] = value
+        if ex is not None:
+            self._expiries[key] = self.clock.now + ex
+        return True
+
+    async def get(self, key):
+        self._check()
+        self._expire_if_due(key)
+        return self._data.get(key)
+
+    async def eval(self, script, numkeys, *args):
+        self._check()
+        self.eval_calls += 1
+        key, token = args[0], args[1]
+        self._expire_if_due(key)
+        current = self._data.get(key)
+        if current != token:
+            return 0
+        if "DEL" in script:
+            del self._data[key]
+            self._expiries.pop(key, None)
+            return 1
+        self.renewals += 1
+        self._expiries[key] = self.clock.now + int(args[2])
+        return 1
+
+
+class _WorkUnitRecorder:
+    """Deterministic doubles for every unit of work one reconciler tick runs.
+
+    Entered as a context manager, it patches the three module-level sweeps and
+    the managed reconciler factory, so the loop never opens a database session
+    or touches the filesystem and the counters record exactly what it
+    dispatched. ``sweep_hook`` and ``sweep_error`` let a test model a long unit
+    or a unit that fails once.
+    """
+
+    def __init__(self) -> None:
+        self.sweeps = 0
+        self.orphans = 0
+        self.files = 0
+        self.managed_ticks = 0
+        self.managed_candidates = 0
+        self.sweep_hook = None
+        self.sweep_error = None
+        self._stack = ExitStack()
+
+    def _snapshot(self) -> tuple[int, int, int, int]:
+        return (self.sweeps, self.orphans, self.files, self.managed_ticks)
+
+    async def _sweep(self, timeout_minutes=5, session=None):
+        if self.sweep_hook is not None:
+            await self.sweep_hook()
+        if self.sweep_error is not None:
+            error, self.sweep_error = self.sweep_error, None
+            raise error
+        self.sweeps += 1
+        return 0
+
+    async def _orphan_sweep(self, timeout_minutes=None, session=None):
+        self.orphans += 1
+        return 0
+
+    def _file_sweep(self, max_age_hours=None):
+        self.files += 1
+        return CleanupResult()
+
+    def _make_reconciler(self):
+        recorder = self
+
+        class _Reconciler:
+            async def tick(self, maker=None, should_continue=None):
+                recorder.managed_ticks += 1
+                for _ in range(3):
+                    if should_continue is not None and not should_continue():
+                        break
+                    recorder.managed_candidates += 1
+                return 0, 0
+
+        return _Reconciler()
+
+    def __enter__(self) -> "_WorkUnitRecorder":
+        self._stack.enter_context(
+            patch(
+                "mkobi.workers.data_worker.cleanup_stale_processing_logs",
+                new=self._sweep,
+            )
+        )
+        self._stack.enter_context(
+            patch(
+                "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                new=self._orphan_sweep,
+            )
+        )
+        self._stack.enter_context(
+            patch(
+                "mkobi.workers.data_worker.cleanup_stale_temp_files",
+                new=self._file_sweep,
+            )
+        )
+        self._stack.enter_context(
+            patch(
+                "mkobi.services.ingestion_batch_reconciliation.IngestionBatchReconciler",
+                new=self._make_reconciler,
+            )
+        )
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self._stack.__exit__(*exc_info)
 
 
 @pytest.mark.asyncio
@@ -313,7 +547,10 @@ class TestReconcilerLoop:
         with patch.object(lease, "renew", new=AsyncMock(return_value=False)):
             task = asyncio.create_task(
                 start_stale_processing_cleanup_task(
-                    interval_seconds=0, lease=lease, status=status
+                    interval_seconds=0,
+                    lease=lease,
+                    status=status,
+                    sleep=_instant_sleep,
                 )
             )
             try:
@@ -341,7 +578,10 @@ class TestReconcilerLoop:
 
         task = asyncio.create_task(
             start_stale_processing_cleanup_task(
-                interval_seconds=0, lease=lease, status=status
+                interval_seconds=0,
+                lease=lease,
+                status=status,
+                sleep=_instant_sleep,
             )
         )
         try:
@@ -534,6 +774,241 @@ class TestReconcilerLoop:
 
 
 @pytest.mark.asyncio
+class TestReconcilerLeaseRenewalThroughoutTick:
+    """Renewal across a whole tick and stop-dispatch on a known ownership loss."""
+
+    async def test_long_tick_with_renewal_keeps_ownership(self):
+        """A tick longer than the TTL keeps the lease while renewal runs.
+
+        The tick's first unit is made to occupy 200 virtual seconds against a
+        90-second TTL. Without a renewal job running during that work the key
+        would lapse; with it, every access still finds this replica's token and
+        the lease is never observed expired. No filesystem sweep is involved:
+        this is the renewal/ownership half of the acceptance criterion. The
+        sweep-inclusive variant is deferred to plan 11 PERF-205 (``D9``/``DF5``)
+        and recorded in the skipped test below.
+        """
+        clock = _VirtualClock()
+        client = _ExpiringRedis(clock)
+        lease = ReconcilerLease(client, ttl_seconds=90)
+        status = ReconcilerStatus()
+        recorder = _WorkUnitRecorder()
+        recorder.sweep_hook = lambda: clock.sleep(200)
+
+        with recorder:
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=1000,
+                    lease=lease,
+                    status=status,
+                    sleep=clock.sleep,
+                )
+            )
+            try:
+                assert await _drive_clock_until(
+                    clock, lambda: status.sweep_count >= 1
+                ), "the long tick must complete"
+            finally:
+                await _stop_task(task)
+
+        assert recorder.sweeps == 1
+        assert client.renewals >= 5, "renewal must run throughout the work, not only while idle"
+        assert client.expired_observed == 0, "the lease must never be observed expired"
+        assert lease.is_holder
+        assert status.lease_state == ReconcilerLeaseState.HOLDER
+        assert client.closed is False
+
+    async def test_ownership_loss_stops_dispatch_after_the_current_unit(self):
+        """A provable loss is published and no new unit is dispatched."""
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client)
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+        status = ReconcilerStatus()
+        recorder = _WorkUnitRecorder()
+
+        with recorder:
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=0,
+                    lease=lease,
+                    status=status,
+                    sleep=_instant_sleep,
+                )
+            )
+            try:
+                assert await _run_until(lambda: recorder.managed_ticks >= 1)
+                # Another replica now owns the key. This replica's renewal can no
+                # longer extend it, and the probe resolves the loss.
+                client._data[LEASE_KEY] = "another-replica-token"
+                assert await _run_until(
+                    lambda: status.lease_state == ReconcilerLeaseState.NOT_HOLDER
+                ), "the loop must report the ownership loss"
+                assert not lease.is_holder
+                # Let anything already started settle, then prove that no new
+                # unit is dispatched while the lease is known to be lost.
+                await _run_for(20)
+                settled = recorder._snapshot()
+                await _run_for(40)
+                assert recorder._snapshot() == settled, (
+                    "a replica that lost the lease must stop dispatching"
+                )
+                assert not task.done()
+            finally:
+                await _stop_task(task)
+
+    async def test_redis_outage_sweeps_unprotected_then_reelects(self):
+        """Fail open while Redis is unreachable, and re-elect once it returns."""
+        client = FakeAsyncRedis()
+        client.fail_mode = True
+        lease = ReconcilerLease(client)
+        status = ReconcilerStatus()
+        recorder = _WorkUnitRecorder()
+
+        with recorder:
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=0,
+                    lease=lease,
+                    status=status,
+                    sleep=_instant_sleep,
+                )
+            )
+            try:
+                assert await _run_until(lambda: recorder.sweeps >= 1), (
+                    "an unreachable Redis must not stop the sweep"
+                )
+                assert status.lease_state == ReconcilerLeaseState.UNPROTECTED
+                assert not lease.is_holder
+
+                client.fail_mode = False
+                assert await _run_until(
+                    lambda: status.lease_state == ReconcilerLeaseState.HOLDER
+                ), "recovery must re-elect this replica"
+                assert lease.is_holder
+            finally:
+                await _stop_task(task)
+
+    async def test_shutdown_joins_renewal_then_releases(self):
+        """Cancelling the loop joins the renewal job, then release is the caller's."""
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client)
+        status = ReconcilerStatus()
+        recorder = _WorkUnitRecorder()
+
+        with recorder:
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=0,
+                    lease=lease,
+                    status=status,
+                    sleep=_instant_sleep,
+                )
+            )
+            assert await _run_until(
+                lambda: status.lease_state == ReconcilerLeaseState.HOLDER
+            )
+            assert client.eval_calls > 0
+
+            # Shutdown: the loop's own teardown joins the renewal job, so the
+            # token-checked release that follows cannot race a renewal.
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            evals_at_shutdown = client.eval_calls
+            await _run_for(20)
+            assert client.eval_calls == evals_at_shutdown, (
+                "the renewal job must be joined, not left running"
+            )
+
+            assert lease.is_holder, "the loop must not release on its own"
+            assert await lease.release() is True
+            assert LEASE_KEY not in client._data
+            assert client.closed is False, "the shared Redis client must not be closed"
+
+    async def test_renewal_error_does_not_kill_the_job_or_spin(self):
+        """A raising renewal is contained, keeps retrying, and always waits first."""
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client)
+        status = ReconcilerStatus()
+        recorder = _WorkUnitRecorder()
+        sleeps: list[float] = []
+        attempts = 0
+
+        async def failing_renew() -> ReconcilerLeaseState:
+            nonlocal attempts
+            attempts += 1
+            raise RuntimeError("lease backend exploded")
+
+        async def counting_sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            await asyncio.sleep(0)
+
+        with recorder, patch.object(lease, "renew_or_reelect", new=failing_renew):
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=0,
+                    lease=lease,
+                    status=status,
+                    sleep=counting_sleep,
+                )
+            )
+            try:
+                assert await _run_until(lambda: attempts >= 3)
+                await _run_for(10)
+                assert not task.done(), "a raising renewal must not kill the loop"
+                assert attempts >= 3, "renewal must keep retrying"
+            finally:
+                await _stop_task(task)
+
+        renewal_waits = [seconds for seconds in sleeps if seconds >= 1.0]
+        assert len(renewal_waits) >= attempts, (
+            "every renewal attempt must follow an awaited interval, not a spin"
+        )
+
+    async def test_exception_in_one_unit_does_not_stop_loop_or_leak_lease(self):
+        """A failing bounded unit is logged; the loop and the lease survive."""
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client)
+        status = ReconcilerStatus()
+        recorder = _WorkUnitRecorder()
+        recorder.sweep_error = RuntimeError("one unit failed")
+
+        with recorder:
+            task = asyncio.create_task(
+                start_stale_processing_cleanup_task(
+                    interval_seconds=0,
+                    lease=lease,
+                    status=status,
+                    sleep=_instant_sleep,
+                )
+            )
+            try:
+                assert await _run_until(lambda: recorder.sweeps >= 2), (
+                    "the loop must keep running after one unit raised"
+                )
+                assert not task.done()
+                assert lease.is_holder, "the lease must not be leaked by a failure"
+                assert LEASE_KEY in client._data
+                assert status.lease_state == ReconcilerLeaseState.HOLDER
+            finally:
+                await _stop_task(task)
+
+    @pytest.mark.skip(
+        reason=(
+            "Deferred by execution plan 86 D9/DF5 to plan 11 PERF-205: the legacy "
+            "filesystem sweep is synchronous on the event loop, so no renewal task "
+            "can run during it and a sweep-inclusive long-tick test would be vacuous "
+            "until the sweep is offloaded."
+        )
+    )
+    async def test_long_tick_including_the_filesystem_sweep_is_deferred(self):
+        """The sweep-inclusive long-tick acceptance belongs to plan 11 PERF-205."""
+        pytest.fail(
+            "The sweep-inclusive long-tick case is owned by plan 11 PERF-205."
+        )
+
+
+@pytest.mark.asyncio
 class TestReconcilerLeaseOwnership:
     """Owner-checked renewal and release of the Redis lease."""
 
@@ -581,6 +1056,38 @@ class TestReconcilerLeaseOwnership:
         assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
         client.fail_mode = True
         assert await lease.release() is False
+
+    async def test_position_tracks_acquire_renewal_and_loss(self):
+        """The position is resolved only where Redis is actually consulted."""
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client)
+        assert lease.position is ReconcilerLeaseState.UNKNOWN
+
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+        assert lease.position is ReconcilerLeaseState.HOLDER
+        assert await lease.renew_or_reelect() is ReconcilerLeaseState.HOLDER
+
+        # Another replica replaces the key: the renewal cannot extend it and the
+        # probe resolves the provable loss.
+        client._data[LEASE_KEY] = "foreign-token"
+        assert await lease.renew_or_reelect() is ReconcilerLeaseState.NOT_HOLDER
+        assert lease.position is ReconcilerLeaseState.NOT_HOLDER
+
+    async def test_position_reports_unprotected_when_redis_is_unreachable(self):
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client)
+        client.fail_mode = True
+        assert await lease.acquire() == LeaseAcquisitionResult.UNREACHABLE
+        assert lease.position is ReconcilerLeaseState.UNPROTECTED
+        assert not lease.is_holder
+
+    async def test_release_ends_the_ownership_position(self):
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client)
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+        assert lease.position is ReconcilerLeaseState.HOLDER
+        assert await lease.release() is True
+        assert lease.position is ReconcilerLeaseState.NOT_HOLDER
 
 
 @pytest.mark.asyncio

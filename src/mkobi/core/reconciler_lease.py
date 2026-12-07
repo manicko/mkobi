@@ -128,6 +128,12 @@ class ReconcilerLease:
         self._client = client
         self._ttl_seconds = ttl_seconds
         self._token: str | None = None
+        # Last ownership position this replica actually resolved against Redis.
+        # Advanced only by ``acquire``, ``renew_or_reelect`` and ``release``.
+        # ``renew`` deliberately does not touch it: a failed renewal alone
+        # cannot tell "still ours but Redis hiccuped" from "taken by another
+        # replica", so it must not publish either answer.
+        self._position = ReconcilerLeaseState.UNKNOWN
 
     async def acquire(self) -> LeaseAcquisitionResult:
         """Try to take the lease for this replica.
@@ -148,11 +154,14 @@ class ReconcilerLease:
             )
         except (RedisError, OSError, TimeoutError):
             self._token = None
+            self._position = ReconcilerLeaseState.UNPROTECTED
             return LeaseAcquisitionResult.UNREACHABLE
         if acquired:
             self._token = token
+            self._position = ReconcilerLeaseState.HOLDER
             return LeaseAcquisitionResult.ACQUIRED
         self._token = None
+        self._position = ReconcilerLeaseState.NOT_HOLDER
         return LeaseAcquisitionResult.NOT_ACQUIRED
 
     async def renew_or_reelect(self) -> ReconcilerLeaseState:
@@ -175,9 +184,11 @@ class ReconcilerLease:
                 sweeping.
         """
         if await self.renew():
+            self._position = ReconcilerLeaseState.HOLDER
             return ReconcilerLeaseState.HOLDER
 
         if self._token is None:
+            self._position = ReconcilerLeaseState.NOT_HOLDER
             return ReconcilerLeaseState.NOT_HOLDER
 
         # SET NX: wins when our lease had lapsed and nobody else took it yet.
@@ -191,9 +202,11 @@ class ReconcilerLease:
             )
         except (RedisError, OSError, TimeoutError):
             # Cannot reach Redis: fail open, keep sweeping with the old token.
+            self._position = ReconcilerLeaseState.UNPROTECTED
             return ReconcilerLeaseState.UNPROTECTED
         if acquired:
             self._token = token
+            self._position = ReconcilerLeaseState.HOLDER
             return ReconcilerLeaseState.HOLDER
 
         # NX lost because the key exists. Probe whether it is still ours.
@@ -203,11 +216,14 @@ class ReconcilerLease:
                 timeout=ACQUIRE_TIMEOUT_SECONDS,
             )
         except (RedisError, OSError, TimeoutError):
+            self._position = ReconcilerLeaseState.UNPROTECTED
             return ReconcilerLeaseState.UNPROTECTED
         current_token = current.decode() if isinstance(current, bytes) else current
         if current_token == self._token:
+            self._position = ReconcilerLeaseState.UNPROTECTED
             return ReconcilerLeaseState.UNPROTECTED
         self._token = None
+        self._position = ReconcilerLeaseState.NOT_HOLDER
         return ReconcilerLeaseState.NOT_HOLDER
 
     async def renew(self) -> bool:
@@ -251,6 +267,9 @@ class ReconcilerLease:
             return False
         token = self._token
         self._token = None
+        # Ownership ends here whatever Redis answers; the position must not keep
+        # claiming a token this instance no longer holds.
+        self._position = ReconcilerLeaseState.NOT_HOLDER
         try:
             result = await asyncio.wait_for(
                 self._client.eval(
@@ -261,6 +280,18 @@ class ReconcilerLease:
         except (RedisError, OSError, TimeoutError):
             return False
         return int(result) == 1
+
+    @property
+    def position(self) -> ReconcilerLeaseState:
+        """Ownership position this replica last resolved against Redis.
+
+        ``HOLDER`` and ``UNPROTECTED`` both permit work: the second is the
+        documented fail-open state, where Redis is unreachable but this replica
+        may still be the only sweeper. ``NOT_HOLDER`` is a *known* loss - Redis
+        was reached and the key belongs to another replica - so a dispatch loop
+        must stop starting units. ``UNKNOWN`` is the pre-election value.
+        """
+        return self._position
 
     @property
     def is_holder(self) -> bool:

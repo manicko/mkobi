@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
@@ -224,14 +225,40 @@ class IngestionBatchReconciler:
             return False
 
     async def tick(
-        self, maker: async_sessionmaker[AsyncSession] | None = None
+        self,
+        maker: async_sessionmaker[AsyncSession] | None = None,
+        should_continue: Callable[[], bool] | None = None,
     ) -> tuple[int, int]:
+        """Process one bounded recovery and cleanup page set.
+
+        Args:
+            maker: Session factory. The process-wide one is used when omitted.
+            should_continue: Optional position check, consulted before every
+                bounded unit of work. ``None`` keeps the unconditional
+                behaviour. A ``False`` return stops dispatch without raising:
+                the unit that already started has settled (or rolled back), the
+                next one is not started, and the cursors stay at the last
+                settled candidate so the following tick resumes there. It is a
+                load-control check, not a correctness gate - the per-item state
+                predicates still decide what each unit may do.
+
+        Returns:
+            tuple[int, int]: candidate counts processed this tick (recovered,
+                cleaned). A tick stopped early reports only the units that
+                actually ran.
+        """
         maker = maker or await get_async_sessionlocal()
+
+        def may_dispatch() -> bool:
+            return should_continue is None or should_continue()
+
         async with maker() as db:
             await install_timeouts(db, self.config)
             upper = await db.scalar(select(func.clock_timestamp()))
         recovered, cleaned = 0, 0
         for cleanup in (False, True):
+            if not may_dispatch():
+                break
             cap = (
                 self.config.managed_batch.cleanup_candidates_per_tick
                 if cleanup
@@ -239,7 +266,11 @@ class IngestionBatchReconciler:
             )
             after = self.cleanup_after if cleanup else self.recovery_after
             processed = 0
+            stop_early = False
             while processed < cap:
+                if not may_dispatch():
+                    stop_early = True
+                    break
                 async with maker() as db:
                     await install_timeouts(db, self.config)
                     query = (
@@ -260,6 +291,11 @@ class IngestionBatchReconciler:
                     after = None
                     break
                 for candidate in candidates:
+                    if not may_dispatch():
+                        # The previous unit has settled; start no new one and
+                        # leave the cursor at it so the next tick resumes there.
+                        stop_early = True
+                        break
                     after = (candidate.updated_at, candidate.id)
                     processed += 1
                     try:
@@ -292,8 +328,12 @@ class IngestionBatchReconciler:
                             candidate.id,
                             exc_info=True,
                         )
+                if stop_early:
+                    break
             if cleanup:
                 self.cleanup_after = after
             else:
                 self.recovery_after = after
+            if stop_early:
+                break
         return recovered, cleaned
