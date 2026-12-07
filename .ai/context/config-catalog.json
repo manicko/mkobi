@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T18:37:02Z",
+  "generated_at": "2026-12-07T18:44:23Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -3168,11 +3168,11 @@
       "default_kind": "literal",
       "default_expression": "",
       "constraints": {},
-      "valid_range": "ISO-8601 UTC timestamp; unset disables automatic settlement of abandoned legacy deliveries",
+      "valid_range": "ISO-8601 timestamp with an explicit timezone offset (for example 2026-12-01T00:00:00Z); unset or empty disables automatic settlement of abandoned legacy deliveries",
       "visibility": "operator",
       "owner": "mkobi.config.UploadSettings",
       "source": "src/mkobi/config.py#UploadSettings.legacy_delivery_cohort_started_at",
-      "restart": "process",
+      "restart": "service",
       "sources": [
         "environment",
         ".env",
@@ -3184,8 +3184,12 @@
         "workers/data_worker.py"
       ],
       "compose": {
-        "services": [],
-        "files": []
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
       }
     },
     {

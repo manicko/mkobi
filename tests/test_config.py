@@ -971,6 +971,56 @@ class TestSpoolDirMatchesTmpdir(TestSettingsBase):
 
         assert cohort == datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
 
+    def test_legacy_delivery_cohort_accepts_the_zulu_suffix(self, monkeypatch):
+        """``Z`` is the offset form the .env.example and Compose comment show."""
+        from datetime import UTC, datetime
+
+        monkeypatch.setenv(
+            "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT", "2026-12-01T00:00:00Z"
+        )
+
+        cohort = Settings(_env_file=None).upload.legacy_delivery_cohort_started_at
+
+        assert cohort == datetime(2026, 12, 1, tzinfo=UTC)
+
+    def test_legacy_delivery_cohort_empty_string_disables_settlement(
+        self, monkeypatch
+    ):
+        """Compose expands an unset key to "", so empty must mean disabled."""
+        monkeypatch.setenv("UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT", "")
+
+        assert Settings(_env_file=None).upload.legacy_delivery_cohort_started_at is None
+
+    def test_legacy_delivery_cohort_requires_a_timezone_offset(self, monkeypatch):
+        """A naive instant is refused: the cutoff it forms would be ambiguous."""
+        from pydantic import ValidationError
+
+        monkeypatch.setenv(
+            "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT", "2026-12-01T00:00:00"
+        )
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+
+        message = str(raised.value)
+        assert "timezone offset" in message
+        assert "2026-12-01T00:00:00Z" in message
+
+    def test_legacy_delivery_cohort_rejects_an_unparseable_value(self, monkeypatch):
+        """A value that is not ISO-8601 is refused, naming the key."""
+        from pydantic import ValidationError
+
+        monkeypatch.setenv(
+            "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT", "last tuesday"
+        )
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+
+        message = str(raised.value)
+        assert "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT" in message
+        assert "cannot be parsed" in message
+
 
 class TestHarnessRunToken:
     """The harness rejects ambiguous resource identities before setup."""
@@ -4670,6 +4720,45 @@ class TestConfigurationCatalogArtifacts:
                 assert record["restart"] == "service", record["concept"]
             else:
                 assert record["restart"] == "process", record["concept"]
+
+    def test_the_legacy_delivery_cohort_reaches_the_app_service(self) -> None:
+        """The cohort key is delivered to the process that runs the reconciler.
+
+        ``docker/docker-compose.yml`` declares no ``env_file``; its explicit
+        passthroughs are the only path from an operator's ``.env`` into a
+        container. The reconciler that reads this setting runs inside ``app``, so
+        an unforwarded key would leave automatic settlement permanently disabled
+        however carefully it was configured. The generated deployment matrix and
+        catalog must show the same delivery.
+        """
+        compose = _compose_document(_DOCKER_DIR / "docker-compose.yml") or {}
+        services = compose.get("services") or {}
+
+        app_environment = services["app"]["environment"]
+        assert app_environment["UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT"] == (
+            "${UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT:-}"
+        ), "the empty default is what keeps an unset key disabled"
+
+        # rq-worker never sweeps, so a claim that it receives the key would be
+        # false; the matrix below must agree.
+        assert (
+            "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT"
+            not in services["rq-worker"]["environment"]
+        )
+
+        matrix = _CONFIGURATION_DOC.read_text(encoding="utf-8")
+        assert (
+            "| `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` | "
+            "`upload.legacy_delivery_cohort_started_at` | `null` | timestamp | "
+            "service | app |"
+        ) in matrix
+
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+        record = {
+            entry["concept"]: entry for entry in catalog["settings"]
+        }["upload.legacy_delivery_cohort_started_at"]
+        assert record["compose"]["services"] == ["app"]
+        assert record["restart"] == "service"
 
 
 # --- standalone configuration and contract checks (task 231) ----------------

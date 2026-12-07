@@ -166,7 +166,7 @@ from this document.
 | `upload.allowed_extensions` | `UPLOAD__ALLOWED_EXTENSIONS` | operational | array<enum> | extension | `["csv.gz", "csv"]` | — | public | service | app |
 | `upload.data_volume_reserve_bytes` | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | operational | integer | bytes | `4294967296` | >= 0; 0 disables the free-space reserve | operator | service | app |
 | `upload.lazy_threshold_mb` | `UPLOAD__LAZY_THRESHOLD_MB` | operational | number | MiB | `10.0` | — | operator | service | rq-worker |
-| `upload.legacy_delivery_cohort_started_at` | `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` | operational | datetime (optional) | timestamp | `null` | ISO-8601 UTC timestamp; unset disables automatic settlement of abandoned legacy deliveries | operator | process | — |
+| `upload.legacy_delivery_cohort_started_at` | `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` | operational | datetime (optional) | timestamp | `null` | ISO-8601 timestamp with an explicit timezone offset (for example 2026-12-01T00:00:00Z); unset or empty disables automatic settlem… | operator | service | app |
 | `upload.max_file_size_mb` | `UPLOAD__MAX_FILE_SIZE_MB` | operational | integer | MiB | `100` | 1..MAX_UPLOAD_SIZE_MB MiB (derived from CsvLoaderLimit.MAX_FILE_BYTES); enforced by validate_max_file_size_mb | operator | service | app, rq-worker |
 | `upload.spool_capacity_bytes` | `UPLOAD__SPOOL_CAPACITY_BYTES` | operational | integer | bytes | `268435456` | >= spool_parser_slots x (max_file_size_mb MiB + MULTIPART_PART_OVERHEAD_BYTES); checked by validate_spool_capacity when a spool i… | operator | service | app |
 | `upload.spool_dir` | `UPLOAD__SPOOL_DIR` | infrastructure | string (optional) | path | `null` | — | operator | service | app |

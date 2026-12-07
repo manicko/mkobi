@@ -1161,20 +1161,22 @@ class UploadSettings(BaseModel):
     # ids: fetching the derived id would find nothing and settle live work. The
     # default is unset, which disables the sweep entirely -- including its
     # broker client -- so a deployment opts in by naming its own cutover time.
+    # Compose forwards the key to the app service (that is where the reconciler
+    # runs), and expands a missing value to the empty string, so empty and unset
+    # both mean "disabled" (see the validator below).
     legacy_delivery_cohort_started_at: datetime | None = Field(
         default=None,
         alias="legacy_delivery_cohort_started_at",
         json_schema_extra=setting_field_metadata({
             "unit": "timestamp",
             "valid_range": (
-                "ISO-8601 UTC timestamp; unset disables automatic settlement of "
-                "abandoned legacy deliveries"
+                "ISO-8601 timestamp with an explicit timezone offset (for example "
+                "2026-12-01T00:00:00Z); unset or empty disables automatic "
+                "settlement of abandoned legacy deliveries"
             ),
-            # The group default is ``service`` because most upload controls cross
-            # the Compose boundary. This one is not projected into any service
-            # environment: the reconciler reads it from the cached settings when
-            # it runs, so a new process is what picks a changed value up.
-            "restart": SettingRestart.PROCESS,
+            # Projected into the app service's environment, so a changed value
+            # needs the service recreated, exactly like every other forwarded key.
+            "restart": SettingRestart.SERVICE,
             "consumers": ("workers/data_worker.py",),
         }),
     )
@@ -1287,6 +1289,66 @@ class UploadSettings(BaseModel):
                 f"spool_dir={self.spool_dir!r}, TMPDIR={tmpdir!r}"
             )
         return self
+
+    @field_validator("legacy_delivery_cohort_started_at", mode="before")
+    @classmethod
+    def validate_legacy_delivery_cohort_started_at(
+        cls, value: Any
+    ) -> datetime | None:
+        """Normalise the cutover instant and require an explicit timezone.
+
+        The value arrives from three places with three shapes: absent (the code
+        default), the empty string (Compose's ``${VAR:-}`` expansion when an
+        operator leaves the key unset), and an operator-supplied ISO-8601 string.
+        An absent value and an empty one both mean "automatic settlement is
+        disabled", so both normalise to ``None`` rather than failing startup.
+
+        A timestamp without an offset is refused. ``processing_logs.started_at``
+        is stored timezone-aware and the query compares it against
+        ``now(UTC) - grace``, so a naive cutoff would silently be interpreted in
+        the process's local zone and shift the candidate window -- settling work
+        too early or never. Requiring the operator to state the offset makes the
+        comparison unambiguous on every host.
+
+        Args:
+            value: The raw field value before Pydantic's own parsing.
+
+        Returns:
+            datetime | None: The aware instant, or ``None`` when settlement is
+                disabled.
+
+        Raises:
+            ValueError: If the value is not an ISO-8601 timestamp, or carries no
+                timezone offset.
+        """
+        if value is None:
+            return None
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            try:
+                value = datetime.fromisoformat(text)
+            except ValueError as exc:
+                raise ValueError(
+                    "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT must be an "
+                    "ISO-8601 timestamp with a timezone offset (for example "
+                    f"'2026-12-01T00:00:00Z'): {text!r} cannot be parsed"
+                ) from exc
+        if not isinstance(value, datetime):
+            raise ValueError(
+                "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT must be an ISO-8601 "
+                "timestamp with a timezone offset (for example "
+                "'2026-12-01T00:00:00Z'), or unset"
+            )
+        if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
+            raise ValueError(
+                "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT requires an explicit "
+                "timezone offset (for example '2026-12-01T00:00:00Z'): "
+                "processing_logs.started_at is timezone-aware, so a naive cutoff "
+                "would be ambiguous"
+            )
+        return value
 
 
 class ManagedBatchSettings(BaseModel):

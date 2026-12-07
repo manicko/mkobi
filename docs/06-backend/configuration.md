@@ -225,6 +225,7 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | extension | service | app |
 | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | `4294967296` | bytes | service | app |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | `10.0` | MiB | service | rq-worker |
+| `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` | `upload.legacy_delivery_cohort_started_at` | `null` | timestamp | service | app |
 | `UPLOAD__MAX_FILE_SIZE_MB` | `upload.max_file_size_mb` | `100` | MiB | service | app, rq-worker |
 | `UPLOAD__SPOOL_CAPACITY_BYTES` | `upload.spool_capacity_bytes` | `268435456` | bytes | service | app |
 | `UPLOAD__SPOOL_DIR` | `upload.spool_dir` | `null` | path | service | app |

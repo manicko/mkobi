@@ -263,6 +263,12 @@ services:
       # documented B07 approved minimum_free_bytes_before_live_run; the final
       # production number is gated on plans 06 (artifact ceiling) and 11.
       UPLOAD__DATA_VOLUME_RESERVE_BYTES: "${UPLOAD__DATA_VOLUME_RESERVE_BYTES:-4294967296}"
+      # Cutover instant for automatic settlement of abandoned legacy uploads.
+      # The reconciler that reads it runs inside the app process, so only this
+      # service needs it -- rq-worker never sweeps. The empty default means
+      # "unset" (settlement disabled); an operator supplies an ISO-8601
+      # timestamp WITH a timezone offset.
+      UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT: "${UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT:-}"
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
       # Managed batch admission capacity, shared by the API and the worker.
       # UNSET keeps the conservative application defaults; set a key in the

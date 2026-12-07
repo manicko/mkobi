@@ -411,6 +411,59 @@ class TestSurvivingDeliveriesAreLeftAlone:
         row = await _read_row(async_db_session, log_id)
         assert row["status"] == ProcessingStatus.QUEUED
 
+    @pytest.mark.parametrize("job_status", [JobStatus.QUEUED, JobStatus.STARTED])
+    async def test_a_surviving_job_is_untouched_across_two_ticks(
+        self,
+        async_db_session,
+        isolated_settlement_window,
+        settlement_dashboard,
+        settlement_clock,
+        cohort,
+        legacy_jobs,
+        job_status,
+    ):
+        """Two consecutive ticks leave a surviving delivery alone.
+
+        One tick proves the verdict; a second proves the sweep keeps no state
+        that would settle the row simply because it was seen again, and that a
+        surviving job's counters do not drift.
+        """
+        queue, job_ids = legacy_jobs
+        log_id = await _seed_queued(
+            async_db_session,
+            dashboard_id=settlement_dashboard,
+            started_at=(
+                settlement_clock
+                - timedelta(seconds=LEGACY_DELIVERY_SETTLEMENT_GRACE_SECONDS + 1)
+            ),
+        )
+        job_id = _enqueue_legacy(
+            queue, task_id=str(log_id), dashboard_id=str(settlement_dashboard)
+        )
+        job_ids.append(job_id)
+        queue.fetch_job(job_id).set_status(job_status)
+
+        snapshot = ReconcilerStatus()
+        first_tick = await settle_abandoned_legacy_deliveries(
+            status=snapshot, session=async_db_session, now=settlement_clock
+        )
+        await async_db_session.commit()
+        second_tick = await settle_abandoned_legacy_deliveries(
+            status=snapshot, session=async_db_session, now=settlement_clock
+        )
+        await async_db_session.commit()
+
+        assert first_tick == 0
+        assert second_tick == 0, "a second tick must not settle a surviving job"
+        assert snapshot.settled_count == 0
+        assert snapshot.terminal_count == 0
+        assert snapshot.unsafe_count == 0
+        assert snapshot.busy_count == 2, "each tick reports the surviving candidate"
+
+        row = await _read_row(async_db_session, log_id)
+        assert row["status"] == ProcessingStatus.QUEUED
+        assert row["message"] == "File accepted, awaiting processing"
+
     async def test_an_unavailable_broker_leaves_the_candidate_untouched(
         self,
         async_db_session,
