@@ -319,6 +319,58 @@ class TestDetailedHealthReconcilerComponent:
         assert component["last_failed_count"] == 0
         assert component["last_swept_count"] == 0
 
+    async def test_component_publishes_settlement_counters_without_moving_the_sweep(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        """The settlement counters ride the existing component, apart from the sweep.
+
+        A settlement is its own lifecycle event: it must be readable here, and
+        it must not be folded into ``last_swept_count`` or ``sweep_count``.
+        """
+        from datetime import UTC, datetime
+
+        from mkobi.core.reconciler_lease import ReconcilerStatus
+        from mkobi.main import app
+        from mkobi.models.enums import ReconcilerLeaseState
+
+        status = ReconcilerStatus()
+        status.lease_state = ReconcilerLeaseState.HOLDER
+        status.last_success_at = datetime.now(UTC)
+        status.record_success(7, failed_count=1)
+        status.record_legacy_settlement(settled=3, terminal=2, busy=4, unsafe=5)
+        app.state.reconciler_status = status
+
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        component = response.json()["components"]["stale_processing_reconciler"]
+        assert component["settled_count"] == 3
+        assert component["terminal_count"] == 2
+        assert component["busy_count"] == 4
+        assert component["unsafe_count"] == 5
+        assert component["last_swept_count"] == 7
+        assert component["sweep_count"] == 1
+
+    async def test_settlement_counters_start_at_zero(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        """A fresh snapshot publishes zeroed counters, never a missing field."""
+        from mkobi.core.reconciler_lease import ReconcilerStatus
+        from mkobi.main import app
+
+        app.state.reconciler_status = ReconcilerStatus()
+
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        component = response.json()["components"]["stale_processing_reconciler"]
+        assert component["settled_count"] == 0
+        assert component["terminal_count"] == 0
+        assert component["busy_count"] == 0
+        assert component["unsafe_count"] == 0
+
 
 class TestDetailedHealthRedisComponent:
     """The redis component reports a degraded Redis without moving liveness."""

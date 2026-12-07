@@ -949,6 +949,28 @@ class TestSpoolDirMatchesTmpdir(TestSettingsBase):
 
         assert Settings(_env_file=None).upload.spool_dir == "/run/mkobi-upload-spool"
 
+    def test_legacy_delivery_cohort_defaults_to_disabled(self, monkeypatch):
+        """An unset cohort is the shipped default and disables settlement.
+
+        ``None`` is the inert value: the sweep evaluates it before it opens any
+        broker client, so a deployment that has not cut over pays nothing.
+        """
+        monkeypatch.delenv("UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT", raising=False)
+
+        assert Settings(_env_file=None).upload.legacy_delivery_cohort_started_at is None
+
+    def test_legacy_delivery_cohort_is_parsed_from_its_env_key(self, monkeypatch):
+        """The setting round-trips the documented env key as an aware instant."""
+        from datetime import UTC, datetime
+
+        monkeypatch.setenv(
+            "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT", "2026-12-01T09:30:00+00:00"
+        )
+
+        cohort = Settings(_env_file=None).upload.legacy_delivery_cohort_started_at
+
+        assert cohort == datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+
 
 class TestHarnessRunToken:
     """The harness rejects ambiguous resource identities before setup."""

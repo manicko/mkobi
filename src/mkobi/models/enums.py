@@ -127,6 +127,7 @@ class ReconcilerOperation(StrEnum):
 
     CLEANUP_STALE_PROCESSING_LOGS = "cleanup_stale_processing_logs"
     MARK_ORPHANED_UPLOADED_LOGS_FAILED = "mark_orphaned_uploaded_logs_failed"
+    SETTLE_ABANDONED_LEGACY_DELIVERIES = "settle_abandoned_legacy_deliveries"
     CLEANUP_STALE_TEMP_FILES = "cleanup_stale_temp_files"
     RECONCILE_MANAGED_BATCHES = "reconcile_managed_batches"
 

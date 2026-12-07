@@ -3,6 +3,7 @@ import importlib.metadata
 import logging
 import os
 from collections.abc import Collection, Hashable, Mapping
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
@@ -1151,6 +1152,30 @@ class UploadSettings(BaseModel):
                 "services/ingestion_batch_service.py",
             ),
             "valid_range": ">= 0; 0 disables the free-space reserve",
+        }),
+    )
+    # Automatic settlement of abandoned legacy deliveries is gated on this
+    # instant. A legacy job identity is derived from the processing-log id, so
+    # only rows created after the deterministic identity shipped can be judged
+    # "absent" from the broker. Pre-cutover rows were submitted under random RQ
+    # ids: fetching the derived id would find nothing and settle live work. The
+    # default is unset, which disables the sweep entirely -- including its
+    # broker client -- so a deployment opts in by naming its own cutover time.
+    legacy_delivery_cohort_started_at: datetime | None = Field(
+        default=None,
+        alias="legacy_delivery_cohort_started_at",
+        json_schema_extra=setting_field_metadata({
+            "unit": "timestamp",
+            "valid_range": (
+                "ISO-8601 UTC timestamp; unset disables automatic settlement of "
+                "abandoned legacy deliveries"
+            ),
+            # The group default is ``service`` because most upload controls cross
+            # the Compose boundary. This one is not projected into any service
+            # environment: the reconciler reads it from the cached settings when
+            # it runs, so a new process is what picks a changed value up.
+            "restart": SettingRestart.PROCESS,
+            "consumers": ("workers/data_worker.py",),
         }),
     )
 

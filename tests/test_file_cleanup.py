@@ -15,6 +15,27 @@ import pytest
 
 from mkobi.models.enums import ProcessingStatus
 from mkobi.services.file_cleanup import CleanupResult, cleanup_stale_temp_files
+from mkobi.workers.data_worker import ClaimOutcome
+
+
+def _claiming_status_mock(**overrides: Any) -> AsyncMock:
+    """A status-helper double that wins the worker's entry claim.
+
+    ``_process_csv_file_async`` claims the row before it mutates anything and
+    returns immediately unless the conditional transition reports ``CLAIMED``.
+    A bare ``AsyncMock`` would return a ``MagicMock`` instead, so every run in
+    this module would stop at the claim and none of the artefact edges these
+    cases pin would be reached.
+
+    Args:
+        **overrides: Extra ``AsyncMock`` keyword arguments (for example a
+            ``side_effect``).
+
+    Returns:
+        AsyncMock: A double whose ``return_value`` is ``CLAIMED``.
+    """
+    overrides.setdefault("return_value", ClaimOutcome.CLAIMED)
+    return AsyncMock(**overrides)
 
 
 @pytest.fixture(autouse=True)
@@ -549,7 +570,7 @@ class TestTempFileCleanupOnProcessingFailure:
         # Process the malformed CSV - this should fail and clean up
         with patch(
             "mkobi.workers.data_worker._update_processing_log_status",
-            new_callable=AsyncMock,
+            new=_claiming_status_mock(),
         ):
             with patch(
                 "mkobi.workers.data_worker._store_aggregates",
@@ -610,7 +631,7 @@ class TestProcessingFailureReportedOnOwnSession:
         task_file.write_bytes(b"category,sales\n1,\"unclosed quote\n")
 
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
-        status_mock = AsyncMock(return_value=None)
+        status_mock = _claiming_status_mock()
         # Force a failure after the transaction has begun, not during parsing.
         store_mock = AsyncMock(side_effect=RuntimeError("forced processing failure"))
 
@@ -885,7 +906,7 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
         task_file = tmp_path / f"{task_id}.csv"
         task_file.write_bytes(b"category,sales\n1,\"unclosed quote\n")
 
-        status_mock = AsyncMock(return_value=None)
+        status_mock = _claiming_status_mock()
         # Force a cancellation after the main transaction has begun, not during
         # parsing. CancelledError inherits BaseException; the old `except
         # Exception` would not have caught it.
@@ -972,7 +993,7 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
         async def counting_get_session():
             yield sessions.pop(0)
 
-        status_mock = AsyncMock(return_value=None)
+        status_mock = _claiming_status_mock()
         valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
 
         raised: BaseException | None = None
@@ -1087,7 +1108,7 @@ class TestSuccessPathUnlinkFailureDoesNotFlipTheRow:
 
         task_id, task_file = self._write_parsable_task_file(tmp_path)
 
-        status_mock = AsyncMock(return_value=None)
+        status_mock = _claiming_status_mock()
         store_mock = AsyncMock(return_value=None)
         session = self._ok_session()
 
@@ -1312,12 +1333,12 @@ class TestAcceptedArtefactTerminalStateRule:
         the failure handler must reclaim the file. The run produced no durable
         aggregates, so the artefact must be gone.
         """
-        status_mock = AsyncMock(return_value=None)
+        status_mock = _claiming_status_mock()
 
         async def status_raises_on_completed(**kwargs):
             if kwargs.get("status") == ProcessingStatus.COMPLETED:
                 raise RuntimeError("rollback after staging aggregates")
-            return None
+            return ClaimOutcome.CLAIMED
 
         status_mock.side_effect = status_raises_on_completed
         store_mock = AsyncMock(return_value=None)
@@ -1350,7 +1371,7 @@ class TestAcceptedArtefactTerminalStateRule:
         it rather than assuming it. A mocked ``CancelledError`` is used because
         the exception type is what the handler discriminates on.
         """
-        status_mock = AsyncMock(return_value=None)
+        status_mock = _claiming_status_mock()
         store_mock = AsyncMock(side_effect=asyncio.CancelledError())
 
         session = self._ok_session()
@@ -1373,7 +1394,7 @@ class TestAcceptedArtefactTerminalStateRule:
         at commit time -- the success-path unlink sits after the commit -- and the
         retained failure-path unlink reclaims it, so no commit failure leaks.
         """
-        status_mock = AsyncMock(return_value=None)
+        status_mock = _claiming_status_mock()
         store_mock = AsyncMock(return_value=None)
 
         observed: dict[str, Any] = {}
@@ -1448,7 +1469,7 @@ class TestAcceptedArtefactTerminalStateRule:
 
         # COMPLETED: a clean run reaches the success path and unlinks after the
         # commit.
-        success_status = AsyncMock(return_value=None)
+        success_status = _claiming_status_mock()
         success_raised = await self._run_with_session(
             tmp_path, self._ok_session(), success_status, AsyncMock(return_value=None)
         )
@@ -1457,7 +1478,7 @@ class TestAcceptedArtefactTerminalStateRule:
 
         # FAILED: a run that raises mid-transaction rolls back and unlinks in the
         # failure handler.
-        failed_status = AsyncMock(return_value=None)
+        failed_status = _claiming_status_mock()
         failure_raised = await self._run_with_session(
             tmp_path,
             self._ok_session(),
@@ -1494,7 +1515,7 @@ class TestAcceptedArtefactTerminalStateRule:
         tmp_path = Path(setup_temp_dir_fixture)
         task_id, task_file = self._write_task_file(tmp_path)
 
-        status_mock = AsyncMock(return_value=None)
+        status_mock = _claiming_status_mock()
         store_mock = AsyncMock(return_value=None)
         session = self._ok_session()
 

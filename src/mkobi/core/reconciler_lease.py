@@ -172,6 +172,12 @@ class ReconcilerStatus:
     :class:`ReconcilerOperation` for the most recent attempt. A partial tick
     records the failed operation(s) and the attempt timestamp but leaves
     ``last_success_at`` and the full-success totals untouched.
+
+    ``settled_count``, ``terminal_count``, ``busy_count`` and ``unsafe_count``
+    are the legacy-delivery settlement sweep's own totals. They are cumulative
+    for the process and deliberately separate from the tick counters: a settled
+    row is not a "work item disposed of" in the age sweep's sense and must never
+    inflate ``last_swept_count`` or ``sweep_count``.
     """
 
     lease_state: ReconcilerLeaseState = ReconcilerLeaseState.UNKNOWN
@@ -190,6 +196,18 @@ class ReconcilerStatus:
     operations: dict[ReconcilerOperation, OperationOutcome] = field(
         default_factory=dict
     )
+    # Legacy-delivery settlement totals (``workers/data_worker.py::
+    # settle_abandoned_legacy_deliveries``). ``settled_count`` counts rows this
+    # replica moved from QUEUED to FAILED because their job can never run;
+    # ``terminal_count`` is the subset whose job was found in a terminal RQ
+    # state; ``busy_count`` counts candidates left alone because the job was
+    # still waiting or running; ``unsafe_count`` counts candidates left alone
+    # because the delivery could not be verified (broker unavailable or an
+    # identity mismatch).
+    settled_count: int = 0
+    terminal_count: int = 0
+    busy_count: int = 0
+    unsafe_count: int = 0
     _last_warning_at: datetime | None = field(default=None, repr=False)
 
     def record_operation(
@@ -288,6 +306,35 @@ class ReconcilerStatus:
     def clear_lease_error(self) -> None:
         """Clear the lease-stage error marker after a stage that did not raise."""
         self.lease_error_category = None
+
+    def record_legacy_settlement(
+        self,
+        *,
+        settled: int = 0,
+        terminal: int = 0,
+        busy: int = 0,
+        unsafe: int = 0,
+    ) -> None:
+        """Accumulate the legacy-delivery settlement counters.
+
+        Kept out of :meth:`record_success` on purpose: the swept count answers
+        "how many work items did this tick dispose of", and a settlement is a
+        different lifecycle event reported by its own fields. A tick that
+        settles nothing leaves every counter unchanged.
+
+        Args:
+            settled: Rows this sweep transitioned from ``QUEUED`` to ``FAILED``.
+            terminal: The subset of ``settled`` whose job was already in a
+                terminal RQ state.
+            busy: Candidates left untouched because their job is still waiting
+                or running.
+            unsafe: Candidates left untouched because their delivery could not
+                be verified (broker unavailable or identity mismatch).
+        """
+        self.settled_count += settled
+        self.terminal_count += terminal
+        self.busy_count += busy
+        self.unsafe_count += unsafe
 
 
 @dataclass(frozen=True)

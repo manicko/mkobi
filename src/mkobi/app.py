@@ -602,6 +602,14 @@ def create_app() -> FastAPI:
                 "last_failed_count": status_snapshot.last_failed_count,
                 "sweep_count": status_snapshot.sweep_count,
                 "unprotected_ticks": status_snapshot.unprotected_ticks,
+                # The legacy-delivery settlement totals. They are published on
+                # this same component and never folded into ``last_swept_count``
+                # or ``sweep_count``: a settled row is its own lifecycle event,
+                # not an item the age sweep disposed of.
+                "settled_count": status_snapshot.settled_count,
+                "terminal_count": status_snapshot.terminal_count,
+                "busy_count": status_snapshot.busy_count,
+                "unsafe_count": status_snapshot.unsafe_count,
             }
 
         # Publish the deployment-wide aggregate heartbeat beside the local

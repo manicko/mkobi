@@ -109,7 +109,11 @@ Returns the overall application status along with per-component health informati
       "last_swept_count": 0,
       "last_failed_count": 0,
       "sweep_count": 1,
-      "unprotected_ticks": 0
+      "unprotected_ticks": 0,
+      "settled_count": 0,
+      "terminal_count": 0,
+      "busy_count": 0,
+      "unsafe_count": 0
     },
     "reconciler_heartbeat": {
       "status": "live",
@@ -127,6 +131,13 @@ Returns the overall application status along with per-component health informati
           "error_category": null
         },
         "mark_orphaned_uploaded_logs_failed": {
+          "ok": true,
+          "count": 0,
+          "failed_count": 0,
+          "observed_at": "2026-10-01T07:05:00+00:00",
+          "error_category": null
+        },
+        "settle_abandoned_legacy_deliveries": {
           "ok": true,
           "count": 0,
           "failed_count": 0,
@@ -207,6 +218,10 @@ It is **observability only**. It is not a readiness or correctness signal, and i
 | `last_failed_count` | Stale temp files the last completed tick **failed** to remove -- a genuine `OSError` other than `FileNotFoundError` (`CleanupResult.failed`), possibly `0`. Kept **apart** from `last_swept_count` and **never** summed into it: `record_success` is called as `record_success(swept, failed)`, so `failed` is published as its own field, never folded into the swept total; a failed removal is retried on the next tick, not counted as disposed-of |
 | `sweep_count` | Completed ticks since the process started |
 | `unprotected_ticks` | Completed ticks that ran without holding the lease because Redis was unreachable |
+| `settled_count` | Legacy-delivery rows this replica has moved from `queued` to `failed` because the background job they were waiting for can never run (the broker conclusively has no such job, or it already finished unsuccessfully). Cumulative since the process started. It is **not** part of `last_swept_count` and never increments `sweep_count` |
+| `terminal_count` | The subset of `settled_count` whose job was found already in a terminal RQ state (`finished`, `failed`, `stopped`, `canceled`) rather than missing |
+| `busy_count` | Candidates the settlement sweep left untouched because their job still exists and may run (`queued`, `deferred`, `scheduled`, `rate_limited`, `ready_to_enqueue`, `started`). Cumulative |
+| `unsafe_count` | Candidates the settlement sweep left untouched because the delivery could not be verified: the broker was unreachable, an RQ status was unrecognised, the job id carries another identity, or the row names no dashboard. Unverifiable is never read as absence, so nothing is settled. Cumulative |
 
 `lease_state` values:
 
@@ -218,6 +233,8 @@ It is **observability only**. It is not a readiness or correctness signal, and i
 | `unknown` | No state published yet |
 
 The lease is a load-and-observability optimisation, never a correctness gate: only `not_holder` (proof that a live holder exists) suppresses a sweep.
+
+**The settlement counters.** On the same tick, and only on the lease holder, the loop settles abandoned legacy uploads: rows accepted after `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` whose background job is conclusively missing or already terminal are moved to `failed`. A job that still exists (waiting or running) and an unverifiable delivery are left alone. The four counters above report that work in their own fields; they are cumulative, independent of `sweep_count`, and never part of `last_swept_count`. When the cohort setting is unset -- the default -- the sweep is inert: it does not read the database and does not open a broker client, and all four counters stay at `0`.
 
 **Example** (a replica that holds the lease and has completed one tick):
 
@@ -235,7 +252,11 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
       "last_swept_count": 0,
       "last_failed_count": 0,
       "sweep_count": 1,
-      "unprotected_ticks": 0
+      "unprotected_ticks": 0,
+      "settled_count": 0,
+      "terminal_count": 0,
+      "busy_count": 0,
+      "unsafe_count": 0
     }
   }
 }

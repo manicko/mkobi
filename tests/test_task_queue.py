@@ -20,6 +20,7 @@ from uuid import uuid4
 import pytest
 import redis
 import rq
+from rq.job import JobStatus
 from rq.worker import SimpleWorker
 
 import mkobi.core.task_queue as task_queue
@@ -937,6 +938,121 @@ class TestLegacyDeliveryInspection:
             dashboard_id=str(uuid4()),
         )
         assert state == "unavailable"
+
+
+class TestLegacyDeliveryProgress:
+    """The normalized delivery status the settlement sweep decides on.
+
+    ``inspect_legacy_delivery`` answers one question -- does this delivery exist
+    -- for the acceptance path. Reconciliation needs a finer one: may the job
+    still run? This seam answers with the same vocabulary the managed delivery
+    observation uses, and it never raises for a single unreadable job.
+    """
+
+    @staticmethod
+    def _enqueue(queue: rq.Queue, *, task_id: str, dashboard_id: str) -> str:
+        """Enqueue the legacy job whose progress is then classified."""
+        job_id = task_queue.legacy_job_id(task_id)
+        queue.enqueue(
+            task_queue.LEGACY_WORKER_FUNCTION,
+            file_path_str=f"/tmp/{task_id}.csv",
+            dashboard_id_str=dashboard_id,
+            task_id=task_id,
+            mode="overwrite",
+            processing_config_dict=None,
+            job_id=job_id,
+        )
+        return job_id
+
+    @pytest.mark.parametrize(
+        ("job_status", "expected"),
+        [
+            (JobStatus.QUEUED, "pending"),
+            (JobStatus.DEFERRED, "pending"),
+            (JobStatus.SCHEDULED, "pending"),
+            (JobStatus.RATE_LIMITED, "pending"),
+            (JobStatus.READY_TO_ENQUEUE, "pending"),
+            (JobStatus.STARTED, "running"),
+            (JobStatus.FINISHED, "terminal"),
+            (JobStatus.FAILED, "terminal"),
+            (JobStatus.STOPPED, "terminal"),
+            (JobStatus.CANCELED, "terminal"),
+        ],
+    )
+    async def test_each_rq_status_normalizes_like_the_managed_observation(
+        self, coherent_config, job_status, expected
+    ):
+        """One vocabulary, one mapping: waiting, running, terminal."""
+        queue = task_queue.get_rq_queue()
+        task_id = str(uuid4())
+        dashboard_id = str(uuid4())
+        job_id = self._enqueue(queue, task_id=task_id, dashboard_id=dashboard_id)
+        try:
+            queue.fetch_job(job_id).set_status(job_status)
+
+            progress = await task_queue.legacy_delivery_status(
+                job_id, task_id=task_id, dashboard_id=dashboard_id
+            )
+            assert progress == expected
+        finally:
+            _drain_owned_jobs(
+                queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
+            )
+
+    async def test_absence_is_conclusive(self, coherent_config):
+        """No saved job under the derived id is ``absent``, not ``unavailable``."""
+        task_id = str(uuid4())
+
+        progress = await task_queue.legacy_delivery_status(
+            task_queue.legacy_job_id(task_id),
+            task_id=task_id,
+            dashboard_id=str(uuid4()),
+        )
+
+        assert progress == "absent"
+
+    async def test_an_identity_mismatch_is_unavailable_rather_than_raised(
+        self, coherent_config
+    ):
+        """One unreadable job must not stop a sweep: it is unverifiable, not fatal."""
+        queue = task_queue.get_rq_queue()
+        task_id = str(uuid4())
+        dashboard_id = str(uuid4())
+        # The id belongs to this task, but the payload carries another one.
+        job_id = self._enqueue(
+            queue, task_id=str(uuid4()), dashboard_id=dashboard_id
+        )
+        try:
+            progress = await task_queue.legacy_delivery_status(
+                job_id, task_id=task_id, dashboard_id=dashboard_id
+            )
+            assert progress == "unavailable"
+
+            # The acceptance path keeps its stricter contract on the same job.
+            with pytest.raises(task_queue.AppException):
+                await task_queue.inspect_legacy_delivery(
+                    job_id, task_id=task_id, dashboard_id=dashboard_id
+                )
+        finally:
+            _drain_owned_jobs(
+                queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
+            )
+
+    async def test_an_unreachable_broker_is_unavailable(self, coherent_config, monkeypatch):
+        """A broker error is unverifiable, never absent and never terminal."""
+
+        def unavailable(*_args, **_kwargs):
+            raise redis.exceptions.TimeoutError("read timed out")
+
+        monkeypatch.setattr(task_queue.Job, "fetch", unavailable)
+
+        progress = await task_queue.legacy_delivery_status(
+            task_queue.legacy_job_id(str(uuid4())),
+            task_id=str(uuid4()),
+            dashboard_id=str(uuid4()),
+        )
+
+        assert progress == "unavailable"
 
 
 class TestLegacyDeliveryClassification:

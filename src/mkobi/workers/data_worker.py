@@ -8,8 +8,9 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, UTC
+from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from mkobi.data.processing.transformations import (
 )
 from mkobi.config import Settings, get_config
 from mkobi.core.reconciler_lease import ReconcilerLease, ReconcilerStatus
+from mkobi.core.task_queue import legacy_delivery_status, legacy_job_id
 from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock, is_lock_timeout_error
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.processing_logs import ProcessingLog
@@ -69,6 +71,60 @@ _WARNING_SUMMARY_SEPARATOR = " | Warnings: "
 # Appended when a warning summary does not fit the remaining budget. Its
 # presence tells a reader the summary is shortened, not merely short.
 _TRUNCATION_MARKER = "...[truncated]"
+
+# The statuses a worker may claim on entry. ``QUEUED`` is what the acceptance
+# path commits; ``UPLOADED`` is the pre-queue state that direct-call callers and
+# pre-deployment rows still carry. Accepting both keeps a direct caller that
+# seeds its own row working, while a row another actor has already settled or
+# claimed is never processed a second time (DP-201).
+CLAIMABLE_PROCESSING_STATUSES: tuple[ProcessingStatus, ...] = (
+    ProcessingStatus.QUEUED,
+    ProcessingStatus.UPLOADED,
+)
+
+# Grace between an upload's acceptance and the settlement sweep's first look at
+# its ``QUEUED`` row. A submission's transport can be slow, so a row younger
+# than this may still be about to publish its job; settling it earlier would
+# fail work that is merely in flight. This is the delivery lifecycle's own
+# bound and deliberately not ``MANAGED_DELIVERY_GRACE_SECONDS``, which measures
+# the managed publication deadline instead.
+LEGACY_DELIVERY_SETTLEMENT_GRACE_SECONDS = 300
+
+# Bound on the candidates one settlement tick inspects. The scan is ordered by
+# the existing ``(status, started_at)`` index so the oldest candidates are
+# always the ones examined, and the bound keeps a large backlog from turning one
+# tick into an unbounded broker round-trip loop.
+LEGACY_DELIVERY_SETTLEMENT_SCAN_LIMIT = 100
+
+# Fixed, client-facing sentences for a settled legacy delivery. The row fails
+# because its job can never run, not because of anything in the file, so the
+# message names the class and the detail tells the operator what to do. Neither
+# is composed from raw exception text.
+LEGACY_DELIVERY_SETTLEMENT_MESSAGE = (
+    "Processing failed: the queued upload was never delivered to a worker"
+)
+LEGACY_DELIVERY_SETTLEMENT_DETAIL = (
+    "The upload was accepted but its background job is missing or already "
+    "finished unsuccessfully, so this run can never complete. Upload the file "
+    "again to retry."
+)
+
+
+class ClaimOutcome(StrEnum):
+    """Outcome of the worker's entry transition into ``PROCESSING``.
+
+    ``CLAIMED`` is the only outcome that permits processing: the row carried a
+    claimable status and this run moved it to ``PROCESSING``. ``LOST`` means the
+    row exists but another actor already settled or claimed it, and ``MISSING``
+    means there is no row at all. Both non-claiming outcomes leave the row
+    exactly as it was -- a missing row is never created or resurrected -- and the
+    run returns before it mutates aggregates, rebuilds options or removes the
+    accepted file.
+    """
+
+    CLAIMED = "claimed"
+    LOST = "lost"
+    MISSING = "missing"
 
 
 def _map_processing_error_to_code(error: BaseException) -> str:
@@ -377,8 +433,9 @@ async def _update_processing_log_status(
     session: AsyncSession | None = None,
     error_code: str | None = None,
     detail: str | None = None,
-) -> None:
-    """Update processing log status.
+    expected_status: tuple[ProcessingStatus, ...] | None = None,
+) -> ClaimOutcome:
+    """Update processing log status, optionally as a conditional claim.
 
     Args:
         task_id: Task ID (UUID string).
@@ -394,6 +451,22 @@ async def _update_processing_log_status(
             composed from chart names and a fixed sentence only, never from raw
             exception text, and is capped at
             :data:`PROCESSING_LOG_DETAIL_MAX_LENGTH`.
+        expected_status: When supplied, the write applies only while the row
+            still carries one of these statuses, so it is a claim rather than an
+            overwrite. A row that moved on is then reported, never overwritten.
+            When omitted the write is unconditional and its historical
+            raise-on-zero-row contract is kept.
+
+    Returns:
+        ClaimOutcome: ``CLAIMED`` whenever the update applied. An unconditional
+            call therefore only ever returns ``CLAIMED`` or raises. A guarded
+            call additionally reports ``LOST`` (the row exists under another
+            status) and ``MISSING`` (the id names no row), leaving the row
+            untouched in both cases.
+
+    Raises:
+        AppException: ``NOT_FOUND`` when an unconditional update matches no row.
+            A guarded update never raises for a moved or absent row.
     """
     try:
         values: dict[str, Any] = {
@@ -410,40 +483,74 @@ async def _update_processing_log_status(
         if status in (ProcessingStatus.COMPLETED, ProcessingStatus.FAILED):
             values["finished_at"] = finished_at or datetime.now(UTC)
 
+        log_id = UUID(task_id)
         stmt = (
             update(ProcessingLog)
-            .where(ProcessingLog.id == UUID(task_id))
+            .where(ProcessingLog.id == log_id)
             .values(**values)
         )
+        if expected_status is not None:
+            stmt = stmt.where(ProcessingLog.status.in_(expected_status))
+
+        async def _apply(db: AsyncSession) -> ClaimOutcome:
+            """Execute the write on one session and resolve a zero-row result."""
+            result = await db.execute(stmt)
+            # rowcount is None for a driver that does not report it; treat only
+            # an explicit 0 as zero rows.
+            updated_rows = result.rowcount if result.rowcount is not None else 1
+            if updated_rows != 0:
+                return ClaimOutcome.CLAIMED
+            if expected_status is None:
+                # A zero-row UPDATE means the task id names no row. Returning
+                # would leave the run's outcome unattributable: the caller
+                # proceeds to replace the dashboard's aggregates while the status
+                # row it believes it wrote does not exist. Raise an already-mapped
+                # code instead (the own-session FAILED compensation reports it).
+                logger.error(
+                    "Processing log status update matched no row: task_id=%s, status=%s",
+                    task_id,
+                    status,
+                )
+                raise AppException(
+                    code=ErrorCode.NOT_FOUND,
+                    detail=f"Processing log {task_id} not found while updating status to {status}",
+                )
+            # The guard, not the id, made the UPDATE match nothing. The row's
+            # existence is what separates "someone else owns it now" from "there
+            # is nothing here"; the same session answers it so the verdict is read
+            # inside the same transaction as the attempted write.
+            existing = await db.execute(
+                select(ProcessingLog.id).where(ProcessingLog.id == log_id)
+            )
+            if existing.first() is None:
+                logger.error(
+                    "Processing log claim found no row: task_id=%s, status=%s",
+                    task_id,
+                    status,
+                )
+                return ClaimOutcome.MISSING
+            logger.warning(
+                "Processing log claim lost: task_id=%s, status=%s, expected=%s",
+                task_id,
+                status,
+                tuple(str(expected) for expected in expected_status),
+            )
+            return ClaimOutcome.LOST
+
         if session is not None:
             # Test mode - caller manages transaction (SAVEPOINT pattern in async_db_session).
             # Do NOT commit here - the caller's transaction boundary handles persistence.
-            result = await session.execute(stmt)
+            outcome = await _apply(session)
         else:
             # Production mode - create new session with transaction
             async with get_session() as db:
                 async with db.begin():
-                    result = await db.execute(stmt)
-        # A zero-row UPDATE means the task id names no row. Logging success and
-        # returning would leave the run's outcome unattributable: the caller
-        # proceeds to replace the dashboard's aggregates while the status row it
-        # believes it wrote does not exist. Raise an already-mapped code instead
-        # (the own-session FAILED compensation reports it). rowcount is None for a
-        # driver that does not report it; treat only an explicit 0 as zero rows.
-        updated_rows = result.rowcount if result.rowcount is not None else 1
-        if updated_rows == 0:
-            logger.error(
-                "Processing log status update matched no row: task_id=%s, status=%s",
-                task_id,
-                status,
+                    outcome = await _apply(db)
+        if outcome is ClaimOutcome.CLAIMED:
+            logger.info(
+                "Processing log updated: task_id=%s, status=%s", task_id, status
             )
-            raise AppException(
-                code=ErrorCode.NOT_FOUND,
-                detail=f"Processing log {task_id} not found while updating status to {status}",
-            )
-        logger.info(
-            "Processing log updated: task_id=%s, status=%s", task_id, status
-        )
+        return outcome
     except SQLAlchemyError as e:
         logger.error("Failed to update processing log status: %s", e)
         # No rollback in test mode - caller (SAVEPOINT) manages transaction
@@ -602,6 +709,213 @@ async def mark_orphaned_uploaded_logs_failed(
     return int(count)
 
 
+class _LegacyDeliveryCandidate(NamedTuple):
+    """One ``QUEUED`` row the settlement sweep must inspect.
+
+    Only the two identifiers are carried: the sweep settles a row, it never
+    touches the accepted artefact (its path is per-user, and only the producer
+    knows it), so the file is left to the age sweep.
+    """
+
+    log_id: UUID
+    dashboard_id: UUID | None
+
+
+async def _queued_legacy_delivery_candidates(
+    *,
+    cohort_started_at: datetime,
+    cutoff: datetime,
+    session: AsyncSession | None,
+) -> list[_LegacyDeliveryCandidate]:
+    """Read the grace-gated ``QUEUED`` candidates of the configured cohort.
+
+    The predicate is exactly the one the existing ``(status, started_at)`` index
+    serves: ``status == QUEUED`` with ``started_at >= cohort`` and
+    ``started_at < cutoff``. Ordering by ``started_at`` (then id, so ties are
+    deterministic) means the oldest stranded rows are inspected first, and the
+    scan is bounded so one tick cannot grow without limit.
+
+    Args:
+        cohort_started_at: The configured cutover instant; older rows belong to
+            producers that may still use random job ids and are never inspected.
+        cutoff: ``now - grace``; rows younger than this may still be about to
+            publish their job.
+        session: Optional database session for testing. When None a short-lived
+            session is opened, so the scan holds no connection while the broker
+            is inspected.
+
+    Returns:
+        list: The bounded candidates, oldest first.
+    """
+    stmt = (
+        select(ProcessingLog.id, ProcessingLog.dashboard_id)
+        .where(
+            ProcessingLog.status == ProcessingStatus.QUEUED,
+            ProcessingLog.started_at >= cohort_started_at,
+            ProcessingLog.started_at < cutoff,
+        )
+        .order_by(ProcessingLog.started_at, ProcessingLog.id)
+        .limit(LEGACY_DELIVERY_SETTLEMENT_SCAN_LIMIT)
+    )
+
+    async def _read(db: AsyncSession) -> list[_LegacyDeliveryCandidate]:
+        result = await db.execute(stmt)
+        return [
+            _LegacyDeliveryCandidate(log_id=row[0], dashboard_id=row[1])
+            for row in result.all()
+        ]
+
+    if session is not None:
+        return await _read(session)
+    async with get_session() as db:
+        return await _read(db)
+
+
+async def _settle_queued_legacy_row(
+    log_id: UUID, *, session: AsyncSession | None
+) -> bool:
+    """Transition one still-``QUEUED`` row to ``FAILED``, conditionally.
+
+    The write is the same conditional ``QUEUED -> FAILED`` transition the
+    acceptance path's compensation uses: it applies only while the row still
+    carries ``QUEUED``, so a worker that claimed the row first wins and this
+    settle loses. It never consults ``ProcessingStatus.valid_transitions()`` --
+    the closed map carries no ``QUEUED -> FAILED`` edge by design, and this is a
+    compare-and-set, not a state-machine step.
+
+    Args:
+        log_id: The processing-log id.
+        session: Optional database session for testing. When None the transition
+            opens its own session and transaction, so the FAILED row is not lost
+            with a caller's rollback.
+
+    Returns:
+        bool: True when this call won the transition.
+    """
+    outcome = await _update_processing_log_status(
+        task_id=str(log_id),
+        status=ProcessingStatus.FAILED,
+        message=LEGACY_DELIVERY_SETTLEMENT_MESSAGE,
+        session=session,
+        error_code=ErrorCode.FILE_PROCESSING_ERROR.value,
+        detail=LEGACY_DELIVERY_SETTLEMENT_DETAIL,
+        expected_status=(ProcessingStatus.QUEUED,),
+    )
+    return outcome is ClaimOutcome.CLAIMED
+
+
+async def settle_abandoned_legacy_deliveries(
+    *,
+    status: ReconcilerStatus | None = None,
+    session: AsyncSession | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Settle new-cohort ``QUEUED`` rows whose submitted job can never run.
+
+    A legacy upload keeps its row and its artefact when submission is
+    unverifiable (the broker may have accepted it), so something must eventually
+    decide the outcome. This sweep is that decision, bounded by a cohort: a row
+    is only a candidate once it was created at or after
+    ``upload.legacy_delivery_cohort_started_at``, which is after the deterministic
+    identity shipped. Pre-cohort rows carry random RQ ids, so "no job under the
+    derived id" would prove nothing about them and settling them would fail live
+    work.
+
+    ``None`` disables the sweep entirely and it returns before reading the
+    database or opening a broker client, so a deployment that has not cut over
+    pays nothing for it.
+
+    Candidates are inspected through :func:`legacy_delivery_status`:
+
+    * ``absent`` (the broker conclusively never saved the job) or ``terminal``
+      (the job finished unsuccessfully) settles the row to ``FAILED`` exactly
+      once -- the transition is conditional on ``QUEUED``, so a worker claim or a
+      second sweep that raced this one wins instead and nothing is counted;
+    * ``pending`` or ``running`` leaves the row untouched: the job exists and may
+      still run;
+    * ``unavailable`` (broker unreachable, or an id carrying another identity)
+      leaves the row untouched: an unverifiable delivery is never absence.
+
+    The artefact is deliberately left alone -- the sweep cannot derive the
+    per-user path -- and the existing age sweep reclaims it.
+
+    Args:
+        status: Optional shared status snapshot; the settlement counters are
+            accumulated on it when supplied.
+        session: Optional database session for testing. When None the scan and
+            each settlement open their own short-lived sessions.
+        now: Optional reference instant for the grace window (testing).
+
+    Returns:
+        int: The number of rows this call settled.
+    """
+    cohort_started_at = get_config().upload.legacy_delivery_cohort_started_at
+    if cohort_started_at is None:
+        logger.debug(
+            "Legacy delivery settlement is disabled: "
+            "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT is unset"
+        )
+        return 0
+
+    moment = now if now is not None else datetime.now(UTC)
+    cutoff = moment - timedelta(seconds=LEGACY_DELIVERY_SETTLEMENT_GRACE_SECONDS)
+    candidates = await _queued_legacy_delivery_candidates(
+        cohort_started_at=cohort_started_at, cutoff=cutoff, session=session
+    )
+
+    settled = terminal = busy = unsafe = 0
+    for candidate in candidates:
+        if candidate.dashboard_id is None:
+            # The submitted job carries the dashboard id as a correlation key, so
+            # a row without one cannot be identified. Inspecting it under a
+            # fabricated key would be an unverifiable verdict, not a safe one.
+            unsafe += 1
+            logger.warning(
+                "Legacy delivery candidate has no dashboard id: task_id=%s",
+                candidate.log_id,
+            )
+            continue
+        progress = await legacy_delivery_status(
+            legacy_job_id(str(candidate.log_id)),
+            task_id=str(candidate.log_id),
+            dashboard_id=str(candidate.dashboard_id),
+        )
+        if progress in ("absent", "terminal"):
+            if await _settle_queued_legacy_row(candidate.log_id, session=session):
+                settled += 1
+                if progress == "terminal":
+                    terminal += 1
+        elif progress in ("pending", "running"):
+            busy += 1
+        else:
+            unsafe += 1
+            logger.warning(
+                "Legacy delivery left unsettled: task_id=%s, broker=%s",
+                candidate.log_id,
+                progress,
+            )
+
+    if status is not None:
+        status.record_legacy_settlement(
+            settled=settled, terminal=terminal, busy=busy, unsafe=unsafe
+        )
+
+    if settled > 0:
+        logger.info(
+            "Settled %d abandoned legacy deliveries (terminal jobs: %d)",
+            settled,
+            terminal,
+        )
+    else:
+        logger.debug(
+            "No legacy deliveries to settle (candidates=%d, busy=%d, unsafe=%d)",
+            len(candidates),
+            busy,
+            unsafe,
+        )
+    return settled
+
+
 def require_finite_rebuild_lock_wait(config: Settings) -> None:
     """Refuse an unbounded lock wait on the aggregate-rebuild path.
 
@@ -633,6 +947,34 @@ def require_finite_rebuild_lock_wait(config: Settings) -> None:
                 "(unbounded) would let a wedged lock holder pin the job"
             ),
         )
+
+
+def _claim_refused_result(outcome: ClaimOutcome) -> dict[str, Any]:
+    """Return the run's result when it did not win the row's entry transition.
+
+    A lost claim and a missing row both mean this run owns nothing: another
+    actor settled or claimed the row, or the row it names does not exist. The
+    result reports that plainly instead of a success the caller did not earn,
+    and its shape matches the success result so a caller reading ``rows_processed``
+    or ``data`` never has to special-case it.
+
+    Args:
+        outcome: The non-claiming outcome reported by the claim itself.
+
+    Returns:
+        dict: A zero-row result carrying the claim outcome.
+    """
+    return {
+        "success": False,
+        "claimed": False,
+        "claim_outcome": outcome.value,
+        "rows_processed": 0,
+        "data": {"rows": 0, "columns": [], "preview": []},
+        "message": (
+            "Processing skipped: the processing log was already settled or "
+            "does not exist"
+        ),
+    }
 
 
 async def _process_csv_file_async(
@@ -1006,18 +1348,29 @@ async def _process_csv_file_async(
     if db_session is not None:
         # Test mode - use provided session (caller manages transaction)
         try:
+            # Claim first: the entry transition is conditional, so a run that
+            # starts after another actor settled or claimed the row returns here
+            # -- before the loader reads the file and before any unlink site.
             # Same transition as production, but non-committing: the write stays
             # inside the caller's SAVEPOINT. A durable commit here would release
             # the SAVEPOINT (Session.commit() commits to the root), so the
             # fixture's teardown rollback could not undo it. The caller owns the
             # transaction boundary.
-            await _update_processing_log_status(
+            claim = await _update_processing_log_status(
                 task_id=task_id,
                 status=ProcessingStatus.PROCESSING,
                 message="Processing started",
                 started_at=datetime.now(UTC),
                 session=db_session,
+                expected_status=CLAIMABLE_PROCESSING_STATUSES,
             )
+            if claim is not ClaimOutcome.CLAIMED:
+                logger.warning(
+                    "Processing run did not claim its row: task_id=%s, outcome=%s",
+                    task_id,
+                    claim,
+                )
+                return _claim_refused_result(claim)
             result = await _run_with_transaction(db_session)
             # Deletion site 1 of 4 (success, test path). Terminal state reached:
             # remove the scratch artefact. Runs after the caller's transaction
@@ -1092,20 +1445,35 @@ async def _process_csv_file_async(
             # session or the lock, so a misconfigured deployment fails the job
             # immediately (the compensation below still records the FAILED row).
             require_finite_rebuild_lock_wait(get_config())
-            # First transaction: publish PROCESSING on its own short-lived session
-            # so any independent connection observes the job in flight. Committing
-            # here - before the lock below - is the only correct order: the lock is
-            # transaction-scoped, so a commit after taking it would release the
-            # exclusion at that commit, and a PROCESSING write inside the main
-            # transaction would stay invisible to every other connection.
-            # get_session() closes on exit, so this connection returns to the pool
-            # before the main session opens.
-            await _update_processing_log_status(
+            # Claim the row before anything is mutated. The write is conditional
+            # on the row still carrying a claimable status, so a row that
+            # acceptance compensated, that reconciliation settled, or that a
+            # duplicate delivery already claimed is reported and left alone --
+            # and the run returns before the loader, the aggregates and every
+            # unlink site. A missing row is reported as missing, never
+            # resurrected: the run owns no work if its row does not exist.
+            claim = await _update_processing_log_status(
                 task_id=task_id,
                 status=ProcessingStatus.PROCESSING,
                 message="Processing started",
                 started_at=datetime.now(UTC),
+                expected_status=CLAIMABLE_PROCESSING_STATUSES,
             )
+            if claim is not ClaimOutcome.CLAIMED:
+                logger.warning(
+                    "Processing run did not claim its row: task_id=%s, outcome=%s",
+                    task_id,
+                    claim,
+                )
+                return _claim_refused_result(claim)
+            # The claim above already committed PROCESSING on its own short-lived
+            # session, so any independent connection observes the job in flight.
+            # Committing before the lock below is the only correct order: the lock
+            # is transaction-scoped, so a commit after taking it would release the
+            # exclusion at that commit, and a PROCESSING write inside the main
+            # transaction would stay invisible to every other connection.
+            # get_session() closes on exit, so the claim's connection returns to
+            # the pool before the main session opens.
             async with get_session() as session:
                 async with session.begin():
                     # The exclusion must be taken inside this block. SQLAlchemy
@@ -1915,10 +2283,11 @@ async def start_stale_processing_cleanup_task(
 
     This function runs indefinitely on each tick, marking stale PROCESSING
     entries as FAILED, reclaiming orphaned UPLOADED entries whose job never
-    materialised, removing stale temporary upload files and reconciling managed
-    batches. All four operations run here, on the same tick, under one horizon
-    and one cancellation path; the two database sweeps are disjoint by status,
-    so they never contend for the same row.
+    materialised, settling abandoned legacy deliveries of the configured cohort,
+    removing stale temporary upload files and reconciling managed batches. All
+    five operations run here, on the same tick, under one horizon and one
+    cancellation path; the database sweeps are disjoint by status (PROCESSING,
+    UPLOADED, QUEUED), so they never contend for the same row.
 
     The orphan reclamation used to run only once per process, from
     ``app.py::lifespan`` at boot. Moving it onto this loop is what makes a
@@ -1939,13 +2308,14 @@ async def start_stale_processing_cleanup_task(
     unreachable Redis still sweeps (Redis is a load-and-observability
     optimisation, never a correctness gate), while a reachable Redis holding
     another replica's lease is the only case that skips - it is proof a live
-    sweeper exists. All four operations inherit this guard, so under a lease
-    exactly one replica reclaims orphans and stale files; when Redis is
-    unreachable every replica does, which is the fail-open direction.
+    sweeper exists. All five operations inherit this guard, so under a lease
+    exactly one replica reclaims orphans, settles abandoned deliveries, removes
+    stale files and reconciles managed batches; when Redis is unreachable every
+    replica does, which is the fail-open direction.
 
     The ``status`` snapshot separates the attempt from full success. Every tick
     that runs the operations advances ``last_tick_at`` and records a bounded
-    per-operation outcome; only a tick in which all four operations succeed
+    per-operation outcome; only a tick in which all five operations succeed
     advances ``last_success_at`` and the published totals. Counts produced by
     operations that succeeded during a partial tick are held and published by
     the next fully-successful tick, so a sibling's failure never hides work that
@@ -1956,7 +2326,7 @@ async def start_stale_processing_cleanup_task(
     its idle time - not only at the loop top or during the idle sleep - and it is
     cancelled and joined before this function returns, which is ahead of
     ``lifespan``'s token-checked release. The ownership position it resolves is
-    consulted before each of the three legacy sweeps and before every bounded
+    consulted before each of the four legacy sweeps and before every bounded
     managed candidate; a *provable* loss stops dispatch at the next boundary
     after the started unit settles. The lease stays load control: the per-item
     state predicates and idempotent cleanup remain the correctness gates.
@@ -2005,7 +2375,7 @@ async def start_stale_processing_cleanup_task(
                 if lease is not None:
                     # The lease stage is its own failure boundary. Its helpers
                     # already absorb Redis errors; an unexpected failure here must
-                    # still not skip the four operations, so it is contained and the
+                    # still not skip the five operations, so it is contained and the
                     # tick proceeds unprotected (fail open).
                     try:
                         if status is not None:
@@ -2137,7 +2507,43 @@ async def start_stale_processing_cleanup_task(
                         count=orphaned,
                     )
 
-                # 3. Stale temp upload files on the same tick and under the same
+                # 3. Settle abandoned legacy deliveries of the configured cohort on
+                # the same tick and under the same guard. A row kept on an
+                # unverifiable submission can only be settled once the cohort says
+                # its identity is deterministic and the grace says its submission
+                # can no longer publish; the sweep checks the cohort before it
+                # opens any broker client, so a deployment that has not cut over
+                # pays nothing. It settles rows only -- the accepted artefact path
+                # is per-user and stays with the age sweep below -- and it keeps
+                # its own counters, never ``last_swept_count``.
+                _require_ownership(lease)
+                try:
+                    settled = await settle_abandoned_legacy_deliveries(status=status)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    tick_complete = False
+                    _record_operation_outcome(
+                        status,
+                        ReconcilerOperation.SETTLE_ABANDONED_LEGACY_DELIVERIES,
+                        ok=False,
+                        observed_at=tick_at,
+                        error=e,
+                    )
+                    logger.exception(
+                        "Legacy-delivery settlement failed; continuing with the remaining sweeps: %s",
+                        e,
+                    )
+                else:
+                    _record_operation_outcome(
+                        status,
+                        ReconcilerOperation.SETTLE_ABANDONED_LEGACY_DELIVERIES,
+                        ok=True,
+                        observed_at=tick_at,
+                        count=settled,
+                    )
+
+                # 4. Stale temp upload files on the same tick and under the same
                 # guard. The result carries three counts: ``deleted`` is the sweep's
                 # count contract (only files this replica won; concurrent sweepers'
                 # ``deleted`` values sum to the files removed exactly once),
@@ -2173,7 +2579,7 @@ async def start_stale_processing_cleanup_task(
                         failed_count=files.failed,
                     )
 
-                # 4. Managed-batch reconciliation, last so a failure in any precursor
+                # 5. Managed-batch reconciliation, last so a failure in any precursor
                 # no longer skips it. It consults the same ownership position before
                 # each bounded candidate, so it stops dispatching between units
                 # rather than aborting the one in flight.

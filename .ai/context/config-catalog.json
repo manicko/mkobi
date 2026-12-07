@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T11:23:45Z",
+  "generated_at": "2026-12-07T18:37:02Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -3156,6 +3156,36 @@
         "files": [
           "docker/docker-compose.yml"
         ]
+      }
+    },
+    {
+      "concept": "upload.legacy_delivery_cohort_started_at",
+      "env": "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT",
+      "classification": "operational",
+      "type": "datetime (optional)",
+      "unit": "timestamp",
+      "default": null,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "ISO-8601 UTC timestamp; unset disables automatic settlement of abandoned legacy deliveries",
+      "visibility": "operator",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.legacy_delivery_cohort_started_at",
+      "restart": "process",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "workers/data_worker.py"
+      ],
+      "compose": {
+        "services": [],
+        "files": []
       }
     },
     {

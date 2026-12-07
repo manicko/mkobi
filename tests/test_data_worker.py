@@ -389,18 +389,25 @@ class TestReconcilerLoop:
     def sweep_recorder(self):
         """Sweep double plus its call recorder.
 
-        Patches the module-level ``cleanup_stale_processing_logs`` and the
-        temp-file sweep for the whole fixture lifetime, so the loop never opens
-        a real database session nor touches a real upload directory, and the
-        tick behaviour is deterministic. The loop is driven with
-        ``interval_seconds=0`` (a real, yielding ``asyncio.sleep(0)``) rather than
-        by patching ``asyncio.sleep`` - patching that attribute is global to the
-        ``asyncio`` module and would also neutralise the test's own yields.
+        Patches the module-level ``cleanup_stale_processing_logs``, the
+        legacy-delivery settlement sweep and the temp-file sweep for the whole
+        fixture lifetime, so the loop never opens a real database session, never
+        touches the broker through the settlement path and never touches a real
+        upload directory, and the tick behaviour is deterministic. The loop is
+        driven with ``interval_seconds=0`` (a real, yielding ``asyncio.sleep(0)``)
+        rather than by patching ``asyncio.sleep`` - patching that attribute is
+        global to the ``asyncio`` module and would also neutralise the test's own
+        yields.
         """
         calls: list[int] = []
+        settlements: list[int] = []
 
         async def sweep(timeout_minutes=5, session=None):
             calls.append(len(calls))
+            return 0
+
+        async def settlement_sweep(*, status=None, session=None, now=None):
+            settlements.append(len(settlements))
             return 0
 
         def file_sweep(max_age_hours=None):
@@ -408,24 +415,29 @@ class TestReconcilerLoop:
 
         with patch(
             "mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep
+        ), patch(
+            "mkobi.workers.data_worker.settle_abandoned_legacy_deliveries",
+            new=settlement_sweep,
+        ), patch(
+            "mkobi.workers.data_worker.cleanup_stale_temp_files", new=file_sweep
         ):
-            with patch(
-                "mkobi.workers.data_worker.cleanup_stale_temp_files", new=file_sweep
-            ):
-                yield calls
+            yield calls
 
     @pytest.fixture
     def reconciler_recorder(self):
-        """All three reconciler sweeps patched together, with per-sweep recorders.
+        """All four reconciler sweeps patched together, with per-sweep recorders.
 
-        ``PB-13`` moved the orphan reclamation onto the periodic loop and FAB-4
-        moved the temp-file sweep there too, so the sweeps must be observed
-        together: an assertion that one ran is not an assertion that another did.
-        All are patched for the whole fixture lifetime so the loop never opens a
-        real database session nor touches a real upload directory.
+        ``PB-13`` moved the orphan reclamation onto the periodic loop, FAB-4
+        moved the temp-file sweep there too and B07 added the legacy-delivery
+        settlement sweep, so the sweeps must be observed together: an assertion
+        that one ran is not an assertion that another did. All are patched for
+        the whole fixture lifetime so the loop never opens a real database
+        session, never opens a broker client through the settlement path and
+        never touches a real upload directory.
         """
         sweeps: list[int] = []
         orphans: list[int] = []
+        settlements: list[int] = []
         files: list[int] = []
 
         async def sweep(timeout_minutes=5, session=None):
@@ -434,6 +446,10 @@ class TestReconcilerLoop:
 
         async def orphan_sweep(timeout_minutes=None, session=None):
             orphans.append(len(orphans))
+            return 0
+
+        async def settlement_sweep(*, status=None, session=None, now=None):
+            settlements.append(len(settlements))
             return 0
 
         def file_sweep(max_age_hours=None):
@@ -448,10 +464,14 @@ class TestReconcilerLoop:
                 new=orphan_sweep,
             ):
                 with patch(
-                    "mkobi.workers.data_worker.cleanup_stale_temp_files",
-                    new=file_sweep,
+                    "mkobi.workers.data_worker.settle_abandoned_legacy_deliveries",
+                    new=settlement_sweep,
                 ):
-                    yield sweeps, orphans, files
+                    with patch(
+                        "mkobi.workers.data_worker.cleanup_stale_temp_files",
+                        new=file_sweep,
+                    ):
+                        yield sweeps, orphans, settlements, files
 
     async def _run_for(self, ticks: int) -> None:
         """Drive the zero-interval loop forward by yielding the event loop.
@@ -767,12 +787,16 @@ class TestReconcilerLoop:
         The temp-file sweep returns a real ``CleanupResult`` with a non-zero
         ``failed`` and some ``deleted``. The tick must carry the failure count
         in its own field while ``last_swept_count`` keeps its "disposed of"
-        meaning -- the failure is never summed into it.
+        meaning -- the failure is never summed into it. The settlement sweep is
+        patched so the tick cannot depend on a broker or on the cohort setting.
         """
         async def sweep(timeout_minutes=5, session=None):
             return 0
 
         async def orphan_sweep(timeout_minutes=None, session=None):
+            return 0
+
+        async def settlement_sweep(*, status=None, session=None, now=None):
             return 0
 
         def file_sweep(max_age_hours=None):
@@ -787,20 +811,24 @@ class TestReconcilerLoop:
                 new=orphan_sweep,
             ):
                 with patch(
-                    "mkobi.workers.data_worker.cleanup_stale_temp_files",
-                    new=file_sweep,
+                    "mkobi.workers.data_worker.settle_abandoned_legacy_deliveries",
+                    new=settlement_sweep,
                 ):
-                    task = asyncio.create_task(
-                        start_stale_processing_cleanup_task(
-                            interval_seconds=0, lease=lease, status=status
+                    with patch(
+                        "mkobi.workers.data_worker.cleanup_stale_temp_files",
+                        new=file_sweep,
+                    ):
+                        task = asyncio.create_task(
+                            start_stale_processing_cleanup_task(
+                                interval_seconds=0, lease=lease, status=status
+                            )
                         )
-                    )
-                    try:
-                        assert await self._run_until(
-                            lambda: status.last_success_at is not None
-                        )
-                    finally:
-                        await self._stop(task)
+                        try:
+                            assert await self._run_until(
+                                lambda: status.last_success_at is not None
+                            )
+                        finally:
+                            await self._stop(task)
 
         assert status.last_failed_count == 3
         assert status.last_swept_count == 2
@@ -813,10 +841,11 @@ class TestReconcilerLoop:
         The old pin asserted the marker ran once at boot. This replaces it: with
         the marker patched at loop scope and nothing at boot, the loop must call
         it on a tick - and more than once, which is what "not only at boot"
-        actually means. FAB-4 adds the temp-file sweep to the same tick, so it is
-        asserted here too: all three sweeps ride one loop.
+        actually means. FAB-4 adds the temp-file sweep to the same tick and B07
+        adds the legacy-delivery settlement sweep, so both are asserted here too:
+        all four sweeps ride one loop.
         """
-        sweeps, orphans, files = reconciler_recorder
+        sweeps, orphans, settlements, files = reconciler_recorder
         lease = ReconcilerLease(FakeAsyncRedis())
 
         task = asyncio.create_task(
@@ -829,10 +858,12 @@ class TestReconcilerLoop:
                 "the orphan sweep must run on the periodic loop, not only at boot"
             )
             assert len(orphans) >= 2
-            # The three sweeps ride the same tick: all ran, the orphan and
-            # temp-file sweeps not fewer times than the PROCESSING sweep.
+            # The four sweeps ride the same tick: all ran, the orphan, settlement
+            # and temp-file sweeps not fewer times than the PROCESSING sweep.
             assert sweeps, "the PROCESSING sweep must still run on the loop"
             assert len(orphans) >= len(sweeps)
+            assert settlements, "the settlement sweep must run on the loop"
+            assert len(settlements) >= len(sweeps)
             assert files, "the temp-file sweep must run on the loop"
             assert len(files) >= len(sweeps)
         finally:
@@ -855,6 +886,7 @@ class TestReconcilerLoop:
 
         sweeps: list[int] = []
         orphans: list[int] = []
+        settlements: list[int] = []
         files: list[int] = []
 
         async def sweep(timeout_minutes=5, session=None):
@@ -863,6 +895,10 @@ class TestReconcilerLoop:
 
         async def orphan_sweep(timeout_minutes=None, session=None):
             orphans.append(len(orphans))
+            return 0
+
+        async def settlement_sweep(*, status=None, session=None, now=None):
+            settlements.append(len(settlements))
             return 0
 
         def file_sweep(max_age_hours=None):
@@ -878,24 +914,29 @@ class TestReconcilerLoop:
                 new=orphan_sweep,
             ):
                 with patch(
-                    "mkobi.workers.data_worker.cleanup_stale_temp_files",
-                    new=file_sweep,
+                    "mkobi.workers.data_worker.settle_abandoned_legacy_deliveries",
+                    new=settlement_sweep,
                 ):
-                    task = asyncio.create_task(
-                        start_stale_processing_cleanup_task(
-                            interval_seconds=0,
-                            lease=ReconcilerLease(holder_client),
-                            status=contender_status,
+                    with patch(
+                        "mkobi.workers.data_worker.cleanup_stale_temp_files",
+                        new=file_sweep,
+                    ):
+                        task = asyncio.create_task(
+                            start_stale_processing_cleanup_task(
+                                interval_seconds=0,
+                                lease=ReconcilerLease(holder_client),
+                                status=contender_status,
+                            )
                         )
-                    )
-                    try:
-                        await self._run_for(60)
-                        assert sweeps == [], "a non-holder must not run the PROCESSING sweep"
-                        assert orphans == [], "a non-holder must not run the orphan sweep"
-                        assert files == [], "a non-holder must not sweep temp files"
-                        assert contender_status.lease_state == ReconcilerLeaseState.NOT_HOLDER
-                    finally:
-                        await self._stop(task)
+                        try:
+                            await self._run_for(60)
+                            assert sweeps == [], "a non-holder must not run the PROCESSING sweep"
+                            assert orphans == [], "a non-holder must not run the orphan sweep"
+                            assert settlements == [], "a non-holder must not run the settlement sweep"
+                            assert files == [], "a non-holder must not sweep temp files"
+                            assert contender_status.lease_state == ReconcilerLeaseState.NOT_HOLDER
+                        finally:
+                            await self._stop(task)
 
     async def test_one_failing_sweep_does_not_skip_the_others(self, status):
         """TOPO-204: an earlier failure must not skip the operations after it."""
