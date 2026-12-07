@@ -2490,24 +2490,53 @@ the recorded command outputs in the block's notes.
 
 | Block | Findings | Status | Commit | Evidence | Notes |
 | --- | --- | --- | --- | --- | --- |
-| B01 | TST-006 | pending | | | |
-| B02 | TST-007 | pending | | | |
-| B03 | TST-001 | pending | | | fake-semantics only; limiter regression stays with 07 |
-| B04 | TST-004 | pending | | | |
-| B05 | TST-002 | pending | | | |
-| B06 | TST-003 (partial) | pending | | | PG18 and PG19 gated → plan 10 |
-| B07 | TST-008 (+ VAL-09-001 evidence) | pending | | | per-module split 14/24/31/15 baseline; required is a ruleset action (see below) |
-| B08 | QLT-009 (partial) | pending | | | typed classification gated → plan 05 |
-| B09 | QLT-001 | pending | | | |
-| B10 | EXT-015 / VAL-07-006 | pending | | | |
-| B11 | QLT-012 | pending | | | |
-| B12 | QLT-006 | pending | | | includes the `test-app` frontend mount |
-| B13 | QLT-004 + QLT-010 | pending | | | atomic |
-| B14 | QLT-005 + QLT-011 | pending | | | rebase on plan 12 |
+| B01 | TST-006 | done | 15e5bdf9 | 30 + 52 container tests passed; lint green; pre/post grep clean | only tests/conftest.py |
+| B02 | TST-007 | done | 7dd56ade | 54 + 62 container tests passed; 8 seed sites; lint green | conftest + rate limiting |
+| B03 | TST-001 | done | f440c15f | host 30 passed; container 50+53+25 passed; fake semantics 15 tests | shared fake, no production change |
+| B04 | TST-004 | done | 3650a39f | 375 + 62 container tests; 18 staging tests; own root removed, siblings survive | guard + visible log |
+| B05 | TST-002 | done | 63208e1f | test-all 3869 passed 85.55%; test 3869 passed 85.56%; partial floor 24.78% fails; opt-in passes | single config authority |
+| B06 | TST-003 (partial) | done | d0a22677 | focused smoke passed; test-all collected+passed smoke; floor 85.55% | pre-existing batch-recovery timing flake in 2 full runs; PG18 and PG19 gated → plan 10 |
+| B07 | TST-008 (+ VAL-09-001 evidence) | done | 5fe16e11 | Windows job; local 84/84 executed 0 skipped; YAML parsed; negative proof exit 1 | per-module split 14/24/31/15; ruleset action pending (external) |
+| B08 | QLT-009 (partial) | done | 92000fb1 | 40 + 8 + 109 tests; typecheck/lint green; invalid agg → VALIDATION_ERROR + validation_error | typed classification gated → plan 05 |
+| B09 | QLT-001 | done | c754cdb3 | 50 model; 102 frontend; 379+23 container; projections agree; offline+check clean | shared annotation; explicit null refused; lenient edit form |
+| B10 | EXT-015 / VAL-07-006 | done | 810e3e67 | 79+55 tests; 422 field naming; additionalProperties asserted; contracts clean | 6 envelopes strict incl UserCreateRequest; producers clean |
+| B11 | QLT-012 | done | 6e100d62 | 71 tests; enum-derived examples; offline+check clean; no avg/success status | 3 TypedDicts removed |
+| B12 | QLT-006 | done | 175a450d | 19 host + 377 container; 4 negative proofs; offline clean 8 checks | pure-Python guard; includes the `test-app` frontend mount |
+| B13 | QLT-004 + QLT-010 | done | bc9e5cba | mypy clean 152 files host+container; negative proof exit 1; 46 tests | both overrides removed; TYPE_CHECKING refs |
+| B14 | QLT-005 + QLT-011 | done | 63ecd107 | 24 host + 97 + 34 container; lint/typecheck green; no dead refs | validate_user_role; plan-12 rebase: file had no plan-12 work |
 | B15 | QLT-008 | **blocked** | — | — | blocked_by plan 05 (typed worker errors) + plan 06 (artifact lifecycle); not executed in this batch |
-| B16 | QLT-007 | pending | | | |
-| B17 | QLT-002 + QLT-003 | pending | | | last executable code block; depends on B16 only |
-| B18 | TST-005 + doc debt | pending | | | docs specialist; depends on every executable block |
+| B16 | QLT-007 | done | 6a9c0ffd | check pass lists fe-build; negative proof fails check; 1976 fe tests | aggregate gate includes production build |
+| B17 | QLT-002 + QLT-003 | done | 21d18cb6 | 303 files (124 src / 172 tests / 5 alembic + 2 intent); final gate green; AST+string parity | import/format only; negative proofs for I001 and format |
+| B18 | TST-005 + doc debt | done | 1f21f06c | inventory 160 (103/55/1/1); 280 installed-release + 5 filter tests; docs updated | testing.md length pre-existing debt; follow-up fixes F1–F4 below |
+
+Follow-up fixes found during final validation (each a scoped commit):
+
+| Follow-up | Finding | Commit | Evidence |
+| --- | --- | --- | --- |
+| F1 | B17 formatter wrapped `SPA_TOP_LEVEL_SEGMENTS`; two route-parity fixtures matched the old one-line spelling | f4e8c2f7 | route_parity 7 passed; offline 18 passed; container `test_config.py` green |
+| F2 | B16 added `Invoke-FeBuild`; the aggregate-composition contract still pinned five gates | 3237f103 | exact six-gate assertion; host 357 passed, container 358 passed |
+| F3 | B18 left the obsolete "run npm build separately" workaround in the testing guide | 7bb4ddd3 | check now documents lint, typecheck, fe-lint, fe-test, fe-build, migration-check; installed-release 280 passed |
+| F4 | B17 formatter wrapped the oracle's vocabulary imports; a source-text assertion failed (final-validation BLK-1) | 0f85e797 | structural ast exact-set assertion; oracle 34 passed; full `test-all` 3891 passed, 85.52%, exit 0 |
+
+Final validation evidence (`§I`, validator verdict **PASS-WITH-NOTES**):
+
+```
+command: .\Makefile.ps1 test-all
+observed: 3891 passed, 105 skipped, 1 deselected, 85.52% vs fail_under 65, exit 0 (24:28)
+note: attempt 1 reproduced the pre-existing load-sensitive test_batch_recovery timeout flake;
+      the module passes 24/24 in isolation; attempts 2 and 3 were fully green.
+command: .\Makefile.ps1 check
+observed: check passed: lint, typecheck, fe-lint, fe-test, fe-build, migration-check; exit 0
+command: config-check --offline / --contracts
+observed: clean (8 offline checks incl. spa-route-segments; contracts current); exit 0
+command: test-select tests/test_services_integration.py -k FilterServiceIntegration
+observed: 5 passed (source 08 acceptance criterion 4); exit 0
+command: host sets + npm --prefix frontend run check
+observed: test_validators/pydantic/redis-fake/temp-password 104 passed + 1 documented Redis skip;
+          test_config -k "offline or route_parity" 18 passed; frontend contract current; exit 0
+environment: python 3.13.14 | ruff 0.15.17 | mypy 2.1.0 | node 24.15.0 | pwsh 7 | docker 29.9.2
+scope note: container for suite-wide claims; host for pure modules
+```
 
 B15 re-validation requirement (record exactly this when the block is unblocked):
 
@@ -2552,19 +2581,38 @@ Doc-debt ledger (deliberately not closed here):
 
 | Item | Reason | Owner |
 | --- | --- | --- |
-| `docs/06-backend/testing.md` above the 1,000-line hard split | pre-existing; splitting would disturb the installed-release contract and is out of scope | documentation owner |
-| mypy scope text, formatter text and coverage floor text | held for the single docs commit (B18) | B18 |
-| unknown-key rejection and name policy announcement | no release-notes artifact exists | B18 (dashboard API page) |
+| `docs/06-backend/testing.md` above the 1,000-line hard split (2,087 lines) | pre-existing; splitting would disturb the installed-release contract and is out of scope | documentation owner |
+| Pre-existing load-sensitive `tests/dashboard_packages/test_batch_recovery.py` timeout off-by-one | reproduces only under full-suite load; passes 24/24 in isolation; unrelated to this batch | dashboard-packages owner |
+| Accumulated empty `mkobi_test_uploads_*` roots from killed runs | this run's root is now removed; historical roots need scoped manual recovery (no reliable liveness signal) | harness owner |
+| `ci-host-contracts` marked required | repository ruleset / branch-protection action outside the workflow file | repository owner |
+| mypy scope, formatter and coverage-floor documentation | CLOSED by B18 | B18 |
+| unknown-key rejection and name policy announcement | CLOSED by B18 (dashboard API page; no release-notes artifact exists) | B18 |
 
 Signed findings (validator appends; do not sign a block whose gates were not re-run):
 
 ```
-[ ] B01 verified — re-ran: <commands> — verdict:
-[ ] B02 verified — ...
-...
+[x] B01 verified — container 30 + 52 passed, lint green — pass (15e5bdf9)
+[x] B02 verified — 54 + 62 passed, 8 seed sites, lint green — pass (7dd56ade)
+[x] B03 verified — host 30 passed, container 50 + 53 + 25, lint green — pass (f440c15f)
+[x] B04 verified — 375 + 62 passed, 18 staging tests, removal proof — pass (3650a39f)
+[x] B05 verified — test-all 3869 passed 85.55%, test 3869 passed 85.56%, floor authority — pass (63208e1f)
+[x] B06 verified — focused smoke, test-all collected+passed it, floor reached — pass with pre-existing flake noted (d0a22677)
+[x] B07 verified — Windows job, 84/84 executed 0 skipped, YAML parsed, negative proof — pass (5fe16e11)
+[x] B08 verified — 40 + 8 + 109 passed, typecheck/lint, VALIDATION_ERROR evidence — pass (92000fb1)
+[x] B09 verified — 50 model, 102 frontend, 379 + 23 container, contracts agree — pass (c754cdb3)
+[x] B10 verified — 79 + 55 passed, 422 field naming, additionalProperties — pass (810e3e67)
+[x] B11 verified — 71 passed, enum examples, contracts clean — pass (6e100d62)
+[x] B12 verified — 19 host + 377 container, 4 negative proofs — pass (175a450d)
+[x] B13 verified — mypy clean 152 files, negative proof exit 1 — pass (bc9e5cba)
+[x] B14 verified — 24 host + 97 + 34 container, no dead refs — pass (63ecd107)
+[x] B16 verified — check lists fe-build, negative proof fails check — pass (6a9c0ffd)
+[x] B17 verified — 303 files, AST/string parity, final gate green — pass (21d18cb6)
+[x] B18 verified — inventory 160, installed-release 280, filter 5 — pass (1f21f06c)
+[x] F1–F4 verified — focused proofs green; full test-all 3891 passed, 85.52%, exit 0 — pass (f4e8c2f7, 3237f103, 7bb4ddd3, 0f85e797)
 [ ] B15 NOT SIGNED — status blocked on plans 05/06; no commit exists to verify
-[ ] Final validation (all blocks, §I) — test-all, check, config-check --offline,
-    config-check --contracts, filter integration module, host set — verdict:
+[x] Final validation (all blocks, §I) — test-all, check, config-check --offline,
+    config-check --contracts, filter integration module, host set, frontend check —
+    verdict: PASS-WITH-NOTES (independent validator)
 ```
 
 ---
