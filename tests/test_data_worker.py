@@ -2825,11 +2825,10 @@ class TestStoreAggregates:
         worker. Before the fix the worker read ``["settings"]["metric_agg"]``,
         which never exists, so ``_agg_fn_map`` always received ``"sum"`` and a
         dashboard configured for ``mean`` stored a sum under ``revenue_mean``.
-        This asserts both the key and the value: the stored value is resolved
-        through the aggregation service's own module-level resolver, so the
-        worker never builds an inline enum of its own.
+        This asserts both the key and the value: the stored value reaches the
+        service unchanged, as a plain string, not a worker-built enum.
         """
-        from mkobi.models.enums import AggregationFunctionEnum, GraphType
+        from mkobi.models.enums import GraphType
 
         df = pl.DataFrame({"category": ["A", "A", "B"], "sales": [100, 200, 400]})
         dashboard_id = uuid4()
@@ -2902,24 +2901,23 @@ class TestStoreAggregates:
             assert handed == "mean", (
                 "metric_agg must be read from the top-level producer shape, not ['settings']"
             )
-            assert type(handed) is AggregationFunctionEnum, (
-                "the stored name is resolved through the service's module-level "
-                "resolver, not by an inline enum built in the worker"
+            assert type(handed) is str, (
+                "the stored value is handed to the service unchanged, not as a "
+                "worker-built AggregationFunctionEnum"
             )
-            assert handed is AggregationFunctionEnum.MEAN
 
     async def test_store_aggregates_invalid_metric_agg_fails_typed_by_the_service(
         self, mock_session
     ):
         """An invalid stored ``metric_agg`` fails through the service resolver.
 
-        The worker owns no normalisation of ``metric_agg``: it hands the stored
-        value to the aggregation service's module-level ``_resolve_metric_agg``,
-        which raises ``AppException`` with ``VALIDATION_ERROR`` for an
-        unrecognised name. The worker never inspects or translates the value,
-        and the existing code-first classifier reports ``validation_error`` for
-        it. The typed classification owned by plan 05 is absent; this pins
-        today's code-first path only.
+        The worker no longer normalises ``metric_agg``, so an unrecognised
+        stored value reaches ``AggregationService.aggregate_for_dashboard``
+        unchanged and the service's ``_resolve_metric_agg`` raises
+        ``AppException`` with ``VALIDATION_ERROR``. The worker never inspects or
+        translates it, and the existing code-first classifier reports
+        ``validation_error`` for it. The typed classification owned by plan 05
+        is absent; this pins today's code-first path only.
         """
         from mkobi.models.enums import GraphType
 
@@ -5250,7 +5248,7 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
         self, mock_session
     ):
         """A model-derived mapping with ``metric_agg=None`` uses the ``sum`` default."""
-        from mkobi.models.enums import AggregationFunctionEnum, GraphType
+        from mkobi.models.enums import GraphType
 
         settings = dict(ProcessingSettingsModel.model_validate({}))
         assert settings.get("metric_agg", "SENTINEL") is None, (
@@ -5317,11 +5315,10 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
             assert handed == "sum", (
                 "a present-None metric_agg must fall back to the sum default"
             )
-            assert type(handed) is AggregationFunctionEnum, (
-                "the fallback is resolved through the service's module-level "
-                "resolver, not by an inline enum built in the worker"
+            assert type(handed) is str, (
+                "the fallback is handed to the service as the plain stored value, "
+                "not a worker-built AggregationFunctionEnum"
             )
-            assert handed is AggregationFunctionEnum.SUM
 
 
 

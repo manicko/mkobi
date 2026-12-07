@@ -1744,7 +1744,10 @@ async def _store_aggregates(
     from mkobi.data.storage.manager import StorageManager
     from mkobi.models.enums import UploadMode
     from mkobi.models.graph import GraphRead
-    from mkobi.services.aggregation_service import AggregationService
+    from mkobi.services.aggregation_service import (
+        AggregationService,
+        _resolve_metric_agg,
+    )
     from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
     from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
     from mkobi.services.effective_filters import resolve_effective_filters
@@ -1899,10 +1902,17 @@ async def _store_aggregates(
         # exactly what a successful append would store. Computed metrics
         # (yoy/share/custom) are declared graph metrics and are covered by the
         # same formula.
+        #
+        # The suffix comes from the aggregation service's own resolver, not a
+        # second ``AggregationFunctionEnum(...)``: the stored value is handed to
+        # ``aggregate_for_dashboard`` unchanged, so deriving the expected names
+        # through anything but that one resolver could compare the stored rows
+        # against a vocabulary the writer never emits (DP-212, QLT-009).
+        agg_name = _resolve_metric_agg(metric_agg).value
         expected_by_graph: dict[UUID, set[str]] = {
             graph.id: {
                 key
-                for key in (f"{metric}_{metric_agg.value}" for metric in graph.metrics)
+                for key in (f"{metric}_{agg_name}" for metric in graph.metrics)
                 if not key.startswith("_")
             }
             for graph in graph_reads
