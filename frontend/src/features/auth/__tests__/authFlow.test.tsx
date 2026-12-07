@@ -53,10 +53,11 @@ vi.mock('../api/authApi', () => ({
   refreshToken: vi.fn(),
 }))
 
-// The login mock is hoisted so each case can hand the form the exact served
-// problem document it must render.
+// The auth-screen mocks are hoisted so each case can hand the form the exact
+// served problem document it must render.
 const authModel = vi.hoisted(() => ({
   login: vi.fn(),
+  registerRequest: vi.fn(),
 }))
 
 // Mock useAuth hook
@@ -67,7 +68,7 @@ vi.mock('../model/useAuth', () => ({
     isLoading: false,
     login: authModel.login,
     logout: vi.fn(),
-    registerRequest: vi.fn(),
+    registerRequest: authModel.registerRequest,
     getProfile: vi.fn(),
   }),
 }))
@@ -332,6 +333,7 @@ describe('AuthFlow - LoginForm', { timeout: SUITE_TIMEOUT_MS }, () => {
 describe('AuthFlow - RegisterForm', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    authModel.registerRequest.mockReset()
     sessionStorage.clear()
   })
 
@@ -366,7 +368,10 @@ describe('AuthFlow - RegisterForm', { timeout: SUITE_TIMEOUT_MS }, () => {
     })
   })
 
-  it('shows validation error for blocked email domain', async () => {
+  // FE-009: the client no longer duplicates the deployment blocklist, so a
+  // syntax-valid address reaches the server exactly as typed, whatever the
+  // domain casing or deployment configuration.
+  it('sends a syntax-valid email regardless of domain casing', async () => {
     const Wrapper = createWrapper()
     render(
       <Wrapper>
@@ -377,12 +382,69 @@ describe('AuthFlow - RegisterForm', { timeout: SUITE_TIMEOUT_MS }, () => {
     const emailInput = screen.getByLabelText(/email/i)
     const submitButton = screen.getByRole('button', { name: /submit request/i })
 
+    fireEvent.change(emailInput, { target: { value: 'User@TempMail.com' } })
+    fireEvent.click(submitButton)
+
+    await waitFor(() => {
+      expect(authModel.registerRequest).toHaveBeenCalledWith('User@TempMail.com')
+    })
+    // No local eligibility refusal: the server policy is the only authority.
+    expect(screen.queryAllByText(/domain is not allowed/i)).toHaveLength(0)
+  })
+
+  it('renders the server refusal inline exactly once, with the coarse sentence', async () => {
+    const Wrapper = createWrapper()
+    render(
+      <Wrapper>
+        <RegisterForm />
+      </Wrapper>
+    )
+    // Every refusal — a blocked domain, an existing request, an existing
+    // account — answers with this one coarse detail.
+    authModel.registerRequest.mockRejectedValueOnce(
+      servedFailure(422, {
+        type: 'about:blank',
+        title: 'Validation error',
+        status: 422,
+        detail: 'Invalid registration request',
+        code: ErrorCode.VALIDATION_ERROR,
+      }),
+    )
+
+    const emailInput = screen.getByLabelText(/email/i)
+    const submitButton = screen.getByRole('button', { name: /submit request/i })
+
     fireEvent.change(emailInput, { target: { value: 'user@tempmail.com' } })
     fireEvent.click(submitButton)
 
     await waitFor(() => {
-      expect(screen.getByText(/this email domain is not allowed/i)).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('Invalid registration request')
     })
+    // One surface, and no eligibility hint: neither the blocklist nor whether
+    // the account already exists is disclosed.
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.queryAllByText(/blocked|not allowed|already registered/i)).toHaveLength(0)
+  })
+
+  it('confirms the submission when the server accepts the address', async () => {
+    const Wrapper = createWrapper()
+    render(
+      <Wrapper>
+        <RegisterForm />
+      </Wrapper>
+    )
+    authModel.registerRequest.mockResolvedValueOnce({ id: 'request-1', email: 'user@example.com', status: 'pending' })
+
+    const emailInput = screen.getByLabelText(/email/i)
+    const submitButton = screen.getByRole('button', { name: /submit request/i })
+
+    fireEvent.change(emailInput, { target: { value: 'user@example.com' } })
+    fireEvent.click(submitButton)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/request has been submitted/i)
+    })
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
   })
 
   it('renders login link for existing users', () => {

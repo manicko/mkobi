@@ -5,6 +5,26 @@ import { useAuth } from '../model/useAuth'
 import { Box, Button, TextField, Typography, Alert } from '@mui/material'
 import { useState } from 'react'
 import { registerSchema, type RegisterFormData } from '../../../shared/types/formSchemas'
+import { extractApiError } from '../../../shared/api/errorHandler'
+import { ErrorCode } from '../../../shared/types/enums'
+
+/** The form's own sentence for a failure that carried no served problem. */
+const REGISTRATION_RETRY_MESSAGE = 'Failed to submit registration request. Please try again.'
+
+/**
+ * The single inline sentence for a refused registration.
+ *
+ * Server policy is the only eligibility authority: a blocked domain, an existing
+ * request and an existing account all answer with the same coarse problem
+ * detail, so the form renders that served sentence and never infers a cause.
+ * The extractor reports `INTERNAL_ERROR` when no problem document was served
+ * (a transport failure or a non-problem body), so the form keeps its own retry
+ * sentence instead of echoing transport text.
+ */
+function describeRegistrationFailure(error: unknown): string {
+  const { code, message } = extractApiError(error)
+  return code === ErrorCode.INTERNAL_ERROR ? REGISTRATION_RETRY_MESSAGE : message
+}
 
 export function RegisterForm() {
   const { registerRequest } = useAuth()
@@ -26,10 +46,8 @@ export function RegisterForm() {
       setIsSubmitting(true)
       await registerRequest(data.email)
       setSuccess(true)
-    } catch (error) {
-      const axiosError = error as { response?: { data?: { detail?: string } } }
-      const errorMessage = axiosError.response?.data?.detail || 'Failed to submit registration request. Please try again.'
-      setError(errorMessage)
+    } catch (err: unknown) {
+      setError(describeRegistrationFailure(err))
     } finally {
       setIsSubmitting(false)
     }

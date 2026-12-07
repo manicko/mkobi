@@ -5,8 +5,6 @@ import {
   PASSWORD_POLICY,
 } from '../api/generated/constraints'
 
-const BLOCKED_DOMAINS = ['tempmail.com', 'throwaway.email']
-
 /**
  * True when the string contains no unpaired surrogate code unit.
  *
@@ -116,12 +114,17 @@ export const loginSchema = z.object({
 
 export type LoginFormData = z.infer<typeof loginSchema>
 
-// Registration form schema
+/**
+ * Registration form schema: email syntax only.
+ *
+ * Eligibility is server policy. The route decides whether a domain is blocked,
+ * whether a request or account already exists, and answers every refusal with
+ * one coarse problem detail. A local copy of the deployment blocklist cannot
+ * track that policy — it is case- and configuration-dependent — so it would
+ * refuse a valid address before the server ever considered it.
+ */
 export const registerSchema = z.object({
-  email: z.email({ error: 'Invalid email format' }).refine((email) => {
-    const domain = email.split('@')[1]
-    return domain && !BLOCKED_DOMAINS.includes(domain)
-  }, { error: 'This email domain is not allowed' }),
+  email: z.email({ error: 'Invalid email format' }),
 })
 
 export type RegisterFormData = z.infer<typeof registerSchema>

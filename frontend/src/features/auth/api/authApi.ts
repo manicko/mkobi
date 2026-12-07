@@ -161,9 +161,14 @@ export function refreshToken(revision = getAuthenticatedSessionAuthority().revis
   return result
 }
 
+/**
+ * Registration is owned by the inline form: the request opts out of interceptor
+ * toasts so a refused registration renders exactly one problem sentence in
+ * `RegisterForm`, never a toast plus an inline alert.
+ */
 export async function registerRequest(email: string): Promise<RegistrationResponse> {
   const response = await axiosInstance.post<RegistrationResponse>(
-    '/auth/register-request', { email }, { errorScope: 'auth' },
+    '/auth/register-request', { email }, { errorScope: 'auth', skipErrorToast: true },
   )
   return response.data
 }

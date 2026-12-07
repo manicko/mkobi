@@ -46,17 +46,19 @@ describe('registerSchema', () => {
     expect(result.success).toBe(false)
   })
 
-  it('rejects blocked domain tempmail.com', () => {
-    const result = registerSchema.safeParse({ email: 'user@tempmail.com' })
-    expect(result.success).toBe(false)
-  })
+  // FE-009: the client no longer duplicates the deployment blocklist. A
+  // syntax-valid address reaches the server, which owns eligibility; a local
+  // refusal would run before the server policy and be case- and
+  // configuration-dependent.
+  it.each(['user@tempmail.com', 'user@throwaway.email', 'user@TempMail.com'])(
+    'accepts a syntax-valid address for a domain the server may refuse (%s)',
+    (email) => {
+      const result = registerSchema.safeParse({ email })
+      expect(result.success).toBe(true)
+    },
+  )
 
-  it('rejects blocked domain throwaway.email', () => {
-    const result = registerSchema.safeParse({ email: 'user@throwaway.email' })
-    expect(result.success).toBe(false)
-  })
-
-  it('accepts non-blocked domain', () => {
+  it('accepts an address for a domain a deployment does not block', () => {
     const result = registerSchema.safeParse({ email: 'user@gmail.com' })
     expect(result.success).toBe(true)
   })
