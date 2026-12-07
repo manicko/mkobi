@@ -1864,30 +1864,48 @@ class TestGraphMetadataReads:
     async def test_both_route_branches_issue_no_aggregate_relationship_read(
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
     ) -> None:
-        """The endpoint's own SQL has no selectin and no dashboard-only row read.
+        """Both branches read counts and rows with two aggregate statements.
 
-        The graph row's per-graph ``LIMIT`` read and the two ``count(*)``
-        statements are the intended shape and are asserted present.
+        The all-graphs branch runs one bounded page statement (grouped counts and
+        rows from one snapshot) plus the dashboard-wide unfiltered total; the
+        single-graph branch runs the same page statement narrowed to one chart
+        plus the same total. The all-graphs metadata read is bounded at
+        ``ceiling + 1``, which is the request's only ``LIMIT``.
         """
         dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
             async_db_session, test_user["id"], rows=3
         )
         connection = (await async_db_session.connection()).sync_connection
 
-        for params in (
-            {"dashboard_id": str(dashboard_id)},
-            {"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        ):
-            with _StatementCounter(connection) as counter:
-                response = await authenticated_client.get(
-                    "/data/aggregated", params=params
-                )
-            assert response.status_code == status.HTTP_200_OK
-            assert counter.count_matching("from aggregated_data") == 3, counter.statements
-            assert counter.count_matching("graph_id in") == 0, counter.statements
-            assert counter.count_matching("dashboard_id in") == 0, counter.statements
-            assert counter.count_matching("limit") == 1, counter.statements
-            assert counter.count_matching("count(") == 2, counter.statements
+        with _StatementCounter(connection) as counter:
+            response = await authenticated_client.get(
+                "/data/aggregated", params={"dashboard_id": str(dashboard_id)}
+            )
+        assert response.status_code == status.HTTP_200_OK
+        assert counter.count_matching("from aggregated_data") == 2, counter.statements
+        assert counter.count_matching("graph_id in") == 0, counter.statements
+        assert counter.count_matching("dashboard_id in") == 0, counter.statements
+        # The bounded metadata read is the only LIMIT; the page statement has
+        # none (its rows are bounded by ROW_NUMBER, not a variable LIMIT).
+        assert counter.count_matching("limit") == 1, counter.statements
+        page_statements = [
+            statement for statement in counter.statements
+            if "row_number" in statement.lower()
+        ]
+        assert len(page_statements) == 1, counter.statements
+        assert " limit " not in f" {page_statements[0].lower()} "
+        assert counter.count_matching("count(") == 2, counter.statements
+
+        with _StatementCounter(connection) as counter:
+            response = await authenticated_client.get(
+                "/data/aggregated",
+                params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
+            )
+        assert response.status_code == status.HTTP_200_OK
+        assert counter.count_matching("from aggregated_data") == 2, counter.statements
+        assert counter.count_matching("graph_id in") == 0, counter.statements
+        assert counter.count_matching("dashboard_id in") == 0, counter.statements
+        assert counter.count_matching("count(") == 2, counter.statements
 
 
 class TestGraphCreationMetadataReads:

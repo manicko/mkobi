@@ -4,9 +4,11 @@ from uuid import uuid4
 
 import pytest
 
-from mkobi.models.enums import GraphType
+from mkobi.config import get_config
+from mkobi.models.enums import ErrorCode, GraphType
 from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
 from mkobi.services.graph_service import GraphService
+from mkobi.utils.exceptions import AppException
 
 
 @pytest.mark.asyncio
@@ -15,8 +17,16 @@ class TestGraphService:
 
     @pytest.fixture
     def mock_graph_repo(self):
-        """Create a mock graph repository."""
-        return AsyncMock()
+        """Create a mock graph repository.
+
+        ``count_by_dashboard_id`` feeds the chart-ceiling arithmetic, which does
+        integer comparison against the live ceiling; an unset ``AsyncMock``
+        return is a ``MagicMock`` and ``MagicMock() > int`` raises ``TypeError``.
+        Every graph-service unit test therefore starts from an empty dashboard.
+        """
+        repo = AsyncMock()
+        repo.count_by_dashboard_id.return_value = 0
+        return repo
 
     @pytest.fixture
     def graph_service(self, mock_graph_repo):
@@ -73,6 +83,33 @@ class TestGraphService:
         assert call_args[1]["metrics"] == ["revenue"]
 
         mock_db.commit.assert_called_once()
+
+    async def test_create_at_the_chart_ceiling_is_refused(
+        self, graph_service, mock_graph_repo, mock_db
+    ):
+        """The resulting count ``current + 1`` above the ceiling refuses with 409."""
+        caps = get_config().data
+        original = caps.max_graphs_per_dashboard
+        caps.max_graphs_per_dashboard = 2
+        try:
+            mock_graph_repo.count_by_dashboard_id.return_value = 2
+            data = GraphCreate(
+                name="Overflow",
+                type=GraphType.BAR,
+                dashboard_id=uuid4(),
+                config={},
+                dimensions=["category"],
+                metrics=["revenue"],
+            )
+            with pytest.raises(AppException) as error:
+                await graph_service.create(data, db=mock_db)
+        finally:
+            caps.max_graphs_per_dashboard = original
+
+        assert error.value.code == ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED
+        assert error.value.details == {"current": 2, "ceiling": 2}
+        mock_graph_repo.create.assert_not_called()
+        mock_db.commit.assert_not_called()
 
     async def test_create_graph_empty_name_raises(self, graph_service, mock_graph_repo, mock_db):
         """Test graph creation fails with empty name.

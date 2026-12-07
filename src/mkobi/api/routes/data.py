@@ -45,18 +45,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/data", tags=["data"])
 
 
-def _flatten_points(
-    records: list[Any],
-) -> list[dict[str, int | float | str]]:
-    """Flatten service records' ``preview`` payloads into data points."""
-    data_points: list[dict[str, int | float | str]] = []
-    for item in records:
-        preview = item.get("preview")
-        if preview:
-            data_points.extend(cast(list[dict[str, int | float | str]], preview))
-    return data_points
-
-
 def _chart_layout(config: dict[str, object]) -> ChartLayoutConfig | None:
     """Project the graph's served ``layout`` from its stored ``config``.
 
@@ -158,6 +146,18 @@ async def get_aggregated_data_endpoint(
     When graph_id is provided, returns data for a single graph.
     When graph_id is absent, returns data for all graphs in the dashboard.
 
+    Both branches share one page statement: the filtered per-chart counts and the
+    bounded rows are read from the same snapshot, and each chart's rows are
+    bounded by its share of ``data.max_rows_total`` in ``Graph.id`` order. A
+    chart whose allocation is spent keeps its entry, its true filtered total and
+    an empty ``data``; no chart is dropped.
+
+    The all-graphs branch is bounded by ``data.max_graphs_per_dashboard``: the
+    metadata read fetches at most ``ceiling + 1`` rows, and a dashboard holding
+    more charts than the ceiling is refused with a ``500`` chart-limit drift
+    problem before any aggregate statement. The single-graph branch is never
+    ceiling-checked: it is the documented recovery path for a drifted dashboard.
+
     A dashboard bound to a package (`config.package_binding`) cannot be served
     by this flat projection: its rows carry a server-calculated chart result and
     a reserved coverage object the scalar `data` union has no field for. Such a
@@ -184,6 +184,10 @@ async def get_aggregated_data_endpoint(
         AppException 404: If dashboard or graph not found.
         AppException 409: If the dashboard is bound to a package; the legacy
             projection cannot serve it and the package query must be used.
+        AppException 500: If the dashboard holds more charts than the configured
+            chart ceiling (externally drifted data); the all-graphs read is
+            refused and single-graph or graph-management access is the recovery
+            path.
         AppException 422: On an invalid filters payload, or a submitted value the
             dashboard's declared filter type cannot evaluate (a stored ``range``
             is refused by name).
@@ -285,19 +289,27 @@ async def get_aggregated_data_endpoint(
         # serve it.
         data_service.refuse_managed_legacy_read(dashboard_config)
 
-        # When graph_id is provided, return data for single graph
+        # One page statement serves both branches: the single-graph branch is
+        # the same statement narrowed to one chart, so it is bounded by the
+        # per-graph cap exactly as before (``max_rows_total`` equals that cap
+        # here) and is never chart-ceiling checked -- it is the documented
+        # recovery path for a drifted dashboard.
         if graph_id is not None:
             assert single_graph is not None
-            records, total_rows, metric_keys, dimension_keys = (
-                await data_service.get_bounded_aggregated_data(
-                    dashboard_id=dashboard_id,
-                    graph_id=graph_id,
-                    db=db,
-                    max_rows=caps.max_rows_per_graph,
-                    filters=parsed_filters,
-                )
+            pages = await data_service.get_dashboard_aggregated_page(
+                dashboard_id=dashboard_id,
+                db=db,
+                per_graph_rows=caps.max_rows_per_graph,
+                max_rows_total=caps.max_rows_per_graph,
+                filters=parsed_filters,
+                graph_id=graph_id,
+                config_already_validated=True,
             )
-            data_points = _flatten_points(records)
+            page = pages.get(graph_id)
+            data_points = page.data if page is not None else []
+            total_rows = page.total_rows if page is not None else 0
+            metric_keys = page.metrics if page is not None else []
+            dimension_keys = page.dimensions if page is not None else []
             returned_rows = len(data_points)
             rows_truncated = total_rows > returned_rows
 
@@ -317,7 +329,9 @@ async def get_aggregated_data_endpoint(
             # dashboard count, since the field name is shared in the OpenAPI
             # schema (AggregatedDataResponse.total_rows).
             dashboard_total = await data_service.count_dashboard_aggregated_data(
-                dashboard_id=dashboard_id, db=db,
+                dashboard_id=dashboard_id,
+                db=db,
+                config_already_validated=True,
             )
 
             return AggregatedDataResponse(
@@ -340,25 +354,62 @@ async def get_aggregated_data_endpoint(
                 truncated=rows_truncated,
             )
 
-        # When graph_id is absent, return data for all graphs in dashboard
-        graphs = await graph_repo.get_by_dashboard_id(dashboard_id, db)
-        graph_responses: list[GraphDataResponse] = []
-        remaining_budget = caps.max_rows_total
-        any_truncated = False
-
-        for graph_item in graphs:
-            records, total_rows, metric_keys, dimension_keys = (
-                await data_service.get_bounded_aggregated_data(
-                    dashboard_id=dashboard_id,
-                    graph_id=graph_item.id,
-                    db=db,
-                    max_rows=min(caps.max_rows_per_graph, remaining_budget),
-                    filters=parsed_filters,
-                )
+        # When graph_id is absent, return data for all graphs in dashboard.
+        # The metadata read is bounded at ``ceiling + 1`` rows so a dashboard
+        # holding thousands of charts is refused without materialising them; the
+        # refusal itself runs before the page statement.
+        ceiling = caps.max_graphs_per_dashboard
+        graphs = await graph_repo.get_by_dashboard_id(
+            dashboard_id, db, limit=ceiling + 1
+        )
+        if len(graphs) > ceiling:
+            logger.error(
+                "Dashboard chart count above the configured ceiling: "
+                "dashboard_id=%s, ceiling=%s",
+                dashboard_id,
+                ceiling,
             )
-            data_points = _flatten_points(records)
+            raise AppException(
+                code=ErrorCode.DASHBOARD_CHART_LIMIT_DRIFT,
+                detail=(
+                    f"This dashboard holds at least {ceiling + 1} charts, above "
+                    f"the configured ceiling of {ceiling}. The all-graphs read is "
+                    "refused for externally drifted data. Read a single chart "
+                    "with ?graph_id=<graph_id> or remove charts through graph "
+                    "management, then retry."
+                ),
+                details={
+                    "observed_at_least": ceiling + 1,
+                    "ceiling": ceiling,
+                    "recovery": (
+                        "Read one chart with ?graph_id=<graph_id>, or remove "
+                        "charts through graph management, then retry the "
+                        "all-graphs read."
+                    ),
+                },
+            )
+
+        pages = await data_service.get_dashboard_aggregated_page(
+            dashboard_id=dashboard_id,
+            db=db,
+            per_graph_rows=caps.max_rows_per_graph,
+            max_rows_total=caps.max_rows_total,
+            filters=parsed_filters,
+            config_already_validated=True,
+        )
+
+        graph_responses: list[GraphDataResponse] = []
+        any_truncated = False
+        # One entry per metadata row, always, in ``Graph.id`` order. A chart the
+        # statement could not keep a row for (zero allocation or no stored rows)
+        # keeps its position, its true filtered total and an empty ``data``.
+        for graph_item in graphs:
+            page = pages.get(graph_item.id)
+            data_points = page.data if page is not None else []
+            total_rows = page.total_rows if page is not None else 0
+            metric_keys = page.metrics if page is not None else []
+            dimension_keys = page.dimensions if page is not None else []
             returned_rows = len(data_points)
-            remaining_budget -= returned_rows
             rows_truncated = total_rows > returned_rows
             any_truncated = any_truncated or rows_truncated
 
@@ -389,7 +440,9 @@ async def get_aggregated_data_endpoint(
             )
 
         dashboard_total = await data_service.count_dashboard_aggregated_data(
-            dashboard_id=dashboard_id, db=db,
+            dashboard_id=dashboard_id,
+            db=db,
+            config_already_validated=True,
         )
         return AggregatedDataResponse(
             graphs=graph_responses,

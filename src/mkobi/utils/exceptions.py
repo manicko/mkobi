@@ -50,6 +50,9 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     ErrorCode.NOT_FOUND: HTTP_404_NOT_FOUND,
     ErrorCode.DASHBOARD_NOT_FOUND: HTTP_404_NOT_FOUND,
     ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE: HTTP_409_CONFLICT,
+    # A drifted dashboard above the configured chart ceiling is refused on the
+    # all-graphs read: the server state is unsupported, not the request.
+    ErrorCode.DASHBOARD_CHART_LIMIT_DRIFT: HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.USER_NOT_FOUND: HTTP_404_NOT_FOUND,
     ErrorCode.GRAPH_NOT_FOUND: HTTP_404_NOT_FOUND,
     ErrorCode.FILTER_NOT_FOUND: HTTP_404_NOT_FOUND,
@@ -73,6 +76,8 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     ErrorCode.DUPLICATE_RESOURCE: HTTP_409_CONFLICT,
     ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT: HTTP_409_CONFLICT,
     ErrorCode.DASHBOARD_PACKAGE_QUERY_REQUIRED: HTTP_409_CONFLICT,
+    # Creating a chart at the configured ceiling is a client conflict.
+    ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED: HTTP_409_CONFLICT,
     # Processing errors
     ErrorCode.PROCESSING_FAILED: HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.PROCESSING_EMPTY_SELECTION: HTTP_500_INTERNAL_SERVER_ERROR,
@@ -101,6 +106,7 @@ _ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
     ErrorCode.NOT_FOUND: "Resource not found",
     ErrorCode.DASHBOARD_NOT_FOUND: "Dashboard not found",
     ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE: "Dashboard data requires reupload",
+    ErrorCode.DASHBOARD_CHART_LIMIT_DRIFT: "Dashboard chart count exceeds the supported ceiling",
     ErrorCode.USER_NOT_FOUND: "User not found",
     ErrorCode.GRAPH_NOT_FOUND: "Graph not found",
     ErrorCode.FILTER_NOT_FOUND: "Filter not found",
@@ -124,6 +130,7 @@ _ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
     ErrorCode.DUPLICATE_RESOURCE: "Duplicate resource",
     ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT: "Dashboard generation changed",
     ErrorCode.DASHBOARD_PACKAGE_QUERY_REQUIRED: "Managed dashboard requires package query",
+    ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED: "Dashboard chart limit exceeded",
     # Processing errors
     ErrorCode.PROCESSING_FAILED: "Processing failed",
     ErrorCode.PROCESSING_EMPTY_SELECTION: "No aggregates produced",

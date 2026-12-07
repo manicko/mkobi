@@ -192,6 +192,8 @@ error.
 | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | 409 | Dashboard data requires reupload | Conflict |
 | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | 409 | Dashboard generation changed | Conflict |
 | `DASHBOARD_PACKAGE_QUERY_REQUIRED` | 409 | Managed dashboard requires package query | Conflict |
+| `DASHBOARD_CHART_LIMIT_EXCEEDED` | 409 | Dashboard chart limit exceeded | Conflict |
+| `DASHBOARD_CHART_LIMIT_DRIFT` | 500 | Dashboard chart count exceeds the supported ceiling | Resource |
 | `PROCESSING_FAILED` | 500 | Processing failed | Processing |
 | `PROCESSING_EMPTY_SELECTION` | 500 | No aggregates produced | Processing |
 | `PROCESSING_IN_PROGRESS` | 500 | Processing in progress | Processing |
@@ -212,6 +214,16 @@ responses:
 A stale client simply refetches under the new generation; genuine data-state drift
 requires reupload. See the [Managed Dashboard Query endpoint](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options)
 for where generation comparison is enforced inside a `REPEATABLE READ` snapshot.
+
+### Chart Limit: Creation vs Read Drift
+
+The two chart-limit codes are deliberately distinct, not one code with two
+statuses, because the disposition differs:
+
+| Code | Status | Meaning | Client action |
+| --- | --- | --- | --- |
+| `DASHBOARD_CHART_LIMIT_EXCEEDED` | 409 | Creating a chart (either create route or a package apply) would leave the dashboard above `DATA__MAX_GRAPHS_PER_DASHBOARD` charts. | **Client error.** Remove a chart, or raise the deployment ceiling. |
+| `DASHBOARD_CHART_LIMIT_DRIFT` | 500 | The all-graphs aggregate read found a dashboard already above the ceiling (externally drifted data). | **Server state.** Read one chart with `?graph_id=`, or remove charts through graph management, then retry. `details.observed_at_least` is `ceiling + 1`, not a true count. |
 
 ## Security Considerations
 

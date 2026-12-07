@@ -369,6 +369,12 @@ class ErrorCode(StrEnum):
     NOT_FOUND = "NOT_FOUND"
     DASHBOARD_NOT_FOUND = "DASHBOARD_NOT_FOUND"
     DASHBOARD_PACKAGE_DATA_INCOMPATIBLE = "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+    # The all-graphs aggregate read found more charts than the configured
+    # ceiling allows. This is a server-side, externally drifted state: the
+    # request is refused as a whole, and single-graph or graph-management access
+    # is the recovery path. Distinct from the creation refusal below because the
+    # disposition differs (500 read refusal versus 409 creation refusal).
+    DASHBOARD_CHART_LIMIT_DRIFT = "DASHBOARD_CHART_LIMIT_DRIFT"
     USER_NOT_FOUND = "USER_NOT_FOUND"
     GRAPH_NOT_FOUND = "GRAPH_NOT_FOUND"
     FILTER_NOT_FOUND = "FILTER_NOT_FOUND"
@@ -405,6 +411,10 @@ class ErrorCode(StrEnum):
     # package-bound, and the legacy flat projection has no field for a managed
     # chart result or its coverage. The remedy is the package-query operation.
     DASHBOARD_PACKAGE_QUERY_REQUIRED = "DASHBOARD_PACKAGE_QUERY_REQUIRED"
+    # Creating or importing a chart would take the dashboard above its
+    # configured chart ceiling. A client error: the caller must remove charts or
+    # raise the deployment ceiling.
+    DASHBOARD_CHART_LIMIT_EXCEEDED = "DASHBOARD_CHART_LIMIT_EXCEEDED"
 
     # Processing errors
     PROCESSING_FAILED = "PROCESSING_FAILED"

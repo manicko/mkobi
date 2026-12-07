@@ -101,6 +101,7 @@ from this document.
 | `data.managed_query_teardown_grace_seconds` | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | operational | number | seconds | `3.0` | > 2, <= 30 | operator | service | app |
 | `data.managed_query_timeout_seconds` | `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | operational | integer | seconds | `30` | > 0 | operator | service | app |
 | `data.max_filter_dim_values` | `DATA__MAX_FILTER_DIM_VALUES` | operational | integer | values | `10000` | >= 1 | operator | service | rq-worker |
+| `data.max_graphs_per_dashboard` | `DATA__MAX_GRAPHS_PER_DASHBOARD` | operational | integer | charts | `50` | >= 1 | operator | service | app |
 | `data.max_rows_per_graph` | `DATA__MAX_ROWS_PER_GRAPH` | operational | integer | rows | `2000` | >= 0 | operator | service | app |
 | `data.max_rows_total` | `DATA__MAX_ROWS_TOTAL` | operational | integer | rows | `20000` | >= 0 | operator | service | app |
 | `database.admin_password` | `DATABASE__ADMIN_PASSWORD` | secret | string (optional) | secret | [redacted] | — | secret | service | app, rq-worker, test-app, test-migrate |
@@ -197,8 +198,9 @@ relation so a reader does not have to find it.
 | `data.managed_query_teardown_grace_seconds` | `data.managed_query_timeout_seconds` | `services/dashboard_query_service.py` |
 | `data.managed_query_timeout_seconds` | — | `services/dashboard_query_service.py` |
 | `data.max_filter_dim_values` | — | `workers/data_worker.py`, `workers/ingestion_batch_worker.py` |
-| `data.max_rows_per_graph` | — | `services/dashboard_query_service.py` |
-| `data.max_rows_total` | `data.max_rows_per_graph` | `services/dashboard_query_service.py` |
+| `data.max_graphs_per_dashboard` | `data.max_rows_per_graph`, `data.max_rows_total` | `api/routes/data.py`, `services/graph_service.py`, `services/dashboard_package_service.py` |
+| `data.max_rows_per_graph` | — | `api/routes/data.py`, `services/dashboard_query_service.py` |
+| `data.max_rows_total` | `data.max_rows_per_graph` | `api/routes/data.py`, `services/dashboard_query_service.py` |
 | `database.admin_password` | — | `db/starter.py` |
 | `database.admin_user` | — | `db/starter.py` |
 | `database.application_name` | — | `db/session.py` |

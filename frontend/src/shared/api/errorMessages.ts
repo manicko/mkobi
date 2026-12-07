@@ -15,6 +15,10 @@ export const sharedErrorMessages: Record<ErrorCode, string> = {
   [ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT]: 'Dashboard data changed; refresh the dashboard',
   [ErrorCode.DASHBOARD_PACKAGE_QUERY_REQUIRED]:
     'This dashboard is package-bound; it must be read through the package query endpoint',
+  [ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED]:
+    'This dashboard has reached its chart limit; remove a chart before adding another',
+  [ErrorCode.DASHBOARD_CHART_LIMIT_DRIFT]:
+    'This dashboard holds more charts than the server currently supports; read charts individually and remove the excess',
   // General errors
   [ErrorCode.INTERNAL_ERROR]: 'Internal server error',
   [ErrorCode.SERVICE_UNAVAILABLE]: 'Service temporarily unavailable',

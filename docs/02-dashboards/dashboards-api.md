@@ -680,6 +680,16 @@ Two settings bound it (`src/mkobi/config.py`, `DataSettings`):
 | --- | --- | --- |
 | `DATA__MAX_ROWS_PER_GRAPH` | `2000` | Rows returned for one graph in one response. |
 | `DATA__MAX_ROWS_TOTAL` | `20000` | Rows returned across the whole dashboard response. |
+| `DATA__MAX_GRAPHS_PER_DASHBOARD` | `50` | Maximum number of charts one dashboard may hold. Bounds the all-graphs read's plan/subplan count and its per-request latency, and is enforced before a chart is created or imported. |
+
+**One page statement.** The filtered per-chart counts and the bounded rows are
+read by a single statement, so they come from the same snapshot. Each chart's
+allocation is derived in ascending `Graph.id` order from its true filtered count,
+its per-graph cap and the budget the preceding charts consumed; a chart holding
+fewer rows than its cap does not reserve the difference. A chart whose allocation
+is exhausted still appears, in its original position, with its true filtered
+`total_rows` and an empty `data` — no chart is dropped, and `rows_truncated` is
+always `total_rows > returned_rows`.
 
 **Derivation.** 20,000 rows × 3,402 B/row is roughly **68 MB** for one dashboard
 response, which leaves comfortable headroom inside the 1 GiB application limit.
@@ -748,6 +758,17 @@ exhausted — is itself stable across identical requests (DP-108). The server do
 only the number of rows is bounded. The client renders "Showing N of M" from
 the server's `returned_rows`/`total_rows`/`rows_truncated` fields (`DP-13-C`),
 not from any client-side count.
+
+**Chart ceiling and the drift refusal.** `DATA__MAX_GRAPHS_PER_DASHBOARD` bounds
+chart creation: both creation routes and package apply refuse a result above the
+ceiling with `409 DASHBOARD_CHART_LIMIT_EXCEEDED`. A dashboard that already holds
+more charts than the ceiling — externally drifted data — is refused on the
+all-graphs read with `500 DASHBOARD_CHART_LIMIT_DRIFT`, an RFC 9457 problem whose
+`details` carry `observed_at_least`, `ceiling` and a recovery hint. The refusal
+runs before any aggregate statement and does not list the charts. The
+single-graph read (`?graph_id=`) is never ceiling-checked: it, and graph
+management (`GET`/`DELETE /api/v1/graphs`), are the recovery paths until the
+excess charts are removed.
 
 ---
 

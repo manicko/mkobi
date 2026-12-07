@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
+from mkobi.config import get_config
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.graphs import Graph
@@ -264,6 +265,45 @@ class DashboardPackageService(IDashboardPackageService):
         if preview.requires_acknowledgement and not request.acknowledge_data_invalidation:
             raise AppException(code=ErrorCode.VALIDATION_ERROR,
                                detail="Data contract changed; acknowledge_data_invalidation is required")
+        # Chart ceiling, over GRAPH changes only, immediately after the preview:
+        # the resulting count is compared with the ceiling, never the delta. On an
+        # externally drifted dashboard the preview's ``creates - removes`` counts
+        # only mapped runtime ids, so the delta would undercount and the ceiling
+        # would be silently exceeded. The dashboard rebuild lock is already held
+        # by ``_target`` (or the create branch above), so the count and preview
+        # are stable. This position is before the create-dashboard branch, so a
+        # refusal creates no dashboard row, access grant or binding. A refresh
+        # with no GRAPH change has nothing to compare and is not refused.
+        graph_creates = sum(
+            1 for change in preview.changes
+            if change.entity == PackageEntityKind.GRAPH
+            and change.action == PackageDiffAction.CREATE
+        )
+        graph_removes = sum(
+            1 for change in preview.changes
+            if change.entity == PackageEntityKind.GRAPH
+            and change.action == PackageDiffAction.REMOVE
+        )
+        if graph_creates or graph_removes:
+            ceiling = get_config().data.max_graphs_per_dashboard
+            current = await self.graph_repo.count_by_dashboard_id(dashboard_id, db)
+            resulting = current + graph_creates - graph_removes
+            if resulting > ceiling:
+                raise AppException(
+                    code=ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED,
+                    detail=(
+                        f"Applying this package would leave the dashboard with "
+                        f"{resulting} charts, above the configured ceiling of "
+                        f"{ceiling}. Remove charts through graph management first."
+                    ),
+                    details={
+                        "current": current,
+                        "creates": graph_creates,
+                        "removes": graph_removes,
+                        "resulting": resulting,
+                        "ceiling": ceiling,
+                    },
+                )
         old = package_binding(dashboard.config) if dashboard else None
         state = package_data_state(dashboard.config) if dashboard else DashboardPackageDataState()
         if old and not preview.changes:

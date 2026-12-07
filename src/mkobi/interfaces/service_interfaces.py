@@ -5,7 +5,7 @@ Defines contracts for all services in the system.
 
 import abc
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 from collections.abc import AsyncIterable
 from uuid import UUID
 
@@ -473,6 +473,21 @@ class IFilterService(abc.ABC):
         pass
 
 
+class GraphAggregatePage(NamedTuple):
+    """One chart's served page: its truthful filtered total and bounded rows.
+
+    The route assembles the response from the graph metadata list and looks up
+    this record per chart, so a chart that kept no rows still carries its true
+    ``total_rows`` (allocation and truncation never change it) and its position
+    in the response.
+    """
+
+    total_rows: int
+    data: list[dict[str, int | float | str]]
+    metrics: list[str]
+    dimensions: list[str]
+
+
 class IDataService(abc.ABC):
     """Data service interface."""
 
@@ -529,12 +544,34 @@ class IDataService(abc.ABC):
         db: AsyncSession,
         max_rows: int,
         filters: dict[str, Any] | None = None,
+        *,
+        config_already_validated: bool = False,
     ) -> tuple[list[ProcessingResultData], int, list[str], list[str]]:
         """Get bounded aggregate rows plus the true total and served keys.
 
         Returns ``(records, total_rows, metric_keys, dimension_keys)``: the
         bounded records, the true untruncated row count, the served metric keys
-        and the served dimension keys.
+        and the served dimension keys. ``config_already_validated`` is route-only
+        and defaults to the guarded path.
+        """
+        pass
+
+    @abc.abstractmethod
+    async def get_dashboard_aggregated_page(
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        *,
+        per_graph_rows: int,
+        max_rows_total: int,
+        filters: dict[str, Any] | None = None,
+        graph_id: UUID | None = None,
+        config_already_validated: bool = False,
+    ) -> dict[UUID, GraphAggregatePage]:
+        """Read every chart's bounded page in one aggregate statement.
+
+        Returns one page per chart, keyed by chart id, carrying the true filtered
+        total and the rows the allocation kept.
         """
         pass
 
@@ -543,6 +580,8 @@ class IDataService(abc.ABC):
         self,
         dashboard_id: UUID,
         db: AsyncSession,
+        *,
+        config_already_validated: bool = False,
     ) -> int:
         """Return the dashboard-wide true aggregate row count."""
         pass

@@ -11,14 +11,16 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mkobi.config import get_config
 from mkobi.interfaces.repository_interfaces import IGraphRepository
 from mkobi.interfaces.service_interfaces import IGraphService
 from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
-from mkobi.models.enums import DashboardPermission, GraphType
+from mkobi.models.enums import DashboardPermission, ErrorCode, GraphType
 from mkobi.db.models import graphs as graph_model
 
 
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +82,16 @@ class GraphService(IGraphService):
     async def create(
         self, data: GraphCreate, db: AsyncSession
     ) -> GraphRead:
-        """Create new graph.
+        """Create new graph, refusing a dashboard already at its chart ceiling.
+
+        The ceiling is enforced here rather than at either public route: both
+        ``POST /api/v1/graphs`` and ``POST /api/v1/dashboards/{id}/graphs`` reach
+        this service, and ``guard.mutation`` has already taken the
+        transaction-scoped dashboard rebuild lock, so the count and the insert
+        cannot interleave with a competing creation. The check runs after
+        ``_validate_graph_data`` so a malformed request still answers 422 before
+        the 409 chart-limit refusal, and before the insert so a refused creation
+        writes nothing.
 
         Args:
             data: Graph creation data.
@@ -90,6 +101,9 @@ class GraphService(IGraphService):
             GraphRead: Created graph model.
 
         Raises:
+            AppException: 409 ``DASHBOARD_CHART_LIMIT_EXCEEDED`` when the
+                resulting chart count would exceed
+                ``data.max_graphs_per_dashboard``.
             ValueError: On incorrect data.
         """
         await self.guard.mutation(data.dashboard_id, db, DashboardPermission.EDIT)
@@ -97,6 +111,24 @@ class GraphService(IGraphService):
             "Creating graph: name=%s, dashboard_id=%s", data.name, data.dashboard_id
         )
         await self._validate_graph_data(data)
+
+        ceiling = get_config().data.max_graphs_per_dashboard
+        current = await self.graph_repo.count_by_dashboard_id(data.dashboard_id, db)
+        if current + 1 > ceiling:
+            logger.warning(
+                "Chart ceiling reached: dashboard_id=%s, current=%s, ceiling=%s",
+                data.dashboard_id,
+                current,
+                ceiling,
+            )
+            raise AppException(
+                code=ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED,
+                detail=(
+                    f"This dashboard already holds {current} of its {ceiling} "
+                    "supported charts. Remove a chart before adding another."
+                ),
+                details={"current": current, "ceiling": ceiling},
+            )
 
         graph_obj = await self.graph_repo.create(
             db,

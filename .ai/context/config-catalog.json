@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T18:59:59Z",
+  "generated_at": "2026-12-07T09:36:58Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -30,8 +30,7 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": [],
-      "reserved": true
+      "dependencies": []
     },
     {
       "group": "charts.layout",
@@ -41,8 +40,7 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": [],
-      "reserved": true
+      "dependencies": []
     },
     {
       "group": "charts.yoy",
@@ -52,8 +50,7 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": [],
-      "reserved": true
+      "dependencies": []
     },
     {
       "group": "charts.yoy.current_year_style",
@@ -63,8 +60,7 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": [],
-      "reserved": true
+      "dependencies": []
     },
     {
       "group": "charts.yoy.previous_year_style",
@@ -74,8 +70,7 @@
       "visibility": "internal",
       "restart": "process",
       "consumers": [],
-      "dependencies": [],
-      "reserved": true
+      "dependencies": []
     },
     {
       "group": "data",
@@ -212,7 +207,6 @@
         "services": [
           "app",
           "migrate",
-          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -251,7 +245,6 @@
         "services": [
           "app",
           "migrate",
-          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -428,7 +421,6 @@
       "concept": "charts.default_colors",
       "env": "CHARTS__DEFAULT_COLORS",
       "classification": "design",
-      "reserved": true,
       "type": "array<string>",
       "unit": "hex color",
       "default": [
@@ -466,7 +458,6 @@
       "concept": "charts.layout.margin",
       "env": "CHARTS__LAYOUT__MARGIN",
       "classification": "design",
-      "reserved": true,
       "type": "object",
       "unit": "text",
       "default": {
@@ -500,7 +491,6 @@
       "concept": "charts.layout.template",
       "env": "CHARTS__LAYOUT__TEMPLATE",
       "classification": "design",
-      "reserved": true,
       "type": "string",
       "unit": "text",
       "default": "plotly_white",
@@ -529,7 +519,6 @@
       "concept": "charts.yoy.current_year_style.line",
       "env": "CHARTS__YOY__CURRENT_YEAR_STYLE__LINE",
       "classification": "design",
-      "reserved": true,
       "type": "object",
       "unit": "text",
       "default": {
@@ -561,7 +550,6 @@
       "concept": "charts.yoy.previous_year_style.line",
       "env": "CHARTS__YOY__PREVIOUS_YEAR_STYLE__LINE",
       "classification": "design",
-      "reserved": true,
       "type": "object",
       "unit": "text",
       "default": {
@@ -618,7 +606,6 @@
         "services": [
           "app",
           "migrate",
-          "queue-metrics",
           "rq-worker"
         ],
         "files": [
@@ -740,6 +727,47 @@
       }
     },
     {
+      "concept": "data.max_graphs_per_dashboard",
+      "env": "DATA__MAX_GRAPHS_PER_DASHBOARD",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "charts",
+      "default": 50,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 1
+      },
+      "valid_range": ">= 1",
+      "visibility": "operator",
+      "owner": "mkobi.config.DataSettings",
+      "source": "src/mkobi/config.py#DataSettings.max_graphs_per_dashboard",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "data.max_rows_per_graph",
+        "data.max_rows_total"
+      ],
+      "consumers": [
+        "api/routes/data.py",
+        "services/graph_service.py",
+        "services/dashboard_package_service.py"
+      ],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
       "concept": "data.max_rows_per_graph",
       "env": "DATA__MAX_ROWS_PER_GRAPH",
       "classification": "operational",
@@ -764,6 +792,7 @@
       ],
       "dependencies": [],
       "consumers": [
+        "api/routes/data.py",
         "services/dashboard_query_service.py"
       ],
       "compose": {
@@ -802,6 +831,7 @@
         "data.max_rows_per_graph"
       ],
       "consumers": [
+        "api/routes/data.py",
         "services/dashboard_query_service.py"
       ],
       "compose": {
@@ -1450,7 +1480,6 @@
         "services": [
           "app",
           "migrate",
-          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate",
@@ -1552,7 +1581,6 @@
         "services": [
           "app",
           "migrate",
-          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -1624,7 +1652,6 @@
         "services": [
           "app",
           "migrate",
-          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -1664,8 +1691,6 @@
       "compose": {
         "services": [
           "app",
-          "migrate",
-          "queue-metrics",
           "rq-worker"
         ],
         "files": [
@@ -1701,8 +1726,6 @@
       "compose": {
         "services": [
           "app",
-          "migrate",
-          "queue-metrics",
           "rq-worker",
           "test-app"
         ],
@@ -2732,7 +2755,6 @@
       ],
       "compose": {
         "services": [
-          "queue-metrics",
           "rq-worker"
         ],
         "files": [
@@ -2770,7 +2792,6 @@
       "compose": {
         "services": [
           "app",
-          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -2843,7 +2864,6 @@
       "compose": {
         "services": [
           "app",
-          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -3085,46 +3105,6 @@
       }
     },
     {
-      "concept": "upload.data_volume_reserve_bytes",
-      "env": "UPLOAD__DATA_VOLUME_RESERVE_BYTES",
-      "classification": "operational",
-      "type": "integer",
-      "unit": "bytes",
-      "default": 4294967296,
-      "default_kind": "literal",
-      "default_expression": "",
-      "constraints": {
-        "ge": 0
-      },
-      "valid_range": ">= 0; 0 disables the free-space reserve",
-      "visibility": "operator",
-      "owner": "mkobi.config.UploadSettings",
-      "source": "src/mkobi/config.py#UploadSettings.data_volume_reserve_bytes",
-      "restart": "service",
-      "sources": [
-        "environment",
-        ".env",
-        "constructor",
-        "code_default"
-      ],
-      "dependencies": [
-        "upload.temp_dir"
-      ],
-      "consumers": [
-        "utils/staging_capacity.py",
-        "api/routes/upload.py",
-        "services/ingestion_batch_service.py"
-      ],
-      "compose": {
-        "services": [
-          "app"
-        ],
-        "files": [
-          "docker/docker-compose.yml"
-        ]
-      }
-    },
-    {
       "concept": "upload.lazy_threshold_mb",
       "env": "UPLOAD__LAZY_THRESHOLD_MB",
       "classification": "operational",
@@ -3152,40 +3132,6 @@
       "compose": {
         "services": [
           "rq-worker"
-        ],
-        "files": [
-          "docker/docker-compose.yml"
-        ]
-      }
-    },
-    {
-      "concept": "upload.legacy_delivery_cohort_started_at",
-      "env": "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT",
-      "classification": "operational",
-      "type": "datetime (optional)",
-      "unit": "timestamp",
-      "default": null,
-      "default_kind": "literal",
-      "default_expression": "",
-      "constraints": {},
-      "valid_range": "ISO-8601 timestamp with an explicit timezone offset (for example 2026-12-01T00:00:00Z); unset or empty disables automatic settlement of abandoned legacy deliveries",
-      "visibility": "operator",
-      "owner": "mkobi.config.UploadSettings",
-      "source": "src/mkobi/config.py#UploadSettings.legacy_delivery_cohort_started_at",
-      "restart": "service",
-      "sources": [
-        "environment",
-        ".env",
-        "constructor",
-        "code_default"
-      ],
-      "dependencies": [],
-      "consumers": [
-        "workers/data_worker.py"
-      ],
-      "compose": {
-        "services": [
-          "app"
         ],
         "files": [
           "docker/docker-compose.yml"
@@ -3233,116 +3179,6 @@
       }
     },
     {
-      "concept": "upload.spool_capacity_bytes",
-      "env": "UPLOAD__SPOOL_CAPACITY_BYTES",
-      "classification": "operational",
-      "type": "integer",
-      "unit": "bytes",
-      "default": 268435456,
-      "default_kind": "literal",
-      "default_expression": "",
-      "constraints": {
-        "gt": 0
-      },
-      "valid_range": ">= spool_parser_slots x (max_file_size_mb MiB + MULTIPART_PART_OVERHEAD_BYTES); checked by validate_spool_capacity when a spool is declared",
-      "visibility": "operator",
-      "owner": "mkobi.config.UploadSettings",
-      "source": "src/mkobi/config.py#UploadSettings.spool_capacity_bytes",
-      "restart": "service",
-      "sources": [
-        "environment",
-        ".env",
-        "constructor",
-        "code_default"
-      ],
-      "dependencies": [
-        "upload.spool_parser_slots",
-        "upload.max_file_size_mb"
-      ],
-      "consumers": [],
-      "compose": {
-        "services": [
-          "app"
-        ],
-        "files": [
-          "docker/docker-compose.b07.override.yml",
-          "docker/docker-compose.yml"
-        ]
-      }
-    },
-    {
-      "concept": "upload.spool_dir",
-      "env": "UPLOAD__SPOOL_DIR",
-      "classification": "infrastructure",
-      "type": "string (optional)",
-      "unit": "path",
-      "default": null,
-      "default_kind": "literal",
-      "default_expression": "",
-      "constraints": {},
-      "valid_range": "\u2014",
-      "visibility": "operator",
-      "owner": "mkobi.config.UploadSettings",
-      "source": "src/mkobi/config.py#UploadSettings.spool_dir",
-      "restart": "service",
-      "sources": [
-        "environment",
-        ".env",
-        "constructor",
-        "code_default"
-      ],
-      "dependencies": [
-        "upload.spool_capacity_bytes"
-      ],
-      "consumers": [],
-      "compose": {
-        "services": [
-          "app"
-        ],
-        "files": [
-          "docker/docker-compose.b07.override.yml",
-          "docker/docker-compose.yml"
-        ]
-      }
-    },
-    {
-      "concept": "upload.spool_parser_slots",
-      "env": "UPLOAD__SPOOL_PARSER_SLOTS",
-      "classification": "operational",
-      "type": "integer",
-      "unit": "slots",
-      "default": 2,
-      "default_kind": "literal",
-      "default_expression": "",
-      "constraints": {
-        "ge": 1
-      },
-      "valid_range": ">= 1",
-      "visibility": "operator",
-      "owner": "mkobi.config.UploadSettings",
-      "source": "src/mkobi/config.py#UploadSettings.spool_parser_slots",
-      "restart": "service",
-      "sources": [
-        "environment",
-        ".env",
-        "constructor",
-        "code_default"
-      ],
-      "dependencies": [
-        "upload.max_file_size_mb",
-        "upload.spool_capacity_bytes"
-      ],
-      "consumers": [],
-      "compose": {
-        "services": [
-          "app"
-        ],
-        "files": [
-          "docker/docker-compose.yml"
-        ]
-      }
-    },
-    {
       "concept": "upload.temp_dir",
       "env": "UPLOAD__TEMP_DIR",
       "classification": "infrastructure",
@@ -3365,7 +3201,6 @@
       ],
       "dependencies": [],
       "consumers": [
-        "api/routes/upload.py",
         "services/file_cleanup.py",
         "workers/ingestion_batch_worker.py"
       ],
@@ -3373,7 +3208,6 @@
         "services": [
           "app",
           "migrate",
-          "queue-metrics",
           "rq-worker"
         ],
         "files": [
@@ -3459,7 +3293,7 @@
       "reason": "Read-only aliases of upload.temp_dir, upload.lazy_threshold_mb and logging.level / logging.log_file; the field record is authoritative."
     },
     {
-      "concept": "Settings internal predicates (has_finite_lock_wait, requires_production_guards)",
+      "concept": "Settings internal predicates (has_finite_lock_wait, _requires_production_guards)",
       "classification": "internal",
       "owner": "mkobi.config",
       "source": "src/mkobi/config.py",

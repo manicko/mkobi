@@ -55,7 +55,7 @@ async def test_namespaced_grouping_and_option_extraction(package_env):
         assert sorted(legacy_records, key=lambda row: row["dims"][column]) == sorted(records, key=lambda row: row["dims"][column])
 
 
-@pytest.mark.parametrize("read", ["aggregates", "bounded", "count", "metrics", "dimensions", "validate", "options"])
+@pytest.mark.parametrize("read", ["aggregates", "bounded", "page", "count", "metrics", "dimensions", "validate", "options"])
 async def test_incompatible_data_is_refused_before_repository_reads(package_env, read):
     maker, _, service = package_env
     result = await activate(package_env)
@@ -71,6 +71,10 @@ async def test_incompatible_data_is_refused_before_repository_reads(package_env,
                 await data.get_aggregated_data(dashboard.id, graph_id, db)
             elif read == "bounded":
                 await data.get_bounded_aggregated_data(dashboard.id, graph_id, db, 10)
+            elif read == "page":
+                await data.get_dashboard_aggregated_page(
+                    dashboard.id, db, per_graph_rows=10, max_rows_total=10
+                )
             elif read == "count":
                 await data.count_dashboard_aggregated_data(dashboard.id, db)
             elif read == "metrics":

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { getErrorMessage, sharedErrorMessages } from '../errorMessages'
+import { getErrorMessage, sharedErrorMessages, DEFAULT_ERROR_MESSAGE } from '../errorMessages'
 import { ErrorCode } from '../../types/enums'
 
 const unknownWireCode = 'UNRECOGNIZED_UPLOAD_STATUS' as ErrorCode
@@ -45,6 +45,18 @@ describe('getErrorMessage', () => {
 
   it('uses the default message for an unknown wire code without detail', () => {
     expect(getErrorMessage(unknownWireCode)).toBe('An error occurred')
+  })
+
+  it('serves a user-visible sentence for every chart limit code', () => {
+    const exceeded = getErrorMessage(ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED)
+    const drift = getErrorMessage(ErrorCode.DASHBOARD_CHART_LIMIT_DRIFT)
+
+    expect(exceeded).toBe(sharedErrorMessages[ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED])
+    expect(drift).toBe(sharedErrorMessages[ErrorCode.DASHBOARD_CHART_LIMIT_DRIFT])
+    expect(exceeded).toMatch(/chart limit/i)
+    expect(drift).toMatch(/charts/i)
+    expect(exceeded).not.toBe(DEFAULT_ERROR_MESSAGE)
+    expect(drift).not.toBe(DEFAULT_ERROR_MESSAGE)
   })
 })
 

@@ -1677,7 +1677,10 @@ class DataSettings(BaseModel):
         ge=0,
         json_schema_extra=setting_field_metadata({
             "unit": "rows",
-            "consumers": ("services/dashboard_query_service.py",),
+            "consumers": (
+                "api/routes/data.py",
+                "services/dashboard_query_service.py",
+            ),
         }),
     )
     # Maximum rows returned across the whole dashboard response.
@@ -1687,7 +1690,36 @@ class DataSettings(BaseModel):
         json_schema_extra=setting_field_metadata({
             "unit": "rows",
             "dependencies": ("data.max_rows_per_graph",),
-            "consumers": ("services/dashboard_query_service.py",),
+            "consumers": (
+                "api/routes/data.py",
+                "services/dashboard_query_service.py",
+            ),
+        }),
+    )
+    # Maximum number of charts one dashboard may hold. The all-graphs read runs
+    # one bounded row subplan per chart inside one statement, so this cap bounds
+    # the plan and subplan count **and** the per-request latency together, not
+    # only the payload (the row caps above bound the payload). A dashboard that
+    # already holds more charts than this - externally drifted data - is refused
+    # on the all-graphs read and can still be read one chart at a time. The
+    # default leaves headroom above the largest packaged inventory while keeping
+    # 1, 25 and 50 as distinct acceptance measurements; a deployment may raise or
+    # lower it after censusing the stored chart counts, but the value must stay at
+    # or above the census maximum or existing dashboards become unreadable.
+    max_graphs_per_dashboard: int = Field(
+        default=50,
+        ge=1,
+        json_schema_extra=setting_field_metadata({
+            "unit": "charts",
+            "dependencies": (
+                "data.max_rows_per_graph",
+                "data.max_rows_total",
+            ),
+            "consumers": (
+                "api/routes/data.py",
+                "services/graph_service.py",
+                "services/dashboard_package_service.py",
+            ),
         }),
     )
     # Per-dimension ceiling on the bounded APPEND filter-value read (DP-109).

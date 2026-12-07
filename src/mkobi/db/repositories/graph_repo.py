@@ -8,7 +8,7 @@ import logging
 from uuid import UUID
 from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
@@ -374,5 +374,34 @@ class GraphRepository(IGraphRepository):
         except SQLAlchemyError as e:
             logger.error(
                 "Error getting graph by name and dashboard: %s", e
+            )
+            raise
+
+    async def count_by_dashboard_id(
+        self, dashboard_id: UUID, db: AsyncSession
+    ) -> int:
+        """Return the number of graphs stored for one dashboard.
+
+        A single ``COUNT(*)`` over ``graphs``, used by the chart-count ceiling at
+        the creation seams. It is a column-only aggregate, so it never hydrates a
+        graph entity or any relationship.
+
+        Args:
+            dashboard_id: Dashboard identifier.
+            db: Async database session.
+
+        Returns:
+            int: The number of stored graphs owned by the dashboard.
+        """
+        try:
+            result = await db.execute(
+                select(func.count())
+                .select_from(graph_model.Graph)
+                .where(graph_model.Graph.dashboard_id == dashboard_id)
+            )
+            return int(result.scalar_one())
+        except SQLAlchemyError as e:
+            logger.error(
+                "Error counting graphs dashboard_id=%s: %s", dashboard_id, e
             )
             raise

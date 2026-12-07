@@ -178,6 +178,7 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | `3.0` | seconds | service | app |
 | `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | `data.managed_query_timeout_seconds` | `30` | seconds | service | app |
 | `DATA__MAX_FILTER_DIM_VALUES` | `data.max_filter_dim_values` | `10000` | values | service | rq-worker |
+| `DATA__MAX_GRAPHS_PER_DASHBOARD` | `data.max_graphs_per_dashboard` | `50` | charts | service | app |
 | `DATA__MAX_ROWS_PER_GRAPH` | `data.max_rows_per_graph` | `2000` | rows | service | app |
 | `DATA__MAX_ROWS_TOTAL` | `data.max_rows_total` | `20000` | rows | service | app |
 | `DATABASE__ADMIN_PASSWORD` | `database.admin_password` | [redacted] | secret | service | app, rq-worker, test-app, test-migrate |

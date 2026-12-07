@@ -385,6 +385,27 @@ class IAggregatedDataRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
+    async def get_dashboard_page(
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        *,
+        per_graph_rows: int,
+        max_rows_total: int,
+        filters: dict[str, Any] | None = None,
+        graph_id: UUID | None = None,
+    ) -> list[Any]:
+        """Read one bounded page for every chart of a dashboard in one statement.
+
+        Returns a flat rowset of ``graph_id``, ``total``, ``allocation``, ``id``,
+        ``dims`` and ``metrics`` labels, ordered by ``graph_id`` then ``id``. One
+        row exists per kept aggregate row, plus one null-row per chart that kept
+        none, so every chart's true filtered total and allocation reach the
+        caller even at a zero allocation.
+        """
+        pass
+
+    @abc.abstractmethod
     async def delete_by_graph_id(
         self,
         graph_id: UUID,
@@ -518,6 +539,13 @@ class IGraphRepository(IRepository):
         self, name: str, dashboard_id: UUID, db: AsyncSession
     ) -> Any | None:
         """Get graph by name and dashboard ID."""
+        pass
+
+    @abc.abstractmethod
+    async def count_by_dashboard_id(
+        self, dashboard_id: UUID, db: AsyncSession
+    ) -> int:
+        """Return the number of graphs stored for one dashboard."""
         pass
 
 

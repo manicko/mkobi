@@ -295,10 +295,12 @@ services:
       MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_STATEMENT_TIMEOUT_SECONDS:-30}"
       MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS: "${MANAGED_BATCH__DB_LOCK_TIMEOUT_SECONDS:-5}"
       MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS: "${MANAGED_BATCH__LEASE_SAFETY_MARGIN_SECONDS:-10}"
-      # Managed-query read policy, read by services/dashboard_query_service.py
-      # and api/routes/data.py.
+      # Managed-query read policy and the dashboard chart ceiling, read by
+      # services/dashboard_query_service.py, api/routes/data.py,
+      # services/graph_service.py and services/dashboard_package_service.py.
       DATA__MAX_ROWS_PER_GRAPH: "${DATA__MAX_ROWS_PER_GRAPH:-2000}"
       DATA__MAX_ROWS_TOTAL: "${DATA__MAX_ROWS_TOTAL:-20000}"
+      DATA__MAX_GRAPHS_PER_DASHBOARD: "${DATA__MAX_GRAPHS_PER_DASHBOARD:-50}"
       DATA__MANAGED_QUERY_TIMEOUT_SECONDS: "${DATA__MANAGED_QUERY_TIMEOUT_SECONDS:-30}"
       DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS: "${DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS:-3.0}"
       # AUTO_MIGRATE removed - migrations handled by dedicated migrate service

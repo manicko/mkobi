@@ -20,7 +20,11 @@ from mkobi.interfaces.repository_interfaces import (
     IGraphRepository,
     IProcessingLogRepository,
 )
-from mkobi.interfaces.service_interfaces import IDataService, IProcessingConfigService
+from mkobi.interfaces.service_interfaces import (
+    GraphAggregatePage,
+    IDataService,
+    IProcessingConfigService,
+)
 from mkobi.models.data import ProcessingResultData, ProcessingResult, ProcessingStatusResponse, UploadResponse
 from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, ProcessingStatus, UploadMode
 from mkobi.services.managed_dashboard_guard import (
@@ -301,6 +305,8 @@ class DataService(IDataService):
         db: AsyncSession,
         max_rows: int,
         filters: dict[str, Any] | None = None,
+        *,
+        config_already_validated: bool = False,
     ) -> tuple[list[ProcessingResultData], int, list[str], list[str]]:
         """Get at most ``max_rows`` aggregate rows plus the true total.
 
@@ -309,19 +315,29 @@ class DataService(IDataService):
         length of the bounded page. Both queries share one predicate set, so the
         count cannot disagree with the rows.
 
+        ``config_already_validated`` is **route-only**: the HTTP route already
+        reads the dashboard config once through ``validate_filter_values``
+        (which applies ``assert_readable_configuration``), so the all-graphs
+        read passes ``True`` to avoid re-issuing the same scalar read per chart.
+        The default is the guarded path: every other caller still refuses an
+        incompatible dashboard before touching the repository, which is what the
+        managed-package boundary tests pin.
+
         Args:
             dashboard_id: Dashboard identifier.
             graph_id: Graph identifier.
             db: Async database session.
             max_rows: Hard ceiling on returned rows.
             filters: Optional filters for JSONB field dims.
+            config_already_validated: Route-only bypass of the readability read.
 
         Returns:
             tuple[list[ProcessingResultData], int, list[str], list[str]]: the
             bounded records, the true untruncated row count, the served metric
             keys, and the served dimension keys -- in that order.
         """
-        await self.guard.readable(dashboard_id, db)
+        if not config_already_validated:
+            await self.guard.readable(dashboard_id, db)
         records = await self.agg_repo.get_by_graph_id_limited(
             graph_id, db, max_rows, dashboard_id=dashboard_id, filters=filters,
         )
@@ -338,13 +354,89 @@ class DataService(IDataService):
         metric_keys, dimension_keys = _served_row_keys(records)
         return results, total_rows, metric_keys, dimension_keys
 
+    async def get_dashboard_aggregated_page(
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        *,
+        per_graph_rows: int,
+        max_rows_total: int,
+        filters: dict[str, Any] | None = None,
+        graph_id: UUID | None = None,
+        config_already_validated: bool = False,
+    ) -> dict[UUID, GraphAggregatePage]:
+        """Read every chart's bounded page in one aggregate statement.
+
+        Delegates the single CTE statement to
+        :meth:`~mkobi.db.repositories.aggregated_data_repo.AggregatedDataRepository.get_dashboard_page`
+        and groups its flat rowset in Python: one :class:`GraphAggregatePage`
+        per chart the statement returned, in ``Graph.id`` order, each carrying
+        the true filtered total (even at a zero allocation) and the rows the
+        allocation kept. The served ``metrics``/``dimensions`` keep first-seen
+        order over the served page.
+
+        ``config_already_validated`` is **route-only**, as on
+        :meth:`get_bounded_aggregated_data`; the default is the guarded path.
+
+        Args:
+            dashboard_id: Dashboard identifier.
+            db: Async database session.
+            per_graph_rows: Per-chart row cap.
+            max_rows_total: Shared row budget across the returned page.
+            filters: Optional filters for JSONB field dims.
+            graph_id: Optional single chart to read.
+            config_already_validated: Route-only bypass of the readability read.
+
+        Returns:
+            dict[UUID, GraphAggregatePage]: Pages keyed by chart id.
+        """
+        if not config_already_validated:
+            await self.guard.readable(dashboard_id, db)
+        rows = await self.agg_repo.get_dashboard_page(
+            dashboard_id,
+            db,
+            per_graph_rows=per_graph_rows,
+            max_rows_total=max_rows_total,
+            filters=filters,
+            graph_id=graph_id,
+        )
+        totals: dict[UUID, int] = {}
+        kept_rows: dict[UUID, list[Any]] = {}
+        for row in rows:
+            totals[row.graph_id] = int(row.total)
+            if row.id is not None:
+                kept_rows.setdefault(row.graph_id, []).append(row)
+
+        pages: dict[UUID, GraphAggregatePage] = {}
+        for page_graph_id, total_rows in totals.items():
+            served = kept_rows.get(page_graph_id, [])
+            metric_keys, dimension_keys = _served_row_keys(served)
+            pages[page_graph_id] = GraphAggregatePage(
+                total_rows=total_rows,
+                data=[
+                    {**(record.dims or {}), **(record.metrics or {})}
+                    for record in served
+                ],
+                metrics=metric_keys,
+                dimensions=dimension_keys,
+            )
+        return pages
+
     async def count_dashboard_aggregated_data(
         self,
         dashboard_id: UUID,
         db: AsyncSession,
+        *,
+        config_already_validated: bool = False,
     ) -> int:
-        """Return the dashboard-wide true, untruncated aggregate row count."""
-        await self.guard.readable(dashboard_id, db)
+        """Return the dashboard-wide true, untruncated aggregate row count.
+
+        The top-level total is the dashboard's **unfiltered** stored row count on
+        every response shape; ``config_already_validated`` is the same route-only
+        bypass described on :meth:`get_bounded_aggregated_data`.
+        """
+        if not config_already_validated:
+            await self.guard.readable(dashboard_id, db)
         return await self.agg_repo.count_by_dashboard_id(dashboard_id, db)
 
     async def dashboard_config(

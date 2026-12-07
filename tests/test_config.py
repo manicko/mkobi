@@ -4457,6 +4457,44 @@ class TestConfigurationCatalogArtifacts:
             "'uv run --no-sync python .ai/tools/generate_config_catalog.py'"
         )
 
+    def test_dashboard_chart_ceiling_is_catalogued_and_projected(self) -> None:
+        """The chart ceiling is catalogued with its consumers and projection."""
+        generator = _load_catalog_generator()
+        catalog = generator.build_catalog()
+        record = next(
+            item for item in catalog["settings"]
+            if item["concept"] == "data.max_graphs_per_dashboard"
+        )
+
+        assert record["env"] == "DATA__MAX_GRAPHS_PER_DASHBOARD"
+        assert record["default"] == 50
+        assert record["constraints"] == {"ge": 1}
+        assert record["restart"] == "service"
+        assert record["compose"]["services"] == ["app"]
+        assert set(record["dependencies"]) == {
+            "data.max_rows_per_graph",
+            "data.max_rows_total",
+        }
+        assert record["consumers"] == [
+            "api/routes/data.py",
+            "services/graph_service.py",
+            "services/dashboard_package_service.py",
+        ]
+
+        # The row-cap consumer lists gain the route additively; the managed-query
+        # service stays a real consumer.
+        for concept in ("data.max_rows_per_graph", "data.max_rows_total"):
+            consumers = next(
+                item["consumers"] for item in catalog["settings"]
+                if item["concept"] == concept
+            )
+            assert "api/routes/data.py" in consumers
+            assert "services/dashboard_query_service.py" in consumers
+
+        from mkobi.config import DataSettings
+
+        assert DataSettings().max_graphs_per_dashboard == 50
+
     def test_check_mode_fails_on_drift_and_writes_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

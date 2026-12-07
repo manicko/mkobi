@@ -48,12 +48,13 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, literal, null, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, noload
 
 from mkobi.db.models import aggregated_data as aggregated_data_model
+from mkobi.db.models import graphs as graph_model
 from mkobi.interfaces.repository_interfaces import IAggregatedDataRepository
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.dimension_identity import render_dimension_scalar
@@ -234,16 +235,21 @@ class AggregatedDataRepository(IAggregatedDataRepository):
             )
             raise
     @staticmethod
-    def _graph_filter_conditions(
-        graph_id: UUID,
+    def _dashboard_filter_conditions(
         dashboard_id: UUID | None,
         filters: dict[str, Any] | None,
+        *,
+        graph_id: UUID | None = None,
     ) -> list[Any]:
-        """Build the shared WHERE conditions for a graph's aggregate read/count.
+        """Build the shared dashboard-scoped WHERE conditions for aggregate rows.
 
-        Both the bounded row select and its ``COUNT(*)`` companion filter on the
-        same predicates, so the reported total can never disagree with the rows
-        the same request is allowed to return.
+        This is the single predicate builder behind every filtered aggregate
+        read: the dashboard-scoped grouped count, the bounded per-graph page
+        statement and the per-graph count/read methods all construct their
+        conditions here, so the grouped totals can never disagree with the rows
+        the same request is allowed to return. ``dashboard_id`` scopes the rows
+        to one dashboard when supplied; ``graph_id`` narrows the predicate to one
+        chart when supplied.
 
         Every filter value is rendered **first**, through the same
         :func:`mkobi.utils.dimension_identity.render_dimension_scalar` the write
@@ -277,19 +283,21 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         category.
 
         Args:
-            graph_id: Graph identifier (UUID).
-            dashboard_id: Optional dashboard identifier for additional filtering.
+            dashboard_id: Optional dashboard identifier.
             filters: Optional dictionary of filters for JSONB field dims.
+            graph_id: Optional graph identifier to narrow the predicate.
 
         Returns:
             list[Any]: SQLAlchemy boolean expressions to pass to ``where``.
         """
-        conditions: list[Any] = [
-            aggregated_data_model.AggregatedData.graph_id == graph_id
-        ]
+        conditions: list[Any] = []
         if dashboard_id is not None:
             conditions.append(
                 aggregated_data_model.AggregatedData.dashboard_id == dashboard_id
+            )
+        if graph_id is not None:
+            conditions.append(
+                aggregated_data_model.AggregatedData.graph_id == graph_id
             )
         if filters:
             for key, value in filters.items():
@@ -315,6 +323,32 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                     else:
                         conditions.append(value_expr == rendered_value)
         return conditions
+
+    @staticmethod
+    def _graph_filter_conditions(
+        graph_id: UUID,
+        dashboard_id: UUID | None,
+        filters: dict[str, Any] | None,
+    ) -> list[Any]:
+        """Build the shared WHERE conditions for a graph's aggregate read/count.
+
+        The bounded row select and its ``COUNT(*)`` companion filter on the same
+        predicates, so the reported total can never disagree with the rows the
+        same request is allowed to return. The dashboard/filter predicate is the
+        single :meth:`_dashboard_filter_conditions` builder, so the grouped
+        all-graphs count and every per-graph read share one predicate text.
+
+        Args:
+            graph_id: Graph identifier (UUID).
+            dashboard_id: Optional dashboard identifier for additional filtering.
+            filters: Optional dictionary of filters for JSONB field dims.
+
+        Returns:
+            list[Any]: SQLAlchemy boolean expressions to pass to ``where``.
+        """
+        return AggregatedDataRepository._dashboard_filter_conditions(
+            dashboard_id, filters, graph_id=graph_id
+        )
 
     async def get_by_graph_id(
         self,
@@ -483,6 +517,234 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 e,
             )
             raise
+    async def get_dashboard_page(
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        *,
+        per_graph_rows: int,
+        max_rows_total: int,
+        filters: dict[str, Any] | None = None,
+        graph_id: UUID | None = None,
+    ) -> list[Any]:
+        """Read one bounded page for every chart of a dashboard in one statement.
+
+        The page is a single CTE statement so the grouped filtered counts and the
+        rows they bound come from **one snapshot**: under ``READ COMMITTED`` two
+        statements take two snapshots, and a total from one snapshot bounding
+        rows from another is exactly the skew this shape removes. The statement:
+
+        1. ``counted`` groups the dashboard's filtered rows per ``graph_id``, using
+           :meth:`_dashboard_filter_conditions` -- the same predicate the
+           per-graph reads use, so a total can never disagree with its rows;
+        2. ``graph_totals`` left-joins every graph of the dashboard (ordered by
+           ``Graph.id``, i.e. uuid byte order) onto those counts, so a chart with
+           no stored rows still contributes ``total = 0``;
+        3. ``allocated`` derives each chart's allocation with window functions in
+           ``Graph.id`` order:
+           ``allocation = greatest(0, least(per_graph, max_total - sum(least(total, per_graph)) over preceding rows))``.
+           Consumption is the allocated-and-returned bound (``least(total, cap)``),
+           never the bare cap, so a chart holding fewer rows than its cap does not
+           reserve the difference. ``greatest(0, ...)`` makes a negative
+           allocation unrepresentable;
+        4. one materialised ``numbered_rows`` CTE numbers each chart's filtered
+           rows by ``id`` with ``row_number() over (partition by graph_id order
+           by id)``. The bound is ``row_number <= allocation`` -- there is **no
+           ``LIMIT``** anywhere in this statement (PostgreSQL rejects a variable
+           in ``LIMIT``). Materialising the window is what keeps the whole
+           dashboard slice sorted **once** instead of once per chart;
+        5. two disjoint branches in one statement: kept rows join the numbered set
+           on ``graph_id`` and the row bound; charts that keep nothing (a zero
+           allocation or zero filtered rows) contribute one metadata-only row
+           carrying their true ``total`` and ``allocation``. Every chart appears,
+           with no ``ON``-clause pruning claimed: the numbered set is scanned
+           per positive-allocation chart and only the row predicate removes rows.
+
+        The flat rowset (``graph_id``, ``total``, ``allocation``, ``id``,
+        ``dims``, ``metrics``) lets the service group in Python and keep the
+        numeric JSON types exactly as stored; no JSON aggregation is involved.
+        Orphan aggregate rows whose ``graph_id`` is not a graph of this dashboard
+        appear in ``counted`` but join no ``graph_totals`` row, so they are
+        ignored by the page (the dashboard-wide unfiltered total still counts
+        them, as it always has).
+
+        Args:
+            dashboard_id: Dashboard identifier.
+            db: Async database session.
+            per_graph_rows: Per-chart row cap (``data.max_rows_per_graph``).
+            max_rows_total: Shared row budget across the returned page.
+            filters: Optional dictionary of filters for JSONB field dims.
+            graph_id: Optional single chart to read instead of the whole dashboard.
+
+        Returns:
+            list[Any]: Flat result rows ordered by ``graph_id`` then ``id``.
+        """
+        statement = self.dashboard_page_statement(
+            dashboard_id=dashboard_id,
+            per_graph_rows=per_graph_rows,
+            max_rows_total=max_rows_total,
+            filters=filters,
+            graph_id=graph_id,
+        )
+        try:
+            result = await db.execute(statement)
+            rows = list(result.all())
+            logger.info(
+                "Aggregate page retrieved: dashboard_id=%s, graphs=%s, rows=%s",
+                dashboard_id,
+                len({row.graph_id for row in rows}),
+                len(rows),
+            )
+            return rows
+        except SQLAlchemyError as e:
+            logger.error(
+                "Error reading aggregate page dashboard_id=%s: %s",
+                dashboard_id,
+                e,
+            )
+            raise
+
+    @staticmethod
+    def dashboard_page_statement(
+        *,
+        dashboard_id: UUID,
+        per_graph_rows: int,
+        max_rows_total: int,
+        filters: dict[str, Any] | None = None,
+        graph_id: UUID | None = None,
+    ) -> Any:
+        """Build the single bounded page statement described on the read method.
+
+        Kept separate so plan-shape assertions and ``EXPLAIN (ANALYZE, BUFFERS)``
+        evidence compile exactly the statement the read executes. It has no
+        ``LIMIT`` anywhere and bounds rows with ``row_number <= allocation``.
+        """
+        model = aggregated_data_model.AggregatedData
+        graph = graph_model.Graph
+
+        counted = (
+            select(model.graph_id.label("graph_id"), func.count().label("total"))
+            .where(
+                *AggregatedDataRepository._dashboard_filter_conditions(
+                    dashboard_id, filters, graph_id=graph_id
+                )
+            )
+            .group_by(model.graph_id)
+            .cte("counted")
+        )
+
+        totals_query = (
+            select(
+                graph.id.label("graph_id"),
+                func.coalesce(counted.c.total, literal(0)).label("total"),
+            )
+            .select_from(
+                graph_model.Graph.__table__.outerjoin(
+                    counted, counted.c.graph_id == graph.id
+                )
+            )
+            .where(graph.dashboard_id == dashboard_id)
+        )
+        if graph_id is not None:
+            totals_query = totals_query.where(graph.id == graph_id)
+        graph_totals = totals_query.cte("graph_totals")
+
+        consumed = func.coalesce(
+            func.sum(
+                func.least(graph_totals.c.total, literal(per_graph_rows))
+            ).over(
+                order_by=graph_totals.c.graph_id,
+                rows=(None, -1),
+            ),
+            literal(0),
+        )
+        allocated = select(
+            graph_totals.c.graph_id.label("graph_id"),
+            graph_totals.c.total.label("total"),
+            func.greatest(
+                literal(0),
+                func.least(
+                    literal(per_graph_rows),
+                    literal(max_rows_total) - consumed,
+                ),
+            ).label("allocation"),
+        ).cte("allocated")
+
+        numbered_rows = (
+            select(
+                model.graph_id.label("graph_id"),
+                model.id.label("id"),
+                model.dims.label("dims"),
+                model.metrics.label("metrics"),
+                func.row_number()
+                .over(partition_by=model.graph_id, order_by=model.id)
+                .label("row_number"),
+            )
+            .where(
+                *AggregatedDataRepository._dashboard_filter_conditions(
+                    dashboard_id, filters
+                )
+            )
+            .cte("numbered_rows")
+            # PostgreSQL materialises the window once instead of re-running it
+            # per outer chart; without this fence the planner pulls the window
+            # into the join and sorts the whole dashboard slice per chart.
+            .prefix_with("MATERIALIZED")
+        )
+
+        # Two disjoint branches in one statement (D7's escalation option): kept
+        # rows join the materialised numbered set on ``graph_id`` once; charts
+        # that keep nothing (zero allocation or zero filtered rows) contribute a
+        # single metadata-only row. An inner join here lets the planner reuse the
+        # numbered set instead of re-scanning it per chart.
+        kept = (
+            select(
+                allocated.c.graph_id.label("graph_id"),
+                allocated.c.total.label("total"),
+                allocated.c.allocation.label("allocation"),
+                numbered_rows.c.id.label("id"),
+                numbered_rows.c.dims.label("dims"),
+                numbered_rows.c.metrics.label("metrics"),
+            )
+            .select_from(
+                allocated.join(
+                    numbered_rows,
+                    numbered_rows.c.graph_id == allocated.c.graph_id,
+                )
+            )
+            .where(
+                allocated.c.allocation > literal(0),
+                allocated.c.total > literal(0),
+                numbered_rows.c.row_number <= allocated.c.allocation,
+            )
+        )
+        degenerate = select(
+            allocated.c.graph_id.label("graph_id"),
+            allocated.c.total.label("total"),
+            allocated.c.allocation.label("allocation"),
+            null().label("id"),
+            null().label("dims"),
+            null().label("metrics"),
+        ).where(
+            or_(
+                allocated.c.allocation == literal(0),
+                allocated.c.total == literal(0),
+            )
+        )
+
+        page = union_all(kept, degenerate).subquery("page")
+        return (
+            select(
+                page.c.graph_id,
+                page.c.total,
+                page.c.allocation,
+                page.c.id,
+                page.c.dims,
+                page.c.metrics,
+            )
+            .order_by(page.c.graph_id, page.c.id)
+        )
+
     async def delete_by_graph_id(
         self,
         graph_id: UUID,
