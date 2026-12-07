@@ -3,7 +3,14 @@
 The shared ``app_data`` volume holds uploads, logs and temporary files, but
 nothing used to admit against its free space: an upload could be accepted and
 then fail mid-write with ``ENOSPC``. This module adds one bounded preflight that
-both multipart admission paths call before a request body is written to disk.
+both multipart admission paths call before they admit an upload into the
+application's upload directory.
+
+Scope: the check measures free space on the filesystem that holds the configured
+upload directory and guards application-directory admission. It does not bound
+the multipart body spool: FastAPI/Starlette spools the body to ``TMPDIR``
+before the route runs, so a spool that fills its filesystem surfaces as
+``ENOSPC`` mid-request until the ASGI request bound (plan 07) lands.
 
 Two numbers are involved and they are deliberately separate:
 
@@ -86,6 +93,11 @@ def require_storage_headroom(config: Settings) -> StorageHeadroom | None:
     shared ``app_data`` volume. A configuration with a zero reserve disables the
     check and returns ``None`` without touching the filesystem, so the hermetic
     test harness can turn it off without special casing the call sites.
+
+    This guards application-directory admission only. It does not bound the
+    multipart body spool, which Starlette writes to ``TMPDIR`` before the route
+    runs; a spool that fills its filesystem surfaces as ``ENOSPC`` mid-request
+    until the ASGI request bound (plan 07) lands.
 
     Args:
         config: The resolved settings whose ``upload.temp_dir`` names the

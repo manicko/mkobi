@@ -472,9 +472,11 @@ class IngestionBatchService(IIngestionBatchService):
         batch = await self._batch(dashboard_id, batch_id, db)
         # Authorization above is resolved first, so an unauthorized caller is
         # refused before the capacity check can disclose the volume's headroom.
-        # This is the earliest point the managed route can run it: the multipart
-        # body is already spooled by Starlette, but nothing is written to the
-        # batch staging area yet. A zero reserve always passes (test harness).
+        # Starlette has already spooled the multipart body to TMPDIR by the time
+        # the route runs, so this guards admission into the batch staging area,
+        # not the multipart spool: a spool that fills its filesystem surfaces as
+        # ENOSPC mid-request until the ASGI request bound (plan 07) lands. A zero
+        # reserve always passes (test harness).
         require_storage_headroom(self.config)
         policy = admitted_execution_policy(batch, self.config)
         # The resolver already applied the version rule: a version 2 snapshot is

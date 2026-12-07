@@ -185,10 +185,12 @@ async def upload_file_endpoint(
         config = get_config()
 
         # Refuse admission when the shared data volume is below its configured
-        # free-space reserve. This is the earliest point the legacy route can
-        # run it: FastAPI has already spooled the multipart body, but nothing has
-        # been written to the application's upload directory yet. The refusal is
-        # the central RFC 9457 507 problem, never an ad-hoc body.
+        # free-space reserve. FastAPI has already spooled the multipart body to
+        # TMPDIR before this handler runs, so this guards the application upload
+        # directory, not the multipart spool: a spool that fills its filesystem
+        # surfaces as ENOSPC mid-request until the ASGI request bound (plan 07)
+        # lands. The refusal is the central RFC 9457 507 problem, never an
+        # ad-hoc body.
         require_storage_headroom(config)
 
         # Enforce file size limit before reading into memory
