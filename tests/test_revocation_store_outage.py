@@ -74,11 +74,20 @@ def _fault_marker_writer(app) -> None:
     ``EVAL`` script, so that is the operation to fault. The admin gate for the
     same request only reads revocation state, so faulting the writer isolates the
     post-commit withdrawal step from the caller's own authentication.
-    """
-    mock_redis = app.state.mock_redis
 
-    async def failing(*args, **kwargs):
-        raise ConnectionError("Redis connection failed")
+    ``EVAL`` is shared with the atomic rate-limit primitive, so the failure is
+    selected by script: faulting every ``EVAL`` would also trip the request's
+    own rate limiter, which fails closed and answers 429 before the handler runs.
+    """
+    from mkobi.core.security import _REVOKE_ALL_USER_TOKENS_SCRIPT
+
+    mock_redis = app.state.mock_redis
+    original = mock_redis.eval
+
+    async def failing(script, numkeys, *args, **kwargs):
+        if script.strip() == _REVOKE_ALL_USER_TOKENS_SCRIPT.strip():
+            raise ConnectionError("Redis connection failed")
+        return await original(script, numkeys, *args, **kwargs)
 
     mock_redis.eval = failing
 

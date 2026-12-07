@@ -256,17 +256,39 @@ class _ExpiringRedis(FakeAsyncRedis):
     async def eval(self, script, numkeys, *args):
         self._check()
         self.eval_calls += 1
-        key, token = args[0], args[1]
-        self._expire_if_due(key)
-        current = self._data.get(key)
-        if current != token:
-            return 0
+        keys = args[:numkeys]
+        argv = args[numkeys:]
+        self._expire_if_due(keys[0])
         if "DEL" in script:
-            del self._data[key]
-            self._expiries.pop(key, None)
+            # release: token-checked, then delete lease, holder and heartbeat.
+            if self._data.get(keys[0]) != argv[0]:
+                return 0
+            for key in keys:
+                self._data.pop(key, None)
+                self._expiries.pop(key, None)
             return 1
-        self.renewals += 1
-        self._expiries[key] = self.clock.now + int(args[2])
+        if "EXISTS" in script:
+            # renew: extend the lease, (re)bind the holder id (a token match
+            # proves ownership), and extend the heartbeat only when it already
+            # belongs to this replica.
+            lease_key, holder_key, heartbeat_key = keys
+            if self._data.get(lease_key) != argv[0]:
+                return 0
+            self.renewals += 1
+            self._data[lease_key] = argv[0]
+            self._expiries[lease_key] = self.clock.now + int(argv[1])
+            previous_owner = self._data.get(holder_key)
+            self._data[holder_key] = argv[2]
+            self._expiries[holder_key] = self.clock.now + int(argv[1])
+            if previous_owner == argv[2] and heartbeat_key in self._data:
+                self._expiries[heartbeat_key] = self.clock.now + int(argv[3])
+            return 1
+        # heartbeat: owner-checked write of the aggregate payload.
+        holder_key, heartbeat_key = keys
+        if self._data.get(holder_key) != argv[0]:
+            return 0
+        self._data[heartbeat_key] = argv[1]
+        self._expiries[heartbeat_key] = self.clock.now + int(argv[2])
         return 1
 
 
@@ -892,7 +914,7 @@ class TestReconcilerLoop:
             calls.append("files")
             return CleanupResult()
 
-        async def managed_tick(self_, maker=None):
+        async def managed_tick(self_, maker=None, should_continue=None):
             calls.append("managed")
             return (0, 0)
 
@@ -977,7 +999,7 @@ class TestReconcilerLoop:
                 return CleanupResult(deleted=3, failed=1)
             return CleanupResult()
 
-        async def managed_tick(self_, maker=None):
+        async def managed_tick(self_, maker=None, should_continue=None):
             managed_calls["n"] += 1
             call = managed_calls["n"]
             if call == 1:

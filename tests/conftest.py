@@ -500,42 +500,68 @@ class MockRedis:
         self._ttls[key] = ttl
 
     async def eval(self, script, numkeys, *keys_and_args):
-        """Execute the one server-side script the application uses.
+        """Execute the server-side scripts the application uses.
 
-        The only Lua script in the codebase is the monotonic user-revocation
-        marker write (``core.security._REVOKE_ALL_USER_TOKENS_SCRIPT``). It is a
-        compare-and-set that must be atomic against concurrent writers, so the
-        double reproduces exactly that contract in memory: a candidate at or
-        before the stored value is ignored (its TTL may only be extended), a
-        later candidate replaces the value. Any other script raises rather than
-        silently doing the wrong thing.
+        Two Lua scripts exist, and both must be modelled because a single
+        ``eval`` entry point serves them:
+
+        * the monotonic user-revocation marker write
+          (``core.security._REVOKE_ALL_USER_TOKENS_SCRIPT``), a compare-and-set
+          that must be atomic against concurrent writers: a candidate at or
+          before the stored value is ignored (its TTL may only be extended), a
+          later candidate replaces the value;
+        * the atomic rate-limit primitive (``ATOMIC_RATE_LIMIT_SCRIPT``): a
+          blocked request never increments and gives a bucket with no recorded
+          expiry a bounded lifetime while retaining its count, while an allowed
+          request increments and sets expiry only when the bucket had none.
+
+        The script is dispatched on the shipped product constants so the double
+        cannot silently model a script the adapters no longer call. Any other
+        script raises rather than silently doing the wrong thing.
         """
         from mkobi.core.security import _REVOKE_ALL_USER_TOKENS_SCRIPT
 
-        if script.strip() != _REVOKE_ALL_USER_TOKENS_SCRIPT.strip():
-            raise NotImplementedError(
-                "MockRedis.eval only supports the monotonic revocation marker script"
-            )
-        keys = keys_and_args[:numkeys]
-        argv = keys_and_args[numkeys:]
-        key = keys[0]
-        candidate = int(argv[0])
-        ttl = int(argv[1])
-        current = self._data.get(key)
-        if current is not None:
-            try:
-                existing = int(current)
-            except (TypeError, ValueError):
-                # A legacy unparseable value reads as fail-closed; overwrite it
-                # with the timestamped value, exactly as the script's SET does.
-                existing = None
-            if existing is not None and candidate <= existing:
-                if self._ttls.get(key, -1) < ttl:
-                    self._ttls[key] = ttl
-                return 0
-        self._data[key] = str(candidate)
-        self._ttls[key] = ttl
-        return 1
+        if script.strip() == _REVOKE_ALL_USER_TOKENS_SCRIPT.strip():
+            keys = keys_and_args[:numkeys]
+            argv = keys_and_args[numkeys:]
+            key = keys[0]
+            candidate = int(argv[0])
+            ttl = int(argv[1])
+            current = self._data.get(key)
+            if current is not None:
+                try:
+                    existing = int(current)
+                except (TypeError, ValueError):
+                    # A legacy unparseable value reads as fail-closed; overwrite
+                    # it with the timestamped value, exactly as the script's SET
+                    # does.
+                    existing = None
+                if existing is not None and candidate <= existing:
+                    if self._ttls.get(key, -1) < ttl:
+                        self._ttls[key] = ttl
+                    return 0
+            self._data[key] = str(candidate)
+            self._ttls[key] = ttl
+            return 1
+        if script == ATOMIC_RATE_LIMIT_SCRIPT:
+            if numkeys != 1:
+                raise NotImplementedError("MockRedis.eval models exactly one key")
+            key, max_attempts, ttl = keys_and_args
+            limit = int(max_attempts)
+            window = int(ttl)
+            current = int(self._data.get(key, "0") or "0")
+            if current >= limit:
+                if key not in self._ttls:
+                    self._ttls[key] = window
+                remaining = int(self._ttls.get(key, window))
+                return [0, remaining if remaining > 0 else window]
+            self._data[key] = str(current + 1)
+            if key not in self._ttls:
+                self._ttls[key] = window
+            return [1, 0]
+        raise NotImplementedError(
+            "MockRedis.eval does not model this script"
+        )
 
     def pipeline(self, transaction=True):
         return MockPipeline(self)
@@ -547,47 +573,6 @@ class MockRedis:
 
     async def expire(self, key, ttl):
         self._ttls[key] = ttl
-
-    async def eval(self, script, numkeys, *keys_and_args):
-        """Model the single atomic rate-limit primitive against the mock.
-
-        This is a behaviour model of ``ATOMIC_RATE_LIMIT_SCRIPT`` on the same
-        ``_data``/``_ttls`` stores the rest of the double uses, so the existing
-        sequential limiter tests keep their transitions:
-
-        * blocked (``current >= max_attempts``): never increments; gives a
-          bucket with no recorded expiry a bounded lifetime while retaining its
-          count; returns ``[0, remaining]`` with a positive remaining window.
-        * allowed: increments; sets expiry only when the bucket had none; returns
-          ``[1, 0]``.
-
-        The double models the primitive, not a wall clock: ``_ttls`` holds the
-        configured window and is not decremented, so this proves the decision
-        shape, never concurrency. Real concurrency and fixed-window expiry run
-        against isolated Redis in ``tests/test_rate_limit_atomicity.py``.
-
-        The script is dispatched on the shipped product constant so the double
-        cannot silently model a script the adapters no longer call.
-        """
-        if script != ATOMIC_RATE_LIMIT_SCRIPT:
-            raise NotImplementedError(
-                "MockRedis.eval only models ATOMIC_RATE_LIMIT_SCRIPT"
-            )
-        if numkeys != 1:
-            raise NotImplementedError("MockRedis.eval models exactly one key")
-        key, max_attempts, ttl = keys_and_args
-        limit = int(max_attempts)
-        window = int(ttl)
-        current = int(self._data.get(key, "0") or "0")
-        if current >= limit:
-            if key not in self._ttls:
-                self._ttls[key] = window
-            remaining = int(self._ttls.get(key, window))
-            return [0, remaining if remaining > 0 else window]
-        self._data[key] = str(current + 1)
-        if key not in self._ttls:
-            self._ttls[key] = window
-        return [1, 0]
 
     async def ttl(self, key):
         """Return TTL for key."""
