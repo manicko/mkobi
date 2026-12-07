@@ -499,34 +499,45 @@ only because its five call sites run **sequentially** — if one is ever made
 concurrent, the divergence stops being free and becomes a second, unconfigured
 budget.
 
-The arithmetic below uses the starting defaults and PostgreSQL 18's shipped
-`max_connections` of `100` (with `superuser_reserved_connections` of `3` inside
-that figure, leaving 97 for application roles). `DatabaseStarter.startup` runs
-inside the FastAPI `lifespan` (`app.py`), so the starter engine exists once per
-uvicorn worker; it does **not** run in the `rq-worker`, which reaches the database
-only through `get_session()` and therefore carries the application engine, not a
-starter engine. The migration container runs `alembic upgrade head` and never the
-`lifespan`, so it contributes no application or starter engine.
+The arithmetic below uses the starting defaults and the store ceiling this
+repository declares: `max_connections=100` with `superuser_reserved_connections`
+of `3` inside it, set as explicit `postgres -c` arguments on the `db` service
+(see [Store Connection Ceiling](#store-connection-ceiling-prf-9)). `DatabaseStarter.startup`
+runs inside the FastAPI `lifespan` (`app.py`), so the starter engine exists once
+per API process (one Uvicorn process, no `--workers` fan-out); it does **not**
+run in the `rq-worker`, which reaches the database only through `get_session()`
+and therefore carries the application engine, not a starter engine. The
+migration container runs `alembic upgrade head` and never the `lifespan`, so it
+contributes no application or starter engine; the budget still keeps one
+connection for it because a rolling redeploy can overlap the migrator with live
+pools.
 
 ```
-per uvicorn worker:  application engine 10 + 20 = 30    starter GRANT engine 5 + 10 = 15
-per rq work horse:   application engine 10 + 20 = 30    no starter engine (no lifespan)
+per app process:     application engine 10 + 20 = 30    starter GRANT engine 1 reachable (5 + 10 pool, sequential calls)
+per work horse:      application engine 10 + 20 = 30    no starter engine (no lifespan)
 
-deployment:          4 × 30 = 120  +  4 × 1 = 4  +  1 (work horse, one job at a time)  = 125 reachable
-unconstrained:       5 × 30 = 150  +  4 × 15 = 60                                       = 210 ceiling
-PostgreSQL 18:       max_connections "typically 100", superuser_reserved_connections 3 inside it
+steady pools:        1 × 30  +  1 × 30                                        =  60
+startup/migration:   1 starter (one app process)  +  1 migration (NullPool)   =   2
+operator headroom:   explicit reserve for psql/backup/restore sessions        =  10
+required:                                                                     =  72
+available:           max_connections 100 - superuser_reserved 3               =  97
+spare:                                                                        =  25
 ```
 
-**125 > 100 is the finding:** even the demand-shaped figure exceeds
-`max_connections`, and the unconstrained ceiling is higher still. These are
-*ceilings, not demand*: a `QueuePool` grows only to its concurrent high-water mark,
-so a quiet worker holds fewer connections than its budget. The `125` figure is the
-reachable estimate for the documented shape — the four uvicorn application pools at
-their full `30`, each starter engine at its sequential high-water of `1`, and the
-work horse at one connection because RQ processes one job at a time — not a claim
-that every pool fills. The `210` ceiling is what the pools may reach if every
-process saturates at once; the work horse's own ceiling is `30`, not the `1` of the
-reachable estimate.
+The deployable budget is `72` required against `97` available, `25` spare. The
+arithmetic is owned by `.ai/tools/verify_deployment_config.py`
+([`ConnectionBudget`](../../.ai/tools/verify_deployment_config.py)) and is
+computed from declared counts only: the API process count comes from the
+one-process production contract, the work-horse count from the
+`rq.Worker([queue])` construction, the pool from `DATABASE__POOL_SIZE` +
+`DATABASE__MAX_OVERFLOW`, plus one starter connection per app process, one
+migration connection and the operator headroom. The pool values are
+*ceilings, not demand*: a `QueuePool` grows only to its concurrent high-water
+mark, so a quiet process holds fewer connections than its budget. If every pool
+saturated at once the unconstrained ceiling would be `30 + 15 + 30 = 75`, still
+below the `97` application capacity. The `pg_stat_activity` and
+`engine.pool.status()` views below are the server-side and client-side halves of
+the same measurement.
 
 Operators can see the server-side half in `pg_stat_activity`:
 
@@ -562,33 +573,52 @@ rollout changes nothing.
 ### Store Connection Ceiling (`PRF-9`)
 
 The budget arithmetic itself is in [Connection-Pool Budget](#connection-pool-budget)
-above; this records the parts that make the ceiling a **risk** rather than a
-number, and states the sizing choice. The actual values were read from the tree
-rather than taken from a plan, and they **match** the plan's record:
+above; this records the declared ceiling and the sizing choice. The actual
+values were read from the tree rather than taken from a plan, and they **match**
+the plan's record:
 `pool_size=10`, `max_overflow=20`, `pool_timeout=30`, `pool_recycle=-1`,
 `application_name=mkobi-app`, all on `DatabaseSettings`; `pool_pre_ping` is the
 module-level `POOL_PRE_PING = True` constant (`db/session.py`), not a setting —
 its only correct value is its default. No value differs from the plan.
 
-**The store's `max_connections` is configured nowhere in the repository.** A
-repository-wide search for `max_connections` returns no compose file, no script
-and no config — only audit/plan prose in `.ai/`. The deployment therefore
-declares one side of the arithmetic (`4 × 30 = 120` plus the other consumers)
-against a store whose ceiling is left at PostgreSQL 18's shipped default of
-`100` (with `superuser_reserved_connections` `3` inside it). **That undeclared
-ceiling is the finding**: the pool ceiling is multiplied by the process count on
-one side and undeclared on the other, so the reachable `125` (and the `210`
-unconstrained ceiling) can exceed a store nobody has configured. Setting
-PostgreSQL's `max_connections` explicitly is a compose/database change owned by
-the deployment phase, not made here.
+**The store's `max_connections` is declared in the deployment definition.**
+`docker/docker-compose.yml` starts the `db` service with
+`postgres -c max_connections=100 -c superuser_reserved_connections=3`, so both
+sides of the arithmetic are visible in the tree instead of one side silently
+following the image default. The values equal PostgreSQL 18's shipped defaults;
+declaring them makes a later change a reviewable diff and pins the ceiling the
+budget is checked against. The development override does not redeclare the
+command, so the PG 19 development database inherits the same ceiling; the
+standalone test stack resolves the same `100 / 3` values from its own image.
+These are start-up arguments, not init-script changes: they apply on the next
+database container start against an existing data volume as well.
+
+**The budget is verified, not just documented.**
+`.ai/tools/verify_deployment_config.py` computes
+
+```
+required  = (app processes + work horses) × (pool_size + max_overflow)
+          + app processes × 1 starter connection
+          + 1 migration connection
+          + operator headroom
+available = max_connections - superuser_reserved_connections
+```
+
+and exits `1` when a topology's `required` exceeds `available`, naming the
+arithmetic and the fix. Rendered mode checks that the shipped one-app/one-worker
+topology fits the declared ceiling; runtime mode supplies the live replica
+counts (`-AppReplicas` / `-WorkerReplicas` / `-WorkerHorses`) and reads both
+server settings from the running container. Under the declared ceiling the
+shipped topology requires `72` and leaves `25` spare (see
+[Connection-Pool Budget](#connection-pool-budget)).
 
 **The sizing choice.** `docs/SPEC.md` assigns the pool-sizing decision to the
 performance phase. The choice, as the sections above already state, is to
 **keep the values and document the budget** (option (a) of `DP-11-C`), not to
 reduce them: the pool is left at `10 + 20 = 30` per application process and the
 `DATABASE__POOL_RECYCLE` default stays `-1` (rollout is a no-op). The ceiling is
-made visible in documentation and in `pg_stat_activity` / `engine.pool.status()`
-rather than changed.
+now declared in the deployment file and enforced by the budget check, and is
+observable at runtime in `pg_stat_activity` / `engine.pool.status()`.
 
 ### Worker Topology and Throughput Ceiling (`PRF-7`)
 

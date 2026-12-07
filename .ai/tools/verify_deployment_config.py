@@ -17,8 +17,9 @@ rendered
       `docker compose config --format json` for base, base+dev and
       base+production with synthetic interpolation values and an *empty*
       `--env-file`; the sanitized API/worker policy, the derived member
-      envelope, container resource bindings, and the same source-level schema
-      targets
+      envelope, container resource bindings, the declared PostgreSQL connection
+      ceiling and the shipped connection budget, and the same source-level
+      schema targets
 guarded
       the real ``Settings`` projection and the application factory for the
       production and staging tiers: each sanitized environment is resolved in
@@ -26,8 +27,10 @@ guarded
       be accepted and intentional negative cases must be refused
 runtime
       the actual containers of one **owned disposable** Compose project on the
-      host: resource limits, projected policy, and PostgreSQL connection
-      capacity where replica/process inputs are supplied
+      host: resource limits, projected policy, and the full PostgreSQL
+      connection budget (steady pools plus overflow, work horses, startup and
+      migration connections, operator headroom) against the store's declared
+      ``max_connections`` and ``superuser_reserved_connections``
 ===== ======================================================================
 
 A render is a static projection of the tracked files plus synthetic inputs. It
@@ -73,6 +76,7 @@ import ast
 import json
 import logging
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -148,6 +152,43 @@ FORMS = (FORM_BASE, FORM_DEV, FORM_PRODUCTION)
 APP_SERVICE = "app"
 WORKER_SERVICE = "rq-worker"
 DATABASE_SERVICE = "db"
+
+# --- PostgreSQL connection budget -------------------------------------------
+#
+# The budget is a pure arithmetic over declared counts. Every input below is a
+# *declared* count, never a figure inferred from RAM or observed load, so the
+# same function is used by rendered mode (shipped topology) and runtime mode
+# (the operator's actual replica counts).
+
+# The production process contract (plan 01, block 1.1): the image ``CMD`` starts
+# one Uvicorn process and the base Compose ``app`` service sets
+# ``restart: "no"``. One app container is therefore one API process. The verifier
+# deliberately does not accept a process multiplier: a stale operator flag or a
+# reintroduced ``--workers`` fan-out would otherwise make the budget understate
+# the reachable connection count.
+APP_PROCESSES_PER_REPLICA = 1
+
+# ``rq.Worker([queue])`` is constructed without a ``concurrency`` argument
+# (``rq_worker_wrapper.py``), so a worker replica forks one work horse and
+# processes one job at a time. Operators may override it with ``-WorkerHorses``
+# when a deployment changes the construction.
+WORKER_HORSES_PER_REPLICA = 1
+
+# ``DatabaseStarter.startup`` opens the starter GRANT engine once per app process
+# and calls it on five sequential sites, so its reachable high-water is one
+# connection per app process even though its pool may grow to ``5 + 10``.
+STARTER_CONNECTIONS_PER_APP_PROCESS = 1
+
+# ``alembic upgrade head`` runs on a ``NullPool`` engine: one connection per
+# migration run. A rolling redeploy can overlap the migrator with live pools, so
+# the budget keeps one connection for it.
+MIGRATION_CONNECTIONS = 1
+
+# Explicit operator and recovery reserve: one interactive ``psql`` repair
+# session, one ``pg_dump``/backup client, one restore-rehearsal connection, and
+# slack so a saturated pool does not lock the operator out of the store.
+DEFAULT_OPERATOR_HEADROOM = 10
+
 
 # The keys both consumers must receive with identical text: the seventeen
 # managed-batch controls and the six connection controls (task 228's matrix).
@@ -388,6 +429,112 @@ class Check:
 
 
 @dataclass(frozen=True)
+class ConnectionBudget:
+    """Deployable PostgreSQL connection budget for one deployment topology.
+
+    The formula is explicit and additive::
+
+        required = app_processes * (pool_size + max_overflow)
+                 + worker_horses  * (pool_size + max_overflow)
+                 + app_processes  * STARTER_CONNECTIONS_PER_APP_PROCESS
+                 + MIGRATION_CONNECTIONS
+                 + operator_headroom
+        available = max_connections - superuser_reserved_connections
+
+    ``max_connections`` is the store's ceiling and
+    ``superuser_reserved_connections`` is reserved *inside* it, so the
+    application budget must fit ``available``. The budget counts a process's
+    full pool plus its overflow simultaneously, because a saturated pool is
+    exactly the moment the ceiling matters, and it keeps one connection per app
+    process for the sequential starter engine plus one for the migration run.
+    """
+
+    app_replicas: int
+    worker_replicas: int
+    worker_horses_per_replica: int
+    pool_size: int
+    max_overflow: int
+    max_connections: int
+    reserved_connections: int
+    operator_headroom: int = DEFAULT_OPERATOR_HEADROOM
+
+    @property
+    def app_processes(self) -> int:
+        """Return the API process count, fixed by the single-process contract."""
+        return self.app_replicas * APP_PROCESSES_PER_REPLICA
+
+    @property
+    def worker_horses(self) -> int:
+        """Return the total RQ work-horse count for the worker replicas."""
+        return self.worker_replicas * self.worker_horses_per_replica
+
+    @property
+    def per_process_pool(self) -> int:
+        """Return the steady pool plus overflow one process may hold."""
+        return self.pool_size + self.max_overflow
+
+    @property
+    def steady_connections(self) -> int:
+        """Return the pools and overflow of the API processes and work horses."""
+        return (self.app_processes + self.worker_horses) * self.per_process_pool
+
+    @property
+    def startup_connections(self) -> int:
+        """Return the starter and migration connections held outside the pools."""
+        return (
+            self.app_processes * STARTER_CONNECTIONS_PER_APP_PROCESS
+            + MIGRATION_CONNECTIONS
+        )
+
+    @property
+    def required(self) -> int:
+        """Return every connection the topology may hold at once."""
+        return (
+            self.steady_connections
+            + self.startup_connections
+            + self.operator_headroom
+        )
+
+    @property
+    def available(self) -> int:
+        """Return the connections left for application roles."""
+        return self.max_connections - self.reserved_connections
+
+    @property
+    def spare(self) -> int:
+        """Return the connections left after the full budget."""
+        return self.available - self.required
+
+    @property
+    def fits(self) -> bool:
+        """Whether the topology fits inside the store's application capacity."""
+        return self.required <= self.available
+
+    def describe(self) -> str:
+        """Return the explicit arithmetic and, when over, an actionable fix."""
+        arithmetic = (
+            f"{self.app_processes} app process(es) x {self.per_process_pool} "
+            f"({self.pool_size} pool + {self.max_overflow} overflow) + "
+            f"{self.worker_horses} work horse(s) x {self.per_process_pool} = "
+            f"{self.steady_connections} steady; + {self.startup_connections} "
+            f"startup/migration; + {self.operator_headroom} operator headroom = "
+            f"{self.required} required; {self.available} available "
+            f"(max_connections {self.max_connections} - "
+            f"{self.reserved_connections} superuser_reserved); "
+            f"{self.spare} spare"
+        )
+        if self.fits:
+            return arithmetic
+        return (
+            arithmetic
+            + ". The topology exceeds the store ceiling: raise max_connections "
+            "and superuser_reserved_connections in docker/docker-compose.yml, "
+            "lower DATABASE__POOL_SIZE/DATABASE__MAX_OVERFLOW, or reduce the "
+            "replica count"
+        )
+
+
+@dataclass(frozen=True)
 class RuntimeExpectations:
     """The approved values a running owned project is compared against."""
 
@@ -399,9 +546,11 @@ class RuntimeExpectations:
     environment: Mapping[str, str]
     app_replicas: int | None
     worker_replicas: int | None
+    worker_horses_per_replica: int
     pool_size: int | None
     max_overflow: int | None
-    reserved_connections: int
+    reserved_connections: int | None
+    operator_headroom: int
     postgres_user: str
     postgres_database: str
 
@@ -1309,6 +1458,119 @@ def _rendered_resources_check(
     return Check(check_id, STATUS_PASS, "; ".join(described))
 
 
+def _command_tokens(command: Any) -> list[str]:
+    """Return a rendered service command as a plain token list."""
+    if isinstance(command, str):
+        try:
+            return shlex.split(command)
+        except ValueError:
+            return []
+    if isinstance(command, (list, tuple)):
+        return [str(part) for part in command]
+    return []
+
+
+def _postgres_command_settings(command: Any) -> dict[str, str]:
+    """Return the ``name=value`` settings passed to postgres with ``-c``."""
+    tokens = _command_tokens(command)
+    settings: dict[str, str] = {}
+    for index, token in enumerate(tokens):
+        value_token: str | None = None
+        if token == "-c" and index + 1 < len(tokens):
+            value_token = tokens[index + 1]
+        elif token.startswith("-c") and len(token) > 2:
+            value_token = token[2:]
+        if value_token is None:
+            continue
+        name, separator, value = value_token.partition("=")
+        if separator and name:
+            settings[name.strip()] = value.strip()
+    return settings
+
+
+def _rendered_db_budget_check(
+    form: str, document: Mapping[str, Any]
+) -> Check:
+    """Verify the declared store ceiling and that the shipped topology fits.
+
+    The rendered form is the tracked deployment definition, so this is where the
+    *declaration* is checked: the ``db`` service must pass ``max_connections``
+    and ``superuser_reserved_connections`` explicitly (an undeclared ceiling is
+    the defect the budget cannot then bound), and the shipped one-app/one-worker
+    topology must fit the resulting application capacity. Replica counts of a
+    real deployment are the runtime check's input, not this one's.
+    """
+    check_id = f"rendered.db_budget.{form}"
+    services = document.get("services") or {}
+    record = services.get(DATABASE_SERVICE) if isinstance(services, Mapping) else None
+    if not isinstance(record, Mapping):
+        return Check(
+            check_id,
+            STATUS_FAIL,
+            f"the rendered {form} form declares no {DATABASE_SERVICE} service",
+        )
+
+    settings = _postgres_command_settings(record.get("command"))
+    problems: list[str] = []
+    ceiling: int | None = None
+    reserved: int | None = None
+    for name in ("max_connections", "superuser_reserved_connections"):
+        raw = settings.get(name)
+        if raw is None:
+            problems.append(
+                f"{DATABASE_SERVICE} declares no explicit -c {name}=... "
+                "(the ceiling would silently follow the image default)"
+            )
+            continue
+        try:
+            parsed = int(raw)
+        except ValueError:
+            problems.append(f"-c {name}={raw!r} is not an integer")
+            continue
+        if name == "max_connections":
+            ceiling = parsed
+        else:
+            reserved = parsed
+
+    environment = _service_environment(document, APP_SERVICE)
+    pool_controls: dict[str, int] = {}
+    for key in ("DATABASE__POOL_SIZE", "DATABASE__MAX_OVERFLOW"):
+        raw = environment.get(key)
+        try:
+            parsed = int(raw) if raw is not None else None
+        except ValueError:
+            parsed = None
+        if parsed is None:
+            problems.append(f"{APP_SERVICE} does not project an integer {key}")
+        else:
+            pool_controls[key] = parsed
+
+    budget: ConnectionBudget | None = None
+    if ceiling is not None and reserved is not None and len(pool_controls) == 2:
+        budget = ConnectionBudget(
+            app_replicas=1,
+            worker_replicas=1,
+            worker_horses_per_replica=WORKER_HORSES_PER_REPLICA,
+            pool_size=pool_controls["DATABASE__POOL_SIZE"],
+            max_overflow=pool_controls["DATABASE__MAX_OVERFLOW"],
+            max_connections=ceiling,
+            reserved_connections=reserved,
+        )
+        if not budget.fits:
+            problems.append(budget.describe())
+
+    if problems:
+        return Check(check_id, STATUS_FAIL, "; ".join(problems))
+    assert budget is not None
+    return Check(
+        check_id,
+        STATUS_PASS,
+        f"{DATABASE_SERVICE} declares max_connections {ceiling} with {reserved} "
+        f"superuser-reserved; shipped 1 app + 1 worker topology fits: "
+        f"{budget.describe()}",
+    )
+
+
 def _rendered_checks(
     repo_root: Path, *, runner: ProcessRunner
 ) -> tuple[list[Check], list[str], dict[str, Any]]:
@@ -1332,6 +1594,7 @@ def _rendered_checks(
                 rendered[form] = document
                 checks.append(_role_agreement_check(form, document))
                 checks.append(_rendered_resources_check(form, document))
+                checks.append(_rendered_db_budget_check(form, document))
 
     checks.append(_form_agreement_check(rendered))
     checks.append(_member_envelope_check(rendered))
@@ -1829,12 +2092,52 @@ def _postgres_record(
     return None
 
 
+def _show_postgres_setting(
+    runner: ProcessRunner,
+    identifier: str,
+    *,
+    user: str,
+    database: str,
+    name: str,
+) -> tuple[int | None, str | None]:
+    """Read one integer PostgreSQL setting through a read-only ``psql`` call."""
+    code, stdout, _ = runner(
+        [
+            "docker",
+            "exec",
+            identifier,
+            "psql",
+            "-U",
+            user,
+            "-d",
+            database,
+            "-tAc",
+            f"SHOW {name}",
+        ]
+    )
+    if code != 0:
+        return None, f"reading {name} exited {code}"
+    try:
+        return int(stdout.strip()), None
+    except ValueError:
+        return None, f"{name} did not parse as an integer"
+
+
 def _runtime_postgres_check(
     runner: ProcessRunner,
     expectations: RuntimeExpectations,
     index: Mapping[str, list[Mapping[str, Any]]],
 ) -> Check | None:
-    """Relate replica pool inputs to the store's configured capacity."""
+    """Relate the running topology's full connection budget to the store.
+
+    The store's ``max_connections`` and ``superuser_reserved_connections`` are
+    read from the running container (an explicit ``-ReservedConnections`` still
+    overrides the read), and the budget is the one in
+    :class:`ConnectionBudget`: every app process and work horse counted at its
+    full pool plus overflow, plus the starter and migration connections, plus
+    the operator headroom. A topology over the store's application capacity is a
+    finding, not a clamp.
+    """
     if not expectations.has_capacity_expectation:
         return None
     check_id = "runtime.postgres_capacity"
@@ -1869,47 +2172,51 @@ def _runtime_postgres_check(
                 "-MaxOverflow, or run a project that projects them",
             )
 
-    code, stdout, _ = runner(
-        [
-            "docker",
-            "exec",
-            identifier,
-            "psql",
-            "-U",
-            expectations.postgres_user,
-            "-d",
-            expectations.postgres_database,
-            "-tAc",
-            "SHOW max_connections",
-        ]
+    max_connections, error = _show_postgres_setting(
+        runner,
+        identifier,
+        user=expectations.postgres_user,
+        database=expectations.postgres_database,
+        name="max_connections",
     )
-    if code != 0:
-        return Check(
-            check_id,
-            STATUS_UNAVAILABLE,
-            f"reading max_connections exited {code}",
-        )
-    try:
-        max_connections = int(stdout.strip())
-    except ValueError:
-        return Check(
-            check_id,
-            STATUS_UNAVAILABLE,
-            "max_connections did not parse as an integer",
-        )
+    if max_connections is None:
+        return Check(check_id, STATUS_UNAVAILABLE, error or "max_connections is unknown")
 
-    per_process = pool_size + max_overflow
-    required = (expectations.app_replicas + expectations.worker_replicas) * per_process
-    available = max_connections - expectations.reserved_connections
-    detail = (
-        f"{expectations.app_replicas + expectations.worker_replicas} process(es) x "
-        f"{per_process} connection(s) = {required} required; {available} available "
-        f"(max_connections {max_connections} - {expectations.reserved_connections} "
-        "reserved)"
+    reserved_connections = expectations.reserved_connections
+    if reserved_connections is None:
+        reserved_connections, error = _show_postgres_setting(
+            runner,
+            identifier,
+            user=expectations.postgres_user,
+            database=expectations.postgres_database,
+            name="superuser_reserved_connections",
+        )
+        if reserved_connections is None:
+            return Check(
+                check_id,
+                STATUS_UNAVAILABLE,
+                error
+                or "superuser_reserved_connections is unknown; supply "
+                "-ReservedConnections",
+            )
+
+    assert expectations.app_replicas is not None
+    assert expectations.worker_replicas is not None
+    budget = ConnectionBudget(
+        app_replicas=expectations.app_replicas,
+        worker_replicas=expectations.worker_replicas,
+        worker_horses_per_replica=expectations.worker_horses_per_replica,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        max_connections=max_connections,
+        reserved_connections=reserved_connections,
+        operator_headroom=expectations.operator_headroom,
     )
-    if required > available:
-        return Check(check_id, STATUS_FAIL, detail)
-    return Check(check_id, STATUS_PASS, detail)
+    return Check(
+        check_id,
+        STATUS_PASS if budget.fits else STATUS_FAIL,
+        budget.describe(),
+    )
 
 
 def _runtime_checks(
@@ -2128,6 +2435,17 @@ def _build_parser() -> _UsageParser:
         default=None,
     )
     parser.add_argument(
+        "-WorkerHorses",
+        "--worker-horses",
+        dest="worker_horses",
+        type=int,
+        default=None,
+        help=(
+            "RQ work horses per worker replica. Unset reads the construction "
+            f"contract ({WORKER_HORSES_PER_REPLICA}); never inferred from CPU."
+        ),
+    )
+    parser.add_argument(
         "-PoolSize", "--pool-size", dest="pool_size", type=int, default=None
     )
     parser.add_argument(
@@ -2138,7 +2456,22 @@ def _build_parser() -> _UsageParser:
         "--reserved-connections",
         dest="reserved_connections",
         type=int,
-        default=10,
+        default=None,
+        help=(
+            "Override the store's superuser_reserved_connections; unset reads it "
+            "from the running PostgreSQL."
+        ),
+    )
+    parser.add_argument(
+        "-OperatorHeadroom",
+        "--operator-headroom",
+        dest="operator_headroom",
+        type=int,
+        default=None,
+        help=(
+            "Connections kept free for operator and recovery sessions "
+            f"(default {DEFAULT_OPERATOR_HEADROOM})."
+        ),
     )
     parser.add_argument(
         "-PostgresUser", "--postgres-user", dest="postgres_user", default="postgres"
@@ -2199,8 +2532,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "expected_cpus": options.expected_cpus,
         "app_replicas": options.app_replicas,
         "worker_replicas": options.worker_replicas,
+        "worker_horses": options.worker_horses,
         "pool_size": options.pool_size,
         "max_overflow": options.max_overflow,
+        "reserved_connections": options.reserved_connections,
+        "operator_headroom": options.operator_headroom,
     }
     guarded_flags = [
         flag
@@ -2238,8 +2574,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             f"refusing to inspect the shared project {project!r}: runtime mode only "
             "touches an owned disposable project (never mkobi/mkobi-test)"
         )
-    if options.reserved_connections < 0:
+    if options.reserved_connections is not None and options.reserved_connections < 0:
         raise UsageError("-ReservedConnections cannot be negative")
+    if options.operator_headroom is not None and options.operator_headroom < 0:
+        raise UsageError("-OperatorHeadroom cannot be negative")
+    if options.worker_horses is not None and options.worker_horses < 1:
+        raise UsageError("-WorkerHorses must be at least 1")
     environment = _parse_expected_environment(options.expected_env)
     runtime = RuntimeExpectations(
         project=project,
@@ -2250,9 +2590,19 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         environment=environment,
         app_replicas=options.app_replicas,
         worker_replicas=options.worker_replicas,
+        worker_horses_per_replica=(
+            options.worker_horses
+            if options.worker_horses is not None
+            else WORKER_HORSES_PER_REPLICA
+        ),
         pool_size=options.pool_size,
         max_overflow=options.max_overflow,
         reserved_connections=options.reserved_connections,
+        operator_headroom=(
+            options.operator_headroom
+            if options.operator_headroom is not None
+            else DEFAULT_OPERATOR_HEADROOM
+        ),
         postgres_user=options.postgres_user,
         postgres_database=options.postgres_database,
     )

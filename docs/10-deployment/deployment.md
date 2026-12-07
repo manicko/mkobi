@@ -878,9 +878,11 @@ with `uv run --no-sync python`:
   and does the application factory accept a sanitized strong configuration while
   refusing empty origins and weak credentials? It needs libmagic and reports `2`,
   never a pass, when it is absent.
-- `... runtime -Project <owned> ... -ExpectedMemoryBytes <n> [-ExpectedEnv K=V]` —
-  do the running containers match the supplied resource, policy and
-  connection-capacity expectations?
+- `... runtime -Project <owned> -AppReplicas <n> -WorkerReplicas <n>` — does the
+  running topology's full connection budget (steady pools plus overflow, work
+  horses, starter and migration connections, operator headroom) fit the store's
+  `max_connections` minus `superuser_reserved_connections`? Both server settings
+  are read from the container unless `-ReservedConnections` overrides the read.
 
 Exit codes are the shared contract: `0` clean, `1` finding, `2` unavailable
 (never clean, including a skipped runtime lane), `3` usage. `runtime` runs on the
@@ -904,7 +906,7 @@ Architecture rather than restated, so the register cannot drift from them.
 
 | Figure | Value | Source |
 | --- | --- | --- |
-| Connection budget | `4 × 30 = 120` reachable `125`; `210` unconstrained ceiling | **By reference** — [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) (owns the engine census). The store's `max_connections` is configured nowhere; record in [Store Connection Ceiling](../06-backend/architecture.md#store-connection-ceiling-prf-9) |
+| Connection budget | `max_connections=100` with `superuser_reserved_connections=3` declared on `db`; shipped 1 app + 1 worker topology requires **72** and leaves **25** spare of **97** application capacity | **By reference** — [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) (owns the engine census) and [Store Connection Ceiling](../06-backend/architecture.md#store-connection-ceiling-prf-9) (owns the declared ceiling). Enforced by `.ai/tools/verify_deployment_config.py` |
 | Loader ceiling (memory) | `.csv.gz` peak ~192–195 MB at 400,000 × 6; worker ceiling 512 MiB | [Loader Memory Ceiling](../06-backend/architecture.md#loader-memory-ceiling-and-csvgz-expansion-prf-8) (`PRF-8`) |
 | Worker ceiling | one replica, 512 MiB / 0.5 CPU; no job timeout / result TTL / burst; throughput unbounded | [Worker Topology](../06-backend/architecture.md#worker-topology-and-throughput-ceiling-prf-7) (`PRF-7`) |
 | Artefact-and-log budget | **50 GB**, a **declared** ceiling — nothing admits against it; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
@@ -1080,7 +1082,7 @@ This project intentionally avoids overengineering. The following decisions refle
 - **No Redux/Zustand:** TanStack Query handles all server state. React local state (`useState`, `useReducer`) handles UI state.
 - **No unnecessary abstraction layers:** API calls go through a thin Axios instance (with JWT interceptors). No additional service wrappers or API gateway abstractions.
 - **No duplicated logic:** Pydantic models from the backend are the single source of truth for data shapes. Frontend types are derived from the OpenAPI spec.
-- **No premature scaling:** A single FastAPI instance with **4 uvicorn workers** handles typical BI workloads. Scale horizontally only when metrics justify it. The connection arithmetic that bounds this figure — and the finding that it exceeds the store's `max_connections` — is the [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) in Backend Architecture; that section owns the ceiling and is not restated here. The deployment reaches a **125**-connection estimate against PostgreSQL 18's shipped `max_connections` of `100`, and up to a **210** unconstrained ceiling; the ceiling is therefore a risk rather than a comfortable number, and the pool's per-process values are reachable from `DatabaseSettings` should the sizing change.
+- **No premature scaling:** A single Uvicorn process (no `--workers` fan-out) handles typical BI workloads. Scale horizontally only when metrics justify it. The connection arithmetic that bounds this figure — and against the store's declared `max_connections` — is the [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) in Backend Architecture; that section owns the ceiling and is not restated here. The declared ceiling is `max_connections=100` with `superuser_reserved_connections=3`, and the shipped one-app/one-worker topology requires **72** connections with **25** spare of the **97** available to application roles; `.ai/tools/verify_deployment_config.py` rejects a topology that exceeds it.
 - **No framework churn:** The stack (FastAPI, React, PostgreSQL, Polars) is stable and well-supported. Avoid adding new frameworks without strong operational justification.
 
 ---

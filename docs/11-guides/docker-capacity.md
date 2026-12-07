@@ -172,6 +172,70 @@ B07 numeric table itself stays in
 [Deployment → B07 managed-import profile](../10-deployment/deployment.md#b07-managed-import-profile)
 and is not copied here.
 
+## PostgreSQL Connection Ceiling and Budget
+
+The database service declares its connection ceiling explicitly instead of
+inheriting the image default:
+
+```yaml
+# docker/docker-compose.yml, db service
+command:
+  - "postgres"
+  - "-c"
+  - "max_connections=100"
+  - "-c"
+  - "superuser_reserved_connections=3"
+```
+
+`max_connections` is the store ceiling; `superuser_reserved_connections` is a
+slice reserved **inside** it for a superuser repair session, so the application
+capacity is `100 - 3 = 97`. Both are start-up arguments, not init-script
+changes, so they apply to an existing `postgres_data` volume on the next
+database container start. The development override does not redeclare the
+command, so the PG 19 development database inherits the same ceiling; the
+standalone test stack runs the same `100 / 3` values from its own image.
+
+The deployable budget in `.ai/tools/verify_deployment_config.py`
+(`ConnectionBudget`) is additive and uses declared counts only:
+
+```
+required  = (app processes + work horses) × (pool_size + max_overflow)
+          + app processes × 1 starter connection
+          + 1 migration connection
+          + operator headroom
+available = max_connections - superuser_reserved_connections
+```
+
+- **App processes.** One per app container: the production image starts a single
+  Uvicorn process and the base service sets `restart: "no"`, so a stale
+  `--workers` fan-out or operator process flag is not accepted as a multiplier.
+- **Work horses.** One per worker container: `rq.Worker([queue])` is constructed
+  without a `concurrency` argument. Use `-WorkerHorses` only when a deployment
+  changes that construction.
+- **Steady pools plus overflow.** `DATABASE__POOL_SIZE` + `DATABASE__MAX_OVERFLOW`
+  per process, counted at its full size because a saturated pool is exactly when
+  the ceiling matters.
+- **Startup and migration.** One starter connection per app process (its five
+  `DatabaseStarter` call sites run sequentially) plus one for `alembic upgrade
+  head`, which can overlap a rolling redeploy.
+- **Operator headroom.** Ten connections by default (`-OperatorHeadroom`),
+  reserved for a `psql` repair, a backup client, a restore rehearsal and slack.
+
+With the shipped one-app/one-worker topology (`10 + 20 = 30` per process) the
+budget is `60` steady + `2` startup/migration + `10` headroom = **72 required**
+against **97 available**, leaving **25 spare**. A topology over `available` is a
+finding (exit `1`) that names the arithmetic and the fix; nothing is clamped.
+
+```powershell
+# Shipped topology from the tracked files (declares and checks the ceiling).
+uv run --no-sync python .ai/tools/verify_deployment_config.py rendered
+
+# A running owned project: replica counts are the operator's input, both server
+# settings are read from the container.
+uv run --no-sync python .ai/tools/verify_deployment_config.py runtime `
+  -Project mkobi-config-verify -AppReplicas 1 -WorkerReplicas 1
+```
+
 ## Container Resource Keys
 
 `mem_limit` and `deploy.resources.limits.memory` carry the same expression, so
@@ -313,15 +377,16 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/d
 `.ai/tools/verify_deployment_config.py` is the single verification entry point.
 It has four modes, one exit contract and no write path: a render is parsed and
 discarded, guarded mode builds settings and the app factory only inside
-temporary subprocesses, and runtime mode only reads container metadata and one
-`SHOW max_connections`. It never mutates Compose state.
+temporary subprocesses, and runtime mode only reads container metadata and the
+store's `max_connections` / `superuser_reserved_connections`. It never mutates
+Compose state.
 
 | Mode | Runs on | Inspects |
 | --- | --- | --- |
 | `local` | host (or any Python env where `mkobi` is importable) | the selected `MANAGED_BATCH__*`/`DATABASE__*`/`DATA__*`/`UPLOAD__*` values from the process environment and `.env`, the pinned migration head, the migration-vs-ORM CHECK targets, and the broker delivery-grace relation |
-| `rendered` | host with the Docker Compose CLI (no daemon) | the base, base+dev and base+production renders with synthetic interpolation values and an empty `--env-file`: API/worker policy agreement, the derived member envelope, container resource bindings and the same schema targets |
+| `rendered` | host with the Docker Compose CLI (no daemon) | the base, base+dev and base+production renders with synthetic interpolation values and an empty `--env-file`: API/worker policy agreement, the derived member envelope, container resource bindings, the declared store connection ceiling and shipped connection budget, and the same schema targets |
 | `guarded` | host or container **with libmagic** | the real `Settings` projection and the application factory for production and staging, each case in a clean subprocess with synthetic credentials, an explicit origin list and a temporary upload directory. Positive cases must be accepted; intentional negative cases must be refused. A missing dependency is `2`, never a pass |
-| `runtime` | **host only**, against one owned disposable project | that project's actual containers: resource limits, projected policy, and PostgreSQL connection capacity when replica/pool inputs are supplied |
+| `runtime` | **host only**, against one owned disposable project | that project's actual containers: resource limits, projected policy, and the full PostgreSQL connection budget against the store's declared `max_connections` and `superuser_reserved_connections` when replica inputs are supplied |
 
 ```powershell
 uv run --no-sync python .ai/tools/verify_deployment_config.py local

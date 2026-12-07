@@ -3062,6 +3062,154 @@ class TestDeploymentProcessContract:
         assert "--reload" in joined, joined
 
 
+# --- store connection ceiling and budget (PERF-206) -------------------------
+
+_DEPLOYMENT_VERIFIER = _REPO_ROOT / ".ai" / "tools" / "verify_deployment_config.py"
+
+
+def _load_deployment_verifier() -> types.ModuleType:
+    """Load the tracked deployment verifier from ``.ai/tools`` in-process."""
+    spec = importlib.util.spec_from_file_location(
+        "deployment_verifier", _DEPLOYMENT_VERIFIER
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the deployment verifier at {_DEPLOYMENT_VERIFIER}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _postgres_command_settings(service: dict) -> dict:
+    """Return the ``-c name=value`` settings a parsed command passes to postgres."""
+    command = service.get("command")
+    if isinstance(command, str):
+        tokens = command.split()
+    else:
+        tokens = [str(part) for part in command or []]
+    settings = {}
+    for index, token in enumerate(tokens):
+        if token != "-c" or index + 1 >= len(tokens):
+            continue
+        name, separator, value = tokens[index + 1].partition("=")
+        if separator:
+            settings[name] = value
+    return settings
+
+
+class TestDatabaseConnectionCeiling:
+    """PERF-206: the store ceiling is declared and the budget check enforces it.
+
+    The compose half reads the parsed ``services.db.command`` value the stack
+    resolves, so the assertion covers the effective start-up arguments rather
+    than a text slice. The verifier half drives runtime mode against a synthetic
+    owned project: the shipped one-app/one-worker topology must fit, and a
+    doubled topology must be rejected as a finding (exit 1), never clamped.
+    """
+
+    def test_db_service_declares_max_connections_and_superuser_reserve(self) -> None:
+        """The base db service declares the ceiling and the superuser slice."""
+        settings = _postgres_command_settings(_service("base", "db"))
+        assert settings.get("max_connections") == "100"
+        assert settings.get("superuser_reserved_connections") == "3"
+
+    def test_dev_override_inherits_the_declared_ceiling(self) -> None:
+        """The dev override does not redeclare or weaken the db command."""
+        assert "command" not in _service("override", "db")
+
+    @staticmethod
+    def _runtime_runner(*, max_connections: str = "100", reserved: str = "3") -> Callable:
+        """Answer the read-only Docker commands runtime capacity mode issues."""
+        records = [
+            {
+                "Id": "probe-db",
+                "Name": "/mkobi-config-verify-probe-db-1",
+                "State": {"Status": "running"},
+                "Config": {
+                    "Image": "postgres:18-bookworm",
+                    "Env": [],
+                    "Labels": {
+                        "com.docker.compose.project": "mkobi-config-verify-probe",
+                        "com.docker.compose.service": "db",
+                    },
+                },
+                "HostConfig": {"Memory": 0, "MemorySwap": 0, "NanoCpus": 0},
+            }
+        ]
+
+        def run(argv, **_kwargs):
+            arguments = list(argv)
+            if arguments[0] == "git":
+                return 0, "test-revision\n", ""
+            if arguments[:2] == ["docker", "version"]:
+                return 0, "29.9.2\n", ""
+            if arguments[:2] == ["docker", "ps"]:
+                return 0, json.dumps({"ID": "probe-db"}) + "\n", ""
+            if arguments[:2] == ["docker", "inspect"]:
+                return 0, json.dumps(records), ""
+            if arguments[:2] == ["docker", "exec"]:
+                value = (
+                    reserved
+                    if any("superuser_reserved_connections" in str(part) for part in arguments)
+                    else max_connections
+                )
+                return 0, value + "\n", ""
+            return 1, "", f"unexpected command: {arguments}"
+
+        return run
+
+    def _capacity_report(self, verifier, runner, app_replicas: str) -> int:
+        """Run runtime capacity mode for one topology and return its exit code."""
+        return verifier.main(
+            [
+                "runtime",
+                "-Project",
+                "mkobi-config-verify-probe",
+                "-AppReplicas",
+                app_replicas,
+                "-WorkerReplicas",
+                app_replicas,
+                "-PoolSize",
+                "10",
+                "-MaxOverflow",
+                "20",
+            ],
+            process_runner=runner,
+            repo_root=_REPO_ROOT,
+        )
+
+    def test_default_topology_fits_and_a_doubled_topology_is_rejected(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """1 app + 1 worker fits; 2 + 2 exceeds the store and is a finding."""
+        verifier = _load_deployment_verifier()
+        monkeypatch.setattr(verifier, "_host_runtime_guard", lambda: None)
+        runner = self._runtime_runner()
+
+        assert self._capacity_report(verifier, runner, "1") == 0
+        fitting = json.loads(capsys.readouterr().out)
+        assert fitting["verdict"] == "clean"
+        capacity = next(
+            check
+            for check in fitting["checks"]
+            if check["id"] == "runtime.postgres_capacity"
+        )
+        assert capacity["status"] == "pass"
+        assert "72 required" in capacity["detail"]
+        assert "97 available" in capacity["detail"]
+
+        assert self._capacity_report(verifier, runner, "2") == 1
+        oversubscribed = json.loads(capsys.readouterr().out)
+        assert oversubscribed["verdict"] == "findings"
+        capacity = next(
+            check
+            for check in oversubscribed["checks"]
+            if check["id"] == "runtime.postgres_capacity"
+        )
+        assert capacity["status"] == "fail"
+        assert "exceeds the store ceiling" in capacity["detail"]
+
+
 class TestEdgeLogStreamAndSizeBound:
     """OPS-006/OPS-013: the edge streams its logs and its size bound resolves.
 

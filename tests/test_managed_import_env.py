@@ -870,6 +870,13 @@ def _rendered_document(
             },
             "db": {
                 "environment": {},
+                "command": [
+                    "postgres",
+                    "-c",
+                    "max_connections=100",
+                    "-c",
+                    "superuser_reserved_connections=3",
+                ],
                 "mem_limit": str(db_memory),
                 "memswap_limit": str(db_memory * 2),
                 "deploy": {
@@ -975,6 +982,9 @@ def _runtime_runner(
         if arguments[:2] == ["docker", "inspect"]:
             return 0, json.dumps(records), ""
         if arguments[:2] == ["docker", "exec"]:
+            query = " ".join(str(part) for part in arguments)
+            if "superuser_reserved_connections" in query:
+                return 0, "3\n", ""
             return 0, max_connections + "\n", ""
         return 1, "", f"unexpected command: {arguments}"
 
