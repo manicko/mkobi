@@ -2366,6 +2366,7 @@ Fill during execution. One row per attempted block; blocked rows are recorded wi
 | B22 | done | `f0259b43` | single terminal/transient/superseded classifier; recoverable boot state; invariants pinned | 2026-12-07 |
 | B23 | done | `38b35194` | measured 2026-12-07 @ `f0259b43`: 754/954 ms p50/p95 at 20,000 rows, 430.7 MiB, connections 6; caps unchanged; consumer metadata additive | 2026-12-07 |
 | B24 | done | `43ecf8e4` | three frontend guides verified against executing symbols | 2026-12-07 |
+| Docs | done | `9cc3d8c0` | reconciled processing, chart, security and schema docs contradicted by the batch; stale-but-unrelated documents listed and left alone | 2026-12-07 |
 | B25 | blocked | — | plan 03 TXN-201 unmerged |  |
 | B26 | blocked | — | plan 05 acceptance lifecycle unmerged |  |
 | B27 | blocked | — | plan 05 publication boundary unmerged |  |
@@ -2381,7 +2382,7 @@ Independent validation at `4cdb20f2` returned **PASS-WITH-FINDINGS** (report: `.
 
 | # | Finding | Disposition | Commit |
 | --- | --- | --- | --- |
-| 1 | `test-all` red: three page-dependent list assertions in `test_dashboards_api.py` plus two load-sensitive flakes | List assertions request `MAX_LIST_LIMIT` instead of the arbitrary default page; the staging handshake waits for its holder within the existing bound; the heavy Vitest file gets a per-file budget. No ordering, page-size or assertion weakened | `26eb8bd7`, `a92b3474` |
+| 1 | `test-all` red: three page-dependent list assertions in `test_dashboards_api.py` plus two load-sensitive flakes | List assertions request `MAX_LIST_LIMIT` instead of the arbitrary default page; the staging handshake waits for its holder within the configured window (the worker role may spend up to 2× that window); the heavy Vitest file gets a per-file budget. No ordering, page-size or assertion weakened | `26eb8bd7`, `a92b3474` |
 | 2 | Single-chart read passed `max_rows_per_graph` as the dashboard budget, exceeding `max_rows_total` | Passes `max_rows_total`; regression `per_graph=10, max_rows_total=3, ?graph_id=` → 3 returned of 8, truncated | `760b49cd` |
 | 3 | `config.y` contract text still described the removed fallback | Description rewritten to the landed chain; OpenAPI and generated TS regenerated | `571f00e1` |
 | 4 | `dashboards-api.md` said effective filters were "nested under the renderable control" | Corrected to the flat sibling lists | `849d1b69` |
@@ -2393,10 +2394,17 @@ Final gates at `849d1b69`:
 
 | Gate | Result |
 | --- | --- |
-| `.\Makefile.ps1 test-all` | 3940 passed, 106 skipped, 1 deselected (1872.60 s); coverage 85.91 % ≥ 65 % |
+| `.\Makefile.ps1 test-all` | 3940 passed, 106 skipped, 1 deselected (1872.60 s). The preserved log has no coverage tail, so no backend percentage is asserted here; frontend coverage from `check` is 89.80 / 83.17 / 91.09 / 92.39 against floors 42 / 47 / 31 / 42 |
 | `.\Makefile.ps1 check` | passed — lint, typecheck (153 files), fe-lint, fe-test (105 files / 2126 tests), migration-check clean |
 | `.\Makefile.ps1 config-check --contracts` | clean |
 | `.\Makefile.ps1 config-check --offline` | clean |
 | `npm --prefix frontend run build` | passed |
 
 B25–B31 remain blocked exactly as section D records. **Batch verdict: PASS after remediation.**
+
+Re-validation at `f9ca0d9d` confirmed every finding closed. Two residuals were closed immediately in `4ec738e9` (the 409 refusal now has a toast-surface assertion that fails on a bare-detail message, and the allocation/resolver comments match the code). Remaining non-blocking follow-ups:
+
+| ID | Item | Why deferred |
+| --- | --- | --- |
+| R1 | Section H carries no per-block command-output references, and the preserved `test-all` log lacks a coverage tail | Evidence hygiene only; every gate is green and reproducible from the commands in E.1 |
+| R3 | The list assertions are page-independent up to `MAX_LIST_LIMIT`, not ordering-independent | The durable fix is deterministic list ordering plus real pagination — a separate change, not a test fix |
