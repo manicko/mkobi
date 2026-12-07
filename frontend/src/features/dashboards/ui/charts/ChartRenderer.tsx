@@ -1,15 +1,15 @@
+import { memo, useMemo } from 'react'
 import { PlotlyChart } from './PlotlyChart'
 import { LineChart } from './LineChart'
 import { TableChart } from './TableChart'
-import type { GraphDataWithConfig, ChartLayoutConfig } from '../../../../shared/types/api.types'
+import type { GraphDataWithConfig } from '../../../../shared/types/api.types'
 import { BarmodeEnum } from '../../../../shared/types/enums'
 import type { Data, Domain, Layout } from 'plotly.js'
 import {
+  convertChartLayoutToPlotly,
   makeTrace,
   readScalar,
   toLabelValue,
-  toLayoutAxis,
-  toLayoutTemplate,
   toMeasureValue,
   toOrientation,
   type ChartMeasure,
@@ -258,55 +258,58 @@ function convertToPlotlyData(graph: GraphDataWithConfig): Data[] {
 }
 
 /**
- * Converts ChartLayoutConfig to Plotly's Layout format.
+ * Renders one served graph as a native table or a Plotly-backed chart.
+ *
+ * Memoised on its single `graph` prop. The dashboard passes the graph straight
+ * from the aggregated-data query cache, so an unrelated parent render hands back
+ * the same immutable object and this component is skipped entirely — the trace
+ * conversion never re-runs. A changed graph is a new object, so its view
+ * updates.
+ *
+ * Inside the component the expensive work is memoised on the values it actually
+ * reads, as a second guard for the renders that do reach this component: the
+ * trace conversion on the whole graph (its only input), the table payload on the
+ * graph, and the layout conversion on the served layout.
  */
-function convertChartLayoutToPlotly(
-  layout: ChartLayoutConfig | undefined,
-): Partial<Layout> | undefined {
-  if (!layout) return undefined
+export const ChartRenderer = memo(function ChartRenderer({ graph }: ChartRendererProps) {
+  const isTable = graph.type === 'table'
+  const barmode = graph.config?.barmode
 
-  const plotLayout: Partial<Layout> = {}
-
-  if (layout.title !== undefined) {
-    plotLayout.title = { text: layout.title }
-  }
-  if (layout.xaxis) {
-    plotLayout.xaxis = toLayoutAxis(layout.xaxis)
-  }
-  if (layout.yaxis) {
-    plotLayout.yaxis = toLayoutAxis(layout.yaxis)
-  }
-  if (layout.showlegend !== undefined) {
-    plotLayout.showlegend = layout.showlegend
-  }
-  if (layout.height !== undefined) {
-    plotLayout.height = layout.height
-  }
-  if (layout.width !== undefined) {
-    plotLayout.width = layout.width
-  }
-  if (layout.template !== undefined) {
-    plotLayout.template = toLayoutTemplate(layout.template)
-  }
-
-  return plotLayout
-}
-
-export function ChartRenderer({ graph }: ChartRendererProps) {
   // Table charts render as native HTML tables (no Plotly conversion). The table
   // shows every served column and the effective layout title. When the payload
   // carries no served lists, `columns` stays undefined and the component keeps
   // its own row-zero fallback.
-  if (graph.type === 'table') {
-    return (
-      <TableChart
-        data={{ columns: resolveServedColumns(graph), rows: graph.data }}
-        title={graph.layout?.title}
-      />
-    )
-  }
+  const tableData = useMemo(
+    () => ({ columns: resolveServedColumns(graph), rows: graph.data }),
+    [graph],
+  )
 
-  const plotlyData = convertToPlotlyData(graph)
+  // The trace conversion is the expensive step. It is skipped for a table (which
+  // never reaches Plotly) and otherwise recomputed only when the graph changes.
+  const plotlyData = useMemo(
+    () => (isTable ? [] : convertToPlotlyData(graph)),
+    [graph, isTable],
+  )
+
+  const convertedLayout = useMemo(
+    () => convertChartLayoutToPlotly(graph.layout),
+    [graph.layout],
+  )
+
+  // The bar layout spreads the served axes under the category default and the
+  // configured barmode. Memoised so a bar chart does not rebuild it per render.
+  const barLayout = useMemo<Partial<Layout>>(
+    () => ({
+      ...convertedLayout,
+      barmode: barmode ?? BarmodeEnum.GROUP,
+      xaxis: { type: 'category', ...convertedLayout?.xaxis },
+    }),
+    [convertedLayout, barmode],
+  )
+
+  if (isTable) {
+    return <TableChart data={tableData} title={graph.layout?.title} />
+  }
 
   // No rows, or no measure column resolves at all: there is nothing to plot.
   // The state predicate reports the same surface (`NO_ROWS`) for both cases.
@@ -319,23 +322,12 @@ export function ChartRenderer({ graph }: ChartRendererProps) {
   }
 
   if (graph.type === 'line') {
-    return (
-      <LineChart
-        data={plotlyData}
-        layout={convertChartLayoutToPlotly(graph.layout)}
-      />
-    )
+    return <LineChart data={plotlyData} layout={convertedLayout} />
   }
 
   if (graph.type === 'bar') {
-    const convertedLayout = convertChartLayoutToPlotly(graph.layout)
-    const barLayout: Partial<Layout> = {
-      ...convertedLayout,
-      barmode: graph.config?.barmode ?? BarmodeEnum.GROUP,
-      xaxis: { type: 'category', ...convertedLayout?.xaxis },
-    }
     return <PlotlyChart data={plotlyData} layout={barLayout} />
   }
 
-  return <PlotlyChart data={plotlyData} layout={convertChartLayoutToPlotly(graph.layout)} />
-}
+  return <PlotlyChart data={plotlyData} layout={convertedLayout} />
+})

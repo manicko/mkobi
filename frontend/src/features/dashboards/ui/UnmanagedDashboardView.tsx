@@ -1,4 +1,4 @@
-import { useCallback, useState, lazy, Suspense, useEffect } from 'react'
+import { useCallback, useMemo, useState, lazy, Suspense, useEffect } from 'react'
 import { useParams, useLocation } from 'react-router-dom'
 import {
   Typography,
@@ -153,21 +153,30 @@ export function UnmanagedDashboardView() {
     }
   }, [id, filters])
 
-  // Derive filterDetails from dashboard config
-  const filterDetails: FilterDetail[] = dashboard?.config?.filters && dashboard.config.filters.length > 0
-    ? dashboard.config.filters.map(
-        (filterConfig, index) => ({
-          id: `filter-${index}-${filterConfig.field}`,
-          name: filterConfig.field,
-          type: filterConfig.type as FilterType,
-          config: {
-            field: filterConfig.field,
-            source: filterConfig.source,
-            multi: filterConfig.multi,
-          },
-        })
-      )
-    : []
+  // Derive filterDetails from dashboard config.
+  //
+  // This remap reshapes the served filter config into the `FilterDetail[]` the
+  // filter panel consumes. Built on every render it would hand the panel a fresh
+  // array of fresh objects each time, defeating any memoisation downstream, so it
+  // is memoised at its own boundary on the served filter list — the only input it
+  // reads.
+  const configuredFilters = dashboard?.config?.filters
+  const filterDetails: FilterDetail[] = useMemo(
+    () =>
+      configuredFilters && configuredFilters.length > 0
+        ? configuredFilters.map((filterConfig, index) => ({
+            id: `filter-${index}-${filterConfig.field}`,
+            name: filterConfig.field,
+            type: filterConfig.type as FilterType,
+            config: {
+              field: filterConfig.field,
+              source: filterConfig.source,
+              multi: filterConfig.multi,
+            },
+          }))
+        : [],
+    [configuredFilters],
+  )
 
   const handleFilterChange = useCallback(
     (newFilters: Record<string, string | string[] | number | number[]>) => {

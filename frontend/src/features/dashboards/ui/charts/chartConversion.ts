@@ -23,6 +23,7 @@
 import type { Data, Layout } from 'plotly.js'
 import type { Domain, PieData } from 'plotly.js'
 import type { AxisType, Template } from 'plotly.js'
+import type { ChartLayoutConfig } from '../../../../shared/types/api.types'
 
 /**
  * A flat aggregated record as the server emits it.
@@ -207,6 +208,46 @@ export function toLayoutAxis(
 export function toLayoutTemplate(value: string | undefined): Template | undefined {
   if (value === undefined) return undefined
   return value as unknown as Template
+}
+
+/**
+ * Converts a served `ChartLayoutConfig` into Plotly's `Layout` members.
+ *
+ * The conversion is pure and depends only on the layout value, so the renderer
+ * memoises it on that one input rather than rebuilding it on every parent
+ * render. Absent members are omitted, never emitted as explicit `undefined`, so
+ * a caller that spreads this result over its own defaults keeps those defaults.
+ */
+export function convertChartLayoutToPlotly(
+  layout: ChartLayoutConfig | undefined,
+): Partial<Layout> | undefined {
+  if (!layout) return undefined
+
+  const plotLayout: Partial<Layout> = {}
+
+  if (layout.title !== undefined) {
+    plotLayout.title = { text: layout.title }
+  }
+  if (layout.xaxis) {
+    plotLayout.xaxis = toLayoutAxis(layout.xaxis)
+  }
+  if (layout.yaxis) {
+    plotLayout.yaxis = toLayoutAxis(layout.yaxis)
+  }
+  if (layout.showlegend !== undefined) {
+    plotLayout.showlegend = layout.showlegend
+  }
+  if (layout.height !== undefined) {
+    plotLayout.height = layout.height
+  }
+  if (layout.width !== undefined) {
+    plotLayout.width = layout.width
+  }
+  if (layout.template !== undefined) {
+    plotLayout.template = toLayoutTemplate(layout.template)
+  }
+
+  return plotLayout
 }
 
 /**

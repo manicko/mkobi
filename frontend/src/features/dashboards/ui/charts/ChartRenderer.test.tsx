@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { useState } from 'react'
 import type { Data, Layout } from 'plotly.js'
 
 // Spy components capture the props the renderer hands to Plotly, so the
@@ -8,6 +9,10 @@ import type { Data, Layout } from 'plotly.js'
 const plotlySpy = vi.hoisted(() => vi.fn())
 const lineSpy = vi.hoisted(() => vi.fn())
 const tableSpy = vi.hoisted(() => vi.fn())
+// Counts each trace the converter builds, so a test can prove an unrelated
+// parent render does not re-run the plot conversion. It never asserts React
+// internals — only how often the conversion is asked to build a trace.
+const conversionSpy = vi.hoisted(() => vi.fn())
 
 interface PlotProps {
   data?: Data[]
@@ -37,6 +42,19 @@ vi.mock('./TableChart', () => ({
     return <div data-testid="table" />
   },
 }))
+
+// Partial mock: keep every real conversion helper, but route `makeTrace`
+// through the spy first. This is the conversion call the renderer memoises.
+vi.mock('./chartConversion', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./chartConversion')>()
+  return {
+    ...actual,
+    makeTrace: (...args: Parameters<typeof actual.makeTrace>) => {
+      conversionSpy()
+      return actual.makeTrace(...args)
+    },
+  }
+})
 
 import { ChartRenderer } from './ChartRenderer'
 import type { GraphDataWithConfig } from '../../../../shared/types/api.types'
@@ -124,6 +142,7 @@ describe('ChartRenderer', () => {
     plotlySpy.mockClear()
     lineSpy.mockClear()
     tableSpy.mockClear()
+    conversionSpy.mockClear()
   })
 
   it('renders a flat-record single series as one trace', async () => {
@@ -959,4 +978,65 @@ describe('ChartRenderer', () => {
     expect(screen.getByTestId('table')).toBeInTheDocument()
     expect(screen.queryByText('No data available for this chart')).not.toBeInTheDocument()
   })
+
+  // --- B19: memoised conversion ---
+
+  it('does not re-run plot conversion when an unrelated parent re-renders', async () => {
+    // The dashboard hands each chart the same immutable graph object from its
+    // query cache. A parent re-render for any other reason must therefore not
+    // pay for the conversion again — proven by the conversion call count, never
+    // by asserting React internals.
+    const graph = makeGraph({
+      data: [{ category: 'A', revenue: 1 }],
+      config: { x: 'category', metrics: ['revenue'] },
+    })
+
+    render(<ChartRendererParent graph={graph} />)
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    const afterInitial = conversionSpy.mock.calls.length
+    expect(afterInitial).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByRole('button', { name: /parent render/ }))
+
+    expect(conversionSpy).toHaveBeenCalledTimes(afterInitial)
+  })
+
+  it('re-runs plot conversion and updates the view when the graph changes', async () => {
+    const firstGraph = makeGraph({
+      data: [{ category: 'A', revenue: 1 }],
+      config: { x: 'category', metrics: ['revenue'] },
+    })
+    const { rerender } = render(<ChartRenderer graph={firstGraph} />)
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    const afterFirst = conversionSpy.mock.calls.length
+
+    const secondGraph = makeGraph({
+      data: [{ category: 'B', revenue: 2 }],
+      config: { x: 'category', metrics: ['revenue'] },
+    })
+    rerender(<ChartRenderer graph={secondGraph} />)
+
+    await waitFor(() => {
+      expect(lastPlotlyProps().data).toEqual([
+        { x: ['B'], y: [2], type: 'bar', orientation: 'v' },
+      ])
+    })
+    expect(conversionSpy.mock.calls.length).toBeGreaterThan(afterFirst)
+  })
 })
+
+/**
+ * A parent that re-renders on its own state while passing the renderer the same
+ * graph reference — the shape a dashboard produces for an unrelated update.
+ */
+function ChartRendererParent({ graph }: { graph: GraphDataWithConfig }) {
+  const [renderCount, setRenderCount] = useState(0)
+  return (
+    <div>
+      <button type="button" onClick={() => setRenderCount((value) => value + 1)}>
+        parent render {renderCount}
+      </button>
+      <ChartRenderer graph={graph} />
+    </div>
+  )
+}

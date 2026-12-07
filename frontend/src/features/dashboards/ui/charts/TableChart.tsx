@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { formatDate } from '../../../../shared/utils/formatDate'
 import { ABSENT_CELL_MARKER, NO_ROWS_MESSAGE, isAbsentValue } from './chartStates'
+import { TABLE_PAGE_SIZE, paginateRows } from './tablePaging'
 
 interface TableChartData {
   columns?: string[]
@@ -43,10 +45,19 @@ function tableColumns(data: TableChartData): string[] {
 
 export function TableChart({ data, title }: TableChartProps) {
   const displayColumns = tableColumns(data)
+  // The 1-based page the user asked for. The rendered page is always the
+  // clamped `current.page`, so a row set that shrank after a filter refresh can
+  // never show an empty page: the position reconciles to the last available
+  // page, and every pager action starts from that clamped position. Paging is
+  // local only — it never triggers a request.
+  const [requestedPage, setRequestedPage] = useState(1)
+  const current = paginateRows(data.rows, requestedPage)
 
   if (!data.rows || data.rows.length === 0) {
     return <p>{NO_ROWS_MESSAGE}</p>
   }
+
+  const showPager = current.pageCount > 1
 
   return (
     <div>
@@ -81,8 +92,8 @@ export function TableChart({ data, title }: TableChartProps) {
           </tr>
         </thead>
         <tbody>
-          {data.rows.map((row, idx) => (
-            <tr key={idx}>
+          {current.rows.map((row, idx) => (
+            <tr key={(current.page - 1) * TABLE_PAGE_SIZE + idx}>
               {displayColumns.map((col) => (
                 <td key={col} style={{ border: '1px solid #ddd', padding: '8px' }}>
                   {getDisplayValue(row[col])}
@@ -92,6 +103,32 @@ export function TableChart({ data, title }: TableChartProps) {
           ))}
         </tbody>
       </table>
+      {showPager && (
+        <nav
+          aria-label="Table pagination"
+          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.5rem' }}
+        >
+          <button
+            type="button"
+            onClick={() => setRequestedPage(current.page - 1)}
+            disabled={current.page <= 1}
+          >
+            Previous page
+          </button>
+          {/* Page position only; the server's returned-versus-total count is
+              shown by the dashboard shell and is independent of this position. */}
+          <span role="status" aria-live="polite">
+            Page {current.page} of {current.pageCount}
+          </span>
+          <button
+            type="button"
+            onClick={() => setRequestedPage(current.page + 1)}
+            disabled={current.page >= current.pageCount}
+          >
+            Next page
+          </button>
+        </nav>
+      )}
     </div>
   )
 }

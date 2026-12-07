@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { TableChart } from './TableChart'
+import { paginateRows, TABLE_PAGE_SIZE } from './tablePaging'
+
+/** Builds `count` numbered rows, one per page-slice element. */
+function numberedRows(count: number): Array<{ key: number }> {
+  return Array.from({ length: count }, (_, index) => ({ key: index + 1 }))
+}
 
 /**
  * Renders a single-cell table and returns the text of the data cell. The
@@ -104,5 +111,81 @@ describe('TableChart', () => {
     expect(
       screen.getByRole('grid', { name: 'Data table: Sales by Category' }),
     ).toBeInTheDocument()
+  })
+
+  // --- B19: bounded local paging ---
+
+  describe('local paging', () => {
+    it('slices and clamps through the shared helper', () => {
+      // The helper is the single slicing rule; direct invocation and the
+      // component must agree, so it is asserted on its own here.
+      const rows = numberedRows(250)
+      expect(TABLE_PAGE_SIZE).toBe(100)
+      expect(paginateRows(rows, 1).rows.map((row) => row.key)).toEqual(
+        Array.from({ length: 100 }, (_, index) => index + 1),
+      )
+      expect(paginateRows(rows, 3).rows.map((row) => row.key)).toEqual(
+        Array.from({ length: 50 }, (_, index) => index + 201),
+      )
+      // Out-of-range positions clamp instead of throwing or going empty.
+      expect(paginateRows(rows, 99).page).toBe(3)
+      expect(paginateRows(rows, 0).page).toBe(1)
+      expect(paginateRows([], 5)).toEqual({ page: 1, pageCount: 1, rows: [] })
+    })
+
+    it('renders only the first bounded page and announces page one', () => {
+      const { container } = render(<TableChart data={{ rows: numberedRows(250) }} />)
+      expect(bodyRows(container)).toHaveLength(TABLE_PAGE_SIZE)
+      expect(container.querySelector('tbody td')?.textContent).toBe('1')
+      expect(screen.getByRole('status')).toHaveTextContent('Page 1 of 3')
+      const navigation = screen.getByRole('navigation', { name: 'Table pagination' })
+      expect(navigation).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Next page' })).toBeEnabled()
+    })
+
+    it('reaches every returned row through the pager', async () => {
+      const user = userEvent.setup()
+      const { container } = render(<TableChart data={{ rows: numberedRows(250) }} />)
+
+      await user.click(screen.getByRole('button', { name: 'Next page' }))
+      expect(container.querySelector('tbody td')?.textContent).toBe('101')
+      expect(screen.getByRole('status')).toHaveTextContent('Page 2 of 3')
+
+      await user.click(screen.getByRole('button', { name: 'Next page' }))
+      const rows = bodyRows(container)
+      expect(rows).toHaveLength(50)
+      expect(rows[0][0]).toBe('201')
+      expect(rows.at(-1)?.[0]).toBe('250')
+      expect(screen.getByRole('status')).toHaveTextContent('Page 3 of 3')
+      expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
+
+      await user.click(screen.getByRole('button', { name: 'Previous page' }))
+      expect(screen.getByRole('status')).toHaveTextContent('Page 2 of 3')
+    })
+
+    it('renders no pager when every row fits on one page', () => {
+      render(<TableChart data={{ rows: numberedRows(100) }} />)
+      expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    })
+
+    it('clamps to the last page when the rows shrink instead of showing an empty page', async () => {
+      const user = userEvent.setup()
+      const { container, rerender } = render(
+        <TableChart data={{ rows: numberedRows(250) }} />,
+      )
+      await user.click(screen.getByRole('button', { name: 'Next page' }))
+      await user.click(screen.getByRole('button', { name: 'Next page' }))
+      expect(screen.getByRole('status')).toHaveTextContent('Page 3 of 3')
+
+      // A filter refresh returns fewer rows: 150 rows is two pages, so the
+      // third page no longer exists and the position reconciles to page two.
+      rerender(<TableChart data={{ rows: numberedRows(150) }} />)
+
+      expect(screen.getByRole('status')).toHaveTextContent('Page 2 of 2')
+      const rows = bodyRows(container)
+      expect(rows).toHaveLength(50)
+      expect(rows[0][0]).toBe('101')
+    })
   })
 })
