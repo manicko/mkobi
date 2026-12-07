@@ -58,7 +58,9 @@ import {
 } from './managedDashboardPdfPlan'
 import type { ManagedExportCaptureTarget } from './managedDashboardExportSnapshot'
 import {
+  boundManagedPopulation,
   planManagedExportRender,
+  type ManagedPopulationDocument,
   type ManagedRenderPlan,
   type ManagedRenderSizingPolicy,
 } from './managedExportRenderPlan'
@@ -318,6 +320,7 @@ export type ManagedExportJobRefusalReason =
   | 'metadata_limit'
   | 'timeout'
   | 'render_failed'
+  | 'readability_limit'
   | 'encode_failed'
   | 'not_pdf'
   | 'unknown_target'
@@ -374,6 +377,8 @@ const JOB_REFUSAL_MESSAGES: Record<ManagedExportRefusalCode, string> = {
   metadata_limit: 'The export description is too large to embed in the file.',
   timeout: 'The export took too long and was stopped.',
   render_failed: 'A chart could not be rendered for export.',
+  readability_limit:
+    'The selection is too large to print legibly, even after limiting each chart to its most relevant items. Refine the selection before exporting.',
   encode_failed: 'The export file could not be written.',
   not_pdf: 'The export did not produce a readable PDF document.',
   unknown_target: 'The requested chart is not part of this dashboard layout.',
@@ -1070,6 +1075,12 @@ function compiledFigureType(kind: ManagedExportJobKind): ManagedFigureTypography
   return figureTypeFor(kind)
 }
 
+/** A content plan plus the page/encoder projection it was admitted against. */
+interface PlannedExport {
+  plan: ManagedRenderPlan
+  snapshot: ManagedExportSnapshotV1
+}
+
 /**
  * Resolve the job's geometry through the render plan (task 164, F-1/F-5).
  *
@@ -1084,58 +1095,82 @@ function planForInput(
   input: ManagedExportControlInput,
   snapshot: ManagedExportSnapshotV1,
   kind: ManagedExportJobKind,
-): ManagedRenderPlan | null | ManagedExportJobRefusal {
+): PlannedExport | null | ManagedExportJobRefusal {
   if ((input.sizing ?? 'fixed') === 'fixed') return null
   const positions = drawablePositions(snapshot)
   const figureType = compiledFigureType(kind)
+  // The bounded projection of each measured candidate width: the accepted width's
+  // entry becomes the snapshot the renderer, admission and encoder all consume.
+  const boundedByWidth = new Map<number, ManagedPopulationDocument>()
   const resolved = planManagedExportRender({
     charts: positions.map((position) => ({ chartId: position.chartId, height: input.viewport.height })),
     defaultWidth: input.viewport.width,
     policy: 'content',
     kind,
     pages: input.budget?.pageCount,
-    // Each candidate compiles the real figures; their layout height is the
-    // content height and their label-limit verdict is the readability predicate.
+    // A PDF candidate bounds each over-ceiling figure to its largest readable
+    // population BEFORE measuring it, so the height and label verdicts describe
+    // the image that will actually be rendered (task 250). A PNG keeps the exact
+    // pre-task compile: a screen raster has no page ceiling to clear.
     recompute: (width) => {
-      let labelsFit = true
-      // Compile each chart at the candidate WIDTH on its own; its own layout
-      // height (label/legend growth included) is the content height (G-4). The
-      // discovery pass is a `content` viewport, so no caller height can hide that
-      // growth, and the second pass pins the settled frame for the render.
+      if (kind !== 'pdf') {
+        let labelsFit = true
+        const charts = positions.map((position) => {
+          const first = figureFor(
+            input.capture.binding, snapshot, position, snapshot.metadata.palette_id,
+            snapshot.metadata.dimension_mode, figureType, { width, sizing: 'content' }, input.captions,
+          )
+          const settled = Math.max(1, Math.round(first?.layout.height ?? input.viewport.height))
+          const figure = figureFor(
+            input.capture.binding, snapshot, position, snapshot.metadata.palette_id,
+            snapshot.metadata.dimension_mode, figureType, { width, height: settled }, input.captions,
+          ) ?? first
+          if (first?.presentationLimit === 'label_layout_limit') labelsFit = false
+          return {
+            chartId: position.chartId,
+            width,
+            height: Math.max(1, Math.round(figure?.layout.height ?? settled)),
+            figure,
+          }
+        })
+        return { charts, labelsFit, pdfFloorOk: true }
+      }
+      const bounded = boundManagedPopulation({
+        binding: input.capture.binding,
+        snapshot,
+        width,
+        kind,
+        captions: input.captions,
+        fallbackHeight: input.viewport.height,
+      })
+      boundedByWidth.set(width, bounded)
       const charts = positions.map((position) => {
-        const first = figureFor(
-          input.capture.binding, snapshot, position, snapshot.metadata.palette_id,
-          snapshot.metadata.dimension_mode, figureType, { width, sizing: 'content' }, input.captions,
-        )
-        const settled = Math.max(1, Math.round(first?.layout.height ?? input.viewport.height))
-        const figure = figureFor(
-          input.capture.binding, snapshot, position, snapshot.metadata.palette_id,
-          snapshot.metadata.dimension_mode, figureType, { width, height: settled }, input.captions,
-        ) ?? first
-        // The readability witness is the DISCOVERY verdict: its label layer is the
-        // one that grows to fit, so a limit there is the honest complete-label
-        // result. The pinned pass exists only to settle the frame height, and its
-        // own limit flag is not a second, independent check (task 165 repair:
-        // reading only the pinned pass let a growth-limited chart report `true`).
-        if (first?.presentationLimit === 'label_layout_limit') labelsFit = false
+        const chart = bounded.charts[position.chartId]
+        if (chart === undefined) {
+          return { chartId: position.chartId, width, height: Math.max(1, input.viewport.height), figure: null }
+        }
         return {
           chartId: position.chartId,
-          width,
-          height: Math.max(1, Math.round(figure?.layout.height ?? settled)),
-          figure,
+          width: chart.width,
+          height: chart.height,
+          figure: bounded.figures[position.chartId],
         }
       })
       return {
         charts,
-        labelsFit,
-        // The printable floor applies to PDF ONLY (task 164 repair): a screen
-        // raster has no physical 9 pt contract, so a content PNG must never be
-        // refused by `managedFigureSmallestTextPx(screen) = 8.25 pt`.
-        pdfFloorOk: kind === 'pdf' ? pdfPagePlanFits(snapshot, charts, figureType, width, input) : true,
+        // A chart whose smallest population cannot clear the floor is a
+        // readability refusal; every other bounded chart carries a placed figure.
+        labelsFit: bounded.unreadable.length === 0,
+        // The printable floor applies to PDF ONLY. The page planner is the one
+        // authority on whether the bounded document clears it.
+        pdfFloorOk: bounded.unreadable.length === 0
+          && pdfPagePlanFits(bounded.snapshot, charts, figureType, width, input),
       }
     },
   })
-  return resolved.kind === 'refused' ? jobRefusal(resolved.reason) : resolved
+  if (resolved.kind === 'refused') return jobRefusal(resolved.reason)
+  const bounded = boundedByWidth.get(resolved.width)
+  return { plan: resolved, snapshot: bounded?.snapshot ?? snapshot }
 }
 
 /**
@@ -1265,11 +1300,15 @@ async function execute(
   // request and the PDF encoder all consume.
   const resolution = planForInput(input, captured.snapshot, kind)
   if (resolution !== null && 'reason' in resolution) return resolution
-  const planned: ManagedRenderPlan | null = resolution
+  const planned: ManagedRenderPlan | null = resolution?.plan ?? null
+  // The bounded projection the plan was measured against: a reduced chart's
+  // caption carries its population note and its result carries only the shown
+  // entities, so the page and the encoded metadata state exactly what is drawn.
+  const exportSnapshot = resolution?.snapshot ?? captured.snapshot
   // The admission envelope is the plan's widest chart; fixed callers keep theirs.
   const admitted = planned === null ? input : { ...input, viewport: managedExportViewportOf(planned) }
 
-  const refusal = admit(plan, admitted, captured.snapshot, planned ?? undefined)
+  const refusal = admit(plan, admitted, exportSnapshot, planned ?? undefined)
   if (refusal) return refusal
 
   const context: JobContext = {
@@ -1279,7 +1318,7 @@ async function execute(
     kind,
     identity: identityOf(input),
     binding: input.capture.binding,
-    snapshot: captured.snapshot,
+    snapshot: exportSnapshot,
     paletteId: captured.paletteId,
     dimensionMode: captured.snapshot.metadata.dimension_mode,
     start: ports.now(),

@@ -19,10 +19,28 @@
  * The module is independent of React, Plotly and the ports, so the UI and any
  * programmatic caller plan the same geometry.
  */
-import type { ManagedChartFigure } from '../ui/charts/managedChartConversion'
-import type { ManagedFigureTypography } from '../ui/charts/managedChartFigureType'
+import type { ChartResult } from '../../../shared/types/managedDashboard.types'
+import type { DashboardPackageBinding, PackageChartDefinition } from '../../../shared/types/api.types'
 import {
+  classifyManagedChart,
+  convertManagedChartPresentation,
+  isManagedChartDrawable,
+  type ManagedChartFigure,
+} from '../ui/charts/managedChartConversion'
+import type { ManagedFigureTypography, ManagedFigureViewport } from '../ui/charts/managedChartFigureType'
+import type { ManagedV2FigureInput } from '../ui/charts/managedChartPalette'
+import type { ManagedExportSnapshotV1 } from './managedDashboardExportSnapshot'
+import {
+  MANAGED_PDF_CHART_GAP_PT,
+  MANAGED_PDF_PAGE,
+  MANAGED_PDF_TYPE,
+  managedFigureSmallestTextPx,
+  managedPdfLineWidthPt,
+} from './managedDashboardPdfPlan'
+import {
+  CAPTION_CSS_PX_TO_PT,
   MANAGED_EXPORT_LIMITS,
+  MANAGED_PDF_FIGURE_TYPE,
   estimateManagedExportWorkingBytes,
   figureTypeFor,
   type ManagedExportJobKind,
@@ -116,6 +134,15 @@ export type ManagedRenderPlanConstraint =
   | 'pages'
   | 'buffer'
 
+/**
+ * The typed reason a refused plan reports.
+ *
+ * A readability failure (`labels_incomplete` / `pdf_floor`) is its own reason,
+ * never a render failure: nothing was rendered, and the repair is to narrow the
+ * selection rather than retry the chart.
+ */
+export type ManagedRenderPlanRefusalReason = ManagedExportJobRefusalReason | 'readability_limit'
+
 /** The measured evidence a refusal carries, so a caller never guesses. */
 export interface ManagedRenderPlanEvidence {
   readonly failingConstraint: ManagedRenderPlanConstraint
@@ -141,7 +168,7 @@ ecompute, so only the resource limits
 /** A refused plan: a typed reason plus the evidence that produced it. */
 export interface ManagedRenderPlanRefusal {
   readonly kind: 'refused'
-  readonly reason: ManagedExportJobRefusalReason
+  readonly reason: ManagedRenderPlanRefusalReason
   readonly evidence: ManagedRenderPlanEvidence
 }
 
@@ -483,7 +510,7 @@ function narrowestAttempt(attempts: ReadonlyMap<number, Attempt>, starting: Atte
   return narrowest
 }
 
-function refusalReason(constraint: ManagedRenderPlanConstraint): ManagedExportJobRefusalReason {
+function refusalReason(constraint: ManagedRenderPlanConstraint): ManagedRenderPlanRefusalReason {
   switch (constraint) {
     case 'dimension':
     case 'per_image_pixels':
@@ -491,8 +518,9 @@ function refusalReason(constraint: ManagedRenderPlanConstraint): ManagedExportJo
       return 'pixel_limit'
     case 'labels_incomplete':
     case 'pdf_floor':
-      // A readability failure is a presentation limit, not a data limit.
-      return 'render_failed'
+      // A readability failure is a presentation limit, not a data limit and not a
+      // render failure: no chart was rendered, so it gets its own actionable reason.
+      return 'readability_limit'
     case 'metadata':
       return 'metadata_limit'
     case 'pages':
@@ -656,5 +684,309 @@ export function planManagedExportRender(input: ManagedRenderPlanInput): ManagedR
   // just measured.
   const starting = attemptAt({ ...attemptArgs, width: defaultWidth })
   return contentSearch(input, starting, predicates, attemptArgs, typography)
+}
+
+// ---------------------------------------------------------------------------
+// Bounded population (task 250)
+// ---------------------------------------------------------------------------
+
+/**
+ * Wrapped line count of one page-planner caption or heading at `sizePt`.
+ *
+ * The page planner reserves a caption/heading as `lines x size x lineHeight`
+ * plus one inter-block gap. This reads the planner's own width estimator, so the
+ * ceiling below is derived from the same numbers the planner places with, never a
+ * literal.
+ */
+function pdfTextLines(text: string, sizePt: number): number {
+  if (text.length === 0) return 0
+  const contentWidthPt = MANAGED_PDF_PAGE.widthPt - 2 * MANAGED_PDF_PAGE.marginPt
+  return Math.max(1, Math.ceil(managedPdfLineWidthPt(text, sizePt) / contentWidthPt))
+}
+
+/**
+ * The tallest source image a single chart may be while keeping the 9 pt floor.
+ *
+ * Derived from the page planner's own geometry: one A3 landscape page, its
+ * margins, the section heading and the chart caption it reserves, and the
+ * uniform scale at which a figure's own text reaches `chartLabelFloorPt`. The
+ * width term never binds at or below the export width (`1142.55 / 1600 = 0.714`
+ * already exceeds the `9 / 12.75 = 0.706` floor ratio), so the ceiling is the
+ * height only.
+ */
+export function managedPdfImageHeightCeilingPx(
+  label: string,
+  heading: string | null,
+  typography: ManagedFigureTypography,
+): number {
+  const contentHeightPt = MANAGED_PDF_PAGE.heightPt - 2 * MANAGED_PDF_PAGE.marginPt
+  const captionPt = pdfTextLines(label, MANAGED_PDF_TYPE.chartLabelPt)
+    * MANAGED_PDF_TYPE.chartLabelPt * MANAGED_PDF_TYPE.lineHeight + MANAGED_PDF_CHART_GAP_PT
+  const headingPt = heading === null ? 0
+    : pdfTextLines(heading, MANAGED_PDF_TYPE.titlePt)
+      * MANAGED_PDF_TYPE.titlePt * MANAGED_PDF_TYPE.lineHeight + MANAGED_PDF_CHART_GAP_PT
+  const availablePt = contentHeightPt - headingPt - captionPt
+  const floorRatio = MANAGED_PDF_TYPE.chartLabelFloorPt
+    / (managedFigureSmallestTextPx(typography) * CAPTION_CSS_PX_TO_PT)
+  return Math.max(0, Math.floor(availablePt / floorRatio))
+}
+
+/** The figure's smallest drawn text in points at its natural size. */
+function naturalLabelPt(typography: ManagedFigureTypography): number {
+  return managedFigureSmallestTextPx(typography) * CAPTION_CSS_PX_TO_PT
+}
+
+/** One chart's bounded population, when it had to be reduced to clear the floor. */
+export interface ManagedPopulationChart {
+  readonly chartId: string
+  readonly width: number
+  readonly height: number
+  readonly labelPt: number
+  readonly typography: ManagedFigureTypography
+  /** How many of the chart's own ordered entities are shown/labelled. */
+  readonly shown: number
+  /** The full population the accepted result carries. */
+  readonly total: number
+  /** The caption the page states, with the population note when reduced. */
+  readonly label: string
+}
+
+/**
+ * One document after bounded-population reduction.
+ *
+ * `snapshot` is the page/encoder projection: over-ceiling charts have their
+ * caption replaced with the population note, and a reduced family's result is
+ * truncated to the shown entities. `figures` are the exact compiled figures the
+ * renderer receives. `unreadable` names charts whose smallest population still
+ * cannot clear the floor (the caller refuses those as a readability limit).
+ */
+export interface ManagedPopulationDocument {
+  readonly snapshot: ManagedExportSnapshotV1
+  readonly charts: Readonly<Record<string, ManagedPopulationChart>>
+  readonly figures: Readonly<Record<string, ManagedChartFigure>>
+  readonly unreadable: readonly string[]
+}
+
+export interface ManagedPopulationInput {
+  readonly binding: DashboardPackageBinding
+  readonly snapshot: ManagedExportSnapshotV1
+  readonly width: number
+  readonly kind?: ManagedExportJobKind
+  readonly captions?: ManagedV2FigureInput['captions']
+  /** The height a zero-height/degenerate compile falls back to. */
+  readonly fallbackHeight?: number
+}
+
+interface CompiledPopulationChart {
+  readonly figure: ManagedChartFigure
+  readonly height: number
+  readonly presentationLimit: ManagedChartFigure['presentationLimit']
+}
+
+/** The first `shown` groups of a result, in the chart's own canonical order. */
+function truncatePopulation(result: ChartResult, shown: number): ChartResult {
+  const groups = result.groups.slice(0, shown)
+  const ids = new Set(groups.map((group) => group.id))
+  const rows = result.rows.filter((row) => typeof row.key.group === 'string' && ids.has(row.key.group))
+  // Group-keyed annotations stay (they speak for the shown entities); a group-less
+  // total annotation describes the FULL population and would misstate a reduced
+  // stack, so it is omitted rather than re-aggregated.
+  const annotations = result.annotations.filter((annotation) =>
+    typeof annotation.dimensions.group === 'string' && ids.has(annotation.dimensions.group))
+  return { ...result, groups, rows, annotations }
+}
+
+function populationTotal(result: ChartResult): number {
+  return result.profile_scatter !== undefined ? result.profile_scatter.points.length : result.groups.length
+}
+
+function populationNote(label: string, shown: number, total: number, labelledCloud: boolean): string {
+  const hidden = total - shown
+  return labelledCloud
+    ? `${label} — Labels for top ${shown} of ${total} brands (${hidden} unlabelled)`
+    : `${label} — Top ${shown} of ${total} brands (${hidden} not shown)`
+}
+
+function chartDefinitionOf(binding: DashboardPackageBinding, chartId: string): PackageChartDefinition | undefined {
+  return binding.snapshot.charts.find((chart) => chart.id === chartId)
+}
+
+/**
+ * Compile one chart at `width` for the export typography, with the same two-pass
+ * settle `figureFor` uses. The `labelLimit` applies to the labelled cloud only.
+ */
+function compilePopulationChart(args: {
+  definition: PackageChartDefinition
+  result: ChartResult
+  width: number
+  typography: ManagedFigureTypography
+  paletteId: ManagedSnapshotMetadata['palette_id']
+  dimensionMode: ManagedSnapshotMetadata['dimension_mode']
+  measureLabel: string | null
+  captions: ManagedV2FigureInput['captions']
+  fallbackHeight: number
+  labelLimit?: number
+}): CompiledPopulationChart {
+  const frame = (viewport: ManagedFigureViewport) => convertManagedChartPresentation(
+    args.definition, args.result,
+    {
+      paletteId: args.paletteId, dimensionMode: args.dimensionMode,
+      measureLabel: args.measureLabel, captions: args.captions, viewport,
+    },
+    args.typography,
+    {
+      omitTitle: args.typography === MANAGED_PDF_FIGURE_TYPE,
+      ...(args.labelLimit === undefined ? {} : { labelLimit: args.labelLimit }),
+    },
+  ).figure
+  const discovery = frame({ width: args.width, sizing: 'content' })
+  const settled = Math.max(1, Math.round(discovery.layout.height ?? args.fallbackHeight))
+  const figure = frame({ width: args.width, height: settled })
+  return {
+    figure,
+    height: Math.max(1, Math.round(figure.layout.height ?? settled)),
+    presentationLimit: discovery.presentationLimit,
+  }
+}
+
+type ManagedSnapshotMetadata = ManagedExportSnapshotV1['metadata']
+
+/**
+ * One chart's bounded population: the largest population that clears the
+ * derived ceiling, or a mark that even one entity cannot.
+ *
+ * The search is a binary search over the chart's own population size (log2 N
+ * compiles for 209 brands, versus up to N for a descending walk), then a bounded
+ * one-step verification in each direction so a height that is not perfectly
+ * monotonic in N can never claim a larger population than it measured. Every
+ * predicate uses the real compiler and the real derived ceiling.
+ */
+function boundOneChart(
+  snapshot: ManagedExportSnapshotV1,
+  chartId: string,
+  definition: PackageChartDefinition,
+  result: ChartResult,
+  width: number,
+  typography: ManagedFigureTypography,
+  heading: string | null,
+  captions: ManagedV2FigureInput['captions'],
+  fallbackHeight: number,
+): { chart: ManagedPopulationChart; figure: ManagedChartFigure; result: ChartResult } | 'unreadable' {
+  const total = populationTotal(result)
+  const labelledCloud = result.profile_scatter !== undefined
+  const position = snapshot.positions.find((entry) => entry.chartId === chartId)
+  const label = position?.label ?? definition.title
+  const ceiling = managedPdfImageHeightCeilingPx(label, heading, typography)
+  const compileArgs = {
+    definition, width, typography,
+    paletteId: snapshot.metadata.palette_id,
+    dimensionMode: snapshot.metadata.dimension_mode,
+    measureLabel: snapshot.metadata.labels?.measure ?? null,
+    captions,
+    fallbackHeight,
+  }
+  const cache = new Map<number, CompiledPopulationChart>()
+  const compile = (shown: number): CompiledPopulationChart => {
+    const cached = cache.get(shown)
+    if (cached) return cached
+    const compiled = labelledCloud
+      ? compilePopulationChart({ ...compileArgs, result, labelLimit: shown })
+      : compilePopulationChart({ ...compileArgs, result: truncatePopulation(result, shown) })
+    cache.set(shown, compiled)
+    return compiled
+  }
+  const fits = (shown: number): boolean => {
+    const compiled = compile(shown)
+    return compiled.height <= ceiling && compiled.presentationLimit === undefined
+  }
+
+  const full = compile(total)
+  if (full.height <= ceiling && full.presentationLimit === undefined) {
+    return {
+      chart: {
+        chartId, width, height: full.height,
+        labelPt: naturalLabelPt(typography),
+        typography, shown: total, total, label,
+      },
+      figure: full.figure,
+      result,
+    }
+  }
+  if (total <= 1) return 'unreadable'
+
+  let low = 1
+  let high = total - 1
+  let best = 0
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2)
+    if (fits(mid)) { best = mid; low = mid + 1 } else high = mid - 1
+  }
+  while (best > 1 && !fits(best)) best -= 1
+  while (best < total - 1 && fits(best + 1)) best += 1
+  if (best < 1 || !fits(best)) return 'unreadable'
+
+  const compiled = compile(best)
+  const boundedLabel = populationNote(label, best, total, labelledCloud)
+  return {
+    chart: {
+      chartId, width, height: compiled.height,
+      labelPt: naturalLabelPt(typography),
+      typography, shown: best, total, label: boundedLabel,
+    },
+    figure: compiled.figure,
+    result: labelledCloud ? result : truncatePopulation(result, best),
+  }
+}
+
+/**
+ * Compile every drawable position at `width` and reduce any figure that cannot
+ * clear the derived page ceiling to the largest population that can.
+ *
+ * A figure that already fits is compiled exactly once and returned verbatim, so
+ * a document below the threshold produces the same geometry and figures as the
+ * pre-task export. A reduced chart truncates in its own canonical group order
+ * (the order the chart already presents) and states the retained population in
+ * its caption; a labelled cloud keeps every point and limits its labels instead.
+ */
+export function boundManagedPopulation(input: ManagedPopulationInput): ManagedPopulationDocument {
+  const typography = figureTypeFor(input.kind ?? 'pdf')
+  const fallbackHeight = input.fallbackHeight ?? 650
+  const headingBySection = new Map<string, string | null>(
+    input.binding.snapshot.layout.sections.map((section) => [section.id, section.heading ?? null] as const),
+  )
+  const charts: Record<string, ManagedPopulationChart> = {}
+  const figures: Record<string, ManagedChartFigure> = {}
+  const truncated = new Map<string, ChartResult>()
+  const labels = new Map<string, string>()
+  const unreadable: string[] = []
+
+  for (const position of input.snapshot.positions) {
+    if (position.kind !== 'chart') continue
+    const result = input.snapshot.results[position.chartId]
+    const definition = chartDefinitionOf(input.binding, position.chartId)
+    if (!result || !definition) continue
+    if (!isManagedChartDrawable(classifyManagedChart(result, definition))) continue
+    const bounded = boundOneChart(
+      input.snapshot, position.chartId, definition, result, input.width, typography,
+      headingBySection.get(position.sectionId) ?? null, input.captions, fallbackHeight,
+    )
+    if (bounded === 'unreadable') { unreadable.push(position.chartId); continue }
+    charts[position.chartId] = bounded.chart
+    figures[position.chartId] = bounded.figure
+    if (bounded.chart.label !== position.label) labels.set(position.chartId, bounded.chart.label)
+    if (bounded.result !== result) truncated.set(position.chartId, bounded.result)
+  }
+
+  const positions = input.snapshot.positions.map((position) => {
+    const label = labels.get(position.chartId)
+    return label === undefined ? position : { ...position, label }
+  })
+  const results = { ...input.snapshot.results }
+  for (const [chartId, result] of truncated) results[chartId] = result
+
+  return {
+    snapshot: { ...input.snapshot, positions, results },
+    charts, figures, unreadable,
+  }
 }
 

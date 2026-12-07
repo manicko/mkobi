@@ -24,7 +24,7 @@
  * uses `createRequire` against the frontend `package.json`.
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire, registerHooks } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -87,8 +87,12 @@ registerHooks({
 const MODEL = join(FRONTEND, 'src', 'features', 'dashboards', 'model')
 const WRITER = join(FRONTEND, 'src', 'features', 'dashboards', 'ui', 'managed')
 const INSPECTION = join(FRONTEND, 'src', 'features', 'dashboards', 'inspection', 'pdf')
+const AUTH = join(FRONTEND, 'src', 'shared', 'auth')
+// Relative CLI paths are resolved from the repository root, the workspace the
+// `.ai/` evidence lives in, not from the frontend package directory.
+const ROOT = resolve(FRONTEND, '..')
 
-const USAGE = 'usage: fixture:pdf [--out <file.pdf>] [--expect <file.expect.json>]\n'
+const USAGE = 'usage: fixture:pdf [--capture <capture.json>] [--out <file.pdf>] [--expect <file.expect.json>]\n'
 
 /** The rendered image every chart block carries; a real 16x16 RGB PNG. */
 const PNG_DATA_URL =
@@ -189,12 +193,107 @@ async function load(module, name) {
   return import(pathToFileURL(join(module, `${name}.ts`)).href)
 }
 
+/**
+ * Drive the REAL export command over a captured `ManagedExportControlInput`.
+ *
+ * The command is the same production path the dashboard calls: capture,
+ * bounded-population planning, sequential figure renders (stubbed here, exactly
+ * as the headless suites do), and the encoder request. That request carries the
+ * bounded snapshot (captions with the population note) and the per-chart
+ * geometry, so the page planner and writer below place exactly what a browser
+ * export would. The static capture keeps the session revision it was recorded
+ * under, so it is admitted under a fresh test session.
+ */
+async function captureFixture(capturePath, outPath, expectPath) {
+  const { beginAuthenticatedSession, getAuthenticatedSessionAuthority } = await load(AUTH, 'tokenStore')
+  const { createManagedExportCommands } = await load(MODEL, 'managedDashboardExport')
+  const { captureManagedExportSnapshot } = await load(MODEL, 'managedDashboardExportSnapshot')
+  const { planManagedPdfPages, MANAGED_PDF_DOCUMENT_TITLE, managedPdfSnapshotContext } = await load(MODEL, 'managedDashboardPdfPlan')
+  const { managedPdfDocumentDefinition } = await load(WRITER, 'managedDashboardPdf')
+  const { pdfExpectationFromPlan, pdfExpectationJson } = await load(INSPECTION, 'pdfExpectation')
+
+  const capture = JSON.parse(readFileSync(capturePath, 'utf8'))
+  beginAuthenticatedSession()
+  capture.actorId = capture.actorId || 'actor-1'
+  capture.sessionRevision = getAuthenticatedSessionAuthority().revision
+
+  let encoded = null
+  const acceptancePdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 1, 2, 3, 4])
+  const ports = {
+    capture: (input, target) => captureManagedExportSnapshot(input, target),
+    render: () => Promise.resolve(PNG_DATA_URL),
+    encode: (request) => {
+      encoded = request
+      return Promise.resolve(new Blob([acceptancePdf], { type: 'application/pdf' }))
+    },
+    authority: () => getAuthenticatedSessionAuthority(),
+    now: () => Date.now(),
+    setTimeout: () => 1,
+    clearTimeout: () => undefined,
+    createArtifactUrl: (blob) => `blob:fixture/${blob.size}`,
+    revokeArtifactUrl: () => undefined,
+  }
+
+  const result = await createManagedExportCommands(ports).exportManagedDashboardPdf({
+    capture,
+    viewport: VIEWPORT,
+    sizing: 'content',
+    signal: new AbortController().signal,
+  })
+  if (!result.ok) {
+    process.stderr.write(`capture export refused: ${result.reason} — ${result.message}\n`)
+    return 1
+  }
+  if (encoded === null) {
+    process.stderr.write('capture export produced no encode request\n')
+    return 1
+  }
+
+  const plan = planManagedPdfPages({
+    snapshot: encoded.snapshot,
+    binding: capture.binding,
+    charts: encoded.charts ?? {},
+    title: MANAGED_PDF_DOCUMENT_TITLE,
+    context: managedPdfSnapshotContext(encoded.snapshot),
+  })
+  if (!plan.ok) {
+    process.stderr.write(`fixture refused by the planner: ${plan.reason}\n`)
+    return 1
+  }
+
+  const definition = managedPdfDocumentDefinition({ plan, snapshot: encoded.snapshot, images: encoded.images })
+  if (definition.ok === false) {
+    process.stderr.write(`fixture refused by the writer: ${definition.reason}\n`)
+    return 1
+  }
+
+  const build = requireFromFrontend('pdfmake/build/pdfmake')
+  const fontsModule = requireFromFrontend('pdfmake/build/vfs_fonts')
+  build.addVirtualFileSystem(fontsModule.default ?? fontsModule)
+  const buffer = await build.createPdf(definition).getBuffer()
+
+  const expectation = pdfExpectationJson(pdfExpectationFromPlan(plan, encoded.snapshot.serialized))
+  mkdirSync(dirname(outPath), { recursive: true })
+  mkdirSync(dirname(expectPath), { recursive: true })
+  writeFileSync(outPath, buffer)
+  writeFileSync(expectPath, `${JSON.stringify(expectation, null, 2)}\n`)
+
+  process.stdout.write(`capture=${capturePath} fixture=${outPath} bytes=${buffer.length} pages=${plan.pageCount}\n`)
+  process.stdout.write(`expect=${expectPath} labels=${expectation.expected_labels.length}\n`)
+  return 0
+}
+
 async function main(argv) {
   let values
   try {
     ;({ values } = parseArgs({
       args: argv,
-      options: { out: { type: 'string' }, expect: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+      options: {
+        out: { type: 'string' },
+        expect: { type: 'string' },
+        capture: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
       strict: true,
       allowPositionals: false,
     }))
@@ -206,8 +305,16 @@ async function main(argv) {
     process.stdout.write(USAGE)
     return 0
   }
-  const outPath = resolve(values.out ?? join(FRONTEND, '.ai', 'tmp', 'managed-dashboard.pdf'))
-  const expectPath = resolve(values.expect ?? outPath.replace(/\.pdf$/i, '') + '.expect.json')
+  const outPath = values.out === undefined
+    ? join(FRONTEND, '.ai', 'tmp', 'managed-dashboard.pdf')
+    : resolve(ROOT, values.out)
+  const expectPath = values.expect === undefined
+    ? outPath.replace(/\.pdf$/i, '') + '.expect.json'
+    : resolve(ROOT, values.expect)
+
+  if (values.capture !== undefined) {
+    return captureFixture(resolve(ROOT, values.capture), outPath, expectPath)
+  }
 
   const { planManagedPdfPages } = await load(MODEL, 'managedDashboardPdfPlan')
   const { managedPdfDocumentDefinition } = await load(WRITER, 'managedDashboardPdf')

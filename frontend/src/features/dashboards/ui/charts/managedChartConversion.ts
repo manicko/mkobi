@@ -1182,7 +1182,7 @@ export function convertManagedChartPresentation(
   result: ChartResult,
   v2?: ManagedV2FigureInput,
   v2FigureType?: ManagedFigureTypography,
-  options: { omitTitle?: boolean } = {},
+  options: { omitTitle?: boolean; labelLimit?: number } = {},
 ): ManagedChartPresentation {
   if (v2) {
     const state = classifyManagedChart(result, chart)

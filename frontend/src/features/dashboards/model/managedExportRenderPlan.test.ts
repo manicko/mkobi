@@ -233,7 +233,7 @@ describe('planManagedExportRender — content mode', () => {
     if (labelsFail.kind !== 'refused') return
     expect(labelsFail.evidence.failingConstraint).toBe('labels_incomplete')
     expect(labelsFail.evidence.predicates).toEqual(['labels_incomplete', 'pdf_floor'])
-    expect(labelsFail.reason).toBe('render_failed')
+    expect(labelsFail.reason).toBe('readability_limit')
     // A caller with no recompute reports no readability predicate at all.
     const resourceOnly = planManagedExportRender({
       ...contentInput, charts: [{ chartId: 'x', height: 4000 }],
@@ -701,7 +701,7 @@ describe('planManagedExportRender — the observed 1600 start refines into the n
     const { plan, seen } = recordedPlan({ defaultWidth: 1253 })
     expect(plan.kind).toBe('refused')
     if (plan.kind !== 'refused') return
-    expect(plan.reason).toBe('render_failed')
+    expect(plan.reason).toBe('readability_limit')
     expect(plan.evidence.failingConstraint).toBe('pdf_floor')
     expect(plan.evidence.candidatesTried).toBe(CONTENT_HEIGHT_CANDIDATE_LIMIT)
     expect(seen).toHaveLength(CONTENT_HEIGHT_CANDIDATE_LIMIT)
@@ -866,7 +866,7 @@ describe('planManagedExportRender — the pre-pass failure bracket is refined (t
     const { plan, seen } = bracketPlan({ defaultWidth: BRACKET_READABLE_FLOOR - 1 })
     expect(plan.kind).toBe('refused')
     if (plan.kind !== 'refused') return
-    expect(plan.reason).toBe('render_failed')
+    expect(plan.reason).toBe('readability_limit')
     expect(plan.evidence.failingConstraint).toBe('pdf_floor')
     expect(plan.evidence.candidatesTried).toBe(CONTENT_HEIGHT_CANDIDATE_LIMIT)
     expect(seen).toHaveLength(CONTENT_HEIGHT_CANDIDATE_LIMIT)

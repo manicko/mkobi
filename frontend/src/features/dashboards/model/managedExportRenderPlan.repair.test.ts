@@ -170,7 +170,7 @@ describe('task 165 repair — content success needs a real witness', () => {
     const plan = planManagedExportRender({ charts, defaultWidth: 1600, policy: 'content', pages: 1 })
     expect(plan.kind).toBe('refused')
     if (plan.kind !== 'refused') return
-    expect(plan.reason).toBe('render_failed')
+    expect(plan.reason).toBe('readability_limit')
     expect(plan.evidence.failingConstraint).toBe('labels_incomplete')
     // It must not claim to have run a check it was not given.
     expect(plan.evidence.predicates).toEqual([])
@@ -413,7 +413,7 @@ describe('task 165 repair — real width-dependent geometry and print fit', () =
     expect(seen).toHaveLength(CONTENT_HEIGHT_CANDIDATE_LIMIT)
     // Strictly decreasing, so the search cannot loop.
     expect([...seen].sort((a, b) => b - a)).toEqual(seen)
-    expect(plan.reason).toBe('render_failed')
+    expect(plan.reason).toBe('readability_limit')
     expect(plan.evidence.failingConstraint).toBe('labels_incomplete')
   })
   it('keeps fixed callers byte-identical: no recompilation, no witness required', () => {

@@ -1904,9 +1904,16 @@ function scatterRailTrace(geometry: ProfileScatterGeometry): PlotTrace {
 
 function profileScatterFigure(
   chart: PackageChartDefinition, scatter: ProfileScatter, input: ManagedV2FigureInput, type: ManagedFigureTypography,
-  options: { omitTitle?: boolean } = {},
+  options: { omitTitle?: boolean; labelLimit?: number } = {},
 ): ManagedChartFigure {
   const points = scatter.points
+  // The bounded-population export limits how many identities are LABELLED while
+  // every point keeps its marker and hover (task 250): the slice is from the
+  // chart's own canonical order, so a label's list position still indexes the
+  // original point it describes.
+  const labelPointsSource = options.labelLimit === undefined
+    ? points
+    : points.slice(0, Math.max(0, Math.min(points.length, Math.floor(options.labelLimit))))
   // One marker policy for every real point: the identity now lives in the label and the
   // native hover, not in a per-point colour or symbol (the approved G11 override).
   const markerColor = CHART_PALETTES[resolveManagedChartPalette(input.paletteId)].brand[0]
@@ -1920,7 +1927,7 @@ function profileScatterFigure(
   // The label strip, in the STARTING frame. The helper re-anchors the bottom strip to
   // every candidate it tries, so the caption band follows the plot it draws.
   const startFrame = geometry === null ? null : scatterPlotFrame(input, startPlotHeight)
-  const labelPoints = startFrame === null || geometry === null ? [] : points.map((point, index) => ({
+  const labelPoints = startFrame === null || geometry === null ? [] : labelPointsSource.map((point, index) => ({
     // The point's list position is its stable key: two points may share a group id in
     // malformed data, and each must keep its own label.
     key: String(index),
@@ -2077,7 +2084,7 @@ function leaderShape(
 export function convertManagedV2Figure(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput,
   type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
-  options: { omitTitle?: boolean } = {},
+  options: { omitTitle?: boolean; labelLimit?: number } = {},
 ): ManagedChartFigure {
   if (chart.kind === PackageChartKind.SCATTER && result.profile_scatter) {
     return profileScatterFigure(chart, result.profile_scatter, input, type, options)
