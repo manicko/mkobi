@@ -24,6 +24,7 @@ always the one that ships.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -263,18 +264,30 @@ def _rehearsal_harness(root: Path, artifact: Path, call_log: Path) -> str:
         "function Assert-DumpArtefact",
         "\n# An RDB artefact is binary",
     )
+    helpers = _slice_block(
+        source,
+        "function Get-BackupArtifactNames",
+        "\nfunction Invoke-Backup",
+    )
     rehearse = _slice_block(
         source,
         "function Invoke-RehearseRestore",
-        "\n# Restore the Redis volume from a run's snapshot",
+        "\n# Restore the Redis volume from a published recovery set",
     )
     return (
         f"$CheckoutRoot = '{root.as_posix()}'\n"
         "$MinDumpBytes = 1024\n"
         "$RehearsalDbPrefix = 'mkobi_rehearse_'\n"
         "$TestDbName = 'bidb_test'\n"
+        "$BackupManifestName = 'manifest.json'\n"
+        "$BackupManifestSchema = 1\n"
+        "$BackupCompleteMarker = 'COMPLETE'\n"
+        "$BackupStampFormat = 'yyyyMMdd_HHmmss'\n"
+        "$BackupRetentionDays = 7\n"
+        "$BackupRpoHours = 24\n"
+        "$BackupIncomingName = '.incoming'\n"
         f"{_profile_globals(root)}"
-        f"{profile}\n{resolve}\n{stamp}\n{dump}\n{rehearse}\n"
+        f"{profile}\n{resolve}\n{stamp}\n{dump}\n{helpers}\n{rehearse}\n"
         "function docker {\n"
         f"    Add-Content -LiteralPath '{call_log.as_posix()}' -Value ($args -join ' ')\n"
         "    if ($args -contains '-tAc') { Write-Output '000000000001' }\n"
@@ -286,13 +299,38 @@ def _rehearsal_harness(root: Path, artifact: Path, call_log: Path) -> str:
     )
 
 
+def _write_verified_set(directory: Path, stamp: str, target: str = "test") -> Path:
+    """Publish a complete verified recovery set and return its dump path."""
+    set_dir = directory / f"bidb-{stamp}"
+    set_dir.mkdir(parents=True)
+    contents = {
+        f"bidb-{stamp}.dump": b"D" * 2048,
+        f"bidb-{stamp}.globals.sql": b"G" * 2048,
+        f"bidb-{stamp}.redis.rdb": b"REDIS0009" + b"\x00" * 32,
+    }
+    artifacts = []
+    for name, payload in contents.items():
+        (set_dir / name).write_bytes(payload)
+        artifacts.append({
+            "name": name,
+            "bytes": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+        })
+    manifest = {
+        "schema": 1,
+        "stamp": stamp,
+        "target": target,
+        "created_utc": "2026-01-01T00:00:00Z",
+        "artifacts": artifacts,
+    }
+    (set_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (set_dir / "COMPLETE").write_text("verified\n", encoding="utf-8")
+    return set_dir / f"bidb-{stamp}.dump"
+
+
 def _write_artefact_pair(directory: Path) -> Path:
     """Write a dump and its paired globals above the shipping size floor."""
-    stamp = "20260101_000000"
-    dump = directory / f"bidb-{stamp}.dump"
-    dump.write_bytes(b"D" * 2048)
-    (directory / f"bidb-{stamp}.globals.sql").write_bytes(b"G" * 2048)
-    return dump
+    return _write_verified_set(directory, "20260101_000000")
 
 
 def test_rehearsal_runs_on_the_test_stack(tmp_path: Path) -> None:
