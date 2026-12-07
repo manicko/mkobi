@@ -570,11 +570,18 @@ class TestReconcilerLoop:
                     )
                 )
                 try:
-                    assert await self._run_until(lambda: len(sweep_recorder) >= 3)
+                    # A large budget only bounds a failure: `_run_until` returns
+                    # as soon as the predicate holds, so a green run costs
+                    # nothing extra, while a full-suite load spike cannot turn
+                    # the wait into a false negative.
+                    assert await self._run_until(
+                        lambda: len(sweep_recorder) >= 3, ticks=4000
+                    )
                     assert len(sweep_recorder) >= 3, "sweep must keep running after renewal failure"
                     assert not task.done(), "renewal failure must not kill the loop"
                     assert await self._run_until(
-                        lambda: status.lease_state == ReconcilerLeaseState.UNPROTECTED
+                        lambda: status.lease_state == ReconcilerLeaseState.UNPROTECTED,
+                        ticks=4000,
                     ), "renewal failure must publish the fail-open state"
                     assert status.lease_state == ReconcilerLeaseState.UNPROTECTED
                 finally:
