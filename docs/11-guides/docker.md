@@ -579,9 +579,17 @@ docker compose -p mkobi --env-file docker/.env \
 
 # Production: copy the tracked example to the git-ignored live file and fill it
 cp docker/.env.production.example docker/.env.production   # then set real values
-docker compose --env-file docker/.env.production \
-  -f docker/docker-compose.yml up -d
+docker compose -p mkobi --env-file docker/.env.production \
+  -f docker/docker-compose.yml --profile production up -d
 ```
+
+> **Makefile backup targeting:** `backup`, `restore`, `restore-redis` and
+> `prune-backups` default to the development stack (root `.env` plus the
+> override) and accept `--target production` to run against the production
+> compose set and `docker/.env.production` instead. The production pre-flight
+> requires the five base variables only and does **not** require the
+> development-only `DATABASE__ADMIN_PASSWORD`. `rehearse-restore` always uses
+> the test stack and refuses a production target.
 
 > **Note on Development Credentials:** in development, weak passwords are allowed
 > for `ADMIN_USERNAME` and `ADMIN_PASSWORD`, so the `CHANGE_ME_*` values in

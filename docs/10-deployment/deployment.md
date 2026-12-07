@@ -672,9 +672,9 @@ This is configured in both `docker/docker-compose.yml` and `docker/docker-compos
 
 | Volume | Container Path | Purpose | Backup | Retention | Budget |
 |--------|---------------|---------|--------|-----------|--------|
-| `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals, **daily** (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | bounded by the database, not the 50 GB artefact budget |
+| `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals, **daily** (`.\Makefile.ps1 backup --target production`; omit `--target` in development) | per `prune-backups` (7 days) | bounded by the database, not the 50 GB artefact budget |
 | `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GB** artefact-and-log budget, a **declared** ceiling — nothing currently admits against it; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
-| `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot `bidb-<stamp>.redis.rdb` (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | small; RQ registries and the lease marker |
+| `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot `bidb-<stamp>.redis.rdb` (`.\Makefile.ps1 backup --target production`) | per `prune-backups` (7 days) | small; RQ registries and the lease marker |
 | `redis8_data` | `/data` | Task queue + reconciler lease (dev broker, task 242) | No (dev scratch) | n/a | small; recreated on a dev reset |
 
 `app_data` holds **two** classes with different lifecycles and **no** backup:
@@ -830,6 +830,32 @@ stamp: the database dump (`bidb-<stamp>.dump`), the cluster globals
 `.\Makefile.ps1 backup` emits all three. Cluster globals are separate because a
 `pg_dump` of `bidb` does not contain the `mkobi_app` role (roles are
 cluster-global) — see [Database Role](#database-role-least-privilege).
+
+**Target selection: development by default, production on request.** The backup
+family (`backup`, `restore`, `restore-redis`, `prune-backups`) defaults to the
+development stack: the root `.env`, `docker/docker-compose.yml` plus
+`docker/docker-compose.override.yml`, project `mkobi`, and the local `./backups/`
+store. That keeps the existing developer invocation unchanged. On a production
+host pass `--target production` to the same targets:
+
+```powershell
+.\Makefile.ps1 backup --target production
+.\Makefile.ps1 restore backups/bidb-<stamp>.dump --target production
+.\Makefile.ps1 restore-redis yes backups/bidb-<stamp>.redis.rdb --target production
+.\Makefile.ps1 prune-backups --target production
+```
+
+The production target uses the base `docker/docker-compose.yml` under the
+`production` profile (never the development override) and the private,
+git-ignored `docker/.env.production` created from
+`docker/.env.production.example`. Its pre-flight requires only the five base
+variables (`DATABASE__PASSWORD`, `MKOBI_APP_PASSWORD`, `JWT__SECRET_KEY`,
+`ADMIN_USERNAME`, `ADMIN_PASSWORD`); the development-only
+`DATABASE__ADMIN_PASSWORD` is not required, and no root `.env` is needed.
+
+`rehearse-restore` is deliberately **not** targetable: it always sources from
+the hermetic test stack and refuses `--target production`, so a rehearsal never
+reads or writes the served production database.
 
 **RPO 24 h · RTO 4 h, daily backups.** The recovery-point objective is 24 hours
 because backups run daily; the recovery-time objective is 4 hours. These are the

@@ -141,6 +141,41 @@ _COMPLETE_ENV = {
     "DATABASE__ADMIN_PASSWORD": "dev-admin-pass-2",
 }
 
+# A production env file carries the five base variables only; the
+# development-only DATABASE__ADMIN_PASSWORD is deliberately absent.
+_PRODUCTION_ENV = {
+    key: value for key, value in _COMPLETE_ENV.items()
+    if key != "DATABASE__ADMIN_PASSWORD"
+}
+
+
+def test_shipping_production_required_set_excludes_dev_admin_password(
+    tmp_path: Path,
+) -> None:
+    """The production profile validates the five base keys, not the dev set."""
+    script = _assert_dev_env_harness() + (
+        '\nWrite-Output "PRODUCTION=$($RequiredProductionEnv -join \',\')"\n'
+    )
+    result = _run_pwsh(script, tmp_path)
+    assert (
+        "PRODUCTION=DATABASE__PASSWORD,MKOBI_APP_PASSWORD,JWT__SECRET_KEY,"
+        "ADMIN_USERNAME,ADMIN_PASSWORD" in result.stdout
+    ), result.stdout + result.stderr
+
+
+def test_production_env_passes_without_dev_admin_password(tmp_path: Path) -> None:
+    """A production env file is usable even though it omits the dev credential."""
+    env_file = tmp_path / "production.env"
+    _write_env(env_file, _PRODUCTION_ENV)
+    script = _assert_dev_env_harness() + (
+        f"\n$r = Assert-DevEnv -EnvFile '{env_file.as_posix()}' -Required $RequiredProductionEnv\n"
+        'Write-Output "RESULT=$r"\n'
+    )
+    result = _run_pwsh(script, tmp_path)
+    combined = result.stdout + result.stderr
+    assert "RESULT=True" in result.stdout, combined
+    assert "DATABASE__ADMIN_PASSWORD" not in combined, combined
+
 
 def test_assert_dev_env_accepts_complete_file(tmp_path: Path) -> None:
     """A file with every required variable present and non-empty passes."""
