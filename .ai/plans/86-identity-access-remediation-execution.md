@@ -2358,7 +2358,7 @@ only when its gate column reads `accepted`.
 | B17 | 15.5 | accepted | implementor | `ba2ff30` | 38/38 focused + 1978/1978 full frontend; production bundle folds predicate to false; fe-lint/build/check clean | accepted |
 | B18 | 03.4 | accepted (partial) | implementor | `00266e6` | 98 passed + 1 documented skip; 66 adjacent; lint + typecheck clean | accepted; DF5 sweep test deferred to plan 11 |
 | B19 | docs | accepted | docs-specialist | `31b1ec5` | agent-doc check 3 passed; link scan clean; O12–O15 closed | accepted |
-| B20 | validation | accepted | validator + implementor | `335487b` + `5450d44` | Revalidation `pass`: contracts/inventory/TS clean; delete 403 pinned; O10/O11 closed; migration-check 0; fe-test 1978; targeted 442 | accepted; full-suite rerun recorded separately |
+| B20 | validation | accepted | validator + implementor | `335487b` + `5450d44` + `ac8924d` + `7b29894` | Revalidation `pass`; contracts/inventory/TS clean; delete 403 pinned; O10/O11 closed; migration-check 0; fe-test 1978; full backend suite **4114 passed, 108 skipped, 0 failed** (86.25%) | accepted; gate green |
 
 **Cross-block obligations carried in the ledger.**
 
