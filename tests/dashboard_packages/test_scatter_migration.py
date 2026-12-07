@@ -46,9 +46,6 @@ _VERSION_FILE = Path(__file__).resolve().parents[2] / "alembic" / "versions" / (
     "000000000001_add_scatter_graph_type.py"
 )
 _BASELINE = "000000000000"
-#: The tracked head when this block landed; the refusal test also proves the
-#: stamp does not move off it.
-_CURRENT_HEAD = "000000000007"
 
 _VERSION_QUERY = text("SELECT version_num FROM alembic_version ORDER BY 1")
 _GRAPHS_ROWS = text("SELECT to_jsonb(g)::text FROM graphs g ORDER BY 1")
@@ -238,17 +235,18 @@ async def test_existing_baseline_upgrade_retains_rows_and_allows_later_scatter()
 async def test_downgrade_refuses_while_a_scatter_graph_exists() -> None:
     """A refused downgrade leaves the stamp, every row and the whole schema identical.
 
-    The fixture starts at the head with no batch rows, so revision ``000000000001``
-    is always the revision that refuses. Because one migration transaction spans
-    ``000000000007`` down to ``base``, the unchanged fingerprint also proves that
-    the paging-index drop and every earlier reverse were rolled back.
+    The fixture is migrated to ``head`` with no batch rows, so revision
+    ``000000000001`` is always the revision that refuses. Because one migration
+    transaction spans the whole chain down to ``base``, the unchanged fingerprint
+    also proves that the stamp does not move and that the paging-index drop and
+    every earlier reverse were rolled back.
     """
     async with _managed_database("head") as scratch:
         await _insert_dashboard_and_graph(
             scratch.maker, name="Scatter graph", graph_type=GraphType.SCATTER
         )
         before = await _fingerprint(scratch.engine)
-        assert before.version == (_CURRENT_HEAD,)
+        assert len(before.version) == 1, "fixture must be migrated to a single head revision"
 
         module = _migration_module()
         with pytest.raises(RuntimeError) as refusal:
