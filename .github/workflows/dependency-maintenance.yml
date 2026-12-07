@@ -9,7 +9,11 @@
 # It is read-only. The workflow-level permission is `contents: read`, every
 # checkout disables persisted credentials, and it never uses a token, the `gh`
 # CLI, a registry push or any pull-request/issue mutation. Renovate runs with
-# `--platform=local --dry-run=extract`, which cannot open pull requests.
+# `--platform=local --dry-run=lookup` against a read-only mount: the local
+# platform cannot call an API or create a branch, and the lookup only reads the
+# package registries. The structured report it writes is classified by
+# `.ai/tools/renovate_report.py`, because Renovate exits 0 for "candidate
+# found", "nothing to update" and "the lookup failed" alike.
 #
 # Recurring runs are split by cron entry because a schedule event carries
 # `github.event.schedule`. Scheduled workflows run only from the default branch
@@ -31,7 +35,7 @@ on:
       - '.github/workflows/dependency-maintenance.yml'
   schedule:
     - cron: '17 3 * * *' # daily dependency scan
-    - cron: '23 6 * * 1' # weekly Renovate extraction report (Monday)
+    - cron: '23 6 * * 1' # weekly Renovate lookup report (Monday)
   workflow_dispatch:
 
 permissions:
@@ -43,9 +47,11 @@ concurrency:
 
 env:
   RENOVATE_VERSION: '45.13.1'
-  # The runner's Node toolchain is below Renovate's `^24.22.3` floor, so the
-  # report runs in a pinned image instead of on the host.
-  RENOVATE_NODE_IMAGE: 'node:24.23.0-bookworm'
+  # The official image already contains the pinned Renovate release, so the
+  # weekly run is not gated on an npm download, and the digest fixes the exact
+  # bytes that produce the report. The runner's Node toolchain is below
+  # Renovate's `^24.22.3` floor, so the report cannot run on the host.
+  RENOVATE_IMAGE: 'renovate/renovate:45.13.1@sha256:5a2c3aa9acabfc722e9bf5c94e752bdd9ac52d1e22b25716dba3ea6aa5b1abda'
   PYTHONUNBUFFERED: '1'
 
 defaults:
@@ -362,40 +368,86 @@ jobs:
           fetch-depth: 1
 
       # `--platform=local` never calls a platform API and cannot open a pull
-      # request. The image is pinned because the runner's Node is below the
-      # Renovate 45.13.1 `^24.22.3` floor.
-      - name: Run Renovate extraction (report-only)
+      # request; `lookup` resolves every dependency's available versions without
+      # writing a branch. The repository is mounted read-only, so the run cannot
+      # leave a trace in the checkout.
+      - name: Run Renovate lookup (report-only)
         run: |
           set -uo pipefail
-          mkdir -p "${RUNNER_TEMP}/renovate"
-          raw="${RUNNER_TEMP}/renovate/raw.log"
-          sanitized="${RUNNER_TEMP}/renovate/renovate-extract.log"
+          out="${RUNNER_TEMP}/renovate"
+          mkdir -p "${out}"
+          report="${out}/renovate-report.json"
+          raw="${out}/raw.log"
+          sanitized="${out}/renovate-lookup.log"
           set +e
           docker run --rm \
-            -v "${PWD}:/repo" \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e LOG_LEVEL=info \
+            -e RENOVATE_PLATFORM=local \
+            -e RENOVATE_DRY_RUN=lookup \
+            -e RENOVATE_REPORT_TYPE=file \
+            -e RENOVATE_REPORT_PATH=/out/renovate-report.json \
+            -e RENOVATE_CACHE_DIR=/tmp/renovate-cache \
+            -v "${PWD}:/repo:ro" \
+            -v "${out}:/out" \
             -w /repo \
-            "${RENOVATE_NODE_IMAGE}" \
-            npx --yes --package "renovate@${RENOVATE_VERSION}" \
-            renovate --platform=local --dry-run=extract \
+            "${RENOVATE_IMAGE}" \
             > "${raw}" 2>&1
           rc=$?
           set -e
           sed -E 's#(https?://)[^@/ ]+@#\1#g; s/(token|password|secret|authorization)[^ ]*/\1=REDACTED/Ig' \
             "${raw}" > "${sanitized}"
           {
-            echo "# Renovate extraction report"
+            echo "# Renovate lookup report"
             echo
-            echo "- Node image: \`${RENOVATE_NODE_IMAGE}\`"
+            echo "- Image: \`${RENOVATE_IMAGE}\`"
             echo "- Renovate: \`${RENOVATE_VERSION}\`"
             echo "- Platform: \`local\` (report-only, no pull requests)"
+            echo "- Dry run: \`lookup\` (versions resolved, no branch written)"
             echo "- Exit: \`${rc}\`"
             echo
-            echo "The sanitized extraction log is uploaded beside this report."
-          } > "${RUNNER_TEMP}/renovate/report.md"
-          echo "Renovate extract exit: ${rc}"
+            echo "The sanitized lookup log, the structured report and the classified verdict are uploaded beside this report."
+          } > "${out}/report.md"
+          echo "Renovate lookup exit: ${rc}"
           if [ "${rc}" -ne 0 ]; then
-            echo "::error::Renovate extraction failed (exit ${rc}); see the uploaded sanitized log"
+            echo "::error::Renovate lookup failed (exit ${rc}); see the uploaded sanitized log"
             exit 1
+          fi
+          # A failed report write only warns and still exits 0, so the artifact is
+          # asserted here instead of trusted from the exit code.
+          if [ ! -s "${report}" ]; then
+            echo "::error::Renovate did not write a non-empty report at ${report}; a lookup without an artifact is never a clean week"
+            exit 1
+          fi
+
+      # Exit 0 (no candidates) and exit 1 (candidates found) both pass: the
+      # proposal report is advisory. Exit 2 (missing report, config error,
+      # nothing extracted, a dependency that was never looked up, or a failed
+      # lookup) and exit 3 (usage) fail the job, because an unresolved lookup is
+      # never a clean week.
+      - name: Classify the Renovate report
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/renovate"
+          set +e
+          python3 .ai/tools/renovate_report.py \
+            --report "${out}/renovate-report.json" \
+            --summary "${out}/renovate-summary.md" \
+            --json-out "${out}/renovate-verdict.json"
+          rc=$?
+          set -e
+          if [ -f "${out}/renovate-summary.md" ]; then
+            cat "${out}/renovate-summary.md" >> "${GITHUB_STEP_SUMMARY}"
+            cat "${out}/renovate-summary.md"
+          fi
+          echo "Renovate report exit: ${rc}"
+          if [ "${rc}" -eq 2 ] || [ "${rc}" -eq 3 ]; then
+            echo "::error::Renovate report is unavailable or misused (exit ${rc}); an unresolved lookup is never a clean week"
+            exit 1
+          fi
+          if [ "${rc}" -eq 1 ]; then
+            echo "::warning::Renovate found actionable update candidates; review the run summary"
           fi
 
       - name: Upload the Renovate report
@@ -404,7 +456,10 @@ jobs:
         with:
           name: renovate-report-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/renovate/renovate-extract.log
+            ${{ runner.temp }}/renovate/renovate-lookup.log
+            ${{ runner.temp }}/renovate/renovate-report.json
+            ${{ runner.temp }}/renovate/renovate-summary.md
+            ${{ runner.temp }}/renovate/renovate-verdict.json
             ${{ runner.temp }}/renovate/report.md
           if-no-files-found: error
           retention-days: 30

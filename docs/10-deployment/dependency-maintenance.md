@@ -502,7 +502,7 @@ The workflow is read-only by construction:
 - `persist-credentials: false` on every checkout;
 - no `secrets.*`, no `GH_READ_TOKEN`, no `RENOVATE_TOKEN`, no `GITHUB_TOKEN` in any `env:`;
 - no `gh` CLI, no pull-request or issue mutation, no `docker push`, no `pull_request_target`;
-- Renovate runs with `--platform=local --dry-run=extract`, which cannot call a platform API or open a pull request.
+- Renovate runs with `--platform=local --dry-run=lookup` against a read-only mount, which cannot call a platform API or create a branch.
 
 #### Jobs and check names
 
@@ -537,7 +537,31 @@ The build precedes the scan, so a build failure fails the job before any scanner
 
 #### Weekly Renovate report
 
-`renovate-report` runs extraction in `node:24.23.0-bookworm` because the runner's Node toolchain is below Renovate `45.13.1`'s `^24.22.3` floor: `npx --yes --package renovate@45.13.1 renovate --platform=local --dry-run=extract`. No token is supplied and the `local` platform cannot create branches or pull requests. The log is redirected to a file and sanitized with `sed` (URL userinfo and `token`/`password`/`secret`/`authorization` values are redacted) before it is uploaded with the small report as `renovate-report-<run-id>` (`if: always()`, `if-no-files-found: error`). A non-zero extraction or tool exit fails the job; an extraction-only report has no diff to publish.
+`renovate-report` runs in the digest-pinned official image `renovate/renovate:45.13.1@sha256:5a2c3aa9…` because the runner's Node toolchain is below Renovate `45.13.1`'s `^24.22.3` floor. The image already contains the pinned release, so the weekly run is not gated on an npm download, and the digest fixes the bytes that produce the report.
+
+The run is read-only by construction:
+
+- `RENOVATE_PLATFORM=local` never calls a platform API and cannot open a pull request or create a branch;
+- `RENOVATE_DRY_RUN=lookup` resolves every extracted dependency's available versions without writing a branch;
+- the checkout is mounted at `/repo` with the `:ro` flag, so the lookup cannot modify the working tree;
+- no token, endpoint or credential is supplied; the writable locations are the runner's temporary report directory (mounted at `/out`) and the container's own `HOME=/tmp` and `RENOVATE_CACHE_DIR=/tmp/renovate-cache`.
+
+Renovate writes a structured report (`RENOVATE_REPORT_TYPE=file`, `RENOVATE_REPORT_PATH=/out/renovate-report.json`) whose dependency records carry `currentValue`, `currentVersion`, `updates[]` and `warnings[]`. The job asserts that the file exists and is non-empty before classifying it, because a failed report write only logs a warning and still exits `0`.
+
+`.ai/tools/renovate_report.py` turns that report into one verdict under the scanner's exit contract:
+
+| Exit | Verdict | Meaning |
+| --- | --- | --- |
+| `0` | `zero_updates` | every dependency was looked up and none has an update |
+| `1` | `candidates` | every dependency was looked up and at least one actionable candidate exists |
+| `2` | `report_missing`, `config_error`, `not_extracted`, `lookup_skipped`, `unavailable` | the report is missing or unparseable, Renovate reported a config problem, nothing was extracted, a dependency carries no `updates` key (an extract-mode artifact), or a lookup failed |
+| `3` | — | usage error |
+
+This classification is what separates an unavailable lookup from a zero-update week: Renovate exits `0` for a resolved candidate, for zero updates and for a failed lookup alike, and an extract-mode report lists packages without any `updates` key at all. A report that contains candidates *and* a failed lookup prints the candidates and still exits `2`, because a partially failed lookup is never clean.
+
+Exit `0` and exit `1` pass — the proposal report is advisory — with a `::warning::` annotation for candidates. Exit `2` and exit `3` fail the job with `::error::`. The run summary names the state and lists the actionable candidates in a table: dependency, current version, candidate version, update type, and manager with package file. Every failed lookup is listed under it.
+
+The raw log is redirected to a file and sanitized with `sed` (URL userinfo and `token`/`password`/`secret`/`authorization` values are redacted). The sanitized log, the structured report, the classified summary and the verdict JSON are uploaded as `renovate-report-<run-id>` (`if: always()`, `if-no-files-found: error`).
 
 #### Schedules, ownership and hosted receipts
 
@@ -553,12 +577,14 @@ Local receipts (this worktree, no shared stack):
 | Cold-cache unavailable | `pwsh -NoProfile -File ./Makefile.ps1 scan --output .ai/tmp/scan/cold --offline` with `.ai/tmp/scan/trivy-cache` moved aside | exit `2`, verdict `unavailable`, `db.status = offline_unavailable` |
 | Attributable baseline | `pwsh -NoProfile -File ./Makefile.ps1 scan --output .ai/tmp/scan/baseline` | exit `1`, verdict `findings`, `db.status = fresh`; `uv.lock` 22, `package-lock.json` 8, `frontend/package-lock.json` 30 findings |
 | Comparison logic | embedded comparison against two synthetic `summary.json` fixtures | base-only finding exit `0`; introduced finding exit `1`; either side unavailable exit `2` |
-| Renovate extraction | `docker run --rm -v "${PWD}:/repo" -w /repo node:24.23.0-bookworm npx --yes --package renovate@45.13.1 renovate --platform=local --dry-run=extract` | exit `0`, extraction completed |
+| Renovate lookup, candidate | `docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e RENOVATE_PLATFORM=local -e RENOVATE_DRY_RUN=lookup -e RENOVATE_REPORT_TYPE=file -e RENOVATE_REPORT_PATH=/out/renovate-report.json -v "$PWD:/repo:ro" -v "$out:/out" -w /repo renovate/renovate:45.13.1@sha256:5a2c3aa9…` on a bounded `npm` fixture pinned to `lodash 4.17.20` | Renovate exit `0`; `.ai/tools/renovate_report.py` exit `1`, verdict `candidates`: `lodash 4.17.20 → 4.18.1` (`minor`, `npm`/`package.json`) |
+| Renovate lookup, zero updates | the same command with the fixture pinned to `lodash 4.18.1` | Renovate exit `0`; classifier exit `0`, verdict `zero_updates` |
+| Renovate lookup, unavailable | the same command with the fixture dependency `definitely-not-a-real-package-mkobi-xyz@1.0.0` | Renovate exit `0`; classifier exit `2`, verdict `unavailable`, `1 lookup(s) failed` naming the `Failed to look up …` message |
 | Workflow lint | `docker run --rm -v "${PWD}:/repo" -w /repo rhysd/actionlint:1.7.12` | exit `0` |
 | JSON schema | `uvx check-jsonschema --schemafile https://json.schemastore.org/github-workflow.json .github/workflows/dependency-maintenance.yml` | `ok -- validation done` |
 | YAML parse | `uv run --no-sync python -c "import yaml; yaml.safe_load(open('.github/workflows/dependency-maintenance.yml'))"` | exit `0` |
 
-The local Renovate run saw the developer checkout's `frontend/node_modules`, so its file and dependency counts are lower in CI and are not a CI expectation. Hosted-only behaviour remains: schedule firing, disabled-after-60-days status, fork base checkout, artifact retention quotas and step-summary rendering.
+Those lookup receipts ran against a bounded single-dependency fixture in a disposable directory, so their file and dependency counts are not a CI expectation; the fixture stayed clean because the mount is `:ro`. The third receipt is the point of the classifier: Renovate itself exited `0` for a failed lookup, and only the report distinguishes it from the clean week in the second receipt. Hosted-only behaviour remains: schedule firing, disabled-after-60-days status, fork base checkout, artifact retention quotas and step-summary rendering.
 
 Hosted receipt commands for the maintainer (run outside the workflow; the workflow itself never uses `gh`):
 
