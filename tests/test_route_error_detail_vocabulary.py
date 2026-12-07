@@ -167,8 +167,9 @@ class TestFixedDetailAtTheBoundary:
     ) -> None:
         """A ValueError on admin delete yields the fixed detail, not the marker.
 
-        ``DELETE /admin/users/{user_id}`` raises ``ACCESS_DENIED`` on a
-        ``ValueError``; the caller sees the fixed sentence, never the value.
+        ``DELETE /admin/users/{user_id}`` raises ``PERMISSION_DENIED`` (403) on
+        a residual ``ValueError``; the caller sees the fixed sentence, never the
+        value.
         """
         from uuid import uuid4
 
@@ -189,6 +190,7 @@ class TestFixedDetailAtTheBoundary:
 
         body = response.json()
         assert response.status_code == 403
+        assert body["code"] == "PERMISSION_DENIED"
         assert body["detail"] == "User cannot be deleted"
         assert marker not in body["detail"]
 

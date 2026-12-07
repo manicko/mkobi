@@ -458,8 +458,8 @@ class TestUpdateUserRole:
             headers={"Authorization": f"Bearer {test_user['token']}"},
             json={"role": UserRole.EDITOR},
         )
-        # Error code should be USER_NOT_FOUND or NOT_FOUND
-        assert response.status_code in (status.HTTP_404_NOT_FOUND, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.json()["code"] == "USER_NOT_FOUND"
 
     async def test_update_user_role_non_admin_forbidden(
         self, async_client: AsyncClient, async_db_session
@@ -582,8 +582,8 @@ class TestDeactivateUser:
             headers={"Authorization": f"Bearer {test_user['token']}"},
             json={"is_active": False},
         )
-        # Should be USER_NOT_FOUND
-        assert response.status_code in (status.HTTP_404_NOT_FOUND, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.json()["code"] == "USER_NOT_FOUND"
 
     async def test_deactivate_user_non_admin_forbidden(
         self, async_client: AsyncClient, async_db_session
@@ -1074,7 +1074,8 @@ class TestResetUserPassword:
             f"/admin/users/{uuid.uuid4()}/reset-password",
             headers={"Authorization": f"Bearer {test_user['token']}"},
         )
-        assert response.status_code in (status.HTTP_404_NOT_FOUND, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.json()["code"] == "USER_NOT_FOUND"
 
     async def test_reset_user_password_non_admin_forbidden(
         self, async_client: AsyncClient, async_db_session

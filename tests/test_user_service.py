@@ -654,6 +654,24 @@ class TestDeleteUserStatementShape:
                 f"unexpected relationship/aggregate load from {table}: {statements}"
             )
 
+        # Positive delete shape: exactly one statement removes the row, and it
+        # is a single ``DELETE ... RETURNING`` rather than a select-then-delete
+        # pair (the ORM cascade the guard replaced).
+        delete_statements = [
+            statement for statement in statements
+            if "delete from users" in statement.lower()
+        ]
+        assert len(delete_statements) == 1, (
+            f"exactly one DELETE on users must be issued: {delete_statements}"
+        )
+        lowered_delete = delete_statements[0].lower()
+        assert "delete from users where users.id =" in lowered_delete, (
+            f"the delete must target the row by id: {delete_statements[0]}"
+        )
+        assert "returning users.id" in lowered_delete, (
+            f"the delete must be one RETURNING statement: {delete_statements[0]}"
+        )
+
         # Listing contract: the unbounded read returns every row, and the
         # paginated reads return a bounded, non-overlapping window of it.
         assert len(full) >= 2

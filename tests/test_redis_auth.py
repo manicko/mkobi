@@ -151,10 +151,15 @@ class TestReadinessReportsAuthentication:
         assert response.status_code == 200
         assert response.json()["components"]["redis"]["status"] == "connected"
 
-    async def test_readiness_fails_with_mismatched_credential(
+    async def test_readiness_reports_redis_disconnected_with_mismatched_credential(
         self, authenticated_stack, async_client, auth_headers
     ) -> None:
-        """A mismatched credential makes the readiness component fail loudly."""
+        """A mismatched credential surfaces as a ``disconnected`` Redis component.
+
+        The contract is component-level: ``/health/detailed`` still answers HTTP
+        200 (a Redis authentication fault is degradation, not liveness death,
+        decision D18) while ``components.redis.status`` reports ``disconnected``.
+        """
         import mkobi.app as app_module
 
         settings = authenticated_stack

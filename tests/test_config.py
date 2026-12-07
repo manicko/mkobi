@@ -2228,7 +2228,7 @@ class TestRedisAuthenticationWiring:
                 assert secret not in completed.stderr, compose_file
 
 
-
+class TestLocallyBuiltImageIdentity:
     """OPS-016/OPS-015(b): every locally-built service carries a real image tag.
 
     The compose files are parsed with ``yaml.safe_load`` and the assertions read

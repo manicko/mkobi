@@ -55,11 +55,15 @@ flag in a production build cannot persist an access token**.
 **One predicate, four behaviours.** Reads, writes, cleanup (logout, new session,
 failed refresh) and the cross-tab `storage` listener registration in
 `subscribeToken` are all gated by the same predicate, so a build with the opt-in
-off never touches `sessionStorage` and never subscribes to storage events.
+off never reads a token from or persists a token to `sessionStorage`, and never
+subscribes to storage events. The only storage access that survives with the
+opt-in off is the one-time stale-entry deletion described next.
 
 **Stale entry on initialization.** With the opt-in off, an `access_token` entry
 left behind by an earlier development build is **removed** on module
-initialization when storage is available; it is never restored into memory.
+initialization when storage is available. That delete is the sole exception to
+"never touches `sessionStorage`": no entry is ever read back or restored into
+memory.
 
 **Storage denial.** If `sessionStorage` access throws, the store keeps using the
 in-memory token for the rest of the page lifetime and stops touching storage.

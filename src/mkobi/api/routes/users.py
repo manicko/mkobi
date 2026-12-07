@@ -363,7 +363,8 @@ async def delete_user_endpoint(
 
     Raises:
         AppException 404: If user not found.
-        AppException 403: If trying to delete admin with other users present.
+        AppException 403: If the deletion would remove the last active
+            administrator while users remain (``PERMISSION_DENIED``).
         AppException 500: On database error.
     """
     logger.info("Deleting user: id=%s", user_id)

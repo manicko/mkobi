@@ -557,6 +557,16 @@ class TestReconcilerLoop:
                 assert await self._run_until(lambda: len(sweep_recorder) >= 3)
                 assert len(sweep_recorder) >= 3, "sweep must keep running after renewal failure"
                 assert not task.done(), "renewal failure must not kill the loop"
+                # The renewal job publishes UNPROTECTED on every failed renewal,
+                # while the loop republishes the position it last resolved
+                # (HOLDER right after the initial acquire). A bare read after a
+                # fixed number of sweeps races that publish. With ``renew``
+                # pinned to False the position can never be HOLDER again, so
+                # waiting for the fail-open state converges deterministically
+                # instead of observing a stale HOLDER.
+                assert await self._run_until(
+                    lambda: status.lease_state == ReconcilerLeaseState.UNPROTECTED
+                ), "renewal failure must publish the fail-open state"
                 assert status.lease_state == ReconcilerLeaseState.UNPROTECTED
             finally:
                 await self._stop(task)
