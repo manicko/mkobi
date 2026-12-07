@@ -969,6 +969,17 @@ DEFAULT_MULTIPART_SPOOL_CAPACITY_BYTES: Final[int] = 256 * BYTES_PER_MIB
 DEFAULT_DATA_VOLUME_RESERVE_BYTES: Final[int] = 4 * 1024**3
 
 
+def _normalized_spool_path(value: str) -> str:
+    """Return an absolute, normalized form of a spool or temp directory path.
+
+    Normalization lets the declared spool and the runtime ``TMPDIR`` compare
+    equal when they name the same directory through a trailing slash or a
+    relative spelling. No filesystem access is performed, so the comparison
+    works before the mount exists.
+    """
+    return os.path.normpath(os.path.abspath(value))
+
+
 class UploadSettings(BaseModel):
     """File upload settings."""
 
@@ -1033,7 +1044,10 @@ class UploadSettings(BaseModel):
     # test construct ``Settings`` without it, and an absent value must stay
     # valid. It declares the mounted path; the app never creates the directory,
     # because the mount belongs to the Compose service and the root filesystem
-    # is read-only.
+    # is read-only. When a spool is declared and the process ``TMPDIR`` is set,
+    # ``validate_spool_dir_matches_tmpdir`` requires them to name the same
+    # directory, so the declared capacity target cannot drift from the directory
+    # Starlette actually writes to.
     spool_dir: str | None = Field(
         default=None,
         alias="spool_dir",
@@ -1175,6 +1189,37 @@ class UploadSettings(BaseModel):
                 f"plus {MULTIPART_PART_OVERHEAD_BYTES} bytes of multipart "
                 f"overhead per slot: {self.spool_capacity_bytes} bytes is too "
                 f"small"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_spool_dir_matches_tmpdir(self) -> "UploadSettings":
+        """Refuse a declared spool that diverges from the process ``TMPDIR``.
+
+        Starlette spills an oversized multipart part into ``TMPDIR``;
+        ``spool_dir`` declares the mount the capacity check above grades. When
+        both are set they must name the same directory, or the check would
+        validate a mount the parser never writes to. The comparison is skipped
+        when either side is unset: the migrator, the worker and the test
+        harness declare no spool, and a host without ``TMPDIR`` has no spill
+        target to compare.
+
+        Returns:
+            UploadSettings: The validated settings.
+
+        Raises:
+            ValueError: If both are set and name different directories.
+        """
+        if self.spool_dir is None:
+            return self
+        tmpdir = os.environ.get("TMPDIR")
+        if not tmpdir:
+            return self
+        if _normalized_spool_path(self.spool_dir) != _normalized_spool_path(tmpdir):
+            raise ValueError(
+                "UPLOAD__SPOOL_DIR must name the same directory as the process "
+                "TMPDIR that Starlette spools into: "
+                f"spool_dir={self.spool_dir!r}, TMPDIR={tmpdir!r}"
             )
         return self
 

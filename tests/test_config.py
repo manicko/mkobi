@@ -841,6 +841,8 @@ class TestUploadSettings(TestSettingsBase):
 
     def test_declared_spool_covering_the_parser_envelope_is_accepted(self, monkeypatch):
         """The minimum accepted capacity is slots x (file ceiling + overhead)."""
+        # Isolate from a host TMPDIR: this case pins the capacity rule only.
+        monkeypatch.delenv("TMPDIR", raising=False)
         monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
         monkeypatch.setenv("UPLOAD__SPOOL_CAPACITY_BYTES", str(211812352))
 
@@ -858,6 +860,7 @@ class TestUploadSettings(TestSettingsBase):
         """
         from pydantic import ValidationError
 
+        monkeypatch.delenv("TMPDIR", raising=False)
         monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
         monkeypatch.setenv("UPLOAD__SPOOL_CAPACITY_BYTES", str(100 * 1024 * 1024))
 
@@ -872,11 +875,65 @@ class TestUploadSettings(TestSettingsBase):
         """The 256 MiB mount no longer covers a 200 MiB per-file ceiling."""
         from pydantic import ValidationError
 
+        monkeypatch.delenv("TMPDIR", raising=False)
         monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
         monkeypatch.setenv("UPLOAD__MAX_FILE_SIZE_MB", "200")
 
         with pytest.raises(ValidationError):
             Settings(_env_file=None)
+
+
+class TestSpoolDirMatchesTmpdir(TestSettingsBase):
+    """The declared spool must be the directory Starlette actually writes to.
+
+    ``spool_dir`` is the mount the startup capacity check grades; ``TMPDIR`` is
+    where Starlette spills an oversized multipart part. When a deployment sets
+    both, they must name the same directory, so a declared capacity cannot
+    validate one mount while requests spool onto another.
+    """
+
+    def test_matching_paths_are_accepted(self, monkeypatch):
+        """The production shape (TMPDIR == spool_dir) is accepted."""
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("TMPDIR", "/run/mkobi-upload-spool")
+
+        upload = Settings(_env_file=None).upload
+
+        assert upload.spool_dir == "/run/mkobi-upload-spool"
+
+    def test_trailing_slash_spelling_is_normalized(self, monkeypatch):
+        """A trailing slash names the same directory and must not be refused."""
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool/")
+        monkeypatch.setenv("TMPDIR", "/run/mkobi-upload-spool")
+
+        upload = Settings(_env_file=None).upload
+
+        assert upload.spool_dir == "/run/mkobi-upload-spool/"
+
+    def test_differing_paths_fail_when_both_are_set(self, monkeypatch):
+        """A declared spool that is not TMPDIR is refused at startup."""
+        from pydantic import ValidationError
+
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("TMPDIR", "/app/data/tmp_uploads")
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+        assert "UPLOAD__SPOOL_DIR" in _validation_msg(raised)
+
+    def test_unset_spool_skips_the_check(self, monkeypatch):
+        """No spool declared means nothing to compare; a host TMPDIR is ignored."""
+        monkeypatch.delenv("UPLOAD__SPOOL_DIR", raising=False)
+        monkeypatch.setenv("TMPDIR", "/app/data/tmp_uploads")
+
+        assert Settings(_env_file=None).upload.spool_dir is None
+
+    def test_unset_tmpdir_skips_the_check(self, monkeypatch):
+        """Without a process TMPDIR there is no spill target to compare."""
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.delenv("TMPDIR", raising=False)
+
+        assert Settings(_env_file=None).upload.spool_dir == "/run/mkobi-upload-spool"
 
 
 class TestHarnessRunToken:

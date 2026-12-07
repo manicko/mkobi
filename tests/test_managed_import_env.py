@@ -56,7 +56,7 @@ _TEMPLATES = (
 )
 
 # Frozen acceptance fixtures: an edit to either invalidates the baseline.
-_OVERLAY_SHA256 = "998a8cd90bcc69ac5cd0ba40409250758902dbebaada9901a011556895bccd7f"
+_OVERLAY_SHA256 = "267d9ea4d3a729e0e1d1d171fdfc1dff2e0b7bfae09972d4cebe5a4fe3f9eae0"
 _MANIFEST_SHA256 = "0dd51b11ab7f633f0dd3d68260d90f0a4c1d8fd4703e56cc506fb522ffcd5b5d"
 
 # The nine capacity keys, the pydantic field each addresses, and the shipped
@@ -611,6 +611,27 @@ def test_b07_overlay_still_wins_when_applied_last(tmp_path: Path) -> None:
         assert environment["MANAGED_BATCH__JOB_TIMEOUT_SECONDS"] == "2400", service
         for key in _OPERATIONAL_FIELDS:
             assert environment[key] == _CUSTOM_NEW[key], (service, key)
+
+
+@_requires_docker
+def test_b07_spool_target_is_bound_to_tmpdir(tmp_path: Path) -> None:
+    """OPS-017: the B07 overlay spools on the approved tmpdir, self-consistently.
+
+    The approved deviation for large managed imports spools request bodies on
+    the artifact volume instead of the base tmpfs. The declared spool dir must
+    equal ``TMPDIR`` so the startup capacity check grades the directory
+    Starlette writes to, and the base tmpfs mount stays declared (unused under
+    the overlay) so the base topology is not silently rewritten.
+    """
+    rendered, _ = _render(tmp_path, "b07")
+    app = _environment(rendered, "app")
+
+    assert app["TMPDIR"] == app["UPLOAD__SPOOL_DIR"] == "/app/data/tmp_uploads"
+    assert int(app["UPLOAD__SPOOL_CAPACITY_BYTES"]) == 53687091200
+
+    tmpfs = rendered["services"]["app"].get("tmpfs") or []
+    targets = [str(entry).split(":", 1)[0] for entry in tmpfs]
+    assert "/run/mkobi-upload-spool" in targets, tmpfs
 
 
 @_requires_docker
