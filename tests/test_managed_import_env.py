@@ -292,6 +292,13 @@ _requires_repo_root_files = pytest.mark.skipif(
     not _ENV_TEMPLATE.is_file() or not _APPROVED_MANIFEST.is_file(),
     reason="root templates and the .ai manifest are not mounted into the test image",
 )
+# The frozen overlay (docker/) and manifest (.ai/) are mounted into the test
+# image, so the fixture guard runs in the container lane; only the root
+# templates are absent there.
+_requires_frozen_fixtures = pytest.mark.skipif(
+    not _B07_OVERLAY.is_file() or not _APPROVED_MANIFEST.is_file(),
+    reason="the frozen overlay and manifest are not available in the test image",
+)
 
 
 def _render(
@@ -632,6 +639,39 @@ def test_b07_spool_target_is_bound_to_tmpdir(tmp_path: Path) -> None:
     tmpfs = rendered["services"]["app"].get("tmpfs") or []
     targets = [str(entry).split(":", 1)[0] for entry in tmpfs]
     assert "/run/mkobi-upload-spool" in targets, tmpfs
+    # The declared 50 GiB capacity must not resize the inherited base tmpfs.
+    spool = next(
+        entry
+        for entry in tmpfs
+        if str(entry).startswith("/run/mkobi-upload-spool:")
+    )
+    assert "size=268435456" in str(spool), spool
+
+
+def test_b07_spool_binding_is_enforced_statically() -> None:
+    """The B07 spool binding is provable from the source YAML alone.
+
+    A static parse of the deployment files the container lane mounts, so the
+    acceptance evidence runs in ``test-app``/CI without the Docker CLI or the
+    root templates. The overlay's app spool target must equal ``TMPDIR`` so the
+    startup capacity check grades the directory Starlette writes to; the
+    declared capacity is the approved 50 GiB artifact-volume budget; and the
+    base app still declares the isolated ``/run/mkobi-upload-spool`` tmpfs.
+    """
+    base = yaml.safe_load(_BASE_COMPOSE.read_text(encoding="utf-8"))
+    overlay = yaml.safe_load(_B07_OVERLAY.read_text(encoding="utf-8"))
+
+    overlay_app = overlay["services"]["app"]["environment"]
+    assert (
+        overlay_app["TMPDIR"]
+        == overlay_app["UPLOAD__SPOOL_DIR"]
+        == "/app/data/tmp_uploads"
+    )
+    assert int(overlay_app["UPLOAD__SPOOL_CAPACITY_BYTES"]) == 53687091200
+
+    base_tmpfs = base["services"]["app"].get("tmpfs") or []
+    targets = [str(entry).split(":", 1)[0] for entry in base_tmpfs]
+    assert "/run/mkobi-upload-spool" in targets, base_tmpfs
 
 
 @_requires_docker
@@ -698,12 +738,25 @@ def test_member_capacity_is_bounded_by_the_derived_envelope(
         )
 
 
-@_requires_repo_root_files
+def _sha256_lf(path: Path) -> str:
+    """Return the SHA-256 of a file with CRLF normalized to LF.
+
+    Git may check a text file out with CRLF (Windows ``core.autocrlf``) while
+    the pinned hash is of the LF repository blob. Normalizing before hashing
+    makes the guard deterministic on any checkout instead of passing only on
+    LF and failing on CRLF.
+    """
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+@_requires_frozen_fixtures
 def test_frozen_acceptance_fixtures_are_unchanged() -> None:
-    """The overlay and sizing manifest stay byte-identical to the baseline."""
-    for path, expected in ((_B07_OVERLAY, _OVERLAY_SHA256), (_APPROVED_MANIFEST, _MANIFEST_SHA256)):
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        assert digest == expected, path.name
+    """The overlay and sizing manifest stay byte-identical to the LF baseline."""
+    for path, expected in (
+        (_B07_OVERLAY, _OVERLAY_SHA256),
+        (_APPROVED_MANIFEST, _MANIFEST_SHA256),
+    ):
+        assert _sha256_lf(path) == expected, path.name
 
 
 def test_hermetic_test_stack_declares_no_capacity() -> None:
