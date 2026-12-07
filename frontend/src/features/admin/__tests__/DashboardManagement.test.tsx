@@ -422,6 +422,9 @@ describe('DashboardManagement — generic creation', { timeout: SUITE_TIMEOUT_MS
 
     // The mutation reported the refusal through the shared toast; the form keeps its input.
     await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Administrative data validation error'))
+    // One owner per occurrence: the create request opted out of the interceptor
+    // toast, and this local toast is the only notification for the refusal.
+    expect(mockToast.error).toHaveBeenCalledTimes(1)
     expect(await within(screen.getByRole('dialog')).findByText(/Correct the fields/)).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
@@ -847,6 +850,23 @@ describe('DashboardManagement — existing management actions', { timeout: SUITE
     expect(mockToast.success).toHaveBeenCalledWith('Dashboard deleted successfully')
   })
 
+  it('reports a refused deletion once, through one local toast', async () => {
+    const user = userEvent.setup()
+    mockDeleteDashboard.mockRejectedValue({
+      response: { status: 403, data: { code: 'PERMISSION_DENIED', detail: 'not allowed' } },
+    })
+    renderAdmin()
+
+    const row = (await screen.findByText('Sales')).closest('[role="row"]') as HTMLElement
+    await user.click(within(row).getByRole('menuitem', { name: 'Delete' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Insufficient permissions for administrative operation'))
+    // The delete request opted out of the interceptor: one occurrence, one message.
+    expect(mockToast.error).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the Access action disabled', async () => {
     renderAdmin()
     await screen.findByText('Sales')
@@ -905,6 +925,9 @@ describe('DashboardManagement — edit invalidation', { timeout: SUITE_TIMEOUT_M
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Administrative data validation error'))
+    // A refused edit reports exactly once: the local toast, not the toast plus
+    // the interceptor.
+    expect(mockToast.error).toHaveBeenCalledTimes(1)
     // The form keeps the input, nothing was refreshed and no detail was dropped.
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(invalidated).toHaveLength(0)

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toast } from 'react-hot-toast'
@@ -213,7 +213,7 @@ describe('UserManagement', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(mockChangeUserRole).not.toHaveBeenCalled()
   })
 
-  it('raises the row-update error toast and rethrows when the role change fails', async () => {
+  it('raises one row-update error toast and rethrows when the role change fails', async () => {
     mockGetUsers.mockResolvedValue([editorUser])
     mockChangeUserRole.mockRejectedValue(new Error('boom'))
 
@@ -228,6 +228,13 @@ describe('UserManagement', { timeout: SUITE_TIMEOUT_MS }, () => {
     // the component wires to the error toast.
     gridProps.onProcessRowUpdateError!(new Error('Update failed'))
     expect(mockToast.error).toHaveBeenCalledWith('Failed to update role: Update failed')
+
+    // The mutation's own onError must not add a second message for the same
+    // failure: the grid channel above is the one local owner.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(mockToast.error).toHaveBeenCalledTimes(1)
   })
 
   it('deletes a user through the ConfirmDialog', async () => {
@@ -287,5 +294,35 @@ describe('UserManagement', { timeout: SUITE_TIMEOUT_MS }, () => {
     const resultDialog = await screen.findByRole('dialog')
     expect(within(resultDialog).getByText('Password Reset')).toBeInTheDocument()
     expect(within(resultDialog).getByDisplayValue(TEMP_PASSWORD)).toBeInTheDocument()
+  })
+
+  it('reports the retrieval failure once, inline, when the temp password cannot be fetched', async () => {
+    const user = userEvent.setup()
+    mockGetUsers.mockResolvedValue([editorUser])
+    mockResetUserPassword.mockResolvedValue({
+      message: 'ok',
+      user_id: 'user-2',
+      retrieval_token: TOKEN,
+    })
+    mockRetrieveTempPassword.mockRejectedValue(new Error('expired'))
+
+    renderUsers()
+    await screen.findByText('editor@example.com')
+    await user.click(
+      within(rowFor('editor@example.com')).getByRole('menuitem', { name: 'Reset Password' }),
+    )
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm' }),
+    )
+    const retrieveDialog = await screen.findByRole('dialog')
+    await user.click(within(retrieveDialog).getByRole('button', { name: 'Show Password' }))
+
+    // The dialog stays open with its inline reason, and that is the only message:
+    // the request opted out of the interceptor toast and the duplicate local toast
+    // is gone.
+    expect(
+      await within(screen.getByRole('dialog')).findByText('Password expired or already retrieved.'),
+    ).toBeInTheDocument()
+    expect(mockToast.error).not.toHaveBeenCalled()
   })
 })

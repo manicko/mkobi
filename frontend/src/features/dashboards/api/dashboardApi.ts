@@ -148,8 +148,11 @@ export interface DashboardDetailRequest {
 }
 
 export const dashboardApi = {
+  // The dashboard list renders a persistent inline error, so it owns the one
+  // message for this query (`skipErrorToast`); the interceptor stays silent.
   getMyDashboards: async (): Promise<DashboardSummary[]> => {
     const response = await axiosInstance.get<DashboardSummary[]>('/dashboards/my', {
+      skipErrorToast: true,
       errorScope: 'dashboards',
     })
     return response.data

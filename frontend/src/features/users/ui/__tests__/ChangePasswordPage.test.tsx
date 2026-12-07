@@ -78,6 +78,37 @@ describe('ChangePasswordPage - success path', { timeout: SUITE_TIMEOUT_MS }, () 
     expect(navigateMock).not.toHaveBeenCalledWith('/profile')
   })
 
+  it('raises exactly one success message, and it carries the sign-in instruction', async () => {
+    mockChangePassword.mockResolvedValue(undefined)
+
+    render(<ChangePasswordPage />)
+    fillAndSubmit()
+
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledTimes(1)
+    })
+    expect(toast.success).toHaveBeenCalledWith(
+      'Password changed successfully. Please sign in again with your new password.',
+    )
+    // One occurrence, one message: no second success toast and nothing inline.
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('reports a refused change once, inline, and raises no toast', async () => {
+    mockChangePassword.mockRejectedValue(new Error('Password change failed'))
+
+    render(<ChangePasswordPage />)
+    fillAndSubmit()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Password change failed')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    // The request opts out of the interceptor toast, so the inline failure is the
+    // only surface for this occurrence.
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
   it('does not clear the token when the change fails', async () => {
     mockChangePassword.mockRejectedValue(new Error('Password change failed'))
 
@@ -108,6 +139,8 @@ describe('ChangePasswordPage - success path', { timeout: SUITE_TIMEOUT_MS }, () 
     expect(getToken()).toBe('new-token')
     expect(toast.success).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
+    // A superseded outcome produces no success notification and no inline failure.
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(navigateMock).not.toHaveBeenCalled()
   })
 })

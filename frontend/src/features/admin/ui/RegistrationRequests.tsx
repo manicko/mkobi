@@ -42,8 +42,9 @@ function RetrievePasswordDialog({
       const data = await retrieveTempPassword(retrievalToken)
       onPasswordRetrieved(data.temp_password, userEmail)
     } catch {
+      // This dialog stays open, so its inline text is the one message for the
+      // failure; the request opted out of the interceptor toast.
       setError(true)
-      toast.error('Password expired or already retrieved')
     } finally {
       setLoading(false)
     }

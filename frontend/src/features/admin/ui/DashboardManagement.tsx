@@ -271,7 +271,9 @@ export function DashboardManagement() {
         message: `Are you sure you want to delete "${dashboard.name}"?`,
         confirmLabel: 'Delete',
         onConfirm: () => {
-          void deleteMutation.mutateAsync(dashboard.id)
+          // Fire-and-forget: `onError` owns the single local toast, and `mutate`
+          // keeps a refusal from becoming an unobserved rejected promise.
+          deleteMutation.mutate(dashboard.id)
         },
       })
     },

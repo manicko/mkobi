@@ -49,8 +49,9 @@ function RetrievePasswordDialog({
       const data = await retrieveTempPassword(retrievalToken)
       onPasswordRetrieved(data.temp_password, userEmail)
     } catch {
+      // This dialog stays open, so its inline text is the one message for the
+      // failure; the request opted out of the interceptor toast.
       setError(true)
-      toast.error('Password expired or already retrieved')
     } finally {
       setLoading(false)
     }
@@ -106,8 +107,9 @@ export function UserManagement() {
       toast.success('Role updated successfully')
     },
     onError: (_, variables) => {
+      // `onProcessRowUpdateError` raises the one local toast for a refused role
+      // change; a second toast here would report the same failure twice.
       setSavingRows((prev) => prev.filter((id) => id !== variables.userId))
-      toast.error('Failed to update role')
     },
   })
 
@@ -170,7 +172,9 @@ export function UserManagement() {
         message: `Are you sure you want to delete ${user.email}?`,
         confirmLabel: 'Delete',
         onConfirm: () => {
-          void deleteMutation.mutateAsync(user.id)
+          // Fire-and-forget: `onError` owns the single local toast, and `mutate`
+          // keeps a refusal from becoming an unobserved rejected promise.
+          deleteMutation.mutate(user.id)
         },
       })
     },
@@ -184,7 +188,9 @@ export function UserManagement() {
         message: `Generate a new temporary password for ${user.email}? The current password will be immediately invalidated.`,
         confirmLabel: 'Confirm',
         onConfirm: () => {
-          void resetPasswordMutation.mutateAsync(user.id)
+          // Fire-and-forget: `onError` owns the single local toast, and `mutate`
+          // keeps a refusal from becoming an unobserved rejected promise.
+          resetPasswordMutation.mutate(user.id)
         },
       })
     },

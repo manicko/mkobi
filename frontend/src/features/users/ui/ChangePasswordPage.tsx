@@ -11,6 +11,13 @@ import {
 } from '../../../shared/auth/tokenStore'
 import { toast } from 'react-hot-toast'
 
+/**
+ * The single success sentence for a completed password change.
+ *
+ * It carries the sign-in instruction, so it is also the only success
+ * notification the page raises: the session is revoked and the page navigates
+ * to /login, and one message must explain both.
+ */
 const SIGN_IN_AGAIN_MESSAGE =
   'Password changed successfully. Please sign in again with your new password.'
 
@@ -42,14 +49,16 @@ export function ChangePasswordPage() {
       // The password change already invalidated the server session.
       const revokedRevision = revokeLocalAuthenticatedSession()
       if (!isRevokedSessionCurrent(revokedRevision)) return
-      toast.success('Password changed successfully')
+      // Exactly one success message, and it carries the sign-in instruction.
+      // The page leaves for /login at once, so a single toast is the surface
+      // that can describe both the outcome and the next step.
       toast.success(SIGN_IN_AGAIN_MESSAGE)
       void navigate('/login')
     } catch (err) {
       if (!isAuthenticatedSessionCurrent(revision)) return
-      const message = err instanceof Error ? err.message : 'Failed to change password'
-      setError(message)
-      toast.error(message)
+      // One inline failure owns the error. The request opted out of the
+      // interceptor toast, so no second surface repeats the same occurrence.
+      setError(err instanceof Error ? err.message : 'Failed to change password')
     } finally {
       if (isAuthenticatedSessionCurrent(revision)) setSubmittingRevision(null)
     }

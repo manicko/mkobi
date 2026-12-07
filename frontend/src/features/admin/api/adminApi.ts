@@ -20,6 +20,15 @@ import { adminErrorMessages } from '../model/errorMessages'
 // side effect. Every request below carries the same scope for the interceptor.
 registerFeatureErrorMessages('admin', adminErrorMessages)
 
+// One notification per occurrence. Every admin command is dispatched from a
+// surface that already renders its own message — the management grids show one
+// local error toast, the retrieval dialogs one inline reason, the log view one
+// inline alert. Those call sites therefore opt out of the interceptor toast
+// (`skipErrorToast`) per request; the opt-out is never the default, so a
+// background read keeps the interceptor notification. The list reads below
+// (`getUsers`, `getRegistrationRequests`, `getDashboardsAdmin`) render no local
+// error surface, so they keep it.
+
 // User Management API
 
 /**
@@ -37,19 +46,21 @@ export async function getUsers(): Promise<AdminUser[]> {
 }
 
 export async function createUser(data: CreateUserRequest): Promise<AdminUser> {
-  const response = await axiosInstance.post<AdminUser>('/users/', data, { errorScope: 'admin' })
+  const response = await axiosInstance.post<AdminUser>('/users/', data, {
+    errorScope: 'admin', skipErrorToast: true,
+  })
   return response.data
 }
 
 export async function changeUserRole(userId: string, role: string): Promise<AdminUser> {
   const response = await axiosInstance.patch<AdminUser>(
-    `/admin/users/${userId}/role`, { role }, { errorScope: 'admin' },
+    `/admin/users/${userId}/role`, { role }, { errorScope: 'admin', skipErrorToast: true },
   )
   return response.data
 }
 
 export async function deleteUser(userId: string): Promise<void> {
-  await axiosInstance.delete(`/admin/users/${userId}`, { errorScope: 'admin' })
+  await axiosInstance.delete(`/admin/users/${userId}`, { errorScope: 'admin', skipErrorToast: true })
 }
 
 export async function resetUserPassword(userId: string): Promise<{
@@ -61,7 +72,9 @@ export async function resetUserPassword(userId: string): Promise<{
     message: string
     user_id: string
     retrieval_token: string
-  }>(`/admin/users/${userId}/reset-password`, undefined, { errorScope: 'admin' })
+  }>(`/admin/users/${userId}/reset-password`, undefined, {
+    errorScope: 'admin', skipErrorToast: true,
+  })
   return response.data
 }
 
@@ -82,7 +95,9 @@ export async function approveRequest(requestId: string): Promise<{
     message: string
     user_id: string
     retrieval_token: string
-  }>(`/admin/registration-requests/${requestId}/approve`, undefined, { errorScope: 'admin' })
+  }>(`/admin/registration-requests/${requestId}/approve`, undefined, {
+    errorScope: 'admin', skipErrorToast: true,
+  })
   return response.data
 }
 
@@ -92,20 +107,25 @@ export async function retrieveTempPassword(retrievalToken: string): Promise<{
   const response = await axiosInstance.post<{ temp_password: string }>(
     '/admin/temp-passwords',
     { retrieval_token: retrievalToken },
-    { errorScope: 'admin' }
+    { errorScope: 'admin', skipErrorToast: true }
   )
   return response.data
 }
 
 export async function rejectRequest(requestId: string): Promise<void> {
   await axiosInstance.post(
-    `/admin/registration-requests/${requestId}/reject`, undefined, { errorScope: 'admin' },
+    `/admin/registration-requests/${requestId}/reject`, undefined,
+    { errorScope: 'admin', skipErrorToast: true },
   )
 }
 
 // Layout API
+// Part of the caller-owned create command: a layout read that fails inside a
+// creation must not toast on its own, because the dialog reports the creation.
 export async function getLayouts(): Promise<LayoutRead[]> {
-  const response = await axiosInstance.get<LayoutRead[]>('/layouts', { errorScope: 'admin' })
+  const response = await axiosInstance.get<LayoutRead[]>('/layouts', {
+    errorScope: 'admin', skipErrorToast: true,
+  })
   return response.data
 }
 
@@ -134,7 +154,9 @@ export async function createDashboard(data: CreateDashboardRequest): Promise<Das
     // Graceful fallback: layout_id is optional, backend will use default if not provided
   }
   // config is optional - will use backend default if not provided
-  const response = await axiosInstance.post<DashboardDetail>('/dashboards/', payload, { errorScope: 'admin' })
+  const response = await axiosInstance.post<DashboardDetail>('/dashboards/', payload, {
+    errorScope: 'admin', skipErrorToast: true,
+  })
   return response.data
 }
 
@@ -143,26 +165,28 @@ export async function updateDashboard(
   data: UpdateDashboardRequest,
 ): Promise<DashboardDetail> {
   const response = await axiosInstance.put<DashboardDetail>(
-    `/dashboards/${dashboardId}`, data, { errorScope: 'admin' },
+    `/dashboards/${dashboardId}`, data, { errorScope: 'admin', skipErrorToast: true },
   )
   return response.data
 }
 
 export async function deleteDashboard(dashboardId: string): Promise<void> {
-  await axiosInstance.delete(`/dashboards/${dashboardId}`, { errorScope: 'admin' })
+  await axiosInstance.delete(`/dashboards/${dashboardId}`, { errorScope: 'admin', skipErrorToast: true })
 }
 
 export async function grantDashboardAccess(dashboardId: string, data: GrantAccessRequest): Promise<void> {
   await axiosInstance.post(`/dashboards/${dashboardId}/access`, {
     ...data,
     dashboard_id: dashboardId,
-  }, { errorScope: 'admin' })
+  }, { errorScope: 'admin', skipErrorToast: true })
 }
 
 // Logs API
+// The log view renders the failure inline above its retained rows, so the log
+// read is caller-owned; the interceptor must not raise a second surface.
 export async function getLogs(filters?: LogFilters): Promise<ProcessingLog[]> {
   const response = await axiosInstance.get<ProcessingLog[]>(
-    '/admin/logs/', { params: filters, errorScope: 'admin' },
+    '/admin/logs/', { params: filters, errorScope: 'admin', skipErrorToast: true },
   )
   return response.data
 }

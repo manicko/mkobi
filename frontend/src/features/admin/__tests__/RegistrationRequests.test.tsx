@@ -173,6 +173,9 @@ describe('RegistrationRequests', { timeout: SUITE_TIMEOUT_MS }, () => {
     await waitFor(() => {
       expect(mockToast.error).toHaveBeenCalledWith('Failed to approve request')
     })
+    // One occurrence, one message: the approve request opted out of the
+    // interceptor toast, so this local toast is the only notification.
+    expect(mockToast.error).toHaveBeenCalledTimes(1)
     // No retrieval offered on failure, and neither list was invalidated.
     expect(screen.queryByText('Retrieve Password')).not.toBeInTheDocument()
     expect(queryClient.getQueryState(adminUsersQueryKey)?.isInvalidated).toBe(false)
@@ -224,12 +227,12 @@ describe('RegistrationRequests', { timeout: SUITE_TIMEOUT_MS }, () => {
     const retrieveDialog = await screen.findByRole('dialog')
     await user.click(within(retrieveDialog).getByRole('button', { name: 'Show Password' }))
 
-    await waitFor(() => {
-      expect(mockToast.error).toHaveBeenCalledWith('Password expired or already retrieved')
-    })
+    // One surface: the dialog stays open with its inline reason. The duplicate
+    // toast is gone, so this occurrence is reported exactly once.
     expect(
       await within(screen.getByRole('dialog')).findByText('Password expired or already retrieved.'),
     ).toBeInTheDocument()
+    expect(mockToast.error).not.toHaveBeenCalled()
   })
 
   it('rejects a pending request through the ConfirmDialog', async () => {
