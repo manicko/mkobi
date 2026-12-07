@@ -4,12 +4,13 @@ Tests for authentication, authorization, and dependency injection functions.
 """
 
 from contextlib import aclosing, asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from fastapi import Depends, FastAPI, status
 from httpx import ASGITransport, AsyncClient
+from jose import jwt
 from pytest_mock import MockerFixture
 from sqlalchemy import delete, event, select, text
 from sqlalchemy.exc import (
@@ -40,6 +41,8 @@ from mkobi.api.deps import (
     get_temp_password_store,
 )
 from mkobi.api.routes.dashboard_queries import router as query_router
+from mkobi.config import get_config
+from mkobi.core import security
 from mkobi.core.security import (
     create_access_token,
     hash_password,
@@ -66,6 +69,7 @@ from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.models.user import UserRead
 from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException, add_exception_handlers
+from tests.conftest import build_test_access_token
 from tests.dashboard_packages import query_fixtures as fx
 
 
@@ -185,6 +189,101 @@ class TestGetCurrentUserDependency:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert response.json()["code"] == ErrorCode.TOKEN_REVOKED
+
+    async def test_gate_compares_the_origin_not_the_issuance_time(
+        self, async_client, async_db_session, monkeypatch
+    ) -> None:
+        """A refreshed family is withdrawn by its origin even with a newer iat."""
+        user = await UserRepository().create(
+            db=async_db_session,
+            email="gate_origin_compare_test@example.com",
+            password_hash=hash_password("TestPass123!"),
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.commit()
+        base = security.current_time_millis()
+        monkeypatch.setattr(security, "current_time_millis", lambda: base)
+        token = build_test_access_token(
+            {"user_id": str(user.id), "email": user.email},
+            session_started_at=base - 60_000,
+        )
+        app = async_client._transport.app  # type: ignore[attr-defined]
+        app.state.mock_redis._data[f"user_tokens_revoked:{user.id}"] = str(
+            base - 30_000
+        )
+
+        response = await async_client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.json()["code"] == ErrorCode.TOKEN_REVOKED
+
+    async def test_legacy_access_token_still_compares_its_signed_iat(
+        self, async_client, async_db_session, monkeypatch
+    ) -> None:
+        """A token without the claim keeps the documented one-release fallback."""
+        user = await UserRepository().create(
+            db=async_db_session,
+            email="gate_legacy_iat_test@example.com",
+            password_hash=hash_password("TestPass123!"),
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.commit()
+        base = security.current_time_millis()
+        monkeypatch.setattr(security, "current_time_millis", lambda: base)
+        config = get_config()
+        legacy = jwt.encode(
+            {
+                "user_id": str(user.id),
+                "email": user.email,
+                "iat": base,
+                "exp": datetime.now(UTC) + timedelta(minutes=5),
+                "jti": uuid4().hex,
+            },
+            config.jwt.secret_key,
+            algorithm=config.jwt.algorithm,
+        )
+        app = async_client._transport.app  # type: ignore[attr-defined]
+        marker_key = f"user_tokens_revoked:{user.id}"
+        app.state.mock_redis._data[marker_key] = str(base - 30_000)
+
+        allowed = await async_client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {legacy}"}
+        )
+        assert allowed.status_code == status.HTTP_200_OK
+
+        app.state.mock_redis._data[marker_key] = str(base + 30_000)
+        revoked = await async_client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {legacy}"}
+        )
+        assert revoked.status_code == status.HTTP_401_UNAUTHORIZED
+        assert revoked.json()["code"] == ErrorCode.TOKEN_REVOKED
+
+    async def test_gate_rejects_a_future_dated_origin_claim(
+        self, async_client, async_db_session, monkeypatch
+    ) -> None:
+        """A future-dated signed origin is an invalid credential."""
+        user = await UserRepository().create(
+            db=async_db_session,
+            email="gate_future_origin_test@example.com",
+            password_hash=hash_password("TestPass123!"),
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.commit()
+        base = security.current_time_millis()
+        monkeypatch.setattr(security, "current_time_millis", lambda: base)
+        token = build_test_access_token(
+            {"user_id": str(user.id), "email": user.email},
+            session_started_at=base + 60_000,
+        )
+
+        response = await async_client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.json()["code"] == ErrorCode.INVALID_TOKEN
 
     async def test_forced_password_change_returns_403(
         self, async_client, async_db_session

@@ -2,10 +2,19 @@
 
 from datetime import timedelta
 from unittest.mock import patch
+
+import pytest
 from jose import jwt
 
+import mkobi.core.security as security
 from mkobi.core.security import (
+    SESSION_STARTED_AT_CLAIM,
+    InvalidSessionOriginError,
     hash_password,
+    remaining_session_lifetime_seconds,
+    session_deadline_millis,
+    session_lifetime_expired,
+    session_origin_from_claims,
     verify_password,
     create_access_token,
     create_refresh_token,
@@ -384,3 +393,118 @@ class TestVerifyTruncationUnchanged:
 
         prefix = "z" * MAX_PASSWORD_LENGTH
         assert verify_password(prefix, stored_hash) is True
+
+
+class TestSessionOriginClaim:
+    """The signed origin is minted by both factories and defaults to issuance."""
+
+    def test_access_token_origin_defaults_to_issuance_time(self) -> None:
+        payload = decode_token(create_access_token({"user_id": "1"}))
+        assert payload is not None
+        origin = payload[SESSION_STARTED_AT_CLAIM]
+        assert isinstance(origin, int)
+        assert origin == payload["iat"]
+
+    def test_refresh_token_origin_defaults_to_issuance_time(self) -> None:
+        payload = decode_token(create_refresh_token({"sub": "1"}))
+        assert payload is not None
+        origin = payload[SESSION_STARTED_AT_CLAIM]
+        assert isinstance(origin, int)
+        assert origin == payload["iat"]
+
+    def test_custom_origin_is_preserved_while_iat_stays_issuance(
+        self, monkeypatch
+    ) -> None:
+        now = security.current_time_millis()
+        origin = now - 3_600_000
+        monkeypatch.setattr(security, "current_time_millis", lambda: now)
+
+        payload = decode_token(
+            create_access_token({"user_id": "1"}, session_started_at=origin)
+        )
+        assert payload is not None
+        assert payload[SESSION_STARTED_AT_CLAIM] == origin
+        assert payload["iat"] == now
+        assert payload["iat"] > payload[SESSION_STARTED_AT_CLAIM]
+
+    def test_access_expiry_is_capped_at_the_family_deadline(
+        self, monkeypatch
+    ) -> None:
+        now = security.current_time_millis()
+        deadline = now + 60_000
+        monkeypatch.setattr(security, "current_time_millis", lambda: now)
+
+        payload = decode_token(
+            create_access_token(
+                {"user_id": "1"},
+                session_started_at=now,
+                absolute_expiry=deadline,
+            )
+        )
+        assert payload is not None
+        assert int(payload["exp"]) * 1000 <= deadline
+        assert int(payload["exp"]) * 1000 < now + 15 * 60_000
+
+
+class TestSessionOriginResolution:
+    """The origin helper selects the claim, falls back once to iat, fails closed."""
+
+    def _freeze(self, monkeypatch, now: int) -> None:
+        monkeypatch.setattr(security, "current_time_millis", lambda: now)
+
+    def test_claim_wins_over_a_newer_iat(self, monkeypatch) -> None:
+        now = 2_000_000_000_000
+        self._freeze(monkeypatch, now)
+        claims = {SESSION_STARTED_AT_CLAIM: now - 1000, "iat": now}
+        assert session_origin_from_claims(claims) == now - 1000
+
+    def test_legacy_token_falls_back_to_its_signed_iat(self, monkeypatch) -> None:
+        now = 2_000_000_000_000
+        self._freeze(monkeypatch, now)
+        assert session_origin_from_claims({"iat": now - 500}) == now - 500
+
+    def test_missing_origin_and_iat_returns_none(self, monkeypatch) -> None:
+        self._freeze(monkeypatch, 2_000_000_000_000)
+        assert session_origin_from_claims({}) is None
+
+    def test_non_integer_origin_is_rejected(self, monkeypatch) -> None:
+        self._freeze(monkeypatch, 2_000_000_000_000)
+        with pytest.raises(InvalidSessionOriginError):
+            session_origin_from_claims({SESSION_STARTED_AT_CLAIM: "not-a-number"})
+
+    def test_boolean_origin_is_rejected(self, monkeypatch) -> None:
+        self._freeze(monkeypatch, 2_000_000_000_000)
+        with pytest.raises(InvalidSessionOriginError):
+            session_origin_from_claims({SESSION_STARTED_AT_CLAIM: True})
+
+    def test_future_dated_origin_is_rejected(self, monkeypatch) -> None:
+        now = 2_000_000_000_000
+        self._freeze(monkeypatch, now)
+        with pytest.raises(InvalidSessionOriginError):
+            session_origin_from_claims({SESSION_STARTED_AT_CLAIM: now + 1})
+
+
+class TestSessionDeadline:
+    """The configured refresh lifetime is the absolute family lifetime."""
+
+    def test_deadline_is_origin_plus_refresh_lifetime(self) -> None:
+        origin = 1_700_000_000_000
+        expected = (
+            origin + get_config().jwt.refresh_token_expire_minutes * 60_000
+        )
+        assert session_deadline_millis(origin) == expected
+
+    def test_boundary_is_exclusive(self, monkeypatch) -> None:
+        deadline = 2_000_000_060_000
+        monkeypatch.setattr(
+            security, "current_time_millis", lambda: deadline - 1
+        )
+        assert session_lifetime_expired(deadline) is False
+        monkeypatch.setattr(security, "current_time_millis", lambda: deadline)
+        assert session_lifetime_expired(deadline) is True
+
+    def test_remaining_seconds_never_returns_zero(self, monkeypatch) -> None:
+        now = 2_000_000_000_000
+        monkeypatch.setattr(security, "current_time_millis", lambda: now)
+        assert remaining_session_lifetime_seconds(now + 90_000) == 90
+        assert remaining_session_lifetime_seconds(now + 500) == 1

@@ -18,6 +18,7 @@ related:
   - access-control
   - admin-api
   - frontend-auth-flow
+  - adr-005-session-lifetime-and-withdrawal
 ---
 
 # Authentication API
@@ -26,7 +27,7 @@ related:
 
 The authentication API provides endpoints for user login, registration, token management, password changes, and logout. All endpoints are part of the `/api/v1/auth` route group.
 
-**Authentication method:** JWT (JSON Web Token) with bcrypt password hashing. Access tokens are short-lived (15 minutes) and stored in memory on the frontend. Refresh tokens are long-lived (7 days) and stored in httpOnly cookies. See [Frontend Auth Flow](../07-frontend/auth-flow.md) for token storage strategy and login flow details.
+**Authentication method:** JWT (JSON Web Token) with bcrypt password hashing. Access tokens are short-lived (15 minutes) and stored in memory on the frontend. Refresh tokens are long-lived (7 days) and stored in httpOnly cookies. Every session family also has an **absolute lifetime equal to the configured refresh lifetime**, measured from first sign-in rather than from the latest rotation, and carries a signed `session_started_at` origin that fixes that deadline. See [ADR-005](../90-adr/adr-005-session-lifetime-and-withdrawal.md) for the decision and [Frontend Auth Flow](../07-frontend/auth-flow.md) for token storage strategy and login flow details.
 
 **Base path:** `/api/v1/auth`
 
@@ -84,7 +85,7 @@ Authenticate a user by email and password.
 >
 > The allow-list is expressed by the named predicate `is_password_change_completion_path(method, path)`, which is unit-tested directly without a request pipeline. The flag is read from the already-loaded `UserRead`, so no extra database query is added.
 
-> **Cookie:** On success, the server also sets an httpOnly cookie `mkobi_refresh_token` containing the refresh token (7-day TTL). The cookie uses `Secure`, `HttpOnly`, and `SameSite=Strict` attributes.
+> **Cookie:** On success, the server also sets an httpOnly cookie `mkobi_refresh_token` containing the refresh token. The cookie uses `Secure`, `HttpOnly`, and `SameSite=Strict` attributes; its `Max-Age` is the configured refresh lifetime because login opens a **new** session family and starts its absolute deadline.
 
 **Error responses:**
 
@@ -223,7 +224,11 @@ Refresh an expired or soon-to-expire JWT access token using the httpOnly refresh
 }
 ```
 
-The response also sets a **new** `mkobi_refresh_token` cookie: the refresh cookie is **rotated on every refresh**. The presented token is **not** revoked, so the previous cookie remains usable until its own 7-day TTL. This bounds nothing beyond the token's own lifetime — reuse detection (revoking the presented `jti` when a new one is minted) is deliberately **not** implemented.
+The response also sets a **new** `mkobi_refresh_token` cookie: the refresh cookie is **rotated on every refresh**. Rotation **carries the family's origin unchanged** in the signed `session_started_at` claim and caps the new refresh `exp`, the cookie `Max-Age` and the returned access token `exp` at the family's absolute deadline. Because the deadline is fixed at first sign-in, the refresh token and cookie durations **shrink with the remaining lifetime** instead of resetting to seven days on every rotation. The presented token is **not** revoked, so the previous cookie remains usable until its own capped expiry. Reuse detection (revoking the presented `jti` when a new one is minted) is deliberately **not** implemented.
+
+> **Absolute deadline.** A session family is usable while `now < origin + configured refresh lifetime`. At or after that instant, refresh is refused as an authentication failure and a new sign-in is required, even if the presented cookie has not reached its own `exp`. The boundary is exclusive: one millisecond before the deadline is inside the window; the deadline instant itself is refused.
+
+> **Legacy transition.** A refresh token without the `session_started_at` claim (issued before this change) uses its signed `iat` as the origin **once**, and the rotated token then carries the claim. The refresh request time is never used as an origin, because doing so would let a legacy token extend the family indefinitely.
 
 **Error responses:**
 
@@ -231,9 +236,11 @@ The response also sets a **new** `mkobi_refresh_token` cookie: the refresh cooki
 | ------ | ---------------------------- | --------------------------- | ---------------------------- |
 | `401`  | Missing refresh cookie       | `AUTHENTICATION_FAILED`     | `Refresh token not found`    |
 | `401`  | Invalid or expired cookie    | `INVALID_TOKEN`             | `Invalid token`              |
+| `401`  | Malformed, non-integer or future-dated session origin | `INVALID_TOKEN` | `Invalid token` |
 | `401`  | User no longer exists        | `AUTHENTICATION_FAILED`     | `User not found`             |
 | `401`  | Revoked refresh token        | `TOKEN_REVOKED`             | `Refresh token has been revoked` |
 | `401`  | Credential predates the user's revocation marker | `TOKEN_REVOKED` | `Token has been revoked` |
+| `401`  | Absolute session lifetime reached | `AUTHENTICATION_FAILED` | `Session lifetime has expired; sign in again` |
 | `401`  | Account deactivated          | `AUTHENTICATION_FAILED`     | `User account is deactivated` |
 | `429`  | Either rate-limit bound exceeded | `RATE_LIMIT_EXCEEDED` | `Too many refresh attempts. Try again later.` |
 | `503`  | Revocation store unreachable | `SERVICE_UNAVAILABLE`       | `Authentication service is temporarily unavailable` |
@@ -241,10 +248,13 @@ The response also sets a **new** `mkobi_refresh_token` cookie: the refresh cooki
 **Behavior:**
 - Reads the refresh token from the `mkobi_refresh_token` cookie
 - Validates the JWT signature and expiration
-- Checks the per-`jti` refresh blacklist, then re-reads the user row, then compares the credential's `iat` against the user's timestamped revocation marker, then compares `is_active`
-- Issues a new access token with fresh 15-minute expiration
-- Mints a new refresh token and sets it as the rotated `mkobi_refresh_token` cookie; the presented token is not revoked
-- A refusal at the marker step also clears the refresh cookie; a refusal at the `is_active` step does not
+- Resolves the signed session origin: `session_started_at` when present, otherwise the legacy signed `iat`; a malformed, non-integer or future-dated claim is `INVALID_TOKEN`
+- Refuses the request once `now >= session_started_at + configured refresh lifetime`
+- Checks the per-`jti` refresh blacklist, then re-reads the user row, then compares the family's **origin** against the user's timestamped revocation marker, then compares `is_active`
+- Issues a new access token whose origin is the family origin and whose `exp` is capped at the family deadline
+- Mints a new refresh token carrying the same origin, capped at the same deadline, and sets it as the rotated `mkobi_refresh_token` cookie whose `Max-Age` is the remaining lifetime; the presented token is not revoked
+- `iat` remains the issuance time on every token; it is never rewritten to the origin
+- A refusal at the marker step also clears the refresh cookie; a refusal at the `is_active` or absolute-deadline step does not
 
 > **Ordering is deliberate.** The marker branch runs **before** the `is_active` comparison, so a
 > deactivated-and-marked user keeps receiving `TOKEN_REVOKED` byte-identically. The `is_active` check
@@ -562,9 +572,10 @@ Browser              FastAPI              Database
 
 - **Password hashing:** bcrypt (never stored in plaintext)
 - **Password strength validation (backend):** Passwords must be at least 8 characters and contain at least one letter and one digit. Enforced by Pydantic `field_validator` on `ChangePasswordRequest.new_password` and `UserCreateRequest.password` — rejects weak passwords at the model level before they reach the service layer. **The frontend form is stricter than the backend:** its Zod schema additionally requires at least one **uppercase** letter (`/[A-Z]/`). Since `AUTH-003` made that form the only path forward for a flagged user, a password that satisfies the backend rule but lacks an uppercase letter is accepted by the API yet rejected in the browser. The backend rule is the weaker of the two and the one that actually governs the API surface.
-- **JWT:** Signed tokens with expiration; payload contains `user_id`, `email`, `role`. Access tokens expire after **15 minutes**.
-- **Refresh tokens:** Stored in httpOnly cookies (`mkobi_refresh_token`) with `Secure`, `HttpOnly`, and `SameSite=Strict` attributes. 7-day expiration. Not accessible to JavaScript.
-- **Token revocation:** Redis-backed blacklist with auto-expiring entries. Revoked tokens are rejected immediately, even if they have not expired. Logout revokes both access and refresh tokens. A successful **password change** and an **admin password reset** record a timestamped revocation that rejects tokens issued at or before it, so other sessions must log in again while a fresh login works. On **refresh**, the refresh cookie is rotated but the presented token is not revoked. See [Token Revocation](../08-security/security-overview.md#token-revocation) for details.
+- **JWT:** Signed tokens with expiration; payload contains `user_id`, `email`, `role`, `iat`, `jti`, and the signed `session_started_at` origin in epoch milliseconds. Access tokens expire after **15 minutes** and are additionally capped at the family deadline when minted by refresh.
+- **Refresh tokens:** Stored in httpOnly cookies (`mkobi_refresh_token`) with `Secure`, `HttpOnly`, and `SameSite=Strict` attributes. Each token's own `exp` is at most the configured 7-day refresh lifetime, but rotation caps it at the **family's absolute deadline** fixed at first sign-in, so the lifetime never advances. Not accessible to JavaScript.
+- **Absolute session lifetime:** The configured refresh lifetime is also the maximum lifetime of the session family. `session_started_at` fixes the origin and is carried unchanged through refresh; the access token, refresh token and cookie issued by a rotation are all capped at `origin + configured refresh lifetime`. At or after that instant refresh answers `401 AUTHENTICATION_FAILED`, and the boundary is exclusive. Legitimate long-running use requires a fresh sign-in. See [ADR-005](../90-adr/adr-005-session-lifetime-and-withdrawal.md).
+- **Token revocation:** Redis-backed blacklist with auto-expiring entries. Revoked tokens are rejected immediately, even if they have not expired. Logout revokes both access and refresh tokens. A successful **password change** and an **admin password reset** record a timestamped revocation that rejects a credential whose **session origin** is at or before it, so other sessions must log in again while a fresh login works. A legacy token without the origin claim is compared by its signed `iat` until it expires. On **refresh**, the refresh cookie is rotated but the presented token is not revoked. See [Token Revocation](../08-security/security-overview.md#token-revocation) for details.
 - **Rate limiting:** Redis-based and **fail-closed by default** (`Settings.rate_limiter_fail_closed` defaults to `True`; set `RATE_LIMITER_FAIL_CLOSED=false` for fail-open). Every auth site enforces **two bounds at different thresholds**: one keyed on the client **peer** (IP) and one keyed on an **identifier** — a digest of the submitted value, never the raw value. For `login` and `register-request` the identifier is the submitted email, so the identifier bound **is** the security control (it stops credential guessing at one account). For `refresh` the identifier is a digest of the presented cookie, a value a guessing attacker can vary freely, so the identifier bound there is **not** a per-account control and the effective bound is the **peer ceiling**. That residual is real and is scoped explicitly: `refresh` admits **100** failed attempts per 5 minutes per peer, up from 10 before AB-6 — a 10× widening of the effective guess ceiling on that one site, bounded by the peer. The identifier key is a SHA-256 digest (`_identifier_digest`), so no email address or cookie is written into a Redis key. The peer bound is a **coarse abuse ceiling** (rotating accounts cannot escape it) and is deliberately **10x** the identifier bound so a shared-egress population tolerates ten times one user's failures before it engages. The ratio, rather than three unrelated literals, makes the relationship legible and the tuning reviewable. Thresholds: `login` 5/300 s per identifier, **50/300 s** per peer; `refresh` 10/300 s per identifier, **100/300 s** per peer; `register-request` 3/3600 s per identifier, **30/3600 s** per peer. The key derivation lives in one place (`_rate_limit_keys` in `src/mkobi/api/routes/auth.py`); `client_errors.py` and `upload.py` are out of scope and derive their peer keys separately.
 - **Email blocklist:** Configurable domain blocklist for registration requests
 - **CORS:** Explicit allowed methods and headers (no wildcards in production or staging)
@@ -577,6 +588,7 @@ Browser              FastAPI              Database
 ## Cross-References
 
 - [Security Overview](../08-security/) — CORS, rate limiting, credential enforcement, cookie security
+- [ADR-005: Session Lifetime and Withdrawal](../90-adr/adr-005-session-lifetime-and-withdrawal.md) — origin claim, absolute deadline, same-origin rotation
 - [Auth & Access Control](./) — Authorization flows and role-based access
 - [Access Control](./) — Dashboard-level permission enforcement
 - [API Responsibilities](../SPEC.md#14-api-responsibilities-fastapi) — Full API endpoint listing

@@ -9,16 +9,29 @@ Tests cover the complete cookie-based authentication flow:
 Also tests for admin password reset endpoint and registration approval flow.
 """
 
+import asyncio
 import re
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from fastapi import status
 from httpx import AsyncClient
+from jose import jwt
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import delete
 
+import mkobi.core.security as security
+from mkobi.config import get_config
+from mkobi.core.security import (
+    COOKIE_NAME,
+    SESSION_STARTED_AT_CLAIM,
+    decode_token,
+    revoke_all_user_tokens,
+    validate_refresh_token,
+)
 from mkobi.db.repositories.user_repo import UserRepository
+from tests.conftest import build_test_refresh_token
 
 
 def _extract_refresh_token(response) -> str:
@@ -1174,3 +1187,350 @@ class TestRegistrationDecisionEndpoints:
             assert response.json()["code"] == "INTERNAL_ERROR"
         finally:
             await _cleanup_registration(async_db_session, email)
+
+
+class TestAbsoluteSessionLifetime:
+    """The refresh family carries one signed origin and one absolute deadline."""
+
+    def _freeze(self, monkeypatch, now: int) -> None:
+        monkeypatch.setattr(security, "current_time_millis", lambda: now)
+
+    def _max_age(self, response) -> int:
+        header = response.headers.get("set-cookie", "")
+        match = re.search(r"max-age=(\d+)", header, re.IGNORECASE)
+        assert match is not None, header
+        return int(match.group(1))
+
+    def _refresh_payload(self, token: str) -> dict:
+        payload = validate_refresh_token(token)
+        assert payload is not None
+        return payload
+
+    async def test_login_mints_an_origin_on_both_tokens(
+        self, async_client: AsyncClient, test_user: dict
+    ) -> None:
+        """Initial login opens the family through the factory default."""
+        response = await async_client.post(
+            "/auth/login",
+            json={"email": test_user["email"], "password": "TestPass123!"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        access = decode_token(response.json()["access_token"])
+        assert access is not None
+        refresh = self._refresh_payload(_extract_refresh_token(response))
+        assert isinstance(access[SESSION_STARTED_AT_CLAIM], int)
+        assert isinstance(refresh[SESSION_STARTED_AT_CLAIM], int)
+        assert access[SESSION_STARTED_AT_CLAIM] == access["iat"]
+        assert refresh[SESSION_STARTED_AT_CLAIM] == refresh["iat"]
+
+    async def test_three_rotations_keep_one_origin_and_shrink_the_window(
+        self, async_client: AsyncClient, test_user: dict, monkeypatch
+    ) -> None:
+        base = security.current_time_millis()
+        lifetime_millis = (
+            get_config().jwt.refresh_token_expire_minutes * 60_000
+        )
+        deadline = base + lifetime_millis
+        self._freeze(monkeypatch, base)
+        token = build_test_refresh_token(
+            {
+                "sub": str(test_user["id"]),
+                "email": test_user["email"],
+                "role": test_user["role"],
+            },
+            session_started_at=base,
+        )
+
+        previous_age = lifetime_millis // 1000
+        for hour in (1, 2, 3):
+            now = base + hour * 3_600_000
+            monkeypatch.setattr(
+                security, "current_time_millis", lambda now=now: now
+            )
+            response = await async_client.post(
+                "/auth/refresh", cookies={COOKIE_NAME: token}
+            )
+            assert response.status_code == status.HTTP_200_OK
+            token = _extract_refresh_token(response)
+            payload = self._refresh_payload(token)
+            assert payload[SESSION_STARTED_AT_CLAIM] == base
+            assert payload["iat"] == now
+            assert int(payload["exp"]) * 1000 <= deadline
+
+            age = self._max_age(response)
+            assert age == (deadline - now) // 1000
+            assert age < previous_age
+            previous_age = age
+
+            access = decode_token(response.json()["access_token"])
+            assert access is not None
+            assert access[SESSION_STARTED_AT_CLAIM] == base
+            assert int(access["exp"]) * 1000 <= deadline
+
+    async def test_parallel_refreshes_inside_the_window_both_succeed(
+        self, async_client: AsyncClient, test_user: dict, monkeypatch
+    ) -> None:
+        base = security.current_time_millis()
+        lifetime_millis = (
+            get_config().jwt.refresh_token_expire_minutes * 60_000
+        )
+        self._freeze(monkeypatch, base + 3_600_000)
+        token = build_test_refresh_token(
+            {
+                "sub": str(test_user["id"]),
+                "email": test_user["email"],
+                "role": test_user["role"],
+            },
+            session_started_at=base,
+        )
+
+        # Both requests genuinely run concurrently. The gateway lends one
+        # session/transaction to every request, so the lookup is served by a
+        # concurrency-safe stub here: the assertion is the two rotations both
+        # succeed inside the shared window, not the database driver's ability
+        # to multiplex a single test transaction.
+        from mkobi.api.deps import get_user_repository
+        from mkobi.models.user import UserRead
+
+        class _ConcurrentUserRepository:
+            async def get(self, user_id, session):
+                await asyncio.sleep(0)
+                return UserRead(
+                    id=test_user["id"],
+                    email=test_user["email"],
+                    role=test_user["role"],
+                    is_active=True,
+                    created_at=datetime.now(UTC),
+                )
+
+        app = async_client._transport.app  # type: ignore[attr-defined]
+        app.dependency_overrides[get_user_repository] = (
+            lambda: _ConcurrentUserRepository()
+        )
+
+        first, second = await asyncio.gather(
+            async_client.post("/auth/refresh", cookies={COOKIE_NAME: token}),
+            async_client.post("/auth/refresh", cookies={COOKIE_NAME: token}),
+        )
+        assert first.status_code == status.HTTP_200_OK
+        assert second.status_code == status.HTTP_200_OK
+        first_exp = int(
+            self._refresh_payload(_extract_refresh_token(first))["exp"]
+        )
+        assert first_exp * 1000 <= base + lifetime_millis
+
+    async def test_every_family_token_is_unusable_at_the_same_deadline(
+        self, async_client: AsyncClient, test_user: dict, monkeypatch
+    ) -> None:
+        base = security.current_time_millis()
+        lifetime_millis = (
+            get_config().jwt.refresh_token_expire_minutes * 60_000
+        )
+        deadline = base + lifetime_millis
+        self._freeze(monkeypatch, base)
+        token = build_test_refresh_token(
+            {
+                "sub": str(test_user["id"]),
+                "email": test_user["email"],
+                "role": test_user["role"],
+            },
+            session_started_at=base,
+        )
+        family: list[str] = [token]
+        for hour in (1, 2, 3):
+            monkeypatch.setattr(
+                security,
+                "current_time_millis",
+                lambda hour=hour: base + hour * 3_600_000,
+            )
+            response = await async_client.post(
+                "/auth/refresh", cookies={COOKIE_NAME: token}
+            )
+            assert response.status_code == status.HTTP_200_OK
+            token = _extract_refresh_token(response)
+            family.append(token)
+
+        monkeypatch.setattr(
+            security, "current_time_millis", lambda: deadline
+        )
+        for family_token in family:
+            response = await async_client.post(
+                "/auth/refresh", cookies={COOKIE_NAME: family_token}
+            )
+            assert response.status_code == status.HTTP_401_UNAUTHORIZED
+            assert response.json()["code"] == "AUTHENTICATION_FAILED"
+
+    async def test_refresh_exactly_at_the_deadline_is_refused(
+        self, async_client: AsyncClient, test_user: dict, monkeypatch
+    ) -> None:
+        base = security.current_time_millis()
+        lifetime_millis = (
+            get_config().jwt.refresh_token_expire_minutes * 60_000
+        )
+        deadline = base + lifetime_millis
+        token = build_test_refresh_token(
+            {
+                "sub": str(test_user["id"]),
+                "email": test_user["email"],
+                "role": test_user["role"],
+            },
+            session_started_at=base,
+        )
+
+        # One millisecond before the deadline is inside the window.
+        monkeypatch.setattr(
+            security, "current_time_millis", lambda: deadline - 1
+        )
+        inside = await async_client.post(
+            "/auth/refresh", cookies={COOKIE_NAME: token}
+        )
+        assert inside.status_code == status.HTTP_200_OK
+
+        # The documented boundary is exclusive: at the deadline it is refused.
+        monkeypatch.setattr(
+            security, "current_time_millis", lambda: deadline
+        )
+        at_boundary = await async_client.post(
+            "/auth/refresh",
+            cookies={COOKIE_NAME: _extract_refresh_token(inside)},
+        )
+        assert at_boundary.status_code == status.HTTP_401_UNAUTHORIZED
+        assert at_boundary.json()["code"] == "AUTHENTICATION_FAILED"
+        assert at_boundary.json()["detail"] == (
+            "Session lifetime has expired; sign in again"
+        )
+
+    async def test_legacy_token_transitions_using_its_signed_issuance_time(
+        self, async_client: AsyncClient, test_user: dict, monkeypatch
+    ) -> None:
+        base = security.current_time_millis()
+        issued_at = base - 3_600_000
+        self._freeze(monkeypatch, base)
+        config = get_config()
+        legacy = jwt.encode(
+            {
+                "sub": str(test_user["id"]),
+                "email": test_user["email"],
+                "role": test_user["role"],
+                "iat": issued_at,
+                "exp": datetime.now(UTC) + timedelta(
+                    minutes=config.jwt.refresh_token_expire_minutes
+                ),
+                "jti": uuid4().hex,
+            },
+            config.jwt.secret_key,
+            algorithm=config.jwt.algorithm,
+        )
+
+        response = await async_client.post(
+            "/auth/refresh", cookies={COOKIE_NAME: legacy}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        rotated = self._refresh_payload(_extract_refresh_token(response))
+        assert rotated[SESSION_STARTED_AT_CLAIM] == issued_at
+        assert rotated["iat"] == base
+        lifetime_millis = (
+            config.jwt.refresh_token_expire_minutes * 60_000
+        )
+        assert self._max_age(response) == (
+            (issued_at + lifetime_millis) - base
+        ) // 1000
+
+    async def test_rotation_racing_withdrawal_cannot_mint_a_usable_credential(
+        self, async_client: AsyncClient, test_user: dict, monkeypatch
+    ) -> None:
+        base = security.current_time_millis()
+        token = build_test_refresh_token(
+            {
+                "sub": str(test_user["id"]),
+                "email": test_user["email"],
+                "role": test_user["role"],
+            },
+            session_started_at=base,
+        )
+        app = async_client._transport.app  # type: ignore[attr-defined]
+
+        # The withdrawal lands after the origin but before this rotation's
+        # issuance (30m vs 60m), so comparing iat would wrongly admit it.
+        monkeypatch.setattr(
+            security,
+            "current_time_millis",
+            lambda: base + 30 * 60_000,
+        )
+        await revoke_all_user_tokens(
+            app.state.mock_redis, test_user["id"], access_ttl=900, refresh_ttl=604800
+        )
+        monkeypatch.setattr(
+            security,
+            "current_time_millis",
+            lambda: base + 60 * 60_000,
+        )
+
+        async def _check_lost_the_race(*args, **kwargs):
+            return False
+
+        monkeypatch.setattr(
+            "mkobi.api.routes.auth.is_user_tokens_revoked",
+            _check_lost_the_race,
+        )
+        response = await async_client.post(
+            "/auth/refresh", cookies={COOKIE_NAME: token}
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        # The minted access credential inherits the withdrawn family's origin,
+        # so the gate refuses it even though its iat is newer than the marker.
+        refused = await async_client.get(
+            "/auth/me",
+            headers={
+                "Authorization": f"Bearer {response.json()['access_token']}"
+            },
+        )
+        assert refused.status_code == status.HTTP_401_UNAUTHORIZED
+        assert refused.json()["code"] == "TOKEN_REVOKED"
+
+    async def test_future_dated_origin_is_refused_as_invalid(
+        self, async_client: AsyncClient, test_user: dict, monkeypatch
+    ) -> None:
+        base = security.current_time_millis()
+        self._freeze(monkeypatch, base)
+        token = build_test_refresh_token(
+            {
+                "sub": str(test_user["id"]),
+                "email": test_user["email"],
+                "role": test_user["role"],
+            },
+            session_started_at=base + 60_000,
+        )
+        response = await async_client.post(
+            "/auth/refresh", cookies={COOKIE_NAME: token}
+        )
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.json()["code"] == "INVALID_TOKEN"
+
+    async def test_non_integer_origin_is_refused_as_invalid(
+        self, async_client: AsyncClient, test_user: dict, monkeypatch
+    ) -> None:
+        base = security.current_time_millis()
+        self._freeze(monkeypatch, base)
+        config = get_config()
+        malformed = jwt.encode(
+            {
+                "sub": str(test_user["id"]),
+                "email": test_user["email"],
+                "role": test_user["role"],
+                "iat": base,
+                SESSION_STARTED_AT_CLAIM: "not-a-number",
+                "exp": datetime.now(UTC) + timedelta(
+                    minutes=config.jwt.refresh_token_expire_minutes
+                ),
+                "jti": uuid4().hex,
+            },
+            config.jwt.secret_key,
+            algorithm=config.jwt.algorithm,
+        )
+        response = await async_client.post(
+            "/auth/refresh", cookies={COOKIE_NAME: malformed}
+        )
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.json()["code"] == "INVALID_TOKEN"

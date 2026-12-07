@@ -145,7 +145,7 @@ class TestPipelinedRevocation:
             redis,
             "some-jti",
             user_id=__import__("uuid").uuid4(),
-            issued_at=1000,
+            authenticated_at=1000,
         )
         assert revoked is False
         assert len(created) == 1
@@ -202,8 +202,8 @@ class TestPipelinedRevocation:
             redis, user_id, access_ttl=900, refresh_ttl=604800
         )
 
-        assert await are_tokens_revoked(redis, None, user_id, issued_at=100) is True
-        assert await are_tokens_revoked(redis, None, user_id, issued_at=10**18) is False
+        assert await are_tokens_revoked(redis, None, user_id, authenticated_at=100) is True
+        assert await are_tokens_revoked(redis, None, user_id, authenticated_at=10**18) is False
 
 
 class TestClientLifecycle:

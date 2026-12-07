@@ -126,7 +126,7 @@ class TestIsUserTokensRevokedOrdering:
 
         assert (
             await is_user_tokens_revoked(
-                redis_client, user_id, issued_at=revoked_at - 1
+                redis_client, user_id, authenticated_at=revoked_at - 1
             )
             is True
         )
@@ -140,7 +140,7 @@ class TestIsUserTokensRevokedOrdering:
         revoked_at = int(await _marker_value(redis_client, user_id))
 
         assert (
-            await is_user_tokens_revoked(redis_client, user_id, issued_at=revoked_at)
+            await is_user_tokens_revoked(redis_client, user_id, authenticated_at=revoked_at)
             is True
         )
 
@@ -156,13 +156,13 @@ class TestIsUserTokensRevokedOrdering:
 
         assert (
             await is_user_tokens_revoked(
-                redis_client, user_id, issued_at=revoked_at + 1
+                redis_client, user_id, authenticated_at=revoked_at + 1
             )
             is False
         )
 
     async def test_is_user_tokens_revoked_absent_marker_allows(self) -> None:
-        assert await is_user_tokens_revoked(MockRedis(), uuid4(), issued_at=1) is False
+        assert await is_user_tokens_revoked(MockRedis(), uuid4(), authenticated_at=1) is False
 
 
 class TestIsUserTokensRevokedFailClosed:
@@ -175,7 +175,7 @@ class TestIsUserTokensRevokedFailClosed:
         redis_client._data[f"user_tokens_revoked:{user_id}"] = "revoked"
 
         assert (
-            await is_user_tokens_revoked(redis_client, user_id, issued_at=10**15)
+            await is_user_tokens_revoked(redis_client, user_id, authenticated_at=10**15)
             is True
         )
 
@@ -187,7 +187,7 @@ class TestIsUserTokensRevokedFailClosed:
         )
 
         assert (
-            await is_user_tokens_revoked(redis_client, user_id, issued_at=None) is True
+            await is_user_tokens_revoked(redis_client, user_id, authenticated_at=None) is True
         )
 
 

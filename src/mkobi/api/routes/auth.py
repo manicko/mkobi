@@ -39,10 +39,15 @@ from mkobi.core.logging_config import get_logger
 from mkobi.core.security import (
     AsyncRateLimiter,
     COOKIE_NAME,
+    InvalidSessionOriginError,
     RevocationStoreUnavailableError,
     create_access_token,
     create_refresh_token,
     decode_token,
+    remaining_session_lifetime_seconds,
+    session_deadline_millis,
+    session_lifetime_expired,
+    session_origin_from_claims,
     validate_refresh_token,
     delete_secure_cookie,
     set_secure_cookie,
@@ -458,6 +463,45 @@ async def refresh(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    # The signed origin fixes the session family's authentication instant and
+    # therefore its absolute deadline. A malformed, non-integer or future-dated
+    # claim is an invalid credential; it is never replaced by the request time,
+    # which would silently extend the family's lifetime. A legacy token without
+    # the claim uses its signed ``iat`` exactly once; the rotated token below
+    # then carries the claim.
+    try:
+        session_started_at = session_origin_from_claims(payload)
+    except InvalidSessionOriginError as exc:
+        logger.warning("Invalid refresh session origin: %s", exc)
+        raise AppException(
+            code=ErrorCode.INVALID_TOKEN,
+            detail="Invalid token",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    if session_started_at is None:
+        logger.warning("Refresh token has no usable session origin")
+        raise AppException(
+            code=ErrorCode.INVALID_TOKEN,
+            detail="Invalid token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # The configured refresh lifetime is the absolute lifetime of the family,
+    # counted from the origin rather than from this rotation. The boundary is
+    # exclusive: a session is valid while now < deadline and refused from the
+    # deadline instant onwards.
+    absolute_deadline = session_deadline_millis(session_started_at)
+    if session_lifetime_expired(absolute_deadline):
+        logger.warning(
+            "Refresh refused: session reached its absolute lifetime: user_id=%s",
+            payload.get("sub"),
+        )
+        raise AppException(
+            code=ErrorCode.AUTHENTICATION_FAILED,
+            detail="Session lifetime has expired; sign in again",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     # Check if refresh token is revoked
     jti = payload.get("jti")
     if jti:
@@ -495,13 +539,13 @@ async def refresh(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Reject refresh credentials issued at or before the user's revocation
-    # marker. A token minted after it (for example, a fresh login following a
-    # password change) is newer than the withdrawal and is allowed.
-    issued_at = payload.get("iat")
+    # Reject refresh credentials whose session origin is at or before the
+    # user's revocation marker. A family authenticated after it (for example, a
+    # fresh login following a password change) is newer than the withdrawal and
+    # is allowed; a family that merely rotated after it is not.
     try:
         user_tokens_revoked = await is_user_tokens_revoked(
-            redis_client, UUID(user_id), issued_at if isinstance(issued_at, int) else None
+            redis_client, UUID(user_id), session_started_at
         )
     except RevocationStoreUnavailableError as exc:
         logger.error("Revocation store unavailable during refresh: %s", exc)
@@ -533,7 +577,9 @@ async def refresh(
         )
 
     access_token = create_access_token(
-        data={"user_id": str(user.id), "email": user.email, "role": user.role}
+        data={"user_id": str(user.id), "email": user.email, "role": user.role},
+        session_started_at=session_started_at,
+        absolute_expiry=absolute_deadline,
     )
 
     # Rotate the refresh cookie on every successful refresh. Every check above
@@ -542,15 +588,17 @@ async def refresh(
     # detection would add a new server-side rejection path, and its false
     # positive (two tabs each refreshing concurrently) is a client concern that
     # belongs to the frontend's phase. Both tokens therefore stay valid until
-    # their own TTL.
+    # their own TTL, which is itself capped at the family deadline.
     rotated_refresh_token = create_refresh_token(
-        data={"sub": str(user.id), "email": user.email, "role": user.role}
+        data={"sub": str(user.id), "email": user.email, "role": user.role},
+        session_started_at=session_started_at,
+        absolute_expiry=absolute_deadline,
     )
     set_secure_cookie(
         response=response,
         key=COOKIE_NAME,
         value=rotated_refresh_token,
-        max_age=get_config().jwt.refresh_token_expire_minutes * 60,
+        max_age=remaining_session_lifetime_seconds(absolute_deadline),
     )
 
     logger.info("Token refreshed successfully", extra={"user_id": user_id})

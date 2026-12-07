@@ -59,9 +59,11 @@ from mkobi.core.permissions import (
 )
 from mkobi.core.redis_client import get_async_redis_client
 from mkobi.core.security import (
+    InvalidSessionOriginError,
     RevocationStoreUnavailableError,
     are_tokens_revoked,
     decode_token,
+    session_origin_from_claims,
 )
 from mkobi.interfaces.repository_interfaces import IDashboardFilterValuesRepository
 from mkobi.core.temp_password_store import TempPasswordStore
@@ -519,14 +521,26 @@ async def get_current_user_dependency(
 
         user_id = UUID(str(user_id_raw))
 
-        # Reject credentials issued at or before the user's revocation marker.
-        # Tokens issued after it (for example, after re-login) are allowed.
-        issued_at = payload.get("iat")
+        # Reject credentials whose session origin is at or before the user's
+        # revocation marker. A family authenticated after it (for example, after
+        # re-login) is allowed. The origin is the signed
+        # ``session_started_at`` claim when present; a legacy access token
+        # compares its signed ``iat`` until it expires. A malformed or
+        # future-dated origin is an invalid credential, not a silent fallback.
+        try:
+            authenticated_at = session_origin_from_claims(payload)
+        except InvalidSessionOriginError as e:
+            logger.warning("Invalid session origin: %s", e)
+            raise AppException(
+                code=ErrorCode.INVALID_TOKEN,
+                detail="Invalid token",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from e
         if await are_tokens_revoked(
             redis_client,
             str(jti) if jti else None,
             user_id,
-            issued_at if isinstance(issued_at, int) else None,
+            authenticated_at,
         ):
             logger.warning("Revoked token used: user_id=%s, jti=%s", user_id, jti)
             raise AppException(

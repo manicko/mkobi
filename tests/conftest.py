@@ -3,7 +3,9 @@ import os
 import re
 import tempfile
 from collections.abc import AsyncIterator, Callable, Coroutine
+from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -377,9 +379,46 @@ from mkobi.db.models import (  # noqa: E402, F401
 from mkobi.core.security import (  # noqa: E402, F401
     AsyncRateLimiter,
     create_access_token,
+    create_refresh_token,
     hash_password,
 )
 from mkobi.db.repositories.user_repo import UserRepository  # noqa: E402, F401
+
+
+def build_test_access_token(
+    data: dict[str, Any],
+    *,
+    session_started_at: int | None = None,
+    absolute_expiry: int | None = None,
+    expires_delta: timedelta | None = None,
+) -> str:
+    """Mint an access token, optionally pinned to a specific session origin.
+
+    The shared seam for tests that need a chosen origin or family deadline.
+    Call sites that only need a valid token keep calling
+    :func:`mkobi.core.security.create_access_token`, which mints the origin from
+    the clock by default, so no hand-built token needs editing.
+    """
+    return create_access_token(
+        data,
+        expires_delta=expires_delta,
+        session_started_at=session_started_at,
+        absolute_expiry=absolute_expiry,
+    )
+
+
+def build_test_refresh_token(
+    data: dict[str, Any],
+    *,
+    session_started_at: int | None = None,
+    absolute_expiry: int | None = None,
+) -> str:
+    """Mint a refresh token, optionally pinned to a specific session origin."""
+    return create_refresh_token(
+        data,
+        session_started_at=session_started_at,
+        absolute_expiry=absolute_expiry,
+    )
 
 
 def _build_isolated_test_db_url() -> str:

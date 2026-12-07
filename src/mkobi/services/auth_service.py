@@ -273,6 +273,9 @@ class AuthService(IAuthService):
 
         logger.info("User successfully authenticated", extra={"email": email})
         user_read = cast(UserRead, UserRead.model_validate(user_obj))
+        # The token factory mints the signed session origin itself, defaulting
+        # to the issuance time. Initial login therefore opens a new session
+        # family without any timestamp threading at this call site.
         return {
             "access_token": create_access_token({
                 "user_id": str(user_obj.id),

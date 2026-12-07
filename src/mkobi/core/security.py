@@ -39,10 +39,103 @@ MAX_PASSWORD_LENGTH: int = 72
 BLACKLIST_PREFIX: str = "token_blacklist:"
 REFRESH_TOKEN_BLACKLIST_PREFIX: str = "refresh_token_blacklist:"
 
+# The claim that fixes a session family's authentication instant. It is minted
+# on every freshly issued token and carried unchanged through refresh, so the
+# user-wide withdrawal comparison and the absolute lifetime share one origin.
+SESSION_STARTED_AT_CLAIM: str = "session_started_at"
+
+MILLIS_PER_SECOND: int = 1000
+MILLIS_PER_MINUTE: int = 60_000
+
 # Cookie security defaults
 COOKIE_HTTPONLY: bool = True
 COOKIE_SAMESITE: str = "strict"
 COOKIE_NAME: str = "mkobi_refresh_token"
+
+
+def current_time_millis() -> int:
+    """Return the current UTC time in epoch **milliseconds**.
+
+    This is the single clock seam for token minting, the absolute session
+    deadline and the withdrawal marker, all of which use the same unit as the
+    signed ``iat`` and ``session_started_at`` claims. Tests freeze time by
+    monkeypatching this module attribute; no other wall-clock read participates
+    in those decisions.
+    """
+    return int(datetime.now(UTC).timestamp() * MILLIS_PER_SECOND)
+
+
+class InvalidSessionOriginError(ValueError):
+    """Raised when a signed session origin is not a usable epoch-millisecond value.
+
+    The caller must treat this as an invalid credential, never as "no origin":
+    falling back to the request time would extend the family's absolute lifetime
+    every time the claim is malformed.
+    """
+
+
+def session_origin_from_claims(claims: dict[str, Any]) -> int | None:
+    """Return the session origin fixed at sign-in, in epoch milliseconds.
+
+    The origin is the signed ``session_started_at`` claim when present. A legacy
+    token without it falls back to its signed ``iat`` exactly once; the rotation
+    that reads it mints the claim on the replacement token, so the fallback
+    cannot repeat indefinitely. The refresh request time is never used.
+
+    A malformed, boolean, negative or future-dated claim raises
+    :class:`InvalidSessionOriginError` rather than being replaced, because a
+    substituted origin would silently move the absolute deadline. A token with
+    neither claim nor a usable ``iat`` returns ``None``; the refresh route
+    refuses that case, while the access gate keeps its fail-closed marker
+    comparison.
+    """
+    claim = claims.get(SESSION_STARTED_AT_CLAIM)
+    if claim is not None:
+        if isinstance(claim, bool) or not isinstance(claim, int) or claim < 0:
+            raise InvalidSessionOriginError(
+                "session origin claim is not an epoch-millisecond integer"
+            )
+        if claim > current_time_millis():
+            raise InvalidSessionOriginError("session origin claim is in the future")
+        return claim
+
+    issued_at = claims.get("iat")
+    if isinstance(issued_at, bool) or not isinstance(issued_at, int):
+        return None
+    return issued_at
+
+
+def session_deadline_millis(session_started_at: int) -> int:
+    """Return a refresh family's absolute deadline in epoch milliseconds.
+
+    The configured refresh lifetime is the absolute lifetime of the session
+    family, counted from the origin fixed at sign-in rather than from the most
+    recent rotation.
+    """
+    lifetime_minutes = int(_get_config().jwt.refresh_token_expire_minutes)
+    return session_started_at + lifetime_minutes * MILLIS_PER_MINUTE
+
+
+def remaining_session_lifetime_seconds(deadline_millis: int) -> int:
+    """Return whole seconds remaining before ``deadline_millis``, at least one.
+
+    The caller refuses an expired session before computing the cookie age. The
+    floor of one second keeps a successful rotation from writing ``Max-Age=0``,
+    which would delete the cookie it just minted when less than a second of
+    lifetime remains.
+    """
+    remaining_millis = deadline_millis - current_time_millis()
+    return max(1, remaining_millis // MILLIS_PER_SECOND)
+
+
+def session_lifetime_expired(deadline_millis: int) -> bool:
+    """Return True at or after a family's absolute deadline.
+
+    The boundary convention is exclusive: a session is valid while
+    ``now < deadline`` and refused once ``now >= deadline``. The minted token
+    expiry uses the same instant, so the family cannot be used past it.
+    """
+    return current_time_millis() >= deadline_millis
 
 
 class RevocationStoreUnavailableError(Exception):
@@ -261,22 +354,34 @@ def verify_password(password: str, hashed_password: str) -> bool:
 
 
 def create_access_token(
-    data: dict[str, Any], expires_delta: timedelta | None = None
+    data: dict[str, Any],
+    expires_delta: timedelta | None = None,
+    *,
+    session_started_at: int | None = None,
+    absolute_expiry: int | None = None,
 ) -> str:
     """Create JWT access token with specified data.
 
     Token contains provided data, expiration time (exp), issued-at time (iat)
-    in epoch milliseconds, and a jti (JWT ID) for token revocation support. The
-    iat claim lets the user-level revocation marker decide whether a token
-    predates a revocation.
+    in epoch milliseconds, a signed session origin (``session_started_at``) in
+    the same unit, and a jti (JWT ID) for token revocation support. The iat
+    claim is the issuance time; the origin claim is the instant the session
+    family authenticated, so a refreshed token never advances past a withdrawal
+    marker. If the origin is not supplied it defaults to the issuance time, so
+    hand-built tokens remain valid.
     If expires_delta is not specified, uses the configured lifetime
     (default 15 minutes, from ``jwt.access_token_expire_minutes``, the source
-    of truth).
+    of truth). ``absolute_expiry`` caps the result at a session family's
+    deadline in epoch milliseconds.
 
     Args:
         data: Data to include in the token (e.g., user_id, email).
         expires_delta: Additional token lifetime.
             If None, uses value from config.
+        session_started_at: Session origin in epoch milliseconds. When None,
+            the current time is used.
+        absolute_expiry: Absolute session deadline in epoch milliseconds, or
+            None when no family deadline applies.
 
     Returns:
         str: Encoded JWT token.
@@ -293,16 +398,25 @@ def create_access_token(
         if isinstance(value, UUID):
             to_encode[key] = str(value)
 
+    now_millis = current_time_millis()
     if expires_delta:
-        expire = datetime.now(UTC) + expires_delta
+        lifetime_millis = int(expires_delta.total_seconds() * MILLIS_PER_SECOND)
     else:
-        expire = datetime.now(UTC) + timedelta(
-            minutes=config.jwt.access_token_expire_minutes
+        lifetime_millis = (
+            config.jwt.access_token_expire_minutes * MILLIS_PER_MINUTE
         )
+    expiry_millis = now_millis + lifetime_millis
+    if absolute_expiry is not None:
+        expiry_millis = min(expiry_millis, absolute_expiry)
     to_encode.update(
         {
-            "exp": expire,
-            "iat": int(datetime.now(UTC).timestamp() * 1000),
+            "exp": datetime.fromtimestamp(
+                expiry_millis / MILLIS_PER_SECOND, tz=UTC
+            ),
+            "iat": now_millis,
+            SESSION_STARTED_AT_CLAIM: (
+                now_millis if session_started_at is None else session_started_at
+            ),
             "jti": _generate_jti(),
         }
     )
@@ -318,17 +432,30 @@ def create_access_token(
     return encoded_jwt
 
 
-def create_refresh_token(data: dict[str, Any]) -> str:
+def create_refresh_token(
+    data: dict[str, Any],
+    *,
+    session_started_at: int | None = None,
+    absolute_expiry: int | None = None,
+) -> str:
     """Create JWT refresh token with extended expiration.
 
     Token contains provided data, expiration time (exp), issued-at time (iat)
-    in epoch milliseconds, and a jti (JWT ID) for token revocation support. The
-    iat claim lets the user-level revocation marker decide whether a token
-    predates a revocation.
+    in epoch milliseconds, a signed session origin (``session_started_at``) in
+    the same unit, and a jti (JWT ID) for token revocation support. The iat
+    claim stays the issuance time; the origin claim is carried unchanged through
+    rotation. If the origin is not supplied it defaults to the issuance time,
+    so hand-built tokens remain valid.
     Uses refresh_token_expire_minutes from config (default 7 days = 10080 minutes).
+    ``absolute_expiry`` caps the expiry at a session family's deadline in epoch
+    milliseconds.
 
     Args:
         data: Data to include in the token (e.g., user_id, email).
+        session_started_at: Session origin in epoch milliseconds. When None,
+            the current time is used.
+        absolute_expiry: Absolute session deadline in epoch milliseconds, or
+            None when no family deadline applies.
 
     Returns:
         str: Encoded JWT refresh token.
@@ -345,13 +472,22 @@ def create_refresh_token(data: dict[str, Any]) -> str:
         if isinstance(value, UUID):
             to_encode[key] = str(value)
 
-    expire = datetime.now(UTC) + timedelta(
-        minutes=config.jwt.refresh_token_expire_minutes
+    now_millis = current_time_millis()
+    expiry_millis = (
+        now_millis
+        + config.jwt.refresh_token_expire_minutes * MILLIS_PER_MINUTE
     )
+    if absolute_expiry is not None:
+        expiry_millis = min(expiry_millis, absolute_expiry)
     to_encode.update(
         {
-            "exp": expire,
-            "iat": int(datetime.now(UTC).timestamp() * 1000),
+            "exp": datetime.fromtimestamp(
+                expiry_millis / MILLIS_PER_SECOND, tz=UTC
+            ),
+            "iat": now_millis,
+            SESSION_STARTED_AT_CLAIM: (
+                now_millis if session_started_at is None else session_started_at
+            ),
             "jti": _generate_jti(),
         }
     )
@@ -616,14 +752,16 @@ async def is_refresh_token_revoked(redis_client: aioredis.Redis, jti: str) -> bo
     return bool(exists)
 
 
-def _user_marker_is_revoked(value: Any, issued_at: int | None) -> bool:
-    """Interpret a user-level revocation marker value against a token's ``iat``.
+def _user_marker_is_revoked(value: Any, authenticated_at: int | None) -> bool:
+    """Interpret a user-level revocation marker against a credential's origin.
 
-    ``is_user_tokens_revoked`` and ``is_user_tokens_revoked_pipelined`` share
-    this verdict so the two forms cannot drift. A ``None`` marker means "not
-    revoked"; an unparseable marker fails closed; a marker with no ``iat``
-    fails closed; otherwise the token is revoked only when its ``iat`` is at or
-    before the marker instant.
+    The comparison instant is the session origin fixed at sign-in: the signed
+    ``session_started_at`` claim when present, otherwise a legacy token's signed
+    ``iat``. ``is_user_tokens_revoked`` and ``are_tokens_revoked`` share this
+    verdict so the two forms cannot drift. A ``None`` marker means "not
+    revoked"; an unparseable marker fails closed; a credential with no usable
+    instant fails closed; otherwise the credential is revoked only when its
+    origin is at or before the marker instant.
     """
     if value is None:
         return False
@@ -635,18 +773,18 @@ def _user_marker_is_revoked(value: Any, issued_at: int | None) -> bool:
         # never re-admits sessions that were already withdrawn.
         logger.warning("Unparseable user revocation marker; failing closed")
         return True
-    if issued_at is None:
+    if authenticated_at is None:
         # A credential that cannot be dated cannot be proven newer than the
         # revocation. Fail closed.
         return True
-    return issued_at <= revoked_at
+    return authenticated_at <= revoked_at
 
 
 async def are_tokens_revoked(
     redis_client: aioredis.Redis,
     jti: str | None,
     user_id: UUID,
-    issued_at: int | None,
+    authenticated_at: int | None,
 ) -> bool:
     """Check the per-token and per-user revocation stores in one round trip.
 
@@ -661,7 +799,9 @@ async def are_tokens_revoked(
         redis_client: Async Redis client.
         jti: JWT ID to check, or ``None`` when the token carries none.
         user_id: User ID whose revocation marker is checked.
-        issued_at: The token's ``iat`` claim in epoch milliseconds, if available.
+        authenticated_at: The session origin in epoch milliseconds: the signed
+            ``session_started_at`` claim when present, otherwise a legacy
+            token's signed ``iat``. The refresh request time is never used.
 
     Returns:
         bool: True if either check says the credential must be rejected.
@@ -677,7 +817,7 @@ async def are_tokens_revoked(
             # sequential call because the caller issues this as its only round
             # trip either way.
             marker_value = await redis_client.get(marker_key)
-            return _user_marker_is_revoked(marker_value, issued_at)
+            return _user_marker_is_revoked(marker_value, authenticated_at)
 
         async with redis_client.pipeline(transaction=False) as pipeline:
             pipeline.exists(jti_key)
@@ -696,7 +836,7 @@ async def are_tokens_revoked(
     token_exists, marker_value = results
     if token_exists:
         return True
-    return _user_marker_is_revoked(marker_value, issued_at)
+    return _user_marker_is_revoked(marker_value, authenticated_at)
 
 
 
@@ -706,13 +846,13 @@ async def revoke_all_user_tokens(
     """Revoke all tokens for a user by storing a timestamped revocation marker.
 
     The marker's value is the epoch **millisecond** at which the revocation
-    happened. ``is_user_tokens_revoked`` compares a token's ``iat`` (also in
-    epoch milliseconds) against it, so credentials issued before the marker are
-    rejected while credentials issued afterwards (for example, after re-login)
-    are accepted. Millisecond precision matters: at one-second granularity a
-    re-login in the same second as the change would share the marker's instant
-    and be rejected by the fail-closed comparison, so the two clocks must agree
-    at a finer resolution than the requests they span.
+    happened. ``is_user_tokens_revoked`` compares a credential's session origin
+    (also in epoch milliseconds) against it, so credentials authenticated before
+    the marker are rejected while credentials authenticated afterwards (for
+    example, after re-login) are accepted. Millisecond precision matters: at
+    one-second granularity a re-login in the same second as the change would
+    share the marker's instant and be rejected by the fail-closed comparison, so
+    the two clocks must agree at a finer resolution than the requests they span.
 
     The write is monotonic for the same user: two revocations that race cannot
     rewind the marker to the older instant, which would re-admit credentials
@@ -740,7 +880,7 @@ async def revoke_all_user_tokens(
     # The marker only has to outlive the oldest still-presentable token, so the
     # longer TTL is sufficient; nothing issued after it is affected.
     ttl = max(access_ttl, refresh_ttl)
-    revoked_at = int(datetime.now(UTC).timestamp() * 1000)
+    revoked_at = current_time_millis()
     # Mirrors the three revocation readers (``is_token_revoked``,
     # ``is_refresh_token_revoked``, ``is_user_tokens_revoked``): a store fault
     # is raised as the typed error so the caller can distinguish it from any
@@ -768,18 +908,20 @@ async def revoke_all_user_tokens(
 async def is_user_tokens_revoked(
     redis_client: aioredis.Redis,
     user_id: UUID,
-    issued_at: int | None = None,
+    authenticated_at: int | None = None,
 ) -> bool:
     """Check whether a credential predates the user's revocation marker.
 
-    The marker stores the epoch millisecond of the revocation. A token is
-    revoked only when its ``iat`` is at or before that instant; tokens issued
-    later are already newer than the withdrawal and are allowed.
+    The marker stores the epoch millisecond of the revocation. A credential is
+    revoked only when its session origin is at or before that instant; a session
+    authenticated later is already newer than the withdrawal and is allowed.
 
     Args:
         redis_client: Async Redis client.
         user_id: User ID to check.
-        issued_at: The token's ``iat`` claim in epoch milliseconds, if available.
+        authenticated_at: The session origin in epoch milliseconds: the signed
+            ``session_started_at`` claim when present, otherwise a legacy
+            token's signed ``iat``.
 
     Returns:
         bool: True if the credential must be rejected, False otherwise.
@@ -799,4 +941,4 @@ async def is_user_tokens_revoked(
         raise RevocationStoreUnavailableError(
             "User token revocation store is unavailable"
         ) from e
-    return _user_marker_is_revoked(value, issued_at)
+    return _user_marker_is_revoked(value, authenticated_at)

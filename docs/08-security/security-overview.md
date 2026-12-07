@@ -19,6 +19,7 @@ related:
   - configuration
   - frontend-security
   - processing-api
+  - adr-005-session-lifetime-and-withdrawal
 ---
 
 # Security Overview
@@ -231,12 +232,15 @@ Registration requests are checked against a configurable email domain blocklist:
 - Frontend Zod schema also enforces these rules for UX (real-time feedback)
 - Password change requires current password verification
 - **A successful password change revokes the user's existing sessions.** The committed change
-  invalidates the old credential, so every access and refresh token issued **at or before** it is
-  refused on its next use. The revocation is a non-transactional Redis write placed **after** the
-  service's commit — the same ordering `PATCH /admin/users/{user_id}/active` uses — so a rollback
-  can never leave a live marker behind. A session minted **after** the change (by logging in again
-  with the new password) is newer than the marker and works immediately, so this is a rotation,
-  not a lock-out. See [Token Revocation](#token-revocation).
+  invalidates the old credential, so every credential whose **session origin** (the signed
+  `session_started_at` claim, or a legacy token's `iat`) is **at or before** it is refused on its
+  next use. A session minted **after** the change (by logging in again with the new password) gets a
+  later origin and works immediately; a refresh of a withdrawn family only inherits the old origin
+  and cannot escape the marker. This is a rotation, not a lock-out. The revocation is a
+  non-transactional Redis write placed **after** the service's commit — the same ordering
+  `PATCH /admin/users/{user_id}/active` uses — so a rollback can never leave a live marker behind.
+  See [Token Revocation](#token-revocation) and
+  [ADR-005](../90-adr/adr-005-session-lifetime-and-withdrawal.md).
 - Registration approval generates a cryptographically random 16-character temporary password
   (letters + digits, at least one of each) with `secrets.choice`
 
@@ -245,9 +249,21 @@ Registration requests are checked against a configurable email domain blocklist:
 ## JWT Security
 
 - Tokens are signed and contain expiration (`exp` claim)
-- Payload contains: `user_id`, `email`, `role`
-- **Access tokens:** 15-minute expiration, stored in memory on the frontend (not in `localStorage` or cookies — XSS-safe)
-- **Refresh tokens:** 7-day expiration, stored in httpOnly cookies (`mkobi_refresh_token`), set with `Secure`, `HttpOnly`, and `SameSite=Strict` attributes
+- Payload contains: `user_id`, `email`, `role`, `iat`, `jti`, and `session_started_at`
+- **Session origin:** `session_started_at` is minted inside both token factories, defaults to the
+  issuance time, and is carried **unchanged** through refresh. `iat` stays the issuance time on
+  every token and is never rewritten. This single claim is the input to both the user-wide
+  withdrawal comparison and the absolute deadline.
+- **Access tokens:** 15-minute expiration, capped at the session family deadline when minted by
+  refresh, and stored in memory on the frontend (not in `localStorage` or cookies — XSS-safe)
+- **Refresh tokens:** at most 7-day expiration, capped at the family deadline, stored in httpOnly
+  cookies (`mkobi_refresh_token`), set with `Secure`, `HttpOnly`, and `SameSite=Strict` attributes
+- **Absolute lifetime:** the configured refresh lifetime is the session family's absolute lifetime,
+  counted from the first sign-in. Rotation never extends it: the refresh `exp`, cookie `Max-Age` and
+  refreshed access `exp` all shrink to the remaining lifetime. At or after
+  `session_started_at + configured refresh lifetime`, refresh answers `401 AUTHENTICATION_FAILED`.
+  The boundary is exclusive. See
+  [ADR-005](../90-adr/adr-005-session-lifetime-and-withdrawal.md).
 - Axios interceptors attach the access token to every request and handle `401` responses by attempting a silent refresh
 
 ---
@@ -263,9 +279,9 @@ Tokens can be immediately revoked before their natural expiration. This is imple
 | Trigger | Tokens Revoked | Mechanism |
 | --- | --- | --- |
 | `POST /api/v1/auth/logout` | Access token + refresh token | Both JTIs added to the per-`jti` Redis blacklist with TTL = remaining token lifetime |
-| Password change (`POST /api/v1/auth/change-password`) | Every credential issued at or before the change | Timestamped user-level marker written **after** the service's commit |
-| Admin password reset (`POST /api/v1/admin/users/{user_id}/reset-password`) | Every credential of the **target** issued at or before the reset | Same marker, same ordering |
-| User deactivation (`is_active=false`) | Every credential issued at or before the deactivation, **plus every future request** | Same marker, plus the `is_active` checks on both token-issuing paths and on the protected gate |
+| Password change (`POST /api/v1/auth/change-password`) | Every credential whose session origin is at or before the change | Timestamped user-level marker written **after** the service's commit |
+| Admin password reset (`POST /api/v1/admin/users/{user_id}/reset-password`) | Every credential of the **target** whose session origin is at or before the reset | Same marker, same ordering |
+| User deactivation (`is_active=false`) | Every credential whose session origin is at or before the deactivation, **plus every future request** | Same marker, plus the `is_active` checks on both token-issuing paths and on the protected gate |
 
 ### Two Blacklist Shapes
 
@@ -274,23 +290,26 @@ Tokens can be immediately revoked before their natural expiration. This is imple
 | Per-`jti` | `token_blacklist:{jti}`, `refresh_token_blacklist:{jti}` | literal `"revoked"` | Logout and explicit single-token revocation |
 | Per-user marker | `user_tokens_revoked:{user_id}` | the epoch **millisecond** of the revocation | Password rotation and deactivation |
 
-The marker is **not** a blanket lock-out. A credential is rejected only when its `iat` is **at or
-before** the marker, so a token minted after the withdrawal works immediately and **no marker
-clearing is needed** — including on the reactivate path, which never clears the marker. Two arms
-**fail closed**: a marker value that is not an integer, and a credential with no usable `iat`. Both
-are refused rather than admitted, so a rolling deploy that has not yet restarted cannot re-admit a
-withdrawn session. Millisecond precision is load-bearing for the same reason: at one-second
-granularity a re-login in the same second as the rotation would share the marker's instant and be
-rejected by that comparison.
+The marker is **not** a blanket lock-out. A credential is rejected only when its **session
+origin** — its signed `session_started_at` claim when present, otherwise a legacy token's signed
+`iat` — is **at or before** the marker, so a session authenticated after the withdrawal works
+immediately and **no marker clearing is needed** — including on the reactivate path, which never
+clears the marker. A refreshed token inherits the family origin and therefore cannot outrun a marker
+that lands during or after the rotation. Two arms **fail closed**: a marker value that is not an
+integer, and a credential with no usable origin. Both are refused rather than admitted, so a rolling
+deploy that has not yet restarted cannot re-admit a withdrawn session. Millisecond precision is
+load-bearing for the same reason: at one-second granularity a re-login in the same second as the
+rotation would share the marker's instant and be rejected by that comparison.
 
 The marker TTL is `max(access_ttl, refresh_ttl)` — it only has to outlive the oldest credential
 that can still be presented, and nothing issued after it is affected.
 
-`POST /api/v1/auth/refresh` **rotates the refresh cookie** on every successful refresh. The
-presented token's `jti` is deliberately **not** revoked, so a previous cookie stays usable until its
-own TTL expires. Reuse detection (revoking the presented `jti` when a new one is minted) is
-**not implemented**: it would add a server-side rejection path whose false positive — two tabs
-refreshing concurrently — is a client concern. The per-`jti` blacklists are unchanged by any of this.
+`POST /api/v1/auth/refresh` **rotates the refresh cookie** on every successful refresh, carrying the
+same origin and capping the replacement at the family deadline. The presented token's `jti` is
+deliberately **not** revoked, so a previous cookie stays usable until its own (capped) expiry. Reuse
+detection (revoking the presented `jti` when a new one is minted) is **not implemented**: it would
+add a server-side rejection path whose false positive — two tabs refreshing concurrently — is a
+client concern. The per-`jti` blacklists are unchanged by any of this.
 
 ### Blacklist Details
 
@@ -465,16 +484,17 @@ The `mkobi_refresh_token` cookie is the cornerstone of the refresh token securit
 | `HttpOnly` | `true` | Prevents JavaScript access, mitigating XSS-based token theft |
 | `Secure` | `true` | Cookie is only sent over HTTPS, preventing interception on plaintext connections |
 | `SameSite` | `Strict` | Cookie is not sent on cross-site requests, mitigating CSRF attacks |
-| `Max-Age` | `604800` (7 days) | Refresh token lifetime |
+| `Max-Age` | ≤ `604800` (7 days) | Remaining absolute family lifetime: login sets the full configured lifetime, rotation sets the smaller remaining window |
 | `Path` | `/` | Available to all API routes |
 
 ### Cookie Lifecycle
 
-1. **Set on login:** `POST /api/v1/auth/login` sets the cookie via `Set-Cookie` header
+1. **Set on login:** `POST /api/v1/auth/login` sets the cookie via `Set-Cookie` header with `Max-Age` equal to the configured refresh lifetime, starting a new session family
 2. **Read on refresh:** `POST /api/v1/auth/refresh` reads the cookie to obtain the refresh token
-3. **Rotated on every successful refresh:** the same response sets a **new** refresh cookie. The presented token is not revoked, so a superseded cookie stays usable until its own TTL — see [Token Revocation](#token-revocation) for why reuse detection is absent.
+3. **Rotated on every successful refresh:** the same response sets a **new** refresh cookie carrying the same signed origin, with `Max-Age` reduced to the remaining absolute lifetime. The presented token is not revoked, so a superseded cookie stays usable until its own capped expiry — see [Token Revocation](#token-revocation) for why reuse detection is absent.
 4. **Cleared on logout:** `POST /api/v1/auth/logout` sets `Max-Age=0` to clear the cookie. `POST /api/v1/auth/refresh` also clears it when the user-level marker refuses the presented token.
-5. **Not accessible to JS:** The `HttpOnly` flag ensures client-side JavaScript cannot read or manipulate the cookie
+5. **Refused at the deadline:** at or after `origin + configured refresh lifetime`, refresh answers `401 AUTHENTICATION_FAILED`; the client must sign in again. The boundary is exclusive.
+6. **Not accessible to JS:** The `HttpOnly` flag ensures client-side JavaScript cannot read or manipulate the cookie
 
 ### Backend Cookie Utilities
 
