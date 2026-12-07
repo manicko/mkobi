@@ -314,9 +314,16 @@ async def test_completed_cleanup_busy_failure_partial_retry_never_rewrites_resul
     reconciler = IngestionBatchReconciler(config)
     with staging.namespace_lock() as acquired:
         assert acquired
+        stripe = staging.locator_path
+        stripe_identity = stripe.stat().st_ino
+        # The cleanup below is re-entrant: this thread already holds the same
+        # batch mutex, so it must report the busy namespace and return instead
+        # of waiting on the helper, which would deadlock against itself.
+        started = time.monotonic()
         assert not await reconciler.cleanup(
             await candidate(managed_case, completed.id), maker
         )
+        assert time.monotonic() - started < 10
     assert (await status_of(managed_case, completed.id)).cleanup_status == "failed"
     original = Path.unlink
 
@@ -339,6 +346,9 @@ async def test_completed_cleanup_busy_failure_partial_retry_never_rewrites_resul
     status = await status_of(managed_case, completed.id)
     assert status.status == State.COMPLETED and status.result == completed.result
     assert status.cleanup_status == "completed" and not staging.root.exists()
+    # The locator stripe is permanent lock metadata: neither the busy attempt
+    # nor the completed cleanup removes or replaces that file.
+    assert stripe.stat().st_ino == stripe_identity and stripe.stat().st_size == 1
 
 
 async def test_cleanup_expired_token_stops_before_second_unlink(

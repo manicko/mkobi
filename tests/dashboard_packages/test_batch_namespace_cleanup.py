@@ -59,6 +59,10 @@ def test_independent_process_exclusion_death_release_and_stable_identity(tmp_pat
         assert ready.read_text() == "True"
         lock = tmp_path / "batch_locks" / f"{staging.batch_id}.lock"
         identity = lock.stat().st_ino
+        # The child opened the same permanent locator stripe this process maps
+        # the batch to, so identity is shared before the mutex attempt is made.
+        stripe = staging.locator_path
+        stripe_identity = stripe.stat().st_ino
         with staging.namespace_lock() as acquired:
             assert not acquired
         assert not staging.root.exists()
@@ -68,6 +72,7 @@ def test_independent_process_exclusion_death_release_and_stable_identity(tmp_pat
             assert (
                 acquired and lock.stat().st_ino == identity and lock.stat().st_size == 1
             )
+        assert stripe.stat().st_ino == stripe_identity and stripe.stat().st_size == 1
     finally:
         if process.poll() is None:
             process.terminate()
@@ -86,6 +91,8 @@ def test_bounded_cleanup_finds_unregistered_partial_and_preserves_other_batch(tm
         staging.create_parent(reference).write_text("owned")
     with staging.namespace_lock() as acquired:
         assert acquired
+        stripe = staging.locator_path
+        stripe_identity = stripe.stat().st_ino
         complete = False
         for _ in range(15):
             if staging.cleanup_pass(3, 1):
@@ -93,7 +100,10 @@ def test_bounded_cleanup_finds_unregistered_partial_and_preserves_other_batch(tm
                 break
     assert complete and not staging.root.exists()
     assert sentinel.read_text() == "keep"
+    # Both lock files are permanent: the walk can only reach this batch's own
+    # root, so neither the per-batch mutex nor the locator stripe is removed.
     assert (tmp_path / "batch_locks" / f"{staging.batch_id}.lock").exists()
+    assert stripe.stat().st_ino == stripe_identity and stripe.stat().st_size == 1
 
 
 def test_cleanup_checks_live_token_before_every_remove(tmp_path):
