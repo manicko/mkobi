@@ -140,7 +140,18 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
   for the dashboard.
 - **`APPEND`**: the new aggregates are **upserted** onto the existing rows (every prior
   row is kept) rather than rebuilding from the file, so the result accumulates across
-  appends.
+  appends. Before writing, it enforces a **stored measure-key contract**: for each
+  affected chart the expected keys — one `f"{metric}_{agg_name}"` per declared metric,
+  using the configured aggregation function, with computed metrics included and
+  `_`-prefixed helper aliases excluded — are compared against the measure-key set of
+  **every** stored row, including rows the append would not touch. Key order is
+  irrelevant, and the managed `__mkobi_coverage` key is excluded. Any differing
+  row fails the run with `VALIDATION_ERROR` **before any aggregate row or filter
+  option is written**, names the affected charts (sorted, bounded) and directs
+  the operator to upload the complete data set with an explicit full `OVERWRITE`.
+  A chart with no stored rows may take its first append; a stored row carrying no
+  measure keys — including one with only the coverage key — is incompatible and
+  is refused. `OVERWRITE` is unchanged and never runs the probe.
 
 The filter vocabulary behaves identically in both modes. After the aggregates are
 persisted, `dashboard_filter_values` is **cleared unconditionally** and then rebuilt
@@ -230,7 +241,7 @@ out is reported as in-progress rather than failed.
 
 | Code | Raised when |
 | ---- | ----------- |
-| `VALIDATION_ERROR` | `DataValidator` rejected the frame, the processing config is malformed, or an unsupported aggregation function was requested |
+| `VALIDATION_ERROR` | `DataValidator` rejected the frame, the processing config is malformed, an unsupported aggregation function was requested, or an `APPEND` found stored measure keys that differ from the configured metrics and aggregation (see [Processing Modes](#processing-modes)); the repair is an explicit full `OVERWRITE` from complete inputs |
 | `FILE_UPLOAD_ERROR` | The input file was not found |
 | `FILE_PROCESSING_ERROR` | In the worker: an encoding fault, or a CSV read/parse fault. On the **upload** path, separately: the job could not be submitted to RQ |
 | `FILE_TOO_LARGE` | The file — the **decompressed** stream for `.csv.gz` — exceeds the configured ceiling |
@@ -334,9 +345,11 @@ its symbols stay absent. See [Task Queue](task-queue.md) for the historical reco
 
 `ProcessingStatusResponse.detail` is `null` for a run that is not failed and for
 every failure whose `message` and `error_code` already say everything. It is
-populated only for `PROCESSING_EMPTY_SELECTION`, where it names the charts that
+populated for `PROCESSING_EMPTY_SELECTION`, where it names the charts that
 produced no aggregates (or, for a graph-less dashboard, a fixed sentence naming
-the missing charts). It is composed from chart names and fixed sentences only and
+the missing charts), and for the `APPEND` measure-contract refusal described in
+[Processing Modes](#processing-modes), where it names the affected charts and
+the repair. It is composed from chart names and fixed sentences only and
 **never carries raw exception text**. It mirrors the durable
 `processing_logs.detail` column. Existing clients that ignore the field are
 unaffected: it is additive and optional.
