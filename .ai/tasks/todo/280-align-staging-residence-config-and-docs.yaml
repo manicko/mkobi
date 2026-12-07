@@ -1,0 +1,62 @@
+id: '280'
+title: Align staging residence configuration and documentation
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: ['279', '283']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 1/4 — ART-201 residence and coordinated rollout, documentation (block B16, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-201, ART-204]
+description: >-
+  Fourteen documents still describe the staging residence, cleanup ceiling or
+  capacity owner incorrectly, and the configured temp_dir metadata does not list
+  its real consumers. Correct the claim surface, correct the conflicting capacity
+  ownership statements, and regenerate the config catalog and generated doc blocks.
+goals:
+  - Every document names the single configured staging root without platformdirs
+  - Capacity ownership points at plan 06 for the refusal and plan 10 for sizing
+  - Config metadata consumers are truthful and the catalog is regenerated
+files:
+  - path: src/mkobi/config.py
+    targets:
+      - type: class
+        name: UploadSettings
+  - path: .ai/context/config-catalog.json
+  - path: docs/00-overview/overview.md
+  - path: docs/00-overview/data-flow.md
+  - path: docs/SPEC.md
+  - path: docs/03-processing/processing-api.md
+  - path: docs/03-processing/file-cleanup.md
+  - path: docs/06-backend/architecture.md
+  - path: docs/06-backend/testing.md
+  - path: docs/08-security/security-overview.md
+  - path: docs/09-database/schema-processing.md
+  - path: docs/11-guides/docker.md
+  - path: docs/99-reference/agent-verification-playbook.md
+  - path: docs/99-reference/configuration-reference.md
+  - path: docs/06-backend/configuration.md
+changes:
+  - >-
+    Update the temp_dir setting metadata consumers to name the file utilities,
+    upload route, processing service and ingestion services.
+  - >-
+    Correct every document that attributes the residence to platformdirs or the
+    artefact area ceiling to plan 10; the refusal is owned here and sizing is
+    owned by plan 10.
+  - >-
+    Regenerate the config catalog and the two generated documentation blocks and
+    verify freshness.
+acceptance_criteria:
+  - No document asserts a platformdirs residence or an unowned capacity ceiling.
+  - The config catalog and generated doc blocks are fresh and consistent with the code.
+  - The ownership correction names plan 06 for refusal and plan 10 for sizing.
+tests_to_run:
+  - pytest tests/test_config.py -q -k "catalog or check"
+  - python .ai/tools/config_check.py --contracts
+ownership: >-
+  Documentation, metadata and regeneration. Do not restate plan 05's stale
+  capacity clause as current.

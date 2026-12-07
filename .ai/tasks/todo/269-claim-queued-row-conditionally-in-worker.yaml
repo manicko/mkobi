@@ -1,0 +1,65 @@
+id: '269'
+title: Claim the legacy row conditionally in the worker
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['267', '268']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 1 — DP-201 legacy delivery, worker claim (block B07, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-201, ART-202, TOPO-203]
+description: >-
+  The worker publishes PROCESSING unconditionally by id, so a claim can resurrect a
+  row that acceptance or reconciliation has already settled. Claim the row
+  conditionally before mutating data, accepting both QUEUED and UPLOADED so
+  direct-call callers keep working. Reuse the existing status-update and session
+  seam rather than opening a second session helper.
+goals:
+  - A settled or already-claimed row is never processed again by a late worker
+  - Direct-call callers that seed UPLOADED rows keep working
+  - A lost claim returns before any mutation or unlink
+  - A missing row is reported as missing, never as a won claim
+files:
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: _update_processing_log_status
+      - type: function
+        name: _process_csv_file_async
+changes:
+  - >-
+    Extend the existing _update_processing_log_status function with an optional
+    expected-status guard. When the guard is supplied, return an explicit
+    three-state outcome (claimed / lost / missing) rather than a bare bool:
+    rowcount 1 = claimed; rowcount 0 with the row still present = lost; rowcount 0
+    with no row = missing. Preserve the existing raise-on-zero-row behaviour for
+    unconditional callers. Reuse its existing get_session call site; do not add a
+    new session-opening helper and do not change the fixed three-session queue
+    shape the tests patch.
+  - >-
+    Claim QUEUED or UPLOADED into PROCESSING inside _process_csv_file_async,
+    after require_finite_rebuild_lock_wait and before any data mutation, so
+    process_csv_background and process_csv_background_sync inherit it.
+  - >-
+    On a lost claim or a missing row, return immediately, before all three unlink
+    sites in data_worker.py. Never create or update a row that does not exist.
+  - >-
+    Keep later progress updates unconditional; only the entry transition is
+    conditional.
+acceptance_criteria:
+  - A worker that loses the claim does not mutate aggregates, options or status.
+  - Rows seeded as UPLOADED by direct-call tests still process to completion.
+  - The claim is ineffective for a row another actor already settled.
+  - No file is unlinked on a lost claim.
+  - A missing row is reported as missing, is distinct from a lost claim, and is not resurrected.
+tests_to_run:
+  - pytest tests/test_data_worker.py -q
+  - pytest tests/test_file_cleanup.py -q
+  - pytest tests/test_data_worker.py -q -k "production_path_refuses_before_the_lock_and_any_session"
+  - pytest tests/test_data_transformations.py -q -k "worker or process"
+ownership: >-
+  Worker entry transition only. The conditional repository update it consumes is
+  introduced by task 268; do not duplicate it.

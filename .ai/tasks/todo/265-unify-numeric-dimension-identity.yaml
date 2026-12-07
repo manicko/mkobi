@@ -1,0 +1,100 @@
+id: '265'
+title: Unify numeric dimension identity across writer and reader
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['262']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 5 — DP-205 dimension identity (block B06, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-205]
+description: >-
+  One numeric value can be stored under several text spellings, so an upsert
+  duplicates rows and a filter stops matching. Introduce one renderer and use it
+  from both the write canonicalizer and the read filter predicate. Booleans,
+  literal text and null keep their current meaning; non-finite floats stay null;
+  signed zero collapses to "0".
+goals:
+  - Equal finite numeric identities upsert once across integer and float input
+  - A filter value renders exactly as the stored identity
+  - Booleans, literal numeric-looking text, nulls and non-finite inputs keep their semantics
+files:
+  - path: src/mkobi/utils/dimension_identity.py
+    targets:
+      - type: function
+        name: render_dimension_scalar
+      - type: constant
+        name: INTEGER_EXACT_LIMIT
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: function
+        name: _canonicalize_dim_scalar
+      - type: function
+        name: _canonicalize_dims
+  - path: src/mkobi/db/repositories/aggregated_data_repo.py
+    targets:
+      - type: function
+        name: _graph_filter_conditions
+  - path: src/mkobi/services/aggregation_service.py
+    targets:
+      - type: function
+        name: _coerce_dim_value
+  - path: src/mkobi/models/data.py
+    targets:
+      - type: class
+        name: AggregatedFiltersRequest
+  - path: docs/03-processing/processing-api.md
+changes:
+  - >-
+    Add the neutral renderer module src/mkobi/utils/dimension_identity.py (the
+    db/repositories layer must not import data/storage/manager).
+    render_dimension_scalar handles bool -> "True"/"False" (check bool before
+    int), int -> exact decimal string, float -> None when non-finite, "0" for
+    signed zero, an integer string when value.is_integer() and
+    abs(value) <= INTEGER_EXACT_LIMIT (2**53, inclusive), otherwise repr(value),
+    and None -> None. Non-numeric scalars are returned unchanged. Above the
+    limit, equal int and float values deliberately diverge (int exact decimal vs
+    float repr); document that.
+  - >-
+    _canonicalize_dim_scalar delegates only the numeric/None arms to
+    render_dimension_scalar; keep isoformat and the str() fallback for other
+    scalars. Update its docstring, the module docstring and the D-05-E
+    provenance text to describe the shared rule and the 2**53 boundary.
+  - >-
+    _graph_filter_conditions renders filter values with the same renderer BEFORE
+    the null arm: scalar None -> the null arm only (drop the accidental
+    str(None) == "None" literal match); list membership renders each item, and
+    any rendered None selects the null arm; non-numeric scalars keep str().
+    Apply the identical rule to get_by_graph_id, get_by_graph_id_limited and
+    count_by_graph_id (all funnel through this predicate).
+  - >-
+    Keep _coerce_dim_value returning native values until persistence, and point
+    its docstring at the single rule. Update the filter DTO docstring in
+    models/data.py (values are no longer uniformly coerced to text; numeric
+    values render per the shared rule and literal strings stay literal) and the
+    dimension-identity/migration text in processing-api.md.
+  - >-
+    Production enablement for existing dashboards is gated on task 266's
+    inventory: land the code, but hold APPEND for affected dashboards and
+    rebuild each recoverable dashboard from complete authoritative inputs before
+    enabling the new writer for it.
+acceptance_criteria:
+  - Equivalent numeric inputs upsert once across integer and float representations (1/1.0, 0/0.0/-0.0, integral floats within 2**53).
+  - Precision boundaries hold (2**53, 2**53+1, 2**53+2, 1e-07, 1e22, non-integral, non-finite, signed zero); above 2**53 int/float divergence is documented and pinned.
+  - Booleans stay independent ("True"/"False") and literal numeric-looking strings ("1.0", "001", "1e3") stay literal on write and read.
+  - A filter on every boundary identity (native number and canonical string) reads back exactly the row the writer stored; scalar None uses the null arm only.
+  - List membership applies the same renderer, including the [None] and [""] cases.
+  - Extend test_float_values_are_readable with integral floats and derive the expected spelling from the renderer; re-derive test_full_matrix_round_trip_stored_value_and_read_back (currently expects str(value)) and the D-05-E prose.
+  - A transactional rebuild on a mixed-spelling fixture from retained sources matches a clean full upload; an in-batch mixed-spelling collision remains loud.
+  - The filter DTO and processing-api text state the string-vs-number literal rule.
+tests_to_run:
+  - pytest tests/test_storage_manager.py -q -k "identity or boundary or spelling or canonical or readable"
+  - pytest tests/test_storage_manager.py -q
+  - pytest tests/test_repositories.py -q -k "filter or graph"
+  - pytest tests/test_aggregation_service.py -q -k "coerce or dim"
+ownership: >-
+  Owns the renderer and the read predicate. The legacy repair inventory and
+  per-dashboard decision are task 266; do not edit persisted data here.

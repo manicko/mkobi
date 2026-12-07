@@ -1,0 +1,58 @@
+id: '282'
+title: Validate the joint ingestion release in the production path
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: verification
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['271', '278', '279', '280', '281']
+blocked_by: >-
+  Plan 10 OPS-017 bounded multipart spool, plan 11 PERF-208/PERF-209 capacity
+  measurements, and the operations reserve value for min_free_bytes.
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 4 — coordinated rollout and acceptance criteria (block B18, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-201, ART-204, VAL-06-017]
+verifies: ['271', '278', '279', '280', '281']
+description: >-
+  Local blocks prove behaviour separately; only the base production path proves the
+  shared residence, spool budget, capacity refusal and legacy delivery together.
+  Run the joint acceptance on the real non-root read-only image with no platformdirs
+  patch and with the parser spool and staging reserve both provisioned.
+goals:
+  - Both upload paths work below and above the multipart rollover threshold
+  - Constrained-volume refusal leaves no row, member or partial and recovers without repair
+  - The legacy delivery lifecycle holds under reconciliation in the deployed shape
+verification_steps:
+  - >-
+    Build and run the base production Compose path as the real non-root account
+    with a read-only root filesystem and no platformdirs patch. Confirm the API
+    final path is readable by the RQ worker.
+  - >-
+    Upload valid payloads below and above the multipart rollover threshold on both
+    the legacy and managed routes and confirm successful processing.
+  - >-
+    Constrain the staging volume: verify known-size and streamed refusals return the
+    retryable problem with no accepted row, member or retained partial, and that
+    recovery after freeing space needs no manual repair. Confirm the independent
+    spool stayed within its configured bound.
+  - >-
+    Reuse the lifecycle evidence from task 271 rather than repeating it, and record
+    the fixture identity, revisions, reserve value and receipts.
+pass_criteria:
+  - Every verification step passes on the base production path.
+  - No retained partial, stranded row or split lock identity appears in any scenario.
+  - The published frontend error code and API problem schema agree on UPLOAD_STORAGE_UNAVAILABLE.
+failure_action: return the owning block task (271, 275, 278, 279, 280, or 281) to rework
+tests_to_run:
+  - >-
+    Run the documented Compose/Makefile container acceptance lane for the base
+    production path; run tests/test_container_legacy_upload_residence.py and the
+    constrained-volume checks from tests/test_staging_capacity.py via that lane.
+    Do not add or use an unregistered pytest marker.
+ownership: >-
+  Joint gate only; it is not a local completion criterion for any earlier block.
+  External prerequisites unblock this task; do not weaken it to run locally, and do
+  not introduce an unregistered pytest marker to make it runnable in the fast lane.
+

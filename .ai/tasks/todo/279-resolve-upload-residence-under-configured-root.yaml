@@ -1,0 +1,67 @@
+id: '279'
+title: Resolve legacy upload residence under the configured staging root
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['270']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 1 — ART-201 residence, helper (block B15, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-201, TOPO-201]
+description: >-
+  Legacy artefacts live in a platform cache directory that does not exist in the
+  read-only production image. Resolve the per-user tree lazily under the single
+  configured staging root as an owned users segment, validate the user id as a
+  UUID, enforce containment, and provide both a creating resolver and a
+  non-creating resolver. The cleanup sweep and the test harness are owned by task
+  283 so this helper can land before plan 11 and plan 09 prerequisites clear.
+goals:
+  - Per-user staging resolves under UploadSettings.temp_dir with UUID validated containment
+  - No module-level config import and therefore no import cycle
+  - A non-creating resolver exists for the sweep to consume in task 283
+  - The public helper signature and the seven test fakes keep working
+files:
+  - path: src/mkobi/utils/file_utils.py
+    targets:
+      - type: function
+        name: get_user_temp_dir
+  - path: tests/test_file_utils.py
+changes:
+  - >-
+    Resolve the configured staging root lazily inside the helper, or through a
+    private root resolver, so a module-scope mkobi.config import cannot re-enter
+    through models and utils. Keep the public get_user_temp_dir signature and
+    behaviour so the seven test fakes keep working.
+  - >-
+    Validate the user identifier as a UUID and enforce containment under the owned
+    users segment of the configured staging root. Reject traversal and any value
+    that is not a UUID rather than coercing it.
+  - >-
+    Keep the creating resolver creating the per-user directory, and add a
+    non-creating resolver that returns the same path without mkdir, for the sweep
+    to consume in task 283.
+  - >-
+    Keep staging and the final move on the same filesystem so the move stays
+    atomic, and keep admitted jobs' existing absolute input paths valid.
+  - >-
+    Create tests/test_file_utils.py (it does not exist yet) for the residence
+    assertions: configured root, UUID validation, containment and traversal
+    refusal, creating versus non-creating behaviour.
+acceptance_criteria:
+  - mkobi.config imports without a cycle and the helper resolves under the configured staging root.
+  - Per-user directories are UUID validated and cannot escape the owned users segment.
+  - The non-creating resolver never creates a directory.
+  - The public helper signature is unchanged and the seven existing fakes still work.
+  - Existing absolute input paths of already-admitted jobs still resolve.
+tests_to_run:
+  - >-
+    pytest tests/test_file_utils.py -q (new file created by this task)
+  - >-
+    pytest tests/test_upload_api.py tests/test_file_cleanup.py -q
+ownership: >-
+  Helper and direct residence tests only. The cleanup sweep base, the conftest
+  platformdirs-mask removal and the flat compatibility sweep are task 283 and
+  depend on plan 11 PERF-205 and plan 09 harness ownership.

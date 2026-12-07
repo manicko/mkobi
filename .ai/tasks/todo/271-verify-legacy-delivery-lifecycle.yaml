@@ -1,0 +1,55 @@
+id: '271'
+title: Verify the legacy delivery lifecycle end to end
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['270']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 1 acceptance criteria (block B07, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-201, ART-202, TOPO-203]
+verifies: ['267', '268', '269', '270']
+description: >-
+  Cross-process lifecycle verification. Prove on PostgreSQL with a real Redis and
+  RQ that a definite refusal, an ambiguous submission, a cancellation, a delayed
+  producer, a surviving job and a missing or terminal new-cohort job all converge
+  on the same invariant: no stranded row and no duplicated work, with at most one
+  settlement per row.
+goals:
+  - The three authoritative lifecycle test modules (acceptance, claim, settlement) cover every refusal, ambiguity and settlement outcome
+  - The re-pointed no-orphan assertion models a verified pre-write refusal and asserts the terminal row
+  - A timeout after acceptance and a cancellation are proven to retain the input
+  - A disabled cohort is proven to perform no settlement and no broker access
+verification_steps:
+  - >-
+    Rewrite tests/test_upload_api.py::test_upload_submission_failure_is_rfc7807 so
+    its fixture raises a verified pre-write refusal, asserts the row is FAILED, and
+    keeps the no-orphan assertion for that case only.
+  - >-
+    Add PostgreSQL plus real Redis/RQ coverage for these scenarios: definite move
+    refusal (FAILED row, no file); verified pre-write enqueue refusal (FAILED row,
+    no file, enqueue never called); ambiguous timeout after acceptance (QUEUED row,
+    retained file, worker later completes); cancelled or outer-timed-out submission
+    (file retained, row not settled as a definite refusal); delayed producer
+    re-checking the still-QUEUED condition under the row lock; lock contention
+    leaving the staged file to the route's finally; a surviving QUEUED or STARTED
+    job unchanged across two ticks; an absent new-cohort job settled once with its
+    counter and a no-op second tick; settlement of a terminal RQ state (failed,
+    stopped or canceled); a cohort that is unset producing zero settlement and zero
+    broker access; and the worker-claim versus reconcile race settling exactly once.
+  - >-
+    Keep tests/test_processing_logs.py::test_marker_shares_the_horizon_and_sweeps_only_its_own_status unchanged and green.
+pass_criteria:
+  - Every scenario in the verification steps passes on the PostgreSQL and real Redis/RQ lane with no unregistered pytest markers.
+  - No stranded row and no duplicated work appear in any scenario.
+  - The age-only sweep contract test is still green and unmodified.
+failure_action: return the failing implementation task (267, 268, 269 or 270) to rework
+tests_to_run:
+  - pytest tests/test_upload_api.py tests/test_task_queue.py tests/test_processing_logs.py -q
+  - pytest tests/test_legacy_delivery_acceptance.py tests/test_legacy_delivery_claim.py tests/test_legacy_delivery_settlement.py -q
+ownership: >-
+  Verification only. A failure returns to the owning implementation task; do not
+  weaken production behaviour to fit a test.

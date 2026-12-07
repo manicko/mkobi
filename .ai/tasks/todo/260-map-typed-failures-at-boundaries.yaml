@@ -1,0 +1,58 @@
+id: '260'
+title: Map typed failures at the admission and worker boundaries
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['259']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 2 — DP-204 / DP-208 / DP-209 typed failure boundaries (block B01, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-209]
+description: >-
+  After the source raises typed codes, both boundaries stop guessing from text.
+  Reduce the API admission classifier and the worker classifier to typed handling
+  with one generic contextual fallback, keep the worker's lock-timeout arm, and
+  complete the durable failure sentences so every emitted code has a safe
+  operator-visible message.
+goals:
+  - The same failure class produces the same code on the admission and background paths
+  - One generic contextual fallback replaces every substring table
+  - Every emitted code has a durable class sentence
+files:
+  - path: src/mkobi/api/routes/upload.py
+    targets:
+      - type: function
+        name: _handle_value_error
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: _map_processing_error_to_code
+      - type: constant
+        name: _FAILURE_MESSAGE_BY_CODE
+changes:
+  - >-
+    Replace the substring table in _handle_value_error with typed handling for
+    AppException codes plus one generic contextual fallback that keeps the
+    RFC 9457 response type and status.
+  - >-
+    Replace the substring table in _map_processing_error_to_code with the same
+    typed handling. Retain the lock-timeout arm and the generic
+    PROCESSING_FAILED fallback.
+  - >-
+    Add the missing class sentences to _FAILURE_MESSAGE_BY_CODE, including
+    INVALID_FILE_TYPE, so no typed refusal degrades to a bare "Processing failed".
+acceptance_criteria:
+  - A typed source failure maps to one code through both boundaries.
+  - An unknown exception still yields a generic safe failure with bounded detail.
+  - Every code emitted by either boundary has a durable class sentence.
+  - No substring matching over exception text remains in either classifier.
+tests_to_run:
+  - >-
+    pytest tests/test_upload_error_classification.py tests/test_data_worker.py::TestProcessingErrorClassification -q
+  - >-
+    pytest tests/test_upload_api.py tests/test_processing_logs.py -q
+ownership: >-
+  Own the consumer side of the failure vocabulary. Source typing is task 259.

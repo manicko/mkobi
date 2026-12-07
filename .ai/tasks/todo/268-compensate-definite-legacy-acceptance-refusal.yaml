@@ -1,0 +1,80 @@
+id: '268'
+title: Compensate a won legacy acceptance refusal and bound the row lock
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['267']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 1 — DP-201 legacy delivery, acceptance compensation (block B07, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-201, ART-202, TOPO-203]
+description: >-
+  After the acceptance commit, a definite refusal currently leaves a committed
+  QUEUED row until the age sweep, and an ambiguous transport failure destroys the
+  only artefact that could still be delivered. Act on the typed delivery outcome:
+  win a conditional QUEUED to FAILED transition, and only then remove the staged
+  or moved file. Retain both row and file when delivery is ambiguous. Serialize
+  the post-commit window with a non-waiting row lock.
+goals:
+  - A definite refusal leaves a terminal, attributable row and no usable orphan
+  - Compensation removes a file only when it won the conditional transition
+  - An ambiguous outcome retains the row and the file
+  - The post-commit move/submission window is serialized without an unbounded wait
+  - The acceptance comment states what the code actually does
+files:
+  - path: src/mkobi/services/file_processing.py
+    targets:
+      - type: function
+        name: process_upload_with_session
+  - path: src/mkobi/db/repositories/processing_log_repo.py
+    targets:
+      - type: method
+        name: ProcessingLogRepository.update_status_if_current
+changes:
+  - >-
+    Keep the commit, move and enqueue order. Add a conditional transition that
+    issues UPDATE processing_logs SET status=FAILED WHERE id=:id AND status=QUEUED
+    and reports its rowcount. Compensation is won only when the rowcount is
+    exactly 1.
+  - >-
+    Unlink only on a won compensation. Name the correct path in each case:
+    final_file_path after a successful move, file_path when the move itself was
+    refused. Make the unlink best-effort: an OSError from the unlink must not
+    replace the sanitized AppException that caused it.
+  - >-
+    On an ambiguous outcome, which includes a present job, an unavailable broker,
+    a transport timeout and cancellation or BaseException from an outer timeout,
+    keep the row and the staged or moved file and never unlink.
+  - >-
+    Take a per-task row lock after the commit and before the move using
+    SELECT ... FOR UPDATE NOWAIT, or a dedicated finite lock constant defined for
+    this path. Do not reuse database.lock_timeout_ms: zero means unbounded. Name
+    the session factory the lock uses (get_session). Under the lock, re-check that
+    the row is still QUEUED before moving or enqueueing.
+  - >-
+    Define the contention outcome: when the lock cannot be taken, do not move and
+    do not enqueue; leave the staged file to the route's existing finally and let
+    reconciliation settle the row later.
+  - >-
+    Replace the misleading acceptance comment that claims the orphan sweep
+    reclaims both residual directions with a statement of the compensated and
+    retained cases.
+acceptance_criteria:
+  - A definite move refusal leaves a FAILED row with stable detail and no file.
+  - A verified pre-write enqueue refusal leaves a FAILED row and no file, and compensation runs only when the conditional update won.
+  - An ambiguous timeout leaves a QUEUED row and a retained file that a later worker completes.
+  - A cancelled or outer-timed-out submission retains the file.
+  - A delayed producer re-checks the still-QUEUED condition under the lock before moving or enqueueing.
+  - Lock contention with a bounded timeout moves nothing, enqueues nothing and leaves the staged file to the route's finally.
+  - An unlink failure does not replace the sanitized AppException.
+  - The shipped no-orphan fixture models a verified pre-write refusal and asserts the row is FAILED.
+tests_to_run:
+  - pytest tests/test_upload_api.py -q -k "submission or failure or queue or no_orphan"
+  - pytest tests/test_processing_logs.py -q -k "status or transition"
+  - pytest tests/test_rq_worker.py -q
+ownership: >-
+  Acceptance path only. The queue-level classification and inspection seams are
+  task 267; the worker claim is task 269; reconciliation is task 270.

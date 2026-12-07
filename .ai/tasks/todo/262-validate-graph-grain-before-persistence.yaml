@@ -1,0 +1,86 @@
+id: '262'
+title: Validate declared graph grain and measures before persistence
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['259']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 2 — DP-202 graph output preflight (block B03, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-202, DP-204]
+description: >-
+  A declared graph dimension or measure that is absent from the transformed frame
+  must fail the run instead of silently shrinking the chart's grain. Resolve the
+  declared fields against the post-transform frame before intersecting, name the
+  graph and the missing fields, and fail before either write table is cleared.
+  An empty declared dimension list stays valid, and an empty effective grouping
+  still skips the chart.
+goals:
+  - Every declared dimension and measure is proven present before any write
+  - The failure names the graph and the missing fields before rows or options change
+  - An empty declared dimension list remains a valid configuration
+  - The existing skip-and-fail behaviour for an empty effective grouping is unchanged
+files:
+  - path: src/mkobi/services/aggregation_service.py
+    targets:
+      - type: method
+        name: AggregationService.aggregate_for_dashboard
+      - type: function
+        name: _missing_declared_fields_detail
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: _store_aggregates
+      - type: function
+        name: _empty_selection_detail
+changes:
+  - >-
+    Resolve the validated declared set — graph.dimensions ∪ graph.metrics —
+    against the post-transform frame before intersecting with the frame columns.
+    An absent declared field raises PROCESSING_EMPTY_SELECTION naming the graph
+    and the missing fields. An empty declared dimensions list and an empty
+    declared metrics list are both valid for validation and never raise.
+  - >-
+    Resolve dashboard filter names only for the effective grouping
+    (canonical_fields.get(f.name, f.name)); a filter name is not a new failure
+    class. Do not alias-map graph dimensions (they are never alias-mapped today).
+  - >-
+    Deduplicate per list (dimensions, metrics) after canonical resolution,
+    keeping first occurrence order. Never merge dimensions and metrics: a column
+    may legitimately be both.
+  - >-
+    Keep the existing effective grouping, including resolved dashboard filter
+    columns. Skip the chart when the effective grouping is empty. Do not add a
+    dimensionless aggregation shape.
+  - >-
+    Keep the worker guard in _store_aggregates that fails the run with
+    PROCESSING_EMPTY_SELECTION when any configured chart produces no rows, even
+    when another chart produces rows, and keep it before the clear_old delete in
+    save_aggregates and before clear_dashboard_values.
+  - >-
+    Make the missing-field detail deterministic: collect every offending graph,
+    sort graph names and field names, and name them in the detail. Add a
+    module-level _missing_declared_fields_detail in the service (its only
+    caller); keep _empty_selection_detail in the worker for the guard path and
+    do not import a worker helper into the service.
+acceptance_criteria:
+  - A frame missing one of several required graph fields fails before previously published rows or options are touched, in APPEND and OVERWRITE.
+  - A frame missing a declared metric fails the same way, before any write.
+  - The failure detail names the graph and the missing fields deterministically and carries no file contents.
+  - A chart with no declared dimensions aggregates by valid dashboard filter columns when they supply the effective grouping.
+  - A chart with no effective grouping is skipped, and the run is refused both when it is the only chart and when another chart produces rows.
+  - The existing guard-path detail (_empty_selection_detail) still has a caller when declared fields are present but post-filter rows are zero.
+  - The managed path is unaffected because it shares none of these functions; record that in the task report instead of editing it.
+tests_to_run:
+  - pytest tests/test_aggregation_service.py -q
+  - pytest tests/test_data_transformations.py::TestWorkerStoresAllThreeFields -q
+  - pytest tests/test_data_worker.py::TestEmptySelectionGuard -q
+  - pytest tests/dashboard_packages/test_package_data_boundaries.py::test_namespaced_grouping_and_option_extraction -q
+  - pytest tests/test_filter_persistence.py -q
+  - pytest tests/test_filter_values_consistency.py -q
+ownership: >-
+  Owns the aggregate_for_dashboard signature until plan 16 CHT-015 lands; do not
+  restructure the function beyond the preflight and resolution described here.

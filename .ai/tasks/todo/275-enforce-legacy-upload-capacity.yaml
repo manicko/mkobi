@@ -1,0 +1,58 @@
+id: '275'
+title: Enforce capacity on the legacy upload path
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['273', '274']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 3 — ART-204 capacity check, legacy route (block B11, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-204]
+description: >-
+  The legacy upload route streams to the configured staging root with no
+  filesystem check. Preflight the declared size before a partial exists, fall
+  back to the per-file ceiling when the length is unknown, check each bounded chunk
+  against available-minus-reserve under the volume lock, flush before release, and
+  map exhaustion to the capacity problem without leaving a partial.
+goals:
+  - A known declared size is refused before any partial file is created
+  - A streamed upload cannot exhaust the reserve between checks
+  - Exhaustion mid-write returns the retryable problem and leaves no partial
+files:
+  - path: src/mkobi/api/routes/upload.py
+    targets:
+      - type: function
+        name: upload_file_endpoint
+  - path: src/mkobi/services/file_processing.py
+    targets:
+      - type: function
+        name: process_upload_with_session
+changes:
+  - >-
+    Preflight the declared content length plus the reserve before opening the
+    staging partial. When the length is unavailable, preflight with the existing
+    per-file ceiling.
+  - >-
+    Check each bounded chunk against available-minus-reserve while holding the
+    volume lock, and flush userspace buffers before releasing so the next check
+    sees the written bytes.
+  - >-
+    Map ENOSPC and the relevant OSError cases to UPLOAD_STORAGE_UNAVAILABLE before
+    the blanket handler, including on the final replace in the processing service,
+    and remove any partial before returning.
+  - >-
+    Keep the existing byte, rate and format limits intact; the reserve is additive.
+acceptance_criteria:
+  - A known-size upload above the available budget is refused with the retryable problem and no accepted row.
+  - A streamed upload is refused before it can consume the reserve and leaves no partial.
+  - An unexpected exhaustion during the final move is attributed to the capacity code and leaves no usable artefact.
+  - Valid work within existing quotas still succeeds, and a retry after space is freed needs no manual repair.
+tests_to_run:
+  - pytest tests/test_upload_api.py -q -k "capacity or space or 503"
+  - pytest tests/test_streaming_size_limit.py -q
+  - pytest tests/test_upload_capacity.py -q
+ownership: >-
+  Legacy path only. Managed members and worker intermediates are task 278.

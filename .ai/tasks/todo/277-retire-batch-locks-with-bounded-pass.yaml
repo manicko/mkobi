@@ -1,0 +1,88 @@
+id: '277'
+title: Retire batch locks with a bounded historical pass
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['276']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 2 — ART-203 lock lifecycle, retirement and historical pass (block B13, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-203]
+description: >-
+  Locator stripes bound new lock creation, but existing per-batch mutexes and crash
+  leftovers still accumulate. Retire a per-batch mutex only after durable cleanup
+  completes and the execution context is released, and add a bounded, cursored,
+  thread-offloaded historical pass so later entries are not starved. Publish busy,
+  unsafe and reclaimed counts on the existing reconciler status surface.
+goals:
+  - Per-batch locks are reclaimed after terminal durable cleanup
+  - A contending holder always wins over retirement
+  - The historical scan is bounded, offloaded and starvation-free
+  - Reclaimed, busy and unsafe counts are visible on the existing component
+  - No new configuration field is introduced for the scan
+files:
+  - path: src/mkobi/services/ingestion_batch_reconciliation.py
+    targets:
+      - type: method
+        name: IngestionBatchReconciler.cleanup
+      - type: method
+        name: IngestionBatchReconciler.tick
+      - type: method
+        name: IngestionBatchReconciler._finish
+  - path: src/mkobi/utils/batch_staging.py
+    targets:
+      - type: method
+        name: BatchStaging.retire_lock
+      - type: method
+        name: BatchStaging.iter_lock_files
+  - path: src/mkobi/core/reconciler_lease.py
+    targets:
+      - type: class
+        name: ReconcilerStatus
+changes:
+  - >-
+    Run retirement from cleanup only after _finish reports durable COMPLETED and
+    the execution context is released: acquire the locator, re-verify terminal
+    status, cleanup COMPLETED and lease grace, acquire the per-batch mutex
+    non-blocking, then close and unlink while still holding the locator. If the
+    mutex is busy, leave the entry untouched.
+  - >-
+    Add a bounded historical pass in tick that is offloaded to a thread and
+    strictly bounded so the scan resumes rather than rescanning the first
+    entries: a module-level constant fixes the per-tick scan cap, and a
+    module-level cursor (the last inspected lock filename, persisted on the
+    reconciler instance) advances across ticks so later entries are not starved.
+    Match only validated UUID regular files in the owned lock root, and verify the
+    batch in the database before and again under the locator with a small bound.
+  - >-
+    Reuse the existing cleanup pass time budget as the wall-clock bound for the
+    scan. Do not add a new setting and do not change the documented meaning of an
+    existing setting; the scan cap, the cursor and the re-verify bound are module
+    constants owned by this module.
+  - >-
+    Add distinct lock counters (locks_reclaimed_count, locks_busy_count,
+    locks_unsafe_count) to ReconcilerStatus, separate from task 270's
+    settled/terminal/busy/unsafe delivery counters, and expose them on the
+    existing /health/detailed component. Do not add a new detailed-health
+    component.
+  - >-
+    Extend the installer allow-list and the batch namespace and recovery tests for
+    the new lock root.
+acceptance_criteria:
+  - A per-batch lock file is reclaimed after its batch reaches terminal cleanup COMPLETED.
+  - A crash after namespace removal leaves one entry that the next eligible pass reclaims.
+  - An active holder and an unexpected file are left untouched.
+  - Sustained completed-batch churn returns the per-batch lock count to active batches plus a bounded backlog.
+  - Counters appear on the existing reconciler status surface and the health component set is unchanged.
+tests_to_run:
+  - pytest tests/dashboard_packages/test_batch_namespace_cleanup.py tests/dashboard_packages/test_batch_recovery.py -q
+  - pytest tests/test_health.py -q
+  - pytest tests/dashboard_packages/test_theiss_installed_release_check.py -q
+ownership: >-
+  Retirement and scanning only. Acquisition semantics belong to task 276 and must
+  not be relaxed to make retirement simpler. No new configuration fields: the
+  scan cap, cursor and re-verify bound are private module constants and the
+  wall-clock bound reuses the existing cleanup pass time budget.

@@ -1,0 +1,53 @@
+id: '263'
+title: Clear and rebuild the filter vocabulary in every write mode
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['262']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 4 — DP-206 / DP-207 vocabulary rebuild (block B04, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-206, DP-207]
+description: >-
+  The clear and the rebuild are both guarded by the presence of filters, so a
+  configuration without filters leaves stale option values behind, and APPEND and
+  OVERWRITE read their vocabulary from two different sources. Clear
+  unconditionally and rebuild from one bounded, deterministic DISTINCT read in
+  both modes.
+goals:
+  - Removing all filters and uploading leaves zero stale filter values
+  - APPEND and OVERWRITE publish identical option membership for identical data
+  - The rebuild stays bounded by the configured filter-value cap
+files:
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: _store_aggregates
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: method
+        name: StorageManager.get_distinct_dim_values
+changes:
+  - >-
+    Move the clear_dashboard_values call above the if filter_names guard so the
+    vocabulary is always cleared.
+  - >-
+    Route both APPEND and OVERWRITE through get_distinct_dim_values with
+    limit=max_filter_dim_values as the single bounded read over the
+    committed-to-be rows in session.
+  - >-
+    Keep aggregate persistence, option rebuild and successful run completion in
+    the same transaction.
+acceptance_criteria:
+  - Identical stored data produces identical option membership in APPEND and OVERWRITE at, below and above the cap.
+  - Removing all filters, uploading, and reusing a filter name exposes zero stale values.
+  - An injected failure during option rebuilding rolls back aggregate and option mutations together.
+  - Only one bounded DISTINCT read path remains for filter vocabulary.
+tests_to_run:
+  - pytest tests/test_data_worker.py -q -k "filter or option or vocabulary"
+  - pytest tests/test_filter_values_consistency.py tests/test_filter_persistence.py -q
+ownership: >-
+  Vocabulary writes only. The stored measure-key contract is task 264.

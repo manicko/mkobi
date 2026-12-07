@@ -1,0 +1,96 @@
+id: '264'
+title: Refuse an APPEND whose stored measure keys differ from the configuration
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['262', '263']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 4 — DP-212 append measure contract (block B05, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-212]
+description: >-
+  APPEND upserts only the metrics it carries and leaves untouched rows alone, so a
+  metric addition, metric removal or aggregation-function change can leave one
+  chart serving incompatible measure names. Compare every affected chart's
+  distinct stored per-row measure-key set against the expected set before
+  mutating anything, and direct the operator to an explicit full OVERWRITE.
+goals:
+  - A changed measure-key set fails the APPEND before any aggregate or option mutation
+  - Mixed stored rows whose union matches the expectation are still refused
+  - An initial append on a chart with no stored rows succeeds
+  - Key order alone never refuses
+files:
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: _store_aggregates
+  - path: src/mkobi/data/storage/manager.py
+    targets:
+      - type: method
+        name: StorageManager.find_measure_key_mismatches
+  - path: docs/03-processing/processing-api.md
+changes:
+  - >-
+    Derive each affected chart's expected measure keys as
+    {f"{metric}_{agg_name}" for metric in graph.metrics}, where agg_name is the
+    already-resolved metric_agg enum value. Mirror the writer's exclusion of
+    _-prefixed aliases. Computed metrics (yoy/share/custom) are declared
+    graph.metrics, so the same formula covers them. Do not fork a second
+    normalizer: replace the inline AggregationFunctionEnum(...) at the
+    _store_aggregates call site with AggregationService._resolve_metric_agg
+    (reuse only; do not modify that function).
+  - >-
+    Add a bounded per-graph stored-key probe on StorageManager:
+    find_measure_key_mismatches(dashboard_id, expected_by_graph) returns the
+    graph IDs whose stored rows are incompatible. For each graph, coalesce the
+    array of jsonb_object_keys(metrics) excluding the managed COVERAGE_KEY to an
+    empty array, then compare it with the expected set using set containment in
+    both directions (@> and <@), not array order. Use an EXISTS/LIMIT 1 probe so
+    a refusal stops at the first offending row; do not read row payloads into
+    Python. Distinguish "no stored rows" (allowed) from "stored rows with an
+    empty key set" (a mismatch when the expected set is non-empty). Do not add
+    an unbounded JSONB scan.
+  - >-
+    Insert the check in _store_aggregates after the empty-selection guard and
+    before manager.save_aggregates and clear_dashboard_values, gated on
+    `if not clear_old:` (the APPEND upsert path). OVERWRITE must not run it.
+    Compare the expected set with EVERY stored row for the affected graph,
+    including rows outside the incoming dimension keys. Allow an initial append
+    when the graph has no stored rows.
+  - >-
+    On mismatch raise AppException(ErrorCode.VALIDATION_ERROR, detail=...) with a
+    deterministic, bounded detail naming every affected chart (sorted) and
+    directing the operator to run an explicit full OVERWRITE from complete
+    inputs. Keep the detail identifier-only and within the processing_logs.detail
+    cap; fail before any aggregate row or filter option changes.
+  - >-
+    Re-derive only the APPEND-mode _store_aggregates tests that need the new
+    manager probe stubbed; the OVERWRITE tests never reach it. The earlier "any
+    added execute raises StopIteration" claim is inaccurate because the *3
+    side_effect lists carry slack; if the probe goes through the mocked
+    StorageManager, only the APPEND tests need an explicit stub. Add DB-backed
+    cases next to TestDistinctDimValues in tests/test_storage_manager.py.
+  - >-
+    Update docs/03-processing/processing-api.md: the append contract and the
+    error table must describe the stored-measure-key refusal and the explicit
+    overwrite repair.
+acceptance_criteria:
+  - APPEND after a metric addition, metric removal or aggregation-function change fails with VALIDATION_ERROR before any data or filter-option mutation and names the affected charts deterministically.
+  - Already mixed rows whose combined keys would match the expected set are refused (per-row comparison).
+  - APPEND succeeds for a chart with no stored rows and for the same key set in a different order.
+  - A stored row with only the managed COVERAGE_KEY (or an empty metrics object) is refused with explicit-overwrite guidance; document that intentional behavior.
+  - Multiple affected charts are all named, bounded and sorted.
+  - An explicit full OVERWRITE replaces the old keys, and subsequent same-contract appends preserve untouched rows.
+  - Published keys verified through the chart API (AggregatedDataRepository.get_by_graph_id), excluding the managed coverage key.
+  - OVERWRITE never runs the append probe and behaves as before.
+tests_to_run:
+  - pytest tests/test_data_worker.py::TestStoreAggregates -q
+  - pytest tests/test_data_worker.py -q -k "append"
+  - pytest tests/test_storage_manager.py -q -k "measure or distinct"
+  - pytest tests/test_aggregation_service.py -q
+ownership: >-
+  Owns the append contract and the stored-key read. Expected-key derivation is
+  the same normalizer task 262 relies on; do not fork a second normalizer.

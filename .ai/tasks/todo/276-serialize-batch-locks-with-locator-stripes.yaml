@@ -1,0 +1,59 @@
+id: '276'
+title: Serialize batch lock acquisition through fixed locator stripes
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 2 — ART-203 lock lifecycle, acquisition (block B12, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-203]
+description: >-
+  Per-batch lock files accumulate forever because they must never be unlinked
+  while an opener may hold a stale inode. Bound the count by design: map each batch
+  to one of a fixed number of locator stripes in an owned, never-swept
+  subdirectory, hold the locator only for open and attempt, try the per-batch
+  mutex once non-blocking, and close the descriptor before releasing the locator
+  when busy.
+goals:
+  - Lock file count is bounded by a module constant, not by batch history
+  - Mutual exclusion is preserved across processes and across the locator
+  - Two batches on the same stripe still execute concurrently after acquisition
+  - Contention returns promptly instead of blocking inside the lock helper
+files:
+  - path: src/mkobi/utils/batch_staging.py
+    targets:
+      - type: method
+        name: BatchStaging.__init__
+      - type: method
+        name: BatchStaging.namespace_lock
+changes:
+  - >-
+    Add a fixed stripe count as a module constant and a stable UUID-to-stripe
+    mapping, with the stripe files in a dedicated owned subdirectory that no
+    cleanup pass reaches.
+  - >-
+    Hold the locator only for open plus attempt. Open and try the per-batch mutex
+    once, strictly non-blocking. On busy, close the descriptor before releasing the
+    locator so no waiter can acquire an orphaned inode.
+  - >-
+    Keep the caller's existing bounded wait loop as the retry mechanism; do not add
+    a blocking wait inside the lock helper, which would self-deadlock on re-entry.
+  - >-
+    Retain the resolved-path, symlink and O_NOFOLLOW checks, and both native
+    platform branches.
+acceptance_criteria:
+  - Independent processes cannot enter one batch namespace concurrently.
+  - Separate batches mapped to the same stripe both execute after acquisition.
+  - Cleanup racing with an opener never splits per-batch mutex identity, including close-before-unlink on Windows.
+  - Busy contention returns acquired false promptly and the caller retries within its existing bound.
+  - The re-entrant cleanup-while-holding test does not deadlock.
+tests_to_run:
+  - pytest tests/dashboard_packages/test_batch_namespace_cleanup.py -q
+  - pytest tests/dashboard_packages/test_batch_recovery.py -q
+  - pytest tests/dashboard_packages/test_batch_staging.py -q
+ownership: >-
+  Acquisition only. Retirement and the historical pass are task 277.

@@ -1,0 +1,81 @@
+id: '283'
+title: Move the cleanup sweep onto the configured residence base
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: blocked
+validate_gate: pending
+priority: high
+depends_on: ['279']
+blocked_by: >-
+  Plan 11 PERF-205 (X-1) must land the asyncio.to_thread sweep offload first, and
+  plan 09 harness ownership (X-7) must accept the compat-base redirect shape, so
+  file_cleanup.py and tests/conftest.py are edited once.
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 1 — ART-201 residence, sweep and harness (block B15b, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-201, TOPO-201]
+description: >-
+  With the helper resolving under the configured root, the sweep must cover the new
+  per-user base without ever creating it or descending into it, and the suite must
+  stop masking platformdirs for the whole session. Replace the session-wide mask
+  with an explicit compat-base redirect, make the flat compatibility sweep strictly
+  non-recursive and regular-file only, and update the seven helper fakes.
+goals:
+  - The sweep covers the configured per-user base and the guarded compat old base
+  - The flat compatibility sweep never descends into the owned users segment and never creates directories
+  - The test suite runs without a session-wide platformdirs mask and never touches host cache
+files:
+  - path: src/mkobi/services/file_cleanup.py
+    targets:
+      - type: function
+        name: cleanup_stale_temp_files
+      - type: function
+        name: _sweep_directory
+  - path: tests/conftest.py
+    targets:
+      - type: function
+        name: _configure_upload_staging_isolation
+      - type: function
+        name: _resolve_sweep_bases
+      - type: function
+        name: _sweep_is_confined
+  - path: tests/test_file_cleanup.py
+  - path: tests/test_upload_api.py
+  - path: tests/test_streaming_size_limit.py
+  - path: tests/test_filter_persistence.py
+  - path: tests/test_filter_values_consistency.py
+  - path: tests/test_data_service.py
+  - path: tests/test_e2e_upload.py
+  - path: tests/dashboard_packages/test_batch_api.py
+changes:
+  - >-
+    Use the non-creating resolver from task 279 for the per-user base so the sweep
+    never creates a directory. Keep the existing flat compatibility sweep as a
+    second, separately guarded base.
+  - >-
+    Make the flat compatibility sweep strictly non-recursive, skip the owned users
+    segment, and process regular files only. Record this as a documented, reviewed
+    deviation from the note that the new root must not sit inside the legacy flat
+    directory; do not add a second root.
+  - >-
+    Replace the session-wide platformdirs mask in tests/conftest.py with an
+    explicit compat-base redirect that never touches host cache. Update
+    _resolve_sweep_bases, _sweep_is_confined and the session-end sweep guard.
+  - >-
+    Update tests/test_file_cleanup.py and the seven helper-faking fixtures named in
+    the file list to the explicit configured roots.
+acceptance_criteria:
+  - The sweep is provably confined to configured roots, never creates directories and never enters the owned users segment.
+  - The suite passes without a session-wide platformdirs mask and without touching host cache.
+  - The compat old base is still swept under the documented guard.
+  - All seven helper-faking fixtures and test_file_cleanup use explicit configured roots.
+tests_to_run:
+  - pytest tests/test_file_cleanup.py -q
+  - pytest tests/test_upload_api.py tests/test_e2e_upload.py tests/test_streaming_size_limit.py -q
+  - pytest tests/test_filter_persistence.py tests/test_filter_values_consistency.py tests/test_data_service.py -q
+  - pytest tests/dashboard_packages/test_batch_api.py -q
+ownership: >-
+  Sweep base and harness only. Config consumers, catalog regeneration and the
+  document surface are task 280. Land plan 11 PERF-205 and agree the plan 09
+  harness change before editing these two files.

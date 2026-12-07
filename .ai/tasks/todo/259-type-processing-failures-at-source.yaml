@@ -1,0 +1,96 @@
+id: '259'
+title: Type processing failures at their source
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 2 — DP-204 / DP-208 / DP-209 typed failure boundaries (block B01, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-204, DP-208, DP-209]
+description: >-
+  Known failure sites raise their domain error instead of a message that later
+  code must match on text. Replace the generic load wrapper, the bare ValueErrors
+  in file validation, the warn-and-continue filter branch, and the warn-only
+  declared-cast loop with typed AppException codes. Keep the already-typed
+  FILE_TOO_LARGE and INVALID_FILE_TYPE arms, keep RFC 9457 and the durable detail
+  path, and keep diagnostics free of file contents.
+goals:
+  - One domain code per failure class is decided where the failure is detected
+  - A configured filter on an absent column fails the run instead of storing rows
+  - A declared column cast that fails names the column and the declared type
+  - Unknown failures still degrade to a generic safe failure
+files:
+  - path: src/mkobi/data/loaders/loader.py
+    targets:
+      - type: method
+        name: CSVLoader.load_csv
+      - type: method
+        name: CSVLoader._read_csv
+  - path: src/mkobi/services/file_processing.py
+    targets:
+      - type: function
+        name: validate_file
+      - type: function
+        name: validate_mime_type
+  - path: src/mkobi/data/processing/filter_transforms.py
+    targets:
+      - type: function
+        name: _apply_filters
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: _run_with_transaction
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: IngestionBatchService.upload_member
+changes:
+  - >-
+    Replace ValueError("Failed to load file ...") in the CSV load path with typed
+    codes for encoding and CSV structural faults. Keep the existing
+    FILE_TOO_LARGE and INVALID_FILE_TYPE arms unchanged.
+  - >-
+    Type the not-found, empty, format and size arms of validate_file and the
+    mime rejection in validate_mime_type. Update the Raises docstring.
+  - >-
+    Raise AppException(VALIDATION_ERROR, detail=...) naming the column in
+    _apply_filters instead of logging a warning and continuing.
+  - >-
+    Refuse a failed declared cast in the _run_with_transaction cast loop with the
+    column and declared type. Decide both currently silent branches explicitly and
+    fail them:
+    a column_types key that names a column absent from the frame raises
+    AppException(VALIDATION_ERROR) naming the column and the expected type; a
+    declared date column without date_format raises AppException(VALIDATION_ERROR)
+    naming the column and stating that a format is required.
+  - >-
+    Revisit the managed admission arm in upload_member that catches ValueError
+    from validate_file so the managed refusal class stays intentional after the
+    validation type change.
+acceptance_criteria:
+  - Declared filter and cast failures name the field in persisted detail with no file contents.
+  - An absent declared filter column fails the run instead of completing with rows stored.
+  - A column_types entry naming an absent column fails the run naming the column and expected type.
+  - A declared date column without date_format fails the run naming the column and requiring a format.
+  - Typed size, encoding and validation failures carry the same domain code from detection to durable detail.
+  - Managed admission keeps a deliberate, documented refusal class after the validation change.
+  - Valid requests keep the RFC 9457 problem shape and the processing status contract.
+tests_to_run:
+  - >-
+    pytest tests/test_data_transformations.py::TestApplyFilters -q
+  - >-
+    pytest tests/test_upload_error_classification.py tests/test_upload_api.py -q
+  - >-
+    pytest tests/test_data_worker.py::TestProcessingErrorClassification -q
+  - >-
+    pytest tests/test_processing_config_boundary.py tests/dashboard_packages/test_batch_api.py -q
+  - >-
+    pytest tests/dashboard_packages/test_batch_recovery.py -q
+ownership: >-
+  Own the producer side of the failure vocabulary. The boundary classifier tables
+  are owned by task 260; do not edit api/routes/upload.py or
+  _map_processing_error_to_code here.

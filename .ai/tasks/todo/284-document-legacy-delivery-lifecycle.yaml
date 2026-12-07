@@ -1,0 +1,71 @@
+id: '284'
+title: Document the legacy delivery lifecycle and cohort settlement
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: ['271']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 1 — DP-201 legacy delivery, contract documentation (block B07, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-201, ART-202, TOPO-203, VAL-05-003]
+description: >-
+  The shipped documents still describe a random legacy job id and an age sweep that
+  reclaims both post-commit residuals. After the lifecycle behaviour lands, record
+  the actual contract in one pass: the distinct QUEUED acceptance state, the
+  deterministic legacy identity that persists nothing, definite versus ambiguous
+  refusal and compensation, the conditional worker claim, cohort-gated settlement
+  of missing and terminal jobs, age-only artefact reclamation, and the deliberate
+  bypass of the declared state machine.
+goals:
+  - A new SPEC version row records the contract without rewriting history
+  - Every lifecycle document states the same definite, ambiguous and settlement rules
+  - The conditional claim and the state-machine bypass are explicit
+files:
+  - path: docs/SPEC.md
+  - path: docs/03-processing/file-cleanup.md
+  - path: docs/03-processing/processing-api.md
+  - path: docs/00-overview/data-flow.md
+  - path: docs/09-database/schema-processing.md
+changes:
+  - >-
+    Add a NEW version row after the current last row (3.48) recording the legacy
+    delivery contract. Do not edit the historical 3.45 row, which records the
+    Product Owner ruling as it stood. Insert the row directly after the last
+    populated row, keep the existing as-of-this-version note, and do not carry
+    over the table's stray blank line or the stale footer date.
+  - >-
+    In docs/03-processing/file-cleanup.md state what the sweep can and cannot
+    reach: it no longer reclaims post-commit residuals, because a definite refusal
+    is compensated and an ambiguous one is settled by the reconciler; artefact
+    reclamation remains age-only and has no size ceiling.
+  - >-
+    In docs/03-processing/processing-api.md describe the status lifecycle:
+    QUEUED is distinct, an accepted row is claimed conditionally before any
+    mutation, and a terminal failure may be written directly without traversing
+    the declared state machine. State that this bypass is deliberate and why.
+  - >-
+    In docs/00-overview/data-flow.md and docs/09-database/schema-processing.md
+    describe the deterministic legacy job identity derived from task_id, and state
+    explicitly that no job id is persisted and no processing_logs column was added
+    (SPEC 3.45 upheld).
+  - >-
+    Describe cohort-gated settlement: candidates are queued rows inside the
+    configured cohort and past the grace window; a missing or terminal job settles
+    once, and a surviving or unverifiable job leaves the row unchanged.
+acceptance_criteria:
+  - A new SPEC version row exists and 3.45 is untouched.
+  - The five documents state the same definite, ambiguous, claim and settlement rules.
+  - No document still claims the age sweep reclaims a post-commit residual.
+  - The documents state that no job id is persisted and no column was added.
+  - The state-machine bypass is described as deliberate, with its reason.
+tests_to_run:
+  - >-
+    Manual: cross-read the five documents for contradiction, and verify each
+    documented rule against the shipped task 267-271 behaviour.
+ownership: >-
+  Documentation only. The behaviour is owned by tasks 267-271; do not change
+  production code, tests, plan 05 or audit definitions, and do not rewrite the
+  historical SPEC rows.

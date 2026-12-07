@@ -1,0 +1,62 @@
+id: '274'
+title: Add the staging volume guard and free-space reserve setting
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 3 — ART-204 capacity check, filesystem guard (block B10, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-204]
+description: >-
+  Staging writes check caller and per-file limits but never the shared filesystem.
+  Add one cross-process, cross-platform guard over the volume that holds the
+  configured staging path, plus a positive reserve setting with truthful config
+  metadata. The guard file is permanent and must survive every cleanup path.
+goals:
+  - Available bytes are observed on the staging volume under a cross-process lock
+  - Intra-process exclusion is preserved even with the same lock file
+  - The reserve is a governed setting with a conservative default
+files:
+  - path: src/mkobi/utils/staging_capacity.py
+  - path: src/mkobi/config.py
+    targets:
+      - type: class
+        name: UploadSettings
+  - path: .ai/context/config-catalog.json
+  - path: .env.example
+changes:
+  - >-
+    Add a capacity guard module exposing an async-safe acquisition that observes
+    available bytes with shutil.disk_usage or os.statvfs against a required byte
+    count plus the configured reserve.
+  - >-
+    Serialize same-volume writers with a permanent lock file opened on a fresh
+    descriptor per acquisition, backed by POSIX fcntl and Windows msvcrt, plus an
+    in-process guard so a repeated acquisition in one process still excludes.
+    Never unlink or sweep the lock file.
+  - >-
+    Document the strict lock order batch then volume; no path may take the volume
+    lock first and then a batch mutex.
+  - >-
+    Offload blocking lock and disk calls to a worker thread for async callers.
+  - >-
+    Add min_free_bytes to UploadSettings as a positive value with env override,
+    setting_field_metadata, truthful consumers, and a conservative default.
+    Document the variable in .env.example (commented, optional) and regenerate
+    the config catalog and the two generated documentation blocks.
+acceptance_criteria:
+  - Two independent processes cannot both pass the check for the same remaining bytes.
+  - The lock file is never removed by either cleanup glob and survives repeated acquisitions.
+  - Intra-process exclusion holds with a fresh descriptor per acquisition.
+  - The Windows host lane subset passes with the msvcrt branch.
+  - The config catalog check is fresh and the new field appears in the generated docs and .env.example.
+tests_to_run:
+  - pytest tests/test_staging_capacity.py -q
+  - pytest tests/test_config.py -q -k "catalog or upload"
+ownership: >-
+  Primitive and setting only; no route or worker enforcement here. The production
+  reserve value is an operations decision supplied before release.

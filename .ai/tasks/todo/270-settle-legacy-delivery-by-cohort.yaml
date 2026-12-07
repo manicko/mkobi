@@ -1,0 +1,118 @@
+id: '270'
+title: Settle legacy delivery inside a cohort
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['268', '269']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 1 — DP-201 legacy delivery, reconciliation tick (block B07, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-201, ART-202, TOPO-203]
+description: >-
+  A row retained on an ambiguous submission is only safe to settle once the
+  original submission can no longer publish. Add a cohort boundary so automatic
+  settlement never touches pre-change jobs with random identities, then scan
+  grace-gated queued candidates and settle those whose job is missing or already
+  terminal. Check the cohort before any broker access so a disabled cohort costs
+  no Redis call. Report distinct counters on the existing status surface.
+goals:
+  - Settlement is limited to jobs created inside the configured cohort
+  - A cohort that is unset performs zero settlements and zero broker access
+  - A missing or terminal job after grace settles the row exactly once
+  - A surviving queued or started job and an unavailable broker leave the candidate untouched
+  - Counters are visible without a new health component and without inflating the swept count
+files:
+  - path: src/mkobi/config.py
+    targets:
+      - type: class
+        name: UploadSettings
+  - path: .env.example
+  - path: .ai/context/config-catalog.json
+  - path: docs/06-backend/configuration.md
+  - path: docs/99-reference/configuration-reference.md
+  - path: docs/05-health/health-api.md
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - type: function
+        name: settle_abandoned_legacy_deliveries
+      - type: function
+        name: start_stale_processing_cleanup_task
+      - type: function
+        name: mark_orphaned_uploaded_logs_failed
+  - path: src/mkobi/core/task_queue.py
+    targets:
+      - type: function
+        name: legacy_delivery_status
+  - path: src/mkobi/core/reconciler_lease.py
+    targets:
+      - type: class
+        name: ReconcilerStatus
+  - path: src/mkobi/app.py
+    targets:
+      - type: function
+        name: detailed_health_check
+changes:
+  - >-
+    Scan status == QUEUED AND started_at >= cohort AND started_at < now - grace
+    through the existing (status, started_at) index, with a module-level bounded
+    scan limit and deterministic ordering. Evaluate the cohort condition before
+    calling get_rq_queue so a disabled cohort never opens a broker client.
+  - >-
+    Add a named grace constant and a named scan-limit constant owned by this
+    module for the settlement window. Do not reuse MANAGED_DELIVERY_GRACE_SECONDS;
+    its documented meaning is the managed publication grace.
+  - >-
+    Extend the queue inspection seam on core/task_queue.py with a normalized
+    legacy delivery status: legacy_delivery_status(job_id, *, task_id,
+    dashboard_id) -> pending | running | terminal | absent | unavailable, using
+    job.get_status(refresh=True) with the same identity check as
+    inspect_legacy_delivery. Mirror the managed normalization: QUEUED, DEFERRED,
+    SCHEDULED, RATE_LIMITED, READY_TO_ENQUEUE -> pending; STARTED -> running;
+    FINISHED, FAILED, STOPPED, CANCELED -> terminal; any broker error -> unavailable.
+    inspect_legacy_delivery may delegate to it and keep its present/absent/
+    unavailable contract for the acceptance path.
+  - >-
+    Inspect each candidate with legacy_delivery_status. Settle when the job is
+    absent or terminal (failed, stopped or canceled). Leave a surviving pending
+    or running job untouched, and leave the candidate untouched when the broker
+    is unavailable.
+  - >-
+    Settle the row with the conditional QUEUED to FAILED transition and fixed
+    detail. The sweep settles the row only; it cannot derive the per-user artefact
+    path and leaves the file to the existing age sweep.
+  - >-
+    Add settled, terminal, busy and unsafe counters as fields of
+    ReconcilerStatus, exposed on the existing /health/detailed component in
+    detailed_health_check. Do not route them through record_success's swept count
+    or sweep_count.
+  - >-
+    Register the sweep in start_stale_processing_cleanup_task inside the existing
+    lease guard, and patch it in the sweep_recorder and reconciler_recorder
+    fixtures so the loop tests remain deterministic. Update
+    docs/05-health/health-api.md for the new fields.
+  - >-
+    Add legacy_delivery_cohort_started_at: datetime | None = None to UploadSettings
+    with alias UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT, setting_field_metadata,
+    truthful consumers, a commented optional .env.example line, and regenerated
+    config catalog and generated documentation blocks. None disables automatic
+    settlement. No persisted job id and no new column.
+acceptance_criteria:
+  - With the cohort unset, no settlement occurs and no broker client is created.
+  - A missing or terminal new-cohort job after grace becomes terminal once, increments its counter, and a second tick is a no-op.
+  - A surviving queued or started job, a delayed producer, or an unavailable broker leaves the candidate unchanged.
+  - Reconciliation and worker-claim races settle at most once.
+  - The settled, terminal, busy and unsafe counters are readable on the existing detailed-health component and do not change last_swept_count.
+  - The existing age-only sweep and its shipped contract test remain unchanged.
+  - The config catalog is fresh and the new setting appears in the generated configuration docs and .env.example.
+tests_to_run:
+  - pytest tests/test_data_worker.py -q -k "sweep or cleanup or loop or tick"
+  - pytest tests/test_data_worker.py -q -k "zero_row_tick_still_updates_last_success or tick_publishes_files_failed_in_its_own_field"
+  - pytest tests/test_processing_logs.py -q -k "orphan or sweep or horizon"
+  - pytest tests/test_config.py -q -k "upload or catalog"
+  - pytest tests/test_health.py -q
+ownership: >-
+  Settlement, counters and settings only. Do not change the age sweep, move file
+  reclamation into the reconciler, or reuse the managed grace constant.

@@ -1,0 +1,68 @@
+id: '273'
+title: Publish the upload storage unavailable contract across all tiers
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 3 — ART-204 capacity check, contract wiring (block B09, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-204]
+description: >-
+  A temporary capacity refusal needs one stable retryable problem contract before
+  any guard can raise it. Add the error code, both problem maps, the declared
+  responses, the committed OpenAPI, the generated client, the frontend maps and
+  the documentation rows, and prove the vocabulary guards stay complete.
+goals:
+  - UPLOAD_STORAGE_UNAVAILABLE is a stable RFC 9457 problem with HTTP 503 and Retry-After
+  - Every generated and hand-mirrored tier agrees on the code
+  - Both upload routes declare the response
+files:
+  - path: src/mkobi/models/enums.py
+    targets:
+      - type: class
+        name: ErrorCode
+  - path: src/mkobi/utils/exceptions.py
+    targets:
+      - type: dict
+        name: _ERROR_CODE_STATUS_MAP
+      - type: dict
+        name: _ERROR_CODE_TITLE_MAP
+  - path: src/mkobi/api/routes/upload.py
+  - path: src/mkobi/api/routes/ingestion_batches.py
+  - path: frontend/src/shared/types/enums.ts
+  - path: frontend/src/shared/api/errorMessages.ts
+  - path: frontend/src/features/upload/model/errorMessages.ts
+  - path: .ai/context/openapi.json
+  - path: frontend/src/shared/api/generated/api.ts
+changes:
+  - >-
+    Add UPLOAD_STORAGE_UNAVAILABLE to ErrorCode and to both problem maps with
+    status 503 and a stable title. Keep the import-time vocabulary guard
+    satisfied for the full enum set.
+  - >-
+    Declare the 503 problem response, with Retry-After, on the legacy upload route
+    and on the managed member route.
+  - >-
+    Regenerate the committed OpenAPI document and the generated frontend client;
+    mirror the code in the hand-maintained frontend enum and both error message
+    maps, including the total Record map.
+  - >-
+    Add the code to the processing-api error table and the error-handling
+    quick-reference with finite retry guidance.
+acceptance_criteria:
+  - The import-time vocabulary guard passes and both problem maps key the full enum set.
+  - The committed OpenAPI and the generated client agree, and the contracts check is fresh.
+  - The frontend builds with the new code present in every total map and the parity test passes.
+  - Both upload routes declare the 503 response.
+tests_to_run:
+  - pytest tests/test_error_code_vocabulary_guards.py -q
+  - npm --prefix frontend run generate
+  - npm --prefix frontend run check
+  - python .ai/tools/config_check.py --contracts
+ownership: >-
+  Contract only; no guard or route enforcement here. Merge coordination with
+  plan 11 PERF-204 on the same two maps.

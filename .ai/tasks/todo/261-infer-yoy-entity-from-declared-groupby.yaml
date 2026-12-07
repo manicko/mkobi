@@ -1,0 +1,52 @@
+id: '261'
+title: Infer the year-over-year entity from declared group-by keys
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 3 — DP-203 YoY (block B02, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-203]
+description: >-
+  _calculate_yoy currently discovers its entity from whatever columns remain,
+  so an extra numeric column fragments the series. Thread the actual group-by
+  columns from calculate_aggregations, subtract the configured time and alias
+  columns, and exclude produced aggregate columns from leftover discovery.
+goals:
+  - Per-entity year-over-year values follow the declared aggregation grain
+  - Explicit YoyConfig.group_cols keeps precedence over the inferred keys
+  - The group-less shape with a second numeric column is not fragmented
+files:
+  - path: src/mkobi/data/processing/aggregate_transforms.py
+    targets:
+      - type: function
+        name: calculate_aggregations
+      - type: function
+        name: _calculate_yoy
+changes:
+  - >-
+    Pass the effective group-by columns from calculate_aggregations into
+    _calculate_yoy. Because the caller splats yoy_config, the added keyword must
+    not collide with a present group_cols; explicit group_cols stays
+    authoritative.
+  - >-
+    Infer the entity as the group-by keys minus the configured year, value,
+    month and alias columns, and exclude produced aggregate columns from the
+    leftover discovery so a second aggregate cannot become an entity.
+  - >-
+    Preserve output aliases, per-entity shift ordering, meaningfully null
+    absent comparable periods, and the frame-wide fallback when no entity
+    remains.
+acceptance_criteria:
+  - A two-aggregate fixture returns expected per-entity changes with inferred keys.
+  - Explicit groups, grouping with only time columns, and genuinely missing comparison periods keep their contract.
+  - A group-less fixture with a second numeric column is not fragmented by that column.
+tests_to_run:
+  - pytest tests/test_data_transformations.py -q -k yoy
+ownership: >-
+  Pure transformation change. No database, doc or API contract edits beyond the
+  processing-api YoY sentence.

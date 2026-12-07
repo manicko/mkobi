@@ -1,0 +1,56 @@
+id: '281'
+title: Publish capacity and lock operability signals
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: ['277', '278']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 3/4 — ART-204 operability and ART-203 counters (block B17, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-204, ART-203]
+description: >-
+  Capacity refusal and lock retirement are only operable if their numbers are
+  visible. Publish observed free, required, reserve and refusal counts on the
+  existing reconciliation component, and document the lock lifecycle, coordinated
+  pause and rollback, the capacity contract and the corrected ceiling ownership.
+goals:
+  - Free, required, reserve and refusal counters are published without a new component
+  - Operators can distinguish capacity pressure from a hard failure
+  - The lock runbook and capacity contract are documented
+files:
+  - path: src/mkobi/core/reconciler_lease.py
+    targets:
+      - type: class
+        name: ReconcilerStatus
+  - path: src/mkobi/utils/staging_capacity.py
+  - path: docs/05-health/health-api.md
+  - path: docs/10-deployment/deployment.md
+  - path: docs/11-guides/docker-capacity.md
+  - path: docs/03-processing/file-cleanup.md
+  - path: docs/03-processing/processing-api.md
+  - path: docs/99-reference/error-handling-guide.md
+changes:
+  - >-
+    Add observed free bytes, last required bytes, effective reserve and refusal
+    count as fields of the existing reconciliation status component. Do not add a
+    new detailed-health component; the component set is exact-equality pinned.
+  - >-
+    Document lock lifecycle, retirement eligibility, the coordinated pause and
+    rollback procedure, and the cursor behaviour of the historical pass.
+  - >-
+    Remove the docker-capacity claim that nothing enforces a staging ceiling and
+    describe the reserve and its derivation source.
+acceptance_criteria:
+  - The detailed-health component set is unchanged and the new fields serialize.
+  - The capacity refusal, reserve and lock counters are readable from the existing surface.
+  - The lock runbook states the pause, rollback and recovery steps.
+  - No document still claims that nothing enforces the staging ceiling.
+tests_to_run:
+  - pytest tests/test_health.py -q
+  - pytest tests/test_staging_capacity.py -q
+ownership: >-
+  Observability and documentation only. Counter plumbing must not change refusal
+  semantics.

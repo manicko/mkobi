@@ -1,0 +1,68 @@
+id: '278'
+title: Enforce capacity for managed members and worker intermediates
+roadmap_milestone: PA-ING-06
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['275', '276']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
+source_section: Step 3 — ART-204 capacity check, managed and worker paths (block B14, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [ART-204]
+description: >-
+  The managed member route discards the declared size, upload_member leaves a
+  partial behind on failure, and worker intermediates are bounded per batch but
+  never against the shared volume. Carry the size into the member descriptor,
+  preflight the derivable budget, flush under the lock, unlink partials on every
+  failure, and map allocation failure to the same capacity code while preserving
+  the previous published generation.
+goals:
+  - A managed member cannot be accepted beyond the reserve
+  - No partial survives a failed member or preparation
+  - Worker intermediate allocation failure maps to the capacity code and keeps the last generation
+  - Lock order stays batch then volume
+files:
+  - path: src/mkobi/api/routes/ingestion_batches.py
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: method
+        name: IngestionBatchService.upload_member
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: function
+        name: run_ingestion_batch
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - type: class
+        name: _Budget
+changes:
+  - >-
+    Carry file.size from the managed route into the batch member declaration so the
+    service can preflight a declared size.
+  - >-
+    Preflight min(member compressed limit, remaining batch total) plus the reserve
+    before creating the member partial, with the per-batch mutex already held so
+    the ordering is strictly batch then volume. Check bounded chunks under the
+    volume lock and flush before release.
+  - >-
+    Unlink the member .partial on every failure path, not only on success, and map
+    ENOSPC and allocation failure to UPLOAD_STORAGE_UNAVAILABLE with Retry-After.
+  - >-
+    Preflight worker intermediates with max_intermediate_bytes inside
+    run_ingestion_batch's preparation path, map allocation failure to the same
+    code and to BatchFailure, and preserve the previously published generation
+    when any phase refuses or fails.
+acceptance_criteria:
+  - A managed member above the available budget is refused with no accepted member and no retained partial.
+  - A worker intermediate refusal maps to the same capacity code and BatchFailure.
+  - The previous published generation remains intact and readable after an unexpected exhaustion between phases.
+  - Concurrent legacy and managed writers respect the allocated budget.
+  - The managed publication contract, revision and completion behaviour are unchanged.
+tests_to_run:
+  - pytest tests/dashboard_packages/test_batch_api.py -q
+  - pytest tests/dashboard_packages/test_batch_recovery.py tests/dashboard_packages/test_batch_preparation.py -q
+ownership: >-
+  Managed and worker enforcement only. The guard primitive is task 274 and the
+  legacy wiring is task 275.

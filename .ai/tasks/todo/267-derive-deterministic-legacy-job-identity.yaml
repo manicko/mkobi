@@ -1,0 +1,96 @@
+id: '267'
+title: Derive a deterministic legacy job identity and inspect legacy delivery
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: ['260']
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 1 — DP-201 legacy delivery, queue seam (block B07, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-201, ART-202, TOPO-203]
+description: >-
+  Legacy uploads pass no job id, so RQ assigns a random one and no later
+  observation can correlate a row with a job. Derive the identity from task_id
+  under a legacy prefix, publish the legacy worker function constant, add an
+  optional deterministic job_id to the existing submission seam without changing
+  its raise contract, and add a separate inspection seam that reports present,
+  absent or unavailable. Classification of definite versus ambiguous belongs to
+  the caller that owns the derived id.
+goals:
+  - A legacy job id is derivable from task_id alone, with no persisted identity
+  - enqueue_job keeps its sanitized raise contract and gains only an optional job_id
+  - A separate inspection seam distinguishes a conclusively absent job from a present or unverifiable one
+  - No RQ timeout keyword literal is introduced anywhere, including comments
+files:
+  - path: src/mkobi/core/task_queue.py
+    targets:
+      - type: constant
+        name: LEGACY_WORKER_FUNCTION
+      - type: function
+        name: legacy_job_id
+      - type: function
+        name: enqueue_job
+      - type: function
+        name: inspect_legacy_delivery
+  - path: src/mkobi/services/file_processing.py
+    targets:
+      - type: function
+        name: enqueue_processing_job
+changes:
+  - >-
+    Add LEGACY_WORKER_FUNCTION = "mkobi.workers.data_worker.process_csv_background_sync"
+    beside BATCH_WORKER_FUNCTION, and a pure
+    legacy_job_id(task_id) returning f"legacy-upload-{task_id}". It stores
+    nothing and needs no database column.
+  - >-
+    Add only an optional deterministic job_id parameter to enqueue_job and pass
+    it through to the queue submission. Keep the return type str and keep the
+    existing raise contract exactly: on failure log the broker endpoint and raise
+    AppException(FILE_PROCESSING_ERROR, detail="Failed to enqueue processing job")
+    with __cause__ set to the broker error. Do not add an RQ timeout keyword
+    argument: a shipped test asserts that particular timeout literal is absent
+    from enqueue_job's source, comments included, so do not mention it in a
+    comment either.
+  - >-
+    Add a separate inspect_legacy_delivery(job_id) seam on the queue boundary
+    returning present, absent or unavailable via Job.fetch:
+    NoSuchJobError reports absent, which is conclusive because RQ saves the job
+    hash and pushes the queue entry in one MULTI/EXEC transaction; a successful
+    fetch whose identity matches reports present; any broker error reports
+    unavailable (ambiguous).
+  - >-
+    Legacy positive identity compares func_name == LEGACY_WORKER_FUNCTION,
+    origin == DEFAULT_QUEUE_NAME, and the kwargs task_id / dashboard_id_str
+    correlation. Do not require empty kwargs: a legacy job carries exactly the
+    five kwargs the submitter passes.
+  - >-
+    In enqueue_processing_job, which owns the derived id, submit with
+    job_id=legacy_job_id(task_id) and classify a submission failure by calling
+    inspect_legacy_delivery: absent means a definite refusal; present or
+    unavailable means ambiguous. Expose that typed internal outcome to the
+    acceptance path while preserving the original sanitized AppException. Do not
+    unlink any file in this task.
+  - >-
+    Treat cancellation and BaseException from an outer timeout as ambiguous: the
+    outer timeout cancels the awaited asyncio.to_thread call, and the thread may
+    still publish the job after cancellation. Never classify cancellation as a
+    definite refusal. Do not rely on exception text; a builtin ConnectionError is
+    an OSError, not the Redis exception.
+acceptance_criteria:
+  - legacy_job_id is pure and deterministic for the same task_id.
+  - enqueue_job accepts the optional job_id and keeps its sanitized AppException raise contract.
+  - inspect_legacy_delivery reports absent on NoSuchJobError, present on a matching identity and unavailable on any broker error.
+  - A submission failure is definite only when inspection reports absent, and ambiguous when present or unavailable.
+  - Cancellation or an outer timeout is ambiguous and never produces a definite refusal.
+  - No persisted job id, no new database column and no RQ timeout keyword literal are introduced.
+tests_to_run:
+  - pytest tests/test_task_queue.py -q
+  - pytest tests/test_task_queue.py -q -k "legacy_worker_jobs_keep_no_explicit_timeout or enqueue_failure_detail"
+  - pytest tests/test_rq_worker.py -q -k "kwargs or enqueue"
+  - pytest tests/test_upload_api.py -q -k "submits_job_with_correlated_task_id"
+ownership: >-
+  Queue seam and identity only. Resolution of the outcome into row and file state
+  is task 268; worker claim is task 269; reconciliation is task 270.

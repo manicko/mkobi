@@ -1,0 +1,60 @@
+id: '272'
+title: Correct the operator processing documentation
+roadmap_milestone: PA-ING-05
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/postaudit/ingestion-artifacts/05-data-pipeline-remediation-plan.md
+source_section: Step 6 — DP-210 / DP-211 / VAL-05-008 documentation (block B08, .ai/plans/86-ingestion-artifacts-execution-plan.md)
+source_findings: [DP-210, DP-211, VAL-05-008]
+description: >-
+  The dashboard guide sells loader, date_column and timezone as active settings,
+  the computed-field example uses a key the DTO rejects, the transformation
+  example uses "formula" instead of "expr", and the settings docstring counts its
+  fields by hand and gets the number wrong. Correct all four and add guard tests
+  so an edited example cannot drift again.
+goals:
+  - Accepted compatibility keys are documented as inert and point at the effective YoY configuration
+  - Every documented JSON example validates against its DTO
+  - The hand-maintained field count is gone
+files:
+  - path: docs/11-guides/create-dashboard.md
+  - path: docs/03-processing/processing-api.md
+  - path: src/mkobi/models/types.py
+    targets:
+      - type: class
+        name: ProcessingSettingsModel
+  - path: src/mkobi/models/transformation_configs.py
+    targets:
+      - type: class
+        name: TransformationConfig
+changes:
+  - >-
+    Replace the loader, date_column and timezone guidance with a statement that
+    they are accepted compatibility fields with no worker behaviour, and point
+    year-over-year configuration at yoy_config's own time columns.
+  - >-
+    Change the computed-field example to use expr, and the TransformationConfig
+    example formula key to expr.
+  - >-
+    Remove the manual field count from the ProcessingSettingsModel docstring;
+    describe the groups instead of a number.
+  - >-
+    Add guard tests that the documented processing keys are the ones the worker
+    reads and that every edited example validates against the settings model,
+    including the extra-forbid boundary.
+acceptance_criteria:
+  - A Pydantic validation check accepts every edited settings example.
+  - No edited example uses a key the DTO ignores or rejects.
+  - The documented compatibility keys match the worker's actual readers.
+  - No manual field count remains in the settings docstring.
+tests_to_run:
+  - pytest tests/test_documented_processing_examples.py -q
+  - pytest tests/test_config.py -q -k "processing"
+ownership: >-
+  Documentation and example guards only. Behaviour sentences owned by tasks
+  262-265 are out of scope here.
