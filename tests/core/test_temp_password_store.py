@@ -1,4 +1,9 @@
-"""Tests for TempPasswordStore class."""
+"""Tests for the issuer-local credential holder and its Redis locator registry.
+
+The store no longer writes plaintext to Redis. These tests pin the split:
+:class:`TempPasswordHolder` owns the plaintext in process memory, and the
+store's Redis side carries a fixed opaque marker only.
+"""
 
 import asyncio
 import logging
@@ -7,6 +12,9 @@ import os
 import pytest
 
 from mkobi.core.temp_password_store import (
+    _LOCATOR_KEY_PREFIX,
+    _LOCATOR_MARKER,
+    TempPasswordHolder,
     TempPasswordStore,
     TempPasswordStoreUnavailableError,
 )
@@ -51,142 +59,95 @@ class _LogCollector:
         self._logger.disabled = self._was_disabled
 
 
-class MockPipeline:
-    """Mock Redis pipeline that executes commands immediately."""
+class _FakeClock:
+    """Controllable monotonic clock."""
 
-    def __init__(self, redis_client: "MockRedis"):
-        self._redis = redis_client
-        self._cmds: list[tuple[str, str]] = []  # List of (cmd, key) tuples
+    def __init__(self, start: float = 1_000.0) -> None:
+        self.now = start
 
-    async def __aenter__(self):
-        return self
+    def __call__(self) -> float:
+        return self.now
 
-    async def __aexit__(self, exc_type, exc, tb):
-        return False
-
-    def get(self, key: str):
-        """Queue GET command."""
-        self._cmds.append(("get", key))
-        return self
-
-    def delete(self, key: str):
-        """Queue DELETE command."""
-        self._cmds.append(("delete", key))
-        return self
-
-    async def execute(self) -> list[str | None | int]:
-        """Execute all queued commands and return results.
-
-        Returns results where results[0] is GET result.
-        """
-        results: list[str | None | int] = []
-        for cmd, key in self._cmds:
-            if cmd == "get":
-                results.append(self._redis._data.get(key))
-            elif cmd == "delete":
-                if key in self._redis._data:
-                    del self._redis._data[key]
-                results.append(1)
-        return results
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 
-class MockRedis:
-    """Mock Redis client for testing without real Redis."""
+class LocatorRedis:
+    """Stateful in-memory Redis double for the locator registry."""
 
-    def __init__(self):
-        self._data: dict[str, str | None] = {}
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+        self.ttls: dict[str, int | None] = {}
 
     async def set(self, key: str, value: str, ex: int | None = None) -> None:
-        """Set a key with optional TTL (TTL not enforced in mock)."""
-        self._data[key] = value
+        self.data[key] = value
+        self.ttls[key] = ex
 
-    async def get(self, key: str) -> str | None:
-        """Get a key value."""
-        return self._data.get(key)
+    async def getdel(self, key: str) -> str | None:
+        """Atomically read and delete, mirroring Redis ``GETDEL``.
 
-    async def delete(self, key: str) -> int:
-        """Delete a key and return count of deleted keys."""
-        if key in self._data:
-            del self._data[key]
-            return 1
-        return 0
-
-    def pipeline(self, transaction: bool = True):
-        """Return a mock pipeline context manager."""
-        return MockPipeline(self)
+        The single ``await`` sits before the read, so concurrent claimants can
+        interleave up to the command boundary, but the read-then-delete pair is
+        one uninterrupted block -- the same atomicity the server provides.
+        """
+        await asyncio.sleep(0)
+        if key not in self.data:
+            return None
+        self.ttls.pop(key, None)
+        return self.data.pop(key)
 
 
-class FailingPipeline:
-    """Mock pipeline that raises errors on execute."""
+class _FailingSetRedis(LocatorRedis):
+    """Locator registry whose publish fails."""
 
-    def __init__(self, transaction: bool = True):
-        pass
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, tb):
-        return False
-
-    def get(self, key):
-        return self
-
-    def delete(self, key):
-        return self
-
-    async def execute(self):
-        raise RuntimeError("Redis pipeline failed")
+    async def set(self, key: str, value: str, ex: int | None = None) -> None:
+        raise RuntimeError("redis unavailable")
 
 
-class FailingRedis:
-    """Mock Redis that always fails."""
+class _FaultingClaimRedis(LocatorRedis):
+    """Locator registry whose claim fails."""
 
-    def pipeline(self, transaction: bool = True):
-        return FailingPipeline()
+    async def getdel(self, key: str) -> str | None:
+        raise RuntimeError("redis unavailable")
 
 
 class TestTempPasswordStore:
-    """Tests for TempPasswordStore class."""
+    """Constructor, configuration and the no-revocation tripwire."""
 
     def test_init_with_defaults(self) -> None:
         """TempPasswordStore should initialize with default TTL of 86400 seconds."""
-        mock_redis = MockRedis()
-        store = TempPasswordStore(mock_redis)
-        assert store._ttl == 86400
+        store = TempPasswordStore(LocatorRedis())
+        assert store.ttl_seconds == 86400
 
     def test_init_with_custom_ttl(self) -> None:
         """TempPasswordStore should accept custom TTL."""
-        mock_redis = MockRedis()
-        store = TempPasswordStore(mock_redis, ttl_seconds=3600)
-        assert store._ttl == 3600
+        store = TempPasswordStore(LocatorRedis(), ttl_seconds=3600)
+        assert store.ttl_seconds == 3600
 
     def test_ttl_setting_is_pinned_as_the_accepted_window(self) -> None:
         """Pin the accepted credential window to the configured TTL surface.
 
-        The temporary credential has no revocation path -- the TTL is its only
-        expiry and the accepted risk is scoped by this value (24 hours by
-        default). Asserting the *default* alone would not notice a silent change
-        to the setting's own default, so this pins both the settings-level
-        default and the value the store resolves through ``get_config()``. A
-        change to the window then fails here and must be reviewed as a change to
-        an accepted risk, not merely a config tweak.
+        The TTL is the only expiry and the accepted risk is scoped by this
+        value (24 hours by default). Asserting the default alone would not
+        notice a silent change to the setting's own default, so this pins both
+        the settings-level default and the value the store resolves through
+        ``get_config()``.
         """
         from mkobi.config import get_config
 
         config = get_config()
         assert config.temp_password_ttl_seconds == 86400
-        # The production factory binds this exact value into the store.
-        store = TempPasswordStore(MockRedis(), ttl_seconds=config.temp_password_ttl_seconds)
-        assert store._ttl == config.temp_password_ttl_seconds
+        store = TempPasswordStore(
+            LocatorRedis(), ttl_seconds=config.temp_password_ttl_seconds
+        )
+        assert store.ttl_seconds == config.temp_password_ttl_seconds
 
     def test_store_exposes_no_revocation_method(self) -> None:
         """Pin that the store has no way to revoke a live credential.
 
-        Under ruling D-06-G = (c) the TTL is the sole expiry: no method removes
-        a token before it expires. This asserts the absence of a revocation
-        surface so that adding one -- a deliberate architectural act -- shows up
-        as a change to this test. It is not a proof of correctness; it is a
-        tripwire against a silent revocation path appearing.
+        The TTL is the sole expiry: no method removes a token before it expires.
+        This is a tripwire against a silent revocation surface appearing, not a
+        proof of correctness.
         """
         for name in ("revoke", "delete", "invalidate"):
             assert not hasattr(TempPasswordStore, name), (
@@ -194,24 +155,292 @@ class TestTempPasswordStore:
                 "the accepted risk (TTL as sole expiry) is being changed"
             )
 
-    @pytest.mark.asyncio
-    async def test_store_and_retrieve_password(self) -> None:
-        """Password should be stored and retrieved correctly via pipeline."""
-        mock_redis = MockRedis()
-        store = TempPasswordStore(mock_redis, ttl_seconds=3600)
+    def test_store_holds_its_own_holder_when_none_is_injected(self) -> None:
+        """A standalone store owns a holder, so lifespan-less clients work."""
+        store = TempPasswordStore(LocatorRedis())
+        assert isinstance(store.holder, TempPasswordHolder)
 
+
+class TestLocatorOnlyRedisContent:
+    """Redis receives opaque locator data and never the credential."""
+
+    @pytest.mark.asyncio
+    async def test_store_writes_only_an_opaque_locator(self) -> None:
+        """The only key is the handle; the only value is the fixed marker."""
+        redis = LocatorRedis()
+        store = TempPasswordStore(redis, ttl_seconds=3600)
+        token = "fixtureHandle1a2b3c"
+        password = "TempPassFixture123"
+
+        assert await store.store(token, password) is True
+
+        assert list(redis.data) == [f"{_LOCATOR_KEY_PREFIX}{token}"]
+        assert redis.data[f"{_LOCATOR_KEY_PREFIX}{token}"] == _LOCATOR_MARKER
+        assert redis.ttls[f"{_LOCATOR_KEY_PREFIX}{token}"] == 3600
+        for key, value in redis.data.items():
+            assert password not in key
+            assert password not in value
+        # The legacy plaintext namespace must not be used by this store.
+        assert not any(key.startswith("temp_pwd:") for key in redis.data)
+
+    @pytest.mark.asyncio
+    async def test_store_and_retrieve_returns_the_password_once(self) -> None:
+        """The plaintext travels through memory, not through Redis."""
+        redis = LocatorRedis()
+        store = TempPasswordStore(redis, ttl_seconds=3600)
         token = "test_token_abc123"
         password = "TempPass123!"
 
-        await store.store(token, password)
-        result = await store.retrieve(token)
+        assert await store.store(token, password) is True
+        assert await store.retrieve(token) == password
+        assert await store.retrieve(token) is None
+        assert redis.data == {}
+        assert len(store.holder) == 0
 
-        assert result == password
+    @pytest.mark.asyncio
+    async def test_retrieve_consumes_the_locator_before_returning(self) -> None:
+        """A successful claim leaves neither the locator nor the holder entry."""
+        redis = LocatorRedis()
+        store = TempPasswordStore(redis)
+        token = "single_use_token"
+
+        await store.store(token, "OneTimePass")
+
+        assert await store.retrieve(token) == "OneTimePass"
+        assert f"{_LOCATOR_KEY_PREFIX}{token}" not in redis.data
+        assert token not in store.holder
+
+
+class TestMissingExpiredAndForeignHandles:
+    """Every non-claimable handle state answers as "not found"."""
+
+    @pytest.mark.asyncio
+    async def test_retrieve_nonexistent_returns_none(self) -> None:
+        """An unknown handle is not found."""
+        store = TempPasswordStore(LocatorRedis())
+        assert await store.retrieve("nonexistent_token") is None
+
+    @pytest.mark.asyncio
+    async def test_previous_process_locator_is_not_found_and_is_consumed(self) -> None:
+        """A locator without a local entry claims nothing, and is spent."""
+        redis = LocatorRedis()
+        token = "previous_process_handle"
+        # Only the locator survives; the plaintext died with the old process.
+        redis.data[f"{_LOCATOR_KEY_PREFIX}{token}"] = _LOCATOR_MARKER
+
+        store = TempPasswordStore(redis, holder=TempPasswordHolder())
+
+        assert await store.retrieve(token) is None
+        assert redis.data == {}
+
+    @pytest.mark.asyncio
+    async def test_expired_holder_entry_is_not_found(self) -> None:
+        """A holder entry past its monotonic deadline is not returned."""
+        clock = _FakeClock()
+        redis = LocatorRedis()
+        store = TempPasswordStore(
+            redis, ttl_seconds=60, holder=TempPasswordHolder(clock=clock)
+        )
+        token = "expiring_handle"
+
+        assert await store.store(token, "ExpiringPass1") is True
+        clock.advance(60)
+
+        assert await store.retrieve(token) is None
+        assert redis.data == {}
+        assert len(store.holder) == 0
+
+    @pytest.mark.asyncio
+    async def test_legacy_plaintext_value_is_not_returned(self) -> None:
+        """A non-marker value at the locator key is refused, not echoed.
+
+        A value that is not the store's marker (a legacy plaintext written by a
+        process that has not been upgraded, or corruption) must never be handed
+        back as a credential.
+        """
+        redis = LocatorRedis()
+        token = "legacy_value_handle"
+        redis.data[f"{_LOCATOR_KEY_PREFIX}{token}"] = "LegacyPlaintext1"
+
+        store = TempPasswordStore(redis)
+
+        assert await store.retrieve(token) is None
+        assert redis.data == {}
+
+
+class TestFailurePaths:
+    """Write failures fail open; claim failures fail loud."""
+
+    @pytest.mark.asyncio
+    async def test_store_publish_failure_discards_the_holder_entry(self) -> None:
+        """A faulted publish returns False and leaves no phantom credential."""
+        store = TempPasswordStore(_FailingSetRedis())
+
+        assert await store.store("token", "password") is False
+        assert len(store.holder) == 0
+        # No local credential can be claimed afterwards.
+        assert await store.retrieve("token") is None
+
+    @pytest.mark.asyncio
+    async def test_store_never_raises_on_publish_fault(self) -> None:
+        """The write contract stays fail-open: it reports, it never raises."""
+        store = TempPasswordStore(_FailingSetRedis())
+        result = await store.store("token", "password")
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_retrieve_raises_on_claim_fault(self) -> None:
+        """A claim fault raises the typed error, never a silent "not found"."""
+        store = TempPasswordStore(_FaultingClaimRedis())
+
+        with pytest.raises(TempPasswordStoreUnavailableError):
+            await store.retrieve("token")
+
+    @pytest.mark.asyncio
+    async def test_retrieve_absent_key_returns_none_without_fault(self) -> None:
+        """Control for the fault test: a healthy absent key is None, not raising."""
+        store = TempPasswordStore(LocatorRedis())
+        assert await store.retrieve("never_stored_token") is None
+
+
+class TestHolderBound:
+    """The holder refuses cleanly at its bound."""
+
+    @pytest.mark.asyncio
+    async def test_holder_at_capacity_refuses_without_corrupting_entries(self) -> None:
+        """A full holder refuses the new entry and keeps the existing one."""
+        holder = TempPasswordHolder(capacity=1)
+
+        assert holder.put("first", "FirstPass123", 60) is True
+        assert holder.put("second", "SecondPass123", 60) is False
+
+        assert len(holder) == 1
+        assert holder.pop("first") == "FirstPass123"
+
+    @pytest.mark.asyncio
+    async def test_store_reports_false_when_the_holder_is_full(self) -> None:
+        """A full holder maps to the existing ``credential_stored: false`` contract."""
+        redis = LocatorRedis()
+        store = TempPasswordStore(
+            redis, ttl_seconds=60, holder=TempPasswordHolder(capacity=1)
+        )
+
+        assert await store.store("first", "FirstPass123") is True
+        assert await store.store("second", "SecondPass123") is False
+
+        # The refused handle must not exist in Redis at all.
+        assert list(redis.data) == [f"{_LOCATOR_KEY_PREFIX}first"]
+        # The earlier credential is untouched and still claimable.
+        assert await store.retrieve("first") == "FirstPass123"
+
+    @pytest.mark.asyncio
+    async def test_full_holder_with_expired_entries_accepts_a_new_entry(self) -> None:
+        """Expiry is purged before the bound is applied, so dead entries do not block."""
+        clock = _FakeClock()
+        holder = TempPasswordHolder(capacity=1, clock=clock)
+
+        assert holder.put("first", "FirstPass123", 10) is True
+        clock.advance(11)
+
+        assert holder.put("second", "SecondPass123", 60) is True
+        assert holder.pop("second") == "SecondPass123"
+
+    def test_holder_rejects_a_non_positive_capacity(self) -> None:
+        """A bound below one is a programming error, not a silent default."""
+        with pytest.raises(ValueError):
+            TempPasswordHolder(capacity=0)
+
+
+class TestExpiryCleanup:
+    """Lazy purge and the explicit lifecycle sweep."""
+
+    def test_purge_expired_removes_only_expired_entries(self) -> None:
+        """The explicit sweep drops dead entries and keeps live ones."""
+        clock = _FakeClock()
+        holder = TempPasswordHolder(clock=clock)
+        holder.put("short", "ShortPass123", 10)
+        holder.put("long", "LongPass123", 100)
+
+        clock.advance(20)
+        assert holder.purge_expired() == 1
+
+        assert len(holder) == 1
+        assert holder.pop("long") == "LongPass123"
+
+    def test_purge_expired_is_idempotent(self) -> None:
+        """A second sweep over an already-clean holder removes nothing."""
+        clock = _FakeClock()
+        holder = TempPasswordHolder(clock=clock)
+        holder.put("only", "OnlyPass123", 5)
+        clock.advance(6)
+
+        assert holder.purge_expired() == 1
+        assert holder.purge_expired() == 0
+
+    @pytest.mark.asyncio
+    async def test_expiry_cleanup_task_purges_on_its_tick(self) -> None:
+        """The lifecycle sweep loop removes an entry that was never claimed."""
+        clock = _FakeClock()
+        holder = TempPasswordHolder(clock=clock)
+        holder.put("unclaimed", "UnclaimedPass1", 5)
+        clock.advance(6)
+
+        task = asyncio.create_task(holder.run_expiry_cleanup(interval_seconds=0.005))
+        try:
+            for _ in range(200):
+                if len(holder) == 0:
+                    break
+                await asyncio.sleep(0.005)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        assert len(holder) == 0
+
+    def test_clear_discards_every_entry(self) -> None:
+        """Shutdown disposal empties the holder and reports what it dropped."""
+        holder = TempPasswordHolder()
+        holder.put("a", "PasswordA123", 60)
+        holder.put("b", "PasswordB123", 60)
+
+        assert holder.clear() == 2
+        assert len(holder) == 0
+
+
+class TestConcurrentClaim:
+    """Exactly one claimant per handle wins."""
+
+    @pytest.mark.asyncio
+    async def test_concurrent_claimants_single_winner(self) -> None:
+        """Two concurrent retrieves yield one credential and one "not found".
+
+        The double yields inside the claim so the two calls genuinely
+        interleave; only one can observe the locator, because the read and the
+        delete are one uninterrupted block -- the server-side atomicity.
+        """
+        store = TempPasswordStore(LocatorRedis())
+        token = "concurrent_claim_token"
+        password = "ConcurrentPass1"
+        await store.store(token, password)
+
+        results = await asyncio.gather(
+            store.retrieve(token),
+            store.retrieve(token),
+        )
+
+        winners = [result for result in results if result is not None]
+        assert winners == [password]
+        assert len(store.holder) == 0
+
+
+class TestLogging:
+    """No handle fragment and no credential ever reaches a record."""
 
     @pytest.mark.asyncio
     async def test_store_and_retrieve_log_no_part_of_the_handle(self) -> None:
         """Neither the credential nor any fragment of the handle is logged."""
-        store = TempPasswordStore(MockRedis(), ttl_seconds=3600)
+        store = TempPasswordStore(LocatorRedis(), ttl_seconds=3600)
 
         token = "fixtureStoreHandle1a2b3c"
         password = "TempPassFixture123"
@@ -229,143 +458,18 @@ class TestTempPasswordStore:
             assert "fixtureUnknownHandle" not in message
             assert password not in message
 
-    @pytest.mark.asyncio
-    async def test_retrieve_deletes_password(self) -> None:
-        """Retrieve should delete the password, making it unavailable on second call."""
-        mock_redis = MockRedis()
-        store = TempPasswordStore(mock_redis)
-
-        token = "single_use_token"
-        password = "OneTimePass"
-
-        await store.store(token, password)
-        result1 = await store.retrieve(token)
-
-        # Password should be deleted after retrieve
-        assert result1 == password
-
-        # Verify password is deleted from Redis
-        result2 = await mock_redis.get(f"temp_pwd:{token}")
-        assert result2 is None
-
-        # Second retrieve should return None
-        result3 = await store.retrieve(token)
-        assert result3 is None
-
-    @pytest.mark.asyncio
-    async def test_retrieve_nonexistent_returns_none(self) -> None:
-        """Retrieve for nonexistent token should return None."""
-        mock_redis = MockRedis()
-        store = TempPasswordStore(mock_redis)
-
-        result = await store.retrieve("nonexistent_token")
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_store_fail_open_on_error(self) -> None:
-        """Store should log error but not raise on Redis failure."""
-        from unittest.mock import patch
-
-        class FailingSetRedis(MockRedis):
-            async def set(self, key, value, ex=None):
-                raise RuntimeError("Redis connection failed")
-
-        store = TempPasswordStore(FailingSetRedis())
-
-        # Capture log output via mock
-        with patch("mkobi.core.temp_password_store.logger") as mock_logger:
-            # Should not raise - graceful degradation
-            result = await store.store("token", "password")
-
-            # The failure is reported to the caller, not merely swallowed.
-            assert result is False
-
-            # Verify error was logged
-            mock_logger.error.assert_called_once()
-            assert "Failed to store temp password in Redis" in mock_logger.error.call_args[0][0]
-
-    @pytest.mark.asyncio
-    async def test_store_returns_true_on_success(self) -> None:
-        """Store against a healthy fake must return True, not merely not raise."""
-        mock_redis = MockRedis()
-        store = TempPasswordStore(mock_redis)
-
-        result = await store.store("healthy_token", "HealthyPass1")
-
-        assert result is True
-
-    @pytest.mark.asyncio
-    async def test_retrieve_raises_on_store_fault(self) -> None:
-        """Retrieve must fail loud when the Redis pipeline faults.
-
-        The store no longer pretends a fault is a missing token: a caller
-        cannot tell an outage from an absent key if both return None.
-
-        ``FailingRedis`` needs no change - its only method is ``pipeline``, so
-        the fault arises from ``execute()``.
-        """
-        store = TempPasswordStore(FailingRedis())
-
-        with pytest.raises(TempPasswordStoreUnavailableError):
-            await store.retrieve("token")
-
-    @pytest.mark.asyncio
-    async def test_retrieve_absent_key_returns_none_without_fault(self) -> None:
-        """An unseeded token against a healthy fake returns None, not an exception.
-
-        This passes at HEAD and exists only as the control for the fault test:
-        without it, a change that raised on *every* retrieve would look correct.
-        """
-        mock_redis = MockRedis()
-        store = TempPasswordStore(mock_redis)
-
-        result = await store.retrieve("never_stored_token")
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_retrieve_concurrent_claimants_single_winner(self) -> None:
-        """Exactly one of two concurrent retrieves on one token wins.
-
-        Scope statement: the local fake does NOT model ``transaction=True``.
-        ``MockRedis.pipeline`` accepts ``transaction`` and discards it, and
-        ``MockPipeline.execute()`` iterates its queued commands with no
-        ``await`` in the loop, so the GET-then-DELETE pair is serialised by the
-        absence of an await, not by MULTI/EXEC. This test therefore demonstrates
-        the call sequence is sound against a single-threaded event loop; it does
-        NOT observe Redis's transactional guarantee.
-        """
-        mock_redis = MockRedis()
-        store = TempPasswordStore(mock_redis)
-
-        token = "concurrent_claim_token"
-        password = "ConcurrentPass1"
-        await store.store(token, password)
-
-        results = await asyncio.gather(
-            store.retrieve(token),
-            store.retrieve(token),
-        )
-
-        winners = [r for r in results if r is not None]
-        assert len(winners) == 1
-        assert winners[0] == password
-
 
 @pytest.mark.asyncio
-async def test_retrieve_concurrent_claimants_single_winner_real_redis() -> None:
+async def test_concurrent_claim_single_winner_real_redis() -> None:
     """The single-use guarantee observed against a real redis.asyncio server.
 
-    The in-process test above proves the call sequence; it cannot fail by
-    construction, because its fake discards ``transaction`` and serialises the
-    GET-then-DELETE pair by the absence of an await. This test drives the same
-    two concurrent ``retrieve`` calls against a real ``redis.asyncio`` client
-    with ``pipeline(transaction=True)``, where MULTI/EXEC, not single-threaded
-    scheduling, is what makes exactly one claimant win.
+    The in-process test above proves the call sequence against a double; this
+    test drives the same two concurrent claims against a real server, where
+    ``GETDEL`` -- not single-threaded scheduling -- is what makes exactly one
+    claimant win.
 
     The test skips cleanly when no real Redis is reachable, so a host without
-    the test stack reports a skip rather than a false pass. It does not fall
-    back to the fake: an unavailable server must be visible as a skip.
+    the test stack reports a skip rather than a false pass.
     """
     import redis.asyncio as aioredis
 
@@ -381,23 +485,17 @@ async def test_retrieve_concurrent_claimants_single_winner_real_redis() -> None:
     token = f"integration_concurrent_{os.getpid()}"
     password = "ConcurrentPass1"
     try:
-        await store.store(token, password)
+        assert await store.store(token, password) is True
 
         results = await asyncio.gather(
             store.retrieve(token),
             store.retrieve(token),
         )
     finally:
-        await client.delete(f"temp_pwd:{token}")
+        await client.delete(f"{_LOCATOR_KEY_PREFIX}{token}")
         await client.aclose()
 
-    winners = [r for r in results if r is not None]
-    assert len(winners) == 1, (
-        "the real pipeline(transaction=True) must resolve to exactly one winner"
+    winners = [result for result in results if result is not None]
+    assert winners == [password], (
+        "a real GETDEL claim must resolve to exactly one winner"
     )
-    # redis.asyncio returns bytes; the store's fake returns str. Decode so the
-    # winner is compared against the plaintext that was stored.
-    winner = winners[0]
-    if isinstance(winner, bytes):
-        winner = winner.decode("utf-8")
-    assert winner == password

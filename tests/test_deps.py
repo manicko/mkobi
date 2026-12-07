@@ -1390,3 +1390,108 @@ class TestExportSurface:
             "public symbols defined in deps.py are missing from __all__: "
             f"{unexported}"
         )
+
+
+class TestTempPasswordStoreDependency:
+    """The store dependency is lifespan-scoped but usable without a lifespan.
+
+    The ``ASGITransport(app)`` client the suite uses never runs the application
+    lifespan, so a dependency that only read ``app.state`` would find nothing.
+    These tests pin the injectable seam: a lifespan-published store is returned
+    as-is, and an application without a lifespan gets exactly one store, created
+    on first use and reused by later requests.
+    """
+
+    @staticmethod
+    def _request_for(target_app: FastAPI) -> StarletteRequest:
+        scope = {
+            "type": "http",
+            "app": target_app,
+            "headers": [],
+            "query_string": b"",
+            "method": "GET",
+            "path": "/",
+            "root_path": "",
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "client": ("testclient", 50000),
+            "http_version": "1.1",
+        }
+        return StarletteRequest(scope)
+
+    def test_lifespan_published_store_is_returned(self) -> None:
+        """Application state wins: the dependency never builds its own store."""
+        from mkobi.core.temp_password_store import TempPasswordStore
+        from mkobi.main import app
+
+        published = TempPasswordStore(redis_client=object())
+        app.state.temp_password_store = published
+        try:
+            assert (
+                get_temp_password_store(self._request_for(app)) is published
+            )
+        finally:
+            app.state.temp_password_store = None
+
+    def test_lifespan_less_application_reuses_one_store(
+        self, mocker: MockerFixture
+    ) -> None:
+        """Without a lifespan the first call builds the store, later calls reuse it."""
+        from mkobi.core.temp_password_store import TempPasswordStore
+        from mkobi.main import app
+        from tests.conftest import MockRedis
+
+        mocker.patch(
+            "mkobi.api.deps.get_async_redis_client", return_value=MockRedis()
+        )
+        app.state.temp_password_store = None
+        try:
+            first = get_temp_password_store(self._request_for(app))
+            second = get_temp_password_store(self._request_for(app))
+
+            assert isinstance(first, TempPasswordStore)
+            assert first is second
+            assert first.holder is second.holder
+        finally:
+            app.state.temp_password_store = None
+
+    async def test_asgi_client_without_lifespan_issues_and_claims(
+        self, mocker: MockerFixture
+    ) -> None:
+        """Explicit regression: issue in one request, claim in a later one.
+
+        A fresh store per request would break exactly this flow, because the
+        plaintext holder is process-local. The application is built without a
+        lifespan, mirroring ``tests/conftest.py::async_client``.
+        """
+        from mkobi.core.temp_password_store import TempPasswordStore
+        from tests.conftest import MockRedis
+
+        mocker.patch(
+            "mkobi.api.deps.get_async_redis_client", return_value=MockRedis()
+        )
+
+        lifespan_less_app = FastAPI()
+
+        @lifespan_less_app.post("/issue")
+        async def issue(
+            store: TempPasswordStore = Depends(get_temp_password_store),
+        ) -> dict[str, str]:
+            stored = await store.store("seam_handle", "SeamPass1234")
+            return {"stored": str(stored)}
+
+        @lifespan_less_app.post("/claim")
+        async def claim(
+            store: TempPasswordStore = Depends(get_temp_password_store),
+        ) -> dict[str, str | None]:
+            return {"password": await store.retrieve("seam_handle")}
+
+        transport = ASGITransport(app=lifespan_less_app)
+        async with AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            issued = await client.post("/issue")
+            claimed = await client.post("/claim")
+
+        assert issued.json() == {"stored": "True"}
+        assert claimed.json() == {"password": "SeamPass1234"}

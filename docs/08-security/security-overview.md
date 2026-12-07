@@ -362,50 +362,60 @@ Which surface consults which authority is tabulated in
 
 ### Overview
 
-The system uses a **retrieval-token pattern** for secure temporary password delivery. Instead of returning plaintext passwords in API responses, the backend stores passwords in Redis and returns a `retrieval_token` (UUID). The admin retrieves the password in a separate step via a one-time retrieval endpoint.
+The system uses a **retrieval-token pattern** for secure temporary password delivery. Instead of returning plaintext passwords in API responses, the backend keeps the plaintext in the **issuing process's memory** and returns a `retrieval_token` (UUID). Redis holds only an **expiring opaque locator** under that handle. The admin retrieves the password in a separate step via a one-time retrieval endpoint.
 
-### TempPasswordStore
+### Issuer-local holder and opaque locator registry
 
-`TempPasswordStore` (`src/mkobi/core/temp_password_store.py`) provides Redis-backed one-time temporary password storage:
+`src/mkobi/core/temp_password_store.py` splits the responsibility in two:
 
-| Property | Value | Description |
-| --- | --- | --- |
-| Storage backend | Redis (`asyncio`) | Uses `redis.asyncio` pipeline for atomic operations |
-| Key pattern | `temp_pwd:{token}` | Token-prefixed keys for namespacing |
-| TTL | Configurable via `TEMP_PASSWORD_TTL_SECONDS` (default: 86400 = 24h, minimum: 60s) | Auto-expiring entries prevent indefinite Redis growth |
-| Retrieval semantics | Atomic GET+DELETE inside one `pipeline(transaction=True)` | Single-use: the password is deleted on retrieval. The one-winner outcome is structural — Redis's MULTI/EXEC decides the race. The in-process test runs against a fake that does not model transactions and so cannot fail by construction; a separate integration test observes the guarantee against a real server and **skips** when one is not available. |
+| Component | Holds | Expiry | Description |
+| --- | --- | --- | --- |
+| `TempPasswordHolder` | The plaintext credential, in this process's memory only | Monotonic deadline equal to the configured TTL | Bounded to 1 024 outstanding entries; never serialized, never logged. Claims, discarded publications and process shutdown remove entries. |
+| Redis locator registry | `temp_pwd_locator:{token}`, whose value is the fixed marker `temporary-password-locator-v1` | Same configured TTL | The key is the handle and the value carries no credential material, so a Redis snapshot, backup or `MONITOR` stream never exposes a password. |
+| `TempPasswordStore` | Public contract used by `AuthService` and the admin routes | — | `store(token, password) -> bool` writes the holder entry first, then publishes the locator. `retrieve(token) -> str | None` claims the locator atomically and then returns the local plaintext. |
 
 ### Operations
 
 The two operations deliberately differ, because by the time a **write** runs the caller has already
 committed a real credential, and a **read** costs nothing to surface.
 
-**`store(token, password) -> bool`** — Stores a temporary password under the given token with TTL.
-**Fails open**: it never raises. It returns `true` when the `SET` completed without a client-visible
-Redis error, and `false` when a fault was caught and swallowed. `true` is **not** proof that the
-value is durable and readable.
+**`store(token, password) -> bool`** — Places the plaintext in the issuer's holder, then publishes the
+opaque locator with the configured TTL. **Fails open**: it never raises. It returns `true` when the
+locator was published, and `false` when the holder is at its bound or the publication faulted.
 
-**`retrieve(token) -> str | None`** — Atomically retrieves and deletes the password. Returns the
-password on success, `None` if the key is absent, already spent, or expired. **Fails loud**: a store
-fault raises `TempPasswordStoreUnavailableError` (a plain `Exception` declared in
-`core/temp_password_store.py`, so the store never imports the API or the error-enum layer) rather
-than degrading to `None`. The retrieval route maps that exception to **`503 SERVICE_UNAVAILABLE`**,
-while a missing, spent or expired key answers **`404`**. Reporting "not found" during an outage
-would be a lie the caller cannot detect; a caller that wants the fail-open behaviour must ask for it
-by handling the exception.
+* A refused or faulted publication **discards the holder entry**, so no phantom credential remains
+  that a later claim would report as absent. The caller reports `credential_stored: false`.
+* The plaintext enters memory first. Publishing the locator first would advertise a handle with
+  nothing behind it after a crash between the two steps.
+
+**`retrieve(token) -> str | None`** — Claims the locator with one atomic Redis `GETDEL`, and only then
+removes the matching holder entry and returns the plaintext. Returns `None` when the locator is
+absent, expired or already spent, and also when a locator exists without a local entry (a handle
+minted by a previous process); in that last case the locator is consumed so it cannot be replayed.
+**Fails loud**: a Redis fault raises `TempPasswordStoreUnavailableError` (a plain `Exception`
+declared in `core/temp_password_store.py`, so the store never imports the API or the error-enum
+layer) rather than degrading to `None`. The retrieval route maps that exception to
+**`503 SERVICE_UNAVAILABLE`**, while a missing, spent or expired key answers **`404`**. Reporting
+"not found" during an outage would be a lie the caller cannot detect.
+
+Exactly one claimant can win a handle: `GETDEL` is decided by Redis, and the in-process holder is
+only read by the winner of that claim. Two concurrent authorized claimants in one process produce one
+`200` with the plaintext and one `404`.
+
 
 ### `credential_stored`
 
 Both credential-issuing operations — `AuthService.reset_password_admin` and
 `AuthService.approve_registration_request` — propagate the store's verdict to the caller as a
 `credential_stored` key in the `200` response body, and log an `ERROR` naming the affected user and
-the administrator when it is `false`. `false` covers **both** a swallowed Redis fault **and** the
-case where no store was wired at all.
+the administrator when it is `false`. `false` covers **both** a refused or faulted publication
+**and** the case where no store was wired at all.
 
 | `credential_stored` | Meaning |
 | --- | --- |
-| `true` | The `SET` completed. The returned `retrieval_token` should work. |
-| `false` | The write faulted, or no store was wired. **The returned token is not a working handle** — the account exists with a credential nobody can read, and the reset must be repeated. |
+| `true` | The locator was published. The returned `retrieval_token` should work. |
+| `false` | The holder was at its bound, the publication faulted, or no store was wired. **The returned token is not a working handle** — the account exists with a credential nobody can read, so an administrator must issue a new reset. |
+
 
 **The status stays `200`.** The status describes the password change, which is committed and
 durable either way; the credential handoff is a separate, non-transactional side effect performed
@@ -415,7 +425,7 @@ An administrator can still hold a retrieval token for a credential that was neve
 ### Retrieval Flow
 
 ```
-Admin Panel                    Backend                     Redis
+Admin Panel                 Backend (issuer)              Redis
     │                            │                           │
     │  POST /admin/users/:id/    │                           │
     │  reset-password            │                           │
@@ -424,8 +434,8 @@ Admin Panel                    Backend                     Redis
     │                            │  Generate temp password  │
     │                            │  Store bcrypt hash in DB │
     │                            │  COMMIT                  │
-    │                            │  temp_password_store.    │
-    │                            │  store(token, password)  │
+    │                            │  holder.put(plaintext)   │
+    │                            │  publish opaque locator  │
     │                            │──────────────────────────►│
     │                            │                           │
     │  200 OK                    │                           │
@@ -439,12 +449,11 @@ Admin Panel                    Backend                     Redis
     │  passwords                │                           │
     │  { retrieval_token }       │                           │
     │───────────────────────────►│                           │
-    │                            │  retrieve(token)         │
-    │                            │  (atomic GET+DELETE)     │
+    │                            │  GETDEL locator (atomic) │
     │                            │──────────────────────────►│
-    │                            │                           │
-    │                            │  password (or None)      │
+    │                            │  marker | nil            │
     │                            │◄──────────────────────────│
+    │                            │  holder.pop(plaintext)   │
     │  200 OK { temp_password }  │                           │
     │  (404 absent/spent/expired,│                           │
     │   503 store fault)         │                           │
@@ -461,13 +470,40 @@ an unknown one that ends in `404` alike. Both operations share one implementatio
 
 ### Security Properties
 
+- **Plaintext stays in the issuer's memory**: a delegated temporary password is never written to Redis, never serialized and never logged. Redis receives only `temp_pwd_locator:{token}` with the fixed marker value, so a snapshot, backup or command stream cannot disclose a credential.
 - **No plaintext passwords in API logs**: Reset/approve endpoints return `retrieval_token`, not `temp_password`. Only the retrieval endpoint returns the plaintext password, in a separate API call that can be audited.
-- **One-time use**: Passwords are deleted from Redis upon retrieval via atomic pipeline (GET+DEL in single transaction).
-- **Auto-expiry**: Redis TTL ensures passwords don't persist indefinitely even if never retrieved.
-- **No Redis log entries**: The plaintext password is never logged by the application, and no log record carries the handle — not the whole value and not a prefix of it. The retrieval route logs only the administrator id and the outcome.
-- **Commit-then-store ordering**: The Redis write happens **after** the database commit that makes the credential real. A credential written first would survive a database rollback and unlock a password for a user that does not exist; the chosen order inverts that into a recoverable state.
+- **One-time claim**: the locator is claimed with one atomic `GETDEL`, and the local entry is removed only for the winner. A second claim — sequential or concurrent — answers `404`.
+- **Bounded memory**: the holder refuses new entries past its bound and never evicts a live credential to make room; a refused issuance reports `credential_stored: false`.
+- **Auto-expiry**: the configured TTL bounds both the Redis locator and the holder entry. The application lifespan also sweeps expired holder entries periodically, and lazy checks on every access mean an expired entry is never served.
+- **No Redis log entries**: the plaintext password is never logged by the application, and no log record carries the handle — not the whole value and not a prefix of it. The retrieval route logs only the administrator id and the outcome.
+- **Commit-then-store ordering**: the credential handoff happens **after** the database commit that makes the credential real. A credential written first would survive a database rollback and unlock a password for a user that does not exist; the chosen order inverts that into a recoverable state.
 - **Endpoints affected**: `POST /api/v1/admin/users/{id}/reset-password` and `POST /api/v1/admin/registration-requests/{id}/approve` — both return `retrieval_token` instead of `temp_password`.
 - **Partially fixed at the proxy**: The retrieval handle no longer reaches the application's request line on either operation, and the application access log redacts the deprecated `GET` path's handle segment. `docker/nginx/nginx.conf` still declares no `log_format` and writes the full request line to its **own** access log in the default `combined` format, so a legacy `GET` path still appears there. That file belongs to another phase; this is recorded as a hand-over, not as a closed finding.
+
+### Deployment Gate: Single Issuer
+
+The holder is **process-local**, so a handle minted by one process is unreadable by another. This is
+a hard release gate, not a runtime setting:
+
+- An environment may enable delegated credential issuance only when the API runs a **single issuer**
+  process (plan 01's single API process and replica). A deployment that still runs several API
+  workers without single-issuer routing must not enable it.
+- The store is constructed exactly once per process by the application lifespan
+  (`src/mkobi/app.py`), published on application state, and disposed on shutdown. The dependency
+  `src/mkobi/api/deps.py::get_temp_password_store` returns that instance; applications started
+  without a lifespan (the `ASGITransport(app)` test client) get one store created on first use and
+  reused afterwards.
+- **Process exit invalidates outstanding handles.** The Redis locator may outlive the process until
+  its TTL elapses, but no plaintext remains to claim it, so the handle answers `404`. The documented
+  recovery is to issue a new admin password reset.
+- **TTL-derived maximum:** with the shipped `TEMP_PASSWORD_TTL_SECONDS` value of **86 400 seconds
+  (24 hours)**, that is the longest an outstanding handle can remain claimable, covering
+  approved-but-unclaimed registrations and admin-reset credentials alike.
+
+Enabling the boundary in a deployed topology, the coordinated Redis credential cutover and the
+retirement of the legacy plaintext namespace are release-engineering work owned outside this
+document change.
+
 
 ### Configuration
 

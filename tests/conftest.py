@@ -452,6 +452,20 @@ class MockRedis:
     async def get(self, key):
         return self._data.get(key)
 
+    async def getdel(self, key):
+        """Atomically read and delete a key, mirroring Redis ``GETDEL``.
+
+        The application claims a delegated credential locator with this command,
+        so the double must expose it. Read and delete happen in one call with no
+        ``await`` in between, which is what makes exactly one concurrent claimant
+        observe the value.
+        """
+        if key not in self._data:
+            return None
+        value = self._data.pop(key)
+        self._ttls.pop(key, None)
+        return value
+
     async def set(self, key, value, ex=None):
         """Set a key with optional TTL (TTL not enforced in mock)."""
         self._data[key] = value
@@ -956,11 +970,11 @@ async def async_client(async_db_session):
         get_redis_client_dependency,
         get_temp_password_store,
     )
+    from mkobi.core.temp_password_store import TempPasswordHolder, TempPasswordStore
     from mkobi.main import app
     import httpx
     from httpx import ASGITransport
     from mkobi.app import API_PREFIX
-    from mkobi.core.temp_password_store import TempPasswordStore
 
     # Override the database dependency to use test session
     async def override_get_db() -> AsyncSession:
@@ -986,10 +1000,22 @@ async def async_client(async_db_session):
         return mock_redis
     app.dependency_overrides[get_redis_client_dependency] = override_get_redis
 
-    # Override TempPasswordStore to use the same mock Redis
+    # Override TempPasswordStore with ONE store per test over the same mock
+    # Redis. The store's plaintext holder is process-local, so a fresh holder per
+    # test keeps credentials from leaking between tests, while a single instance
+    # per test lets a credential issued by one request be claimed by the next.
+    # Production wiring (the lifespan-scoped store) is unchanged; only the
+    # dependency is overridden.
+    temp_password_store = TempPasswordStore(
+        redis_client=mock_redis, holder=TempPasswordHolder()
+    )
+
     def override_get_temp_password():
-        return TempPasswordStore(redis_client=mock_redis)
+        return temp_password_store
+
     app.dependency_overrides[get_temp_password_store] = override_get_temp_password
+    # Published so a test can seed or inspect the store the endpoints used.
+    app.state.temp_password_store = temp_password_store
 
     # Store mock_redis on the app for access by tests
     app.state.mock_redis = mock_redis
@@ -1002,6 +1028,7 @@ async def async_client(async_db_session):
 
     # Clear overrides after test
     app.dependency_overrides.clear()
+    app.state.temp_password_store = None
 
 
 @pytest.fixture

@@ -561,7 +561,129 @@ class TestLeaseDoesNotCloseSharedClient:
         assert close_calls == [1], "the process-wide close must run exactly once"
 
 
+class TestLifespanTempPasswordStore:
+    """The delegated-credential store is one per process and dies with it."""
+
+    @pytest.mark.asyncio
+    async def test_lifespan_publishes_exactly_one_store_and_disposes_it(self):
+        """One store per process, exposed on application state, emptied on exit."""
+        app = MagicMock()
+        starter = MagicMock()
+        starter.startup = AsyncMock()
+        starter.shutdown = AsyncMock()
+
+        redis = _LocatorRedisDouble()
+        created: list[object] = []
+        real_store = app_module.TempPasswordStore
+
+        def counting_store(*args, **kwargs):
+            instance = real_store(*args, **kwargs)
+            created.append(instance)
+            return instance
+
+        with patch.object(app_module, "DatabaseStarter", return_value=starter):
+            with patch.object(
+                app_module, "get_async_redis_client", return_value=redis
+            ):
+                with patch.object(
+                    app_module,
+                    "TempPasswordStore",
+                    new=MagicMock(side_effect=counting_store),
+                ):
+                    with patch.object(
+                        app_module,
+                        "start_stale_processing_cleanup_task",
+                        new=AsyncMock(return_value=None),
+                    ):
+                        async with app_module.lifespan(app):
+                            published = app.state.temp_password_store
+                            assert published is created[0]
+                            assert await published.store(
+                                "lifespan_handle", "LifespanPass123"
+                            )
+                            assert len(published.holder) == 1
+
+        assert len(created) == 1, "the lifespan must build exactly one store"
+        assert app.state.temp_password_store is None, (
+            "shutdown must dispose the published store"
+        )
+        assert len(created[0].holder) == 0, "no plaintext may survive the process"
+
+    @pytest.mark.asyncio
+    async def test_restart_then_fresh_issue_is_claimable(self):
+        """A restart drops the plaintext; a fresh issue/claim succeeds afterwards.
+
+        The Redis locator outlives the process, which is exactly why a handle
+        delivered by a previous process reports "not found" rather than leaking
+        a stale credential.
+        """
+        redis = _LocatorRedisDouble()
+        handle = "restart_fixture_handle"
+
+        starter = MagicMock()
+        starter.startup = AsyncMock()
+        starter.shutdown = AsyncMock()
+
+        first_app = MagicMock()
+        with patch.object(app_module, "DatabaseStarter", return_value=starter):
+            with patch.object(
+                app_module, "get_async_redis_client", return_value=redis
+            ):
+                with patch.object(
+                    app_module,
+                    "start_stale_processing_cleanup_task",
+                    new=AsyncMock(return_value=None),
+                ):
+                    async with app_module.lifespan(first_app):
+                        first_store = first_app.state.temp_password_store
+                        assert await first_store.store(
+                            handle, "RestartPass123"
+                        ) is True
+
+        second_app = MagicMock()
+        with patch.object(app_module, "DatabaseStarter", return_value=starter):
+            with patch.object(
+                app_module, "get_async_redis_client", return_value=redis
+            ):
+                with patch.object(
+                    app_module,
+                    "start_stale_processing_cleanup_task",
+                    new=AsyncMock(return_value=None),
+                ):
+                    async with app_module.lifespan(second_app):
+                        second_store = second_app.state.temp_password_store
+                        assert second_store is not first_store
+                        assert await second_store.retrieve(handle) is None
+                        assert await second_store.store(
+                            handle, "FreshPass1234"
+                        ) is True
+                        assert await second_store.retrieve(handle) == "FreshPass1234"
+
+
+class _LocatorRedisDouble:
+    """Async Redis double supporting the lease commands and the locator claim."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+
+    async def set(self, key, value, nx=False, ex=None):
+        if nx and key in self.data:
+            return None
+        self.data[key] = value
+        return True
+
+    async def getdel(self, key):
+        return self.data.pop(key, None)
+
+    async def eval(self, *args, **kwargs):
+        return 1
+
+    async def aclose(self) -> None:
+        pass
+
+
 class _AcloseRecordingRedis:
+
     """Async Redis double that counts ``aclose`` calls, for the lease teardown."""
 
     def __init__(self) -> None:

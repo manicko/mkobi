@@ -1516,7 +1516,6 @@ class TestRegistrationApprovalFlow:
         registration_request_repo,
     ):
         """Verify user can login with temp password after approval."""
-        from mkobi.core.temp_password_store import TempPasswordStore
         from mkobi.main import app
 
         unique_email = f"logintemp_{uuid4().hex[:8]}@example.com"
@@ -1542,11 +1541,12 @@ class TestRegistrationApprovalFlow:
 
         retrieval_token = approve_response.json()["retrieval_token"]
 
-        # Retrieve temp password from Redis using the same mock client
-        # that the endpoint used (stored in app.state.mock_redis)
-        mock_redis = app.state.mock_redis
-        temp_password = await TempPasswordStore(mock_redis).retrieve(retrieval_token)
-        assert temp_password is not None, "Temp password should be retrievable from Redis"
+        # Claim the temporary password through the same store the endpoints
+        # used. The plaintext lives in the issuer's memory behind an opaque
+        # Redis locator, so a fresh store cannot read it.
+        store = app.state.temp_password_store
+        temp_password = await store.retrieve(retrieval_token)
+        assert temp_password is not None, "Temp password should be claimable once"
 
         # Login with the temp password
         login_response = await async_client.post(

@@ -558,14 +558,15 @@ class AuthService(IAuthService):
         """Admin-triggered password reset.
 
         Generates a temp password, hashes it, saves it to the user record, sets
-        the force_password_change flag, commits, and only then stores the temp
-        password in Redis so the credential is never durable before the commit
-        that makes it valid.
+        the force_password_change flag, commits, and only then hands the temp
+        password to the credential store so it is never retrievable before the
+        commit that makes it valid.
 
-        The store fails open by design and never raises, but it reports whether
-        the write was attempted without a Redis fault. This method propagates
-        that verdict as ``credential_stored`` in the result and logs an ERROR
-        naming the affected user and the administrator when it is False.
+        The store holds the plaintext in this process's memory and publishes an
+        opaque locator in Redis; it fails open by design and never raises, but it
+        reports whether publication was attempted without a fault. This method
+        propagates that verdict as ``credential_stored`` in the result and logs
+        an ERROR naming the affected user and the administrator when it is False.
 
         Returns:
             dict with message, user_id, retrieval_token and credential_stored
@@ -620,8 +621,8 @@ class AuthService(IAuthService):
             )
         if self.temp_password_store is not None and not credential_stored:
             logger.error(
-                "Password reset: Redis write failed; credential not stored: "
-                "user_id=%s, admin_id=%s",
+                "Password reset: credential publication failed; credential not "
+                "stored: user_id=%s, admin_id=%s",
                 user_id,
                 admin_user_id,
             )
@@ -661,8 +662,10 @@ class AuthService(IAuthService):
 
         The credential store is a non-transactional side effect, so it runs
         after the commit that makes both the user and the decision durable. It
-        fails open by design and never raises, but reports whether the write was
-        attempted without a Redis fault as ``credential_stored``.
+        keeps the plaintext in this process's memory and publishes an opaque
+        Redis locator; it fails open by design and never raises, but reports
+        whether publication was attempted without a fault as
+        ``credential_stored``.
 
         Returns:
             dict with message, user_id, retrieval_token and credential_stored
@@ -735,8 +738,8 @@ class AuthService(IAuthService):
             )
         if self.temp_password_store is not None and not credential_stored:
             logger.error(
-                "Registration approval: Redis write failed; credential not "
-                "stored: user_id=%s, admin_id=%s",
+                "Registration approval: credential publication failed; credential "
+                "not stored: user_id=%s, admin_id=%s",
                 user.id,
                 admin_user_id,
             )

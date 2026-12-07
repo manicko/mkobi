@@ -203,19 +203,41 @@ async def get_redis_client_dependency() -> Any:
 # --- TempPasswordStore dependency ---
 
 
-def get_temp_password_store() -> TempPasswordStore:
-    """DI factory for TempPasswordStore.
+def get_temp_password_store(request: Request) -> TempPasswordStore:
+    """Provide the process-wide temporary credential store.
+
+    In production this returns the instance ``app.py::lifespan`` created and
+    published on application state: exactly one store -- and therefore one
+    plaintext holder -- per process, so a credential issued while handling one
+    request is claimable by a later one.
+
+    An application started without a lifespan has no lifespan state; the
+    ``ASGITransport(app)`` test client is the reference case. The dependency
+    then builds the store on first use and caches it on ``app.state`` so every
+    later request reuses it. That fallback is the injectable seam: a handler
+    still sees one store per application, never a fresh holder per request, and
+    tests can override this dependency with a fresh in-memory instance.
+
+    Args:
+        request: The current request, used only to reach application state.
 
     Returns:
-        TempPasswordStore: Configured with async Redis client and TTL from settings.
+        TempPasswordStore: Bound to the process-wide async Redis client and the
+        configured TTL.
     """
     from mkobi.config import get_config
 
-    config = get_config()
-    return TempPasswordStore(
-        redis_client=get_async_redis_client(),
-        ttl_seconds=config.temp_password_ttl_seconds,
+    store: TempPasswordStore | None = getattr(
+        request.app.state, "temp_password_store", None
     )
+    if store is not None:
+        return store
+    store = TempPasswordStore(
+        redis_client=get_async_redis_client(),
+        ttl_seconds=get_config().temp_password_ttl_seconds,
+    )
+    request.app.state.temp_password_store = store
+    return store
 
 
 # --- Dependency Injection for repositories ---

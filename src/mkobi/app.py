@@ -24,6 +24,10 @@ from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
 from mkobi.core.redis_client import get_async_redis_client, close_async_redis_client
 from mkobi.core.security_headers import SecurityHeadersMiddleware
+from mkobi.core.temp_password_store import (
+    DEFAULT_EXPIRY_CLEANUP_INTERVAL_SECONDS,
+    TempPasswordStore,
+)
 from mkobi.core.reconciler_lease import (
     DEFAULT_LEASE_TTL_SECONDS,
     ReconcilerLease,
@@ -119,6 +123,14 @@ async def lifespan(app: FastAPI) -> Any:
     # Background task for stale processing cleanup
     cleanup_task: asyncio.Task[None] | None = None
 
+    # One delegated-credential store per process. The plaintext of a temporary
+    # password lives in this process's memory only (the store's holder); Redis
+    # carries an opaque locator. A handle minted here is therefore unreadable by
+    # any other process, which is why a deployed topology must run a single API
+    # issuer before credential delivery is enabled.
+    temp_password_store: TempPasswordStore | None = None
+    temp_password_cleanup: asyncio.Task[None] | None = None
+
     # Set only by the startup-failure arms below. The terminal exit is taken
     # after the fail-isolated ``finally`` has run, never inside it: an exit
     # before the teardown (or inside an arm that a teardown step could skip)
@@ -130,6 +142,22 @@ async def lifespan(app: FastAPI) -> Any:
         logger.info("Initializing application...")
         await starter.startup()
         logger.info("Application initialized successfully")
+
+        # Constructed once per process and published on application state so the
+        # dependency returns this exact instance instead of building a holder per
+        # request. Nothing is read from Redis here; the expiry sweep only walks
+        # this process's own memory.
+        temp_password_store = TempPasswordStore(
+            redis_client=get_async_redis_client(),
+            ttl_seconds=config.temp_password_ttl_seconds,
+        )
+        app.state.temp_password_store = temp_password_store
+        temp_password_cleanup = asyncio.create_task(
+            temp_password_store.holder.run_expiry_cleanup(
+                DEFAULT_EXPIRY_CLEANUP_INTERVAL_SECONDS
+            )
+        )
+        logger.info("Started temporary credential expiry cleanup task")
 
         lease = ReconcilerLease(
             get_async_redis_client(), ttl_seconds=min(DEFAULT_LEASE_TTL_SECONDS, config.stale_processing_cleanup_interval_seconds // 3)
@@ -197,6 +225,32 @@ async def lifespan(app: FastAPI) -> Any:
             except Exception as e:
                 logger.warning("Cleanup task raised during shutdown: %s", e)
             logger.info("Stale processing cleanup task cancelled")
+
+        # Stop the delegated-credential expiry sweep. Access is expiry-checked on
+        # its own, so this only ends the periodic memory bound.
+        if temp_password_cleanup is not None and not temp_password_cleanup.done():
+            temp_password_cleanup.cancel()
+            try:
+                await temp_password_cleanup
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.warning(
+                    "Temporary credential cleanup task raised during shutdown: %s", e
+                )
+            logger.info("Temporary credential expiry cleanup task cancelled")
+
+        # Outstanding delegated credentials die with the process. Their Redis
+        # locators survive until the TTL elapses, but no local plaintext remains
+        # for a claim to return, so such a handle answers "not found".
+        if temp_password_store is not None:
+            discarded = temp_password_store.holder.clear()
+            app.state.temp_password_store = None
+            if discarded:
+                logger.info(
+                    "Discarded %d outstanding temporary credential(s) at shutdown",
+                    discarded,
+                )
 
         # Best-effort, owner-checked lease release so a restart does not wait a
         # full TTL. The lease borrows the process-wide shared Redis client and
