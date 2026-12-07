@@ -425,7 +425,8 @@ jobs:
       # proposal report is advisory. Exit 2 (missing report, config error,
       # nothing extracted, a dependency that was never looked up, or a failed
       # lookup) and exit 3 (usage) fail the job, because an unresolved lookup is
-      # never a clean week.
+      # never a clean week. A 0/1 exit is accepted only when the machine-readable
+      # verdict agrees with it, so a crashed classifier cannot pass as advisory.
       - name: Classify the Renovate report
         run: |
           set -uo pipefail
@@ -437,6 +438,8 @@ jobs:
             --json-out "${out}/renovate-verdict.json"
           rc=$?
           set -e
+          # The table is appended first so a reviewer still sees the evidence
+          # when the guard below rejects the exit code.
           if [ -f "${out}/renovate-summary.md" ]; then
             cat "${out}/renovate-summary.md" >> "${GITHUB_STEP_SUMMARY}"
             cat "${out}/renovate-summary.md"
@@ -444,6 +447,68 @@ jobs:
           echo "Renovate report exit: ${rc}"
           if [ "${rc}" -eq 2 ] || [ "${rc}" -eq 3 ]; then
             echo "::error::Renovate report is unavailable or misused (exit ${rc}); an unresolved lookup is never a clean week"
+            exit 1
+          fi
+          expected=""
+          if [ "${rc}" -eq 0 ]; then
+            expected="zero_updates"
+          elif [ "${rc}" -eq 1 ]; then
+            expected="candidates"
+          fi
+          set +e
+          python3 - "${out}/renovate-verdict.json" "${expected}" "${rc}" <<'PY'
+          """Fail unless the verdict artifact backs the classifier exit code."""
+          import json
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          expected = sys.argv[2]
+          exit_code = int(sys.argv[3])
+
+          try:
+              document = json.loads(path.read_text(encoding="utf-8"))
+          except (OSError, json.JSONDecodeError) as exc:
+              print(
+                  f"::error::the Renovate verdict artifact is missing or unparsable "
+                  f"({exc}); exit {exit_code} is never an advisory pass on its own"
+              )
+              sys.exit(2)
+
+          if not isinstance(document, dict):
+              print(
+                  "::error::the Renovate verdict artifact is not a JSON object; "
+                  f"exit {exit_code} is never an advisory pass on its own"
+              )
+              sys.exit(2)
+
+          verdict = str(document.get("verdict", ""))
+          recorded_exit = document.get("exit_code")
+          if not expected:
+              print(
+                  f"::error::the classifier exited {exit_code}, which is outside the "
+                  f"0/1/2/3 contract (the verdict artifact records {verdict!r})"
+              )
+              sys.exit(2)
+          if verdict != expected:
+              print(
+                  f"::error::the Renovate verdict artifact records {verdict!r} but the "
+                  f"classifier exited {exit_code}; expected {expected!r}. Treating that "
+                  "exit as an advisory pass would hide a classifier failure"
+              )
+              sys.exit(2)
+          if recorded_exit != exit_code:
+              print(
+                  "::error::the Renovate verdict artifact records exit_code "
+                  f"{recorded_exit!r} but the classifier exited {exit_code}"
+              )
+              sys.exit(2)
+          print(f"verdict artifact agrees with the classifier: {verdict} (exit {exit_code})")
+          PY
+          guard_rc=$?
+          set -e
+          if [ "${guard_rc}" -ne 0 ]; then
+            echo "::error::the classifier exit ${rc} is not backed by its verdict artifact; a classifier failure is never a clean advisory run"
             exit 1
           fi
           if [ "${rc}" -eq 1 ]; then

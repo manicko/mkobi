@@ -559,7 +559,7 @@ Renovate writes a structured report (`RENOVATE_REPORT_TYPE=file`, `RENOVATE_REPO
 
 This classification is what separates an unavailable lookup from a zero-update week: Renovate exits `0` for a resolved candidate, for zero updates and for a failed lookup alike, and an extract-mode report lists packages without any `updates` key at all. A report that contains candidates *and* a failed lookup prints the candidates and still exits `2`, because a partially failed lookup is never clean.
 
-Exit `0` and exit `1` pass — the proposal report is advisory — with a `::warning::` annotation for candidates. Exit `2` and exit `3` fail the job with `::error::`. The run summary names the state and lists the actionable candidates in a table: dependency, current version, candidate version, update type, and manager with package file. Every failed lookup is listed under it.
+Exit `0` and exit `1` pass — the proposal report is advisory — with a `::warning::` annotation for candidates. Exit `1` is accepted only when the verdict artifact records `candidates`, so a classifier that crashes before writing its verdict cannot pass as an advisory run. Exit `2` and exit `3` fail the job with `::error::`. The run summary names the state and lists the actionable candidates in a table: dependency, current version, candidate version, update type, and manager with package file. Every failed lookup is listed under it.
 
 The raw log is redirected to a file and sanitized with `sed` (URL userinfo and `token`/`password`/`secret`/`authorization` values are redacted). The sanitized log, the structured report, the classified summary and the verdict JSON are uploaded as `renovate-report-<run-id>` (`if: always()`, `if-no-files-found: error`).
 
