@@ -130,6 +130,11 @@ function writerConfig(authSessionRevision: number, signal: AbortSignal): AxiosRe
   }
 }
 
+/**
+ * Sign-in is owned by the inline form: the request opts out of interceptor
+ * toasts so a failed attempt renders exactly one problem sentence in
+ * `LoginForm`, never a toast plus an alert.
+ */
 export function login(
   email: string,
   password: string,

@@ -184,6 +184,22 @@ describe('bounded per-document cookie writers', () => {
     sessionStorage.clear()
   })
 
+  it('opts the login request out of interceptor toasts so the form is the only surface', async () => {
+    const { calls, urls, login } = await writerFixture()
+
+    const accepted = login('new')
+    await vi.waitFor(() => expect(urls()).toEqual(['/auth/login']))
+
+    // `skipErrorToast` is the interceptor opt-out; the auth scope names the map
+    // the login form's own resolution shares. One surface per failed attempt.
+    expect(calls[0].config).toMatchObject({
+      skipErrorToast: true, skipAuthRefresh: true, errorScope: 'auth', timeout: 15_000,
+    })
+
+    calls[0].settle(signedIn('new'))
+    await accepted
+  })
+
   it.each([false, true])('reserves captured logout before a reentrant login (active refresh=%s)', async (refreshing) => {
     const { actions, tokens, calls, urls, axiosInstance, login } = await writerFixture()
     tokens.setToken(credential('old'))
