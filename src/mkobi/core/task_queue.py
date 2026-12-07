@@ -10,7 +10,7 @@ import functools
 import logging
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import redis
@@ -41,6 +41,41 @@ _NO_RETRY = Retry(NoBackoff(), 0)
 # the producer and the consumer cannot diverge onto different queues.
 DEFAULT_QUEUE_NAME = "default"
 BATCH_WORKER_FUNCTION = "mkobi.workers.ingestion_batch_worker.process_ingestion_batch"
+LEGACY_WORKER_FUNCTION = "mkobi.workers.data_worker.process_csv_background_sync"
+
+#: The sanitized sentence a submission failure is reported with. It is fixed
+#: because the broker error's own text carries the host, port and URL of the
+#: endpoint, which must never reach a caller. Exported so the acceptance path
+#: reuses the one sentence when it refuses delivery before submitting.
+ENQUEUE_FAILURE_DETAIL = "Failed to enqueue processing job"
+
+#: What an inspection of a legacy delivery can conclude.
+#:
+#: ``absent`` is conclusive: RQ saves the job hash and pushes the queue entry in
+#: one ``MULTI/EXEC``, so a job that cannot be fetched was never published.
+#: ``unavailable`` is the opposite -- the broker could not answer -- and must
+#: never be read as absence.
+LegacyDeliveryState = Literal["present", "absent", "unavailable"]
+
+
+def legacy_job_id(task_id: str) -> str:
+    """Return the deterministic RQ id of a legacy upload's processing job.
+
+    A legacy upload stores no job id (no persisted identity and no database
+    column), so the identity is derived from the processing-log id alone. Two
+    observations of the same task therefore name the same job, which is what
+    makes a later "the broker never got this" verdict defensible: with a random
+    RQ id nothing could correlate a committed row with a job.
+
+    Args:
+        task_id: The processing-log id, in the text form the worker receives.
+
+    Returns:
+        str: The job id correlated with that task. It is pure, stores nothing
+            and needs no schema change.
+    """
+    return f"legacy-upload-{task_id}"
+
 
 #: The failure path's own worst case, counted in bounded statement sessions.
 #:
@@ -251,9 +286,78 @@ def get_rq_queue() -> rq.Queue:
     return rq.Queue(DEFAULT_QUEUE_NAME, connection=connection)
 
 
+def _legacy_identity_matches(job: Job, task_id: str, dashboard_id: str) -> bool:
+    """Whether a fetched job is the legacy delivery of exactly this upload.
+
+    A legacy job carries the five kwargs its submitter passes, so this compares
+    the correlation keys and never requires empty kwargs. It stores nothing and
+    reads nothing beyond the fetched job.
+    """
+    return bool(
+        job.func_name == LEGACY_WORKER_FUNCTION
+        and job.origin == DEFAULT_QUEUE_NAME
+        and job.kwargs.get("task_id") == task_id
+        and job.kwargs.get("dashboard_id_str") == dashboard_id
+    )
+
+
+def _inspect_legacy_delivery(job_id: str, task_id: str, dashboard_id: str) -> LegacyDeliveryState:
+    """Classify one legacy delivery as present, absent or unavailable.
+
+    ``NoSuchJobError`` reports ``absent``, which is conclusive because RQ saves
+    the job hash and pushes the queue entry in one ``MULTI/EXEC`` transaction. A
+    successful fetch is ``present`` only when the job carries this upload's
+    identity; a fetched job with another identity is an identity mismatch rather
+    than a delivery of this task. Every other failure -- an unreachable broker
+    included -- reports ``unavailable``, which a caller must never read as
+    absence: it is the state in which the job may well exist.
+    """
+    try:
+        queue = get_rq_queue()
+        job = Job.fetch(job_id, connection=queue.connection)
+    except NoSuchJobError:
+        return "absent"
+    except Exception:
+        logger.warning("Legacy delivery inspection failed: job_id=%s", job_id, exc_info=True)
+        return "unavailable"
+    try:
+        matches = _legacy_identity_matches(job, task_id, dashboard_id)
+    except Exception:
+        logger.warning("Legacy delivery identity unreadable: job_id=%s", job_id, exc_info=True)
+        return "unavailable"
+    if not matches:
+        raise AppException(code=ErrorCode.INVALID_TRANSITION, detail="Legacy delivery identity mismatch")
+    return "present"
+
+
+async def inspect_legacy_delivery(
+    job_id: str,
+    *,
+    task_id: str,
+    dashboard_id: str,
+) -> LegacyDeliveryState:
+    """Observe a legacy delivery without blocking the event loop.
+
+    Args:
+        job_id: The derived id, from :func:`legacy_job_id`.
+        task_id: The processing-log id the job must carry.
+        dashboard_id: The dashboard id the job must carry.
+
+    Returns:
+        LegacyDeliveryState: ``present``, ``absent`` or ``unavailable``.
+
+    Raises:
+        AppException: ``INVALID_TRANSITION`` when a job with this id carries
+            another identity. Any other inspection failure is reported as
+            ``unavailable`` instead of raising.
+    """
+    return await asyncio.to_thread(_inspect_legacy_delivery, job_id, task_id, dashboard_id)
+
+
 async def enqueue_job(
     func: Callable[..., Any],
     *args: Any,
+    job_id: str | None = None,
     **kwargs: Any,
 ) -> str:
     """Submit a job to the RQ queue.
@@ -261,6 +365,8 @@ async def enqueue_job(
     Args:
         func: Function to execute in the worker.
         *args: Positional arguments.
+        job_id: Optional deterministic identity. ``None`` lets RQ mint a random
+            one, which is what every caller that cannot derive an identity gets.
         **kwargs: Keyword arguments.
 
     Returns:
@@ -271,7 +377,7 @@ async def enqueue_job(
     """
     try:
         queue = get_rq_queue()
-        job = await asyncio.to_thread(queue.enqueue, func, *args, **kwargs)
+        job = await asyncio.to_thread(queue.enqueue, func, *args, job_id=job_id, **kwargs)
         return str(job.id)
     except Exception as e:
         # Keep the broker endpoint in the operator log only. The caller gets a
@@ -281,5 +387,5 @@ async def enqueue_job(
         logger.exception("Failed to enqueue job: %s", e)
         raise AppException(
             code=ErrorCode.FILE_PROCESSING_ERROR,
-            detail="Failed to enqueue processing job",
+            detail=ENQUEUE_FAILURE_DETAIL,
         ) from e

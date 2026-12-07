@@ -7,9 +7,9 @@ Implements IProcessingLogRepository interface.
 import logging
 from datetime import datetime, UTC, time
 from uuid import UUID
-from typing import cast
+from typing import Any, cast
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -116,6 +116,109 @@ class ProcessingLogRepository(IProcessingLogRepository):
         except SQLAlchemyError as e:
             logger.error("Error updating log status id=%s: %s", log_id, e)
             raise
+
+    async def lock_row_status(
+        self,
+        log_id: UUID,
+        db: AsyncSession,
+    ) -> ProcessingStatus | None:
+        """Take this row's exclusive lock without waiting and return its status.
+
+        ``NOWAIT`` keeps the caller's post-commit window finite: a row another
+        transaction holds raises immediately instead of waiting, which a plain
+        ``FOR UPDATE`` would do. The transaction-wide ``lock_timeout`` setting is
+        deliberately not used here -- its zero means unbounded -- so the bound is
+        a property of this statement rather than of deployment configuration.
+
+        Args:
+            log_id: Log identifier.
+            db: Async database session. The lock lives in this session's
+                transaction, so the caller must hold it open for as long as the
+                locked row must stay claimed.
+
+        Returns:
+            The status the locked row carries, or None when the row does not
+            exist.
+
+        Raises:
+            DBAPIError: If another transaction holds this row's lock (SQLSTATE
+                ``55P03``) or the statement fails.
+        """
+        result = await db.execute(
+            select(processing_log_model.ProcessingLog.status)
+            .where(processing_log_model.ProcessingLog.id == log_id)
+            .with_for_update(nowait=True)
+        )
+        return cast(ProcessingStatus | None, result.scalar_one_or_none())
+
+    async def update_status_if_current(
+        self,
+        log_id: UUID,
+        *,
+        current: ProcessingStatus,
+        status: ProcessingStatus,
+        message: str | None,
+        db: AsyncSession,
+        error_code: str | None = None,
+        finished_at: datetime | None = None,
+    ) -> bool:
+        """Transition a row only while it still carries ``current``.
+
+        This is a compare-and-set, not a state-machine step: it deliberately does
+        not consult ``ProcessingStatus.valid_transitions()``. The compensation
+        that uses it settles a row it has itself just committed, and the closed
+        transition map carries no ``QUEUED -> FAILED`` edge by design.
+
+        Args:
+            log_id: Log identifier.
+            current: The status the row must still carry for the update to apply.
+            status: The status to write.
+            message: Message (optional).
+            db: Async database session.
+            error_code: Error code for RFC 7807 error reporting (optional).
+            finished_at: Explicit finished_at timestamp (optional).
+
+        Returns:
+            bool: True when exactly one row was transitioned; False when the row
+                is gone or already carries another status.
+
+        Raises:
+            SQLAlchemyError: If the statement fails.
+        """
+        values: dict[str, Any] = {"status": status}
+        if message is not None:
+            values["message"] = message
+        if error_code is not None:
+            values["error_code"] = error_code
+        if finished_at is not None:
+            values["finished_at"] = finished_at
+        elif status in (ProcessingStatus.COMPLETED, ProcessingStatus.FAILED):
+            values["finished_at"] = datetime.now(UTC)
+        try:
+            result = await db.execute(
+                update(processing_log_model.ProcessingLog)
+                .where(
+                    processing_log_model.ProcessingLog.id == log_id,
+                    processing_log_model.ProcessingLog.status == current,
+                )
+                .values(**values)
+            )
+            await db.flush()
+            rowcount = result.rowcount if result.rowcount is not None else 0
+            logger.info(
+                "Conditional status transition: id=%s, %s -> %s, rows=%s",
+                log_id,
+                current,
+                status,
+                rowcount,
+            )
+            return rowcount == 1
+        except SQLAlchemyError as e:
+            logger.error(
+                "Error in conditional status transition id=%s: %s", log_id, e
+            )
+            raise
+
     async def get_by_dashboard(
         self,
         dashboard_id: UUID | None,

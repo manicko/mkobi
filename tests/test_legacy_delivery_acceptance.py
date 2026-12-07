@@ -1,0 +1,588 @@
+"""Acceptance-path delivery compensation and row-lock discipline (DP-201).
+
+These cases need PostgreSQL (the compensation is a conditional UPDATE on a
+committed row, and the row lock is a real ``FOR UPDATE NOWAIT``) and, where the
+case proves a present job, the real Redis/RQ broker.
+
+Two outcomes are pinned, and they are opposites:
+
+* a DEFINITE refusal -- the move is refused, or the broker conclusively never
+  accepted the job -- leaves a terminal FAILED row and no usable artefact;
+* an UNVERIFIABLE delivery -- a present job, an unreachable broker, a timeout or
+  a cancellation -- keeps both the committed row and the artefact, because the
+  job may still run and a worker or the reconciler must be able to settle it.
+"""
+
+import asyncio
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import redis
+from sqlalchemy import select
+
+import mkobi.core.task_queue as task_queue
+import mkobi.services.file_processing as file_processing
+from mkobi.config import get_config
+from mkobi.db.models.processing_logs import ProcessingLog
+from mkobi.db.repositories.dashboard_repo import DashboardRepository
+from mkobi.db.repositories.graph_repo import GraphRepository
+from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+from mkobi.models.enums import ErrorCode, GraphType, ProcessingStatus, UploadMode
+from mkobi.services.file_processing import (
+    LEGACY_ACCEPTANCE_REFUSAL_MESSAGE,
+    process_upload_with_session,
+)
+from mkobi.utils.exceptions import AppException
+from mkobi.workers.data_worker import process_csv_background
+
+CSV_CONTENT = (
+    b"category,region,sales,profit,date,qty\n"
+    b"A,North,100.50,25.25,2023-01-01,10\n"
+    b"B,South,200.75,50.00,2023-01-02,20\n"
+    b"C,East,150.00,37.50,2023-01-03,15\n"
+)
+
+
+@pytest.fixture
+def acceptance_tree(tmp_path, monkeypatch) -> Path:
+    """Route the per-user upload tree at a test-owned base directory."""
+    base = tmp_path / "uploads"
+
+    def _get_user_temp_dir(user_id) -> Path:
+        user_dir = base / str(user_id)
+        user_dir.mkdir(parents=True, exist_ok=True)
+        return user_dir
+
+    monkeypatch.setattr(file_processing, "get_user_temp_dir", _get_user_temp_dir)
+    return base
+
+
+@pytest.fixture
+def staged_csv(tmp_path) -> Path:
+    """The staged artefact the route would have streamed before admission."""
+    path = tmp_path / "staged.csv"
+    path.write_bytes(CSV_CONTENT)
+    return path
+
+
+@pytest.fixture
+async def legacy_dashboard(async_db_session):
+    """A dashboard the accepted row can reference."""
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=f"legacy_delivery_{uuid4().hex[:8]}",
+        description="Dashboard for legacy delivery acceptance tests",
+    )
+    await async_db_session.commit()
+    return dashboard
+
+
+@pytest.fixture
+async def dashboard_with_graph(async_db_session, legacy_dashboard):
+    """A dashboard a later worker run can actually complete against."""
+    await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=legacy_dashboard.id,
+        name="legacy_delivery_graph",
+        type=GraphType.TABLE,
+        dimensions=["category"],
+        metrics=["sales"],
+    )
+    await async_db_session.commit()
+    return legacy_dashboard
+
+
+async def _accept(db, *, staged: Path, dashboard_id: UUID, user_id: UUID) -> UUID:
+    """Run the accepting path exactly as the upload route runs it."""
+    return await process_upload_with_session(
+        file_path=staged,
+        dashboard_id=dashboard_id,
+        log_repo=ProcessingLogRepository(),
+        filename="legacy.csv",
+        content_type="text/csv",
+        mode=UploadMode.OVERWRITE,
+        max_file_size=get_config().max_file_size,
+        db=db,
+        user_id=user_id,
+    )
+
+
+async def _committed_rows(session_maker, dashboard_id: UUID) -> list[dict]:
+    """Read this dashboard's rows from an independent connection."""
+    async with session_maker() as independent:
+        result = await independent.execute(
+            ProcessingLog.__table__.select().where(
+                ProcessingLog.dashboard_id == dashboard_id
+            )
+        )
+        return [dict(row) for row in result.mappings().all()]
+
+
+def _drain_job(queue, job_id: str) -> None:
+    """Remove exactly this test's job: its queue entry, hash and result stream."""
+    with queue.connection.pipeline() as connection:
+        connection.lrem(queue.key, 0, job_id)
+        connection.delete(f"rq:job:{job_id}")
+        connection.delete(f"rq:results:{job_id}")
+        connection.execute()
+
+
+def _admitted_files(tree: Path, user_id: UUID) -> list[Path]:
+    return list((tree / str(user_id)).glob("*.csv*"))
+
+
+class TestDefiniteRefusalIsCompensated:
+    """A definite refusal leaves a terminal row and no usable artefact."""
+
+    async def test_move_refusal_leaves_failed_row_and_no_artefact(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        monkeypatch,
+    ) -> None:
+        """The move is the first definite refusal; the staged file is named."""
+
+        def refuse_move(self, target):  # noqa: ANN001 - patched Path.replace
+            raise PermissionError("staging tree is read-only")
+
+        monkeypatch.setattr(Path, "replace", refuse_move)
+        user_id = uuid4()
+
+        with pytest.raises(PermissionError):
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        assert rows[0]["status"] == ProcessingStatus.FAILED
+        assert rows[0]["message"] == LEGACY_ACCEPTANCE_REFUSAL_MESSAGE
+        assert rows[0]["error_code"] == ErrorCode.FILE_PROCESSING_ERROR.value
+        assert rows[0]["finished_at"] is not None
+        # The staged file was the artefact at that point, and it is gone.
+        assert not staged_csv.exists()
+        assert _admitted_files(acceptance_tree, user_id) == []
+
+    async def test_pre_write_enqueue_refusal_leaves_failed_row_and_no_artefact(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        monkeypatch,
+    ) -> None:
+        """A conclusively absent job is compensated; the broker is never used."""
+
+        def broker_must_not_be_used():  # pragma: no cover - asserted by failure
+            raise AssertionError("a pre-write refusal must not open the broker")
+
+        async def unpublished_submission(*_args, **_kwargs) -> str:
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail=task_queue.ENQUEUE_FAILURE_DETAIL,
+            )
+
+        async def verified_absent(*_args, **_kwargs) -> str:
+            return "absent"
+
+        monkeypatch.setattr(task_queue, "get_rq_queue", broker_must_not_be_used)
+        monkeypatch.setattr(file_processing, "enqueue_job", unpublished_submission)
+        monkeypatch.setattr(
+            file_processing, "inspect_legacy_delivery", verified_absent
+        )
+
+        user_id = uuid4()
+        with pytest.raises(AppException) as exc_info:
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        # The caller receives the sanitized failure, not the broker's own error.
+        assert exc_info.value.code is ErrorCode.FILE_PROCESSING_ERROR
+        assert exc_info.value.detail == task_queue.ENQUEUE_FAILURE_DETAIL
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        assert rows[0]["status"] == ProcessingStatus.FAILED
+        assert rows[0]["message"] == LEGACY_ACCEPTANCE_REFUSAL_MESSAGE
+        # The admitted artefact was removed by the won compensation.
+        assert not staged_csv.exists()
+        assert _admitted_files(acceptance_tree, user_id) == []
+
+    async def test_a_lost_compensation_removes_nothing(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        monkeypatch,
+    ) -> None:
+        """A lost conditional transition keeps the artefact for its new owner."""
+
+        async def lost_transition(self, *args, **kwargs) -> bool:
+            """The row left QUEUED first, so this compensation must not win."""
+            return False
+
+        async def unpublished_submission(*_args, **_kwargs) -> str:
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail=task_queue.ENQUEUE_FAILURE_DETAIL,
+            )
+
+        async def verified_absent(*_args, **_kwargs) -> str:
+            return "absent"
+
+        monkeypatch.setattr(
+            ProcessingLogRepository, "update_status_if_current", lost_transition
+        )
+        monkeypatch.setattr(file_processing, "enqueue_job", unpublished_submission)
+        monkeypatch.setattr(
+            file_processing, "inspect_legacy_delivery", verified_absent
+        )
+
+        user_id = uuid4()
+        with pytest.raises(AppException) as exc_info:
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        assert exc_info.value.code is ErrorCode.FILE_PROCESSING_ERROR
+        assert exc_info.value.detail == task_queue.ENQUEUE_FAILURE_DETAIL
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        # The transition was lost, so the row keeps its own status and nothing
+        # was removed: the artefact stays with whoever owns its outcome now.
+        assert rows[0]["status"] == ProcessingStatus.QUEUED
+        admitted = acceptance_tree / str(user_id) / f"{rows[0]['id']}.csv"
+        assert admitted.exists()
+        assert not staged_csv.exists()
+
+
+class TestAmbiguousDeliveryIsRetained:
+    """An unverifiable delivery keeps the row and the artefact."""
+
+    async def test_timeout_with_a_present_job_is_settled_by_a_later_worker(
+        self,
+        async_db_session,
+        async_session_maker,
+        dashboard_with_graph,
+        staged_csv,
+        acceptance_tree,
+        monkeypatch,
+    ) -> None:
+        """A transport timeout after publication keeps everything and still runs."""
+        queue = task_queue.get_rq_queue()
+        published: list[str] = []
+        user_id = uuid4()
+
+        async def publish_then_time_out(func, *args, **kwargs) -> str:
+            job_id = kwargs.pop("job_id")
+            queue.enqueue(func, *args, **kwargs, job_id=job_id)
+            published.append(job_id)
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail=task_queue.ENQUEUE_FAILURE_DETAIL,
+            ) from redis.exceptions.TimeoutError(
+                "read timed out after the job was published"
+            )
+
+        monkeypatch.setattr(file_processing, "enqueue_job", publish_then_time_out)
+        try:
+            with pytest.raises(AppException) as exc_info:
+                await _accept(
+                    async_db_session,
+                    staged=staged_csv,
+                    dashboard_id=dashboard_with_graph.id,
+                    user_id=user_id,
+                )
+            assert exc_info.value.code is ErrorCode.FILE_PROCESSING_ERROR
+            assert exc_info.value.detail == task_queue.ENQUEUE_FAILURE_DETAIL
+
+            rows = await _committed_rows(
+                async_session_maker, dashboard_with_graph.id
+            )
+            assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+            assert rows[0]["status"] == ProcessingStatus.QUEUED
+            task_id = rows[0]["id"]
+
+            # The job really exists under the derived identity, so the
+            # ambiguity was earned rather than assumed.
+            assert published == [task_queue.legacy_job_id(str(task_id))]
+            assert (
+                await task_queue.inspect_legacy_delivery(
+                    published[0],
+                    task_id=str(task_id),
+                    dashboard_id=str(dashboard_with_graph.id),
+                )
+                == "present"
+            )
+
+            # The artefact survives at its admitted path.
+            admitted = acceptance_tree / str(user_id) / f"{task_id}.csv"
+            assert admitted.exists()
+
+            # A later worker completes the retained work from that file.
+            await process_csv_background(
+                file_path_str=str(admitted),
+                task_id=str(task_id),
+                dashboard_id_str=str(dashboard_with_graph.id),
+                processing_config_dict=None,
+                mode="overwrite",
+                db_session=async_db_session,
+            )
+            # The worker shares this test's session, so commit before an
+            # independent connection reads the outcome.
+            await async_db_session.commit()
+
+            rows = await _committed_rows(
+                async_session_maker, dashboard_with_graph.id
+            )
+            assert rows[0]["status"] == ProcessingStatus.COMPLETED
+            assert not admitted.exists()
+        finally:
+            for job_id in published:
+                _drain_job(queue, job_id)
+
+    async def test_outer_timeout_cancellation_retains_row_and_artefact(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        monkeypatch,
+    ) -> None:
+        """A cancelled submission keeps everything: its thread may still publish."""
+        release_submission = asyncio.Event()
+
+        async def submission_that_hangs(*_args, **_kwargs) -> str:
+            await release_submission.wait()
+            return "never-reached"
+
+        monkeypatch.setattr(
+            file_processing, "enqueue_job", submission_that_hangs
+        )
+        user_id = uuid4()
+
+        try:
+            with pytest.raises(asyncio.TimeoutError):
+                async with asyncio.timeout(1.0):
+                    await _accept(
+                        async_db_session,
+                        staged=staged_csv,
+                        dashboard_id=legacy_dashboard.id,
+                        user_id=user_id,
+                    )
+        finally:
+            release_submission.set()
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        assert rows[0]["status"] == ProcessingStatus.QUEUED
+        # Nothing was compensated: the artefact stays where the move put it.
+        admitted = (
+            acceptance_tree / str(user_id) / f"{rows[0]['id']}.csv"
+        )
+        assert admitted.exists()
+
+    async def test_unlink_failure_does_not_replace_the_sanitized_error(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        monkeypatch,
+    ) -> None:
+        """A failed removal is a warning; the caller still sees the refusal."""
+        original_unlink = Path.unlink
+
+        def refusing_unlink(self, *args, **kwargs):  # noqa: ANN001 - Path.unlink
+            if str(self).endswith(".csv"):
+                raise OSError("filesystem refused the removal")
+            return original_unlink(self, *args, **kwargs)
+
+        async def unpublished_submission(*_args, **_kwargs) -> str:
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail=task_queue.ENQUEUE_FAILURE_DETAIL,
+            )
+
+        async def verified_absent(*_args, **_kwargs) -> str:
+            return "absent"
+
+        monkeypatch.setattr(file_processing, "enqueue_job", unpublished_submission)
+        monkeypatch.setattr(
+            file_processing, "inspect_legacy_delivery", verified_absent
+        )
+        monkeypatch.setattr(Path, "unlink", refusing_unlink)
+
+        user_id = uuid4()
+        with pytest.raises(AppException) as exc_info:
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        assert exc_info.value.code is ErrorCode.FILE_PROCESSING_ERROR
+        assert exc_info.value.detail == task_queue.ENQUEUE_FAILURE_DETAIL
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        # Compensation still won the transition; only the removal failed.
+        assert rows[0]["status"] == ProcessingStatus.FAILED
+        assert rows[0]["message"] == LEGACY_ACCEPTANCE_REFUSAL_MESSAGE
+        admitted = acceptance_tree / str(user_id) / f"{rows[0]['id']}.csv"
+        assert admitted.exists()
+
+
+class TestRowLockDiscipline:
+    """The post-commit window is serialized by a non-waiting row lock."""
+
+    async def test_a_delayed_producer_rechecks_the_queued_row(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        monkeypatch,
+    ) -> None:
+        """A row that already left QUEUED is neither moved nor submitted."""
+        original_update_status = ProcessingLogRepository.update_status
+
+        async def advance_row_immediately(
+            self, *, log_id, status, message, db, **kwargs
+        ) -> None:
+            """Simulate another producer advancing the row before the lock."""
+            advanced = (
+                ProcessingStatus.PROCESSING
+                if status is ProcessingStatus.QUEUED
+                else status
+            )
+            await original_update_status(
+                self,
+                log_id=log_id,
+                status=advanced,
+                message=message,
+                db=db,
+                **kwargs,
+            )
+
+        def broker_must_not_be_used():  # pragma: no cover - asserted by failure
+            raise AssertionError("nothing may be submitted for a claimed row")
+
+        async def submission_must_not_run(*_args, **_kwargs) -> str:
+            raise AssertionError("nothing may be submitted for a claimed row")
+
+        monkeypatch.setattr(
+            ProcessingLogRepository, "update_status", advance_row_immediately
+        )
+        monkeypatch.setattr(task_queue, "get_rq_queue", broker_must_not_be_used)
+        monkeypatch.setattr(
+            file_processing, "enqueue_job", submission_must_not_run
+        )
+
+        user_id = uuid4()
+        with pytest.raises(AppException) as exc_info:
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        assert exc_info.value.code is ErrorCode.FILE_PROCESSING_ERROR
+        assert exc_info.value.detail == task_queue.ENQUEUE_FAILURE_DETAIL
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        assert rows[0]["status"] == ProcessingStatus.PROCESSING
+        # Nothing moved: the staged file is still there for the route's finally.
+        assert staged_csv.exists()
+        assert _admitted_files(acceptance_tree, user_id) == []
+
+    async def test_lock_contention_moves_nothing_and_leaves_the_staged_file(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        monkeypatch,
+    ) -> None:
+        """A held row lock is refused immediately, not waited out."""
+        original_lock = ProcessingLogRepository.lock_row_status
+        holder_ready = asyncio.Event()
+        release_holder = asyncio.Event()
+
+        async def hold_row_lock(log_id: UUID) -> None:
+            """A competing producer: real transaction, real row lock."""
+            async with async_session_maker() as holder:
+                await holder.execute(
+                    select(ProcessingLog.id)
+                    .where(ProcessingLog.id == log_id)
+                    .with_for_update()
+                )
+                holder_ready.set()
+                await release_holder.wait()
+                await holder.rollback()
+
+        async def contended_lock(self, log_id, db):
+            """Start the competing holder, then take the lock under test."""
+            holder = asyncio.create_task(hold_row_lock(log_id))
+            await holder_ready.wait()
+            try:
+                return await original_lock(self, log_id=log_id, db=db)
+            finally:
+                release_holder.set()
+                await holder
+
+        async def submission_must_not_run(*_args, **_kwargs) -> str:
+            raise AssertionError("nothing may be submitted while the row is locked")
+
+        monkeypatch.setattr(
+            ProcessingLogRepository, "lock_row_status", contended_lock
+        )
+        monkeypatch.setattr(
+            file_processing, "enqueue_job", submission_must_not_run
+        )
+
+        user_id = uuid4()
+        with pytest.raises(AppException) as exc_info:
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        assert exc_info.value.code is ErrorCode.FILE_PROCESSING_ERROR
+        assert exc_info.value.detail == task_queue.ENQUEUE_FAILURE_DETAIL
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        # The row is untouched: settlement is the reconciler's business later.
+        assert rows[0]["status"] == ProcessingStatus.QUEUED
+        # Nothing moved and nothing was admitted; the route's finally still owns
+        # the staged file.
+        assert staged_csv.exists()
+        assert _admitted_files(acceptance_tree, user_id) == []

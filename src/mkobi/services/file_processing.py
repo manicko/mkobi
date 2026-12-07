@@ -10,11 +10,19 @@ from uuid import UUID
 
 import magic
 import polars as pl
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
-from mkobi.core.task_queue import enqueue_job
+from mkobi.core.task_queue import (
+    ENQUEUE_FAILURE_DETAIL,
+    enqueue_job,
+    inspect_legacy_delivery,
+    legacy_job_id,
+)
+from mkobi.db.advisory_lock import is_lock_timeout_error
+from mkobi.db.session import get_session
 from mkobi.models.enums import (
     ErrorCode,
     MimeTypeEnum,
@@ -25,6 +33,64 @@ from mkobi.utils.exceptions import AppException
 from mkobi.utils.file_utils import get_user_temp_dir
 
 logger = get_logger(__name__)
+
+#: The fixed sentence a compensated acceptance refusal is recorded with. It
+#: names the failure class only: the broker error's own text can carry the
+#: endpoint, so no exception text is ever persisted on the row.
+LEGACY_ACCEPTANCE_REFUSAL_MESSAGE = "Upload accepted, delivery refused"
+
+
+class LegacyDeliveryRefused(Exception):
+    """A submission the broker conclusively never accepted.
+
+    Raised by :func:`enqueue_processing_job` when the inspection reports the
+    derived job absent, which is definite because RQ publishes the job hash and
+    the queue entry in one transaction. It carries the sanitized ``AppException``
+    the submission seam raised, so the acceptance path can compensate and then
+    re-raise exactly that error.
+
+    Attributes:
+        original: The sanitized submission failure.
+    """
+
+    def __init__(self, original: AppException) -> None:
+        super().__init__(original.detail)
+        self.original = original
+
+
+class LegacyDeliveryAmbiguous(Exception):
+    """A submission whose delivery the broker could not verify.
+
+    The job may well exist -- a present job, an unreachable broker, a transport
+    timeout, or a cancellation whose thread may still publish -- so the
+    acceptance path keeps both the row and the artefact.
+
+    Attributes:
+        original: The sanitized submission failure.
+    """
+
+    def __init__(self, original: AppException) -> None:
+        super().__init__(original.detail)
+        self.original = original
+
+
+class _AcceptanceRefused(Exception):
+    """A definite acceptance refusal, with the row and artefact it leaves behind.
+
+    Attributes:
+        log_id: The committed processing-log id to compensate.
+        artefact_path: The file to remove when compensation wins: the final path
+            after a successful move, the staged path when the move was refused.
+        original: The exception the acceptance path re-raises.
+    """
+
+    def __init__(
+        self, log_id: UUID, artefact_path: Path, original: BaseException
+    ) -> None:
+        super().__init__(str(original))
+        self.log_id = log_id
+        self.artefact_path = artefact_path
+        self.original = original
 
 
 def detect_mime_type_from_content(file_path: Path) -> str:
@@ -197,7 +263,8 @@ async def process_upload_with_session(
     Raises:
         AppException: If file validation fails; the raised exception carries
             the typed code decided by :func:`validate_file` (for example
-            ``INVALID_FILE_TYPE`` or ``FILE_TOO_LARGE``).
+            ``INVALID_FILE_TYPE`` or ``FILE_TOO_LARGE``). A delivery refusal
+            after the commit is reported with ``FILE_PROCESSING_ERROR``.
         OSError: If file cannot be moved to final location.
     """
     # Validate file at temp path. The detector's verdict is returned so the
@@ -239,49 +306,48 @@ async def process_upload_with_session(
     # the transaction boundary: a failure here must leave no job in RQ and no
     # file at a final path, so both effects are ordered after it. A file move or
     # an enqueue that raced ahead of the commit is irreversible and cannot be
-    # retracted by a rollback (RQ submission is out-of-process). The residual
-    # failure is the other direction: a failure between this commit and the move
-    # leaves a committed QUEUED row with no file and no job, and a failure
-    # between the move and the enqueue leaves a file with no job. Both are
-    # reclaimed by the orphan sweep.
+    # retracted by a rollback (RQ submission is out-of-process).
+    #
+    # The two residual directions after the commit are resolved explicitly:
+    #   - a DEFINITE refusal -- the move is refused, or the broker conclusively
+    #     never accepted the job -- is compensated on its own session by a
+    #     conditional QUEUED -> FAILED transition, and the artefact left behind
+    #     is removed only when that transition was won;
+    #   - an UNVERIFIABLE delivery -- a present job, an unreachable broker, a
+    #     transport timeout, or a cancellation that may still publish -- keeps
+    #     both the row and the artefact, so the worker or the reconciler can
+    #     still settle it. Nothing here removes them.
     await db.commit()
 
-    # Move file to final location with log ID as filename. The row is durable by
-    # this point, so a move failure leaves a committed QUEUED row with no file;
-    # the sweep reclaims it. No rollback is attempted here: the commit cannot be
-    # undone, and the row must stay readable so its fate is attributable.
     final_file_path = upload_dir / f"{log.id}{file_ext}"
+    queue_job_id: str | None = None
+    failure: BaseException | None = None
     try:
-        file_path.replace(final_file_path)
-    except Exception:
-        logger.error(
-            "Failed to move file to final path after commit, leaving row for the sweep",
-            exc_info=True,
-        )
-        raise
-
-    logger.info(
-        "File moved to final location: path=%s, size=%d, mode=%s",
-        final_file_path,
-        file_size,
-        mode,
-    )
-
-    # Enqueue the job last. The file is in place, so a consumer that picks the
-    # job up finds it. If the enqueue fails, remove the moved file: the row
-    # remains committed but the file has no job, which the sweep reclaims.
-    try:
-        queue_job_id = await enqueue_processing_job(
-            file_path=str(final_file_path),
+        queue_job_id = await _deliver_committed_upload(
+            file_path=file_path,
+            final_file_path=final_file_path,
+            task_id=cast(UUID, log.id),
             dashboard_id=dashboard_id,
-            task_id=log.id,
-            mode=str(mode),
+            mode=mode,
             processing_config=processing_config,
+            log_repo=log_repo,
         )
-    except Exception as exc:
-        logger.error("Enqueue failed, removing the moved file: %s", exc)
-        final_file_path.unlink(missing_ok=True)
-        raise
+    except _AcceptanceRefused as refused:
+        await _compensate_refused_acceptance(refused, log_repo=log_repo)
+        failure = refused.original
+    except LegacyDeliveryAmbiguous as ambiguous:
+        logger.error(
+            "Delivery unverified; keeping the committed row and the artefact: "
+            "task_id=%s, path=%s",
+            log.id,
+            final_file_path,
+        )
+        failure = ambiguous.original
+    # Re-raised outside the handler on purpose: the exception object is the one
+    # the submission seam raised, so its sanitized detail and its broker cause
+    # both survive instead of being replaced by a chain around this frame.
+    if failure is not None:
+        raise failure
 
     logger.info(
         "Task enqueued: queue_job_id=%s, task_id=%s, dashboard_id=%s, mode=%s, config=%s",
@@ -293,6 +359,152 @@ async def process_upload_with_session(
     )
 
     return cast(UUID, log.id)
+
+
+async def _deliver_committed_upload(
+    *,
+    file_path: Path,
+    final_file_path: Path,
+    task_id: UUID,
+    dashboard_id: UUID,
+    mode: UploadMode,
+    processing_config: dict[str, Any] | None,
+    log_repo: Any,
+) -> str:
+    """Move the committed artefact and submit its job under the row's lock.
+
+    The two effects are serialized against any other producer of this task by an
+    exclusive lock on the committed row, taken without waiting, so a delayed
+    producer re-checks the still-``QUEUED`` condition before it can duplicate
+    either effect. Both waits stay finite: the row lock never waits
+    (``FOR UPDATE NOWAIT``) and the submission client carries the configured
+    socket bounds.
+
+    Args:
+        file_path: The staged file the upload was streamed to.
+        final_file_path: The admitted name, derived from the log id and bytes.
+        task_id: The committed processing-log id, which is also the job's
+            correlation key.
+        dashboard_id: Target dashboard ID.
+        mode: Upload mode.
+        processing_config: Optional processing configuration for transformations.
+        log_repo: The processing-log repository the acceptance path was given.
+
+    Returns:
+        str: The submitted job id.
+
+    Raises:
+        AppException: ``FILE_PROCESSING_ERROR`` when the row is no longer
+            ``QUEUED`` or another transaction holds its lock; nothing was moved
+            and nothing was submitted.
+        _AcceptanceRefused: A definite refusal, carrying the artefact to remove
+            and the exception to re-raise.
+        LegacyDeliveryAmbiguous: The submission could not be verified.
+    """
+    try:
+        async with get_session() as lock_db:
+            async with lock_db.begin():
+                status = await log_repo.lock_row_status(log_id=task_id, db=lock_db)
+                if status is not ProcessingStatus.QUEUED:
+                    logger.warning(
+                        "Committed upload is no longer QUEUED before delivery: "
+                        "task_id=%s, status=%s",
+                        task_id,
+                        status,
+                    )
+                    raise AppException(
+                        code=ErrorCode.FILE_PROCESSING_ERROR,
+                        detail=ENQUEUE_FAILURE_DETAIL,
+                    )
+                try:
+                    file_path.replace(final_file_path)
+                except Exception as move_error:
+                    raise _AcceptanceRefused(
+                        log_id=task_id,
+                        artefact_path=file_path,
+                        original=move_error,
+                    ) from move_error
+                logger.info(
+                    "File moved to final location: path=%s, mode=%s",
+                    final_file_path,
+                    mode,
+                )
+                try:
+                    return await enqueue_processing_job(
+                        file_path=str(final_file_path),
+                        dashboard_id=dashboard_id,
+                        task_id=task_id,
+                        mode=str(mode),
+                        processing_config=processing_config,
+                    )
+                except LegacyDeliveryRefused as refused:
+                    raise _AcceptanceRefused(
+                        log_id=task_id,
+                        artefact_path=final_file_path,
+                        original=refused.original,
+                    ) from refused
+    except DBAPIError as lock_error:
+        if not is_lock_timeout_error(lock_error):
+            raise
+        logger.warning(
+            "Row lock busy; nothing moved and nothing submitted: task_id=%s",
+            task_id,
+            exc_info=True,
+        )
+        raise AppException(
+            code=ErrorCode.FILE_PROCESSING_ERROR,
+            detail=ENQUEUE_FAILURE_DETAIL,
+        ) from lock_error
+
+
+async def _compensate_refused_acceptance(
+    refusal: _AcceptanceRefused, *, log_repo: Any
+) -> None:
+    """Settle a definite refusal and remove the artefact it left behind.
+
+    Compensation is won only when the conditional transition matched exactly one
+    ``QUEUED`` row, so a row that has meanwhile left ``QUEUED`` keeps whatever
+    outcome its new owner gives it and the artefact is left alone. The request
+    session committed before the move, so the transition runs on its own session.
+    The unlink is best-effort: a filesystem error is logged and must never
+    replace the sanitized ``AppException`` the acceptance path re-raises.
+
+    Args:
+        refusal: The definite refusal to settle.
+        log_repo: The processing-log repository the acceptance path was given.
+    """
+    try:
+        async with get_session() as db:
+            async with db.begin():
+                won = await log_repo.update_status_if_current(
+                    log_id=refusal.log_id,
+                    current=ProcessingStatus.QUEUED,
+                    status=ProcessingStatus.FAILED,
+                    message=LEGACY_ACCEPTANCE_REFUSAL_MESSAGE,
+                    error_code=ErrorCode.FILE_PROCESSING_ERROR.value,
+                    db=db,
+                )
+    except SQLAlchemyError:
+        logger.exception(
+            "Failed to compensate a refused upload: task_id=%s", refusal.log_id
+        )
+        return
+    if not won:
+        logger.warning(
+            "Compensation lost the QUEUED transition; keeping the artefact: "
+            "task_id=%s, path=%s",
+            refusal.log_id,
+            refusal.artefact_path,
+        )
+        return
+    try:
+        refusal.artefact_path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning(
+            "Failed to remove the refused artefact: path=%s",
+            refusal.artefact_path,
+            exc_info=True,
+        )
 
 
 async def get_and_validate_processing_log(
@@ -338,7 +550,12 @@ async def enqueue_processing_job(
     mode: str = "overwrite",
     processing_config: dict[str, Any] | None = None,
 ) -> str:
-    """Enqueue a background processing job.
+    """Enqueue a background processing job under the derived legacy identity.
+
+    The deterministic id is derived here, at the one seam that owns it, so any
+    later observation of this task names exactly this job. A submission failure
+    is classified here too, by inspecting that id: only a conclusive ``absent``
+    is a definite refusal.
 
     Args:
         file_path: Path to the CSV file to process.
@@ -349,14 +566,61 @@ async def enqueue_processing_job(
 
     Returns:
         str: The queue-assigned job ID returned by the submission mechanism.
+
+    Raises:
+        LegacyDeliveryRefused: The broker conclusively never accepted the job.
+            No file may be removed by this function.
+        LegacyDeliveryAmbiguous: The delivery could not be verified -- the job
+            is present, the broker is unavailable, or the submission was
+            cancelled -- so the job may still exist.
     """
     from mkobi.workers.data_worker import process_csv_background_sync
 
-    return await enqueue_job(
-        process_csv_background_sync,
-        file_path_str=file_path,
-        dashboard_id_str=str(dashboard_id),
-        task_id=str(task_id),
-        mode=str(mode),
-        processing_config_dict=processing_config,
-    )
+    job_id = legacy_job_id(str(task_id))
+    try:
+        return await enqueue_job(
+            process_csv_background_sync,
+            file_path_str=file_path,
+            dashboard_id_str=str(dashboard_id),
+            task_id=str(task_id),
+            mode=str(mode),
+            processing_config_dict=processing_config,
+            job_id=job_id,
+        )
+    except AppException as submission_error:
+        # A cancellation or any other escape is not caught here on purpose: an
+        # outer timeout cancels the awaited thread call and that thread may
+        # still publish the job, so such an escape is ambiguous by construction
+        # and is never classified as a definite refusal.
+        if await _legacy_delivery_is_absent(job_id, task_id, dashboard_id):
+            raise LegacyDeliveryRefused(submission_error) from submission_error
+        raise LegacyDeliveryAmbiguous(submission_error) from submission_error
+
+
+async def _legacy_delivery_is_absent(
+    job_id: str, task_id: UUID, dashboard_id: UUID
+) -> bool:
+    """Whether the inspection conclusively reports this job absent.
+
+    Only ``absent`` is definite. A ``present`` job, an ``unavailable`` broker and
+    every inspection failure (an identity mismatch included) are ambiguous: the
+    job may exist, so removing its row or artefact would lose real work. No
+    classification reads exception text: a builtin ``ConnectionError`` is an
+    ``OSError`` rather than the broker's own error, so text and class are both
+    unreliable evidence.
+    """
+    try:
+        state = await inspect_legacy_delivery(
+            job_id,
+            task_id=str(task_id),
+            dashboard_id=str(dashboard_id),
+        )
+    except Exception:
+        logger.warning(
+            "Legacy delivery inspection raised; treating the submission as "
+            "ambiguous: job_id=%s",
+            job_id,
+            exc_info=True,
+        )
+        return False
+    return state == "absent"

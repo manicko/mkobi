@@ -589,6 +589,30 @@ class IProcessingLogRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
+    async def lock_row_status(
+        self,
+        log_id: UUID,
+        db: AsyncSession,
+    ) -> ProcessingStatus | None:
+        """Lock this row without waiting and return its status."""
+        pass
+
+    @abc.abstractmethod
+    async def update_status_if_current(
+        self,
+        log_id: UUID,
+        *,
+        current: ProcessingStatus,
+        status: ProcessingStatus,
+        message: str | None,
+        db: AsyncSession,
+        error_code: str | None = None,
+        finished_at: datetime | None = None,
+    ) -> bool:
+        """Transition a row only while it still carries ``current``."""
+        pass
+
+    @abc.abstractmethod
     async def get_by_dashboard(
         self,
         dashboard_id: UUID | None,

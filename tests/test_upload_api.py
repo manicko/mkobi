@@ -649,21 +649,30 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         assert call.kwargs["file_path_str"].endswith(f"{task_id}.csv")
         assert call.kwargs["mode"] == expected_mode
 
+        # The submission carries the identity derived from the task, so a later
+        # observation of this task names exactly this job.
+        assert call.kwargs["job_id"] == f"legacy-upload-{task_id}"
+
     async def test_upload_submission_failure_is_rfc7807(
         self,
         authenticated_client: AsyncClient,
         async_db_session,
+        async_session_maker,
         test_user: dict,
         test_dashboard: Dashboard,
         csv_file: Path,
         per_user_upload_tree: Path,
     ) -> None:
-        """A forced submission failure returns RFC 7807 and rolls back.
+        """A verified pre-write refusal returns RFC 7807, FAILED row, no artefact.
 
-        The response carries the FILE_PROCESSING_ERROR code, the transaction is
-        rolled back, and no orphaned file is left in the user's temp dir.
+        The submission fails before any broker write and the inspection that
+        follows conclusively reports the derived job absent, which is the only
+        conclusion that justifies compensation. A mocked queue cannot stand in
+        for that verification: RQ reads a malformed mock job as absent, so the
+        conclusion would be unearned.
         """
-        from mkobi.models.enums import ErrorCode
+        from mkobi.models.enums import ErrorCode, ProcessingStatus
+        from mkobi.utils.exceptions import AppException
 
         access_repo = AccessRepository()
         await access_repo.grant_access(
@@ -677,10 +686,21 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         upload_dir = per_user_upload_tree / str(test_user["id"])
         before = set(upload_dir.glob("*.csv*"))
 
-        mock_queue = MagicMock()
-        mock_queue.enqueue.side_effect = ConnectionError("redis unreachable")
+        async def unpublished_submission(*_args, **_kwargs) -> str:
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail="Failed to enqueue processing job",
+            )
 
-        with patch("mkobi.core.task_queue.get_rq_queue", return_value=mock_queue):
+        async def verified_absent(*_args, **_kwargs) -> str:
+            return "absent"
+
+        with patch(
+            "mkobi.services.file_processing.enqueue_job", new=unpublished_submission
+        ), patch(
+            "mkobi.services.file_processing.inspect_legacy_delivery",
+            new=verified_absent,
+        ):
             with open(csv_file, "rb") as f:
                 response = await authenticated_client.post(
                     f"/upload/{test_dashboard.id}",
@@ -691,12 +711,116 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         body = response.json()
         # Assert the code field, not the message text.
         assert body["code"] == ErrorCode.FILE_PROCESSING_ERROR.value
-        assert body["detail"]
+        assert body["detail"] == "Failed to enqueue processing job"
 
         after = set(upload_dir.glob("*.csv*"))
         assert after == before, (
             f"Orphaned file left in the user temp dir: {after - before}"
         )
+
+        # The compensation won the conditional transition: the row is terminal
+        # and attributable rather than a committed QUEUED row with no job.
+        from mkobi.db.models.processing_logs import ProcessingLog
+        from mkobi.services.file_processing import LEGACY_ACCEPTANCE_REFUSAL_MESSAGE
+
+        async with async_session_maker() as independent:
+            rows = (
+                await independent.execute(
+                    ProcessingLog.__table__.select().where(
+                        ProcessingLog.dashboard_id == test_dashboard.id
+                    )
+                )
+            ).mappings().all()
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        assert rows[0]["status"] == ProcessingStatus.FAILED
+        assert rows[0]["message"] == LEGACY_ACCEPTANCE_REFUSAL_MESSAGE
+        assert rows[0]["error_code"] == ErrorCode.FILE_PROCESSING_ERROR.value
+        assert rows[0]["finished_at"] is not None
+
+    async def test_upload_timeout_after_accept_retains_row_and_artefact(
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
+        test_user: dict,
+        test_dashboard: Dashboard,
+        csv_file: Path,
+        per_user_upload_tree: Path,
+    ) -> None:
+        """A timed-out submission whose job is present keeps row and artefact.
+
+        A transport timeout after the job hash was written is ambiguous, not a
+        refusal: the job may still run, so the accepted artefact must survive and
+        the row must stay QUEUED for the worker or the reconciler.
+        """
+        import redis.exceptions
+
+        from mkobi.models.enums import ErrorCode, ProcessingStatus
+        from mkobi.utils.exceptions import AppException
+
+        access_repo = AccessRepository()
+        await access_repo.grant_access(
+            db=async_db_session,
+            user_id=test_user["id"],
+            dashboard_id=test_dashboard.id,
+            permission=DashboardPermission.EDIT,
+        )
+        await async_db_session.commit()
+
+        upload_dir = per_user_upload_tree / str(test_user["id"])
+        before = set(upload_dir.glob("*.csv*"))
+
+        async def timed_out_submission(*_args, **_kwargs) -> str:
+            # What the seam produces when the broker read times out: the
+            # sanitized failure with the transport error as its cause.
+            raise AppException(
+                code=ErrorCode.FILE_PROCESSING_ERROR,
+                detail="Failed to enqueue processing job",
+            ) from redis.exceptions.TimeoutError(
+                "read timed out after the job was published"
+            )
+
+        async def observed_present(*_args, **_kwargs) -> str:
+            return "present"
+
+        with patch(
+            "mkobi.services.file_processing.enqueue_job", new=timed_out_submission
+        ), patch(
+            "mkobi.services.file_processing.inspect_legacy_delivery",
+            new=observed_present,
+        ):
+            with open(csv_file, "rb") as f:
+                response = await authenticated_client.post(
+                    f"/upload/{test_dashboard.id}",
+                    files={"file": ("test.csv", f, "text/csv")},
+                )
+
+        # The caller still gets the sanitized problem+json failure.
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        body = response.json()
+        assert body["code"] == ErrorCode.FILE_PROCESSING_ERROR.value
+        assert body["detail"] == "Failed to enqueue processing job"
+
+        # The artefact survives at its admitted path; nothing reclaimed it.
+        retained = set(upload_dir.glob("*.csv*")) - before
+        assert len(retained) == 1, (
+            f"expected exactly the admitted artefact to survive, saw {retained}"
+        )
+        assert next(iter(retained)).name.endswith(".csv")
+
+        # And the row stays QUEUED, so a worker or the reconciler can settle it.
+        from mkobi.db.models.processing_logs import ProcessingLog
+
+        async with async_session_maker() as independent:
+            rows = (
+                await independent.execute(
+                    ProcessingLog.__table__.select().where(
+                        ProcessingLog.dashboard_id == test_dashboard.id
+                    )
+                )
+            ).mappings().all()
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        assert rows[0]["status"] == ProcessingStatus.QUEUED
 
 
 

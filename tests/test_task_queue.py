@@ -14,6 +14,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -775,3 +776,258 @@ def test_hard_broker_ceiling_still_bounds_a_managed_execution(coherent_config):
             queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
         )
         queue.connection.close()
+
+
+class TestLegacyJobIdentity:
+    """A legacy job's identity is derived from the task alone (DP-201).
+
+    A legacy upload stores no job id, so the identity has to be re-derivable by
+    whoever later asks "did the broker ever get this?". A random RQ id cannot be
+    correlated with a committed row, and a persisted id is ruled out, so the
+    derivation must be pure and stable.
+    """
+
+    def test_legacy_job_id_is_pure_and_deterministic(self):
+        """The same task id yields the same job id; different ids never collide."""
+        task_id = "8f14e45f-ea3d-4f4b-9c2a-0c1f7d3e5b61"
+        derived = task_queue.legacy_job_id(task_id)
+        assert derived == f"legacy-upload-{task_id}"
+        assert task_queue.legacy_job_id(task_id) == derived
+        assert task_queue.legacy_job_id(str(uuid4())) != derived
+
+    def test_legacy_worker_function_names_the_submitted_callable(self):
+        """The published worker constant is the callable the producer submits."""
+        from mkobi.workers.data_worker import process_csv_background_sync
+
+        expected = (
+            f"{process_csv_background_sync.__module__}."
+            f"{process_csv_background_sync.__name__}"
+        )
+        assert task_queue.LEGACY_WORKER_FUNCTION == expected
+
+
+class TestEnqueueWithDeterministicJobId:
+    """``enqueue_job`` accepts a deterministic id and keeps its raise contract."""
+
+    async def test_enqueue_job_submits_the_requested_job_id(self, monkeypatch):
+        """The requested id reaches the queue and is not turned into a worker kwarg."""
+        mock_queue = MagicMock()
+        mock_queue.enqueue.return_value = MagicMock(id="legacy-upload-task-1")
+        monkeypatch.setattr(task_queue, "get_rq_queue", lambda: mock_queue)
+
+        job_id = await task_queue.enqueue_job(
+            _dummy_job, width=7, job_id="legacy-upload-task-1"
+        )
+
+        assert job_id == "legacy-upload-task-1"
+        call = mock_queue.enqueue.call_args
+        assert call.args[0] is _dummy_job
+        assert call.kwargs == {"width": 7, "job_id": "legacy-upload-task-1"}
+
+    async def test_enqueue_job_leaves_the_identity_to_rq_when_absent(
+        self, monkeypatch
+    ):
+        """A caller that passes no id still gets RQ's own random identity."""
+        mock_queue = MagicMock()
+        mock_queue.enqueue.return_value = MagicMock(id="rq-random-id")
+        monkeypatch.setattr(task_queue, "get_rq_queue", lambda: mock_queue)
+
+        await task_queue.enqueue_job(_dummy_job, width=1)
+
+        assert mock_queue.enqueue.call_args.kwargs["job_id"] is None
+
+
+class TestLegacyDeliveryInspection:
+    """Inspection separates a conclusively missing job from a present one.
+
+    ``present`` proves the identity of the job that was found; ``absent`` is only
+    reported for the broker's own "no such job"; anything else is ``unavailable``
+    and must never be read as absence.
+    """
+
+    @staticmethod
+    def _enqueue_legacy(
+        queue: rq.Queue,
+        task_id: str,
+        dashboard_id: str,
+        *,
+        job_id: str | None = None,
+        kwarg_task_id: str | None = None,
+    ) -> str:
+        """Enqueue a job carrying the legacy identity this seam verifies.
+
+        A legacy job carries exactly the five kwargs its submitter passes, so
+        this never enqueues an empty-kwargs job: requiring empty kwargs would
+        reject every real legacy delivery.
+        """
+        derived_id = job_id if job_id is not None else task_queue.legacy_job_id(task_id)
+        queue.enqueue(
+            task_queue.LEGACY_WORKER_FUNCTION,
+            file_path_str=f"/tmp/{task_id}.csv",
+            dashboard_id_str=dashboard_id,
+            task_id=kwarg_task_id if kwarg_task_id is not None else task_id,
+            mode="overwrite",
+            processing_config_dict=None,
+            job_id=derived_id,
+        )
+        return derived_id
+
+    async def test_absent_is_reported_for_a_job_the_broker_never_saw(
+        self, coherent_config
+    ):
+        """No saved job is the one conclusive absence."""
+        task_id = str(uuid4())
+        state = await task_queue.inspect_legacy_delivery(
+            task_queue.legacy_job_id(task_id),
+            task_id=task_id,
+            dashboard_id=str(uuid4()),
+        )
+        assert state == "absent"
+
+    async def test_a_matching_job_is_present(self, coherent_config):
+        """A job carrying this upload's five kwargs is present, not mismatch."""
+        queue = task_queue.get_rq_queue()
+        task_id = str(uuid4())
+        dashboard_id = str(uuid4())
+        job_id = self._enqueue_legacy(queue, task_id, dashboard_id)
+        try:
+            state = await task_queue.inspect_legacy_delivery(
+                job_id, task_id=task_id, dashboard_id=dashboard_id
+            )
+            assert state == "present"
+        finally:
+            _drain_owned_jobs(
+                queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
+            )
+
+    async def test_another_task_under_this_id_is_an_identity_mismatch(
+        self, coherent_config
+    ):
+        """The id is only half the identity; the payload must agree too."""
+        queue = task_queue.get_rq_queue()
+        task_id = str(uuid4())
+        dashboard_id = str(uuid4())
+        job_id = self._enqueue_legacy(
+            queue, task_id, dashboard_id, kwarg_task_id=str(uuid4())
+        )
+        try:
+            with pytest.raises(task_queue.AppException) as exc_info:
+                await task_queue.inspect_legacy_delivery(
+                    job_id, task_id=task_id, dashboard_id=dashboard_id
+                )
+            assert exc_info.value.code is ErrorCode.INVALID_TRANSITION
+        finally:
+            _drain_owned_jobs(
+                queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
+            )
+
+    async def test_an_unreachable_broker_is_unavailable_never_absent(
+        self, coherent_config, monkeypatch
+    ):
+        """A broker failure says nothing about the job's existence."""
+        task_id = str(uuid4())
+
+        def unavailable(*_args, **_kwargs):
+            raise redis.exceptions.TimeoutError("read timed out")
+
+        monkeypatch.setattr(task_queue.Job, "fetch", unavailable)
+        state = await task_queue.inspect_legacy_delivery(
+            task_queue.legacy_job_id(task_id),
+            task_id=task_id,
+            dashboard_id=str(uuid4()),
+        )
+        assert state == "unavailable"
+
+
+class TestLegacyDeliveryClassification:
+    """Only a conclusive absence makes a submission failure a definite refusal.
+
+    The seam that owns the derived id is also the only place that knows what was
+    attempted, so it classifies there. A present job, an unavailable broker and a
+    cancellation are all ambiguous: the job may still run, so nothing may be
+    compensated on their account.
+    """
+
+    @staticmethod
+    def _sanitized_failure() -> task_queue.AppException:
+        return task_queue.AppException(
+            code=ErrorCode.FILE_PROCESSING_ERROR,
+            detail=task_queue.ENQUEUE_FAILURE_DETAIL,
+        )
+
+    @staticmethod
+    def _patch_seams(monkeypatch, *, inspection) -> list[dict]:
+        """Patch the submission and the inspection; return the submitted calls."""
+        import mkobi.services.file_processing as file_processing
+
+        submitted: list[dict] = []
+        failure = TestLegacyDeliveryClassification._sanitized_failure()
+
+        async def refuse(_func, *_args, **kwargs):
+            submitted.append(kwargs)
+            raise failure
+
+        async def inspect(_job_id, **_kwargs):
+            outcome = inspection
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        monkeypatch.setattr(file_processing, "enqueue_job", refuse)
+        monkeypatch.setattr(file_processing, "inspect_legacy_delivery", inspect)
+        return submitted
+
+    async def test_absent_is_a_definite_refusal(self, monkeypatch):
+        """The derived id was inspected, found absent, and the error is preserved."""
+        import mkobi.services.file_processing as file_processing
+
+        task_id = uuid4()
+        submitted = self._patch_seams(monkeypatch, inspection="absent")
+
+        with pytest.raises(file_processing.LegacyDeliveryRefused) as exc_info:
+            await file_processing.enqueue_processing_job(
+                file_path="/tmp/legacy.csv",
+                dashboard_id=uuid4(),
+                task_id=task_id,
+            )
+
+        assert exc_info.value.original.code is ErrorCode.FILE_PROCESSING_ERROR
+        assert exc_info.value.original.detail == task_queue.ENQUEUE_FAILURE_DETAIL
+        # The submission carried the derived identity that was then inspected.
+        assert submitted[0]["job_id"] == task_queue.legacy_job_id(str(task_id))
+
+    @pytest.mark.parametrize(
+        "inspection",
+        [
+            pytest.param("present", id="job-is-present"),
+            pytest.param("unavailable", id="broker-unavailable"),
+            pytest.param(
+                task_queue.AppException(
+                    code=ErrorCode.INVALID_TRANSITION,
+                    detail="Legacy delivery identity mismatch",
+                ),
+                id="identity-mismatch",
+            ),
+            pytest.param(
+                redis.exceptions.ConnectionError("broker unreachable"),
+                id="inspection-failure",
+            ),
+        ],
+    )
+    async def test_present_unavailable_and_inspection_failures_are_ambiguous(
+        self, monkeypatch, inspection
+    ):
+        """Nothing but a conclusive absence may be treated as a refusal."""
+        import mkobi.services.file_processing as file_processing
+
+        self._patch_seams(monkeypatch, inspection=inspection)
+
+        with pytest.raises(file_processing.LegacyDeliveryAmbiguous) as exc_info:
+            await file_processing.enqueue_processing_job(
+                file_path="/tmp/legacy.csv",
+                dashboard_id=uuid4(),
+                task_id=uuid4(),
+            )
+
+        assert exc_info.value.original.code is ErrorCode.FILE_PROCESSING_ERROR
+

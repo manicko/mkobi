@@ -104,6 +104,8 @@ def live_db_override(setup_test_database: str) -> Iterator[LiveSession]:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
 
+    from mkobi.db import session as session_module
+
     engine = create_async_engine(setup_test_database, poolclass=NullPool, pool_pre_ping=True)
     maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
@@ -111,9 +113,20 @@ def live_db_override(setup_test_database: str) -> Iterator[LiveSession]:
         async with maker() as session:
             yield session
 
+    # The loopback server answers requests in its own thread on its own event
+    # loop, and a managed query opens the application's *module-level* session
+    # factory rather than the request dependency overridden above. Left alone,
+    # that would cache a pooled engine bound to the server's loop, and every
+    # later test running on the suite's loop would fail with "attached to a
+    # different loop". Point the module-level factory at this unpooled one for
+    # as long as the server lives, exactly as the managed-batch rehearsal does
+    # for its own in-process client.
+    previous_sessionlocal = session_module._SessionLocal
+    session_module._SessionLocal = maker
     try:
         yield override
     finally:
+        session_module._SessionLocal = previous_sessionlocal
         asyncio.run(engine.dispose())
 
 
