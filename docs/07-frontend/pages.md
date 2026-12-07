@@ -36,10 +36,10 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 | Element | Type | Description |
 | --- | --- | --- |
 | Email field | `TextField` | Email input with format validation (Zod: `z.email()`) |
-| Password field | `TextField` | Password input (`type="password"`) |
+| Password field | `TextField` | Password input (`type="password"`); **non-empty** is the only client rule |
 | Login button | `Button` | Submits the form; disabled while loading |
 | Register link | `Link` | Navigates to `/register` |
-| Error alert | `Alert` | Shown on authentication failure |
+| Error alert | `Alert` | Exactly one inline sentence on a failed sign-in; cleared when a field changes |
 
 ### API Endpoints
 
@@ -47,17 +47,17 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 | --- | --- | --- | --- |
 | Login | `POST` | `/api/v1/auth/login` | `{ email, password }` |
 
-**Success response:** `{ access_token, token_type: "bearer", user: { id, email, role, display_name, created_at } }` — token stored in memory (prod) or sessionStorage (dev), user state set immediately, then redirect to `/dashboards`.
+**Success response:** `{ access_token, token_type: "bearer", user: { id, email, role, display_name, created_at, force_password_change } }` — token stored in memory (prod) or sessionStorage (dev), user state set immediately, then a client-side navigation to `/dashboards` (or to `/profile/change-password?force=true` when the flag is set).
 
-**Error responses:** `401` (invalid credentials), `429` (rate limit exceeded).
+**Error responses:** `401` (invalid credentials), `429` (rate limit exceeded), `503` (sign-in temporarily unavailable). The three states render distinct inline copy — invalid credentials, throttled, unavailable — and never a toast, because the request opts out of the interceptor notification.
 
 ### Flow
 
 1. User enters email and password.
-2. Form is validated via Zod (`loginSchema`).
+2. Form is validated via Zod (`loginSchema`): email format, password non-empty.
 3. On submit, `POST /api/v1/auth/login` is called.
-4. On success: token is stored, user profile (including `display_name`) is set in auth state, redirect to `/dashboards`.
-5. On failure: error alert is displayed.
+4. On success: token is stored, user profile (including `display_name`) is set in auth state, and the client navigates to `/dashboards` — or to the forced password change page when the server flags the account.
+5. On failure: one inline error alert. The sentence is the auth error map entry for the served code, else a usable server detail, else the copy for the classified state (invalid credentials / throttled / unavailable). See [Auth Flow → Inline Login Failure Policy](auth-flow.md#inline-login-failure-policy).
 
 ---
 
@@ -71,10 +71,11 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 
 | Element | Type | Description |
 | --- | --- | --- |
-| Email field | `TextField` | Email input with Zod validation (format + domain blocklist) |
+| Email field | `TextField` | Email input with Zod **syntax** validation only — no client-side domain policy |
 | Submit button | `Button` | Submits the registration request |
 | Login link | `Link` | Navigates back to `/login` |
 | Success alert | `Alert` | Shown after successful request submission |
+| Error alert | `Alert` | One inline sentence when the server refuses the request |
 
 ### API Endpoints
 
@@ -82,17 +83,18 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 | --- | --- | --- | --- |
 | Register Request | `POST` | `/api/v1/auth/register-request` | `{ email }` |
 
-**Success response:** `201` `{ message, id }` — request saved in `registration_requests` table with status `pending`.
+**Success response:** `201` `{ id, email, status }` — request saved in `registration_requests` table with status `pending`.
 
-**Error responses:** `422` (email already registered or domain blocklisted), `429` (rate limit exceeded).
+**Error responses:** `422` (the server's coarse refusal — a blocked domain, an existing request and an existing account are deliberately indistinguishable), `429` (rate limit exceeded). The request opts out of the interceptor toast, so the refusal is rendered once, inline.
 
 ### Flow
 
 1. User enters their email address.
-2. Form is validated via Zod (`registerSchema`) — checks format and blocked domains.
+2. Form is validated via Zod (`registerSchema`) — syntax only. Eligibility is decided by the server, so a syntactically valid address is always sent.
 3. On submit, `POST /api/v1/auth/register-request` is called.
 4. On success: success message is shown with a link back to login.
-5. The request awaits admin approval.
+5. On refusal: the served problem sentence is shown inline, without repeating the cause; a failure that carried no problem document shows the form's own retry sentence.
+6. The request awaits admin approval.
 
 ---
 
@@ -111,6 +113,8 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 | Empty state | `Alert` | Shown when user has no dashboard access |
 | Loading spinner | `CircularProgress` | Shown during data fetch |
 | Quick filter | `GridToolbar` | Built-in search/filter via DataGrid toolbar |
+| Error alert | `Alert` | A first-load failure shows one message with a **Retry** action |
+| Stale marker | `Alert` | Shown when a background refresh fails: the last loaded list stays visible, marked with the time of the last successful update |
 
 ### API Endpoints
 
@@ -122,9 +126,10 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 
 1. After login, user is redirected to this page.
 2. `GET /api/v1/dashboards/my` fetches dashboards the user has access to.
-3. Data is displayed in a sortable DataGrid table with short UUID and name columns.
-4. Clicking a row navigates to `/dashboard/:id`.
+3. Data is displayed in a sortable DataGrid table with short UUID and name columns. The name cell is a router link, so a dashboard can be opened with the keyboard as well as by clicking the row.
+4. A failed background refresh keeps the last successful result and marks it out of date instead of replacing the list with an error; only a failure before any success shows the retry alert. Retention is bound to the authenticated session, so a revoked session never leaves the previous list on screen.
 5. If the session expires, the user is redirected to `/login`.
+6. This read opts out of the interceptor toast, so the list's own alert or marker is the only notification.
 
 ---
 
@@ -392,11 +397,11 @@ not show. See
 | --- | --- | --- |
 | Info Alert | `Alert` | Shown in force mode: "Password change is required. Please set a new password to continue." |
 | Current password field | `TextField` | Required; `type="password"` |
-| New password field | `TextField` | Minimum 8 characters (validated via Zod) |
+| New password field | `TextField` | Generated policy: at least 8 characters, at least one letter and one digit, at most 72 UTF-8 bytes |
 | Confirm password field | `TextField` | Must match new password |
 | Change Password button | `Button` | Submits the form |
 | Cancel button | `Button` | Navigates back to `/profile`; disabled in force mode |
-| Error alert | `Alert` | Shown on failure |
+| Error alert | `Alert` | One inline failure; the request opts out of the interceptor toast |
 
 ### Force Mode
 
@@ -405,7 +410,7 @@ When the URL contains `?force=true`, the page enters **force mode**:
 - The Cancel button is disabled (user must change password to proceed)
 - The form fields and validation remain identical to normal mode
 
-Force mode is triggered automatically when the login response or silent refresh returns `force_password_change: true`. The frontend redirects to `/profile/change-password?force=true` using `window.location.href`.
+Force mode is triggered automatically when the sign-in response or the shared identity carries `force_password_change: true`. The redirect is a client-side router transition (`navigate`) from `LoginForm` or from `useAuth`'s watch on the cached identity — not a `window.location.href` reload — so it also covers a page reload whose session was restored from the refresh cookie. See [Auth Flow → Force Password Change Flow](auth-flow.md#force-password-change-flow). The redirect is a convenience: the server refuses every other protected route for a flagged user.
 
 ### API Endpoints
 
@@ -413,14 +418,14 @@ Force mode is triggered automatically when the login response or silent refresh 
 | --- | --- | --- | --- |
 | Change password | `POST` | `/api/v1/auth/change-password` | `{ current_password, new_password, confirm_password }` |
 
-**Success response:** `200` `{ message: "Password changed successfully" }` — redirect to `/profile` with success notification. The `force_password_change` flag is automatically cleared on the backend after a successful change, and **every token the user holds is revoked at the same time**, so the change signs the user out of this session too; a fresh login with the new password is required before `/profile` loads.
+**Success response:** `200` `{ message: "Password changed successfully" }` — the page revokes the local session, shows **one** success toast ("Password changed successfully. Please sign in again with your new password.") and navigates to `/login`. The `force_password_change` flag is cleared on the backend after a successful change, and **every token the user holds is revoked at the same time**, so the change signs the user out of this session too; a fresh login with the new password is required.
 
-**Error responses:** `422` (confirmation mismatch, or new password below the strength floor), `401` (current password incorrect).
+**Error responses:** `422` (confirmation mismatch, or new password outside the generated policy), `401` (current password incorrect). A failure is rendered once, inline; it does not sign the user out.
 
 ### Notes
 
 - **The user is signed out by a password change.** Every token the user holds is revoked, including the one that made the change, so a fresh login with the new password is required. A session established *after* the change works normally.
-- Form validation via Zod (`changePasswordSchema`): current password required, new password min 8 chars, confirmation must match.
+- Form validation via Zod (`changePasswordSchema`): current password required, new password checked against the generated `PASSWORD_POLICY` (8 code points minimum, a letter, a digit, 72 UTF-8 bytes maximum), confirmation must match.
 
 ---
 

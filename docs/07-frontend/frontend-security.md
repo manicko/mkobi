@@ -76,7 +76,8 @@ out and is sent to `/login`. With the opt-in on, the token is restored from
 `sessionStorage` before any refresh attempt.
 
 **Production behavior:**
-- Tokens are held only in a closure variable in `tokenStore.ts`.
+- Tokens are held only in a module-level variable (`memoryToken`) in
+  `shared/auth/tokenStore.ts`.
 - They are never serialized to disk or browser storage.
 - This is the most secure option for a SPA as it mitigates XSS-based token theft.
 
@@ -93,9 +94,21 @@ The Axios request interceptor checks token expiration before every API request:
 1. Decode the JWT payload (base64).
 2. Read the `exp` claim.
 3. If expired: omit the credential for this request only, return `null` (request proceeds without auth header). The remembered token is **not** cleared and subscribers are **not** notified, so the mounted route and its observers stay alive.
-4. The backend returns `401`, which enters the response interceptor's silent refresh; a successful refresh replaces the credential, and a failed refresh clears the session.
+4. The backend returns `401`, which enters the response interceptor's silent refresh; a successful refresh replaces the credential, and a refresh the server refuses as terminal clears the session.
 
-The session is cleared only by explicit logout, a new authenticated session (actor change), a failed refresh, or the identity/login catches.
+The session is cleared only by explicit logout, a new authenticated session (actor change), a credential the server refuses as **terminal** in the refresh path or the identity read, or a failed sign-in attempt. A transient refresh failure keeps the credential.
+
+### Credential Failure Classification
+
+One classification, `classifyIdentityFailure` (`shared/auth/identityFailure.ts`), is shared by the identity query, the manual profile read and the refresh interceptor. It reads the typed problem contract — the `ErrorCode` plus the HTTP status — never a message string:
+
+| Verdict | Signal | Client effect |
+| --- | --- | --- |
+| Superseded | the work belongs to a session revision that is no longer current | the outcome is dropped |
+| Terminal | `AUTHENTICATION_FAILED`, `TOKEN_REVOKED`, `INVALID_TOKEN`, or any `401` without a recognised code | only the current session ends: its credential is removed and its identity publishes the signed-out state |
+| Transient | no response (transport fault, timeout, cancellation), `RATE_LIMIT_EXCEEDED`, `SERVICE_UNAVAILABLE`, any other status | the credential and the cached identity are kept so the caller retries in place |
+
+This is what keeps an outage from looking like a sign-out: an unreadable revocation store answers `503`, which is transient, so no open SPA is mass-redirected to the login screen.
 
 ### Axios Interceptors
 
@@ -106,7 +119,9 @@ The session is cleared only by explicit logout, a new authenticated session (act
 
 **Response interceptor**:
 - On `401` responses (except `skipAuthRefresh`, already-replayed, or login/refresh/logout/register-request/client-errors calls): attempts one silent refresh, then replays the request once.
-- On a failed refresh: removes the token, displays toast error ("Session expired. Please login again."), and redirects to `/login`.
+- On a **terminal** refresh failure: removes the token, displays the single session-expired toast ("Session expired. Please login again."), and performs a full-page navigation to `/login`.
+- On a **transient** refresh failure: keeps the token, raises no refresh-path notification, and rethrows so the caller retries the same session.
+- Other failures raise one toast for the requesting call site — or none at all when that call site owns its own message and opted out with `skipErrorToast`; a `429` is never toasted (see [Notification ownership](#notification-ownership)).
 
 ### Token Refresh
 
@@ -119,11 +134,12 @@ The frontend implements an automatic cookie-based token refresh mechanism:
 1. The first `401` for a session revision starts the refresh and stores its result against that revision.
 2. Later `401`s that captured the same revision await that same refresh instead of starting another; a request on any other revision cannot share it.
 3. On success: the new access token is stored and each awaiting request is replayed once.
-4. On failure: the token is removed, an error toast is shown, and the user is redirected to `/login`.
+4. On a terminal failure: the token is removed, the session-expired toast is shown, and the browser navigates to `/login`.
+5. On a transient failure: the waiters reject but the credential is kept, so each retry stays inside the same session.
 
 This prevents race conditions where multiple concurrent requests could trigger duplicate refresh calls.
 
-**Logout:** The logout flow calls `POST /api/v1/auth/logout` (which clears the refresh cookie on the backend), then clears the in-memory access token on the frontend, and redirects to `/login`.
+**Logout:** The logout flow revokes the local session first (the revision advances, the stored access token is cleared, identity is published as signed out), then calls `POST /api/v1/auth/logout` with the credential captured before that revocation — which clears the refresh cookie on the backend — and navigates to `/login` without waiting for the remote call.
 
 ---
 
@@ -198,8 +214,9 @@ The backend enforces:
 Two components enforce access control at the route level:
 
 **`ProtectedRoute`** (`shared/components/ProtectedRoute.tsx`):
-- Redirects unauthenticated users to `/login`.
-- Shows a loading spinner while auth state is being determined.
+- Shows a loading spinner while the identity is being resolved.
+- On a recoverable first identity failure, shows a warning alert with a **Try again** action instead of redirecting; the visitor is neither signed in nor signed out.
+- Redirects to `/login` when no access token is present, preserving the intended destination.
 
 **`RoleBasedAccess`** (`shared/components/RoleBasedAccess.tsx`):
 - Renders children only if the user's role is in the allowed list.
@@ -227,11 +244,22 @@ Individual UI elements are conditionally rendered based on role:
 
 ---
 
-### Silent Refresh Force Redirect
+## Forced Password Change Redirect
 
-On app mount, when the silent refresh `useEffect` fetches the user profile, it checks `profile.force_password_change`. If `true`, the frontend immediately redirects via `window.location.href` to `/profile/change-password?force=true`. This ensures that users with forced password changes cannot access any page until they update their password, even across page refreshes.
+The forced redirect is a client-side router transition (`navigate`), never a page load. `useAuth` watches the single cached identity and moves to `/profile/change-password?force=true` when `user.force_password_change` is `true`; `LoginForm` does the same from the sign-in response. Because the redirect is driven by the cached identity rather than by one fetch callback, it also covers a reload whose session was restored from the refresh cookie, and it fires once per identity state rather than once per mounted component.
 
-> **Note:** The `window.location.href` approach (instead of React Router's `navigate()`) is used because the silent refresh runs inside a `useEffect` and the redirect must happen outside the React rendering cycle to avoid stale state issues.
+The redirect is a convenience. The flag is enforced server-side: every protected route answers `403 PERMISSION_DENIED` for a flagged user except the change-password, refresh, logout and `GET /auth/me` allow-list, so the requirement cannot be bypassed by reaching a page directly. `window.location.href` is reserved for the one terminal session-expired navigation; a forced password change never reloads the SPA.
+
+---
+
+## Notification Ownership
+
+Each operation has exactly one notification owner. The response interceptor toasts any failed request that did not ask it not to, so a surface that renders its own message opts out per request with `skipErrorToast` — sign-in, registration, identity reads, password change, account deletion, admin commands, the log read, and the dashboard list and detail reads. Background reads that render no local error (the admin lists, the filter-value read) keep the interceptor notification.
+
+For credentials this has two security-relevant consequences:
+
+- A transient identity failure is a local recovery state, not a toast. `ProtectedRoute` offers a retry instead of redirecting a visitor whose session cannot be verified, and it never treats that state as signed out.
+- A retained result is never displayed over authoritative data loss. The stale marker used by the dashboard list, log viewer and profile page appears only for a retryable failure; an authentication rejection, a withdrawn permission or a missing resource hides the protected data instead of leaving it on screen.
 
 ---
 
@@ -242,23 +270,15 @@ Email validation is applied on both frontend and backend:
 ### Frontend (Zod)
 
 ```typescript
-// Login: format check only
-email: z.string().email('Invalid email format')
-
-// Registration: format + domain blocklist
-email: z.string()
-  .email('Invalid email format')
-  .refine((email) => {
-    const domain = email.split('@')[1]
-    return domain && !BLOCKED_DOMAINS.includes(domain)
-  }, 'This email domain is not allowed')
+// Login and registration: format check only
+email: z.email({ error: 'Invalid email format' })
 ```
 
-Blocked domains are defined in `shared/types/formSchemas.ts`: `tempmail.com`, `throwaway.email`.
+The client has no copy of the blocked-domain list. Eligibility is server policy that depends on deployment configuration and on case normalisation, so a local copy would refuse a valid address before the server considered it. The login password field imposes a non-empty minimum only; length and complexity policy belong to the server.
 
 ### Backend (Pydantic)
 
-The backend independently validates email format and checks the domain against `EmailSettings.blocked_domains` (override with `EMAIL__BLOCKED_DOMAINS`). Frontend validation is a UX convenience; backend validation is the security boundary.
+The backend independently validates email format and checks the domain against `EmailSettings.blocked_domains` (override with `EMAIL__BLOCKED_DOMAINS`), lower-casing the domain before the comparison. Frontend validation is a UX convenience; backend validation is the security boundary. Every eligibility refusal — blocked domain, existing request, existing account — answers with the same coarse problem sentence, so the client cannot be used to discover account existence or deployment policy.
 
 ---
 
