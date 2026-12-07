@@ -296,10 +296,22 @@ new setting. Reclaimed, busy and unsafe entries are counted separately and publi
 the existing reconciler health component (see
 [Health API](../05-health/health-api.md#21-the-stale_processing_reconciler-component)).
 
+The cursor is a filename comparison, not a timestamp: it is stable while files are being
+created and unlinked around it, and a page that finds nothing resumes from the same
+point on the next tick. Under sustained churn the per-batch lock count therefore returns
+to the set of active batches plus a bounded backlog — at most one inspected page per
+tick, drained across ticks in cursor order. Nothing is reclaimed by hand: a crash after
+namespace removal leaves exactly one entry that the next eligible pass reclaims, and an
+eligible entry that a holder still owns is left for a later pass (counted as `busy`, not
+`unsafe`).
+
 **Coordinated pause and rollback.** Because a process that opens a per-batch lock
 outside the locator guard could split mutex identity with this scheme, rollout and
 rollback both require a coordinated pause of **all** application, worker and reconciler
-instances. The retirement pass is bounded, so a rollback cannot leave a long tick.
+instances: stop every instance, deploy (or revert) the image, then start every instance
+again. The retirement pass is bounded, so a rollback cannot leave a long tick, and the
+lock directory needs no manual cleanup — a leftover is either reclaimed by an eligible
+pass or retained while a holder or an unproven identity says it must be.
 
 ## What the Sweep Cannot Reach
 
@@ -343,23 +355,31 @@ The function returns a `CleanupResult`; it does not return a bare count.
 The `app_data` volume persists across container restarts, so stale files accumulate
 until one of these mechanisms reaches them.
 
-### Deferred: no ceiling on the artefact area's size
+### Retention is age-bounded; admission is reserve-bounded
 
-The artefact area is bounded **by age only** — `STALE_FILE_THRESHOLD_HOURS` decides when a
-file is removed, and nothing in the application caps how much disk the directory may
-consume or how many artefacts may be in flight at once. That remains true, and no ceiling
-is documented here because none has been chosen.
+Reclamation is bounded **by age only** — `STALE_FILE_THRESHOLD_HOURS` decides when a
+file is removed, and nothing in the application caps how much the directory may retain
+in total. There is **no chosen cumulative ceiling** on the artefact area, and none is
+documented here because none exists.
 
-Bounding the area was **deferred, not dropped**: it is owned by **phase 10** under
+Bounding that total was **deferred, not dropped**: it is owned by **plan 10** under
 **C06-04** (volume layout, disk budget, backup story and alerting), whose budget is the
-hard input a ceiling would need. A number written before that budget exists would be a
-guess presented as a bound.
+hard input a cumulative ceiling would need. A number written before that budget exists
+would be a guess presented as a bound.
+
+Admission, by contrast, **is** bounded today — see the next section. It is worth
+stating the two apart so neither is read as the other: *what may be added* holds a
+free-space reserve and refuses below it; *what is already retained* is reclaimed on a
+clock, with no separate size cap.
 
 ### Upload admission holds a free-space reserve
 
 Admission is bounded even though reclamation is not. When `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
 (`upload.data_volume_reserve_bytes`) is positive, every staging writer refuses work the
-volume cannot hold while leaving that reserve free:
+volume cannot hold while leaving that reserve free. `0` disables enforcement and
+reproduces the previous per-file-only behaviour; a positive value is the operations
+reserve, and the number itself comes from the deployment budget (plan 10's volume
+budget, `C06-04`) rather than from this document.
 
 - the legacy upload route checks the declared part length before the staging
   partial is created, and a part that carries no length is checked against the
@@ -375,14 +395,24 @@ volume cannot hold while leaving that reserve free:
   so an exhausted volume fails the batch with the same retryable code instead of
   disturbing the previously published generation;
 - the refusal is the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem with a
-  finite `Retry-After`, and it leaves no retained partial (and, on the legacy
-  route, no accepted row). A retry after space is freed needs no manual repair.
+  finite `Retry-After`, and it leaves no retained partial, no accepted row and no
+  accepted member. A retry after space is freed needs no manual repair.
+  Classification is by the storage condition, not by the errno text: a busy volume
+  lock and a filesystem-reported `ENOSPC` map to the same capacity problem, so a
+  temporary storage condition is never reported as a generic `500`.
+
+The last decision is visible: `/health/detailed` publishes the observed free
+bytes, required bytes, effective reserve and cumulative refusal count under the
+existing `stale_processing_reconciler` component (see [Health API → The capacity
+observation](../05-health/health-api.md#the-capacity-observation)). A refusal
+therefore leaves a readable trace — a rising refusal count beside the byte
+accounting — instead of only a log line.
 
 The per-file byte limit, the per-member and per-batch managed limits, the upload
 rate limit and the format checks are unchanged: the reserve is additive to them,
 and with the setting at `0` only those quotas and the raw available space bound
-a write. This bounds *what admission may add*; the directory's own size is still
-unmanaged, which is why C06-04 remains the owner of a real ceiling.
+a write. This bounds *what admission may add*; the directory's cumulative size is
+still unmanaged, which is why plan 10 remains the owner of a retention ceiling.
 
 ## Retired Helpers
 

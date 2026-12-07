@@ -45,6 +45,7 @@ from mkobi.models.enums import (
     ReconcilerLeaseState,
 )
 from mkobi.models.error_response import ErrorResponse
+from mkobi.utils import staging_capacity
 from mkobi.utils.exceptions import get_error_title
 from mkobi.db.session import get_session
 from mkobi.db.starter import (
@@ -581,12 +582,28 @@ def create_app() -> FastAPI:
         # visible as lease_state "unprotected". This component never changes the
         # overall status - the production healthcheck and nginx gate on /health,
         # which must keep meaning "database reachable".
+        #
+        # The staging-capacity observation rides this same component, in its own
+        # sub-record: it is process-wide state the request path overwrites on
+        # every admission decision, so it is present before the reconciler has
+        # started and does not need a component of its own (the component set is
+        # pinned by tests and by the operator contract). It is kept apart from the
+        # delivery and lock counters below: those count settlement and retirement
+        # events, these describe one admission decision.
+        capacity_view = staging_capacity.capacity_observation()
+        capacity_component = {
+            "observed_free_bytes": capacity_view.observed_free_bytes,
+            "last_required_bytes": capacity_view.last_required_bytes,
+            "effective_reserve_bytes": capacity_view.effective_reserve_bytes,
+            "refusal_count": capacity_view.refusal_count,
+        }
         status_snapshot = getattr(request.app.state, "reconciler_status", None)
         if status_snapshot is None:
             components["stale_processing_reconciler"] = {
                 "status": HealthStatus.NOT_STARTED.value,
                 "lease_state": ReconcilerLeaseState.UNKNOWN.value,
                 "last_success_at": None,
+                "capacity": capacity_component,
             }
         else:
             last_success = status_snapshot.last_success_at
@@ -617,6 +634,9 @@ def create_app() -> FastAPI:
                 "locks_reclaimed_count": status_snapshot.locks_reclaimed_count,
                 "locks_busy_count": status_snapshot.locks_busy_count,
                 "locks_unsafe_count": status_snapshot.locks_unsafe_count,
+                # The staging-capacity observation: the last admission decision's
+                # byte accounting plus this process's refusal total.
+                "capacity": capacity_component,
             }
 
         # Publish the deployment-wide aggregate heartbeat beside the local

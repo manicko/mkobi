@@ -62,6 +62,18 @@ Content-Type: multipart/form-data
 - **Character Support:** UTF-8 encoding with full Cyrillic and Latin character support. All string data is stored and rendered in Unicode without restrictions.
 - **Date Format:** Input dates are parsed according to `processing_config.settings.date_format`. Standard user-facing display format is `dd/mm/yyyy`.
 - Rate limiting is enforced on upload endpoints
+- **Staging free-space reserve.** When `UPLOAD__DATA_VOLUME_RESERVE_BYTES` is positive, an upload
+  the staging volume cannot hold **above that reserve** is refused before the staging
+  partial exists, with the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and a
+  finite `Retry-After`; no temporary partial and no accepted row are left behind. The
+  same contract covers every managed member (no partial, no accepted member) and the
+  managed worker's intermediates (the previous published generation is preserved). A
+  part that declares no length is reserved at the per-file ceiling, so an unknown-length
+  stream cannot consume the reserve either. `/health/detailed` publishes the last
+  decision's observed free bytes, required bytes, effective reserve and cumulative
+  refusal count under the existing `stale_processing_reconciler` component (see
+  [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation)),
+  which is how an operator distinguishes capacity pressure from a hard failure.
 - Maximum file size is enforced on the backend, including cumulative byte tracking during streaming writes (applies even when the client does not provide `Content-Length`). The ceiling comes from configuration (`UploadSettings.max_file_size_mb`, default 100 MB), not a literal in the loader, and it applies to the **decompressed** stream for `.csv.gz`: the gzip member is measured through `gzip.open` in bounded chunks and the read aborts the moment it passes the budget, so a small gzip of a multi-gigabyte CSV is rejected rather than fully expanded by the reader. The default value is unchanged.
 - The input file is **removed on every terminal state** — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule)
 
@@ -248,7 +260,7 @@ out is reported as in-progress rather than failed.
 | `FILE_PROCESSING_ERROR` | In the worker: an encoding fault, or a CSV read/parse fault. On the **upload** path, separately: the job could not be submitted to RQ |
 | `FILE_TOO_LARGE` | The file — the **decompressed** stream for `.csv.gz` — exceeds the configured ceiling |
 | `INVALID_FILE_TYPE` | The detected MIME type is not one of `MimeTypeEnum`'s members. On the **upload** path this is an admission refusal (`415`); in the **worker** it is a malformed archive or a path ending `.gz` over non-gzip bytes, refused by the loader's reader boundary |
-| `UPLOAD_STORAGE_UNAVAILABLE` | The staging volume cannot currently accept the declared bytes above the configured free-space reserve. The refusal is **retryable**: wait for the finite `Retry-After` interval before retrying, and no partial file or accepted row is left behind |
+| `UPLOAD_STORAGE_UNAVAILABLE` | The staging volume cannot currently accept the declared bytes above the configured free-space reserve (`UPLOAD__DATA_VOLUME_RESERVE_BYTES`; `0` disables the check). The refusal is **retryable**: wait for the finite `Retry-After` interval before retrying, and no partial file, accepted row or accepted member is left behind. A busy volume lock and a filesystem-reported `ENOSPC` answer the same code, so a temporary storage condition is never reported as a generic failure. The last decision is visible on `/health/detailed` (`stale_processing_reconciler.capacity`: observed free, required, reserve and refusal count) — see [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation) |
 | `PROCESSING_IN_PROGRESS` | Another rebuild holds this dashboard's exclusion and the wait timed out |
 | `PROCESSING_EMPTY_SELECTION` | The aggregation produced no records for one or more dashboard graphs, or the dashboard has no graphs at all (a graph-less dashboard). The run is failed **before** either clear, so the previous aggregate rows and filter values are preserved |
 | `PROCESSING_FAILED` | Anything else |

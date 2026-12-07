@@ -40,6 +40,16 @@ Async callers
 and ``async_require_capacity`` run the blocking acquisition and the disk probe in
 a worker thread so the event loop is never stalled.
 
+Observability
+-------------
+The last probe's byte accounting and a cumulative refusal count are kept in one
+fixed-size, lock-protected record (:func:`capacity_observation`). The request
+path overwrites it on every admission decision, so an operator can read the
+current pressure from ``/health/detailed`` without a metrics exporter. The record
+is deliberately a last-value snapshot, never an event history: a long-lived
+process accumulates nothing from the request path. It is per process, like every
+other counter that endpoint publishes.
+
 Import cycle
 ------------
 This module must not import :mod:`mkobi.config` at module scope: ``mkobi.config``
@@ -173,6 +183,71 @@ def lock_file_path(root: str | Path) -> Path:
     return Path(root) / VOLUME_LOCK_FILE_NAME
 
 
+@dataclass(frozen=True)
+class CapacityObservation:
+    """The latest admission observation and the cumulative refusal count.
+
+    A fixed-size record: the byte accounting of the most recent probe plus a
+    monotone refusal counter. The request path replaces the whole record on every
+    admission decision, so the process keeps no per-event history.
+
+    Attributes:
+        observed_free_bytes: Free bytes seen by the most recent probe, or ``None``
+            before the first observation in this process.
+        last_required_bytes: Bytes the most recent probe reserved, or ``None``.
+        effective_reserve_bytes: The reserve the most recent probe applied, or
+            ``None``.
+        refusal_count: Capacity refusals this process has raised since it
+            started. Cumulative; a successful admission never resets it.
+    """
+
+    observed_free_bytes: int | None = None
+    last_required_bytes: int | None = None
+    effective_reserve_bytes: int | None = None
+    refusal_count: int = 0
+
+
+# The process-wide observation record. Replaced as a whole under the guard, so a
+# reader sees one complete observation and never a half-updated mixture of two.
+_OBSERVATION_GUARD = threading.Lock()
+_observation = CapacityObservation()
+
+
+def capacity_observation() -> CapacityObservation:
+    """Return the process-wide capacity snapshot for the health surface.
+
+    Returns:
+        CapacityObservation: The latest observed byte accounting and the
+            cumulative refusal count.
+    """
+    with _OBSERVATION_GUARD:
+        return _observation
+
+
+def _record_capacity_observation(snapshot: CapacitySnapshot) -> None:
+    """Publish one probe's byte accounting, leaving the refusal count untouched."""
+    global _observation
+    with _OBSERVATION_GUARD:
+        _observation = CapacityObservation(
+            observed_free_bytes=snapshot.available_bytes,
+            last_required_bytes=snapshot.required_bytes,
+            effective_reserve_bytes=snapshot.reserve_bytes,
+            refusal_count=_observation.refusal_count,
+        )
+
+
+def _record_capacity_refusal() -> None:
+    """Count one capacity refusal; the byte fields keep the last observation."""
+    global _observation
+    with _OBSERVATION_GUARD:
+        _observation = CapacityObservation(
+            observed_free_bytes=_observation.observed_free_bytes,
+            last_required_bytes=_observation.last_required_bytes,
+            effective_reserve_bytes=_observation.effective_reserve_bytes,
+            refusal_count=_observation.refusal_count + 1,
+        )
+
+
 def storage_unavailable_error(
     reason: str, *, retry_after_seconds: int = RETRY_AFTER_SECONDS
 ) -> AppException:
@@ -184,6 +259,11 @@ def storage_unavailable_error(
     instead of from a probe answers with exactly the code the routes publish, so
     a temporary storage condition is never reported as a generic fault.
 
+    The refusal is counted here because this is the one place every capacity
+    refusal is built: it covers the preflight probe, a filesystem-reported
+    exhaustion and a busy volume lock alike, and therefore keeps the published
+    ``refusal_count`` honest without instrumenting each call site.
+
     Args:
         reason: A path-free, content-free sentence fragment naming why the write
             cannot be admitted (a byte-count accounting or a filesystem verdict).
@@ -193,6 +273,7 @@ def storage_unavailable_error(
         AppException: ``UPLOAD_STORAGE_UNAVAILABLE`` (HTTP 503) carrying a
             ``Retry-After`` header.
     """
+    _record_capacity_refusal()
     return AppException(
         code=ErrorCode.UPLOAD_STORAGE_UNAVAILABLE,
         detail=(
@@ -249,6 +330,9 @@ def require_capacity(
         required_bytes=required_bytes,
         reserve_bytes=reserve_bytes,
     )
+    # Publish the accounting of every decision, admitted or refused, so the health
+    # surface always shows the numbers the last admission actually saw.
+    _record_capacity_observation(snapshot)
     if not snapshot.has_capacity:
         logger.warning(
             "Staging volume below reserve: available=%d required=%d reserve=%d "
@@ -475,6 +559,7 @@ async def async_require_capacity(
 
 
 __all__ = [
+    "CapacityObservation",
     "CapacitySnapshot",
     "DEFAULT_LOCK_POLL_SECONDS",
     "DEFAULT_LOCK_TIMEOUT_SECONDS",
@@ -484,6 +569,7 @@ __all__ = [
     "async_require_capacity",
     "async_volume_lock",
     "available_bytes",
+    "capacity_observation",
     "configured_reserve_bytes",
     "is_storage_exhausted",
     "lock_file_path",

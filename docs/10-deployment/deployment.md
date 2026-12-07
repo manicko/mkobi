@@ -449,14 +449,17 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/d
 
 Before a live managed import, verify the operational preflight the overlay
 cannot express: the disk-backed `app_data` volume needs **at least 4 GiB free**
-(`minimum_free_bytes_before_live_run = 4294967296`). Both multipart admission
-paths (the legacy `/upload/{dashboard_id}` route and the managed member upload)
-now run this free-space preflight themselves: they measure the filesystem that
-holds the configured upload directory and refuse with an RFC 9457
-`507 INSUFFICIENT_STORAGE` problem when free space is below the reserve. The
-reserve is configurable through `UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default
-`4294967296`, i.e. 4 GiB; `0` disables it). The final production number remains
-gated on plan 06 (artifact ceiling) and plan 11 (measured amplification).
+(`minimum_free_bytes_before_live_run = 4294967296`). That figure is the sizing
+target for the approved full import. What admission enforces is the staging
+reserve: with `UPLOAD__DATA_VOLUME_RESERVE_BYTES` (`upload.data_volume_reserve_bytes`,
+default `4294967296`, i.e. 4 GiB; `0` disables it) positive, the legacy upload
+route, every managed member and the managed worker refuse any write that would
+consume the reserve, answering the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE`
+problem with a finite `Retry-After` and leaving no partial, accepted row or
+accepted member. Capacity refusal is owned by plan 06 (the ingestion-artifacts
+worktree); the volume sizing and the reserve's derivation remain plan 10's volume
+budget. The final production reserve number remains gated on plan 06 (artifact
+ceiling) and plan 11 (measured amplification).
 
 The overlay keeps the manifest's approved `infrastructure_overrides.api.tmpdir`
 (`/app/data/tmp_uploads`) as the app `TMPDIR`, so this profile spools request
@@ -834,7 +837,7 @@ This is configured in both `docker/docker-compose.yml` and `docker/docker-compos
 | Volume | Container Path | Purpose | Backup | Retention | Budget |
 |--------|---------------|---------|--------|-----------|--------|
 | `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals inside a verified recovery set, **daily** (`.\Makefile.ps1 backup --target production --offhost <mount>`; omit `--target` in development) | per `prune-backups` (7 days, newest verified set always kept) | bounded by the database, not the 50 GiB artefact budget |
-| `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GiB** artefact-and-log operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GiB figure; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
+| `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GiB** artefact-and-log operating budget, a **declared** budget; admission enforces a configurable **4 GiB** free-space reserve (`UPLOAD__DATA_VOLUME_RESERVE_BYTES`), not the 50 GiB figure; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
 | `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot inside the same verified recovery set (`.\Makefile.ps1 backup --target production --offhost <mount>`) | per `prune-backups` (7 days, newest verified set always kept) | small; RQ registries and the lease marker |
 | `redis8_data` | `/data` | Task queue + reconciler lease (dev broker, task 242) | No (dev scratch) | n/a | small; recreated on a dev reset |
 
@@ -1196,12 +1199,13 @@ stack and confirm the restored `alembic_version` before re-enabling traffic.
 ### Artefact and log volume budget
 
 The `app_data` artefact-and-log volume carries a **50 GiB** operating budget. It
-is a **declared operating budget**, not a per-request admission ceiling: the
-upload free-space preflight enforces a configurable reserve (default **4 GiB**),
-never the 50 GiB figure itself. Retention is **temporary files 24 hours** and
-**processing logs 90 days** (the `logs_retention_days` setting). The figure is
-ruled (`DP-10-7` / `DP-11-H`, Product Owner, 2026-10-03); this is the derivation
-it is bound to, published beside it:
+is a **declared operating budget**, not a per-request admission ceiling: admission
+enforces a configurable staging reserve (`UPLOAD__DATA_VOLUME_RESERVE_BYTES`,
+default **4 GiB**; `0` disables it), never the 50 GiB figure itself. Retention is
+**temporary files 24 hours** and **processing logs 90 days** (the
+`logs_retention_days` setting). The figure is ruled (`DP-10-7` / `DP-11-H`,
+Product Owner, 2026-10-03); this is the derivation it is bound to, published beside
+it:
 
 - **Processing logs (90-day retention, the dominant reclaimed term).** The log
   ceiling is expressed as rotating **file** handlers only when an operator
@@ -1228,9 +1232,9 @@ it is bound to, published beside it:
   not the disk budget.
 - **Headroom.** The 50 GiB figure is a conservative operating budget with
   headroom above the sum of the retained terms as configured today. It is a
-  **declared** budget, not an accounting balance: the admission preflight
-  enforces only the free-space reserve, so an operator sizing this volume must
-  not treat the 50 GiB figure as an admission-bounded ceiling.
+  **declared** budget, not an accounting balance: admission enforces only the
+  staging reserve, so an operator sizing this volume must not treat the 50 GiB
+  figure as an admission-bounded ceiling.
 
 **Corrected arithmetic.** The original derivation added an unconditional 240 MB
 for four rotating handlers. The shipped configuration installs none, so the
@@ -1243,18 +1247,23 @@ difference does not move the published figure — it moves the derivation. The
 50 GiB ruling stands either way.
 
 The budget is a ruling revised only if this derivation contradicts it; today it
-does not. **The 50 GiB operating budget is not enforced as a per-request
-ceiling.** What *is* enforced is the free-space preflight: `services/storage_budget.py`
-measures the filesystem that holds the configured upload directory (the
-`app_data` volume in the shipped topology) and refuses admission with an RFC 9457
-`507 INSUFFICIENT_STORAGE` problem when free space is below
-`UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default `4294967296` bytes, i.e. 4 GiB;
-`0` disables the reserve). Both the legacy single-file route and the managed
-member upload call it at **route admission** — after FastAPI/Starlette has parsed
-and spooled the multipart body to `TMPDIR`, and before the accepted file is
-admitted into the upload directory. It is therefore an application admission
-floor, not a guard on the body spool. The final production reserve is gated on
-plan 06 (artifact ceiling) and plan 11 (measured amplification).
+does not. **Two separate statements must not be conflated.** (1) The 50 GiB
+*operating* budget is **declared, not enforced**: no code sums `app_data` against
+it, and sizing that volume is plan 10's volume-budget work (`C06-04`).
+(2) *Admission* against free space **is** enforced: `utils/staging_capacity.py`
+probes the staging volume and refuses any legacy upload, managed member or worker
+intermediate that would consume the
+`UPLOAD__DATA_VOLUME_RESERVE_BYTES` reserve (default `4294967296` bytes, i.e.
+4 GiB; `0` disables it), under a cross-process lock, with the retryable `503`
+`UPLOAD_STORAGE_UNAVAILABLE` problem and a finite `Retry-After`. The check runs at
+**route admission** — after FastAPI/Starlette has parsed and spooled the multipart
+body to `TMPDIR`, and before the accepted file is admitted into the upload
+directory — so it is an application admission floor, not a guard on the body
+spool. That capacity refusal is plan 06's (`ART-204`, the ingestion-artifacts
+worktree); the reserve *value* and the volume sizing remain plan 10's. The final
+production reserve is gated on plan 06 (artifact ceiling) and plan 11 (measured
+amplification). So "nothing admits against the 50 GiB figure" is still true,
+while "nothing enforces capacity at all" is not.
 
 ### Package artefact (installed release gate)
 
@@ -1377,7 +1386,10 @@ Architecture rather than restated, so the register cannot drift from them.
 | Connection budget | `max_connections=100` with `superuser_reserved_connections=3` declared on `db`; shipped 1 app + 1 worker topology requires **72** and leaves **25** spare of **97** application capacity | **By reference** — [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) (owns the engine census) and [Store Connection Ceiling](../06-backend/architecture.md#store-connection-ceiling-prf-9) (owns the declared ceiling). Enforced by `.ai/tools/verify_deployment_config.py` |
 | Loader ceiling (memory) | `.csv.gz` peak ~192–195 MB at 400,000 × 6; worker ceiling 512 MiB | [Loader Memory Ceiling](../06-backend/architecture.md#loader-memory-ceiling-and-csvgz-expansion-prf-8) (`PRF-8`) |
 | Worker ceiling | one replica, 512 MiB / 0.5 CPU; no job timeout / result TTL / burst; throughput unbounded | [Worker Topology](../06-backend/architecture.md#worker-topology-and-throughput-ceiling-prf-7) (`PRF-7`) |
-| Artefact-and-log budget | **50 GiB** operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GiB figure; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
+| Artefact-and-log budget | **50 GiB** operating budget, a **declared** budget; admission enforces a configurable **4 GiB** free-space reserve, not the 50 GiB figure; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
+| Application staging reserve | `UPLOAD__DATA_VOLUME_RESERVE_BYTES`, default `4294967296` (4 GiB); `0` disables. A positive value refuses any write that would consume it with `503` `UPLOAD_STORAGE_UNAVAILABLE` + finite `Retry-After` | Refusal owned by plan 06 (`ART-204`); value and volume sizing owned by plan 10's volume budget |
+| Managed intermediates | Bounded by the frozen `MAX_INTERMEDIATE_BYTES` per admitted batch, preflighted against the same reserve before preparation | Bound snapshotted per batch ([Import capacity](#b07-managed-import-profile)); refusal owned by plan 06, sizing by plan 10 |
+| Parser spool | a **256 MiB** tmpfs (`SPOOL_TMPFS_SIZE_BYTES`, default `268435456`) verified at startup against `spool_parser_slots × (max_file_size_mb + framing)`; the B07 overlay spools onto `app_data` instead | `docker/docker-compose.yml`, `UploadSettings.validate_spool_capacity` |
 | Database durability | RPO **24 h** / RTO **4 h**, daily verified off-host set; rehearsed restore is the gate and `backup-age-check` alarms on staleness | [Backup and Restore](#backup-and-restore) above |
 
 **Per-tier memory and CPU limits** (`deploy.resources`, from
@@ -1422,6 +1434,14 @@ exporter collects; it ships **no alert rule and no receiver**. Alerting is
 **operator-gated**: the deployment owner wires the scrape job and alerts on
 `mkobi_metrics_scrape_up == 0` (source unavailable) and on the queue depth or
 oldest-job age thresholds agreed for the environment.
+
+**Capacity observation.** The staging-capacity signal is a **pull surface, not a
+scraped series**: it is readable per process on `GET /health/detailed` under the
+`stale_processing_reconciler` component (see [Health API → The capacity
+observation](../05-health/health-api.md#the-capacity-observation)). Pool
+utilisation and per-tier memory headroom remain measured-at-a-point values or
+configured limits rather than exported series; no exporter in this tree
+publishes them.
 
 ### Health Checks
 

@@ -303,3 +303,155 @@ async def test_async_require_capacity_offloads_the_probe(
     with pytest.raises(AppException) as raised:
         await capacity.async_require_capacity(tmp_path, 20, 0)
     assert raised.value.code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
+
+
+class TestCapacityObservation:
+    """The process-wide operability snapshot: last decision plus refusals.
+
+    ``/health/detailed`` publishes this record under the existing reconciler
+    component, so the request path is what keeps it current. These cases pin the
+    observable contract: every probe publishes its own byte accounting, every
+    refusal is counted exactly once, the record never accumulates per-event
+    history, and a reader never sees a half-updated record while writers run.
+    """
+
+    def test_success_publishes_the_decision_without_counting_a_refusal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = capacity.capacity_observation()
+        _patch_free(monkeypatch, 1000)
+
+        capacity.require_capacity(tmp_path, 600, 300)
+
+        after = capacity.capacity_observation()
+        assert after.observed_free_bytes == 1000
+        assert after.last_required_bytes == 600
+        assert after.effective_reserve_bytes == 300
+        assert after.refusal_count == before.refusal_count
+
+    def test_refusal_publishes_the_decision_and_counts_the_refusal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = capacity.capacity_observation()
+        _patch_free(monkeypatch, 1000)
+
+        with pytest.raises(AppException):
+            capacity.require_capacity(tmp_path, 1001, 300)
+
+        after = capacity.capacity_observation()
+        assert after.observed_free_bytes == 1000
+        assert after.last_required_bytes == 1001
+        assert after.effective_reserve_bytes == 300
+        assert after.refusal_count == before.refusal_count + 1
+
+    def test_a_refusal_off_the_probe_is_counted_without_inventing_bytes(self) -> None:
+        """A busy lock or an ``ENOSPC`` refusal counts, and never fakes a probe."""
+        before = capacity.capacity_observation()
+
+        with pytest.raises(AppException):
+            raise capacity.storage_unavailable_error(
+                "the staging volume is out of space"
+            )
+
+        after = capacity.capacity_observation()
+        assert after.refusal_count == before.refusal_count + 1
+        assert after.observed_free_bytes == before.observed_free_bytes
+        assert after.last_required_bytes == before.last_required_bytes
+        assert after.effective_reserve_bytes == before.effective_reserve_bytes
+
+    def test_the_snapshot_keeps_only_the_latest_observation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Repeated probes leave one record, not a history that can grow."""
+        state = {"free": 0}
+        monkeypatch.setattr(
+            capacity.shutil,
+            "disk_usage",
+            lambda _path: SimpleNamespace(
+                total=state["free"], used=0, free=state["free"]
+            ),
+        )
+
+        for index in range(200):
+            state["free"] = 10_000 + index
+            capacity.require_capacity(tmp_path, index, 7)
+
+        after = capacity.capacity_observation()
+        assert after.observed_free_bytes == 10_199
+        assert after.last_required_bytes == 199
+        assert after.effective_reserve_bytes == 7
+        # A fixed-size record: the documented fields and nothing that grows.
+        assert set(vars(after)) == {
+            "observed_free_bytes",
+            "last_required_bytes",
+            "effective_reserve_bytes",
+            "refusal_count",
+        }
+
+    def test_readers_never_observe_a_torn_record(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A concurrent reader sees one complete observation, never a mixture."""
+        state = {"free": 7_000_000}
+        monkeypatch.setattr(
+            capacity.shutil,
+            "disk_usage",
+            lambda _path: SimpleNamespace(
+                total=state["free"], used=0, free=state["free"]
+            ),
+        )
+        # Establish one complete baseline triple, then one competing triple.
+        capacity.require_capacity(tmp_path, 1, 2)
+        state["free"] = 8_000_000
+        capacity.require_capacity(tmp_path, 3, 4)
+        valid = {(7_000_000, 1, 2), (8_000_000, 3, 4)}
+
+        torn: list[tuple[int | None, int | None, int | None]] = []
+        stop = threading.Event()
+
+        def reader() -> None:
+            while not stop.is_set():
+                observation = capacity.capacity_observation()
+                triple = (
+                    observation.observed_free_bytes,
+                    observation.last_required_bytes,
+                    observation.effective_reserve_bytes,
+                )
+                if triple not in valid:
+                    torn.append(triple)
+
+        def writer() -> None:
+            for _ in range(50):
+                capacity.require_capacity(tmp_path, 3, 4)
+
+        reader_thread = threading.Thread(target=reader)
+        writers = [threading.Thread(target=writer) for _ in range(8)]
+        reader_thread.start()
+        for thread in writers:
+            thread.start()
+        for thread in writers:
+            thread.join(10)
+        stop.set()
+        reader_thread.join(5)
+
+        assert torn == []
+
+    def test_refusal_count_is_exact_under_concurrent_writers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_free(monkeypatch, 10)
+        before = capacity.capacity_observation().refusal_count
+
+        def refuse() -> None:
+            try:
+                capacity.require_capacity(tmp_path, 11, 0)
+            except AppException:
+                return
+
+        threads = [threading.Thread(target=refuse) for _ in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+
+        assert capacity.capacity_observation().refusal_count == before + 20

@@ -116,7 +116,13 @@ Returns the overall application status along with per-component health informati
       "unsafe_count": 0,
       "locks_reclaimed_count": 0,
       "locks_busy_count": 0,
-      "locks_unsafe_count": 0
+      "locks_unsafe_count": 0,
+      "capacity": {
+        "observed_free_bytes": 42949672960,
+        "last_required_bytes": 1048576,
+        "effective_reserve_bytes": 536870912,
+        "refusal_count": 0
+      }
     },
     "reconciler_heartbeat": {
       "status": "live",
@@ -228,6 +234,7 @@ It is **observability only**. It is not a readiness or correctness signal, and i
 | `locks_reclaimed_count` | Managed-batch per-batch mutex files unlinked after terminal durable cleanup `COMPLETED` (cleanup-pass retirement plus the bounded historical pass). Cumulative, separate from the delivery counters |
 | `locks_busy_count` | Per-batch lock entries preserved because a holder owns the mutex or its locator stripe. A contending holder always wins over retirement. Cumulative |
 | `locks_unsafe_count` | Per-batch lock entries preserved because retirement eligibility or lock identity could not be proved (database proof failed/timed out, unsafe path). Unverifiable is never read as reclaimable. A mutex retained for a still-active batch is not counted here. Cumulative |
+| `capacity` | A nested record describing the staging volume's last admission decision — see [The capacity observation](#the-capacity-observation) below. It is **not** a delivery or lock counter |
 
 `lease_state` values:
 
@@ -243,6 +250,19 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
 **The settlement counters.** On the same tick, and only on the lease holder, the loop settles abandoned legacy uploads: rows accepted after `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` whose background job is conclusively missing or already terminal are moved to `failed`. A job that still exists (waiting or running) and an unverifiable delivery are left alone. The four counters above report that work in their own fields; they are cumulative, independent of `sweep_count`, and never part of `last_swept_count`. When the cohort setting is unset or empty -- the default -- the sweep is inert: it does not read the database and does not open a broker client, and all four counters stay at `0`. A value must be an ISO-8601 timestamp with an explicit timezone offset, because the candidate window compares it against a timezone-aware `started_at`.
 
 **The lock-retirement counters.** The same reconciler retires managed-batch per-batch mutexes after durable terminal cleanup and reclaims crash leftovers in a bounded historical pass. `locks_reclaimed_count`, `locks_busy_count` and `locks_unsafe_count` report that work on this same component, in their own fields. They are cumulative and independent of `sweep_count` and `last_swept_count`: unlinking a mutex is a filesystem lifecycle event, not a work item the age sweep disposed of. The eligibility, busy-holder precedence, cursor bound and coordinated-pause procedure are documented in [Temp File Cleanup → Batch Lock Lifecycle and Retirement](../03-processing/file-cleanup.md#batch-lock-lifecycle-and-retirement).
+
+#### The capacity observation
+
+`capacity` reports the staging volume's most recent admission decision, so an operator can tell capacity pressure from a hard failure without a metrics exporter. It is written by the request path itself: every legacy upload preflight, every managed-member admission and every worker intermediate preflight updates it, under a process-wide lock, and this endpoint reads it. The component set is deliberately unchanged — the record nests inside `stale_processing_reconciler` rather than adding a fifth component.
+
+| Field | Meaning |
+| ----- | ------- |
+| `observed_free_bytes` | Free bytes on the staging volume that the last admission decision observed, or `null` before the first decision in this process |
+| `last_required_bytes` | Bytes that decision reserved (the declared size, the per-file ceiling or the managed bound), or `null` |
+| `effective_reserve_bytes` | The `UPLOAD__DATA_VOLUME_RESERVE_BYTES` reserve that decision applied, or `null`. `0` means enforcement is disabled and only the raw free space bounded the write |
+| `refusal_count` | Capacity refusals this process has raised, cumulative. A refusal is the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and never resets |
+
+A growing `refusal_count` beside a shrinking `observed_free_bytes` is capacity pressure: the volume cannot hold the requested bytes above the reserve. A refusal with ample `observed_free_bytes` and a healthy volume instead points at a busy volume lock or a filesystem-reported exhaustion (`ENOSPC`); those share the refusal count but do not overwrite the byte accounting, which still describes the last probe. These fields are **not** the delivery counters (`settled_count`, `terminal_count`, `busy_count`, `unsafe_count`) or the lock-retirement counters above: those count settlement and retirement events, while `capacity` describes one admission decision. The reserve itself, its `503` + `Retry-After` contract and each writer's guarantee that a refusal leaves no partial are documented in [Temp File Cleanup → Upload admission holds a free-space reserve](../03-processing/file-cleanup.md#upload-admission-holds-a-free-space-reserve).
 
 **Example** (a replica that holds the lease and has completed one tick):
 
@@ -267,7 +287,13 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
       "unsafe_count": 0,
       "locks_reclaimed_count": 0,
       "locks_busy_count": 0,
-      "locks_unsafe_count": 0
+      "locks_unsafe_count": 0,
+      "capacity": {
+        "observed_free_bytes": 42949672960,
+        "last_required_bytes": 1048576,
+        "effective_reserve_bytes": 536870912,
+        "refusal_count": 0
+      }
     }
   }
 }
@@ -275,7 +301,7 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
 
 **Reading this on one replica.** This component reports **this process's** state. With the shipped single-process topology that is the whole story. If the deployment is scaled out, a request may land on a replica reporting `not_holder`; that is the expected steady state, not a fault. To judge the reconciler across the deployment, read the holder-bound aggregate in [§2.2](#22-the-reconciler_heartbeat-aggregate) instead of this per-replica component.
 
-**Before the lifespan runs** (for example in an ASGI test harness that never starts it) the component reports `not_started` with `lease_state: unknown` and `last_success_at: null` — never a guessed state.
+**Before the lifespan runs** (for example in an ASGI test harness that never starts it) the component reports `not_started` with `lease_state: unknown` and `last_success_at: null` — never a guessed state. The `capacity` record is still published there: it is request-path state, not reconciler state, so it is readable before the first tick.
 
 #### 2.2 The `reconciler_heartbeat` Aggregate
 

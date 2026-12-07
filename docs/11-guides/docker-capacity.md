@@ -433,29 +433,41 @@ rendered document body and no capacity derived from a RAM ratio is recorded.
 ## Free-Space Preflight
 
 Before a full data run, confirm **at least 4 GiB free** on the disk-backed
-`app_data` volume. This is no longer only an operator check: both multipart
-admission routes — the legacy `/upload/{dashboard_id}` route and the managed
-member upload — call `services/storage_budget.py` and refuse with an RFC 9457
-`507 INSUFFICIENT_STORAGE` problem when the filesystem holding the configured
-upload directory is below the reserve. The reserve is
-`UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default `4294967296`, i.e. 4 GiB; `0`
-disables it). The final production number is gated on plan 06 (artifact ceiling)
-and plan 11 (measured amplification). See [Deployment → B07 managed-import
-profile](../10-deployment/deployment.md#b07-managed-import-profile) for the
-approved precondition and [Artefact and log volume
-budget](../10-deployment/deployment.md#artefact-and-log-volume-budget) for the
-50 GiB operating budget, which is declared rather than enforced per request.
+`app_data` volume. This is the sizing target for the approved full import
+(`minimum_free_bytes_before_live_run = 4294967296`), derived by plan 10's volume
+budget; it is a pre-run check on the *sizing*, not the only guard.
+
+Admission itself is enforced. When `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
+(`upload.data_volume_reserve_bytes`, default `4294967296`, i.e. 4 GiB; `0`
+disables it) is positive, the staging writers refuse work the volume cannot hold
+while leaving that reserve free: the legacy upload route before its partial
+exists, every managed member before its own partial, and the managed worker
+before it prepares intermediates. A refusal is the retryable `503`
+`UPLOAD_STORAGE_UNAVAILABLE` problem with a finite `Retry-After`, it leaves no
+retained partial, no accepted row and no accepted member, and a retry after space
+is freed needs no manual repair. `/health/detailed` publishes the last decision's
+observed free bytes, required bytes, effective reserve and cumulative refusal
+count under the existing `stale_processing_reconciler` component, so pressure is
+visible without a metrics exporter (see [Health API](../05-health/health-api.md#the-capacity-observation)).
+Capacity refusal is owned by plan 06 (this worktree); the volume sizing and the
+reserve derivation remain plan 10's. The final production reserve number is gated
+on plan 06 (artifact ceiling) and plan 11 (measured amplification).
 
 **What the preflight does not guard.** FastAPI/Starlette parses and spools the
 multipart body to `TMPDIR` **before** the route function runs, so by the time
-`require_storage_headroom` measures free space the body is already on disk (in
-the base tier, the bounded `/run/mkobi-upload-spool` tmpfs; under the B07 overlay,
-`/app/data/tmp_uploads`). The 4 GiB check decides whether the accepted file is
-admitted into the application upload directory; it does **not** prevent a request
-body from filling the spool. Until plan 07's streamed ASGI request-body ceiling
-lands, a full spool surfaces as `ENOSPC` mid-request rather than an early `413`
-(see [Deployment → Multipart spool and request-body temp
+`staging_capacity.require_capacity` measures free space the body is already on
+disk (in the base tier, the bounded `/run/mkobi-upload-spool` tmpfs; under the B07
+overlay, `/app/data/tmp_uploads`). The reserve decides whether the accepted file
+is admitted into the application upload directory; it does **not** prevent a
+request body from filling the spool. Until plan 07's streamed ASGI request-body
+ceiling lands, a full spool surfaces as `ENOSPC` mid-request rather than an early
+`413` (see [Deployment → Multipart spool and request-body temp
 files](../10-deployment/deployment.md#multipart-spool-and-request-body-temp-files)).
+
+See [Deployment → B07 managed-import profile](../10-deployment/deployment.md#b07-managed-import-profile)
+for the approved precondition and [Artefact and log volume
+budget](../10-deployment/deployment.md#artefact-and-log-volume-budget) for the
+50 GiB operating budget, which is declared rather than enforced per request.
 
 ```powershell
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec app df -h /app/data

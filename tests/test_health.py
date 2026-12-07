@@ -414,6 +414,115 @@ class TestDetailedHealthReconcilerComponent:
         assert component["unsafe_count"] == 3
 
 
+class TestDetailedHealthCapacityObservation:
+    """The staging-capacity observation rides the existing reconciler component.
+
+    The component set is pinned, so the capacity numbers are published as a
+    nested record on ``stale_processing_reconciler`` rather than a component of
+    their own. These cases pin that placement, the serialized fields, and the
+    fact that the request path's refusal updates the published total.
+    """
+
+    async def test_component_set_is_unchanged_and_capacity_serializes(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        components = response.json()["components"]
+        assert set(components) == {
+            "database",
+            "static_files",
+            "redis",
+            "stale_processing_reconciler",
+        }
+        capacity_component = components["stale_processing_reconciler"]["capacity"]
+        assert set(capacity_component) == {
+            "observed_free_bytes",
+            "last_required_bytes",
+            "effective_reserve_bytes",
+            "refusal_count",
+        }
+        assert isinstance(capacity_component["refusal_count"], int)
+
+    async def test_capacity_is_published_before_the_reconciler_starts(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        """Capacity is process-wide request-path state; it needs no started loop."""
+        from mkobi.main import app
+
+        app.state.reconciler_status = None
+
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        component = response.json()["components"]["stale_processing_reconciler"]
+        assert component["status"] == "not_started"
+        assert component["capacity"]["refusal_count"] >= 0
+
+    async def test_capacity_fields_publish_the_last_observation(
+        self, async_client: AsyncClient, auth_headers: dict[str, str],
+        tmp_path, monkeypatch,
+    ) -> None:
+        """The published numbers are the ones the last admission decision saw."""
+        from types import SimpleNamespace
+
+        from mkobi.utils import staging_capacity
+
+        monkeypatch.setattr(
+            staging_capacity.shutil,
+            "disk_usage",
+            lambda _path: SimpleNamespace(total=4242, used=0, free=4242),
+        )
+        staging_capacity.require_capacity(tmp_path, 111, 222)
+        expected = staging_capacity.capacity_observation()
+
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        component = response.json()["components"]["stale_processing_reconciler"]
+        assert component["capacity"] == {
+            "observed_free_bytes": 4242,
+            "last_required_bytes": 111,
+            "effective_reserve_bytes": 222,
+            "refusal_count": expected.refusal_count,
+        }
+
+    async def test_a_capacity_refusal_increments_the_published_count(
+        self, async_client: AsyncClient, auth_headers: dict[str, str],
+        tmp_path, monkeypatch,
+    ) -> None:
+        """A refusal by the request path is visible on the existing surface."""
+        import pytest
+        from types import SimpleNamespace
+
+        from mkobi.utils import staging_capacity
+        from mkobi.utils.exceptions import AppException
+
+        before = staging_capacity.capacity_observation().refusal_count
+        monkeypatch.setattr(
+            staging_capacity.shutil,
+            "disk_usage",
+            lambda _path: SimpleNamespace(total=256, used=0, free=256),
+        )
+        with pytest.raises(AppException):
+            staging_capacity.require_capacity(tmp_path, 1000, 0)
+
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        capacity_component = response.json()["components"][
+            "stale_processing_reconciler"
+        ]["capacity"]
+        assert capacity_component["refusal_count"] == before + 1
+        assert capacity_component["observed_free_bytes"] == 256
+        assert capacity_component["last_required_bytes"] == 1000
+        assert capacity_component["effective_reserve_bytes"] == 0
+
 
 class TestDetailedHealthRedisComponent:
     """The redis component reports a degraded Redis without moving liveness."""
