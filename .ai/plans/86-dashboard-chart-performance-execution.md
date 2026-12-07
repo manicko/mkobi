@@ -728,6 +728,27 @@ out_of_scope:
   - deployment-specific ceiling values (operator decision at deployment time)
 ```
 
+### B09-D — Signed design decisions (Tech Lead + independent validator)
+
+Source: `.ai/tmp/research-perf-202-read-budget-design.md`, reviewed in `.ai/tmp/review-perf-202-design.md`. Verdict: **go-with-changes** — accepted with the corrections below, which are binding for B18 and supersede any conflicting sentence in the research record.
+
+| # | Ratified decision |
+| --- | --- |
+| D1 | Allocation in `graphs.id` (UUID byte) order: `allocation_g = GREATEST(0, LEAST(per_graph, max_total − Σ_{j<g} LEAST(count_j, per_graph)))`, computed with window functions over the filtered counts. Consumption uses allocated-and-returned rows, never the bare cap. |
+| D2 | One entry per graph, always, driven by the metadata list. Zero allocation ⇒ empty `data`/`metrics`/`dimensions`, `returned_rows = 0`, true filtered `total_rows`, `rows_truncated = total_rows > 0`, position preserved. No `break`, no dropped chart. |
+| D3 | Exactly one configuration read per request, reused from the existing readability check. Service-level guards stay for their other callers. The single-graph branch is **in scope** (plan 11: "apply the existing readability checks once and share the filter predicate"). |
+| D4 | One shared filter-predicate builder feeds the grouped counts and every row select; null arm, empty-list and `->>` semantics unchanged. |
+| D5 | Counts and rows come from one CTE-based page statement (same snapshot), transported as a **flat rowset grouped in Python**, not `jsonb_agg`. `_served_row_keys` consumes those rows unchanged. |
+| D6 | Deterministic order by `graphs.id` / `graph_id` (UUID byte order). No `hash()` and no set iteration. |
+| D7 | Bounded rows use `ROW_NUMBER() OVER (PARTITION BY graph_id ORDER BY id) ≤ allocation` — **not** a variable `LIMIT` (PostgreSQL rejects variables in `LIMIT`; PG bug #15904). **Amended after B18 measurement (accepted):** the bound is applied inside one `AS MATERIALIZED` numbered CTE with a two-branch `UNION ALL` (kept rows + degenerate charts), not a per-graph lateral. Measured on 1,000 rows/chart: page statement 1.0 ms at 1 chart, 65.9 ms at 25, 189.2 ms at 50, beating today's per-chart loop (5.8 / 97.9 / 202.4 ms); the tested lateral forms regressed to 0.74–9.3 s. The numbered set sorts once (`WindowAgg loops=1`) and is re-scanned once per positive-allocation chart. No `ON`-clause pruning is claimed. `(dashboard_id, graph_id, id)` stays a plan-14 candidate to remove the materialised sort. |
+| D8 | `DataSettings.max_graphs_per_dashboard` (`ge=1`), env `DATA__MAX_GRAPHS_PER_DASHBOARD`; repository default **50** ratified here, deployment may raise/lower it after the operator census. Enforced in `GraphService.create` and `DashboardPackageService.apply` (GRAPH changes only, immediately after `_preview`, before the create-dashboard branch) under the existing advisory lock, using the **resulting count** `current + creates − removes > ceiling`, not the delta. No reassignment path exists (`GraphUpdate` cannot carry `dashboard_id`); record that fact instead of inventing one. |
+| D9 | Drift refusal on the all-graphs read: fetch `ceiling + 1` metadata rows, then raise RFC 9457 **500** `DASHBOARD_CHART_LIMIT_DRIFT` carrying `observed_at_least = ceiling + 1`, the ceiling and the recovery hint (single-graph or graph-management access). Creation refusal is **409** `DASHBOARD_CHART_LIMIT_EXCEEDED`. Two distinct codes, not one code with two statuses. `?graph_id=` is never ceiling-checked. |
+| D10 | One truncation formula everywhere: `rows_truncated = total_rows > returned_rows`. The zero case is its corollary, not a separate rule. |
+| D11 | Budget target: at most 2 aggregate statements per all-graphs request and 4 whole-request statements, verified at 1, 25 and the ceiling chart counts (today: `2N+1` / `4+3N`, i.e. 79 at 25 charts). |
+| D12 | The two new error codes are contract changes: regenerate `.ai/context/openapi.json` and the generated TS in the B18 commit, and update `shared/types/enums.ts`, `shared/api/errorMessages.ts` and `docs/08-security/error-format.md`. `npm run check` alone cannot see the hand mirrors. |
+| D13 | No new index in this block. Any index or digest work is plan 14, supported by the measurement from D7. |
+| D14 | B18 must implement the record's 22 cases plus the validator's additions: allocation formula as a unit/property test; `per_graph = 0` with `total > 0`; equal-count vs over-count self-consistency; orphan aggregate rows; numeric fidelity (int/float, never `Decimal`); first-seen `metrics`/`dimensions` order with a later-introduced key; package apply on a drifted dashboard; ceiling boundary (`cap` ok / `cap + 1` refuses); drift body contract and "raises before the page statement"; the `LIMIT ceiling+1` assertion; frontend enum parity, error sentence and 409 surfacing; and a settings-override restore in fixture teardown. |
+
 ### B10 — Effective-filter projection on the dashboard detail read
 
 ```yaml
@@ -808,7 +829,7 @@ acceptance_criteria:
   - existing dashboards_filters callers keep the ID-only response
   - npm --prefix frontend run check passes
 tests_to_run:
-  - .\Makefile.ps1 test-select tests/test_openapi.py tests/test_dashboards_filters_api.py tests/test_dashboards_api.py tests/test_filter_persistence.py tests/test_accessible_dashboard_filter.py
+  - .\Makefile.ps1 test-select tests/test_openapi.py tests/test_dashboards_filters_api.py tests/test_dashboards_api.py tests/test_filter_persistence.py tests/test_filter_values_consistency.py tests/test_accessible_dashboard_filter.py tests/test_aggregated_read_path.py
   - .\Makefile.ps1 config-check --contracts
   - npm --prefix frontend run check
 out_of_scope:
@@ -1262,13 +1283,13 @@ priority: high
 depends_on: [b09_perf_202_design_gate]
 description: >
   The all-graphs read runs a 1+3N loop with no break and no chart ceiling. Replace
-  it with one shared predicate, one set-based count query, bounded lateral row
-  selects and a DataSettings chart-count cap, while keeping every chart entry and
-  its truthful counts.
+  it with one shared predicate, one set-based count query, bounded row selects and
+  a DataSettings chart-count cap, while keeping every chart entry and its truthful
+  counts. Binding design rules: section B09-D.
 goals:
   - fixed statement count as chart count grows
   - every chart entry preserved with truthful count and truncation metadata
-  - no negative budget or negative LIMIT
+  - no negative allocation, no `LIMIT 0` and no variable `LIMIT`
   - a supported chart-count ceiling enforced before durable graph creation
 files:
   - path: src/mkobi/api/routes/data.py
@@ -1298,57 +1319,113 @@ files:
   - path: tests/test_aggregate_row_caps.py
     targets: [{type: module, name: row cap and truncation coverage}]
     semantic_anchors: []
+  - path: src/mkobi/interfaces/repository_interfaces.py
+    targets: [{type: protocol, name: aggregated data page read and graph count}]
+    semantic_anchors: []   # mypy blocks an undeclared method
+  - path: src/mkobi/interfaces/service_interfaces.py
+    targets: [{type: protocol, name: data service signatures}]
+    semantic_anchors: []   # only if a signature changes
+  - path: src/mkobi/utils/exceptions.py
+    targets: [{type: mapping, name: error code registry}]
+    semantic_anchors: [{type: constant, name: "RfcProblemDetail status/title maps"}]
+  - path: frontend/src/shared/types/enums.ts
+    targets: [{type: type_alias, name: ErrorCode}]
+    semantic_anchors: []   # hand-mirror parity test fails on a new member
+  - path: frontend/src/shared/api/errorMessages.ts
+    targets: [{type: mapping, name: error sentences}]
+    semantic_anchors: []
+  - path: docs/08-security/error-format.md
+    targets: [{type: section, name: error catalogue}]
+    semantic_anchors: []
+  - path: docs/02-dashboards/dashboards-api.md
+    targets: [{type: section, name: chart ceiling and drift refusal}]
+    semantic_anchors: []
+  - path: docker/docker-compose.yml
+    targets: [{type: service_env, name: app and worker DATA__ projection}]
+    semantic_anchors: []
+  - path: .env.example
+    targets: [{type: config_key, name: DATA__MAX_GRAPHS_PER_DASHBOARD}]
+    semantic_anchors: []
+  - path: tests/test_config.py
+    targets: [{type: module, name: settings catalogue and projection}]
+    semantic_anchors: []
 changes:
   - action: single_predicate
     description: >
-      Apply the existing readability/account checks once and share one filter
-      predicate between grouped per-graph counts and row selection; reuse the
-      single scalar config read validate_filter_values already returns.
-  - action: set_based_counts
+      Apply the existing readability/account checks once on both the all-graphs
+      and single-graph branches and share one filter predicate between grouped
+      per-graph counts and row selection (B09-D D3, D4). Reuse the single scalar
+      config read the existing readability check already returns; keep the
+      service-level guard for its other callers so the 409 incompatible-config
+      refusal is not lost.
+  - action: set_based_counts_and_rows
     description: >
-      Compute filtered counts with one dashboard-scoped set-based query and derive
-      each graph allocation from its cap, cumulative cap consumption and
-      hash-independent graph ID ordering; capture counts and rows from the same
-      snapshot.
+      One CTE page statement: filtered counts grouped per graph plus the bounded
+      row set, from the same snapshot, transported as a flat rowset grouped in
+      Python (B09-D D5). Derive each allocation with window functions in graphs.id
+      order per D1; consumption is allocated-and-returned, never the bare cap.
   - action: bounded_rows
     description: >
-      Use one bounded lateral select per positive allocation inside a single
-      statement, ordered by the existing ID order. Clamp the remaining budget at
-      zero; never emit a negative LIMIT or a loop without a break condition.
+      Bound each graph's rows with ROW_NUMBER() OVER (PARTITION BY graph_id
+      ORDER BY id) <= allocation, not a variable LIMIT and not LIMIT 0 (B09-D D7).
+      Clamp allocations at zero as a rewrite invariant. Do not claim ON-clause
+      pruning; measure per-graph materialisation and record the numbers.
   - action: keep_zero_allocation_entries
     description: >
-      Always emit one entry per graph. A zero-allocation graph keeps its metadata
-      and order, its true filtered count and rows_truncated computed against a
-      zero allocation; never drop or hide a chart entry.
+      Always emit one entry per graph from the metadata list: zero allocation
+      keeps metadata and order, true filtered total, empty rows and
+      rows_truncated = total_rows > returned_rows (B09-D D2, D10). Never break or
+      drop an entry.
   - action: chart_ceiling
     description: >
-      Add the chart-count cap to DataSettings (field name follows the module's
-      naming convention). Census existing graph counts first,
-      set the initial deployment ceiling at or above the supported maximum, and
-      enforce at legacy graph creation plus package apply/sync and reassignment
-      under dashboard-level write exclusion; return an explicit server error for
-      externally drifted data above the ceiling, with recovery through targeted
-      single-graph and graph-management access.
+      Add DataSettings.max_graphs_per_dashboard (DATA__MAX_GRAPHS_PER_DASHBOARD,
+      ge=1, repository default 50 per B09-D D8) and project it through compose and
+      .env.example. Enforce at GraphService.create and
+      DashboardPackageService.apply using the resulting count
+      current + creates - removes > ceiling, immediately after _preview and before
+      the create-dashboard branch, under the existing advisory lock. Do not invent
+      a reassignment path: GraphUpdate cannot carry dashboard_id. Refusals use
+      409 DASHBOARD_CHART_LIMIT_EXCEEDED.
+  - action: drift_refusal
+    description: >
+      The all-graphs read fetches ceiling + 1 metadata rows; above the ceiling it
+      raises 500 DASHBOARD_CHART_LIMIT_DRIFT with observed_at_least = ceiling + 1,
+      the ceiling and the recovery hint, before the page statement runs (B09-D D9).
+      The single-graph route is never ceiling-checked.
+  - action: contract
+    description: >
+      Two new error codes are a wire-contract change: register status/title maps,
+      regenerate .ai/context/openapi.json and the generated TS, update
+      shared/types/enums.ts, shared/api/errorMessages.ts and
+      docs/08-security/error-format.md in this commit (B09-D D12). Document the
+      ceiling and drift behaviour in docs/02-dashboards/dashboards-api.md.
   - action: tests
     description: >
-      Cover 1, 25 and the configured maximum charts; fixed statement count;
+      Cover 1, 25 and the configured maximum charts with a fixed statement count;
       spent-budget entries; filtered/unfiltered totals; no-result charts;
       concurrent creation at the limit; single-graph compatibility and
-      access/refusal ordering. Compare against the corrected 1+3N shape.
+      access/refusal ordering; plus the B09-D D14 additions. Compare against the
+      corrected 1+3N shape and record the measured plan/materialisation numbers.
 acceptance_criteria:
-  - aggregate fetch/count statement count is fixed as chart count grows
-  - charts after the remaining budget reaches zero keep truthful count/truncation metadata and metadata order
-  - no negative budget, negative LIMIT or dropped chart entry is possible
+  - aggregate fetch/count statement count is fixed as chart count grows and within the B09-D D11 budget
+  - charts after the remaining allocation reaches zero keep truthful count/truncation metadata and metadata order
+  - no negative allocation, no LIMIT 0, no variable LIMIT and no dropped chart entry is possible
   - the dashboard-wide unfiltered total keeps its independent meaning
   - per-chart and dashboard caps remain enforced; concurrent creation at the limit behaves deterministically
+  - creating at the ceiling returns 409 DASHBOARD_CHART_LIMIT_EXCEEDED; a drifted read returns 500 DASHBOARD_CHART_LIMIT_DRIFT with observed_at_least and recovery, before the page statement
+  - the new setting is catalogued, projected through compose/.env.example and documented; generated contract and hand-mirror enums agree
 tests_to_run:
-  - .\Makefile.ps1 test-select tests/test_aggregate_row_caps.py tests/test_aggregated_read_path.py tests/test_graphs.py tests/test_graph_service.py tests/test_dashboards_api.py tests/test_accessible_dashboard_filter.py
+  - .\Makefile.ps1 test-select tests/test_aggregate_row_caps.py tests/test_aggregated_read_path.py tests/test_graphs.py tests/test_graph_service.py tests/test_dashboards_api.py tests/test_accessible_dashboard_filter.py tests/test_config.py
   - .\Makefile.ps1 test-select tests/dashboard_packages
   - .\Makefile.ps1 migration-check
+  - .\Makefile.ps1 config-check --contracts
+  - npm --prefix frontend run check
+  - npm --prefix frontend run test -- src/shared/api/__tests__ src/shared/types/__tests__
 out_of_scope:
   - plan 16 visual smoke coordination (owned by B27/B29 acceptance)
   - rewriting the exact-count contract
-  - deployment-specific ceiling values
+  - deployment-specific ceiling values beyond the ratified repository default (operator raises or lowers it after the census)
+  - any new index or digest column (plan 14, informed by the D7 measurement)
 ```
 
 ### B19 — Memoized charts and bounded local table paging
@@ -2193,7 +2270,7 @@ Each item is deferred. The blocker must be merged (or the named contract publish
 | Backend (authoritative) | `.\Makefile.ps1 test-select <pytest paths>` | selects the one-shot `test-app` container; the Windows host cannot import `libmagic` |
 | Backend (host, host-runnable only) | `uv run --no-sync pytest -q --no-cov <paths>` | only suites that do not need PostgreSQL/Redis or `libmagic` |
 | Contract drift | `.\Makefile.ps1 config-check --contracts` | re-exports `.ai/context/openapi.json` in the pinned image and checks the generated TS |
-| Generated TS regeneration | `.\Makefile.ps1 api-inventory` then `npm --prefix frontend run generate` | only for blocks that change DTOs (B06, B10, B26) |
+| Generated TS regeneration | `.\Makefile.ps1 api-inventory` then `npm --prefix frontend run generate` | only for blocks that change DTOs or the error-code enum (B06, B10, B18, B26) |
 | Migrations | `.\Makefile.ps1 migration-check` | drift check after any model-touching block |
 | Frontend types/lint/build | `npm --prefix frontend run check` / `run lint` / `run build` | per block as listed |
 | Frontend tests | `npm --prefix frontend run test -- <paths>` | targeted Vitest suites |
@@ -2231,9 +2308,9 @@ The validator runs after B24 (or after the highest executable block if an earlie
 
 | # | Auditor finding | Resolution inside the source plans' decisions |
 | --- | --- | --- |
-| F1 | **PERF-202:** `remaining_budget` can go negative, the all-graphs loop has no break, and `min(cap, negative)` can emit a negative `LIMIT`; a naive break would make charts vanish from the one-to-one client mapping. | B09 pins the arithmetic and the entry contract before B18 implements it. B18 clamps the budget at zero, never emits a negative `LIMIT`, and always serves one entry per graph with truthful zero allocation, true filtered count and `rows_truncated` computed against zero. The chart-count ceiling in `DataSettings` lands in the same block, as plan 11 requires. This is the only HIGH-risk block with a mandatory design gate; no product behaviour is invented — every rule traces to plan 11 step 2 and its acceptance criteria. |
+| F1 | **PERF-202:** the all-graphs loop has no break and no chart ceiling; at a spent budget it still issues `LIMIT 0` plus a full `COUNT(*)` for every remaining chart, and a naive rewrite that allocates from the cap before subtracting can emit a negative allocation or drop chart entries. **Corrected by B09 (signed): `remaining_budget` cannot go negative in the current code** — both caps are `Field(ge=0)`, `granted = min(cap, remaining)`, and one point is emitted per `LIMIT`-bounded record, so `remaining − returned ≥ 0` by induction. The live defect is cost, not a negative `LIMIT`. | B09 pinned the arithmetic and the entry contract before B18. B18 clamps the budget at zero as a **rewrite invariant** (not a bug fix), never emits `LIMIT 0` or a variable `LIMIT`, and always serves one entry per graph with truthful zero allocation, true filtered count and `rows_truncated = total > returned`. The chart-count ceiling in `DataSettings` lands in the same block, as plan 11 requires. This is the only HIGH-risk block with a mandatory design gate; no product behaviour is invented — every rule traces to plan 11 step 2 and its acceptance criteria. |
 | F2 | **Plan 16 step 3** names `api/routes/dashboards_crud.py` for the additive projection, but detail assembly lives in `dashboard_service._dashboard_to_read`. | B10 anchors the additive projection in `_dashboard_to_read`; the route stays a thin wrapper. The plan's intent (additive field of the ordinary dashboard detail read) is preserved; only the code location is corrected. |
-| F3 | **DataSettings consumer metadata** wrongly names `services/dashboard_query_service.py`; the all-graphs path is `api/routes/data.py` + `services/data_service.py`. | B23 corrects the `setting_group_metadata` consumer values and the matching documentation rows, in the same block that replaces the stale capacity arithmetic. B18 adds the chart-count cap to the same settings class, so consumers stay consistent. |
+| F3 | **DataSettings consumer metadata** omits the all-graphs consumers (`api/routes/data.py`, `services/data_service.py`) and the B09 review showed `services/dashboard_query_service.py` does read the row caps, so it must not be deleted as a consumer. | B23 treats consumer metadata as **additive**: it adds the missing all-graphs consumers, corrects only entries that are actually wrong, and removes none. B18 adds the chart-count cap to the same settings class, so consumers stay consistent. |
 | F4 | **FE-009** removing `BLOCKED_DOMAINS` conflicts with `formSchemas.test.ts` and `authFlow.test.tsx`, which pin client-side domain blocking. | B21 removes the client blocklist, keeps email syntax validation and asserts the server refusal inline, then rewrites both tests to mocked server-refusal semantics. AGENTS rule 2 makes production behaviour authoritative; production is not distorted to keep a stale assertion. The route's coarse refusal wording and the server setting's INTERNAL visibility are preserved. |
 | F5 | **FE-007** contract policy must precede any plan-16 regenerated projection type; no hand mirrors of generated DTOs. | B08 lands the policy and the parity test before B29 consumes the projection type. B10/B26 regenerate the contract in their own commits; B29 derives its projection type from `components['schemas'][...]` under the B08 policy. `shared/types/api.types.ts` is edited by B08 first and by B29 later, never in parallel. |
 | F6 | **FE-006** `AuthIdentity` gains a boot-failure/retry field, which breaks existing mocks. | B22 names every affected mock in its `changes` (useAuth, ProtectedRoute, RoleBasedAccess, Header, authApi, ChangePasswordPage) and requires them updated in the same block. B31 re-verifies against the integrated plans 12/04/15 contract. |
@@ -2254,7 +2331,7 @@ The validator runs after B24 (or after the highest executable block if an earlie
 | CHT-013 before CHT-014; frontend gating stays blocked until the backend projection exists | B30 `depends_on: [B28, B29]`, both externally blocked; no client-side substitute is permitted |
 | Plan 11's measurement/doc block runs independently of external plans | B23 depends only on intra-plan B11 and B18 (plan 11 step 7's own "after PERF-202" ordering) and on no external plan |
 | One implementor at a time; same-module blocks serialize | Section A rule 1 plus the `depends_on` chains: B06 → B10; B10 → B27 → B28 → B29 → B30; B12 → B15 → B16/B17 → B19; B07 → B13/B14/B21; B02 → B25 |
-| Backend contract blocks regenerate the client in the same commit | B06, B10, B26 each include `config-check --contracts` / `npm --prefix frontend run generate` |
+| Backend contract blocks regenerate the client in the same commit | B06, B10, B18 and B26 each include `config-check --contracts` / `npm --prefix frontend run generate`; B18 additionally updates the hand-mirrored error enums and the error-format catalogue (B09-D D12) |
 | No migration without plan 14 | Section A rule 10; B03, B18, B28 explicitly exclude schema changes |
 
 ---
@@ -2265,30 +2342,30 @@ Fill during execution. One row per attempted block; blocked rows are recorded wi
 
 | Block | Status | Commit | Evidence | Date |
 | --- | --- | --- | --- | --- |
-| B01 |  |  |  |  |
-| B02 |  |  |  |  |
-| B03 |  |  |  |  |
-| B04 |  |  |  |  |
-| B05 |  |  |  |  |
-| B06 |  |  |  |  |
-| B07 |  |  |  |  |
-| B08 |  |  |  |  |
-| B09 |  |  |  |  |
-| B10 |  |  |  |  |
-| B11 |  |  |  |  |
-| B12 |  |  |  |  |
-| B13 |  |  |  |  |
-| B14 |  |  |  |  |
-| B15 |  |  |  |  |
-| B16 |  |  |  |  |
-| B17 |  |  |  |  |
-| B18 |  |  |  |  |
-| B19 |  |  |  |  |
-| B20 |  |  |  |  |
-| B21 |  |  |  |  |
-| B22 |  |  |  |  |
-| B23 |  |  |  |  |
-| B24 |  |  |  |  |
+| B01 | done | `e7d22cab` | sweep offloaded via `asyncio.to_thread` + shielded cancel; 94 tests; lease held until thread exit | 2026-12-06 |
+| B02 | done (regression fixed) | `3efbf42e`, fix `e0c19ea0` | raiseload + joined `dashboard_name`; flat statements at 2 vs 40 rows; delete-path SQL-shape regression found and fixed (31→25 statements) | 2026-12-06 |
+| B03 | done | `3bd8c342` | 1024-byte canonical dims bound proven against PostgreSQL byte lengths; 1025 refused, old rows intact | 2026-12-06 |
+| B04 | done | `1f06a8a7` | exported query keys; edit invalidates both lists + own detail only; approval refreshes users | 2026-12-06 |
+| B05 | done | `06126d17` | upload public boundary; bidirectional layering guard; legacy chunk excludes managed modal | 2026-12-06 |
+| B06 | done | `d0f5f4cc` | layout precedence by key absence; reserved axis label; contract regenerated | 2026-12-06 |
+| B07 | done | `3acddd39` | scope-keyed error registry; five feature boundaries; load-order independence proven | 2026-12-07 |
+| B08 | done | `a380fc23` | wire DTOs derived from generated schema; parity test; exhaustive enums | 2026-12-07 |
+| B09 | done (gate) | — | go-with-changes, accepted as B09-D; validator review recorded in `.ai/tmp/review-perf-202-design.md` | 2026-12-06 |
+| B10 | done | `7ce96598` | additive `effective_filters`; pure resolver; ID-only endpoint unchanged; both statement pins kept | 2026-12-07 |
+| B11 | done | `33fd24aa` | one duration record per request (template/method/status/ms); redaction proven; profile tool with `unavailable` reasons | 2026-12-07 |
+| B12 | done | `99a53c36` | exhaustive type dispatch; shared per-trace options; one-point line and horizontal bar pinned | 2026-12-07 |
+| B13 | done | `5f6506a9` | auth map → usable detail → state copy; three distinct failure states; one surface | 2026-12-07 |
+| B14 | done | `5c149aef` | one notification owner per operation; background reads keep interceptor toast | 2026-12-07 |
+| B15 | done | `1766621a` | plural measure resolver; deterministic series names; disjoint pie domains | 2026-12-07 |
+| B16 | done | `b2c15adb` | `config.y` in legacy chain only; absent column kept as gap diagnostic | 2026-12-07 |
+| B17 | done | `7a29678e` | served columns + layout title; dimension-only tables render; `—` marker | 2026-12-07 |
+| B18 | done | `34f59f69`, `197177fd` | one page statement; 2 aggregate / 4 whole-request statements at 1/25/50; 1.0 / 65.9 / 189.2 ms; ceiling 409/500 codes; D7 amended with measurement | 2026-12-07 |
+| B19 | done | `bb1bfbbe` | memoized renderer/conversion; 100-row local paging; stale feedback independent of page | 2026-12-07 |
+| B20 | done | `5f3239b2` | retained results with stale marker; no retention across session/authorization change; keyboard name link | 2026-12-07 |
+| B21 | done | `807a5062` | client blocklist removed; syntax-only validation; inline server refusal | 2026-12-07 |
+| B22 | done | `f0259b43` | single terminal/transient/superseded classifier; recoverable boot state; invariants pinned | 2026-12-07 |
+| B23 | done | `38b35194` | measured 2026-12-07 @ `f0259b43`: 754/954 ms p50/p95 at 20,000 rows, 430.7 MiB, connections 6; caps unchanged; consumer metadata additive | 2026-12-07 |
+| B24 | done | `43ecf8e4` | three frontend guides verified against executing symbols | 2026-12-07 |
 | B25 | blocked | — | plan 03 TXN-201 unmerged |  |
 | B26 | blocked | — | plan 05 acceptance lifecycle unmerged |  |
 | B27 | blocked | — | plan 05 publication boundary unmerged |  |
@@ -2296,5 +2373,6 @@ Fill during execution. One row per attempted block; blocked rows are recorded wi
 | B29 | blocked | — | projection not yet on the wire (B27) |  |
 | B30 | blocked | — | projection and readiness not yet on the wire |  |
 | B31 | blocked | — | plans 12/04/15 unmerged |  |
+| B02-fix | done | `e0c19ea0` | Core deletes for filters/layouts; 25-statement ceiling measured; table-set invariant replaces alias-blind check; layout profile added | 2026-12-07 |
 
 **Validator verdict:** _(empty — recorded after the final cross-batch pass described in section E.3)_
