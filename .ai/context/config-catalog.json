@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T09:36:58Z",
+  "generated_at": "2026-12-07T12:04:54Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -80,6 +80,8 @@
       "visibility": "operator",
       "restart": "service",
       "consumers": [
+        "api/routes/data.py",
+        "services/data_service.py",
         "services/dashboard_query_service.py"
       ],
       "dependencies": []
@@ -793,6 +795,7 @@
       "dependencies": [],
       "consumers": [
         "api/routes/data.py",
+        "services/data_service.py",
         "services/dashboard_query_service.py"
       ],
       "compose": {
@@ -832,6 +835,7 @@
       ],
       "consumers": [
         "api/routes/data.py",
+        "services/data_service.py",
         "services/dashboard_query_service.py"
       ],
       "compose": {

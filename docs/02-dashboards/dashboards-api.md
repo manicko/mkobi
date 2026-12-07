@@ -668,11 +668,12 @@ it; each chart reads its own graph out of the single bounded response.
 
 ### Aggregate read bounds and the truncation contract
 
-The aggregate read is **bounded**. Before this change it had no row bound; the
-read path allocates roughly **3,402 B/row** (linear; the 1,277 B/row floor
-after removing the eager ORM cascade is the raw JSONB payload), and the linear
-memory curve crosses the application's 1 GiB cgroup limit between **250,000 and
-300,000 rows**. An uncapped read was the defect.
+The aggregate read is **bounded** and served set-based. An uncapped read was the
+defect; the shipped read returns at most the two caps below from **one** page
+statement and materialises no aggregate ORM entity, so the delivered cost is the
+served JSON plus one flat row tuple per returned row — not the pre-fix per-row
+entity graph. The earlier "3,402 B/row, 1 GiB between 250k and 300k rows"
+arithmetic priced that removed eager cascade and is retired.
 
 Two settings bound it (`src/mkobi/config.py`, `DataSettings`):
 
@@ -691,11 +692,44 @@ is exhausted still appears, in its original position, with its true filtered
 `total_rows` and an empty `data` — no chart is dropped, and `rows_truncated` is
 always `total_rows > returned_rows`.
 
-**Derivation.** 20,000 rows × 3,402 B/row is roughly **68 MB** for one dashboard
-response, which leaves comfortable headroom inside the 1 GiB application limit.
-The production image runs one Uvicorn process per replica, so this per-response
-bound is not multiplied by a worker fan-out. The per-graph cap keeps any single
-chart's payload small; the total cap bounds the whole response.
+**Derivation (measured).** Measured **2026-12-07**, revision **`f0259b43`**,
+against the local dev stack on a production-shaped dataset: one dashboard,
+**10 charts**, **2,000 aggregate rows per chart** (2,000 distinct synthetic
+dimension values), **20,000 rows total** — exactly the per-chart and dashboard
+caps. Every aggregate row was produced through the normal upload endpoint and the
+single worker's rebuild; none was hand-inserted. Reproduce with
+`.ai/tools/load_profile.py` after seeding the same shape.
+
+| Measurement | Value |
+| --- | --- |
+| `GET /api/v1/data/aggregated` p50 / p95 (20 samples) | `754 ms` / `954 ms` |
+| Served payload, 20,000 rows | `1,060,569 B` ≈ `1.01 MiB` (`53.0 B/row`) |
+| `GET /api/v1/layouts` p50 / p95 | `60.3 ms` / `72.5 ms` |
+| `GET /api/v1/upload/status/{id}` p50 / p95 (`404`) | `68.4 ms` / `79.5 ms` |
+| `GET …/ingestion-batches/capabilities` p50 / p95 | `64.1 ms` / `69.1 ms` (`422 A managed dashboard is required`; this dashboard is legacy) |
+| `POST /api/v1/upload/{id}` burst p50 / p95 (8 requests, concurrency 4) | `14,214 ms` / `15,650 ms` |
+| Returned rows across 20 reads | `400,000` (`20 × 20,000`) |
+| Scanned-row delta (`pg_stat_user_tables`) | `1,281,610` |
+| PostgreSQL connection high-water (workload) | `6` |
+| App resident memory (`docker stats`) | `430.7 MiB` |
+| Queue depth / oldest wait after the run | `4` / `0.654 s` |
+| Refusals (`429` / `503` / `413`) | `0` / `0` / `0` |
+| Storage headroom (host volume filesystem) | `94.5 GiB` free of `419.5 GiB` |
+| `queries/request` | `unavailable: pg_stat_statements is not installed` |
+
+A concurrent-startup variant (app and the single RQ worker force-recreated
+together, then a 4-read / 4-upload burst once healthy) reached a PostgreSQL
+connection high-water of **4**, with the app healthy after **15.76 s** — the
+PERF-206 envelope evidence for plan 10. A package-bound managed dashboard was not
+provisioned for this run, so the managed capabilities success path is
+`unavailable: no managed dashboard provisioned`; the legacy-dashboard `422`
+above is what that endpoint returns for an unmanaged dashboard.
+
+The defaults are **kept**: at the measured shape a full cap-sized response is
+about one MiB of JSON with a sub-second p95, and the two caps bound both the
+per-chart payload and the whole response. The figures describe the measured
+shape, not an arbitrary row width; a deployment whose rows are materially wider
+should re-measure before raising a cap.
 
 **Truncation is visible, never silent.** The response reports the true,
 untruncated counts alongside the bounded rows:

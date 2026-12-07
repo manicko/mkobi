@@ -1657,18 +1657,24 @@ class ManagedBatchSettings(BaseModel):
 class DataSettings(BaseModel):
     """Aggregate-read bounds for the dashboard response.
 
-    The aggregate read previously had no row bound. The read path allocates
-    roughly ``3,402 B/row`` (linear; the 1,277 B/row floor after removing the
-    eager ORM cascade is the raw JSONB payload), and the linear memory curve
-    crosses the application's 1 GiB cgroup limit between 250,000 and 300,000
-    rows. An uncapped read is therefore the defect; these two values bound it.
+    The bounded all-graphs read returns at most ``max_rows_per_graph`` rows per
+    chart and ``max_rows_total`` rows per response, served from one set-based
+    page statement. No aggregate ORM entity is materialised, so the delivered
+    cost is the served JSON plus one flat row tuple per returned row, not the
+    pre-PERF-202 per-row entity graph.
 
-    Derivation of the defaults: ``20,000 rows x 3,402 B/row`` is roughly **68
-    MB** for one dashboard response, which leaves comfortable headroom inside
-    the 1 GiB limit of the single production application process. The
-    per-graph cap (``2,000``) keeps any single chart's payload small; the total
-    cap (``20,000``) bounds the whole response. Truncation is never silent: the
-    true, untruncated counts travel alongside the rows in the response.
+    Derivation of the defaults (measurement recorded in
+    ``docs/02-dashboards/dashboards-api.md``): measured 2026-12-07 at revision
+    ``f0259b43`` on a production-shaped 10-chart dashboard holding 2,000
+    aggregate rows per chart -- exactly both caps -- a full 20,000-row response
+    is roughly **1.0 MiB** of served JSON (53 B/row for that synthetic shape).
+    Twenty concurrent reads plus an 8-request upload burst held the application
+    container at 430.7 MiB resident with a PostgreSQL connection high-water of
+    6. The earlier 3,402 B/row / 68 MB arithmetic priced the eager ORM cascade
+    that PERF-202 removed and is retired. The per-graph cap (``2,000``) keeps
+    one chart's payload small; the total cap (``20,000``) bounds the whole
+    response, and the true counts travel alongside the bounded rows, so
+    truncation is never silent. Re-measure before changing either value.
     """
 
     # Maximum rows returned for a single graph in one dashboard response.
@@ -1679,6 +1685,7 @@ class DataSettings(BaseModel):
             "unit": "rows",
             "consumers": (
                 "api/routes/data.py",
+                "services/data_service.py",
                 "services/dashboard_query_service.py",
             ),
         }),
@@ -1692,6 +1699,7 @@ class DataSettings(BaseModel):
             "dependencies": ("data.max_rows_per_graph",),
             "consumers": (
                 "api/routes/data.py",
+                "services/data_service.py",
                 "services/dashboard_query_service.py",
             ),
         }),
@@ -1768,7 +1776,11 @@ class DataSettings(BaseModel):
         **setting_group_metadata({
             "unit": "rows",
             "restart": SettingRestart.SERVICE,
-            "consumers": ("services/dashboard_query_service.py",),
+            "consumers": (
+                "api/routes/data.py",
+                "services/data_service.py",
+                "services/dashboard_query_service.py",
+            ),
         }),
     }
 

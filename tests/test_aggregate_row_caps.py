@@ -1,7 +1,11 @@
 """PERF-001/PERF-202: the aggregate read is bounded and truncation is visible.
 
-An uncapped read allocates roughly 3,402 B/row and crosses the application's
-1 GiB cgroup limit between 250k and 300k rows. These tests pin the two row caps
+The bounded all-graphs read is set-based and returns at most the two row caps
+from one page statement; it materialises no aggregate ORM entity. Measured
+2026-12-07 at revision ``f0259b43`` on a 10-chart dashboard holding 2,000 rows
+per chart (20,000 rows total), a full response is ~1.0 MiB of served JSON
+(53 B/row) with a sub-second p95. The retired 3,402 B/row arithmetic priced the
+eager ORM cascade that PERF-202 removed. These tests pin the two row caps
 (``max_rows_per_graph`` and ``max_rows_total``), the visible-truncation
 contract (``DP-11-B``), the ``ORDER BY id`` determinism a capped read must
 keep, and the PERF-202 shape: one page statement with grouped filtered counts

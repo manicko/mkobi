@@ -199,8 +199,8 @@ relation so a reader does not have to find it.
 | `data.managed_query_timeout_seconds` | — | `services/dashboard_query_service.py` |
 | `data.max_filter_dim_values` | — | `workers/data_worker.py`, `workers/ingestion_batch_worker.py` |
 | `data.max_graphs_per_dashboard` | `data.max_rows_per_graph`, `data.max_rows_total` | `api/routes/data.py`, `services/graph_service.py`, `services/dashboard_package_service.py` |
-| `data.max_rows_per_graph` | — | `api/routes/data.py`, `services/dashboard_query_service.py` |
-| `data.max_rows_total` | `data.max_rows_per_graph` | `api/routes/data.py`, `services/dashboard_query_service.py` |
+| `data.max_rows_per_graph` | — | `api/routes/data.py`, `services/data_service.py`, `services/dashboard_query_service.py` |
+| `data.max_rows_total` | `data.max_rows_per_graph` | `api/routes/data.py`, `services/data_service.py`, `services/dashboard_query_service.py` |
 | `database.admin_password` | — | `db/starter.py` |
 | `database.admin_user` | — | `db/starter.py` |
 | `database.application_name` | — | `db/session.py` |
