@@ -2259,6 +2259,24 @@ Each item is deferred. The blocker must be merged (or the named contract publish
 | — | PERF-205 lease renewal mid-tick | **Plan 03** TXN-205 | Plan 03's cleanup lease contract | B01 offloads the sweep without changing lease semantics |
 | — | PERF-203 identity-encoding alignment | **Plan 05** DP-205 | The final identity encoding used by canonical JSONB | B03 canonicalizes with the current encoding; alignment is a follow-up |
 
+### D.1 Upstream landing (plans 03/04/05/07/10/12/14) — unblocking assessment
+
+`feat/react` moved from `39d477a6` to `6f0a6b78`; identity/access (03/04/12/15), schema migrations (14), ingestion/artifacts (05/06), deployment/runtime (01/02/10), HTTP boundaries (07) and quality work are integrated. Assessment: `.ai/tmp/unblocked-after-feat-react.md`.
+
+| Block | Assessment | Landing evidence / new precondition | Order |
+| --- | --- | --- | --- |
+| B25 | **independent** | Plan 03 `user_repo._identity_select()` non-materialising reads + `IdentitySessionFactory` in the auth gate; one joint slope test covers both families | 2 |
+| B26 | **design-first** | Plan 05 has **two** `QUEUED` transitions (`accept_admission`, `confirm_load`), and `_deliver` maps every `AppException` to `delivery_uncertain` on a 200, so the plan's "503 before durable transition" seat is wrong; refusal code and permit identity must be re-decided | 5 |
+| B27 | **design-first** | `publish_prepared` commits rows + options + revision + completion once (stronger than assumed), but the anchor is the legacy path; three canonical-field owners coexist and managed option keys are `pkg.<dash>.<key>` while stored dims keys are the field | 6 |
+| B28 | **design-first** | No index exists to help (plan 14 added only `ix_ingestion_paging`); readiness source (vocabulary vs aggregate probe) undecided; no new index is assumed | 7 |
+| B29 | **independent** | `EffectiveFilters` already in `generated/api.ts`; B08 derivation policy in force; `api.types.ts`/`FilterDetail` still hand-written | 3 |
+| B30 | **blocked on B28** | `useAggregatedData` enables on `!!dashboardId && !!accessToken` with no first-request gate; the unavailable-control state requires B28's named conflict | 8 |
+| B31 | **independent** | Plan 12 stable 503 contract, plan 04 logout 503 + expiring `Set-Cookie`, plan 15 `VITE_DEV_SESSION_TOKEN_STORAGE` opt-in; classifier already matches 401/503 | 1 |
+
+Deferred couplings: B03/DP-205 alignment is **closed** — `render_dimension_scalar` is now the canonicalizer, which invalidates B03's `str()` prose and its spelling fixtures and must be reconciled in the merge. PERF-209's Nginx format and PERF-206's pool envelope are **cleared** under plan 10; B11/B23 evidence now links to them instead of owning them. PERF-205 is cleared, and B01's offload removes the reason plan 03 deferred its long-tick lease test, which should be re-opened. PERF-203's digest index is still absent (plan 14 did not add it) and remains deferred until the measurement justifies it.
+
+Merged-tree hazards the batch must own: `data_worker.py` (upstream rewrote `_store_aggregates` and the legacy lifecycle; we rewrote the reconciler loop), `storage/manager.py` (byte budget vs `render_dimension_scalar`), `aggregated_data_repo.py` (identity predicate + loader options invalidate B18's statement tripwire and numeric-fidelity cases), `dashboard_service.py` (projection vs effective-permission/scalar config), `app.py` (middleware order claim), `registration_request_repo.py` (raiseload vs `ON CONFLICT DO NOTHING` + `RegistrationTransition`), and the error-code mirrors (`INSUFFICIENT_STORAGE`/507 removed upstream, `UPLOAD_STORAGE_UNAVAILABLE` added; ours adds `DASHBOARD_CHART_LIMIT_*`).
+
 ---
 
 ## E. Verification strategy
