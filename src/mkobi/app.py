@@ -8,6 +8,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -23,6 +24,7 @@ from mkobi.api.deps import require_admin_role
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
 from mkobi.core.redis_client import get_async_redis_client, close_async_redis_client
+from mkobi.core.request_body_admission import RequestBodyAdmissionMiddleware
 from mkobi.core.security_headers import SecurityHeadersMiddleware
 from mkobi.core.temp_password_store import (
     DEFAULT_EXPIRY_CLEANUP_INTERVAL_SECONDS,
@@ -30,8 +32,10 @@ from mkobi.core.temp_password_store import (
 )
 from mkobi.core.reconciler_lease import (
     DEFAULT_LEASE_TTL_SECONDS,
+    ReconcilerHeartbeatRead,
     ReconcilerLease,
     ReconcilerStatus,
+    read_reconciler_heartbeat,
 )
 from mkobi.models.enums import (
     EnvironmentEnum,
@@ -72,18 +76,25 @@ API_PREFIX: Final[str] = "/api/v1"
 def _terminate_process() -> None:
     """Terminate the process after a failed startup, bypassing cleanup handlers.
 
-    A failed startup must not merely unwind the lifespan coroutine: uvicorn
-    treats the resulting exception as a signal to restart the worker in-process,
-    so the process acquires the lease, fails again, and loops forever without
-    ever becoming healthy or reporting why. A non-zero process exit is what
-    actually stops a container restart policy from respawning the worker.
+    The production image runs a single Uvicorn process (the ``prod`` CMD has no
+    ``--workers``), and the default Compose app service declares
+    ``restart: "no"``, so a non-zero exit is a terminal failed deployment rather
+    than a respawn loop. The development override keeps ``--reload`` together
+    with ``restart: unless-stopped``. uvicorn 0.49.0 already treats an uncaught
+    lifespan startup failure as terminal when ``workers == 1`` and reload is
+    disabled: it logs ``Application startup failed. Exiting.`` and exits with
+    its startup-failure code. This explicit exit takes the same non-zero path
+    after the lifespan's fail-isolated teardown has completed, so the failure
+    is visible to Compose and to the operator who corrects the configuration
+    and starts the deployment again.
 
     ``os._exit`` is deliberate over ``sys.exit``: ``sys.exit`` raises
-    ``SystemExit``, which uvicorn's own loop can catch and turn back into a
-    restart, and it would run this process's ``finally``/``atexit`` handlers a
+    ``SystemExit``, which uvicorn's lifespan loop catches as another startup
+    failure, and it would run this process's ``finally``/``atexit`` handlers a
     second time. ``os._exit`` terminates immediately with the given status. The
-    lifespan's fail-isolated teardown has already run by the time this is
-    called, so no resource is left unreleased by the abrupt exit.
+    teardown has already released the database engine, Redis client, reconciler
+    lease and database starter by the time this is called, so no resource is
+    left unreleased by the abrupt exit.
     """
     os._exit(1)
 
@@ -286,16 +297,68 @@ async def lifespan(app: FastAPI) -> Any:
             logger.warning("Failed to shut down database starter: %s", e)
 
         # The fail-isolated teardown above has completed. Only now, on the
-        # startup-failure path, do we terminate the process so a restart policy
-        # cannot respawn a worker that will fail identically forever. This sits
-        # at the end of the ``finally`` block - after every teardown step, never
-        # between them - so a failing release cannot skip the remaining steps
-        # before the exit (the property commit b646ef1 established). On a normal
-        # shutdown ``startup_failed`` is False and the context manager exits
-        # normally.
+        # startup-failure path, do we take the terminal exit. The default
+        # production Compose app service is ``restart: "no"``, so a failed
+        # start stays a failed deployment until an operator corrects the
+        # configuration; the development override keeps ``--reload`` with
+        # ``unless-stopped``. This sits at the end of the ``finally`` block -
+        # after every teardown step, never between them - so a failing release
+        # cannot skip the remaining steps before the exit (the property commit
+        # b646ef1 established). On a normal shutdown ``startup_failed`` is
+        # False and the context manager exits normally.
         if startup_failed:
             logger.critical("Startup failed after teardown; terminating the process")
             _terminate_process()
+
+
+def _build_reconciler_heartbeat_component(
+    read: ReconcilerHeartbeatRead,
+) -> dict[str, Any]:
+    """Shape the aggregate heartbeat for the detailed health body.
+
+    The aggregate is a deployment-wide signal read from Redis and bound to the
+    replica that currently owns the lease. It is published *beside* the local
+    per-replica ``stale_processing_reconciler`` component, never instead of it:
+    on a Redis outage the caller keeps its own replica diagnostics and this
+    component reports ``unavailable`` rather than fabricating a healthy state.
+
+    Args:
+        read: The ownership-bound heartbeat read.
+
+    Returns:
+        dict[str, Any]: The ``reconciler_heartbeat`` component.
+    """
+    age_seconds: float | None = None
+    if read.written_at is not None:
+        age_seconds = round(
+            (datetime.now(UTC) - read.written_at).total_seconds(), 3
+        )
+    return {
+        "status": read.state.value,
+        "holder_id": read.holder_id,
+        "written_at": (
+            read.written_at.isoformat() if read.written_at is not None else None
+        ),
+        "age_seconds": age_seconds,
+        "last_tick_at": (
+            read.last_tick_at.isoformat() if read.last_tick_at is not None else None
+        ),
+        "last_success_at": (
+            read.last_success_at.isoformat()
+            if read.last_success_at is not None
+            else None
+        ),
+        "operations": {
+            outcome.operation.value: {
+                "ok": outcome.ok,
+                "count": outcome.count,
+                "failed_count": outcome.failed_count,
+                "observed_at": outcome.observed_at.isoformat(),
+                "error_category": outcome.error_category,
+            }
+            for outcome in read.operations.values()
+        },
+    }
 
 
 def create_app() -> FastAPI:
@@ -315,11 +378,17 @@ def create_app() -> FastAPI:
         logger.error("JWT secret key is not configured. Set JWT__SECRET_KEY environment variable.")
         raise ValueError("JWT_SECRET_KEY must be set")
 
-    # Validate CORS configuration for production
-    if config.environment == EnvironmentEnum.PRODUCTION:
-        if not config.cors_origins:
-            logger.error("CORS origins must be set in production environment")
-            raise ValueError("CORS origins must be configured for production")
+    # Refuse an empty CORS origin list in every guarded tier. The predicate is
+    # the same one the Settings validators use, so staging cannot drift below
+    # production for this posture rule (CFG-202).
+    if config.requires_production_guards and not config.cors_origins:
+        logger.error(
+            "CORS origins must be set in %s environment",
+            config.environment.value,
+        )
+        raise ValueError(
+            f"CORS origins must be configured for {config.environment.value}"
+        )
 
     # The three document URLs are gated together in the production tier. They
     # share one condition so the machine-readable /openapi.json cannot be left
@@ -349,6 +418,17 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if documents_enabled else None,
         redirect_slashes=False,
         lifespan=lifespan,
+    )
+
+    # Bound the anonymous body routes before FastAPI parses them. This is
+    # registered before the CORS/GZip/SecurityHeaders layers because Starlette
+    # inserts each new middleware at the front, so the runtime order is
+    # SecurityHeaders -> GZip -> CORS -> admission -> ExceptionMiddleware ->
+    # router: the 413 this produces still gets the security and CORS layers.
+    # The middleware renders its own RFC 9457 document because it sits outside
+    # ExceptionMiddleware and cannot raise AppException.
+    application.add_middleware(
+        RequestBodyAdmissionMiddleware, api_prefix=API_PREFIX
     )
 
     # Configure CORS middleware
@@ -459,10 +539,10 @@ def create_app() -> FastAPI:
                 "type": "postgresql",
             }
 
-        # Check if static files are mounted. The path and the verdict come from
-        # the one helper the mount itself uses, so this component can never
-        # report a directory the mount does not serve (ART-007). The absolute
-        # path is not disclosed; only the servability verdict.
+        # Check if the frontend bundle is servable. The path and the verdict come
+        # from the one helper the fallback itself uses, so this component can
+        # never report a directory the fallback does not serve (ART-007). The
+        # absolute path is not disclosed; only the servability verdict.
         _bundle_dir, bundle_available = resolve_frontend_bundle()
         components["static_files"] = {
             "status": (
@@ -524,13 +604,28 @@ def create_app() -> FastAPI:
                 "unprotected_ticks": status_snapshot.unprotected_ticks,
             }
 
+        # Publish the deployment-wide aggregate heartbeat beside the local
+        # per-replica diagnostics above. It is read from Redis and bound to the
+        # replica that currently owns the lease, so every replica answers with the
+        # same current holder and a previous holder's record cannot look live.
+        # When Redis is unreachable the reader reports ``unavailable`` and the
+        # local ``stale_processing_reconciler`` component above is retained - the
+        # aggregate is never fabricated as healthy.
+        heartbeat_read = await read_reconciler_heartbeat(
+            get_async_redis_client()
+        )
+        components["reconciler_heartbeat"] = (
+            _build_reconciler_heartbeat_component(heartbeat_read)
+        )
+
         health_status["components"] = components
         return health_status
 
     # Root endpoint: API identification, documented in
-    # docs/05-health/health-api.md §3. Registered before the SPA mount so the
-    # exact "/" path returns JSON regardless of bundle presence; the mount
-    # still serves client-side deep links (e.g. /dashboards/42).
+    # docs/05-health/health-api.md §3. It is a registered route, so it is
+    # dispatched before the post-routing SPA fallback and the exact "/" path
+    # returns JSON regardless of bundle presence; the fallback still serves
+    # client-side deep links (e.g. /dashboards/42).
     @application.get("/", tags=["health"])
     async def root() -> dict[str, str]:
         """Return basic API identification information.
@@ -566,11 +661,11 @@ def resolve_frontend_bundle() -> tuple[Path, bool]:
     on this: it sets ``WORKDIR /app`` so the relative default resolves to the
     bundle it copied there. The bundle is servable only when the directory
     exists *and* carries an ``index.html``, which is exactly the condition the
-    catch-all mount below requires.
+    post-routing fallback below requires.
 
-    Both the mount in :func:`_setup_static_files` and the ``static_files``
-    component of ``/health/detailed`` call this one helper, so the route table
-    and the health verdict cannot drift apart (ART-007).
+    Both the fallback installed in :func:`_setup_static_files` and the
+    ``static_files`` component of ``/health/detailed`` call this one helper, so
+    the route table and the health verdict cannot drift apart (ART-007).
 
     Returns:
         tuple[Path, bool]: The resolved bundle directory and whether it is
@@ -581,87 +676,124 @@ def resolve_frontend_bundle() -> tuple[Path, bool]:
     return static_dir, static_dir.is_dir() and index_path.is_file()
 
 
-def _setup_static_files(application: FastAPI) -> None:
-    """Sets up static file serving for React SPA.
+# Marker attribute set on the post-routing SPA fallback so the route table can
+# be inspected without relying on bound-method identity (TOPO-206). The fallback
+# replaces the router's built-in 404 handler only when a bundle is servable.
+_SPA_FALLBACK_MARKER: Final[str] = "_mkobi_spa_fallback"
 
-    Mounts static files from the configured frontend bundle with SPA fallback
-    enabled, but only when the shared bundle predicate reports the bundle
-    servable. Uses custom SPAStaticFiles class to serve index.html for
-    non-existent paths, enabling proper client-side routing for the React
-    application.
+
+def _setup_static_files(application: FastAPI) -> None:
+    """Install the post-routing SPA/static fallback for the React frontend.
+
+    The fallback is installed on ``application.router.default`` rather than as a
+    catch-all ``Mount`` at ``/``. Starlette 1.3.1 runs the router's route loop -
+    including partial (method-mismatch) matches that raise a 405 with an ``Allow``
+    header - *before* it calls ``router.default`` (``starlette/routing.py``
+    ``Router.app``). A ``Mount`` at ``/`` used to full-match every request and
+    outrank the router's own handling: an API path called with the wrong method
+    answered 404 (the mount's API segment guard raised before any method check),
+    and a non-API path answered 405 without the framework ``Allow`` header.
+    Moving the dispatch to ``router.default`` lets real routes and partial API
+    matches complete first, exactly as the finding requires.
+
+    Nothing is installed when the shared ``resolve_frontend_bundle()`` predicate
+    reports the bundle unservable, so the router keeps its built-in 404 handler.
     """
     from starlette.staticfiles import StaticFiles as BaseStaticFiles
     from starlette.responses import FileResponse
     from starlette.exceptions import HTTPException
+    from starlette.types import Receive, Scope, Send
     from mkobi.utils.exceptions import NotFoundException
 
     static_dir, bundle_available = resolve_frontend_bundle()
     index_path = static_dir / "index.html"
 
-    # Only register static files and SPA fallback when the shared predicate
-    # reports the bundle servable - the same predicate /health/detailed reports.
-    if bundle_available:
-        logger.info("Mounting static files from %s", static_dir)
-
-        # Top-level path segments the client-side router (frontend/src/app/routes.tsx)
-        # owns. Real files are served from disk before this list is consulted, so it
-        # enumerates route segments only, never asset prefixes (`/assets/*`,
-        # `/favicon.svg`). Paths in StaticFiles context arrive without a leading slash.
-        SPA_TOP_LEVEL_SEGMENTS = frozenset(
-            {"login", "register", "dashboards", "dashboard", "admin", "profile"}
-        )
-
-        # Custom StaticFiles that falls back to index.html for SPA-owned paths.
-        class SPAStaticFiles(BaseStaticFiles):
-            """StaticFiles subclass that serves index.html for SPA-owned paths.
-
-            This enables proper SPA routing where the React router handles
-            client-side navigation after the initial index.html is served.
-
-            Real files are served first. The SPA shell is reserved for paths
-            whose first segment the client router owns; API paths and any other
-            undeclared path answer an RFC 7807 404 instead.
-            """
-
-            async def get_response(self, path: str, scope: dict[str, Any]) -> Any:
-                """Override to serve index.html for SPA-owned paths.
-
-                Args:
-                    path: Requested file path (no leading slash in StaticFiles).
-                    scope: ASGI scope dictionary.
-
-                Returns:
-                    Response for the requested path or index.html for SPA routes.
-
-                Raises:
-                    NotFoundException: For API paths and undeclared non-file paths.
-                """
-                first_segment = path.split("/", 1)[0]
-
-                # Segment-aware API guard: `api` must be a full first segment, so
-                # `/api` and `/api/v1/...` are API while `/apifoo` is not.
-                if first_segment == "api":
-                    raise NotFoundException()
-
-                try:
-                    return await super().get_response(path, scope)
-                except HTTPException as exc:
-                    if exc.status_code != 404:
-                        raise
-                    # File not found: serve the SPA shell only for SPA-owned
-                    # segments; every other undeclared path is a real 404.
-                    if first_segment in SPA_TOP_LEVEL_SEGMENTS:
-                        return FileResponse(str(index_path))
-                    raise NotFoundException() from None
-
-        application.mount(
-            "/",
-            SPAStaticFiles(directory=str(static_dir), html=True),
-            name="static",
-        )
-    else:
+    # Only register the fallback when the shared predicate reports the bundle
+    # servable - the same predicate /health/detailed reports. With no bundle the
+    # router keeps its built-in not_found, so 404 semantics are unchanged.
+    if not bundle_available:
         logger.warning(
             "Static directory '%s' not found or missing index.html. "
             "React SPA will not be served. Run 'cd frontend && npm run build' first.",
             static_dir,
         )
+        return
+
+    logger.info("Serving static files from %s via the post-routing fallback", static_dir)
+
+    # Top-level path segments the client-side router (frontend/src/app/routes.tsx)
+    # owns. Real files are served from disk before this list is consulted, so it
+    # enumerates route segments only, never asset prefixes (`/assets/*`,
+    # `/favicon.svg`). Paths in StaticFiles context arrive without a leading slash.
+    SPA_TOP_LEVEL_SEGMENTS = frozenset(
+        {"login", "register", "dashboards", "dashboard", "admin", "profile"}
+    )
+
+    # Custom StaticFiles that falls back to index.html for SPA-owned paths.
+    class SPAStaticFiles(BaseStaticFiles):
+        """StaticFiles subclass that serves index.html for SPA-owned paths.
+
+        This enables proper SPA routing where the React router handles
+        client-side navigation after the initial index.html is served.
+
+        Real files are served first. The SPA shell is reserved for paths
+        whose first segment the client router owns; API paths and any other
+        undeclared path answer an RFC 9457 404 instead.
+        """
+
+        async def get_response(self, path: str, scope: Scope) -> Any:
+            """Override to serve index.html for SPA-owned paths.
+
+            Args:
+                path: Requested file path (no leading slash in StaticFiles).
+                scope: ASGI scope dictionary.
+
+            Returns:
+                Response for the requested path or index.html for SPA routes.
+
+            Raises:
+                NotFoundException: For API paths and undeclared non-file paths.
+            """
+            first_segment = path.split("/", 1)[0]
+
+            # Segment-aware API guard: `api` must be a full first segment, so
+            # `/api` and `/api/v1/...` are API while `/apifoo` is not.
+            if first_segment == "api":
+                raise NotFoundException()
+
+            try:
+                return await super().get_response(path, scope)
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                # File not found: serve the SPA shell only for SPA-owned
+                # segments; every other undeclared path is a real 404.
+                if first_segment in SPA_TOP_LEVEL_SEGMENTS:
+                    return FileResponse(str(index_path))
+                raise NotFoundException() from None
+
+    spa_static = SPAStaticFiles(directory=str(static_dir), html=True)
+
+    async def spa_fallback(scope: Scope, receive: Receive, send: Send) -> None:
+        """Serve static files and the SPA shell for unmatched GET/HEAD requests.
+
+        Runs only after the router has dispatched every real route and every
+        partial (method-mismatch) match, so a known API path with an unsupported
+        method has already answered 405 with its ``Allow`` header and never
+        reaches here. Only GET/HEAD can be a static or SPA response; any other
+        method on an unmatched path is treated as an unknown path and answered
+        by the router's built-in 404 handler. Non-HTTP scopes (websockets) are
+        delegated there too.
+        """
+        if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
+            await application.router.not_found(scope, receive, send)
+            return
+
+        # Derive the path through StaticFiles.get_path so normalization, root_path
+        # stripping and separator handling are the framework's, never hand-rolled.
+        path = spa_static.get_path(scope)
+        response = await spa_static.get_response(path, scope)
+        await response(scope, receive, send)
+
+    setattr(spa_fallback, _SPA_FALLBACK_MARKER, True)
+    application.router.default = spa_fallback

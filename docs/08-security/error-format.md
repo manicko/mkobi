@@ -162,7 +162,9 @@ error.
 | --- | --- | --- | --- |
 | `INTERNAL_ERROR` | 500 | Internal server error | General |
 | `SERVICE_UNAVAILABLE` | 503 | Service unavailable | General |
+| `INSUFFICIENT_STORAGE` | 507 | Insufficient storage | General |
 | `RATE_LIMIT_EXCEEDED` | 429 | Rate limit exceeded | General |
+| `METHOD_NOT_ALLOWED` | 405 | Method not allowed | General |
 | `AUTHENTICATION_FAILED` | 401 | Authentication failed | Authentication |
 | `TOKEN_REVOKED` | 401 | Token revoked | Authentication |
 | `INVALID_TOKEN` | 401 | Invalid token | Authentication |
@@ -194,6 +196,7 @@ error.
 | `PROCESSING_FAILED` | 500 | Processing failed | Processing |
 | `PROCESSING_EMPTY_SELECTION` | 500 | No aggregates produced | Processing |
 | `PROCESSING_IN_PROGRESS` | 500 | Processing in progress | Processing |
+| `INVALID_TRANSITION` | 400 | Invalid state transition | Processing |
 
 ### Distinct 409 Conflicts: Package Generation vs Data Incompatibility
 

@@ -254,9 +254,9 @@ def _load_committed_operations() -> set[tuple[str, str]]:
 def _live_operations() -> set[tuple[str, str]]:
     """Return every live operation as a set of ``(path, UPPERCASE method)``.
 
-    Only ``APIRoute`` objects are walked. The SPA catch-all is a Starlette
-    ``Mount``, not an ``APIRoute``, so it is naturally excluded, as are any
-    non-API routes that are not operations.
+    Only ``APIRoute`` objects are walked. The post-routing SPA fallback lives on
+    ``application.router.default`` rather than as a route, so it is naturally
+    excluded, as are any non-API routes that are not operations.
     """
     operations: set[tuple[str, str]] = set()
     for route in app.routes:

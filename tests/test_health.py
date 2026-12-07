@@ -14,6 +14,7 @@ from httpx import AsyncClient
 from mkobi.core.security import create_access_token, hash_password
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import UserRole
+from tests.test_data_worker import FakeAsyncRedis
 
 # The root-mounted health paths live outside the conftest client's /api/v1 base
 # path, so they are requested as absolute URLs on the same test transport.
@@ -215,6 +216,7 @@ class TestHealthDetailedEndpoint:
             "static_files",
             "redis",
             "stale_processing_reconciler",
+            "reconciler_heartbeat",
         }
 
 
@@ -520,3 +522,221 @@ class _ReachableRedis:
     async def aclose(self) -> None:
         if self.close_calls is not None:
             self.close_calls.append(True)
+
+
+class _SharedHeartbeatRedis(FakeAsyncRedis):
+    """In-memory async Redis shared by two simulated replicas.
+
+    Extends the lease test double with a ``ping`` (the detailed handler pings the
+    shared client) so a single instance can back both the lease and the health
+    read.
+    """
+
+    async def ping(self, *args, **kwargs) -> bool:
+        return True
+
+
+class TestDetailedHealthReconcilerHeartbeat:
+    """The aggregate heartbeat is holder-bound and deployment-wide."""
+
+    @staticmethod
+    async def _publish_holder(
+        shared, holder_id: str, *, sweep: int = 0
+    ):
+        """Take the lease for one simulated replica and publish its heartbeat."""
+        from datetime import UTC, datetime
+
+        from mkobi.core.reconciler_lease import ReconcilerLease, ReconcilerStatus
+        from mkobi.models.enums import LeaseAcquisitionResult, ReconcilerLeaseState
+
+        lease = ReconcilerLease(shared, holder_id=holder_id)
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+        status = ReconcilerStatus()
+        status.lease_state = ReconcilerLeaseState.HOLDER
+        status.last_success_at = datetime.now(UTC)
+        status.record_success(sweep)
+        assert await lease.publish_heartbeat(status) is True
+        return lease, status
+
+    async def test_either_replica_sees_the_same_current_holder(
+        self, async_client: AsyncClient, auth_headers: dict[str, str], monkeypatch
+    ) -> None:
+        """Both admin responses read the same current holder from shared Redis."""
+        import mkobi.app as app_module
+
+        shared = _SharedHeartbeatRedis()
+        lease, _status = await self._publish_holder(shared, "replica-a")
+
+        monkeypatch.setattr(
+            app_module, "get_async_redis_client", lambda: shared
+        )
+
+        first = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        second = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert first.status_code == 200
+        assert second.status_code == 200
+
+        first_component = first.json()["components"]["reconciler_heartbeat"]
+        second_component = second.json()["components"]["reconciler_heartbeat"]
+        assert first_component["status"] == "live"
+        assert first_component["holder_id"] == lease.holder_id
+        # Either replica's response reports the same current holder.
+        assert second_component["holder_id"] == first_component["holder_id"]
+        assert first_component["last_success_at"] is not None
+        assert first_component["age_seconds"] is not None
+
+    async def test_lease_turnover_cannot_refresh_previous_holder(
+        self, async_client: AsyncClient, auth_headers: dict[str, str], monkeypatch
+    ) -> None:
+        """A previous holder cannot refresh its record after ownership turns over."""
+        from datetime import UTC, datetime
+
+        import mkobi.app as app_module
+        from mkobi.core.reconciler_lease import (
+            HEARTBEAT_KEY,
+            HOLDER_KEY,
+            LEASE_KEY,
+            ReconcilerLease,
+            ReconcilerStatus,
+        )
+        from mkobi.models.enums import (
+            LeaseAcquisitionResult,
+            ReconcilerLeaseState,
+        )
+
+        shared = _SharedHeartbeatRedis()
+        # Replica A holds the lease and publishes a record.
+        lease_a = ReconcilerLease(shared, holder_id="replica-a")
+        assert await lease_a.acquire() == LeaseAcquisitionResult.ACQUIRED
+        status_a = ReconcilerStatus()
+        status_a.lease_state = ReconcilerLeaseState.HOLDER
+        status_a.last_success_at = datetime.now(UTC)
+        status_a.record_success(0)
+        assert await lease_a.publish_heartbeat(status_a) is True
+        stale_payload = shared._data[HEARTBEAT_KEY]
+
+        # A's lease and holder key lapse; B wins the lease. The heartbeat record
+        # from A may still exist briefly (its own short TTL has not elapsed).
+        shared._data.pop(LEASE_KEY, None)
+        shared._data.pop(HOLDER_KEY, None)
+        lease_b = ReconcilerLease(shared, holder_id="replica-b")
+        assert await lease_b.acquire() == LeaseAcquisitionResult.ACQUIRED
+
+        # A still believes it holds its token, but its holder id is no longer the
+        # owner, so the owner-checked write is refused and the record is untouched.
+        assert await lease_a.publish_heartbeat(status_a) is False
+        assert shared._data[HEARTBEAT_KEY] == stale_payload
+
+        monkeypatch.setattr(
+            app_module, "get_async_redis_client", lambda: shared
+        )
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        component = response.json()["components"]["reconciler_heartbeat"]
+        # The record is bound to A, but B is the current owner: not live.
+        assert component["status"] == "stale"
+        assert component["holder_id"] == "replica-b"
+        assert component["last_success_at"] is None
+        assert component["last_tick_at"] is None
+
+        # Once B publishes its own record, the aggregate is live again.
+        status_b = ReconcilerStatus()
+        status_b.lease_state = ReconcilerLeaseState.HOLDER
+        status_b.last_success_at = datetime.now(UTC)
+        status_b.record_success(0)
+        assert await lease_b.publish_heartbeat(status_b) is True
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        component = response.json()["components"]["reconciler_heartbeat"]
+        assert component["status"] == "live"
+        assert component["holder_id"] == "replica-b"
+
+    async def test_partial_sweep_does_not_look_like_full_success(
+        self, async_client: AsyncClient, auth_headers: dict[str, str], monkeypatch
+    ) -> None:
+        """A partial tick publishes the attempt and failures, not full success."""
+        import mkobi.app as app_module
+        from mkobi.core.reconciler_lease import ReconcilerLease, ReconcilerStatus
+        from mkobi.models.enums import (
+            LeaseAcquisitionResult,
+            ReconcilerLeaseState,
+            ReconcilerOperation,
+        )
+
+        shared = _SharedHeartbeatRedis()
+        lease = ReconcilerLease(shared, holder_id="replica-a")
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+        status = ReconcilerStatus()
+        status.lease_state = ReconcilerLeaseState.HOLDER
+        # One operation succeeded, a sibling failed: no record_success().
+        status.record_operation(
+            ReconcilerOperation.CLEANUP_STALE_TEMP_FILES, ok=True, count=2
+        )
+        status.record_operation(
+            ReconcilerOperation.CLEANUP_STALE_PROCESSING_LOGS,
+            ok=False,
+            error_category="RuntimeError",
+        )
+        assert await lease.publish_heartbeat(status) is True
+
+        monkeypatch.setattr(
+            app_module, "get_async_redis_client", lambda: shared
+        )
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        component = response.json()["components"]["reconciler_heartbeat"]
+        assert component["status"] == "live"
+        assert component["last_tick_at"] is not None
+        # A partial sweep must not look like full success.
+        assert component["last_success_at"] is None
+        operations = component["operations"]
+        assert operations["cleanup_stale_temp_files"]["ok"] is True
+        assert operations["cleanup_stale_processing_logs"]["ok"] is False
+        assert (
+            operations["cleanup_stale_processing_logs"]["error_category"]
+            == "RuntimeError"
+        )
+
+    async def test_redis_unavailable_retains_replica_diagnostics(
+        self, async_client: AsyncClient, auth_headers: dict[str, str], monkeypatch
+    ) -> None:
+        """On a Redis outage the aggregate is unavailable and local state is kept."""
+        from datetime import UTC, datetime
+
+        import mkobi.app as app_module
+        from mkobi.core.reconciler_lease import ReconcilerStatus
+        from mkobi.main import app
+        from mkobi.models.enums import ReconcilerLeaseState
+
+        status = ReconcilerStatus()
+        status.lease_state = ReconcilerLeaseState.HOLDER
+        status.last_success_at = datetime.now(UTC)
+        status.record_success(0)
+        app.state.reconciler_status = status
+
+        monkeypatch.setattr(
+            app_module, "get_async_redis_client", lambda: _UnreachableRedis()
+        )
+
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        data = response.json()
+        # Overall liveness stays database-only.
+        assert data["status"] == "healthy"
+        assert data["components"]["reconciler_heartbeat"]["status"] == "unavailable"
+        # Local replica diagnostics are retained, not replaced by the aggregate.
+        local = data["components"]["stale_processing_reconciler"]
+        assert local["lease_state"] == "holder"
+        assert local["last_success_at"] is not None
+        assert local["sweep_count"] >= 1
+

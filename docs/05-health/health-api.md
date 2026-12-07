@@ -110,6 +110,44 @@ Returns the overall application status along with per-component health informati
       "last_failed_count": 0,
       "sweep_count": 1,
       "unprotected_ticks": 0
+    },
+    "reconciler_heartbeat": {
+      "status": "live",
+      "holder_id": "3f1c2e9a7b4d4f6a8c0e1d2b3a4f5e6d",
+      "written_at": "2026-10-01T07:05:00+00:00",
+      "age_seconds": 4.2,
+      "last_tick_at": "2026-10-01T07:05:00+00:00",
+      "last_success_at": "2026-10-01T07:05:00+00:00",
+      "operations": {
+        "cleanup_stale_processing_logs": {
+          "ok": true,
+          "count": 0,
+          "failed_count": 0,
+          "observed_at": "2026-10-01T07:05:00+00:00",
+          "error_category": null
+        },
+        "mark_orphaned_uploaded_logs_failed": {
+          "ok": true,
+          "count": 0,
+          "failed_count": 0,
+          "observed_at": "2026-10-01T07:05:00+00:00",
+          "error_category": null
+        },
+        "cleanup_stale_temp_files": {
+          "ok": true,
+          "count": 0,
+          "failed_count": 0,
+          "observed_at": "2026-10-01T07:05:00+00:00",
+          "error_category": null
+        },
+        "reconcile_managed_batches": {
+          "ok": true,
+          "count": 0,
+          "failed_count": 0,
+          "observed_at": "2026-10-01T07:05:00+00:00",
+          "error_category": null
+        }
+      }
     }
   }
 }
@@ -141,19 +179,20 @@ Returned when one or more components are unavailable. The overall `status` field
 | `database`     | Executes `SELECT 1` against PostgreSQL                     | Critical    |
 | `static_files` | Verifies the resolved bundle directory exists **and** carries `index.html` | Non-critical|
 | `redis`        | Sends a `PING` on the process-wide shared client from `get_async_redis_client()` (cached, not closed by the probe) | Non-critical (reported only) |
-| `stale_processing_reconciler` | Reports the background reconciler's lease state and last completed sweep | Observability only |
+| `stale_processing_reconciler` | Reports **this replica's** lease state and last completed sweep | Observability only |
+| `reconciler_heartbeat` | Reads the deployment-wide aggregate heartbeat from Redis and binds it to the replica that currently owns the lease | Observability only |
 
 **Behavior:**
 - Database check: same connectivity test as the basic endpoint; the driver exception is logged server-side and is **not** echoed in the response
-- Static files check: verifies the configured bundle directory (default `frontend/dist`, populated by `npm run build`) exists **and** contains an `index.html`; reports `"available"` only for that predicate, otherwise `"unavailable"`. The absolute path is **not** disclosed. A `dist` directory without an `index.html` is reported `"unavailable"` because the app registers no catch-all routes in that state — the check and the SPA mount are driven by the same helper, so the health verdict and the route table cannot disagree
+- Static files check: verifies the configured bundle directory (default `frontend/dist`, populated by `npm run build`) exists **and** contains an `index.html`; reports `"available"` only for that predicate, otherwise `"unavailable"`. The absolute path is **not** disclosed. A `dist` directory without an `index.html` is reported `"unavailable"` because the same helper gates the post-routing SPA fallback: with no `index.html` the fallback is not installed, the router keeps its built-in 404 handler, and SPA paths answer `404`. The health verdict and the route table therefore cannot disagree
 - Redis check: sends a `PING` on the process-wide shared client from `get_async_redis_client()` (the `@functools.cache`d client in `core/redis_client.py`), mirrors the `database` component's vocabulary (`"connected"` / `"disconnected"`, with `type: "redis"`); the driver exception is logged server-side and is **not** echoed in the response. The client is **not closed** by the probe: closing it here would evict the pooled connections every later request depends on; it is closed once at lifespan teardown instead, so a health poll cannot leak a connection pool. The transport is bounded (see the [Configuration](../06-backend/configuration.md) note on the Redis socket timeouts), so a blackholed Redis reports the outage in roughly one second rather than blocking for a minute
-- The overall `status` is computed from the `database` component only: it is `"unhealthy"` if and only if the database check fails. `static_files`, `redis` and the reconciler never change it, and `/health/detailed` always returns `200`
-- The reconciler component never changes the overall `status` — see [below](#22-health-is-deliberately-unchanged)
+- The overall `status` is computed from the `database` component only: it is `"unhealthy"` if and only if the database check fails. `static_files`, `redis` and both reconciler components never change it, and `/health/detailed` always returns `200`
+- Neither reconciler component changes the overall `status` — see [below](#24-health-is-deliberately-unchanged)
 - Redis never changes the overall `status` either: a degraded Redis is reported as `"disconnected"` while the overall `status` stays `"healthy"`. This is the `DP-1` ruling (2026-10-03): Redis is a *detailed* component that never moves liveness
 
 #### 2.1 The `stale_processing_reconciler` Component
 
-The production image runs uvicorn with `--workers 4`, so every worker process would otherwise run its own copy of the periodic stale-processing reconciler. A Redis-backed lease elects exactly one replica; this component makes the outcome of that election observable.
+The production image runs a **single** uvicorn process (the `prod` CMD has no `--workers`), so by default exactly one reconciler runs. The lease still matters if the deployment is scaled to several application replicas: every process would otherwise start its own copy of the periodic reconciler. A Redis-backed lease elects exactly one holder; this component makes **this replica's** side of that election observable.
 
 It is **observability only**. It is not a readiness or correctness signal, and it never contributes to the overall `status` field.
 
@@ -202,15 +241,55 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
 }
 ```
 
-**Reading this in a multi-worker deployment.** Each of the four workers answers with **its own** state, so a request may land on a replica reporting `not_holder`. That is the expected steady state, not a fault: exactly one replica holds the lease and three do not. To judge the reconciler across the deployment, alert on a frozen `last_success_at` or a rising `unprotected_ticks`, not on `not_holder` alone.
+**Reading this on one replica.** This component reports **this process's** state. With the shipped single-process topology that is the whole story. If the deployment is scaled out, a request may land on a replica reporting `not_holder`; that is the expected steady state, not a fault. To judge the reconciler across the deployment, read the holder-bound aggregate in [§2.2](#22-the-reconciler_heartbeat-aggregate) instead of this per-replica component.
 
 **Before the lifespan runs** (for example in an ASGI test harness that never starts it) the component reports `not_started` with `lease_state: unknown` and `last_success_at: null` — never a guessed state.
 
-#### 2.2 `/health` Is Deliberately Unchanged
+#### 2.2 The `reconciler_heartbeat` Aggregate
+
+The per-replica component above cannot answer "is the reconciler alive somewhere in the deployment?" when a request lands on a non-holder. The `reconciler_heartbeat` component answers that from a single Redis record that only the **current lease holder** writes.
+
+**Key and ownership binding (no credential is published).** The heartbeat lives under its own short-TTL Redis key, beside a separate **holder-identity** key that carries a random, non-secret UUID for the replica that currently owns the lease. The holder id is never the lease token and cannot renew or release the lease. Both the holder key and the heartbeat key are written when the lease is won, renewed with the same TTL as the lease, and deleted when the lease is released. The heartbeat write is **owner-checked on the server**: a replica whose holder id is no longer the current owner writes nothing. A read is reported `live` only when the record's holder id equals the current owner, so an expired or previous holder's data can never look live.
+
+**Fields:**
+
+| Field | Meaning |
+| ----- | ------- |
+| `status` | `live`, `stale`, `unknown` or `unavailable` (see below) |
+| `holder_id` | The non-secret identity of the replica that owns the lease (or of the last owner). Never the lease token |
+| `written_at` | ISO-8601 UTC time the record was last written by the current holder |
+| `age_seconds` | Seconds since `written_at`, or `null`. Grows while the holder is idle between ticks, so compare it with the sweep interval |
+| `last_tick_at` | The holder's last **attempted** tick, including a partial one |
+| `last_success_at` | The holder's last **fully successful** tick (every operation succeeded). A partial tick advances `last_tick_at` but leaves this untouched |
+| `operations` | Per-operation outcome for the most recent attempt, keyed by operation name: `ok`, `count`, `failed_count`, `observed_at` and, on failure, a value-free `error_category` (the exception class name, never its text) |
+
+`status` values:
+
+| Value | Meaning |
+| ----- | ------- |
+| `live` | The record is bound to the replica that currently owns the lease |
+| `stale` | A record exists but belongs to a previous holder (or is unreadable). Its timing fields are withheld: it is **not** a live signal |
+| `unknown` | No record has been published yet (for example a fresh holder that has not ticked) |
+| `unavailable` | Redis could not be reached to read the record. The per-replica `stale_processing_reconciler` component above is still published, so local diagnostics are retained rather than replaced |
+
+A partial sweep is visible here as a fresh `last_tick_at` with `last_success_at` unchanged and one or more `operations[*].ok` set to `false`. It never looks like full success.
+
+#### 2.3 Alerting on Reconciler Health
+
+Alert on the **aggregate**, not on any single replica's `last_success_at`:
+
+- **Stalled reconciler:** `reconciler_heartbeat.status == "live"` but `age_seconds` exceeds a threshold comfortably above the sweep interval (the interval defaults to 300s), or `last_success_at` is frozen while `last_tick_at` keeps advancing (the loop is running but an operation keeps failing). A frozen per-replica `last_success_at` on a `not_holder` replica is expected and is **not** an alert.
+- **Ownership churn / no holder:** `status` flips to `stale` or `unknown` and stays there, which means the lease changed hands and the new holder is not publishing.
+- **Redis outage:** `status == "unavailable"` alongside `redis.status == "disconnected"`.
+- **Unprotected sweeping:** a rising `unprotected_ticks` on the per-replica component means a replica is sweeping without a lease (fail-open), which is worth a warning, not a page.
+
+None of these change the overall `status` or the `200` code of `/health/detailed`.
+
+#### 2.4 `/health` Is Deliberately Unchanged
 
 `/health` still returns exactly `{"status": "healthy", "database": "connected"}` on success; its `503` failure body is the RFC 9457 Problem Details document above rather than the former two-key `unhealthy` object (CQ-107). It was **not** widened to include the reconciler, and the split is intentional.
 
-`/health` is what the container healthcheck curls and what `nginx` gates on via `depends_on: app: condition: service_healthy`. If reconciler or lease state fed that endpoint, then during any Redis blip three of the four workers would report unhealthy and the reverse proxy would refuse to start — turning a degraded background sweep into a total outage of the API. `/health` therefore keeps meaning one thing only: *the database is reachable*. Redis is deliberately **not** a key on `/health` either, even though every authenticated request depends on it (revocation reads fail closed, so a Redis outage is what makes `GET /api/v1/auth/me` answer `503`). Everything else belongs on `/health/detailed`, which returns `200` regardless and never withholds a component.
+`/health` is what the container healthcheck curls and what `nginx` gates on via `depends_on: app: condition: service_healthy`. If reconciler or lease state fed that endpoint, then during any Redis blip a scaled-out deployment would report unhealthy and the reverse proxy would refuse to start — turning a degraded background sweep into a total outage of the API. `/health` therefore keeps meaning one thing only: *the database is reachable*. Redis is deliberately **not** a key on `/health` either, even though every authenticated request depends on it (revocation reads fail closed, so a Redis outage is what makes `GET /api/v1/auth/me` answer `503`). Everything else belongs on `/health/detailed`, which returns `200` regardless and never withholds a component.
 
 **An unauthenticated external monitor must poll `/health` or authenticate.** `/health/detailed` now requires an administrator (`D-15-G` / `SECB-4`): an unauthenticated caller receives `401` and a non-admin `403`. `/health` remains the only endpoint that is unconditionally anonymous.
 
@@ -275,7 +354,8 @@ These endpoints are designed for integration with:
 - **Kubernetes:** Configure as `livenessProbe` and `readinessProbe` targets
 - **Load balancers:** Use `/health` for health check pings to determine instance availability
 - **Uptime monitors:** Poll `/health` at regular intervals; alert on non-200 responses
-- **Admin dashboards:** Use `/health/detailed` for a component-level status overview. It requires an administrator (`D-15-G` / `SECB-4`); an anonymous uptime monitor must poll `/health` or authenticate (see [above](#22-health-is-deliberately-unchanged))
+- **Admin dashboards:** Use `/health/detailed` for a component-level status overview. It requires an administrator (`D-15-G` / `SECB-4`); an anonymous uptime monitor must poll `/health` or authenticate (see [above](#24-health-is-deliberately-unchanged))
+- **Reconciler alerting:** On `/health/detailed`, alert on `reconciler_heartbeat` aggregate age/holder state (see [§2.3](#23-alerting-on-reconciler-health)), never on a single replica's `last_success_at`
 
 **Recommended polling interval:** 10–30 seconds for `/health`.
 

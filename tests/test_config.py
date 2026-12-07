@@ -10,6 +10,7 @@ Tests:
 
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import logging
 import os
@@ -117,6 +118,21 @@ def _service_env_keys(service: dict) -> set:
     if isinstance(environment, dict):
         return set(environment.keys())
     return {entry.split("=", 1)[0] for entry in environment}
+
+
+def _interpolation_default(raw: str) -> str:
+    """Return the default half of a Compose ``${VAR:-default}`` value.
+
+    The compose parser keeps interpolations as plain strings (it does not run
+    Compose's own substitution), so a test that wants the value the stack
+    resolves by default reads it from the ``:-`` fallback here. A bare literal
+    (no interpolation) is returned unchanged, which lets the same helper read
+    either shape.
+    """
+    match = re.fullmatch(r"\$\{[A-Za-z0-9_]+:-(?P<default>.*)\}", str(raw))
+    if match is None:
+        return str(raw)
+    return match.group("default")
 
 
 def _validation_msg(exc_info: pytest.ExceptionInfo) -> str:
@@ -236,6 +252,20 @@ class TestSettingsFromEnv(TestSettingsBase):
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         settings = Settings()
         assert settings.environment == EnvironmentEnum.PRODUCTION
+
+    def test_legacy_charts_key_still_parses(self, monkeypatch):
+        """CFG-205: the reserved charts group still accepts a legacy CHARTS__* key.
+
+        The group is marked reserved/unused in the catalog, but removal is
+        deferred: an existing deployment that supplies one of these keys must
+        keep parsing rather than fail at Settings construction.
+        """
+        _clear_ambient_settings_env(monkeypatch)
+        monkeypatch.setenv("CHARTS__LAYOUT__TEMPLATE", "plotly_dark")
+
+        settings = Settings(_env_file=None)
+
+        assert settings.charts.layout.template == "plotly_dark"
 
 
 class TestSettingsFromYaml(TestSettingsBase):
@@ -443,6 +473,127 @@ class TestSettingsDockerSecrets(TestSettingsBase):
 
         settings = Settings()
         assert settings.jwt.secret_key == "secret-from-file-32-characters-long"
+
+    def test_configured_secret_file_missing_is_reported(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A configured *_FILE naming a missing file warns by variable and condition.
+
+        CFG-204: the source used to skip a non-existent path silently, so an
+        operation that repointed a secret to an unmounted file kept the stale
+        lower-priority value with no signal. The warning must name the configured
+        variable and the "missing" condition, and carry neither the raw path nor
+        any secret value.
+        """
+        missing_file = tmp_path / "not-mounted" / "db_password"
+        monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(missing_file))
+        monkeypatch.delenv("DATABASE__PASSWORD", raising=False)
+
+        from mkobi.config import SecretsFileSource
+
+        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+            assert SecretsFileSource(Settings)() == {}
+
+        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        assert any(
+            "DATABASE__PASSWORD_FILE" in message and "missing" in message.lower()
+            for message in messages
+        ), messages
+        joined = "\n".join(messages)
+        assert str(missing_file) not in joined
+        assert "not-mounted" not in joined
+
+    def test_env_value_wins_over_missing_secret_file(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """CFG-204: a missing *_FILE must not shadow a higher-priority env value.
+
+        Environment variables outrank the secret-file source. A configured but
+        missing ``DATABASE__PASSWORD_FILE`` must therefore leave the
+        env-supplied password intact rather than blanking it, while still
+        warning that the configured file was not loaded. The warning names the
+        variable and the condition only: neither the raw path nor the secret
+        may leak.
+        """
+        env_password = "env-priority-password"
+        missing_file = tmp_path / "not-mounted" / "db_password"
+        monkeypatch.setenv("DATABASE__PASSWORD", env_password)
+        monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(missing_file))
+
+        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+            settings = Settings()
+
+        assert settings.database.password == env_password
+
+        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        assert any(
+            "DATABASE__PASSWORD_FILE" in message and "missing" in message.lower()
+            for message in messages
+        ), messages
+        joined = "\n".join(messages)
+        assert str(missing_file) not in joined
+        assert "not-mounted" not in joined
+        assert env_password not in joined
+
+    def test_configured_secret_file_directory_is_unreadable(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A configured *_FILE that is a directory is treated as unreadable.
+
+        CFG-204: ``Path.read_text`` on a directory would raise, but the pre-fix
+        existence check accepted the path. A directory is a configured-but-
+        unreadable secret source, so it must warn as unreadable rather than be
+        silently ignored.
+        """
+        directory = tmp_path / "db_password_dir"
+        directory.mkdir()
+        monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(directory))
+        monkeypatch.delenv("DATABASE__PASSWORD", raising=False)
+
+        from mkobi.config import SecretsFileSource
+
+        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+            assert SecretsFileSource(Settings)() == {}
+
+        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        assert any(
+            "DATABASE__PASSWORD_FILE" in message and "unreadable" in message.lower()
+            for message in messages
+        ), messages
+        assert str(directory) not in "\n".join(messages)
+
+    def test_configured_secret_file_read_error_is_unreadable(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A read failure warns by variable and condition, never contents or path.
+
+        CFG-204: the old warning interpolated the raw path and the OSError text.
+        The replacement names the configured variable and the "unreadable"
+        condition only, so a secret read failure cannot disclose either.
+        """
+        secret_file = tmp_path / "db_password"
+        secret_file.write_text("super-secret-value")
+        monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(secret_file))
+        monkeypatch.delenv("DATABASE__PASSWORD", raising=False)
+
+        def _deny_read(self, *args, **kwargs):
+            raise PermissionError("permission denied")
+
+        monkeypatch.setattr(Path, "read_text", _deny_read)
+
+        from mkobi.config import SecretsFileSource
+
+        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+            assert SecretsFileSource(Settings)() == {}
+
+        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        assert any(
+            "DATABASE__PASSWORD_FILE" in message and "unreadable" in message.lower()
+            for message in messages
+        ), messages
+        joined = "\n".join(messages)
+        assert str(secret_file) not in joined
+        assert "super-secret-value" not in joined
 
 
 class TestSettingsPriority(TestSettingsBase):
@@ -675,6 +826,118 @@ class TestUploadSettings(TestSettingsBase):
         assert not resolved.startswith(str(TEST_RUN_ROOT))
         assert Path(resolved).is_absolute()
         assert not resolved.endswith("data/tmp_uploads")
+
+    def test_multipart_spool_is_optional(self, monkeypatch):
+        """An unset spool stays valid: only the API parses multipart bodies.
+
+        The migrator, the worker and the test harness construct ``Settings``
+        without declaring one, so a required field would break them.
+        """
+        monkeypatch.delenv("UPLOAD__SPOOL_DIR", raising=False)
+        monkeypatch.delenv("UPLOAD__SPOOL_CAPACITY_BYTES", raising=False)
+        monkeypatch.delenv("UPLOAD__SPOOL_PARSER_SLOTS", raising=False)
+
+        upload = Settings(_env_file=None).upload
+
+        assert upload.spool_dir is None
+        assert upload.spool_parser_slots == 2
+        assert upload.spool_capacity_bytes == 256 * 1024 * 1024
+
+    def test_declared_spool_covering_the_parser_envelope_is_accepted(self, monkeypatch):
+        """The minimum accepted capacity is slots x (file ceiling + overhead)."""
+        # Isolate from a host TMPDIR: this case pins the capacity rule only.
+        monkeypatch.delenv("TMPDIR", raising=False)
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("UPLOAD__SPOOL_CAPACITY_BYTES", str(211812352))
+
+        upload = Settings(_env_file=None).upload
+
+        assert upload.spool_dir == "/run/mkobi-upload-spool"
+        assert upload.spool_capacity_bytes == 211812352
+
+    def test_spool_smaller_than_the_parser_envelope_is_refused(self, monkeypatch):
+        """A spool that cannot hold every slot at the ceiling fails at startup.
+
+        The default 100 MiB per-file ceiling with two slots needs 202 MiB; a
+        100 MiB spool would turn a legal upload into ``ENOSPC`` mid-request, so
+        the refusal names the setting and the required byte count.
+        """
+        from pydantic import ValidationError
+
+        monkeypatch.delenv("TMPDIR", raising=False)
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("UPLOAD__SPOOL_CAPACITY_BYTES", str(100 * 1024 * 1024))
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+        message = _validation_msg(raised)
+
+        assert "UPLOAD__SPOOL_CAPACITY_BYTES" in message
+        assert "211812352" in message
+
+    def test_raising_the_file_ceiling_requires_a_larger_spool(self, monkeypatch):
+        """The 256 MiB mount no longer covers a 200 MiB per-file ceiling."""
+        from pydantic import ValidationError
+
+        monkeypatch.delenv("TMPDIR", raising=False)
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("UPLOAD__MAX_FILE_SIZE_MB", "200")
+
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None)
+
+
+class TestSpoolDirMatchesTmpdir(TestSettingsBase):
+    """The declared spool must be the directory Starlette actually writes to.
+
+    ``spool_dir`` is the mount the startup capacity check grades; ``TMPDIR`` is
+    where Starlette spills an oversized multipart part. When a deployment sets
+    both, they must name the same directory, so a declared capacity cannot
+    validate one mount while requests spool onto another.
+    """
+
+    def test_matching_paths_are_accepted(self, monkeypatch):
+        """The production shape (TMPDIR == spool_dir) is accepted."""
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("TMPDIR", "/run/mkobi-upload-spool")
+
+        upload = Settings(_env_file=None).upload
+
+        assert upload.spool_dir == "/run/mkobi-upload-spool"
+
+    def test_trailing_slash_spelling_is_normalized(self, monkeypatch):
+        """A trailing slash names the same directory and must not be refused."""
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool/")
+        monkeypatch.setenv("TMPDIR", "/run/mkobi-upload-spool")
+
+        upload = Settings(_env_file=None).upload
+
+        assert upload.spool_dir == "/run/mkobi-upload-spool/"
+
+    def test_differing_paths_fail_when_both_are_set(self, monkeypatch):
+        """A declared spool that is not TMPDIR is refused at startup."""
+        from pydantic import ValidationError
+
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("TMPDIR", "/app/data/tmp_uploads")
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+        assert "UPLOAD__SPOOL_DIR" in _validation_msg(raised)
+
+    def test_unset_spool_skips_the_check(self, monkeypatch):
+        """No spool declared means nothing to compare; a host TMPDIR is ignored."""
+        monkeypatch.delenv("UPLOAD__SPOOL_DIR", raising=False)
+        monkeypatch.setenv("TMPDIR", "/app/data/tmp_uploads")
+
+        assert Settings(_env_file=None).upload.spool_dir is None
+
+    def test_unset_tmpdir_skips_the_check(self, monkeypatch):
+        """Without a process TMPDIR there is no spill target to compare."""
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.delenv("TMPDIR", raising=False)
+
+        assert Settings(_env_file=None).upload.spool_dir == "/run/mkobi-upload-spool"
 
 
 class TestHarnessRunToken:
@@ -1209,6 +1472,130 @@ class TestDatabaseUrlPasswordValidation(TestSettingsBase):
         assert "postgresql" in url or "postgresql+asyncpg" in url
 
 
+class TestSettingsInputRedaction(TestSettingsBase):
+    """CFG-201: rejected settings values never reach a fresh process's stderr.
+
+    Settings are constructed during ``app`` import (through ``get_config``)
+    before logging is configured, so a rejected value would otherwise reach
+    stderr as pydantic's ``input_value=...`` representation. The
+    ``hide_input_in_errors`` model option keeps the field locator and the
+    exception class while suppressing that value.
+
+    A fresh interpreter is the only honest observer here: it reflects exactly
+    what an operator sees at startup, with no test-level monkeypatching and no
+    captured logger. Both a nested field validator (a secret leaf) and a
+    whole-settings after-validator are exercised, because they render through
+    different pydantic code paths.
+    """
+
+    # A minimal bootstrap that mirrors ``mkobi.app``'s import-time construction
+    # without pulling in the web application. It deliberately does not catch the
+    # error, so the process prints the same traceback startup would.
+    _BOOTSTRAP = "from mkobi.config import Settings\nSettings(_env_file=None)\n"
+
+    # Top-level settings names that are not covered by a nested prefix. Ambient
+    # values here (a developer shell, a per-run harness) would otherwise decide
+    # which validator fires, so they are stripped before the synthetic case is
+    # applied.
+    _TOP_LEVEL_NAMES = (
+        "ENV",
+        "DEBUG",
+        "HOST",
+        "PORT",
+        "ADMIN_USERNAME",
+        "ADMIN_PASSWORD",
+        "LOGS_RETENTION_DAYS",
+        "STALE_FILE_THRESHOLD_HOURS",
+        "STALE_PROCESSING_TIMEOUT_MINUTES",
+        "STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS",
+        "RATE_LIMITER_FAIL_CLOSED",
+        "TEMP_PASSWORD_TTL_SECONDS",
+        "AUTO_MIGRATE",
+        "ALEMBIC_INI_PATH",
+        "RECREATE_TEST_DB",
+    )
+
+    @classmethod
+    def _isolated_env(cls, overrides: dict[str, str]) -> dict[str, str]:
+        """Return an environment carrying only the synthetic settings values."""
+        blocked_prefixes = (*_SETTINGS_ENV_PREFIXES, "DATA__", "FRONTEND__", "ADMIN_")
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(blocked_prefixes)
+            and key not in cls._TOP_LEVEL_NAMES
+        }
+        env.update(overrides)
+        return env
+
+    @classmethod
+    def _construct_settings(
+        cls, overrides: dict[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the real settings construction in a fresh interpreter."""
+        return subprocess.run(
+            [sys.executable, "-c", cls._BOOTSTRAP],
+            cwd=_REPO_ROOT,
+            env=cls._isolated_env(overrides),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def test_nested_credential_failure_hides_value_and_keeps_locator(self) -> None:
+        """A rejected nested secret leaf shows its locator, never its value."""
+        submitted_secret = "synthetic-nested-secret-value"
+        result = self._construct_settings({"JWT__SECRET_KEY": submitted_secret})
+
+        assert result.returncode != 0
+        assert "ValidationError" in result.stderr
+        # The nested field path is the useful locator an operator needs.
+        assert "jwt.secret_key" in result.stderr
+        assert submitted_secret not in result.stderr
+        assert submitted_secret not in result.stdout
+
+    def test_after_model_validator_failure_hides_value(self) -> None:
+        """A whole-settings after-validator failure names the rule, not the value.
+
+        The credential guard runs after the model is built, so pydantic renders
+        it at the model root; the message names the offending setting
+        (``DATABASE__PASSWORD``) which is the locator available at that stage.
+        """
+        submitted_password = "change_me_synthetic_after_validator_secret"
+        result = self._construct_settings({
+            "ENV": "production",
+            "ADMIN_USERNAME": "secureoperator",
+            "ADMIN_PASSWORD": "StrongAdm1nPass!",
+            "DATABASE__PASSWORD": submitted_password,
+            "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
+            "CORS_ORIGINS": '["https://deploy.example.org"]',
+        })
+
+        assert result.returncode != 0
+        assert "ValidationError" in result.stderr
+        assert "DATABASE__PASSWORD" in result.stderr
+        assert "known placeholder value" in result.stderr
+        assert submitted_password not in result.stderr
+        assert submitted_password not in result.stdout
+
+    def test_valid_configuration_is_accepted(self, tmp_path: Path) -> None:
+        """A fully valid production configuration still constructs successfully."""
+        result = self._construct_settings({
+            "ENV": "production",
+            "ADMIN_USERNAME": "secureoperator",
+            "ADMIN_PASSWORD": "StrongAdm1nPass!",
+            "DATABASE__PASSWORD": "StrongDbP@ssw0rd123!",
+            "DATABASE__ADMIN_PASSWORD": "Str0ngDbAdm1n!",
+            "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
+            "CORS_ORIGINS": '["https://deploy.example.org"]',
+            "UPLOAD__TEMP_DIR": str(tmp_path / "uploads"),
+        })
+
+        assert result.returncode == 0, result.stderr
+        assert "Traceback" not in result.stderr
+
+
 class TestDebugModeValidation(TestSettingsBase):
     """Tests for debug mode validation in production."""
 
@@ -1247,12 +1634,16 @@ class TestDebugModeValidation(TestSettingsBase):
         assert settings.debug is True
 
     def test_debug_true_refused_in_staging(self, monkeypatch):
-        """CFG-112: debug=True is refused in staging, exactly as in production."""
+        """CFG-112: debug=True is refused in staging, exactly as in production.
+
+        The refusal names the resolved tier, so a staging operator is not told
+        the rule is production-only.
+        """
         monkeypatch.setenv("ENV", "staging")
         monkeypatch.setenv("DEBUG", "true")
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        with pytest.raises(ValueError, match="debug=True is not allowed in production"):
+        with pytest.raises(ValueError, match="debug=True is not allowed in staging"):
             Settings()
 
     def test_debug_default_false_in_development(self, monkeypatch):
@@ -1269,13 +1660,13 @@ class TestStagingParityWithProduction(TestSettingsBase):
     """CFG-112: staging is refused exactly as production by every posture guard.
 
     ``staging`` is a declared, reachable tier and now inherits the production
-    guard set through the single ``_requires_production_guards`` predicate. Each
+    guard set through the single ``requires_production_guards`` predicate. Each
     test mirrors its production counterpart, setting the SAME required variables
     so the only difference is the ``ENV`` tier.
     """
 
     def test_wildcard_refused_in_staging(self, monkeypatch):
-        """Under ENV=staging a wildcard is refused, not dropped, naming the wildcard."""
+        """Under ENV=staging a wildcard is refused, not dropped, naming staging."""
         monkeypatch.setenv("ENV", "staging")
         monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
@@ -1284,7 +1675,7 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("CORS_ORIGINS", '["*", "https://real.example.com"]')
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        with pytest.raises(ValueError, match=r"wildcard '\*' is not allowed in production"):
+        with pytest.raises(ValueError, match=r"wildcard '\*' is not allowed in staging"):
             Settings()
 
     def test_weak_credentials_refused_in_staging(self, monkeypatch):
@@ -1301,7 +1692,7 @@ class TestStagingParityWithProduction(TestSettingsBase):
             Settings()
 
     def test_placeholder_cors_refused_in_staging(self, monkeypatch):
-        """ENV=staging refuses a known placeholder CORS origin, as production does."""
+        """ENV=staging refuses a known placeholder CORS origin, naming staging."""
         monkeypatch.setenv("ENV", "staging")
         monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
@@ -1310,8 +1701,90 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("CORS_ORIGINS", '["https://example.com", "https://real-domain.com"]')
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        with pytest.raises(ValueError, match="Placeholder CORS origins not allowed in production"):
+        with pytest.raises(ValueError, match="Placeholder CORS origins not allowed in staging"):
             Settings()
+
+    def test_database_url_requires_password_in_staging(self, monkeypatch):
+        """DATABASE_URL names staging when the guarded password is missing.
+
+        CFG-112 parity: the predicate covers staging, so the refusal must not
+        claim the rule is production-only.
+        """
+        monkeypatch.setenv("ENV", "staging")
+        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+        monkeypatch.setenv("DATABASE__PASSWORD", "")
+        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://staging.example.com"]')
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        settings = Settings()
+        with pytest.raises(
+            ValueError, match="DATABASE__PASSWORD is required in staging"
+        ):
+            _ = settings.DATABASE_URL
+
+
+class TestCreateAppCorsGuard(TestSettingsBase):
+    """CFG-202: the app factory refuses an empty origin list in guarded tiers.
+
+    The emptiness refusal is an application-factory concern, not a Settings one:
+    ``TestProductionServiceSettingsSurface.test_production_settings_without_cors_origins_fail_closed``
+    pins that model-only construction with ``cors_origins == []`` still succeeds
+    for a guarded tier. Only ``create_app`` upgrades that deny-all default to a
+    startup refusal, and it does so for staging exactly as for production via the
+    same public predicate the Settings validators use.
+    """
+
+    # Values strong enough for every guarded-tier validator, so a CORS refusal
+    # is never shadowed by a credential refusal when the rest of the process
+    # environment (including an ignored ``.env``) is not under test control.
+    _GUARDED_TIER_ENVIRONMENT = {
+        "DEBUG": "false",
+        "DATABASE__PASSWORD": "StrongDbP@ssw0rd123!",
+        "DATABASE__ADMIN_PASSWORD": "StrongAdminP@ss123!",
+        "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
+        "ADMIN_USERNAME": "prodadmin",
+        "ADMIN_PASSWORD": "StrongP@ss1",
+    }
+
+    def _build_app(self, monkeypatch, environment: str, cors_origins: str):
+        """Build the app through the real factory at the requested tier."""
+        from mkobi.app import create_app
+        from mkobi.config import clear_config_cache
+
+        monkeypatch.setenv("ENV", environment)
+        for name, value in self._GUARDED_TIER_ENVIRONMENT.items():
+            monkeypatch.setenv(name, value)
+        # The empty-list case is passed explicitly rather than by deleting the
+        # variable: an ambient CORS_ORIGINS must not be able to turn a refusal
+        # test green.
+        monkeypatch.setenv("CORS_ORIGINS", cors_origins)
+        clear_config_cache()
+        return create_app()
+
+    @pytest.mark.parametrize("environment", ["staging", "production"])
+    def test_empty_origins_refused(self, monkeypatch, environment):
+        """Empty origins are refused at every guarded tier, not only production."""
+        with pytest.raises(
+            ValueError,
+            match=f"CORS origins must be configured for {environment}",
+        ):
+            self._build_app(monkeypatch, environment, "[]")
+
+    @pytest.mark.parametrize("environment", ["staging", "production"])
+    def test_explicit_origin_accepted(self, monkeypatch, environment):
+        """An explicitly configured origin satisfies the guarded-tier gate."""
+        application = self._build_app(
+            monkeypatch, environment, '["https://service.example.com"]'
+        )
+        assert application is not None
+
+    @pytest.mark.parametrize("environment", ["development", "test"])
+    def test_unguarded_tiers_accept_empty_origins(self, monkeypatch, environment):
+        """Development and test keep their deny-all default and still start."""
+        application = self._build_app(monkeypatch, environment, "[]")
+        assert application is not None
 
 
 class TestCORsOriginUrlValidation(TestSettingsBase):
@@ -1462,7 +1935,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
     # the placeholder origins the stack ships.
     _TEMPLATES = (
         "docker/.env.development",
-        "docker/.env.production",
+        "docker/.env.production.example",
         "docker/.env.example",
         ".env.example",
     )
@@ -1805,6 +2278,56 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         clear_config_cache()
         settings = Settings()
         assert settings.database.admin_password == "Str0ngDbAdm1n!"
+
+
+class TestRepositoryEnvBoundary:
+    """CFG-203/CFG-207/VAL-001: the live production env file and rotated logs stay untracked.
+
+    The branch commits only the placeholder ``docker/.env.production.example``;
+    the live path ``docker/.env.production`` and generated runtime logs
+    (``*.log.*``, the ``data/logs/`` tree) must be ignored so an operator never
+    commits real secrets or rotated logs. These assert the resolved
+    ``.gitignore`` behaviour with ``git check-ignore`` instead of restating the
+    patterns, so a future ignore edit that exposes either path fails here.
+    """
+
+    pytestmark = pytest.mark.skipif(
+        shutil.which("git") is None or not (_REPO_ROOT / ".git").exists(),
+        reason="git and a repository checkout are required to read .gitignore semantics",
+    )
+
+    @staticmethod
+    def _check_ignore(path: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603 - fixed argv built by this test
+            ["git", "-C", str(_REPO_ROOT), "check-ignore", "-v", path],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_live_production_env_file_is_ignored(self) -> None:
+        """The operator-filled live path resolves to an ignore rule."""
+        completed = self._check_ignore("docker/.env.production")
+        assert completed.returncode == 0, completed.stderr
+        assert "docker/.env.production" in completed.stdout
+
+    def test_production_env_example_remains_trackable(self) -> None:
+        """The tracked placeholder example is not captured by the anchored ignore."""
+        completed = self._check_ignore("docker/.env.production.example")
+        # Not ignored: check-ignore exits 1 and prints no matching rule.
+        assert completed.returncode == 1, completed.stdout
+        assert completed.stdout.strip() == ""
+
+    def test_rotated_log_suffix_is_ignored(self) -> None:
+        """A rotated ``*.log.*`` suffix resolves to an ignore rule."""
+        completed = self._check_ignore("rotated/app.json.log.2")
+        assert completed.returncode == 0, completed.stderr
+        assert "*.log.*" in completed.stdout
+
+    def test_generated_log_directory_is_ignored(self) -> None:
+        """The generated ``data/logs/`` runtime tree resolves to an ignore rule."""
+        completed = self._check_ignore("data/logs/app.json.log.2")
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout.strip()
 
 
 class TestSecurityWarningSingleSourcing(TestSettingsBase):
@@ -2611,6 +3134,97 @@ class TestRuntimeBoundaryAndSupervision:
             assert healthcheck.get("start_period") == "60s", name
 
 
+class TestMultipartSpoolMount:
+    """OPS-017: the read-only app has a bounded, non-root-writable spool.
+
+    Starlette spills a multipart part that outgrows its in-memory threshold to a
+    temp file, which resolves against ``TMPDIR``. Under ``read_only: true`` that
+    target has to be a writable mount, and it must not be the shared
+    ``app_data`` volume, where a request body would compete with the artefacts
+    and logs the same volume retains. The assertions read the parsed base
+    service, so a comment or a differently shaped list cannot satisfy them.
+    """
+
+    _SPOOL_PATH = "/run/mkobi-upload-spool"
+
+    def test_app_mounts_a_capped_non_root_spool_tmpfs(self) -> None:
+        """The mount is bounded, non-executable and owned by the app uid/gid."""
+        entries = [
+            entry
+            for entry in _service("base", "app").get("tmpfs", [])
+            if entry.startswith(f"{self._SPOOL_PATH}:")
+        ]
+
+        assert len(entries) == 1, entries
+        options = entries[0].split(":", 1)[1].split(",")
+        assert "rw" in options
+        # The spool only holds request-body bytes, never an executable.
+        assert "noexec" in options
+        assert "nosuid" in options
+        # The Dockerfile creates the app user with uid 100 / gid 101; a
+        # root-owned tmpfs is unwritable for the process the app drops to.
+        assert "uid=100" in options
+        assert "gid=101" in options
+        assert "size=${SPOOL_TMPFS_SIZE_BYTES:-268435456}" in options
+
+    def test_app_points_tmpdir_and_the_spool_settings_at_the_mount(self) -> None:
+        """The runtime spool target and the declared spool are the same path."""
+        environment = _service("base", "app")["environment"]
+
+        assert environment["TMPDIR"] == self._SPOOL_PATH
+        assert environment["UPLOAD__SPOOL_DIR"] == self._SPOOL_PATH
+        assert environment["UPLOAD__SPOOL_PARSER_SLOTS"] == (
+            "${UPLOAD__SPOOL_PARSER_SLOTS:-2}"
+        )
+        assert environment["UPLOAD__SPOOL_CAPACITY_BYTES"] == (
+            "${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}"
+        )
+
+    def test_tmpfs_size_is_decoupled_from_the_declared_capacity(self) -> None:
+        """A larger declared capacity must not resize the base tmpfs.
+
+        ``UPLOAD__SPOOL_CAPACITY_BYTES`` is the application's declared ceiling;
+        the base tmpfs is a physical mount sized by ``SPOOL_TMPFS_SIZE_BYTES``
+        (256 MiB by default). The B07 overlay raises the declared capacity to
+        50 GiB for its disk-backed spool yet declares no tmpfs of its own, so
+        the inherited base mount keeps its default size.
+        """
+        entries = [
+            entry
+            for entry in _service("base", "app").get("tmpfs", [])
+            if entry.startswith(f"{self._SPOOL_PATH}:")
+        ]
+        assert len(entries) == 1, entries
+        options = entries[0].split(":", 1)[1].split(",")
+        assert "size=${SPOOL_TMPFS_SIZE_BYTES:-268435456}" in options
+
+        overlay_app = _compose_document(
+            _DOCKER_DIR / "docker-compose.b07.override.yml"
+        )["services"]["app"]
+        assert int(overlay_app["environment"]["UPLOAD__SPOOL_CAPACITY_BYTES"]) == (
+            53687091200
+        )
+        assert "SPOOL_TMPFS_SIZE_BYTES" not in overlay_app.get("environment", {})
+        assert "tmpfs" not in overlay_app
+
+    def test_no_tmpfs_masks_the_shared_upload_volume(self) -> None:
+        """No tier may mount a tmpfs over the volume the worker reads from."""
+        for name in ("base", "override"):
+            for entry in _service(name, "app").get("tmpfs", []):
+                target = entry.split(":", 1)[0]
+                assert target != "/app/data/tmp_uploads", name
+                assert not target.startswith("/app/data/"), name
+
+    def test_only_the_api_declares_the_spool(self) -> None:
+        """Only the API parses multipart bodies, so only it carries the spool."""
+        for name in ("base", "override"):
+            worker_environment = _service(name, "rq-worker")["environment"]
+            migrate_environment = _service(name, "migrate")["environment"]
+            assert "TMPDIR" not in worker_environment, name
+            assert "UPLOAD__SPOOL_DIR" not in worker_environment, name
+            assert "UPLOAD__SPOOL_DIR" not in migrate_environment, name
+
+
 class TestDevMigrateAlembicMount:
     """OPS-007: the dev migrate service must bind-mount live migration files.
 
@@ -2801,6 +3415,203 @@ class TestBuildInputPinning:
             assert len(values) == 1, f"{name}: UV_VERSION diverges across services: {values}"
 
 
+class TestDeploymentProcessContract:
+    """Block 1.1: one production Uvicorn process with an explicit restart policy.
+
+    The Dockerfile half is source-text (the ``prod`` ``CMD`` is only observable by
+    reading the build instructions); the compose half reads the parsed
+    ``restart``/``command`` values the stack resolves. Together they pin the
+    contract: the production image runs a single process, the default Compose app
+    service does not respawn a failed deployment, and the dev override keeps its
+    reload + auto-restart workflow.
+    """
+
+    @staticmethod
+    def _prod_cmd_line() -> str:
+        """Return the ``CMD`` line of the final ``prod`` Dockerfile stage."""
+        text = (_DOCKER_DIR / "Dockerfile").read_text(encoding="utf-8")
+        # ``prod`` is the last stage and is the default build target, so
+        # everything after its ``FROM`` belongs to the production image.
+        _, marker, prod_stage = text.partition("FROM prod-base AS prod")
+        assert marker, "the production Dockerfile stage 'prod' is missing"
+        cmd_lines = [
+            line.strip()
+            for line in prod_stage.splitlines()
+            if line.strip().upper().startswith("CMD ")
+        ]
+        assert cmd_lines, "the production stage declares no CMD"
+        return cmd_lines[-1]
+
+    def test_prod_cmd_has_no_workers_flag(self) -> None:
+        """The production image starts a single Uvicorn process (no ``--workers``)."""
+        cmd = self._prod_cmd_line()
+        assert "--workers" not in cmd, cmd
+
+    def test_base_app_restart_is_no(self) -> None:
+        """The default Compose app service does not respawn a failed deployment."""
+        assert _service("base", "app")["restart"] == "no"
+
+    def test_dev_override_keeps_restart_and_reload(self) -> None:
+        """The dev override preserves auto-restart and hot reload."""
+        service = _service("override", "app")
+        assert service["restart"] == "unless-stopped"
+        command = service.get("command")
+        joined = (
+            command
+            if isinstance(command, str)
+            else " ".join(str(part) for part in command or [])
+        )
+        assert "--reload" in joined, joined
+
+
+# --- store connection ceiling and budget (PERF-206) -------------------------
+
+_DEPLOYMENT_VERIFIER = _REPO_ROOT / ".ai" / "tools" / "verify_deployment_config.py"
+
+
+def _load_deployment_verifier() -> types.ModuleType:
+    """Load the tracked deployment verifier from ``.ai/tools`` in-process."""
+    spec = importlib.util.spec_from_file_location(
+        "deployment_verifier", _DEPLOYMENT_VERIFIER
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the deployment verifier at {_DEPLOYMENT_VERIFIER}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _postgres_command_settings(service: dict) -> dict:
+    """Return the ``-c name=value`` settings a parsed command passes to postgres."""
+    command = service.get("command")
+    if isinstance(command, str):
+        tokens = command.split()
+    else:
+        tokens = [str(part) for part in command or []]
+    settings = {}
+    for index, token in enumerate(tokens):
+        if token != "-c" or index + 1 >= len(tokens):
+            continue
+        name, separator, value = tokens[index + 1].partition("=")
+        if separator:
+            settings[name] = value
+    return settings
+
+
+class TestDatabaseConnectionCeiling:
+    """PERF-206: the store ceiling is declared and the budget check enforces it.
+
+    The compose half reads the parsed ``services.db.command`` value the stack
+    resolves, so the assertion covers the effective start-up arguments rather
+    than a text slice. The verifier half drives runtime mode against a synthetic
+    owned project: the shipped one-app/one-worker topology must fit, and a
+    doubled topology must be rejected as a finding (exit 1), never clamped.
+    """
+
+    def test_db_service_declares_max_connections_and_superuser_reserve(self) -> None:
+        """The base db service declares the ceiling and the superuser slice."""
+        settings = _postgres_command_settings(_service("base", "db"))
+        assert settings.get("max_connections") == "100"
+        assert settings.get("superuser_reserved_connections") == "3"
+
+    def test_dev_override_inherits_the_declared_ceiling(self) -> None:
+        """The dev override does not redeclare or weaken the db command."""
+        assert "command" not in _service("override", "db")
+
+    @staticmethod
+    def _runtime_runner(*, max_connections: str = "100", reserved: str = "3") -> Callable:
+        """Answer the read-only Docker commands runtime capacity mode issues."""
+        records = [
+            {
+                "Id": "probe-db",
+                "Name": "/mkobi-config-verify-probe-db-1",
+                "State": {"Status": "running"},
+                "Config": {
+                    "Image": "postgres:18-bookworm",
+                    "Env": [],
+                    "Labels": {
+                        "com.docker.compose.project": "mkobi-config-verify-probe",
+                        "com.docker.compose.service": "db",
+                    },
+                },
+                "HostConfig": {"Memory": 0, "MemorySwap": 0, "NanoCpus": 0},
+            }
+        ]
+
+        def run(argv, **_kwargs):
+            arguments = list(argv)
+            if arguments[0] == "git":
+                return 0, "test-revision\n", ""
+            if arguments[:2] == ["docker", "version"]:
+                return 0, "29.9.2\n", ""
+            if arguments[:2] == ["docker", "ps"]:
+                return 0, json.dumps({"ID": "probe-db"}) + "\n", ""
+            if arguments[:2] == ["docker", "inspect"]:
+                return 0, json.dumps(records), ""
+            if arguments[:2] == ["docker", "exec"]:
+                value = (
+                    reserved
+                    if any("superuser_reserved_connections" in str(part) for part in arguments)
+                    else max_connections
+                )
+                return 0, value + "\n", ""
+            return 1, "", f"unexpected command: {arguments}"
+
+        return run
+
+    def _capacity_report(self, verifier, runner, app_replicas: str) -> int:
+        """Run runtime capacity mode for one topology and return its exit code."""
+        return verifier.main(
+            [
+                "runtime",
+                "-Project",
+                "mkobi-config-verify-probe",
+                "-AppReplicas",
+                app_replicas,
+                "-WorkerReplicas",
+                app_replicas,
+                "-PoolSize",
+                "10",
+                "-MaxOverflow",
+                "20",
+            ],
+            process_runner=runner,
+            repo_root=_REPO_ROOT,
+        )
+
+    def test_default_topology_fits_and_a_doubled_topology_is_rejected(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """1 app + 1 worker fits; 2 + 2 exceeds the store and is a finding."""
+        verifier = _load_deployment_verifier()
+        monkeypatch.setattr(verifier, "_host_runtime_guard", lambda: None)
+        runner = self._runtime_runner()
+
+        assert self._capacity_report(verifier, runner, "1") == 0
+        fitting = json.loads(capsys.readouterr().out)
+        assert fitting["verdict"] == "clean"
+        capacity = next(
+            check
+            for check in fitting["checks"]
+            if check["id"] == "runtime.postgres_capacity"
+        )
+        assert capacity["status"] == "pass"
+        assert "72 required" in capacity["detail"]
+        assert "97 available" in capacity["detail"]
+
+        assert self._capacity_report(verifier, runner, "2") == 1
+        oversubscribed = json.loads(capsys.readouterr().out)
+        assert oversubscribed["verdict"] == "findings"
+        capacity = next(
+            check
+            for check in oversubscribed["checks"]
+            if check["id"] == "runtime.postgres_capacity"
+        )
+        assert capacity["status"] == "fail"
+        assert "exceeds the store ceiling" in capacity["detail"]
+
+
 class TestEdgeLogStreamAndSizeBound:
     """OPS-006/OPS-013: the edge streams its logs and its size bound resolves.
 
@@ -2899,13 +3710,21 @@ class TestEdgeLogStreamAndSizeBound:
         script = (
             self._docker_dir() / "nginx" / "entrypoint-render.sh"
         ).read_text(encoding="utf-8")
-        # The only envsubst invocation is the explicit-list form.
-        assert "envsubst '${NGINX_CLIENT_MAX_BODY_SIZE}'" in script
+        placeholders = (
+            "${NGINX_CLIENT_MAX_BODY_SIZE}",
+            "${NGINX_TLS_CERTIFICATE}",
+            "${NGINX_TLS_CERTIFICATE_KEY}",
+            "${NGINX_PUBLIC_HOST}",
+        )
+        # The only envsubst invocation is the explicit-list form and it must name
+        # every declared placeholder (OPS-019 adds the TLS and public-host ones).
+        assert "envsubst '" in script
         for line in script.splitlines():
             if "envsubst" not in line or line.strip().startswith("#"):
                 continue
             assert "envsubst '" in line, line
-            assert "${NGINX_CLIENT_MAX_BODY_SIZE}" in line, line
+            for placeholder in placeholders:
+                assert placeholder in line, (line, placeholder)
 
     def test_access_log_format_redacts_the_query_string(self) -> None:
         """AZ-14: a ``log_format`` exists, is attached, and logs ``$uri`` only.
@@ -2913,25 +3732,159 @@ class TestEdgeLogStreamAndSizeBound:
         Intentionally source-text: the log format's effect is only observable in a
         running nginx. ``$request_uri`` carries the query string, where a
         ``filters=`` payload can hold user-supplied filter values. The format must
-        use ``$uri`` (path only) and must not use ``$request_uri`` anywhere.
+        use ``$uri`` (path only) and must not use ``$request_uri``. The
+        ``$request_uri`` prohibition is scoped to the ``log_format`` body:
+        ``$request_uri`` is legitimate in the plaintext HTTP->HTTPS redirect
+        (OPS-019) because it preserves the original path and query for the
+        client, and a redirect target never enters the access log.
         """
         text = self._template_text()
         assert "log_format" in text
         # Attached to the access log by name.
         assert "access_log /dev/stdout mkobi_redacted;" in text
-        # The format logs the path only, and names no query-bearing variable in
-        # any active directive. Comment lines are allowed to name the forbidden
-        # variable while explaining the rule.
+        # The format logs the path only, and its body names no query-bearing
+        # variable. ``$uri`` (via the redaction map) is present; ``$request_uri``
+        # is not.
         assert "$uri" in text
-        for line in text.splitlines():
-            if line.strip().startswith("#"):
-                continue
-            assert "$request_uri" not in line, line
+        format_body = re.search(
+            r"log_format\s+mkobi_redacted\s+(?P<body>.*?);", text, re.DOTALL
+        )
+        assert format_body is not None
+        body = format_body.group("body")
+        assert "$loggable_uri" in body
+        assert "$request_uri" not in body, body
         for line in text.splitlines():
             if "access_log" not in line or line.strip().startswith("#"):
                 continue
             # Every active access_log line names the redacting format.
             assert "mkobi_redacted" in line, line
+
+
+class TestEdgeNoNewPrivileges:
+    """OPS-027: the edge carries the guard its siblings do.
+
+    ``app``, ``rq-worker`` and ``migrate`` each declare
+    ``security_opt: [no-new-privileges:true]``; ``nginx`` was excluded on the
+    false claim that the option crashes the official image. ``no_new_privs``
+    denies privilege *gained* through ``execve`` of a setuid binary; it does not
+    deny nginx's root master calling ``setuid()`` to drop to the ``nginx`` user,
+    so the option is safe under the shipped posture.
+
+    The capability posture is deliberately *not* widened here: the edge binds
+    port 80, so ``cap_drop: ALL`` would need ``CAP_NET_BIND_SERVICE`` and is a
+    separate decision.
+    """
+
+    def test_edge_runs_with_no_new_privileges(self) -> None:
+        """The base nginx service declares the privilege-escalation guard.
+
+        Asserted against the parsed ``services.nginx`` mapping so the effective
+        posture is what is checked, not a whitespace-sensitive text slice.
+        """
+        service = _service("base", "nginx")
+        assert "no-new-privileges:true" in service.get("security_opt", [])
+
+
+class TestEdgeNetworkForwardedTrust:
+    """OPS-020: forwarded-header trust is tied to nginx on a dedicated bridge.
+
+    The risk this pins: ``FORWARDED_ALLOW_IPS`` used to trust the whole
+    ``default`` subnet (``172.21.0.0/16``), so any container on that network
+    could present a forged ``X-Forwarded-For`` and uvicorn would believe it. The
+    fix gives nginx a fixed address on a separate ``edge`` bridge and has the app
+    trust exactly that one address, so the trusted peer is named rather than
+    inferred from a broad subnet. The compose files are parsed so the assertions
+    read the values the stack resolves, and the two sides are asserted to be the
+    same expression so they cannot drift.
+    """
+
+    @staticmethod
+    def _edge_network() -> dict:
+        """Return the parsed top-level ``networks.edge`` mapping."""
+        return _load_compose("base")["networks"]["edge"]
+
+    def test_edge_network_declares_bridge_and_explicit_subnet(self) -> None:
+        """``edge`` is a bridge with one ipam subnet derived from ``EDGE_SUBNET``."""
+        edge = self._edge_network()
+        assert edge.get("driver") == "bridge"
+        ipam = edge.get("ipam", {})
+        config = ipam.get("config", [])
+        assert len(config) == 1, config
+        subnet = _interpolation_default(config[0]["subnet"])
+        assert subnet == "172.30.0.0/24"
+
+    def test_default_network_is_unchanged(self) -> None:
+        """``default`` keeps its bridge driver and gains no fixed subnet here."""
+        default = _load_compose("base")["networks"]["default"]
+        assert default.get("driver") == "bridge"
+        assert "ipam" not in default
+
+    def test_nginx_has_static_edge_address_inside_the_subnet(self) -> None:
+        """nginx's fixed address is declared and falls inside the edge subnet."""
+        networks = _service("base", "nginx").get("networks") or {}
+        edge = networks.get("edge") or {}
+        address = _interpolation_default(edge.get("ipv4_address", ""))
+        assert address == "172.30.0.10"
+        subnet = _interpolation_default(self._edge_network()["ipam"]["config"][0]["subnet"])
+        assert ipaddress.ip_address(address) in ipaddress.ip_network(subnet)
+
+    def test_app_forwarded_allow_ips_is_the_nginx_edge_address(self) -> None:
+        """The app trusts exactly nginx's edge address, from the same expression."""
+        app_environment = _service("base", "app")["environment"]
+        nginx_edge = _service("base", "nginx")["networks"]["edge"]
+        assert app_environment["FORWARDED_ALLOW_IPS"] == nginx_edge["ipv4_address"]
+        # The broad subnet default is gone; trust names one peer, not a /16.
+        assert "*" not in app_environment["FORWARDED_ALLOW_IPS"]
+
+    def test_only_app_and_nginx_join_edge(self) -> None:
+        """No unrelated service joins the trust bridge."""
+        services = _load_compose("base")["services"]
+        on_edge = {
+            name
+            for name, service in services.items()
+            if "edge" in (service.get("networks") or {})
+        }
+        assert on_edge == {"app", "nginx"}, on_edge
+        for utility in ("db", "redis", "rq-worker", "migrate"):
+            networks = services[utility].get("networks") or {}
+            assert "edge" not in networks, utility
+
+    def test_nginx_is_edge_only_and_app_keeps_default(self) -> None:
+        """nginx egresses only over ``edge``; app keeps ``default`` and joins ``edge``.
+
+        OPS-020: nginx used to be attached to both ``default`` and ``edge``.
+        Docker DNS then returned the app's address on both networks and nginx
+        round-robined its upstream connections, so about half of the proxied
+        requests reached the app over ``default`` with nginx's ``default`` source
+        address -- which is not in ``FORWARDED_ALLOW_IPS`` -- and client
+        attribution became intermittent. nginx must therefore have exactly one
+        network, so its egress source is deterministic.
+        """
+        nginx_networks = _service("base", "nginx").get("networks") or {}
+        app_networks = _service("base", "app").get("networks") or {}
+
+        assert set(nginx_networks) == {"edge"}, nginx_networks
+        assert set(app_networks) == {"default", "edge"}, app_networks
+
+    def test_nginx_single_network_makes_the_egress_source_deterministic(self) -> None:
+        """One network means one source address the app can trust consistently.
+
+        With a single network attached there is exactly one route to ``app``, so
+        every proxied request reaches the app from nginx's fixed ``edge``
+        address. A second network would reintroduce the round-robin egress that
+        made trust intermittent.
+        """
+        networks = _service("base", "nginx").get("networks") or {}
+        assert len(networks) == 1, networks
+        assert "edge" in networks, networks
+
+    def test_dev_override_keeps_loopback_and_stays_off_edge(self) -> None:
+        """Development trusts only loopback and joins no edge network."""
+        environment = _service("override", "app")["environment"]
+        assert environment["FORWARDED_ALLOW_IPS"] == "127.0.0.1"
+        networks = _service("override", "app").get("networks") or {}
+        assert "edge" not in networks
+        assert "default" in networks
 
 
 class TestLogsRetentionDefaultHasOneSource:
@@ -3645,6 +4598,35 @@ class TestConfigurationCatalogArtifacts:
         assert len(config_module.DERIVED_SETTINGS) == 5
         assert all(entry["formula"] for entry in config_module.DERIVED_SETTINGS)
 
+    def test_charts_group_is_reserved_and_unused(self) -> None:
+        """CFG-205: the charts group is reserved/unused compatibility data.
+
+        Every ``charts`` group and setting is flagged reserved and has no
+        runtime consumer, so the generated catalog no longer presents the
+        ``CHARTS__*`` names as live operator controls.
+        """
+        catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
+
+        groups = {record["group"]: record for record in catalog["groups"]}
+        charts_groups = [
+            name for name in groups if name == "charts" or name.startswith("charts.")
+        ]
+        assert charts_groups, "the charts group must remain in the catalog"
+        for name in charts_groups:
+            assert groups[name].get("reserved") is True, name
+
+        records = {record["concept"]: record for record in catalog["settings"]}
+        charts_records = [
+            concept for concept in records if concept.startswith("charts.")
+        ]
+        assert charts_records, "the legacy charts settings must remain addressable"
+        for concept in charts_records:
+            assert records[concept].get("reserved") is True, concept
+            assert records[concept]["consumers"] == [], concept
+
+        reference = _REFERENCE_DOC.read_text(encoding="utf-8")
+        assert "design (reserved, unused)" in reference
+
     def test_restart_metadata_agrees_with_the_compose_projection(self) -> None:
         """A projected key needs a service recreation; an unprojected one does not."""
         generator = _load_catalog_generator()
@@ -4169,6 +5151,8 @@ class TestConfigCheckMakefileEntry:
         assert "'config-check'     { Invoke-ConfigCheck -Argv $Rest }" in makefile
         body = _function_body(makefile, "Invoke-ConfigCheck")
         assert "config_check.py" in body
+        assert "verify_deployment_config.py" in body
+        assert "--guarded" in body
         assert "uv run --no-sync python" in body
         assert "docker" not in body.lower()
 
@@ -4188,3 +5172,46 @@ class TestConfigCheckMakefileEntry:
             "Invoke-MigrationCheck -PrepareWorktree:$Stack.Isolated",
         ]
         assert "config-check" not in body
+
+class TestQueueMetricsExporterService:
+    """OPS-025: the queue exporter is internal-only and reuses the app image.
+
+    The assertions read the parsed base service, so a comment cannot satisfy
+    them. The service must publish no host port, must not join the ``edge``
+    trust bridge, and must run the exporter module with the broker settings the
+    producer and worker use.
+    """
+
+    def _service(self) -> dict:
+        return _service("base", "queue-metrics")
+
+    def test_no_published_port_and_internal_network_only(self) -> None:
+        service = self._service()
+        assert "ports" not in service
+        assert service.get("expose") == ["9101"]
+        networks = service.get("networks") or {}
+        assert "edge" not in networks
+        assert "default" in networks
+
+    def test_reuses_the_app_image_and_runs_the_exporter_module(self) -> None:
+        service = self._service()
+        assert service.get("image") == "mkobi/app:${IMAGE_TAG:-local}"
+        command = " ".join(service.get("command", []))
+        assert "mkobi.queue_exporter" in command
+
+    def test_uses_the_producer_broker_settings(self) -> None:
+        environment = self._service().get("environment", {})
+        assert environment["REDIS__HOST"] == "redis"
+        assert environment["REDIS__PORT"] == "6379"
+        assert environment["REDIS__DB"] == "0"
+
+    def test_carries_the_hardened_boundary_and_production_profile(self) -> None:
+        service = self._service()
+        assert service.get("profiles") == ["production"]
+        assert service.get("read_only") is True
+        assert service.get("cap_drop") == ["ALL"]
+        assert "no-new-privileges:true" in service.get("security_opt", [])
+
+    def test_healthcheck_targets_listener_liveness_only(self) -> None:
+        rendered = str(self._service().get("healthcheck", {}))
+        assert "/healthz" in rendered

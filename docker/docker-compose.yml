@@ -2,7 +2,9 @@
 # Docker Compose for mkobi BI Dashboard System
 # Production configuration with multi-stage Dockerfile support
 # Usage:
-#   Production:  docker compose --env-file docker/.env.production -f docker/docker-compose.yml --profile production up -d
+#   Production:  copy docker/.env.production.example to docker/.env.production (git-ignored)
+#                and fill it, then run:
+#                docker compose --env-file docker/.env.production -f docker/docker-compose.yml --profile production up -d
 #   Development: docker compose -f docker/docker-compose.yml -f docker/docker-compose.override.yml up -d
 #   Test:        docker compose -f docker/docker-compose.test.yml up -d
 # =============================================================================
@@ -30,6 +32,21 @@ services:
       # C.UTF-8 supports both Latin and Cyrillic properly, unlike C/POSIX which is ASCII-only.
       # Using -bookworm tag for stability (will upgrade to -trixie when needed).
       POSTGRES_INITDB_ARGS: "--locale-provider=builtin --locale=C.UTF-8"
+    # The store ceiling is declared here instead of being left to the image
+    # default, because the connection budget only holds if both sides of the
+    # arithmetic are visible. ``max_connections`` is the ceiling every pool and
+    # work horse is counted against; ``superuser_reserved_connections`` is the
+    # slice reserved for a superuser repair session and is therefore *inside*
+    # ``max_connections``, not added to it. The application budget is checked by
+    # ``.ai/tools/verify_deployment_config.py`` (rendered and runtime modes).
+    # These are start-up arguments, not init-script changes: they take effect on
+    # the next database container start for an existing data volume too.
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "superuser_reserved_connections=3"
     volumes:
       - postgres_data:/var/lib/postgresql
       # Mount initialization scripts to create app role on first run
@@ -105,6 +122,15 @@ services:
       # alembic needs a writable absolute path. HOME is /nonexistent in the prod
       # image, which makes the platformdirs default uncreatable for the app user.
       UPLOAD__TEMP_DIR: /app/data/tmp_uploads
+      # Structured logging for the deployed migration run (OPS-026). The marker
+      # is the explicit opt-in `alembic/env.py` reads; only this service sets it,
+      # so a host `alembic` invocation and the app's in-process migration path
+      # keep the logging they already have. The CLI writes JSON events to
+      # stderr, which keeps `alembic upgrade --sql` stdout consumable as SQL.
+      # LOGGING__LOG_FILE is intentionally not set, matching app and rq-worker.
+      MKOBI_MIGRATE_STRUCTURED_LOGGING: "true"
+      LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
+      LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
     depends_on:
       db:
         condition: service_healthy
@@ -171,6 +197,27 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       UPLOAD__TEMP_DIR: /app/data/tmp_uploads
+      # Multipart spool (OPS-017). Starlette spills a multipart part that
+      # outgrows its in-memory threshold into ``TMPDIR``; under ``read_only``
+      # that target has to be a writable mount, and it must not be the shared
+      # ``app_data`` volume, where a request body would compete with the
+      # artefacts and logs the same volume retains. ``/run/mkobi-upload-spool``
+      # is a bounded tmpfs declared below, owned by the app uid/gid so the
+      # non-root process can write it. ``UPLOAD__SPOOL_DIR`` names the same
+      # path so the startup capacity check can refuse a configuration whose
+      # spool cannot hold every parser slot at the per-file ceiling.
+      TMPDIR: /run/mkobi-upload-spool
+      UPLOAD__SPOOL_DIR: /run/mkobi-upload-spool
+      # Multipart parsers allowed to hold a spooled part at once. The
+      # route-level guard that enforces the count arrives with plan 07; this
+      # value only sizes the capacity check today.
+      UPLOAD__SPOOL_PARSER_SLOTS: "${UPLOAD__SPOOL_PARSER_SLOTS:-2}"
+      # The application's declared spool ceiling, checked at startup against
+      # slots x (per-file ceiling + multipart overhead). It is deliberately
+      # independent of the tmpfs ``size=`` below: a disk-backed spool (the B07
+      # overlay) declares a larger capacity here without resizing the base
+      # tmpfs, which ``SPOOL_TMPFS_SIZE_BYTES`` sizes separately.
+      UPLOAD__SPOOL_CAPACITY_BYTES: "${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}"
       # LOGGING__LOG_FILE is intentionally not set here. Setting it on every
       # process made four rotating handlers (app, rq-worker, migrate and the
       # dev worker) write the same file, so the rotation ceiling was
@@ -192,14 +239,17 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173"]}
       LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
       # uvicorn's ProxyHeadersMiddleware consults X-Forwarded-For only when the
-      # peer is in this trusted set. The value must be the compose network's
-      # subnet; the default is the subnet mkobi_default uses on the reference
-      # host and is operator-overridable without an image rebuild. A mismatched
-      # value fails safe (no peer trusted, no forwarding header read) and
-      # produces no log output, because the proxy-headers module does not log.
-      # Never set this to "*": wildcard trust returns the left-most,
-      # client-controlled forwarded entry with no untrusted-hop walk.
-      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-172.21.0.0/16}"
+      # direct peer is in this trusted set. Trust is tied to the dedicated
+      # ``edge`` network: nginx holds the fixed address NGINX_EDGE_IP (default
+      # 172.30.0.10) there, and this value names exactly that one peer, so no
+      # unrelated container on ``default`` can spoof a forwarding header. Both
+      # sides derive from the same variable, so the trusted address and nginx's
+      # declared address cannot drift. A mismatched value fails safe (no peer
+      # trusted, no forwarding header read) and produces no log output, because
+      # the proxy-headers module does not log. Never set this to "*": wildcard
+      # trust returns the left-most, client-controlled forwarded entry with no
+      # untrusted-hop walk.
+      FORWARDED_ALLOW_IPS: "${NGINX_EDGE_IP:-172.30.0.10}"
       # Security controls the production tier relies on; supplied with the
       # production defaults docker/.env.production declares.
       RATE_LIMITER_FAIL_CLOSED: ${RATE_LIMITER_FAIL_CLOSED:-true}
@@ -207,6 +257,12 @@ services:
       # Legacy upload admission controls read by services/file_processing.py.
       # Defaults equal UploadSettings in src/mkobi/config.py.
       UPLOAD__ALLOWED_EXTENSIONS: '${UPLOAD__ALLOWED_EXTENSIONS:-["csv.gz", "csv"]}'
+      # Free-space reserve the upload admission preflight keeps on the shared
+      # ``app_data`` volume. Both multipart admission paths refuse with a 507
+      # problem when free space falls below it. The 4 GiB default is the
+      # documented B07 approved minimum_free_bytes_before_live_run; the final
+      # production number is gated on plans 06 (artifact ceiling) and 11.
+      UPLOAD__DATA_VOLUME_RESERVE_BYTES: "${UPLOAD__DATA_VOLUME_RESERVE_BYTES:-4294967296}"
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
       # Managed batch admission capacity, shared by the API and the worker.
       # UNSET keeps the conservative application defaults; set a key in the
@@ -246,9 +302,29 @@ services:
       # outside the writable data volume so the credential is never persisted in
       # an application artefact.
       - ./secrets/redis_password:/run/secrets/redis_password:ro
-    restart: unless-stopped
+    # Terminal failed-deployment contract: the default production image runs a
+    # single Uvicorn process, so a non-zero startup exit must stay failed
+    # instead of being respawned forever. An operator corrects the
+    # configuration and starts the same deployment again. The development
+    # override deliberately re-declares ``restart: unless-stopped`` so dev
+    # auto-restart is not changed by this production value.
+    restart: "no"
     # Security: read-only root filesystem with explicit writable paths via app_data volume
     read_only: true
+    # The multipart spool: a bounded, memory-backed mount for request bodies the
+    # parser has to spill. It is deliberately NOT mounted over
+    # ``/app/data/tmp_uploads``: that path lives on the ``app_data`` volume, and
+    # a tmpfs there would mask the volume and hide the file the app admitted
+    # from the worker that consumes it. ``size=`` is the physical tmpfs ceiling,
+    # sized by SPOOL_TMPFS_SIZE_BYTES (256 MiB by default) and deliberately not
+    # tied to UPLOAD__SPOOL_CAPACITY_BYTES above: an operator raising the
+    # declared capacity for a disk-backed spool must not resize this mount.
+    # ``uid``/``gid``/``mode`` make the mount writable by the non-root app user
+    # (uid 100, gid 101 - the ``app`` user the Dockerfile creates) instead of
+    # root; ``noexec``/``nosuid`` narrow it further, because the spool only ever
+    # holds request body bytes.
+    tmpfs:
+      - /run/mkobi-upload-spool:rw,noexec,nosuid,nodev,size=${SPOOL_TMPFS_SIZE_BYTES:-268435456},uid=100,gid=101,mode=0700
     # Security: prevent privilege escalation via setuid/setgid binaries
     security_opt:
       - no-new-privileges:true
@@ -268,6 +344,13 @@ services:
           cpus: '1.0'
         reservations:
           memory: 512M
+    # `default` keeps the existing db/redis DNS and connectivity; `edge` is the
+    # dedicated app-to-edge bridge where nginx's fixed address lives (OPS-020).
+    # app is the only non-edge service that joins `edge`, because it is the
+    # forwarded-header target that must trust nginx's address there.
+    networks:
+      default:
+      edge:
 
   # Redis for task queue (RQ workers). This base file is the production
   # deployment, so it keeps the current 7.4 line; the development override
@@ -429,9 +512,10 @@ services:
     healthcheck:
       # Observe the worker registry, not the broker: a Redis ping is green even
       # when the worker is dead, wedged or in a startup retry. This checks that a
-      # live worker with a fresh heartbeat is registered; it does not verify which
-      # queue the worker consumes - that agreement is pinned by the shared
-      # DEFAULT_QUEUE_NAME constant in core/task_queue.py.
+      # live worker with a fresh heartbeat is subscribed to the configured queue
+      # (``rq:workers:<queue>``), so a fresh worker consuming a different queue
+      # is correctly unhealthy. The heartbeat parser and TTL live in
+      # ``core/rq_registry``; the command text stays a single wrapper import.
       test:
         - "CMD"
         - "/app/.venv/bin/python"
@@ -463,6 +547,77 @@ services:
         reservations:
           memory: 256M
 
+  # Internal Prometheus-format queue exporter (OPS-025). It reuses the
+  # ``mkobi/app`` image and the same ``RedisSettings``/RQ queue name as the
+  # producer and worker, so no second broker definition exists. The service
+  # publishes NO port and nginx has NO route to it: a scraper reaches it only
+  # from inside the Compose network. Alerting is operator-gated - this service
+  # collects; it does not ship a rule, a receiver or a dashboard.
+  queue-metrics:
+    image: mkobi/app:${IMAGE_TAG:-local}
+    command: ["/app/.venv/bin/python", "-m", "mkobi.queue_exporter"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      # The production tier is pinned, matching app/migrate/rq-worker. Settings
+      # construction validates the same guarded-tier credentials, so the
+      # exporter resolves the production configuration rather than a relaxed
+      # one. It never opens the database: only Redis is used.
+      ENV: production
+      JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY is required}
+      JWT__ALGORITHM: HS256
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173"]}
+      # Settings creation ensures this directory exists; /tmp is the tmpfs
+      # below, so a read-only root filesystem stays read-only.
+      UPLOAD__TEMP_DIR: /tmp/mkobi-queue-metrics
+      # Same store the producer enqueues to and the worker consumes.
+      REDIS__HOST: redis
+      REDIS__PORT: "6379"
+      REDIS__DB: "0"
+      LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
+      LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
+    # Container-network only. ``expose`` documents the scrape port; it is not a
+    # published mapping and must never become one.
+    expose:
+      - "9101"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      # Liveness of the listener only. It must not depend on Redis, or an
+      # outage would restart the exporter while it is correctly reporting
+      # ``mkobi_metrics_scrape_up 0``.
+      test:
+        - "CMD"
+        - "/app/.venv/bin/python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/healthz', timeout=2)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.25'
+        reservations:
+          memory: 64M
+    # Only the internal default network: no ``edge`` membership, so the
+    # forwarded-header trust path is unchanged.
+    networks:
+      default:
+    profiles:
+      - production
+
   # The production edge. Ruling B6 (OPS-003 / VAL-10-006): the client bundle
   # ships INSIDE this image, built from the ``frontend-nginx`` stage in
   # docker/Dockerfile, which copies the SPA out of the same ``frontend-builder``
@@ -489,22 +644,45 @@ services:
       app:
         condition: service_healthy
     ports:
+      # 80 redirects to TLS; 443 terminates TLS in the production edge
+      # (OPS-019). Both are published on the production profile only, because
+      # this service is profile-gated.
       - "80:80"
-    # Edge configuration is templated: the entrypoint renders
-    # ${NGINX_CLIENT_MAX_BODY_SIZE} from the environment into /tmp/nginx.conf
-    # (a tmpfs) at container start, then defers to the stock image entrypoint;
+      - "443:443"
+    # Edge configuration is templated: the entrypoint renders the upload ceiling
+    # and the TLS placeholders from the environment into /tmp/nginx.conf (a
+    # tmpfs) at container start, then defers to the stock image entrypoint;
     # nginx is started with `-c /tmp/nginx.conf` because the root filesystem is
     # read-only and the image-layer config path is not writable. The application
     # remains authoritative for the upload ceiling; the edge value only stops a
     # grossly oversized body and defaults deliberately above the application's
     # UPLOAD__MAX_FILE_SIZE_MB.
+    #
+    # TLS: the edge always terminates TLS. The certificate and private key are
+    # operator-supplied files mounted read-only below; NGINX_PUBLIC_HOST is the
+    # FQDN clients reach and the target of the HTTP->HTTPS redirect. The
+    # entrypoint refuses to start if a TLS input is absent or unreadable, so a
+    # broken certificate delivery fails at deploy instead of serving a
+    # half-working edge. Refresh cookies stay secure (APP__COOKIE_SECURE
+    # defaults True at the production tier), and there is no HTTP session entry
+    # point in production.
     environment:
       NGINX_CLIENT_MAX_BODY_SIZE: ${NGINX_CLIENT_MAX_BODY_SIZE:-512m}
+      NGINX_TLS_ENABLED: "true"
+      NGINX_TLS_CERTIFICATE: /etc/nginx/tls/cert.pem
+      NGINX_TLS_CERTIFICATE_KEY: /etc/nginx/tls/key.pem
+      NGINX_PUBLIC_HOST: ${NGINX_PUBLIC_HOST:-localhost}
     entrypoint: ["/etc/nginx/entrypoint-render.sh"]
     command: ["nginx", "-c", "/tmp/nginx.conf", "-g", "daemon off;"]
     volumes:
       - ../docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro
       - ../docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro
+      # Operator-supplied TLS material, mounted read-only. The default host paths
+      # are placeholders under docker/nginx/tls/ (git-ignored); a live edge
+      # refuses to start until real certificate and key files are supplied, so
+      # the defaults cannot silently serve a broken certificate.
+      - ${NGINX_TLS_CERTIFICATE_HOST_PATH:-./nginx/tls/cert.pem}:/etc/nginx/tls/cert.pem:ro
+      - ${NGINX_TLS_CERTIFICATE_KEY_HOST_PATH:-./nginx/tls/key.pem}:/etc/nginx/tls/key.pem:ro
     restart: unless-stopped
     # Security: read-only root filesystem with explicit writable tmpfs paths
     # nginx writes to these directories at runtime: cache and PID files.
@@ -515,12 +693,26 @@ services:
       - /tmp
       - /var/cache/nginx
       - /var/run
+    # Security: prevent privilege escalation via setuid/setgid binaries. The
+    # option is safe under this image's shipped posture: ``no_new_privs`` denies
+    # privilege *gained* through ``execve`` of a setuid binary; it does not deny
+    # the root master calling ``setuid()`` to drop to the ``nginx`` user, which
+    # is what nginx does (workers are forked, not exec'd). The capability
+    # posture is deliberately unchanged: the edge binds ports 80 and 443, which
+    # need ``CAP_NET_BIND_SERVICE``, so a ``cap_drop`` is a separate decision.
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       # Probe the IPv4 literal, never ``localhost``: inside this image
       # ``localhost`` resolves to ``::1`` first, so a hostname probe would pass
       # on the IPv6 listener and mask an edge that refuses IPv4 -- the exact
-      # regression the dual-stack listen above prevents.
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1/"]
+      # regression the dual-stack listen above prevents. The probe stays on
+      # plain HTTP at ``/health`` (kept off the HTTPS redirect) so it needs no
+      # TLS trust store, and it exercises the edge->app proxy the same way a
+      # client does. A GET (``-O /dev/null``) is used instead of ``--spider``
+      # because the health route is a proxied application route, not a static
+      # file. The TLS listener is validated separately by ``nginx -t`` in CI.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -532,6 +724,19 @@ services:
           memory: 128M
         reservations:
           memory: 64M
+    # The edge is the other member of the dedicated `edge` network and holds the
+    # fixed address the app trusts for forwarded headers. It deliberately does
+    # NOT also join `default`: when nginx was dual-homed, Docker DNS returned the
+    # app's address on both networks and nginx round-robined its upstream
+    # connections, so roughly half of the proxied requests reached the app over
+    # `default` with nginx's `default` source address, which is not in
+    # FORWARDED_ALLOW_IPS. Client attribution was therefore intermittent. An
+    # edge-only nginx has a single route to the app, so the source the app
+    # observes is always the one trusted address. nginx needs no `default`
+    # connectivity: it proxies only `app` (on `edge`) and serves its own bundle.
+    networks:
+      edge:
+        ipv4_address: ${NGINX_EDGE_IP:-172.30.0.10}
 
 volumes:
   postgres_data:
@@ -541,3 +746,15 @@ volumes:
 networks:
   default:
     driver: bridge
+  # Dedicated app-to-edge bridge for the forwarded-header trust boundary
+  # (OPS-020). Only `app` and `nginx` join it, so Uvicorn can trust nginx's
+  # single fixed address instead of the whole compose subnet, and no unrelated
+  # service sits on the trust path. Both values are operator-configurable and
+  # must not overlap a host route: Docker refuses to create a bridge whose
+  # subnet is already routed on the host. Confirm the host route table before
+  # the rollout that recreates this network (see docs/10-deployment/deployment.md).
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.30.0.0/24}

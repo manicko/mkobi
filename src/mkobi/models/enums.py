@@ -116,6 +116,39 @@ class ReconcilerLeaseState(StrEnum):
     UNPROTECTED = "unprotected"
 
 
+class ReconcilerOperation(StrEnum):
+    """The independent operations one reconciler tick runs.
+
+    Each operation has its own failure boundary in the periodic loop, so the
+    per-operation outcome snapshot is keyed by this closed vocabulary. The values
+    are stable identifiers, not display strings, so they can be serialized on the
+    health surface without translation.
+    """
+
+    CLEANUP_STALE_PROCESSING_LOGS = "cleanup_stale_processing_logs"
+    MARK_ORPHANED_UPLOADED_LOGS_FAILED = "mark_orphaned_uploaded_logs_failed"
+    CLEANUP_STALE_TEMP_FILES = "cleanup_stale_temp_files"
+    RECONCILE_MANAGED_BATCHES = "reconcile_managed_batches"
+
+
+class ReconcilerHeartbeatState(StrEnum):
+    """State of the holder-bound aggregate reconciler heartbeat.
+
+    The heartbeat is a short-TTL record written only by the current lease
+    holder. ``live`` means the record is bound to the replica that currently
+    owns the lease, so it may be read as the deployment-wide signal. ``stale``
+    means a record exists but belongs to a previous holder (or cannot be
+    trusted), so it must never be read as a live signal. ``unknown`` means no
+    record has been published yet and ``unavailable`` means Redis could not be
+    reached to read it.
+    """
+
+    LIVE = "live"
+    STALE = "stale"
+    UNKNOWN = "unknown"
+    UNAVAILABLE = "unavailable"
+
+
 class HealthStatus(StrEnum):
     """Health vocabulary for the /health and /health/detailed surface.
 
@@ -316,7 +349,14 @@ class ErrorCode(StrEnum):
     # General errors
     INTERNAL_ERROR = "INTERNAL_ERROR"
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
+    # Capacity refusal: the data volume lacks the free-space reserve an upload
+    # admission requires. Distinct from SERVICE_UNAVAILABLE (a dependency is
+    # unreachable) and FILE_TOO_LARGE (the request itself is too big).
+    INSUFFICIENT_STORAGE = "INSUFFICIENT_STORAGE"
     RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED"
+    # HTTP method errors: the route exists but the request used a method it does
+    # not support. Served with the framework's ``Allow`` header preserved.
+    METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
 
     # Authentication errors
     AUTHENTICATION_FAILED = "AUTHENTICATION_FAILED"

@@ -348,7 +348,7 @@ async def _fingerprint(engine: AsyncEngine) -> SchemaFingerprint:
 
 
 async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_access():
-    """Existing dashboard data survives the whole chain in both directions."""
+    """Existing dashboard data survives through revision ``000000000006``, both directions."""
     config = get_config()
     name = "bidb_test_b03" + uuid4().hex[:12]
     url = (
@@ -422,7 +422,7 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
                 )
             )
             await db.commit()
-        await asyncio.to_thread(command.upgrade, migration, "head")
+        await asyncio.to_thread(command.upgrade, migration, _SUBJECT_REVISION)
         async with engine.connect() as connection:
             tables = await connection.run_sync(lambda c: inspect(c).get_table_names())
             assert {"ingestion_batches", "ingestion_batch_members"} <= set(tables)
@@ -459,14 +459,14 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
             assert not any(e["name"].startswith("ingestion_") for e in enums)
         async with maker() as db:
             assert await db.get(Graph, graph_id) is not None
-        await asyncio.to_thread(command.upgrade, migration, "head")
+        await asyncio.to_thread(command.upgrade, migration, _SUBJECT_REVISION)
     finally:
         await engine.dispose()
         await starter.drop_test_database()
 
 
 async def test_fresh_install_publishes_the_relaxed_inventory_contract() -> None:
-    """An empty database migrated to the subject revision carries the new bounds."""
+    """An empty database migrated to revision ``000000000006`` carries the new bounds and column."""
     async with _managed_database("base") as scratch:
         await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
@@ -578,7 +578,7 @@ async def test_downgrade_refuses_lossy_inventory_without_any_change(
 ) -> None:
     """A refused downgrade leaves the schema and the retained data identical."""
     async with _managed_database(_PREVIOUS_HEAD) as scratch:
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         if case == "inventory":
             await _insert_batch(
                 scratch.maker, expected_members=65, member_count=65

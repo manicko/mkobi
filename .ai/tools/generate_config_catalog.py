@@ -85,6 +85,7 @@ _RECORD_KEYS: tuple[str, ...] = (
     "concept",
     "env",
     "classification",
+    "reserved",
     "type",
     "unit",
     "default",
@@ -242,7 +243,7 @@ _EXCLUSIONS: tuple[dict[str, str], ...] = (
         "reason": "Lowercase aliases of TEST_DATABASE_URL / TEST_ADMIN_DATABASE_URL.",
     },
     {
-        "concept": "Settings internal predicates (has_finite_lock_wait, _requires_production_guards)",
+        "concept": "Settings internal predicates (has_finite_lock_wait, requires_production_guards)",
         "classification": "internal",
         "owner": "mkobi.config",
         "source": "src/mkobi/config.py",
@@ -626,7 +627,7 @@ def build_catalog(repo_root: Path | None = None) -> dict[str, Any]:
     ) -> None:
         group_layer = _group_layer(config_module, model, inherited)
         if prefix:
-            groups.append({
+            group_record = {
                 "group": ".".join(prefix),
                 "owner": f"mkobi.config.{model.__qualname__}",
                 "classification": str(group_layer["classification"]),
@@ -635,7 +636,12 @@ def build_catalog(repo_root: Path | None = None) -> dict[str, Any]:
                 "restart": str(group_layer["restart"]),
                 "consumers": list(group_layer.get("consumers", ())),
                 "dependencies": list(group_layer.get("dependencies", ())),
-            })
+            }
+            if group_layer.get("reserved"):
+                # A group marked reserved/unused in its owning metadata is
+                # compatibility data, not a live operator control.
+                group_record["reserved"] = True
+            groups.append(group_record)
         for name, field in model.model_fields.items():
             annotation, _optional = _unwrap_optional(field.annotation)
             nested = (
@@ -726,7 +732,7 @@ def _record(
         default_kind = "redacted"
         default = _REDACTED
         expression = ""
-    return _ordered({
+    record = {
         "concept": concept,
         "env": env_name,
         "classification": str(metadata["classification"]),
@@ -752,7 +758,12 @@ def _record(
                 if env_name in keys
             ),
         },
-    })
+    }
+    if metadata.get("reserved"):
+        # Compatibility-only setting: accepted so a legacy key still parses,
+        # but no runtime consumer reads it.
+        record["reserved"] = True
+    return _ordered(record)
 
 
 # --- rendering --------------------------------------------------------------
@@ -794,6 +805,17 @@ def _matrix_default(record: dict[str, Any]) -> str:
     return _default_cell(record)
 
 
+def _class_cell(record: dict[str, Any]) -> str:
+    """Render the classification, flagging a reserved/unused record.
+
+    A reserved group is compatibility data, not a live operator control, so the
+    maintained reference marks it rather than presenting it as effective.
+    """
+    if record.get("reserved"):
+        return f"{record['classification']} (reserved, unused)"
+    return record["classification"]
+
+
 def _render_blocks(catalog: dict[str, Any]) -> dict[str, dict[str, str]]:
     """Return ``block name -> rendered body`` for every generated block."""
     settings = catalog["settings"]
@@ -802,7 +824,7 @@ def _render_blocks(catalog: dict[str, Any]) -> dict[str, dict[str, str]]:
         (
             f"`{record['concept']}`",
             f"`{record['env']}`",
-            record["classification"],
+            _class_cell(record),
             record["type"],
             record["unit"],
             _cell(_default_cell(record), 70),

@@ -188,6 +188,21 @@ class TestMigrationLockSourceContract:
         assert 'text("SELECT pg_try_advisory_lock(:lock_key)")' in source
         assert 'text("SELECT pg_advisory_unlock(:lock_key)")' in source
 
+    def test_env_py_commits_the_lock_transaction_before_running_migrations(self) -> None:
+        """The lock acquisition commits before ``run_sync``, so Alembic owns the run.
+
+        ``pg_try_advisory_lock`` autobegins a transaction; without this commit
+        Alembic sees an external transaction, ``begin_transaction()`` is a no-op,
+        and a Python-level refusal would commit partial reverses.
+        """
+        source = _ENV_PY.read_text(encoding="utf-8")
+
+        acquire = source.index('text("SELECT pg_try_advisory_lock(:lock_key)")')
+        commit = source.index("await connection.commit()", acquire)
+        run = source.index("connection.run_sync(do_run_migrations)", commit)
+
+        assert acquire < commit < run
+
     def test_env_py_defines_no_local_lock_key(self) -> None:
         """The lock key literal is defined exactly once, in the helper module."""
         search_paths = [_ENV_PY]

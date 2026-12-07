@@ -110,7 +110,7 @@ An empty band is a valid outcome — do not populate it with a hypothetical, and
 ## Report Output
 
 - Findings path: `.ai/audit/16-chart-presentation-contract/findings.md`
-- Template: `.ai/audit/templates/audit-findings.md` — follow it for front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
+- Template: `.codex/templates/audit-findings.md` — follow it for front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
 - Finding-ID prefix: `CHT-` — check it against the active phase namespace before minting an identifier; a finding whose identifier is already held in that namespace is re-identified, never merged into the finding that holds it, and a prefix already in use elsewhere is reported rather than creating a second namespace
 - Incremental append, ≤100 lines per pass
 - `problems-only: true` — findings only, omit passing checks; every finding needs runtime evidence and the exact consequence; empty state, exactly: `No problems found in this phase.`

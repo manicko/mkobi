@@ -133,7 +133,7 @@ Grade by **effect and blast radius**, not by mechanism name; rate what is true n
 ## Report Output
 
 - Findings path: `.ai/audit/06-pii-consent/findings.md`
-- Template: `.ai/audit/templates/audit-findings.md` — front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
+- Template: `.codex/templates/audit-findings.md` — front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
 - Finding-ID prefix: `PII-`
 - Incremental append, ≤100 lines per pass
 - `problems-only: true` — findings only, omit passing checks; every finding needs runtime evidence and the exact consequence; empty state, exactly: `No problems found in this phase.`

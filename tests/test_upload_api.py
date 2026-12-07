@@ -258,7 +258,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         # This simulates file size limit check without creating real large files
         # The endpoint checks file.size > config.max_file_size before reading content
         # Using 0 ensures any non-empty file triggers the validation path
-        mock_config = type("MockConfig", (), {"max_file_size": 0, "upload": type("MockUpload", (), {"max_file_size_mb": 100})()})()
+        mock_config = type("MockConfig", (), {"max_file_size": 0, "upload": type("MockUpload", (), {"max_file_size_mb": 100, "data_volume_reserve_bytes": 0})()})()
 
         with patch("mkobi.api.routes.upload.get_config", return_value=mock_config):
             with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
@@ -304,7 +304,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
             (),
             {
                 "max_file_size": 1,
-                "upload": type("MockUpload", (), {"max_file_size_mb": 100})(),
+                "upload": type("MockUpload", (), {"max_file_size_mb": 100, "data_volume_reserve_bytes": 0})(),
                 "upload_temp_dir": str(Path(tempfile.gettempdir()) / "mkobi_test_uploads"),
             },
         )()

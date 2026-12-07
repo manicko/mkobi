@@ -11,7 +11,6 @@ from sqlalchemy.pool import ConnectionPoolEntry, PoolProxiedConnection
 from contextlib import asynccontextmanager
 
 from mkobi.config import get_config
-from mkobi.db.base import Base
 
 logger = logging.getLogger(__name__)
 
@@ -338,33 +337,6 @@ async def get_dashboard_query_session(
         finally:
             if ownership is not None:
                 ownership.release()
-
-
-async def init_db() -> None:
-    """Create all tables defined in the models.
-
-    Note:
-        In production, it is preferable to use migrations (e.g., Alembic)
-        instead of automatic table creation.
-    """
-    logger.info("Initializing database tables...")
-    engine = await get_async_engine()
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    logger.info("Database tables initialized.")
-
-
-async def drop_db() -> None:
-    """Drop all tables defined in the models.
-
-    Warning:
-        Destructive operation! Use only for tests
-        or when completely reinitializing the database.
-    """
-    logger.warning("Dropping all database tables!")
-    engine = await get_async_engine()
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
 
 
 async def dispose_engine() -> None:

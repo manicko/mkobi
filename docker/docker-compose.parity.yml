@@ -1,0 +1,104 @@
+# =============================================================================
+# Disposable PostgreSQL 18 production-parity lane (TST-003)
+# Usage: docker compose -p mkobi-pg18-parity -f docker/docker-compose.parity.yml up -d --wait
+#
+# This stack is deliberately NOT one of the three deployment/test compose files.
+# It exists so CI can run the Alembic chain and a bounded asyncpg smoke against
+# the EXACT production database image, while the primary suite keeps its
+# PostgreSQL 19 test stack.
+#
+# Disposability contract:
+#   - The production digest below is the same coordinate docker/docker-compose.yml
+#     resolves. Do not edit one without the other.
+#   - The cluster lives on a tmpfs mount, never a named volume. `down -v` and the
+#     runner's own cleanup therefore leave no data behind, and a PostgreSQL
+#     major-version change can never meet an existing data directory.
+#   - No host port is published. The migration carrier reaches `parity-db` over
+#     the project's private network only.
+#
+# The asyncpg/image pin is NOT changed here. The lane grades the currently
+# locked driver (asyncpg 0.32.0 from uv.lock) against PostgreSQL 18. Changing
+# either pin remains gated on the scoped smoke in plan 09.
+# =============================================================================
+
+name: mkobi-pg18-parity
+
+services:
+  parity-db:
+    # Production coordinate, byte-for-byte the same as docker/docker-compose.yml
+    # (resolved from the registry on 2026-10-05).
+    image: postgres:18-bookworm@sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650
+    environment:
+      POSTGRES_DB: bidb
+      POSTGRES_USER: postgres
+      # Disposable credentials for this lane only. The stack publishes no port
+      # and is torn down at the end of the job.
+      POSTGRES_PASSWORD: parity_superuser_password
+      MKOBI_APP_PASSWORD: parity_app_password
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --locale=C.UTF-8"
+    # The production command under test: the declared store ceiling and its
+    # reserved repair slice. The CI job asserts the running server reports both.
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "superuser_reserved_connections=3"
+    # Ephemeral data directory: memory-backed, no named volume, nothing survives.
+    tmpfs:
+      - /var/lib/postgresql:rw,size=1g
+    volumes:
+      # The same init script the production db mounts, so mkobi_app exists with
+      # the same grants before the migration carrier runs.
+      - ./init-scripts:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bidb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: "no"
+
+  # Runs `alembic upgrade head` exactly as the production `migrate` service does
+  # (same command, same structured-logging opt-in). The `test` stage is the
+  # carrier because it installs the frozen lock (`uv sync --frozen`) without the
+  # frontend build; the driver under test is asyncpg from that lock, not the
+  # image target.
+  parity-migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: test
+      args:
+        - UV_VERSION=${UV_VERSION:-0.11.16}
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      ENV: test
+      HOME: /tmp
+      UV_CACHE_DIR: /tmp/.cache/uv
+      DATABASE__HOST: parity-db
+      DATABASE__PORT: "5432"
+      DATABASE__USER: postgres
+      DATABASE__PASSWORD: parity_superuser_password
+      DATABASE__DBNAME: bidb
+      DATABASE__TEST_DBNAME: bidb_parity_test
+      # Alembic never opens Redis, but Settings construction reads the broker
+      # settings; a loopback literal keeps the lane independent of a broker.
+      REDIS__HOST: 127.0.0.1
+      REDIS__PORT: "6379"
+      JWT__SECRET_KEY: parity_jwt_secret_key_for_disposable_lane_32
+      JWT__ALGORITHM: HS256
+      ADMIN_USERNAME: parity-admin@example.invalid
+      ADMIN_PASSWORD: parity-admin-password-for-disposable-lane
+      # Mirrors the deployed migrate service (OPS-026).
+      MKOBI_MIGRATE_STRUCTURED_LOGGING: "true"
+      LOGGING__LEVEL: INFO
+      LOGGING__JSON_LOGGING: "true"
+    depends_on:
+      parity-db:
+        condition: service_healthy
+    restart: "no"
+
+networks:
+  default:
+    driver: bridge

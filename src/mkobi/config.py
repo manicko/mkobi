@@ -247,6 +247,13 @@ class SecretsFileSource(PydanticBaseSettingsSource):
         because silently ignoring it would let the field fall back to another
         source. A *_FILE name that resolves to no field at all is skipped at
         debug level.
+
+        A recognised secret pointer that is configured but cannot supply a
+        value - the file is missing, is a directory, or is otherwise
+        unreadable - is reported with a warning that names the configured
+        variable and the condition. The warning never carries the file
+        contents or the raw path, so a provenance mistake is visible without
+        exposing a secret.
         """
         result: dict[str, Any] = {}
         allowed_names = _secret_field_env_names(self.settings_cls)
@@ -279,19 +286,34 @@ class SecretsFileSource(PydanticBaseSettingsSource):
                     )
                 continue
 
-            file_path_str = os.environ[env_var_name]
-            file_path = Path(file_path_str)
-
-            if file_path.exists():
-                try:
-                    secret_value = file_path.read_text().strip()
-                    # Convert DATABASE__PASSWORD to nested dict structure
-                    _set_nested_value(result, base_env_var, secret_value)
-                    logger.debug(
-                        f"Loaded secret for {base_env_var} from {file_path}"
+            file_path = Path(os.environ[env_var_name])
+            try:
+                if not file_path.exists():
+                    logger.warning(
+                        "Configured *_FILE variable %s names a missing file; "
+                        "the secret was not loaded",
+                        env_var_name,
                     )
-                except OSError as e:
-                    logger.warning(f"Failed to read secret file {file_path}: {e}")
+                    continue
+                if file_path.is_dir():
+                    logger.warning(
+                        "Configured *_FILE variable %s names a directory, so its "
+                        "file is unreadable; the secret was not loaded",
+                        env_var_name,
+                    )
+                    continue
+                secret_value = file_path.read_text().strip()
+            except OSError:
+                logger.warning(
+                    "Configured *_FILE variable %s names an unreadable file; "
+                    "the secret was not loaded",
+                    env_var_name,
+                )
+                continue
+
+            # Convert DATABASE__PASSWORD to nested dict structure
+            _set_nested_value(result, base_env_var, secret_value)
+            logger.debug("Loaded secret for %s from %s", base_env_var, file_path)
 
         return result
 
@@ -371,6 +393,7 @@ class SettingMetadata(TypedDict, total=False):
     dependencies: tuple[str, ...]
     valid_range: str
     default_expression: str
+    reserved: bool
 
 
 # The weakest metadata layer. ``owner`` is absent on purpose: the generator
@@ -588,27 +611,6 @@ class DatabaseSettings(BaseModel):
         one - must refuse the unbounded case rather than wait indefinitely.
         """
         return self.lock_timeout_ms > 0
-
-    @field_validator("password")
-    @classmethod
-    def validate_password_not_placeholder(cls, v: str | None) -> str | None:
-        """Reject placeholder passwords in production environments.
-
-        In development, allows placeholder passwords for convenience.
-        The environment check happens at Settings level (__init__ reads from env).
-
-        Args:
-            v: The password value to validate.
-
-        Returns:
-            str | None: The validated password value.
-
-        Raises:
-            ValueError: If password is a known placeholder value in production.
-        """
-        # Note: This validator runs before we know the environment.
-        # Placeholder rejection for production is handled in Settings.DATABASE_URL property.
-        return v
 
     @field_validator("admin_password")
     @classmethod
@@ -965,6 +967,58 @@ class AppSettings(BaseModel):
 # step if the loader bound ever changes. 1024 MiB (1 GiB) today.
 MAX_UPLOAD_SIZE_MB: Final[int] = CsvLoaderLimit.MAX_FILE_BYTES // (1024 * 1024)
 
+# --- Multipart spool ---------------------------------------------------------
+#
+# Starlette spills a multipart part that outgrows its in-memory threshold to a
+# temporary file, which resolves against ``TMPDIR``. The production app runs
+# with ``read_only: true``, so that spill target has to be a writable, bounded
+# mount: ``docker/docker-compose.yml`` mounts a 256 MiB tmpfs at
+# ``/run/mkobi-upload-spool`` and points ``TMPDIR`` at it. These settings are
+# the application side of the same envelope - the declared spool path, how many
+# multipart parsers may hold a spooled part at once, and the capacity the mount
+# provides. The spool is deliberately not the shared ``app_data`` volume: an
+# artefact volume that also absorbs request bodies couples upload admission to
+# artefact retention, and a full artefact disk would then fail uploads earlier.
+#
+# The validator below is deployment arithmetic, not a second mount definition:
+# it refuses a configuration whose declared spool cannot hold one part at the
+# per-file ceiling for every parser slot, plus the framing bytes that are not
+# file content.
+
+BYTES_PER_MIB: Final[int] = 1024 * 1024
+
+# Non-payload bytes reserved per in-flight part: MIME part headers, boundary
+# delimiters and the CRLF framing Starlette writes around each part. The
+# allowance is per slot, so it grows with the admitted concurrency.
+MULTIPART_PART_OVERHEAD_BYTES: Final[int] = BYTES_PER_MIB
+
+# Multipart parsers the production app admits concurrently. Plan 07 owns the
+# route-level guard that enforces this count; this setting only states the size.
+DEFAULT_MULTIPART_PARSER_SLOTS: Final[int] = 2
+
+# Size of the production spool mount (256 MiB). It is the tmpfs size declared
+# for the app service, so both sides of the capacity check stay visible.
+DEFAULT_MULTIPART_SPOOL_CAPACITY_BYTES: Final[int] = 256 * BYTES_PER_MIB
+
+# Free-space reserve kept on the data volume before an upload is admitted. The
+# preflight (``services/storage_budget.py``) measures the configured upload
+# directory and refuses admission with a 507 problem when free space is below
+# this floor. The 4 GiB default is the documented B07 approved value
+# (``minimum_free_bytes_before_live_run`` = 4294967296); the final production
+# number is gated on plans 06 (artifact ceiling) and 11 (measured amplification).
+DEFAULT_DATA_VOLUME_RESERVE_BYTES: Final[int] = 4 * 1024**3
+
+
+def _normalized_spool_path(value: str) -> str:
+    """Return an absolute, normalized form of a spool or temp directory path.
+
+    Normalization lets the declared spool and the runtime ``TMPDIR`` compare
+    equal when they name the same directory through a trailing slash or a
+    relative spelling. No filesystem access is performed, so the comparison
+    works before the mount exists.
+    """
+    return os.path.normpath(os.path.abspath(value))
+
 
 class UploadSettings(BaseModel):
     """File upload settings."""
@@ -1025,6 +1079,80 @@ class UploadSettings(BaseModel):
             "consumers": ("data/loaders/loader.py",),
         }),
     )
+    # The tmpfs an oversized multipart part is spooled into. Optional because
+    # only the API parses multipart bodies: the migrator, the worker and every
+    # test construct ``Settings`` without it, and an absent value must stay
+    # valid. It declares the mounted path; the app never creates the directory,
+    # because the mount belongs to the Compose service and the root filesystem
+    # is read-only. When a spool is declared and the process ``TMPDIR`` is set,
+    # ``validate_spool_dir_matches_tmpdir`` requires them to name the same
+    # directory, so the declared capacity target cannot drift from the directory
+    # Starlette actually writes to.
+    spool_dir: str | None = Field(
+        default=None,
+        alias="spool_dir",
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INFRASTRUCTURE,
+            "unit": "path",
+            "dependencies": ("upload.spool_capacity_bytes",),
+        }),
+    )
+    # Stated here as the size the capacity check below is computed from. The
+    # route-level guard that refuses more concurrent parsers than this arrives
+    # with plan 07; nothing in this process enforces the count yet.
+    spool_parser_slots: int = Field(
+        default=DEFAULT_MULTIPART_PARSER_SLOTS,
+        ge=1,
+        alias="spool_parser_slots",
+        json_schema_extra=setting_field_metadata({
+            "unit": "slots",
+            "dependencies": (
+                "upload.max_file_size_mb",
+                "upload.spool_capacity_bytes",
+            ),
+            "valid_range": ">= 1",
+        }),
+    )
+    spool_capacity_bytes: int = Field(
+        default=DEFAULT_MULTIPART_SPOOL_CAPACITY_BYTES,
+        gt=0,
+        alias="spool_capacity_bytes",
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "dependencies": (
+                "upload.spool_parser_slots",
+                "upload.max_file_size_mb",
+            ),
+            "valid_range": (
+                ">= spool_parser_slots x (max_file_size_mb MiB + "
+                "MULTIPART_PART_OVERHEAD_BYTES); checked by "
+                "validate_spool_capacity when a spool is declared"
+            ),
+        }),
+    )
+    # Free-space reserve the upload admission preflight keeps on the data
+    # volume. The preflight measures the filesystem that holds ``temp_dir``
+    # (the shared ``app_data`` volume in the shipped topology) and refuses an
+    # upload with a 507 problem when free space falls below this floor. The
+    # 4 GiB default is the documented B07 approved
+    # ``minimum_free_bytes_before_live_run``; the final production number is
+    # gated on plans 06 and 11. ``0`` disables the reserve, which is what the
+    # hermetic test harness uses so the suite does not depend on host free space.
+    data_volume_reserve_bytes: int = Field(
+        default=DEFAULT_DATA_VOLUME_RESERVE_BYTES,
+        ge=0,
+        alias="data_volume_reserve_bytes",
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "dependencies": ("upload.temp_dir",),
+            "consumers": (
+                "services/storage_budget.py",
+                "api/routes/upload.py",
+                "services/ingestion_batch_service.py",
+            ),
+            "valid_range": ">= 0; 0 disables the free-space reserve",
+        }),
+    )
 
     model_config = {
         "populate_by_name": True,
@@ -1069,6 +1197,71 @@ class UploadSettings(BaseModel):
                 f"{CsvLoaderLimit.MAX_FILE_BYTES} bytes"
             )
         return value
+
+    @model_validator(mode="after")
+    def validate_spool_capacity(self) -> "UploadSettings":
+        """Refuse a declared spool that cannot hold the parts it admits.
+
+        Every admitted part may spill one file at the per-file ceiling plus the
+        multipart framing around it, and ``spool_parser_slots`` parts may exist
+        at once. A spool smaller than that turns a large but legal upload into
+        an ``ENOSPC`` in the middle of a request, so the refusal happens at
+        startup where the mount size can be corrected. An unset spool is valid:
+        the migrator, the worker and the test harness never parse a multipart
+        body, and none of them mounts the production tmpfs.
+
+        Returns:
+            UploadSettings: The validated settings.
+
+        Raises:
+            ValueError: If a declared spool is smaller than the required bytes.
+        """
+        if self.spool_dir is None:
+            return self
+        required_bytes = self.spool_parser_slots * (
+            self.max_file_size_mb * BYTES_PER_MIB + MULTIPART_PART_OVERHEAD_BYTES
+        )
+        if self.spool_capacity_bytes < required_bytes:
+            raise ValueError(
+                f"UPLOAD__SPOOL_CAPACITY_BYTES must provide at least "
+                f"{required_bytes} bytes for {self.spool_parser_slots} parser "
+                f"slot(s) at the {self.max_file_size_mb} MiB per-file ceiling "
+                f"plus {MULTIPART_PART_OVERHEAD_BYTES} bytes of multipart "
+                f"overhead per slot: {self.spool_capacity_bytes} bytes is too "
+                f"small"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_spool_dir_matches_tmpdir(self) -> "UploadSettings":
+        """Refuse a declared spool that diverges from the process ``TMPDIR``.
+
+        Starlette spills an oversized multipart part into ``TMPDIR``;
+        ``spool_dir`` declares the mount the capacity check above grades. When
+        both are set they must name the same directory, or the check would
+        validate a mount the parser never writes to. The comparison is skipped
+        when either side is unset: the migrator, the worker and the test
+        harness declare no spool, and a host without ``TMPDIR`` has no spill
+        target to compare.
+
+        Returns:
+            UploadSettings: The validated settings.
+
+        Raises:
+            ValueError: If both are set and name different directories.
+        """
+        if self.spool_dir is None:
+            return self
+        tmpdir = os.environ.get("TMPDIR")
+        if not tmpdir:
+            return self
+        if _normalized_spool_path(self.spool_dir) != _normalized_spool_path(tmpdir):
+            raise ValueError(
+                "UPLOAD__SPOOL_DIR must name the same directory as the process "
+                "TMPDIR that Starlette spools into: "
+                f"spool_dir={self.spool_dir!r}, TMPDIR={tmpdir!r}"
+            )
+        return self
 
 
 class ManagedBatchSettings(BaseModel):
@@ -1382,7 +1575,7 @@ class DataSettings(BaseModel):
 
     Derivation of the defaults: ``20,000 rows x 3,402 B/row`` is roughly **68
     MB** for one dashboard response, which leaves comfortable headroom inside
-    the 1 GiB application limit while ``--workers 4`` serve concurrently. The
+    the 1 GiB limit of the single production application process. The
     per-graph cap (``2,000``) keeps any single chart's payload small; the total
     cap (``20,000``) bounds the whole response. Truncation is never silent: the
     true, untruncated counts travel alongside the rows in the response.
@@ -1547,7 +1740,14 @@ class LoggingSettings(BaseModel):
 
 
 class ChartsSettings(BaseModel):
-    """Chart settings."""
+    """Chart settings reserved for compatibility; no runtime consumer reads them.
+
+    These fields remain accepted so a legacy ``CHARTS__*`` key still parses, but
+    chart rendering moved to the SPA and nothing in ``src/`` reads the group.
+    The owning metadata marks the group reserved/unused so the generated catalog
+    does not present it as a live operator control. Deletion is deferred until
+    the configuration owner can confirm the compatibility contract.
+    """
 
     default_colors: list[str] = Field(
         default=[
@@ -1588,6 +1788,7 @@ class ChartsSettings(BaseModel):
             "classification": SettingClassification.DESIGN,
             "visibility": SettingVisibility.INTERNAL,
             "restart": SettingRestart.PROCESS,
+            "reserved": True,
         }),
     }
 
@@ -1828,12 +2029,16 @@ class Settings(BaseSettings):
     )
 
     @property
-    def _requires_production_guards(self) -> bool:
+    def requires_production_guards(self) -> bool:
         """Return True when the resolved tier must carry the production guard set.
 
         `staging` is a declared, reachable tier that must be guarded exactly as
         production: it is a deployment step below production and inherits the same
         posture requirements. Defined once so the gate sites cannot drift apart.
+
+        Public because the application factory has to apply the same tier decision
+        the validators use; a private spelling would force it to re-implement the
+        membership test or reach across the underscore.
         """
         return self.environment in (
             EnvironmentEnum.PRODUCTION,
@@ -1865,7 +2070,7 @@ class Settings(BaseSettings):
         In production, default credentials are a security risk.
         This validator ensures they are explicitly set via environment variables.
         """
-        if self._requires_production_guards:
+        if self.requires_production_guards:
             # Reject an unusable username without echoing the value. The
             # exact-weak-member case keeps its established diagnosis; the
             # unset/placeholder case gets a distinct one that names the real
@@ -1929,44 +2134,54 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_debug_mode(self) -> "Settings":
-        """Validate debug mode is disabled in production.
+        """Validate debug mode is disabled in every guarded tier.
 
         Debug mode exposes sensitive information and should never be enabled
-        in production environments for security reasons.
+        in a tier that carries the production guard set (production or staging)
+        for security reasons. The refusal names the resolved tier so an
+        operator in staging is not told the rule is production-only.
         """
-        if self.debug and self._requires_production_guards:
-            raise ValueError("debug=True is not allowed in production environment")
+        if self.debug and self.requires_production_guards:
+            raise ValueError(
+                f"debug=True is not allowed in {self.environment.value} environment"
+            )
         return self
 
     @model_validator(mode="after")
     def validate_cors_origins_not_placeholder(self) -> "Settings":
-        """Validate CORS origins do not contain placeholder values in production.
+        """Validate CORS origins do not contain placeholder values in guarded tiers.
 
-        In production, known placeholder values like '*' or example URLs would
-        lead to misconfigured CORS and should be rejected with an error.
-        Development and test environments allow these for local workflows.
+        In production and staging, known placeholder values like '*' or example
+        URLs would lead to misconfigured CORS and should be rejected with an
+        error naming the resolved tier. Development and test environments allow
+        these for local workflows.
         """
-        if self._requires_production_guards:
+        if self.requires_production_guards:
             invalid_origins = [
                 origin for origin in self.cors_origins
                 if origin in CorsOriginsPlaceholder.values()
             ]
             if invalid_origins:
                 raise ValueError(
-                    f"Placeholder CORS origins not allowed in production: {invalid_origins}. "
-                    "Please set CORS_ORIGINS to your actual production domains."
+                    f"Placeholder CORS origins not allowed in {self.environment.value}: "
+                    f"{invalid_origins}. Please set CORS_ORIGINS to your actual "
+                    f"{self.environment.value} domains."
                 )
         return self
 
     @model_validator(mode="after")
     def validate_production_credentials(self) -> "Settings":
-        """Reject known-weak credentials when running in production.
+        """Reject known-weak credentials when running in a guarded tier.
 
         Extends the existing validate_admin_credentials pattern to cover
-        database passwords and JWT secrets. Fails fast on startup rather
-        than allowing a production deployment with compromised credentials.
+        database passwords and JWT secrets for every tier that carries the
+        production guard set (production and staging). Fails fast on startup
+        rather than allowing a guarded deployment with compromised credentials.
+        Messages name the resolved tier so staging is not told the rule is
+        production-only.
         """
-        if self._requires_production_guards:
+        if self.requires_production_guards:
+            tier = self.environment.value
             # Check database password against known-weak values.
             # The exact-set membership test stays first so an exact weak member
             # keeps its established message.
@@ -1974,12 +2189,12 @@ class Settings(BaseSettings):
             if db_password and is_weak_credential(db_password, WEAK_PASSWORDS):
                 raise ValueError(
                     "DATABASE__PASSWORD is a known weak/placeholder value. "
-                    "Set a strong password for production."
+                    f"Set a strong password for {tier}."
                 )
             if db_password and is_placeholder_credential(db_password):
                 raise ValueError(
                     "DATABASE__PASSWORD is a known placeholder value. "
-                    "Set a strong password for production."
+                    f"Set a strong password for {tier}."
                 )
             # Check the database admin password against the same clauses the
             # sibling db_password field carries. The exact-set membership test
@@ -1992,22 +2207,22 @@ class Settings(BaseSettings):
                 if is_weak_credential(db_admin_password, WEAK_PASSWORDS):
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD is a known weak/placeholder value. "
-                        "Set a strong password for production."
+                        f"Set a strong password for {tier}."
                     )
                 if is_placeholder_credential(db_admin_password):
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD is a known placeholder value. "
-                        "Set a strong password for production."
+                        f"Set a strong password for {tier}."
                     )
                 if not db_admin_password.strip():
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD must not be empty. "
-                        "Set a strong password for production."
+                        f"Set a strong password for {tier}."
                     )
                 if len(db_admin_password) < ADMIN_PASSWORD_MIN_LENGTH:
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD is too short. "
-                        "Set a strong password for production."
+                        f"Set a strong password for {tier}."
                     )
             # Check JWT secret against known-weak values. The exact-set test
             # stays first for the same reason.
@@ -2015,12 +2230,12 @@ class Settings(BaseSettings):
             if jwt_secret and is_weak_credential(jwt_secret, JWTSettings.WEAK_SECRETS):
                 raise ValueError(
                     "JWT__SECRET_KEY is a known weak/placeholder value. "
-                    "Generate a strong secret for production."
+                    f"Generate a strong secret for {tier}."
                 )
             if jwt_secret and is_placeholder_credential(jwt_secret):
                 raise ValueError(
                     "JWT__SECRET_KEY is a known placeholder value. "
-                    "Generate a strong secret for production."
+                    f"Generate a strong secret for {tier}."
                 )
         return self
 
@@ -2030,8 +2245,8 @@ class Settings(BaseSettings):
         """Validate CORS origins are proper http(s) URLs.
 
         In production and staging a wildcard is refused outright, naming the
-        wildcard and how to remove it. Every other tier drops the wildcard and
-        non-http(s) entries with a warning, as before.
+        resolved tier, the wildcard and how to remove it. Every other tier
+        drops the wildcard and non-http(s) entries with a warning, as before.
 
         Args:
             value: List of CORS origins (already parsed by pydantic-settings).
@@ -2042,18 +2257,21 @@ class Settings(BaseSettings):
                 and a warning is logged.
 
         Raises:
-            ValueError: If the production or staging tier configures a wildcard origin.
+            ValueError: If a guarded tier (production or staging) configures a
+                wildcard origin.
         """
         if not isinstance(value, list):
             return []
-        if info.data.get("environment") in (
+        environment = info.data.get("environment")
+        if environment in (
             EnvironmentEnum.PRODUCTION,
             EnvironmentEnum.STAGING,
         ):
             if any(str(origin) == "*" for origin in value):
                 raise ValueError(
-                    "CORS wildcard '*' is not allowed in production. "
-                    "Remove '*' from CORS_ORIGINS and list your production domains explicitly."
+                    f"CORS wildcard '*' is not allowed in {environment.value}. "
+                    "Remove '*' from CORS_ORIGINS and list your "
+                    f"{environment.value} domains explicitly."
                 )
         validated: list[str] = []
         for origin in value:
@@ -2101,6 +2319,12 @@ class Settings(BaseSettings):
         "case_sensitive": False,
         "extra": "ignore",
         "env_file": ".env",
+        # Keep rejected values out of ValidationError rendering. Settings are
+        # constructed at import (``get_config`` in ``app.py``) before logging is
+        # configured, so an invalid credential would otherwise reach stderr as
+        # pydantic's ``input_value=...`` repr. Field locators and the exception
+        # class are preserved; only the input representation is suppressed.
+        "hide_input_in_errors": True,
         **setting_group_metadata({
             "unit": "text",
             # Most top-level controls never cross the Compose boundary; the six
@@ -2183,7 +2407,7 @@ class Settings(BaseSettings):
         drift from the production guards; the placeholder prefix clause is applied
         too, which is what makes the shipped CHANGE_ME_* values visible here.
         """
-        if self._requires_production_guards:
+        if self.requires_production_guards:
             return
 
         # Check database password against known-weak and placeholder values.
@@ -2223,21 +2447,22 @@ class Settings(BaseSettings):
     def DATABASE_URL(self) -> str | None:
         """Build PostgreSQL connection URL.
 
-        Returns None in non-production if password is missing.
-        Raises ValueError in production if password is missing or is a placeholder.
+        Returns None outside the guarded tiers if password is missing.
+        Raises ValueError in a guarded tier (production or staging) if password
+        is missing or is a placeholder, naming the resolved tier.
         """
         if not self.database.password:
-            if self._requires_production_guards:
+            if self.requires_production_guards:
                 raise ValueError(
-                    "DATABASE__PASSWORD is required in production. "
+                    f"DATABASE__PASSWORD is required in {self.environment.value}. "
                     "Set DATABASE__PASSWORD environment variable."
                 )
             return None
-        if self._requires_production_guards:
+        if self.requires_production_guards:
             if is_weak_credential(self.database.password, WEAK_PASSWORDS):
                 raise ValueError(
                     "DATABASE__PASSWORD is a known placeholder value. "
-                    "Set a strong password for production."
+                    f"Set a strong password for {self.environment.value}."
                 )
         return str(self.database.database_url)
 

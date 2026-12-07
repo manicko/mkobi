@@ -4,7 +4,7 @@ phase_name: "{phase-name}"
 id_prefix: "{PREFIX}"  # from the phase file's Report Output; no prefix list lives here
 mode: "problems-only"
 report_status: "draft"  # phase 99 sets "validated"
-severity_taxonomy: ".codex/audit-phases.md{NN}-audit-{phase-name}.md#severity-taxonomy"
+severity_taxonomy: ".kilo/commands/audit/phases/{phase_file}#severity-taxonomy"  # {phase_file} = the exact phase filename (e.g. 07-audit-external-boundary.md, 16-chart-presentation-contract.md); that file must carry a `## Severity Taxonomy` heading
 code_ref: "{git short sha}"  # the tree this report describes; written once, never per finding
 ---
 
@@ -54,14 +54,19 @@ business consequence. No mechanism, no file names.}
 #### QLT-001 — [HIGH] {title}
 
 <!-- **Anchor:** one per line, primary first; every site the defect touches gets one, no cap. -->
-<!-- **Disambiguator:** a token from inside the PRIMARY anchor; gate 2 checks the primary. -->
+<!-- **Disambiguator:** a token that occurs inside the PRIMARY anchor's named symbol; a nested or
+     function-local symbol is written `enclosing_symbol.nested_name`, and the token must occur
+     inside that nested definition. Gate 2 checks the primary. -->
 <!-- **Checked:** ran | static | not-checked — the last states no observed result. -->
+<!-- **Zone:** the audited phase's audit-block title this finding falls under, quoted verbatim —
+     never paraphrased; phase 99 matches it against the phase file's block list. -->
 <!-- **Repro:** required for `ran`, permitted for `static`, omitted for `not-checked`. -->
 <!-- **Verify:** never blank — `path::test_name` or `new test needed: <name>`. -->
 <!-- A shipped test asserting the current behaviour blocks the fix; never drop the finding. -->
 **Anchor:** `core/paths.py::PathResolver.resolve`
 **Disambiguator:** `"some_vocabulary_token"`
 **Checked:** ran
+**Zone:** `{audit-block title, quoted verbatim from the phase file}`
 **Why this band:** {band trigger + the adjacent band NOT graded as; text in the phase file}
 **Problem:** {the defect stated once, in context — not the title again}
 **Repro:** {numbered steps, exact input, exact observed result}
@@ -102,7 +107,7 @@ core/paths.py:42:    def resolve(
 <!-- VALIDATION (phase 99) — copy this file, retitle the H1 "# Audit Findings — Validation Report",
      set report_status: "validated". IDs are preserved, never renumbered; one disposition per
      finding in scope, none withheld. Emit none of this block in a raw-phase report. -->
-<!-- Vocabulary and rules are in .agents/skills/99-validate/references/workflow.md. Resolve each
+<!-- Vocabulary and rules are in .kilo/commands/audit/phases/99-audit-validate.md. Resolve each
      anchor mechanically before any verdict: one that does not resolve blocks confirmation. -->
 <!-- `VAL-` findings take their own section and severity scale; one Severity column must never
      carry two scales, so they are never interleaved into the index. -->

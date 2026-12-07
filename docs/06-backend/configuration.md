@@ -103,7 +103,7 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `DATABASE__POOL_RECYCLE`      | `database.pool_recycle`  | `-1`           | Connection recycle age in seconds. `-1` means **no recycle**. Recommended production value is `300` (see [Architecture](architecture.md)); the sizing decision is not yet taken. |
 | `DATABASE__APPLICATION_NAME`  | `database.application_name` | `mkobi-app` | The PostgreSQL `application_name` attached to every pool connection, so per-application `pg_stat_activity` breakdowns attribute connections. |
 | `DATA__MAX_ROWS_PER_GRAPH`    | `data.max_rows_per_graph` | `2000` | Rows returned for one graph in one dashboard aggregate response. The read path allocates roughly 3,402 B/row and its linear memory curve crosses the 1 GiB application limit between 250k and 300k rows, so the read is capped. `ge=0`. |
-| `DATA__MAX_ROWS_TOTAL`        | `data.max_rows_total`   | `20000` | Rows returned across the whole dashboard aggregate response. **Derivation:** 20,000 rows × 3,402 B/row ≈ **68 MB**, leaving comfortable headroom inside the 1 GiB application limit while `--workers 4` serve concurrently. Truncation is visible: the true counts travel alongside the bounded rows in the response. `ge=0`. |
+| `DATA__MAX_ROWS_TOTAL`        | `data.max_rows_total`   | `20000` | Rows returned across the whole dashboard aggregate response. **Derivation:** 20,000 rows × 3,402 B/row ≈ **68 MB**, leaving comfortable headroom inside the 1 GiB application limit; the production image runs one Uvicorn process per replica, so the bound is not multiplied by a worker fan-out. Truncation is visible: the true counts travel alongside the bounded rows in the response. `ge=0`. |
 | `DATA__MAX_FILTER_DIM_VALUES` | `data.max_filter_dim_values` | `10000` | Per-dimension ceiling on the bounded `APPEND`-branch filter-value rebuild (`StorageManager.get_distinct_dim_values`). The APPEND rebuild reads each filter dimension's distinct `dims ->> key` values instead of scanning the full accumulated `aggregated_data` history, so a single pathological dimension cannot read an unbounded value list. Intentionally far above real filter cardinality, so it caps a runaway without truncating a genuine value set. `ge=1`. |
 | `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | `data.managed_query_timeout_seconds` | `30` | Integer work budget in seconds for a managed query, from connection acquisition through authorization, all chart/option/coverage work, cooperative assembly, and normal session exit. Also sets the transaction-local per-statement PostgreSQL `statement_timeout`; this SQL guard alone does not bound cumulative work. Owned expiry returns `503 SERVICE_UNAVAILABLE` without partial results. `gt=0`. See [Managed Dashboard Query](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options) for the lifecycle contract. |
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | `3.0` | One shared absolute rollback/close/drain grace in seconds, never restarted per cleanup step. Float, `gt=2`, `le=30`; finite values only. Supported cooperative paths have a work-plus-grace ceiling; arbitrary cancellation-suppressing coroutines and remote failure modes outside those paths have no universal finite-completion guarantee. See the [managed-query lifecycle](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options). |
@@ -124,7 +124,15 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `RATE_LIMITER_FAIL_CLOSED`    | `rate_limiter_fail_closed` | `true`      | Fail-closed on Redis outage     |
 | `CORS_ORIGINS`                | `cors_origins`           | `[]`           | Allowed CORS origins. Defaults to the empty list; no YAML layer supplies origins, so a Compose run's only default origin is the base compose `environment:` default `${CORS_ORIGINS:-["http://localhost:5173"]}` |
 | `TEMP_PASSWORD_TTL_SECONDS`   | `temp_password_ttl_seconds` | `86400`     | Temp password Redis TTL (min 60s) |
-| `FRONTEND__DIST_DIR`          | `frontend.dist_dir`    | `frontend/dist` | Location of the built SPA bundle. The **single** configured source for both the static mount and the `static_files` component of `/health/detailed`: it is resolved to an absolute path once, and both read the one availability predicate, so the route table and the health verdict cannot disagree. The bundle counts as available only when the directory exists **and** carries an `index.html` — a `dist` directory without one is reported `unavailable` and is not mounted. Container `HEALTHCHECK` is unchanged. |
+| `FRONTEND__DIST_DIR`          | `frontend.dist_dir`    | `frontend/dist` | Location of the built SPA bundle. The **single** configured source for both the post-routing SPA fallback and the `static_files` component of `/health/detailed`: it is resolved to an absolute path once, and both read the one availability predicate, so the route table and the health verdict cannot disagree. The bundle counts as available only when the directory exists **and** carries an `index.html` — a `dist` directory without one is reported `unavailable` and installs no fallback. Container `HEALTHCHECK` is unchanged. |
+
+> **Reserved: `CHARTS__*` is not operator guidance.** The `charts` group
+> (`CHARTS__DEFAULT_COLORS`, `CHARTS__LAYOUT__*`, `CHARTS__YOY__*`) is retained
+> as reserved/unused compatibility data. The fields still parse so a legacy key
+> is accepted, but no runtime consumer reads them: chart rendering moved to the
+> SPA, so changing a palette, Year-over-Year line style or Plotly template has
+> **no effect**. The generated catalog marks the group `reserved, unused` and it
+> is not part of the live control surface.
 
 > **Hand-over `HO-9` — two Redis transport paths are still undeclared (owned by phase 01).** The
 > socket bounds above are declared on `RedisSettings` and are applied by the shared factories in
@@ -162,11 +170,11 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 
 | Variable | Setting | Default | Unit | Restart | Forwarded to |
 | --- | --- | --- | --- | --- | --- |
-| `ADMIN_PASSWORD` | `admin_password` | [redacted] | secret | service | app, migrate, rq-worker, test-app, test-migrate |
-| `ADMIN_USERNAME` | `admin_username` | [redacted] | identity | service | app, migrate, rq-worker, test-app, test-migrate |
+| `ADMIN_PASSWORD` | `admin_password` | [redacted] | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `ADMIN_USERNAME` | `admin_username` | [redacted] | identity | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `APP__COOKIE_SECURE` | `app.cookie_secure` | `true` | boolean | service | app |
 | `AUTO_MIGRATE` | `auto_migrate` | `false` | boolean | service | app, rq-worker |
-| `CORS_ORIGINS` | `cors_origins` | `[]` | origin | service | app, migrate, rq-worker |
+| `CORS_ORIGINS` | `cors_origins` | `[]` | origin | service | app, migrate, queue-metrics, rq-worker |
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | `3.0` | seconds | service | app |
 | `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | `data.managed_query_timeout_seconds` | `30` | seconds | service | app |
 | `DATA__MAX_FILTER_DIM_VALUES` | `data.max_filter_dim_values` | `10000` | values | service | rq-worker |
@@ -186,11 +194,11 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `DATABASE__PORT` | `database.port` | `5432` | port | service | app, migrate, rq-worker, test-app, test-migrate |
 | `DATABASE__TEST_DBNAME` | `database.test_dbname` | `bidb_test` | identifier | service | app, migrate, rq-worker, test-app, test-migrate |
 | `DATABASE__USER` | `database.user` | `mkobi_app` | role | service | app, migrate, rq-worker, test-app, test-migrate |
-| `ENV` | `environment` | `development` | tier | service | app, migrate, rq-worker, test-app, test-migrate, tools |
-| `JWT__ALGORITHM` | `jwt.algorithm` | `HS256` | algorithm | service | app, migrate, rq-worker, test-app, test-migrate |
-| `JWT__SECRET_KEY` | `jwt.secret_key` | [redacted] | secret | service | app, migrate, rq-worker, test-app, test-migrate |
-| `LOGGING__JSON_LOGGING` | `logging.json_logging` | `true` | boolean | service | app, rq-worker |
-| `LOGGING__LEVEL` | `logging.level` | `INFO` | level | service | app, rq-worker, test-app |
+| `ENV` | `environment` | `development` | tier | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `JWT__ALGORITHM` | `jwt.algorithm` | `HS256` | algorithm | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `JWT__SECRET_KEY` | `jwt.secret_key` | [redacted] | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `LOGGING__JSON_LOGGING` | `logging.json_logging` | `true` | boolean | service | app, migrate, queue-metrics, rq-worker |
+| `LOGGING__LEVEL` | `logging.level` | `INFO` | level | service | app, migrate, queue-metrics, rq-worker, test-app |
 | `LOGGING__LOG_FILE` | `logging.log_file` | `null` | path | service | app |
 | `MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS` | `managed_batch.admission_timeout_seconds` | `120` | seconds | service | app, rq-worker |
 | `MANAGED_BATCH__CHUNK_ROWS` | `managed_batch.chunk_rows` | `2000` | rows | service | app, rq-worker |
@@ -211,30 +219,37 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` | `managed_batch.max_total_expanded_bytes` | `104857600` | bytes | service | app, rq-worker |
 | `RATE_LIMITER_FAIL_CLOSED` | `rate_limiter_fail_closed` | `true` | boolean | service | app, rq-worker |
 | `RECREATE_TEST_DB` | `recreate_test_db` | `false` | boolean | process | test-app |
-| `REDIS__DB` | `redis.db` | `0` | index | service | rq-worker |
-| `REDIS__HOST` | `redis.host` | `localhost` | host | service | app, rq-worker, test-app, test-migrate |
-| `REDIS__PORT` | `redis.port` | `6379` | port | service | app, rq-worker, test-app, test-migrate |
+| `REDIS__DB` | `redis.db` | `0` | index | service | queue-metrics, rq-worker |
+| `REDIS__HOST` | `redis.host` | `localhost` | host | service | app, queue-metrics, rq-worker, test-app, test-migrate |
+| `REDIS__PORT` | `redis.port` | `6379` | port | service | app, queue-metrics, rq-worker, test-app, test-migrate |
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | extension | service | app |
+| `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | `4294967296` | bytes | service | app |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | `10.0` | MiB | service | rq-worker |
 | `UPLOAD__MAX_FILE_SIZE_MB` | `upload.max_file_size_mb` | `100` | MiB | service | app, rq-worker |
-| `UPLOAD__TEMP_DIR` | `upload.temp_dir` | derived (see the configuration reference) | path | service | app, migrate, rq-worker |
+| `UPLOAD__SPOOL_CAPACITY_BYTES` | `upload.spool_capacity_bytes` | `268435456` | bytes | service | app |
+| `UPLOAD__SPOOL_DIR` | `upload.spool_dir` | `null` | path | service | app |
+| `UPLOAD__SPOOL_PARSER_SLOTS` | `upload.spool_parser_slots` | `2` | slots | service | app |
+| `UPLOAD__TEMP_DIR` | `upload.temp_dir` | derived (see the configuration reference) | path | service | app, migrate, queue-metrics, rq-worker |
 <!-- END GENERATED: configuration-deployment-matrix -->
 
 ## Configuration and Contract Checks
 
 `.\Makefile.ps1 config-check` is a standalone drift check. It is deliberately
 **not** part of the `check` aggregate, whose composition is frozen, and it adds
-no required development variable. Both lanes share the exit contract of `scan`
+no required development variable. The lanes share the exit contract of `scan`
 and `verify_deployment_config.py`.
 
 Run every command from the repository root. The Makefile wrapper calls
-`uv run --no-sync python .ai/tools/config_check.py`; the product — lane
-semantics, guard inventory and exit codes — lives in that host-runnable tool.
+`uv run --no-sync python .ai/tools/config_check.py` for the offline and contracts
+lanes, and `uv run --no-sync python .ai/tools/verify_deployment_config.py
+guarded` for `--guarded`; the product — lane semantics, guard inventory and exit
+codes — lives in those host-runnable tools.
 
 | Lane | Command | Environment | Proves |
 | --- | --- | --- | --- |
 | Offline | `.\Makefile.ps1 config-check --offline` | Host only: no Docker, no services, no `.env`. Needs Python with the locked dependencies (the worktree `.venv`) and a full checkout. | Task 229's catalog/ENV-reference `--check`, the committed `.ai/context/openapi.json` (canonical form and projected bounds), the committed `constraints.ts` projection, generated-module headers, the `MANAGED_BATCH__*` consumer projection in `docker/docker-compose.yml`, the batch DTO member bound, and the known hardcoded upload limits. |
 | Contracts | `.\Makefile.ps1 config-check --contracts` | Docker engine plus the pinned `test-app` image; host Node 24 / npm 11 with the frontend dependencies installed (`.\Makefile.ps1 fe-install`). | `.ai/context/openapi.json` equals the live application (export check inside `test-app`), and `frontend/src/shared/api/generated/api.ts` plus `constraints.ts` equal what the committed document generates (`npm --prefix frontend run check`). The `test-app` image carries no Node runtime, so the export half runs in the image and the projection half runs on the host Node toolchain. |
+| Guarded | `.\Makefile.ps1 config-check --guarded` | A Python environment where the application imports, including its hard `libmagic` dependency (the `test-app` image in CI; the mode reports `2`, never a pass, when the dependency is absent). | The real `Settings` projection and the application factory decide the production and staging tiers: sanitized strong synthetic credentials and an explicit origin list are accepted, while empty origins, a weak database password and shipped placeholder secrets are refused. Each case runs in a clean subprocess with a temporary upload directory; no secret or resolved value is recorded. |
 
 Guards are scoped to the policy copies and projections made configurable by
 tasks 217–235; there is no blanket numeric-literal ban. Documented exceptions:
@@ -251,27 +266,35 @@ base deployment file is a required consumer projection.
 | `0` | Every requested check completed and found no drift. |
 | `1` | Every requested check completed and at least one drift/finding was reported. |
 | `2` | Unavailable: a required check could not be performed, so the result is never clean. Includes a missing Docker engine, missing image, missing host Node/`frontend/node_modules`, or a partial checkout for the offline lane. |
-| `3` | Usage error (no lane, both lanes, or an unknown argument). |
+| `3` | Usage error (no lane, conflicting lanes, or an unknown argument). |
 
 Precedence is `2 -> 1 -> 0`. The tool has no "skipped" status: a lane that
 cannot run is `2`, and a skipped required step is never counted as a pass.
 
 ### Handoff for hosted qualification (tasks 210 and 234)
 
-Both lanes are read-only and publish their verdict on stdout, one line per
-check, followed by `verdict: <clean|findings|unavailable> (exit <code>)`.
+Every lane is read-only. The offline and contracts lanes publish their verdict
+on stdout, one line per check, followed by
+`verdict: <clean|findings|unavailable> (exit <code>)`; the guarded lane publishes
+the deployment verifier's sanitized JSON report.
 
-- **Commands and working directory.** Run `.\Makefile.ps1 config-check --offline`
-  and `.\Makefile.ps1 config-check --contracts` from the repository root. The
-  equivalent direct form is
-  `uv run --no-sync python .ai/tools/config_check.py <lane>`.
+- **Commands and working directory.** Run `.\Makefile.ps1 config-check --offline`,
+  `.\Makefile.ps1 config-check --contracts` and
+  `.\Makefile.ps1 config-check --guarded` from the repository root. The
+  equivalent direct forms are
+  `uv run --no-sync python .ai/tools/config_check.py <lane>` for the first two and
+  `uv run --no-sync python .ai/tools/verify_deployment_config.py guarded`.
 - **Required tools.** Offline: the repository `.venv` (locked dependencies,
   including `PyYAML`) and a full checkout. Contracts: the Docker engine, the
   pinned `test-app` image built from `docker/docker-compose.test.yml`, Node 24 /
-  npm 11 and `frontend/node_modules`.
+  npm 11 and `frontend/node_modules`. Guarded: a Python environment that can
+  import the application, including its hard `libmagic` dependency (the
+  `test-app` image in CI).
 - **Lane split.** Offline needs no Docker. Contracts requires Docker and is `2`
   when the engine is unavailable; the OpenAPI export must run in `test-app`
-  because the Windows host cannot import `mkobi.main` (no `libmagic`).
+  because the Windows host cannot import `mkobi.main` (no `libmagic`). Guarded is
+  the only lane that constructs real `Settings` and the app factory; without
+  `libmagic` it is `2`, never a pass.
 - **Outcome vocabulary for CI receipts.** `1` is a genuine drift/finding with
   actionable output; `2` is an environment or input problem (never a clean
   result); `3` is a caller error. There is no skip/pass conflation: do not treat
@@ -311,6 +334,16 @@ variable and the field (never the value); a name that resolves to no field at al
 at debug level. So a path-valued or list-valued setting is not read as a secret
 pointer.
 
+A **recognised** secret pointer that is configured but cannot supply a value —
+the file is missing, names a directory, or is otherwise unreadable — is reported
+with a warning that names the configured variable and the condition. The warning
+never carries the path or the file contents; the field then resolves from the next
+source in the priority order (for example `.env` or the code default), and the
+warning is what makes that fall-through visible instead of silent. A pointer that
+does resolve still supplies the field and outranks `.env` and `app.yaml`, exactly
+as the [Config Source Priority](#config-source-priority) table states; its
+successful load is logged at debug level.
+
 > **Per-process log file default removed.** No compose service sets
 > `LOGGING__LOG_FILE` anymore. It used to be set for `app` and `rq-worker`, so
 > four processes each opened one rotating handler against the same file
@@ -340,7 +373,7 @@ honoured.
 
 The application **refuses to start in production and staging** if known-weak
 credentials are detected. Every guard below is gated on the resolved tier being
-`production` or `staging` (see `_requires_production_guards` in `config.py`); outside
+`production` or `staging` (see `requires_production_guards` in `config.py`); outside
 those tiers the same values are permitted and only a warning is logged.
 
 The base compose file (`docker/docker-compose.yml`) pins `ENV: production` as a
@@ -367,7 +400,7 @@ The predicates live in `config.py` as `is_weak_admin_username()` and
 `is_weak_admin_password()`, and the bootstrap path in
 `DatabaseStarter.ensure_admin_user()` now calls the same two functions, so the two
 copies cannot drift apart. They do **not** behave identically, by design: the config-level
-guard uses `_requires_production_guards()` (both `PRODUCTION` and `STAGING`), while the
+guard uses `requires_production_guards()` (both `PRODUCTION` and `STAGING`), while the
 starter guard checks `== EnvironmentEnum.PRODUCTION` directly, so only the config-level
 guard raises in staging; the starter's defense-in-depth raise fires only in production.
 
@@ -420,7 +453,7 @@ In development and test, default credentials are permitted but a warning is logg
   cannot be reached.
 - `Settings.validate_production_credentials()` adds a refusal for a
   `change_me` prefix on the same field in production **and staging** (both are
-  covered by `_requires_production_guards`).
+  covered by `requires_production_guards`).
 - The base compose file uses `${JWT__SECRET_KEY:?...}`, which aborts interpolation when
   the variable is absent.
 
@@ -432,18 +465,24 @@ In development and test, default credentials are permitted but a warning is logg
 - `Settings.validate_production_credentials()` refuses an exact, case-insensitive member
   of `WEAK_PASSWORDS` and a `change_me` prefix. Outside production and staging both are
   permitted and a warning is logged, which is what allows a convenient development database.
-- `DATABASE__ADMIN_PASSWORD` (the superuser credential used for migrations and
-  test-database administration, supplied as `DATABASE__ADMIN_PASSWORD` in the compose
-  files for `db`/`migrate`) is held to the **same** predicate in production **and
-  staging**: an exact, case-insensitive member of `WEAK_PASSWORDS`, a `change_me`
-  prefix, empty or whitespace-only, or shorter than 8 characters. The two password
-  rows are symmetric; before this guard the admin field checked only the placeholder
-  prefix and emptiness, so the bare weak member `postgres` and a too-short value
-  passed unexamined.
-- **The name carries two roles in the base compose file.** On `db` and `migrate` it is the
-  PostgreSQL **superuser** password (`POSTGRES_PASSWORD` and the migration connection).
-  The least-privilege `mkobi_app` role's password is supplied as `MKOBI_APP_PASSWORD` and
-  mapped onto `DATABASE__PASSWORD` for `app` and `rq-worker` only. See
+- `DATABASE__ADMIN_PASSWORD` is the superuser credential used by `db/starter.py`
+  to recreate the test database. It is supplied **only** in the development
+  override and the test stack; the production base file does not set it. When it
+  is configured at the production or staging tier it is held to the **same**
+  predicate as the database password: an exact, case-insensitive member of
+  `WEAK_PASSWORDS`, a `change_me` prefix, empty or whitespace-only, or shorter
+  than 8 characters. The two password rows are symmetric; before this guard the
+  admin field checked only the placeholder prefix and emptiness, so the bare
+  weak member `postgres` and a too-short value passed unexamined.
+- **`DATABASE__PASSWORD` carries two roles in the base compose file.** In the
+  `db` service it initialises the PostgreSQL **superuser** password
+  (`POSTGRES_PASSWORD`, interpolated from `DATABASE__PASSWORD`); in the `migrate`
+  service it is the migration connection password (`DATABASE__PASSWORD`). The
+  least-privilege `mkobi_app` role's password is supplied as `MKOBI_APP_PASSWORD`
+  and mapped onto `DATABASE__PASSWORD` for `app` and `rq-worker` only.
+  `DATABASE__ADMIN_USER` and `DATABASE__ADMIN_PASSWORD` are **not** part of the
+  production definition: they appear only in the development override and the
+  test stack. See
   [Docker Guide](../11-guides/docker.md#required-variables).
 - `${DATABASE__PASSWORD:?...}` is required by `db` and `migrate`; `app` and `rq-worker`
   require `${MKOBI_APP_PASSWORD:?...}` instead.

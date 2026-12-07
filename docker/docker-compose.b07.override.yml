@@ -3,7 +3,10 @@
 #   SHA-256 0dd51b11ab7f633f0dd3d68260d90f0a4c1d8fd4703e56cc506fb522ffcd5b5d
 # Derived from the 047 measurement run-20261116T154208Z-r2 (35/35 members complete).
 #
-# This overlay overrides ONLY measured and approved values. It raises the base
+# This overlay overrides ONLY measured and approved values, plus one derived
+# consistency binding: the multipart spool settings are pinned to the approved
+# ``infrastructure_overrides.api.tmpdir`` so the declared spool is the directory
+# Starlette actually writes to (see the app block below). It raises the base
 # db container limits to the approved two-CPU / 2-GiB no-swap envelope and raises
 # the rq-worker limits; PostgreSQL settings stay base. Everything else — the
 # production profile of nginx, the lease/heartbeat/DB-timeout settings, and every
@@ -18,6 +21,17 @@ services:
       # Multipart spool target on the shared writable app_data volume.
       # manifest infrastructure_overrides.api.tmpdir
       TMPDIR: /app/data/tmp_uploads
+      # Approved deviation for large managed imports: the declared spool dir is
+      # bound to TMPDIR so the capacity check grades the directory Starlette
+      # actually spools into. A 35-member managed import is not bounded by the
+      # base 256 MiB tmpfs; request bodies spool on the artifact volume instead.
+      # Base production keeps the isolated tmpfs at /run/mkobi-upload-spool.
+      UPLOAD__SPOOL_DIR: /app/data/tmp_uploads
+      # The artifact-volume operating budget for that spool (50 GiB). This is the
+      # declared ceiling the startup capacity check compares the parser envelope
+      # against; it is deliberately the artifact-volume budget, not the base
+      # tmpfs size, because this overlay spools on the artifact volume.
+      UPLOAD__SPOOL_CAPACITY_BYTES: "53687091200"
       # manifest infrastructure_overrides.api.upload_max_file_size_mb
       # Equal to the base default (100 MiB); pinned so the overlay reads as the manifest.
       UPLOAD__MAX_FILE_SIZE_MB: "100"

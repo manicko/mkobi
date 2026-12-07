@@ -156,14 +156,16 @@ def _host_test_database_port() -> str:
 def _apply_test_environment() -> None:
     """Set the environment variables the test process depends on.
     Every variable here is assigned with ``setdefault`` except the two database
-    names and the upload temp dir, which are assigned unconditionally:
-    ``docker/docker-compose.test.yml`` hardcodes ``bidb_test`` for both database
-    names on the ``test-app`` service, so a ``setdefault`` would always lose and
-    every run would collide on the same database; and a pre-set
-    ``UPLOAD__TEMP_DIR`` must not redirect test writes -- or the session-end
-    sweep -- to a real staging directory (see
-    ``_configure_upload_staging_isolation``). Both database names are set because
-    the database URL used by the health tests is built from ``DATABASE__DBNAME``.
+    names, the upload temp dir and the data-volume reserve, which are assigned
+    unconditionally: ``docker/docker-compose.test.yml`` hardcodes ``bidb_test``
+    for both database names on the ``test-app`` service, so a ``setdefault``
+    would always lose and every run would collide on the same database; a
+    pre-set ``UPLOAD__TEMP_DIR`` must not redirect test writes -- or the
+    session-end sweep -- to a real staging directory (see
+    ``_configure_upload_staging_isolation``); and a non-zero
+    ``UPLOAD__DATA_VOLUME_RESERVE_BYTES`` would make the upload preflight
+    depend on the host's free space. Both database names are set because the
+    database URL used by the health tests is built from ``DATABASE__DBNAME``.
     """
     os.environ.setdefault("ENV", "test")
     os.environ.setdefault("DATABASE__HOST", "localhost")
@@ -183,6 +185,10 @@ def _apply_test_environment() -> None:
     # Assigned unconditionally - see docstring. Never setdefault.
     os.environ["DATABASE__DBNAME"] = TEST_DB_NAME
     os.environ["DATABASE__TEST_DBNAME"] = TEST_DB_NAME
+    # Disable the upload free-space reserve so the suite never depends on host
+    # disk headroom. The dedicated preflight tests set a reserve and patch
+    # ``shutil.disk_usage`` instead.
+    os.environ["UPLOAD__DATA_VOLUME_RESERVE_BYTES"] = "0"
 
 
 # Set required environment variables before ANY mkobi module imports.
@@ -377,6 +383,7 @@ from mkobi.db.models import (  # noqa: E402, F401
 
 # Import security functions (after config is initialized)
 from mkobi.core.security import (  # noqa: E402, F401
+    ATOMIC_RATE_LIMIT_SCRIPT,
     AsyncRateLimiter,
     create_access_token,
     create_refresh_token,
@@ -540,6 +547,47 @@ class MockRedis:
 
     async def expire(self, key, ttl):
         self._ttls[key] = ttl
+
+    async def eval(self, script, numkeys, *keys_and_args):
+        """Model the single atomic rate-limit primitive against the mock.
+
+        This is a behaviour model of ``ATOMIC_RATE_LIMIT_SCRIPT`` on the same
+        ``_data``/``_ttls`` stores the rest of the double uses, so the existing
+        sequential limiter tests keep their transitions:
+
+        * blocked (``current >= max_attempts``): never increments; gives a
+          bucket with no recorded expiry a bounded lifetime while retaining its
+          count; returns ``[0, remaining]`` with a positive remaining window.
+        * allowed: increments; sets expiry only when the bucket had none; returns
+          ``[1, 0]``.
+
+        The double models the primitive, not a wall clock: ``_ttls`` holds the
+        configured window and is not decremented, so this proves the decision
+        shape, never concurrency. Real concurrency and fixed-window expiry run
+        against isolated Redis in ``tests/test_rate_limit_atomicity.py``.
+
+        The script is dispatched on the shipped product constant so the double
+        cannot silently model a script the adapters no longer call.
+        """
+        if script != ATOMIC_RATE_LIMIT_SCRIPT:
+            raise NotImplementedError(
+                "MockRedis.eval only models ATOMIC_RATE_LIMIT_SCRIPT"
+            )
+        if numkeys != 1:
+            raise NotImplementedError("MockRedis.eval models exactly one key")
+        key, max_attempts, ttl = keys_and_args
+        limit = int(max_attempts)
+        window = int(ttl)
+        current = int(self._data.get(key, "0") or "0")
+        if current >= limit:
+            if key not in self._ttls:
+                self._ttls[key] = window
+            remaining = int(self._ttls.get(key, window))
+            return [0, remaining if remaining > 0 else window]
+        self._data[key] = str(current + 1)
+        if key not in self._ttls:
+            self._ttls[key] = window
+        return [1, 0]
 
     async def ttl(self, key):
         """Return TTL for key."""

@@ -197,10 +197,30 @@ $TestProject = $Stack.TestProject
 # $PSScriptRoot, so the compose invocation must resolve the same file, or the
 # guard can pass on the repo's .env while compose reads a different (or absent)
 # .env from wherever the process happens to be rooted.
-$DevCompose  = @('-p', $DevProject,  '--env-file', $EnvFile,
-                 '-f', (Join-Path $CheckoutRoot 'docker/docker-compose.yml'),
-                 '-f', (Join-Path $CheckoutRoot 'docker/docker-compose.override.yml'))
-$TestCompose = @('-p', $TestProject, '-f', (Join-Path $CheckoutRoot 'docker/docker-compose.test.yml'))
+$DevComposeFiles = @(
+    (Join-Path $CheckoutRoot 'docker/docker-compose.yml'),
+    (Join-Path $CheckoutRoot 'docker/docker-compose.override.yml')
+)
+$TestComposeFiles = @(
+    (Join-Path $CheckoutRoot 'docker/docker-compose.test.yml')
+)
+# Production runs the base deployment file under the production profile. The
+# development override is deliberately absent, so a production backup never
+# layers development settings onto the production project. The private env file
+# is the git-ignored live copy the deployment guide tells the operator to
+# create from the tracked example.
+$ProductionComposeFiles = @(
+    (Join-Path $CheckoutRoot 'docker/docker-compose.yml')
+)
+$ProductionEnvFile = Join-Path $CheckoutRoot 'docker/.env.production'
+$ProductionCompose = @('-p', 'mkobi', '--env-file', $ProductionEnvFile)
+foreach ($composeFile in $ProductionComposeFiles) { $ProductionCompose += @('-f', $composeFile) }
+$ProductionCompose += @('--profile', 'production')
+
+$DevCompose = @('-p', $DevProject, '--env-file', $EnvFile)
+foreach ($composeFile in $DevComposeFiles) { $DevCompose += @('-f', $composeFile) }
+$TestCompose = @('-p', $TestProject)
+foreach ($composeFile in $TestComposeFiles) { $TestCompose += @('-f', $composeFile) }
 $DevCleanupCompose = $DevCompose.Clone()
 $BackupDir   = Join-Path $CheckoutRoot 'backups'
 $UpTimeout   = 180
@@ -250,6 +270,17 @@ $RequiredDevEnv = @(
     'ADMIN_PASSWORD',
     'DATABASE__ADMIN_PASSWORD'
 )
+# The production base file interpolates these five names. The development
+# override adds DATABASE__ADMIN_PASSWORD, a dev-only credential a production
+# host does not carry, so the production target validates this set instead of
+# the development one.
+$RequiredProductionEnv = @(
+    'DATABASE__PASSWORD',
+    'MKOBI_APP_PASSWORD',
+    'JWT__SECRET_KEY',
+    'ADMIN_USERNAME',
+    'ADMIN_PASSWORD'
+)
 if ($Stack.Isolated) {
     # Compose prefers the shell over --env-file. An inherited credential from
     # another checkout must never replace this worktree's local value.
@@ -258,10 +289,12 @@ if ($Stack.Isolated) {
     }
 }
 
-# Targets whose Docker Compose invocation reads .env. Pre-flight validation runs
-# for these only: ``down``, ``clean`` and ``fullclean`` must stay usable to tear
-# a stack down even when .env is broken, and ``config-test`` / the ``test-*``
-# targets use the hermetic test compose, which needs no .env.
+# Targets whose Docker Compose invocation reads an env file. Pre-flight
+# validation runs for these only: ``down``, ``clean`` and ``fullclean`` must
+# stay usable to tear a stack down even when .env is broken, and ``config-test``
+# / the ``test-*`` targets use the hermetic test compose, which needs no .env.
+# The backup family validates the env file of its resolved target profile (the
+# development default, or the production file under ``--target production``).
 $EnvDependentTargets = @(
     'up', 'restart', 'build', 'rebuild', 'ps', 'logs', 'shell', 'exec',
     'dev-watch', 'lint', 'format', 'typecheck', 'migrate', 'migration-new',
@@ -290,6 +323,27 @@ $RehearsalDbPrefix = 'mkobi_rehearse_'
 # The wait is bounded so a wedged or failing save fails the backup instead of
 # hanging it: a copy of /data/dump.rdb while a save is in flight is a torn file.
 $RedisSaveTimeoutSec = 60
+
+# A recovery set is one directory named ``bidb-<stamp>`` holding the database
+# dump, the cluster globals, the Redis snapshot and a manifest. The manifest is
+# the authoritative descriptor of the full set: it carries the schema version,
+# the run stamp, the producing target and one sha256 + byte count per artefact.
+# A set is published only when every artefact matches its manifest and the
+# COMPLETE marker exists; the marker is written last and the whole set is renamed
+# into place, so a partial run can never look complete.
+$BackupManifestName = 'manifest.json'
+$BackupManifestSchema = 1
+$BackupCompleteMarker = 'COMPLETE'
+$BackupStampFormat = 'yyyyMMdd_HHmmss'
+# Sets older than this are pruned, except the most recent known-good set, which
+# is always retained so a broken schedule never leaves the store empty.
+$BackupRetentionDays = 7
+# The recovery-point objective. The age check fails when the newest complete,
+# verified off-host set is older than this or absent.
+$BackupRpoHours = 24
+# A transfer is staged here on the destination filesystem before the atomic
+# rename that publishes it. The leading dot keeps it out of the set enumeration.
+$BackupIncomingName = '.incoming'
 
 # /app is root:root 755 and unwritable by the non-root app user, so pytest's
 # default .pytest_cache write at rootdir fails with Errno 13. Relocate to /tmp.
@@ -444,11 +498,19 @@ function Show-Help {
     Write-Host "  psql-c [sql]   One-shot SQL against the dev DB"
     Write-Host ""
     Write-Host "Backup:" -ForegroundColor Yellow
-    Write-Host "  backup         pg_dump + cluster globals (one run, shared stamp) -> ./backups/"
-    Write-Host "  restore <file> Restore a run's .dump + matching .globals.sql (both files needed)"
-    Write-Host "  restore-redis yes <file.redis.rdb>  Replace the Redis volume from a snapshot (redis must be stopped first)"
-    Write-Host "  rehearse-restore yes [file]  Restore into a throwaway TEST database (proves the path)"
-    Write-Host "  prune-backups  Delete ./backups/ artefacts older than 7 days (all kinds)"
+    Write-Host "  backup [--target production] [--offhost <mount>]  Publish one verified recovery set (dump + globals + redis)"
+    Write-Host "  restore <set-directory|file.dump> [--target production]  Restore a verified recovery set into the database"
+    Write-Host "  restore-redis yes <set-directory|file.redis.rdb> [--target production]  Replace the Redis volume from a verified set"
+    Write-Host "  rehearse-restore yes [set-directory|file.dump]  Restore a verified set into a throwaway TEST database"
+    Write-Host "  prune-backups [--target production] [--offhost <mount>]  Delete verified sets older than 7 days, keep the newest"
+    Write-Host "  backup-age-check [--target production] [--offhost <mount>] [--max-age-hours N]"
+    Write-Host "                 Exit non-zero when the newest complete verified set is missing or older than the 24h RPO"
+    Write-Host "  A recovery set is a bidb-<stamp>/ directory with a manifest.json and a COMPLETE marker; restore, prune"
+    Write-Host "  and the age check only consume verified sets. The development default publishes into ./backups/."
+    Write-Host "  --target production requires --offhost or MKOBI_BACKUP_OFFHOST_ROOT and never falls back to a local path."
+    Write-Host "  Without --target the backup family uses the development stack (root .env + override)."
+    Write-Host "  --target production uses the production compose set and docker/.env.production, and does not"
+    Write-Host "  require the development-only DATABASE__ADMIN_PASSWORD."
     Write-Host ""
     Write-Host "Host-native:" -ForegroundColor Yellow
     Write-Host "  uv-sync        Sync the host Python venv from the lockfile"
@@ -1368,10 +1430,22 @@ function Invoke-ConfigCheck {
         $global:LASTEXITCODE = 1
         return
     }
+    # `--guarded` switches from the configuration/contract wrapper to the
+    # deployment verifier's guarded settings-resolution mode. It stays a host
+    # Python invocation: the mode reports `2` (unavailable) when libmagic is
+    # absent, which is the honest result on a host without the app dependency.
+    $guarded = ($Argv -contains '--guarded') -or ($Argv -contains '-Guarded')
     $scriptPath = Join-Path $PSScriptRoot '.ai/tools/config_check.py'
+    $guardedScriptPath = Join-Path $PSScriptRoot '.ai/tools/verify_deployment_config.py'
     Push-Location -LiteralPath $CheckoutRoot
     try {
-        uv run --no-sync python $scriptPath @Argv
+        if ($guarded) {
+            $forward = @($Argv | Where-Object { $_ -ne '--guarded' -and $_ -ne '-Guarded' })
+            uv run --no-sync python $guardedScriptPath guarded @forward
+        }
+        else {
+            uv run --no-sync python $scriptPath @Argv
+        }
     }
     finally {
         Pop-Location
@@ -2193,15 +2267,17 @@ function Invoke-PsqlC {
 # service writes the file inside its container. Nothing is ever piped through a
 # host shell redirection: PowerShell's binary redirection corrupts a dump.
 
-# Validate the required development environment variables before a target runs.
+# Validate the required environment variables before a target runs.
 #
 # ``docker compose`` enforces ``${VAR:?}`` at interpolation time and aborts
 # before creating any container. Left unguarded, that failure reaches
 # Invoke-Up, which then reports a misleading "did not become healthy within N
-# seconds" message even though nothing ever started. This helper reads .env
-# itself, so the operator sees exactly which variable is missing, empty or a
-# placeholder, and the health-timeout text is reserved for a stack that actually
-# ran and did not come up.
+# seconds" message even though nothing ever started. This helper reads the env
+# file itself, so the operator sees exactly which variable is missing, empty or
+# a placeholder, and the health-timeout text is reserved for a stack that
+# actually ran and did not come up. The backup family reuses it with its target
+# profile's file, required-key set and template, so the production path never
+# asks for a development-only credential.
 #
 # Four failure classes are distinguished:
 #   - the .env file does not exist          -> hard failure, points at .env.example
@@ -2219,7 +2295,10 @@ function Assert-DevEnv {
         [string] $EnvFile = '.env',
         # The required keys. Defaults to the dev-stack set; exposed so a test can
         # narrow the set without re-deriving it from the compose files.
-        [string[]] $Required = $RequiredDevEnv
+        [string[]] $Required = $RequiredDevEnv,
+        # The template named in the missing-file message. The production target
+        # points at its own tracked example instead of the dev template.
+        [string] $Template = '.env.example'
     )
 
     # Resolve a relative path against the repository root (the directory that
@@ -2237,7 +2316,7 @@ function Assert-DevEnv {
 
     if (-not (Test-Path -LiteralPath $resolvedEnv)) {
         Write-Host "Pre-flight failed: $EnvFile does not exist (looked in $resolvedEnv)." -ForegroundColor Red
-        Write-Host "Create it from the template, e.g. 'Copy-Item .env.example $EnvFile', then fill in the required values." -ForegroundColor Red
+        Write-Host "Create it from the template, e.g. 'Copy-Item $Template $EnvFile', then fill in the required values." -ForegroundColor Red
         return $false
     }
 
@@ -2356,43 +2435,540 @@ function Assert-RdbArtefact {
     return $true
 }
 
+# The backup/rehearsal/restore family serves two tiers with two different env
+# contracts. One typed target profile per tier keeps the Compose project, the
+# compose file set, the private env file and the backup store together, so an
+# operation cannot run half against production and half against development.
+# ``test`` is the rehearsal's source stack and is never selected by an operator.
+function Get-BackupTargetProfile {
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('dev', 'production', 'test')]
+        [string] $Name
+    )
+
+    $profile = switch ($Name) {
+        'dev' {
+            [pscustomobject]@{
+                Name        = 'dev'
+                Project     = $DevProject
+                Files       = $DevComposeFiles
+                Compose     = $DevCompose
+                EnvFile     = $EnvFile
+                EnvTemplate = '.env.example'
+                RequiredEnv = $RequiredDevEnv
+                BackupStore = $BackupDir
+            }
+        }
+        'production' {
+            [pscustomobject]@{
+                Name        = 'production'
+                Project     = 'mkobi'
+                Files       = $ProductionComposeFiles
+                Compose     = $ProductionCompose
+                EnvFile     = $ProductionEnvFile
+                EnvTemplate = 'docker/.env.production.example'
+                RequiredEnv = $RequiredProductionEnv
+                # Production has no local fallback store: the destination is the
+                # operator's off-host mount, resolved explicitly at run time.
+                BackupStore = $null
+            }
+        }
+        'test' {
+            [pscustomobject]@{
+                Name        = 'test'
+                Project     = $TestProject
+                Files       = $TestComposeFiles
+                Compose     = $TestCompose
+                EnvFile     = $null
+                EnvTemplate = '.env.example'
+                RequiredEnv = @()
+                BackupStore = $BackupDir
+            }
+        }
+    }
+
+    # A profile that names a file the checkout does not carry would fail later
+    # inside Compose with a path error; refuse it here instead.
+    foreach ($file in $profile.Files) {
+        if (-not (Test-Path -LiteralPath $file)) {
+            Write-Host "Backup target '$Name' references a missing compose file: $file" -ForegroundColor Red
+            return $null
+        }
+    }
+    return $profile
+}
+
+# Resolve the operator's explicit ``--target`` selection (default development)
+# and return the arguments with the option removed, so a positional restore or
+# rehearsal artefact is parsed exactly as before. ``--offhost`` names the
+# ops-provisioned backup root and is parsed here for the same reason: a restore
+# positional must not see it. Returns $null on a bad value; the caller reports a
+# usage failure without touching Compose.
+function Resolve-BackupTargetSelection {
+    param(
+        [string[]] $Arguments = @(),
+        [string] $Default = 'dev',
+        [string[]] $Allowed = @('dev', 'production')
+    )
+
+    $name = $Default
+    $offhost = $null
+    $positional = [System.Collections.Generic.List[string]]::new()
+    for ($index = 0; $index -lt $Arguments.Count; $index++) {
+        $argument = [string]$Arguments[$index]
+        if ($argument -eq '--target' -or $argument -eq '-Target') {
+            if ($index + 1 -ge $Arguments.Count) {
+                Write-Host "Target selection failed: $argument requires a value ($($Allowed -join ', '))." -ForegroundColor Red
+                return $null
+            }
+            $name = [string]$Arguments[$index + 1]
+            $index++
+            continue
+        }
+        if ($argument -eq '--offhost' -or $argument -eq '-Offhost') {
+            if ($index + 1 -ge $Arguments.Count) {
+                Write-Host "Target selection failed: $argument requires the off-host backup root path." -ForegroundColor Red
+                return $null
+            }
+            $offhost = [string]$Arguments[$index + 1]
+            $index++
+            continue
+        }
+        $positional.Add($argument)
+    }
+
+    if ($name -notin $Allowed) {
+        Write-Host "Target selection failed: '$name' is not valid here (allowed: $($Allowed -join ', '))." -ForegroundColor Red
+        return $null
+    }
+
+    $profile = Get-BackupTargetProfile -Name $name
+    if (-not $profile) { return $null }
+
+    return [pscustomobject]@{
+        Profile     = $profile
+        Arguments   = $positional.ToArray()
+        OffhostRoot = $offhost
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Backup recovery sets: names, manifest, verification and atomic publish
+# ---------------------------------------------------------------------------
+#
+# One run is one recovery set: a directory ``bidb-<stamp>`` holding the dump, the
+# cluster globals, the Redis snapshot, ``manifest.json`` and a ``COMPLETE``
+# marker. The artefacts keep the historical ``bidb-<stamp>.<kind>`` names inside
+# the directory, so a human reading the store still sees the run as one unit and
+# a restore names the directory or any file inside it.
+
+function Get-BackupArtifactNames {
+    # The three artefacts of one run, derived from the shared stamp.
+    param([Parameter(Mandatory)] [string] $Stamp)
+    return [pscustomobject]@{
+        Dump    = "bidb-$Stamp.dump"
+        Globals = "bidb-$Stamp.globals.sql"
+        Redis   = "bidb-$Stamp.redis.rdb"
+    }
+}
+
+function ConvertFrom-BackupStamp {
+    # Parse a run stamp as local time, the same zone ``Get-Date`` wrote it in.
+    # Returns $null for a name that is not a stamp, so callers can refuse it.
+    param([Parameter(Mandatory)] [string] $Stamp)
+    $parsed = [datetime]::MinValue
+    $parsedOk = [datetime]::TryParseExact(
+        $Stamp,
+        $BackupStampFormat,
+        [System.Globalization.CultureInfo]::InvariantCulture,
+        [System.Globalization.DateTimeStyles]::AssumeLocal,
+        [ref]$parsed
+    )
+    if ($parsedOk) { return $parsed }
+    return $null
+}
+
+function Get-Sha256Hex {
+    # Lower-case sha256 of a file, the manifest's checksum spelling.
+    param([Parameter(Mandatory)] [string] $Path)
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Write-BackupManifest {
+    # Write the manifest that describes the FULL staged set. Returns the manifest
+    # object, or $null when a required artefact is missing. The manifest is not
+    # self-hashed; it is covered transitively because the publish step re-verifies
+    # every listed artefact at the destination before the marker is written.
+    param(
+        [Parameter(Mandatory)] [string] $Directory,
+        [Parameter(Mandatory)] [string] $Stamp,
+        [Parameter(Mandatory)] [string] $TargetName
+    )
+
+    $names = Get-BackupArtifactNames -Stamp $Stamp
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($name in @($names.Dump, $names.Globals, $names.Redis)) {
+        $path = Join-Path $Directory $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            Write-Host "Backup failed: staged artefact missing before the manifest was written: $name" -ForegroundColor Red
+            return $null
+        }
+        $entries.Add([ordered]@{
+            name   = $name
+            bytes  = [int64](Get-Item -LiteralPath $path).Length
+            sha256 = Get-Sha256Hex -Path $path
+        })
+    }
+
+    $manifest = [ordered]@{
+        schema      = $BackupManifestSchema
+        stamp       = $Stamp
+        target      = $TargetName
+        created_utc = (Get-Date).ToUniversalTime().ToString('o')
+        artifacts   = @($entries)
+    }
+    $manifestPath = Join-Path $Directory $BackupManifestName
+    $json = ($manifest | ConvertTo-Json -Depth 5) + "`n"
+    [System.IO.File]::WriteAllText($manifestPath, $json, [System.Text.UTF8Encoding]::new($false))
+    return $manifest
+}
+
+function Read-BackupManifest {
+    # Parse a manifest, or return $null when it is absent or not valid JSON.
+    param([Parameter(Mandatory)] [string] $Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    try {
+        return (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)
+    }
+    catch {
+        return $null
+    }
+}
+
+function Assert-BackupSetChecksums {
+    # Verify the directory against its own manifest: schema, stamp, and one file
+    # with the recorded byte count and sha256 for each of the three artefact
+    # kinds. A missing entry or a missing file is a partial set and is refused.
+    param(
+        [Parameter(Mandatory)] [string] $Directory,
+        [Parameter(Mandatory)] [string] $Label,
+        [switch] $Quiet
+    )
+
+    $manifestPath = Join-Path $Directory $BackupManifestName
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        if (-not $Quiet) { Write-Host "Assertion failed: $Label has no $BackupManifestName." -ForegroundColor Red }
+        return $false
+    }
+    $manifest = Read-BackupManifest -Path $manifestPath
+    if (-not $manifest) {
+        if (-not $Quiet) { Write-Host "Assertion failed: $Label has an unreadable manifest." -ForegroundColor Red }
+        return $false
+    }
+    if ([int]$manifest.schema -ne $BackupManifestSchema) {
+        if (-not $Quiet) { Write-Host "Assertion failed: $Label manifest schema $($manifest.schema) is not $BackupManifestSchema." -ForegroundColor Red }
+        return $false
+    }
+    $stamp = [string]$manifest.stamp
+    if (-not (ConvertFrom-BackupStamp -Stamp $stamp)) {
+        if (-not $Quiet) { Write-Host "Assertion failed: $Label manifest carries an invalid run stamp '$stamp'." -ForegroundColor Red }
+        return $false
+    }
+
+    $names = Get-BackupArtifactNames -Stamp $stamp
+    $expected = @($names.Dump, $names.Globals, $names.Redis)
+    $byName = @{}
+    foreach ($entry in @($manifest.artifacts)) {
+        if ($entry -and $entry.name) { $byName[[string]$entry.name] = $entry }
+    }
+    foreach ($name in $expected) {
+        if (-not $byName.ContainsKey($name)) {
+            if (-not $Quiet) { Write-Host "Assertion failed: $Label manifest does not cover '$name' (partial set)." -ForegroundColor Red }
+            return $false
+        }
+        $entry = $byName[$name]
+        $path = Join-Path $Directory $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            if (-not $Quiet) { Write-Host "Assertion failed: $Label is missing '$name'." -ForegroundColor Red }
+            return $false
+        }
+        $length = [int64](Get-Item -LiteralPath $path).Length
+        if ([int64]$entry.bytes -ne $length) {
+            if (-not $Quiet) { Write-Host "Assertion failed: $Label '$name' is $length bytes, manifest says $($entry.bytes)." -ForegroundColor Red }
+            return $false
+        }
+        $hash = Get-Sha256Hex -Path $path
+        if ($hash -ne ([string]$entry.sha256).ToLowerInvariant()) {
+            if (-not $Quiet) { Write-Host "Assertion failed: $Label '$name' checksum mismatch." -ForegroundColor Red }
+            return $false
+        }
+    }
+    return $true
+}
+
+function Test-BackupSet {
+    # A published set is a directory with a COMPLETE marker and a manifest whose
+    # checksums all verify. Anything else is not consumed by restore, prune or
+    # the age check.
+    param(
+        [Parameter(Mandatory)] [string] $Directory,
+        [Parameter(Mandatory)] [string] $Label,
+        [switch] $Quiet
+    )
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        if (-not $Quiet) { Write-Host "Assertion failed: $Label set directory does not exist: $Directory" -ForegroundColor Red }
+        return $false
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $Directory $BackupCompleteMarker) -PathType Leaf)) {
+        if (-not $Quiet) { Write-Host "Assertion failed: $Label is not a published set (no $BackupCompleteMarker marker)." -ForegroundColor Red }
+        return $false
+    }
+    return (Assert-BackupSetChecksums -Directory $Directory -Label $Label -Quiet:$Quiet)
+}
+
+function Get-BackupSetStamp {
+    # The run stamp encoded in a set directory name, or $null for a directory
+    # that is not a recovery set (e.g. the incoming staging area).
+    param([Parameter(Mandatory)] [string] $Directory)
+    $leaf = Split-Path -Leaf $Directory
+    if ($leaf -match '^bidb-([0-9]{8}_[0-9]{6})$') { return $Matches[1] }
+    return $null
+}
+
+function Resolve-BackupSetPath {
+    # Map an operator-supplied path to the published set that contains it. A set
+    # directory resolves to itself; any file inside a set resolves to the parent
+    # directory. A legacy flat ``bidb-<stamp>.dump`` in the store does not resolve,
+    # so a restore cannot consume an unverified set.
+    param([Parameter(Mandatory)] [string] $Path)
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        $directory = (Resolve-Path -LiteralPath $Path).Path
+    }
+    elseif (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $directory = Split-Path -Parent (Resolve-Path -LiteralPath $Path).Path
+    }
+    else {
+        return $null
+    }
+    $stamp = Get-BackupSetStamp -Directory $directory
+    if (-not $stamp) { return $null }
+    return [pscustomobject]@{
+        Directory = $directory
+        Stamp     = $stamp
+        Names     = (Get-BackupArtifactNames -Stamp $stamp)
+    }
+}
+
+function Get-BackupSetDirectories {
+    # Enumerate recovery-set directories in a root, oldest first. Stamps are
+    # fixed-width and lexicographically ordered, so name order is time order.
+    param([Parameter(Mandatory)] [string] $Root)
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return @() }
+    return @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^bidb-[0-9]{8}_[0-9]{6}$' } |
+        Sort-Object Name)
+}
+
+function Resolve-BackupDestinationRoot {
+    # Resolve the root a run is published into. Development and test default to
+    # the local store, which is created if absent. Production MUST name an
+    # already-mounted off-host root (``--offhost`` or MKOBI_BACKUP_OFFHOST_ROOT);
+    # a missing mount is refused rather than silently falling back to a local
+    # path, because a local fallback is not a backup.
+    param(
+        [Parameter(Mandatory)] $Target,
+        [string] $OffhostRoot
+    )
+
+    if ([string]::IsNullOrWhiteSpace($OffhostRoot) -and $env:MKOBI_BACKUP_OFFHOST_ROOT) {
+        $OffhostRoot = $env:MKOBI_BACKUP_OFFHOST_ROOT
+    }
+
+    $explicit = $Target.Name -eq 'production' -or (-not [string]::IsNullOrWhiteSpace($OffhostRoot))
+    $root = if (-not [string]::IsNullOrWhiteSpace($OffhostRoot)) { $OffhostRoot } else { $Target.BackupStore }
+
+    if ([string]::IsNullOrWhiteSpace($root)) {
+        Write-Host "Backup refused: the production target requires an off-host backup root." -ForegroundColor Red
+        Write-Host "Pass --offhost <mount-path> or set MKOBI_BACKUP_OFFHOST_ROOT to the ops-provisioned encrypted mount." -ForegroundColor Red
+        return $null
+    }
+
+    $full = [System.IO.Path]::GetFullPath($root)
+    if (-not (Test-Path -LiteralPath $full -PathType Container)) {
+        if ($explicit) {
+            Write-Host "Backup refused: the backup destination is not an available directory: $full" -ForegroundColor Red
+            Write-Host "Mount the encrypted off-host backup filesystem at that path before running a production backup." -ForegroundColor Red
+            return $null
+        }
+        New-Item -ItemType Directory -Path $full -Force | Out-Null
+    }
+    return $full
+}
+
+function Publish-BackupSet {
+    # Transfer a fully staged set to the destination, re-verify every checksum
+    # there, write the COMPLETE marker last, then rename the incoming directory to
+    # its final name on the same filesystem. The rename is the atomic publish: a
+    # partial or failed transfer leaves only a dot-prefixed incoming directory,
+    # never a visible ``bidb-<stamp>`` set.
+    param(
+        [Parameter(Mandatory)] [string] $SourceDirectory,
+        [Parameter(Mandatory)] [string] $DestinationRoot,
+        [Parameter(Mandatory)] [string] $Stamp,
+        [Parameter(Mandatory)] [string] $Label
+    )
+
+    $finalDirectory = Join-Path $DestinationRoot "bidb-$Stamp"
+    if (Test-Path -LiteralPath $finalDirectory) {
+        Write-Host "Backup failed: a set for run $Stamp already exists at $finalDirectory; refusing to overwrite it." -ForegroundColor Red
+        return $false
+    }
+
+    $incomingRoot = Join-Path $DestinationRoot $BackupIncomingName
+    $incomingDirectory = Join-Path $incomingRoot "bidb-$Stamp"
+    $published = $false
+    try {
+        $null = [System.IO.Directory]::CreateDirectory($incomingRoot)
+        if (Test-Path -LiteralPath $incomingDirectory) {
+            Remove-Item -LiteralPath $incomingDirectory -Recurse -Force
+        }
+        $null = [System.IO.Directory]::CreateDirectory($incomingDirectory)
+
+        $names = Get-BackupArtifactNames -Stamp $Stamp
+        foreach ($name in @($names.Dump, $names.Globals, $names.Redis, $BackupManifestName)) {
+            $source = Join-Path $SourceDirectory $name
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+                Write-Host "Backup failed: staged artefact missing before transfer: $name" -ForegroundColor Red
+                return $false
+            }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $incomingDirectory $name) -Force
+        }
+
+        if (-not (Assert-BackupSetChecksums -Directory $incomingDirectory -Label "$Label transfer")) {
+            return $false
+        }
+
+        $markerPath = Join-Path $incomingDirectory $BackupCompleteMarker
+        [System.IO.File]::WriteAllText(
+            $markerPath,
+            "verified $((Get-Date).ToUniversalTime().ToString('o'))`n",
+            [System.Text.UTF8Encoding]::new($false)
+        )
+
+        # Same-filesystem directory rename is the atomic publish boundary.
+        [System.IO.Directory]::Move($incomingDirectory, $finalDirectory)
+        $published = $true
+    }
+    catch {
+        Write-Host "Backup failed: publishing the recovery set failed: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    }
+    finally {
+        if (Test-Path -LiteralPath $incomingDirectory) {
+            Remove-Item -LiteralPath $incomingDirectory -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($published -and -not (Test-BackupSet -Directory $finalDirectory -Label $Label -Quiet)) {
+            Write-Host "Backup failed: the published set did not verify: $finalDirectory" -ForegroundColor Red
+            Remove-Item -LiteralPath $finalDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            $published = $false
+        }
+    }
+    return $published
+}
+
+# The backup entry point. It resolves the destination root before touching
+# Compose, so a production run on an unmounted host fails immediately instead of
+# capturing a set it cannot publish. Success is one verified, atomically
+# published recovery set; every failure arm leaves the store unchanged and makes
+# the command exit non-zero so a scheduler or alert receiver can act on it.
 function Invoke-Backup {
-    if (-not (Test-Path $BackupDir)) {
-        New-Item -ItemType Directory -Path $BackupDir | Out-Null
-    }
-    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
-    $dest = Join-Path $BackupDir "bidb-$stamp.dump"
-    docker compose @DevCompose exec -T db pg_dump -U postgres -d bidb -F c -f /tmp/mkobi.dump
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "Backup failed: pg_dump returned $LASTEXITCODE." -ForegroundColor Red
-        return
-    }
-    docker compose @DevCompose cp db:/tmp/mkobi.dump $dest
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "Backup failed: copying the dump out of the container returned $LASTEXITCODE." -ForegroundColor Red
-        return
-    }
-    if (-not (Assert-DumpArtefact -Path $dest -Label 'database dump')) { return }
-    docker compose @DevCompose exec -T db rm -f /tmp/mkobi.dump
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "Backup failed: removing the in-container temp dump returned $LASTEXITCODE." -ForegroundColor Red
+    $selection = Resolve-BackupTargetSelection -Arguments $Rest
+    if (-not $selection) { $global:LASTEXITCODE = 2; return }
+    $target = $selection.Profile
+
+    $destinationRoot = Resolve-BackupDestinationRoot -Target $target -OffhostRoot $selection.OffhostRoot
+    if (-not $destinationRoot) {
+        $global:LASTEXITCODE = 1
         return
     }
 
-    # Second artefact of the same run: cluster globals, sharing the run stamp so
-    # the pairing is unambiguous to a human reading the directory. A restore
-    # needs both files from the same run.
-    $globalsDest = Join-Path $BackupDir "bidb-$stamp.globals.sql"
-    if (-not (Export-ClusterGlobals -Destination $globalsDest -Compose $DevCompose -DbService 'db')) { return }
+    $published = New-VerifiedBackupSet -Target $target -DestinationRoot $destinationRoot
+    $global:LASTEXITCODE = if ($published) { 0 } else { 1 }
+}
 
-    # Third artefact of the same run: a consistent Redis snapshot, same stamp.
-    # Redis carries the reconciler lease and the RQ registries, so it is part of
-    # the backup set, not an afterthought.
-    $redisDest = Join-Path $BackupDir "bidb-$stamp.redis.rdb"
-    if (-not (Export-RedisSnapshot -Destination $redisDest -Compose $DevCompose -RedisService 'redis')) { return }
+# Stage, verify, checksum, transfer and publish one recovery set. The set is
+# built in a private temporary directory, described by a manifest, then published
+# through Publish-BackupSet. No path here writes an artefact directly into the
+# visible store, so a partial run cannot look like a complete set.
+function New-VerifiedBackupSet {
+    param(
+        [Parameter(Mandatory)] $Target,
+        [Parameter(Mandatory)] [string] $DestinationRoot
+    )
 
-    Write-Host "Backup created: $dest + $(Split-Path -Leaf $globalsDest) + $(Split-Path -Leaf $redisDest) (run $stamp)" -ForegroundColor Green
-    Write-Host "A restore needs all three files from the same run; pass the .dump and the matching .globals.sql + .redis.rdb are found by stamp." -ForegroundColor Cyan
+    $compose = $Target.Compose
+    $stamp = Get-Date -Format $BackupStampFormat
+    $names = Get-BackupArtifactNames -Stamp $stamp
+    $stagingDirectory = Join-Path ([System.IO.Path]::GetTempPath()) `
+        ("mkobi-backup-$stamp-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+
+    Write-Host "Backup target: $($Target.Name) (project $($Target.Project), env $($Target.EnvFile))." -ForegroundColor Cyan
+    Write-Host "Destination: $DestinationRoot (run $stamp)" -ForegroundColor Cyan
+
+    try {
+        $null = [System.IO.Directory]::CreateDirectory($stagingDirectory)
+        Write-Host "Staging the complete set in a private temporary directory: $stagingDirectory" -ForegroundColor DarkGray
+
+        # First artefact: the custom-format database dump.
+        $dumpPath = Join-Path $stagingDirectory $names.Dump
+        docker compose @compose exec -T db pg_dump -U postgres -d bidb -F c -f /tmp/mkobi.dump
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Backup failed: pg_dump returned $LASTEXITCODE." -ForegroundColor Red
+            return $false
+        }
+        docker compose @compose cp db:/tmp/mkobi.dump $dumpPath
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Backup failed: copying the dump out of the container returned $LASTEXITCODE." -ForegroundColor Red
+            return $false
+        }
+        docker compose @compose exec -T db rm -f /tmp/mkobi.dump
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Backup failed: removing the in-container temp dump returned $LASTEXITCODE." -ForegroundColor Red
+            return $false
+        }
+
+        # Second artefact: cluster globals (roles + grants), same run stamp.
+        $globalsPath = Join-Path $stagingDirectory $names.Globals
+        if (-not (Export-ClusterGlobals -Destination $globalsPath -Compose $compose -DbService 'db')) { return $false }
+
+        # Third artefact: the consistent Redis snapshot, same run stamp.
+        $redisPath = Join-Path $stagingDirectory $names.Redis
+        if (-not (Export-RedisSnapshot -Destination $redisPath -Compose $compose -RedisService 'redis')) { return $false }
+
+        # Reuse the shipped format/size checks on the staged set before it is
+        # described by the manifest.
+        if (-not (Assert-DumpArtefact -Path $dumpPath -Label 'database dump')) { return $false }
+        if (-not (Assert-DumpArtefact -Path $globalsPath -Label 'cluster globals')) { return $false }
+        if (-not (Assert-RdbArtefact -Path $redisPath -Label 'redis snapshot')) { return $false }
+
+        $manifest = Write-BackupManifest -Directory $stagingDirectory -Stamp $stamp -TargetName $Target.Name
+        if (-not $manifest) { return $false }
+
+        if (-not (Publish-BackupSet -SourceDirectory $stagingDirectory -DestinationRoot $DestinationRoot -Stamp $stamp -Label 'recovery set')) {
+            return $false
+        }
+
+        $finalDirectory = Join-Path $DestinationRoot "bidb-$stamp"
+        Write-Host "Backup published: $finalDirectory (dump + globals + redis, verified by manifest)" -ForegroundColor Green
+        Write-Host "The $BackupCompleteMarker marker is present; restore, prune and the RPO age check only consume verified sets." -ForegroundColor Cyan
+        return $true
+    }
+    finally {
+        if (Test-Path -LiteralPath $stagingDirectory) {
+            Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # Export a consistent Redis snapshot beside the database dump, with the same
@@ -2545,11 +3121,13 @@ rm -f /tmp/mkobi-globals.raw.sql
     return $true
 }
 
-# Resolve the shared run stamp from an artefact name. Returns $null when the
-# name carries no recognised stamp, so the pairing cannot be resolved.
+# Resolve the shared run stamp from an artefact or set-directory name. Returns
+# $null when the name carries no recognised stamp, so the pairing cannot be
+# resolved.
 function Get-BackupStamp {
     param([Parameter(Mandatory)] [string] $Path)
     $name = Split-Path -Leaf $Path
+    if ($name -match '^bidb-([0-9]{8}_[0-9]{6})$') { return $Matches[1] }
     if ($name -match '^bidb-([0-9_]+)\.[A-Za-z.]+$') { return $Matches[1] }
     return $null
 }
@@ -2563,9 +3141,10 @@ function Get-BackupStamp {
 function Invoke-Load-Globals {
     param(
         [Parameter(Mandatory)] [string] $Source,
-        [Parameter(Mandatory)] [string] $Database
+        [Parameter(Mandatory)] [string] $Database,
+        [Parameter(Mandatory)] [array] $Compose
     )
-    docker compose @DevCompose cp $Source db:/tmp/mkobi-globals.sql
+    docker compose @Compose cp $Source db:/tmp/mkobi-globals.sql
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Globals load failed: copying the globals file into the container returned $LASTEXITCODE." -ForegroundColor Red
         return $false
@@ -2573,9 +3152,9 @@ function Invoke-Load-Globals {
     # The grants file is database-name-agnostic: `:"globals_db"` is resolved here
     # to the database the restore targeted, so the same artefact loads against
     # bidb in production and against a scratch database in rehearsal.
-    docker compose @DevCompose exec -T db psql -U postgres -d $Database -v ON_ERROR_STOP=1 -v "globals_db=$Database" -f /tmp/mkobi-globals.sql
+    docker compose @Compose exec -T db psql -U postgres -d $Database -v ON_ERROR_STOP=1 -v "globals_db=$Database" -f /tmp/mkobi-globals.sql
     $loadExit = $LASTEXITCODE
-    docker compose @DevCompose exec -T db rm -f /tmp/mkobi-globals.sql
+    docker compose @Compose exec -T db rm -f /tmp/mkobi-globals.sql
     if ($loadExit -ne 0) {
         Write-Host "Globals load failed: psql returned $loadExit." -ForegroundColor Red
         return $false
@@ -2601,45 +3180,49 @@ function Read-RestoredAlembicRevision {
     return $true
 }
 
-# The restore target. A restore now needs TWO files from the same run: the
-# .dump and its paired .globals.sql. The operator passes the .dump; the matching
-# globals file is located by the shared run stamp. Reads every step's result so
-# the completion line is unreachable on failure, and asserts both artefacts
-# before they are used.
+# The restore target. A restore consumes one published recovery set: the set
+# directory, or any file inside it. The set is verified against its manifest and
+# COMPLETE marker before a single byte reaches the container, so an incomplete or
+# tampered set is refused. The dump is restored with pg_restore --clean, then the
+# paired cluster globals are loaded. Every failure arm sets a non-zero status.
 function Invoke-Restore {
-    if (-not $Rest -or -not $Rest[0]) {
-        Write-Host "Usage: .\Makefile.ps1 restore <file.dump>   (the matching .globals.sql from the same run is loaded automatically)" -ForegroundColor Red
-        return
-    }
-    $source = $Rest[0]
-    if (-not (Test-Path -LiteralPath $source)) {
-        Write-Host "Error: backup file not found: $source" -ForegroundColor Red
-        return
-    }
-    if (-not (Assert-DumpArtefact -Path $source -Label 'database dump')) { return }
+    $selection = Resolve-BackupTargetSelection -Arguments $Rest
+    if (-not $selection) { $global:LASTEXITCODE = 2; return }
+    $target = $selection.Profile
+    $compose = $target.Compose
+    $positional = $selection.Arguments
 
-    # Pairing: a run's dump and globals share a stamp. A missing globals file is
-    # a reported failure, not an absorbed one, so a restore never proceeds
-    # against an incomplete set.
-    $runStamp = Get-BackupStamp -Path $source
-    if (-not $runStamp) {
-        Write-Host "Error: cannot resolve a backup-run stamp from '$source'. Expected 'bidb-<stamp>.dump'." -ForegroundColor Red
+    if (-not $positional -or -not $positional[0]) {
+        Write-Host "Usage: .\Makefile.ps1 restore <set-directory|file.dump> [--target production]" -ForegroundColor Red
+        Write-Host "A restore consumes a published recovery set: a 'bidb-<stamp>' directory or any file inside it." -ForegroundColor Red
+        $global:LASTEXITCODE = 2
+        return
+    }
+
+    $set = Resolve-BackupSetPath -Path $positional[0]
+    if (-not $set) {
+        Write-Host "Error: '$($positional[0])' is not inside a published recovery set." -ForegroundColor Red
+        Write-Host "Pass the 'bidb-<stamp>' set directory or a file inside it; an unverified artefact is refused." -ForegroundColor Red
         $global:LASTEXITCODE = 1
         return
     }
-    $globalsName = "bidb-$runStamp.globals.sql"
-    $globals = Join-Path (Split-Path -Parent $source) $globalsName
-    if (-not (Test-Path -LiteralPath $globals)) {
-        Write-Host "Error: missing paired globals artefact '$globalsName' for run '$runStamp'." -ForegroundColor Red
-        Write-Host "A restore needs both files from the same run. An incomplete set is refused." -ForegroundColor Red
+    if (-not (Test-BackupSet -Directory $set.Directory -Label "restore set $($set.Stamp)")) {
         $global:LASTEXITCODE = 1
         return
     }
-    Write-Host "Restore set (run $runStamp): $([System.IO.Path]::GetFileName($source)) + $globalsName" -ForegroundColor Cyan
 
-    docker compose @DevCompose cp $source db:/tmp/mkobi-restore.dump
+    $source = Join-Path $set.Directory $set.Names.Dump
+    $globals = Join-Path $set.Directory $set.Names.Globals
+    if (-not (Assert-DumpArtefact -Path $source -Label 'database dump')) { $global:LASTEXITCODE = 1; return }
+    if (-not (Assert-DumpArtefact -Path $globals -Label 'cluster globals')) { $global:LASTEXITCODE = 1; return }
+
+    Write-Host "Restore target: $($target.Name) (project $($target.Project), env $($target.EnvFile))." -ForegroundColor Cyan
+    Write-Host "Restore set (run $($set.Stamp)): $($set.Names.Dump) + $($set.Names.Globals) (verified against manifest)" -ForegroundColor Cyan
+
+    docker compose @compose cp $source db:/tmp/mkobi-restore.dump
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Restore failed: copying the dump into the container returned $LASTEXITCODE." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
         return
     }
     # Load order, printed so the operator reads it while it runs:
@@ -2652,19 +3235,22 @@ function Invoke-Restore {
     # reports).
     Write-Host "Cross-tier restore order: Redis first, then this database. The reconciler lease and the RQ queue live in Redis; restoring the database against a stale store is the worse failure." -ForegroundColor Cyan
     Write-Host "Load order: 1) pg_restore --clean (drop phase, then data), 2) cluster globals (roles + grants)." -ForegroundColor Cyan
-    docker compose @DevCompose exec -T db pg_restore -U postgres -d bidb --clean --if-exists /tmp/mkobi-restore.dump
+    docker compose @compose exec -T db pg_restore -U postgres -d bidb --clean --if-exists /tmp/mkobi-restore.dump
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Restore failed: pg_restore returned $LASTEXITCODE." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
         return
     }
-    if (-not (Invoke-Load-Globals -Source $globals -Database 'bidb')) { return }
-    if (-not (Read-RestoredAlembicRevision -Compose $DevCompose -Database 'bidb' -Context 'dev bidb')) { return }
-    docker compose @DevCompose exec -T db rm -f /tmp/mkobi-restore.dump
+    if (-not (Invoke-Load-Globals -Source $globals -Database 'bidb' -Compose $compose)) { $global:LASTEXITCODE = 1; return }
+    if (-not (Read-RestoredAlembicRevision -Compose $compose -Database 'bidb' -Context "$($target.Name) bidb")) { $global:LASTEXITCODE = 1; return }
+    docker compose @compose exec -T db rm -f /tmp/mkobi-restore.dump
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Restore failed: removing the in-container temp dump returned $LASTEXITCODE." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
         return
     }
-    Write-Host "Restore completed: $source (run $runStamp)" -ForegroundColor Green
+    Write-Host "Restore completed: $($set.Directory) (run $($set.Stamp))" -ForegroundColor Green
+    $global:LASTEXITCODE = 0
 }
 
 # Rehearsal: prove the restore path works against a database that serves no
@@ -2679,79 +3265,97 @@ function Invoke-Restore {
 # .globals.sql, and an explicit artefact is paired by its run stamp. A missing
 # or mismatched globals file is a reported failure, not an absorbed one.
 function Invoke-RehearseRestore {
+    # Rehearsal is pinned to its source stack: the test cluster. An operator
+    # cannot select production here, so a rehearsal never touches the served
+    # database. The option parser keeps the literal 'yes' positional contract.
+    $selection = Resolve-BackupTargetSelection -Arguments $Rest -Default 'test' -Allowed @('test')
+    if (-not $selection) { $global:LASTEXITCODE = 2; return }
+    $target = $selection.Profile
+    $compose = $target.Compose
+    $positional = $selection.Arguments
+
     # Explicit operator action. The target is destructive to a scratch database
     # and must not run by accident, so it requires the literal 'yes' argument.
-    if (-not $Rest -or -not $Rest[0] -or $Rest[0] -ne 'yes') {
-        Write-Host "Usage: .\Makefile.ps1 rehearse-restore yes [artifact.dump]" -ForegroundColor Red
+    if (-not $positional -or -not $positional[0] -or $positional[0] -ne 'yes') {
+        Write-Host "Usage: .\Makefile.ps1 rehearse-restore yes [set-directory|file.dump]" -ForegroundColor Red
         Write-Host "This rehearses a restore into a throwaway database on the TEST stack." -ForegroundColor Red
+        Write-Host "Passing a published recovery set proves both the set and the restore path." -ForegroundColor Red
         Write-Host "Passing 'yes' is the explicit operator action that allows it to run." -ForegroundColor Red
+        $global:LASTEXITCODE = 2
         return
     }
-    $explicitSource = if ($Rest.Count -gt 1) { $Rest[1] } else { $null }
+    $explicitSource = if ($positional.Count -gt 1) { $positional[1] } else { $null }
 
-    if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Path $BackupDir | Out-Null }
-
-    $ownedArtifacts = @()
+    # A fresh run stages its own throwaway set in a private temp directory, so a
+    # rehearsal never deposits an unverified artefact in the store. An explicit
+    # source must be a published, verified set.
+    $stagingDirectory = $null
     if ($explicitSource) {
-        $artifact = $explicitSource
-        if (-not (Test-Path -LiteralPath $artifact)) {
-            Write-Host "Rehearsal failed: artefact not found: $artifact" -ForegroundColor Red
+        $set = Resolve-BackupSetPath -Path $explicitSource
+        if (-not $set) {
+            Write-Host "Rehearsal failed: '$explicitSource' is not inside a published recovery set." -ForegroundColor Red
+            Write-Host "Pass the 'bidb-<stamp>' set directory or a file inside it; an unverified artefact is refused." -ForegroundColor Red
+            $global:LASTEXITCODE = 1
             return
         }
-    } else {
-        # A fresh set: rehearsal must exercise the whole pipeline, not a stale
-        # file. It sources BOTH artefacts from the test stack, so the rehearsal
-        # touches nothing but the test cluster and its throwaway scratch
-        # database - never the dev database bidb. The dump is a read of the
-        # test database only; nothing is restored into it.
-        $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
-        $artifact = Join-Path $BackupDir "bidb-$stamp.dump"
-        docker compose @TestCompose exec -T test-db pg_dump -U postgres -d $TestDbName -F c -f /tmp/mkobi-rehearsal.dump
+        if (-not (Test-BackupSet -Directory $set.Directory -Label "rehearsal set $($set.Stamp)")) {
+            $global:LASTEXITCODE = 1
+            return
+        }
+        $runStamp = $set.Stamp
+        $artifact = Join-Path $set.Directory $set.Names.Dump
+        $globals = Join-Path $set.Directory $set.Names.Globals
+    }
+    else {
+        # Fresh set from the test cluster only: the dump is a read of the test
+        # database, nothing is restored into it, and the dev database bidb is
+        # never touched.
+        $stamp = Get-Date -Format $BackupStampFormat
+        $names = Get-BackupArtifactNames -Stamp $stamp
+        $stagingDirectory = Join-Path ([System.IO.Path]::GetTempPath()) `
+            ("mkobi-rehearse-$stamp-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+        $null = [System.IO.Directory]::CreateDirectory($stagingDirectory)
+        $artifact = Join-Path $stagingDirectory $names.Dump
+        docker compose @compose exec -T test-db pg_dump -U postgres -d $TestDbName -F c -f /tmp/mkobi-rehearsal.dump
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Rehearsal failed: pg_dump returned $LASTEXITCODE." -ForegroundColor Red
+            Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            $global:LASTEXITCODE = 1
             return
         }
-        docker compose @TestCompose cp test-db:/tmp/mkobi-rehearsal.dump $artifact
+        docker compose @compose cp test-db:/tmp/mkobi-rehearsal.dump $artifact
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Rehearsal failed: copying the fresh dump out returned $LASTEXITCODE." -ForegroundColor Red
+            Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            $global:LASTEXITCODE = 1
             return
         }
-        docker compose @TestCompose exec -T test-db rm -f /tmp/mkobi-rehearsal.dump
+        docker compose @compose exec -T test-db rm -f /tmp/mkobi-rehearsal.dump
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Rehearsal failed: removing the in-container temp dump returned $LASTEXITCODE." -ForegroundColor Red
+            Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            $global:LASTEXITCODE = 1
             return
         }
-        $ownedArtifacts += $artifact
-        $rehearsalGlobals = Join-Path $BackupDir "bidb-$stamp.globals.sql"
-        if (-not (Export-ClusterGlobals -Destination $rehearsalGlobals -Compose $TestCompose -DbService 'test-db')) { return }
-        $ownedArtifacts += $rehearsalGlobals
-    }
-
-    # Pair the globals by the artefact's run stamp. Both the dump and the globals
-    # live in the same directory under the same stamp.
-    $runStamp = Get-BackupStamp -Path $artifact
-    if (-not $runStamp) {
-        Write-Host "Rehearsal failed: cannot resolve a run stamp from '$artifact'." -ForegroundColor Red
-        $global:LASTEXITCODE = 1
-        return
-    }
-    $globalsName = "bidb-$runStamp.globals.sql"
-    $globals = Join-Path (Split-Path -Parent $artifact) $globalsName
-    if (-not (Test-Path -LiteralPath $globals)) {
-        Write-Host "Rehearsal failed: missing paired globals artefact '$globalsName' for run '$runStamp'." -ForegroundColor Red
-        Write-Host "A restore needs both files from the same run. An incomplete set is refused." -ForegroundColor Red
-        $global:LASTEXITCODE = 1
-        return
+        $globals = Join-Path $stagingDirectory $names.Globals
+        if (-not (Export-ClusterGlobals -Destination $globals -Compose $compose -DbService 'test-db')) {
+            Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            $global:LASTEXITCODE = 1
+            return
+        }
+        $runStamp = $stamp
     }
 
     $scratchDb = "$RehearsalDbPrefix$([guid]::NewGuid().ToString('N').Substring(0, 8))"
-    Write-Host "Rehearsing restore of run '$runStamp' ($([System.IO.Path]::GetFileName($artifact)) + $globalsName) into scratch database '$scratchDb'." -ForegroundColor Cyan
+    Write-Host "Rehearsal target: $($target.Name) (project $($target.Project)); it never reads or writes production." -ForegroundColor Cyan
+    Write-Host "Rehearsing restore of run '$runStamp' into scratch database '$scratchDb'." -ForegroundColor Cyan
     Write-Host "RPO 24h / RTO 4h: this run proves the 4h recovery-time path against a database that serves no traffic." -ForegroundColor Cyan
 
     $rc = 0
     try {
         if (-not (Assert-DumpArtefact -Path $artifact -Label 'rehearsal dump')) { $rc = 1; return }
-        docker compose @TestCompose exec -T test-db psql -U postgres -d postgres -c "CREATE DATABASE `"$scratchDb`""
+        if (-not (Assert-DumpArtefact -Path $globals -Label 'rehearsal globals')) { $rc = 1; return }
+        docker compose @compose exec -T test-db psql -U postgres -d postgres -c "CREATE DATABASE `"$scratchDb`""
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Rehearsal failed: creating scratch database returned $LASTEXITCODE." -ForegroundColor Red
             $rc = 1; return
@@ -2761,7 +3365,7 @@ function Invoke-RehearseRestore {
         # phase, then data), then the globals (roles + grants) strictly after.
         Write-Host "Load order: 1) pg_restore --clean (drop phase, then data), 2) cluster globals (roles + grants)." -ForegroundColor Cyan
 
-        docker compose @TestCompose cp $artifact test-db:/tmp/mkobi-rehearse.dump
+        docker compose @compose cp $artifact test-db:/tmp/mkobi-rehearse.dump
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Rehearsal failed: copying the dump into test-db returned $LASTEXITCODE." -ForegroundColor Red
             $rc = 1; return
@@ -2769,22 +3373,22 @@ function Invoke-RehearseRestore {
         # The corrupted-artefact case lands here: a truncated dump makes
         # pg_restore exit non-zero and the rehearsal reports it. --exit-on-error
         # is deliberately NOT passed; the exit status of pg_restore is the signal.
-        docker compose @TestCompose exec -T test-db pg_restore -U postgres -d $scratchDb --clean --if-exists /tmp/mkobi-rehearse.dump
+        docker compose @compose exec -T test-db pg_restore -U postgres -d $scratchDb --clean --if-exists /tmp/mkobi-rehearse.dump
         $restoreExit = $LASTEXITCODE
-        docker compose @TestCompose exec -T test-db rm -f /tmp/mkobi-rehearse.dump
+        docker compose @compose exec -T test-db rm -f /tmp/mkobi-rehearse.dump
         if ($restoreExit -ne 0) {
             Write-Host "Rehearsal failed: pg_restore into scratch database returned $restoreExit." -ForegroundColor Red
             $rc = 1; return
         }
 
-        docker compose @TestCompose cp $globals test-db:/tmp/mkobi-rehearse-globals.sql
+        docker compose @compose cp $globals test-db:/tmp/mkobi-rehearse-globals.sql
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Rehearsal failed: copying the globals into test-db returned $LASTEXITCODE." -ForegroundColor Red
             $rc = 1; return
         }
-        docker compose @TestCompose exec -T test-db psql -U postgres -d $scratchDb -v ON_ERROR_STOP=1 -v "globals_db=$scratchDb" -f /tmp/mkobi-rehearse-globals.sql
+        docker compose @compose exec -T test-db psql -U postgres -d $scratchDb -v ON_ERROR_STOP=1 -v "globals_db=$scratchDb" -f /tmp/mkobi-rehearse-globals.sql
         $globalsExit = $LASTEXITCODE
-        docker compose @TestCompose exec -T test-db rm -f /tmp/mkobi-rehearse-globals.sql
+        docker compose @compose exec -T test-db rm -f /tmp/mkobi-rehearse-globals.sql
         if ($globalsExit -ne 0) {
             Write-Host "Rehearsal failed: cluster globals load into scratch database returned $globalsExit." -ForegroundColor Red
             $rc = 1; return
@@ -2792,7 +3396,7 @@ function Invoke-RehearseRestore {
 
         # alembic_version is read from the RESTORED database (the scratch one),
         # never from the dev database, whose state the operator already had.
-        $rev = (docker compose @TestCompose exec -T test-db psql -U postgres -d $scratchDb -tAc "SELECT version_num FROM alembic_version LIMIT 1") -join ''
+        $rev = (docker compose @compose exec -T test-db psql -U postgres -d $scratchDb -tAc "SELECT version_num FROM alembic_version LIMIT 1") -join ''
         if ($LASTEXITCODE -ne 0 -or -not $rev) {
             Write-Host "Rehearsal failed: could not read alembic_version from the restored scratch database." -ForegroundColor Red
             $rc = 1; return
@@ -2803,71 +3407,86 @@ function Invoke-RehearseRestore {
     finally {
         # Drop the scratch database on every exit path, including failure. The
         # drop is attempted even when creation failed; IF EXISTS makes it safe.
-        docker compose @TestCompose exec -T test-db psql -U postgres -d postgres -c "DROP DATABASE IF EXISTS `"$scratchDb`" WITH (FORCE)" | Out-Null
+        docker compose @compose exec -T test-db psql -U postgres -d postgres -c "DROP DATABASE IF EXISTS `"$scratchDb`" WITH (FORCE)" | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Warning: could not drop scratch database '$scratchDb'; remove it manually." -ForegroundColor Yellow
         } else {
             Write-Host "Scratch database '$scratchDb' dropped." -ForegroundColor DarkGray
         }
-        foreach ($owned in $ownedArtifacts) {
-            if (Test-Path -LiteralPath $owned) { Remove-Item -LiteralPath $owned -Force }
+        if ($stagingDirectory -and (Test-Path -LiteralPath $stagingDirectory)) {
+            Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
         }
         $global:LASTEXITCODE = $rc
     }
 }
 
-# Restore the Redis volume from a run's snapshot. This is a file replacement, so
-# Redis must be stopped first: loading an RDB happens only at startup, and a live
-# server would overwrite the staged file on its next save. It is an explicit,
-# separately-invoked operation - never part of rehearse-restore - that refuses
-# while redis is up and requires the literal 'yes' plus the artefact path. The
-# artefact it loads is named, and it must be a .redis.rdb; a database .dump is
-# refused, so this never targets the database bidb. The Redis state here is the
-# reconciler lease and the RQ registries.
+# Restore the Redis volume from a published recovery set. This is a file
+# replacement, so Redis must be stopped first: loading an RDB happens only at
+# startup, and a live server would overwrite the staged file on its next save. It
+# is an explicit, separately-invoked operation - never part of rehearse-restore -
+# that refuses while redis is up and requires the literal 'yes' plus the set (or a
+# file inside it). The set is verified against its manifest before the RDB is
+# used, and a database .dump can never be selected. Every failure arm sets a
+# non-zero status.
 function Invoke-RestoreRedis {
-    if (-not $Rest -or $Rest.Count -lt 2 -or $Rest[0] -ne 'yes') {
-        Write-Host "Usage: .\Makefile.ps1 restore-redis yes <file.redis.rdb>" -ForegroundColor Red
-        Write-Host "This replaces the Redis data volume from a snapshot. Redis must be stopped first." -ForegroundColor Red
+    $selection = Resolve-BackupTargetSelection -Arguments $Rest
+    if (-not $selection) { $global:LASTEXITCODE = 2; return }
+    $target = $selection.Profile
+    $compose = $target.Compose
+    $positional = $selection.Arguments
+
+    if (-not $positional -or $positional.Count -lt 2 -or $positional[0] -ne 'yes') {
+        Write-Host "Usage: .\Makefile.ps1 restore-redis yes <set-directory|file.redis.rdb> [--target production]" -ForegroundColor Red
+        Write-Host "This replaces the Redis data volume from a published recovery set. Redis must be stopped first." -ForegroundColor Red
         Write-Host "Passing 'yes' is the explicit operator action that allows it to run." -ForegroundColor Red
+        $global:LASTEXITCODE = 2
         return
     }
-    $source = $Rest[1]
-    if (-not (Test-Path -LiteralPath $source)) {
-        Write-Host "Redis restore failed: artefact not found: $source" -ForegroundColor Red
+
+    $set = Resolve-BackupSetPath -Path $positional[1]
+    if (-not $set) {
+        Write-Host "Redis restore failed: '$($positional[1])' is not inside a published recovery set." -ForegroundColor Red
+        Write-Host "Pass the 'bidb-<stamp>' set directory or a file inside it; an unverified artefact is refused." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
         return
     }
-    $leaf = Split-Path -Leaf $source
-    if ($leaf -notmatch '^bidb-[0-9_]+\.redis\.rdb$') {
-        Write-Host "Redis restore failed: '$leaf' is not a Redis artefact (expected 'bidb-<stamp>.redis.rdb')." -ForegroundColor Red
-        Write-Host "A database dump is refused here: this operation targets the Redis volume, never the database bidb." -ForegroundColor Red
+    if (-not (Test-BackupSet -Directory $set.Directory -Label "redis restore set $($set.Stamp)")) {
+        $global:LASTEXITCODE = 1
         return
     }
+
+    $source = Join-Path $set.Directory $set.Names.Redis
+    $leaf = $set.Names.Redis
 
     # The service must be stopped: a running redis holds the volume open and
     # would ignore or overwrite the staged file. Refuse plainly rather than
     # producing a silent no-op.
-    $running = (docker compose @DevCompose ps --status running --services) -join "`n"
+    $running = (docker compose @compose ps --status running --services) -join "`n"
     if ($running -match '(?m)^redis$') {
         Write-Host "Redis restore refused: the 'redis' service is running." -ForegroundColor Red
         Write-Host "An RDB is loaded only at startup, and a live server would overwrite the staged file on its next save." -ForegroundColor Red
         Write-Host "Stop it first, e.g. .\Makefile.ps1 down, then re-run this target." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
         return
     }
 
-    if (-not (Assert-RdbArtefact -Path $source -Label 'redis restore artefact')) { return }
+    if (-not (Assert-RdbArtefact -Path $source -Label 'redis restore artefact')) { $global:LASTEXITCODE = 1; return }
 
+    Write-Host "Redis restore target: $($target.Name) (project $($target.Project), env $($target.EnvFile))." -ForegroundColor Cyan
     Write-Host "Cross-tier restore order: Redis first, then the database. The reconciler lease and the RQ queue live in Redis; restoring the database against a stale store is the worse failure." -ForegroundColor Cyan
-    Write-Host "Redis restore will load artefact: $leaf" -ForegroundColor Cyan
+    Write-Host "Redis restore will load artefact: $leaf (verified against manifest)" -ForegroundColor Cyan
 
-    docker compose @DevCompose cp $source redis:/data/dump.rdb
+    docker compose @compose cp $source redis:/data/dump.rdb
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Redis restore failed: staging the snapshot into the stopped container returned $LASTEXITCODE." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
         return
     }
 
-    docker compose @DevCompose start redis
+    docker compose @compose start redis
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Redis restore failed: starting redis to load the snapshot returned $LASTEXITCODE." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
         return
     }
     $deadline = (Get-Date).AddSeconds($RedisSaveTimeoutSec)
@@ -2879,28 +3498,154 @@ function Invoke-RestoreRedis {
     }
     if (-not $ready) {
         Write-Host "Redis restore failed: redis did not answer PING within ${RedisSaveTimeoutSec}s." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
         return
     }
     Write-Host "Redis restore completed: $leaf loaded into the redis volume." -ForegroundColor Green
     Write-Host "Redis durable classes loaded: rq:workers, rq:workers:default, rq:worker:<id>, rq:queues, and the reconciler lease mkobi:reconciler:stale_processing:lease." -ForegroundColor Cyan
+    $global:LASTEXITCODE = 0
+}
+
+# Prune verified recovery sets subject to retention. Unverified or unmarked
+# directories are never deleted: only a set that verifies against its manifest is
+# a known-good backup, and the most recent known-good set is always kept even
+# when it is older than the retention window, so a broken schedule cannot leave
+# the store empty.
+function Invoke-PruneBackupSets {
+    param(
+        [Parameter(Mandatory)] [string] $Root,
+        [int] $RetentionDays = $BackupRetentionDays
+    )
+
+    $verified = [System.Collections.Generic.List[object]]::new()
+    foreach ($set in (Get-BackupSetDirectories -Root $Root)) {
+        if (Test-BackupSet -Directory $set.FullName -Label "set $($set.Name)" -Quiet) {
+            $verified.Add($set)
+        }
+        else {
+            Write-Host "Skipping unverified set (kept): $($set.Name)" -ForegroundColor Yellow
+        }
+    }
+    if ($verified.Count -eq 0) {
+        Write-Host "No verified backup sets to prune." -ForegroundColor DarkGray
+        return 0
+    }
+
+    $mostRecent = $verified[$verified.Count - 1]
+    $cutoff = (Get-Date).AddDays(-$RetentionDays)
+    $failed = $false
+    foreach ($set in $verified) {
+        if ($set.FullName -eq $mostRecent.FullName) {
+            Write-Host "Keeping most recent known-good set: $($set.Name)" -ForegroundColor DarkGray
+            continue
+        }
+        $stamp = Get-BackupSetStamp -Directory $set.FullName
+        $created = if ($stamp) { ConvertFrom-BackupStamp -Stamp $stamp } else { $null }
+        if (-not $created -or $created -ge $cutoff) { continue }
+        try {
+            Remove-Item -LiteralPath $set.FullName -Recurse -Force
+            Write-Host "Pruned old verified backup set: $($set.Name)" -ForegroundColor Yellow
+        }
+        catch {
+            Write-Host "Prune failed for $($set.Name): $($_.Exception.Message)" -ForegroundColor Red
+            $failed = $true
+        }
+    }
+    if ($failed) { return 1 }
+    return 0
 }
 
 function Invoke-PruneBackups {
-    if (-not (Test-Path $BackupDir)) {
-        Write-Host "No backups directory found" -ForegroundColor Yellow
+    $selection = Resolve-BackupTargetSelection -Arguments $Rest
+    if (-not $selection) { $global:LASTEXITCODE = 2; return }
+    $target = $selection.Profile
+
+    $root = Resolve-BackupDestinationRoot -Target $target -OffhostRoot $selection.OffhostRoot
+    if (-not $root) {
+        $global:LASTEXITCODE = 1
         return
     }
-    $cutoff = (Get-Date).AddDays(-7)
-    # Match every artefact kind a run emits as one set, not just *.dump. A
-    # narrower filter would let the non-dump artefacts of a run accumulate
-    # forever; a run must leave only whole sets or nothing.
-    Get-ChildItem -Path $BackupDir -File |
-        Where-Object { $_.Name -match '^bidb-[0-9_]+\.(dump|globals\.sql)$' -or $_.Name -match '^bidb-[0-9_]+\.redis\.rdb$' } |
-        Where-Object { $_.LastWriteTime -lt $cutoff } |
-        ForEach-Object {
-            Remove-Item -LiteralPath $_.FullName -Force
-            Write-Host "Pruned old backup: $($_.Name)" -ForegroundColor Yellow
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+        Write-Host "No backup store found at $root; nothing to prune." -ForegroundColor Yellow
+        $global:LASTEXITCODE = 0
+        return
+    }
+
+    $global:LASTEXITCODE = Invoke-PruneBackupSets -Root $root
+}
+
+# RPO age check. It reports the age of the most recent COMPLETE, verified set in
+# the resolved root and fails when that set is absent or older than the 24-hour
+# recovery-point objective. This is the signal an operator's alert receiver wires
+# to; it reads only the filesystem, so CI can point it at a temp directory with
+# --offhost and exercise both the fresh and stale cases without a real mount.
+function Invoke-BackupAgeCheck {
+    $selection = Resolve-BackupTargetSelection -Arguments $Rest
+    if (-not $selection) { $global:LASTEXITCODE = 2; return }
+    $target = $selection.Profile
+
+    $limitHours = $BackupRpoHours
+    $arguments = @($selection.Arguments)
+    for ($index = 0; $index -lt $arguments.Count; $index++) {
+        if ($arguments[$index] -eq '--max-age-hours' -or $arguments[$index] -eq '-MaxAgeHours') {
+            if ($index + 1 -ge $arguments.Count) {
+                Write-Host "RPO_CHECK=ERROR reason=usage detail=--max-age-hours needs a number" -ForegroundColor Red
+                $global:LASTEXITCODE = 2
+                return
+            }
+            $parsed = 0
+            if (-not [int]::TryParse([string]$arguments[$index + 1], [ref]$parsed) -or $parsed -le 0) {
+                Write-Host "RPO_CHECK=ERROR reason=usage detail=--max-age-hours must be a positive integer" -ForegroundColor Red
+                $global:LASTEXITCODE = 2
+                return
+            }
+            $limitHours = $parsed
+            $index++
+            continue
         }
+        Write-Host "RPO check failed: unknown argument '$($arguments[$index])'." -ForegroundColor Red
+        $global:LASTEXITCODE = 2
+        return
+    }
+
+    $root = Resolve-BackupDestinationRoot -Target $target -OffhostRoot $selection.OffhostRoot
+    if (-not $root) {
+        Write-Host "RPO_CHECK=STALE reason=destination_unavailable root=(unresolved)" -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+
+    $newest = $null
+    $newestCreated = $null
+    foreach ($set in (Get-BackupSetDirectories -Root $root)) {
+        if (-not (Test-BackupSet -Directory $set.FullName -Label "rpo set $($set.Name)" -Quiet)) { continue }
+        $stamp = Get-BackupSetStamp -Directory $set.FullName
+        $created = if ($stamp) { ConvertFrom-BackupStamp -Stamp $stamp } else { $null }
+        if (-not $created) { continue }
+        if (-not $newest -or $created -gt $newestCreated) {
+            $newest = $set
+            $newestCreated = $created
+        }
+    }
+
+    if (-not $newest) {
+        Write-Host "RPO_CHECK=STALE reason=missing root=$root" -ForegroundColor Red
+        Write-Host "No complete verified set was found. A successful backup must publish one before the RPO signal can pass." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+
+    $ageHours = ((Get-Date) - $newestCreated).TotalHours
+    $ageText = [math]::Round($ageHours, 2)
+    if ($ageHours -gt $limitHours) {
+        Write-Host "RPO_CHECK=STALE set=$($newest.Name) age_hours=$ageText limit_hours=$limitHours" -ForegroundColor Red
+        Write-Host "The most recent verified set is older than the ${limitHours}-hour RPO; the backup schedule has missed or failed to publish." -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+
+    Write-Host "RPO_CHECK=OK set=$($newest.Name) age_hours=$ageText limit_hours=$limitHours" -ForegroundColor Green
+    $global:LASTEXITCODE = 0
 }
 
 # ---------------------------------------------------------------------------
@@ -3321,18 +4066,43 @@ if ($TargetKey -eq 'fullclean') {
         }
     }
 }
+# The backup/rehearsal/restore family resolves one explicit target up front so
+# the env pre-flight validates the same tier the operation will run against.
+# The default stays development; ``--target production`` selects the production
+# compose set and its private env file. A rehearsal is pinned to the test stack
+# and refuses any other target.
+$BackupFamilyTargets = @(
+    'backup', 'restore', 'restore-redis', 'prune-backups', 'rehearse-restore',
+    'backup-age-check'
+)
+$BackupSelection = $null
+if ($BackupFamilyTargets -contains $TargetKey) {
+    $selectionDefault = if ($TargetKey -eq 'rehearse-restore') { 'test' } else { 'dev' }
+    $selectionAllowed = if ($TargetKey -eq 'rehearse-restore') { @('test') } else { @('dev', 'production') }
+    $BackupSelection = Resolve-BackupTargetSelection -Arguments $Rest -Default $selectionDefault -Allowed $selectionAllowed
+    if (-not $BackupSelection) { exit 2 }
+}
+
 if ($EnvDependentTargets -contains $TargetKey) {
     # Provision before validating: a fresh checkout gets a usable, ignored .env
     # from the tracked template, while an existing .env keeps every value the
     # developer wrote and only gains absent keys. A failed provision or an
-    # incomplete file never reports ready.
-    if ($Stack.Isolated -and -not (Initialize-EnvFile -Path $EnvFile)) {
-        Write-Host "Aborted: the development .env could not be provisioned." -ForegroundColor Red
-        exit 1
+    # incomplete file never reports ready. Provisioning is a development-only
+    # action; the production target validates its own private env file.
+    $envProfile = if ($BackupSelection) { $BackupSelection.Profile } else { Get-BackupTargetProfile -Name 'dev' }
+    if (-not $envProfile) {
+        Write-Host "Aborted: the backup target profile could not be resolved." -ForegroundColor Red
+        exit 2
     }
-    if (-not (Assert-DevEnv -EnvFile $EnvFile)) {
-        Write-Host "Aborted: the development .env is not usable (see the pre-flight messages above)." -ForegroundColor Red
-        exit 1
+    if ($envProfile.EnvFile) {
+        if ($Stack.Isolated -and $envProfile.Name -eq 'dev' -and -not (Initialize-EnvFile -Path $envProfile.EnvFile)) {
+            Write-Host "Aborted: the development .env could not be provisioned." -ForegroundColor Red
+            exit 1
+        }
+        if (-not (Assert-DevEnv -EnvFile $envProfile.EnvFile -Required $envProfile.RequiredEnv -Template $envProfile.EnvTemplate)) {
+            Write-Host "Aborted: the $($envProfile.Name) env file is not usable (see the pre-flight messages above)." -ForegroundColor Red
+            exit 1
+        }
     }
 }
 
@@ -3354,7 +4124,16 @@ $TestOwnershipTargets = @(
     'api-inventory', 'clean', 'fullclean', 'check'
 )
 $OwnedProjects = @()
-if ($DevOwnershipTargets -contains $TargetKey) { $OwnedProjects += $DevProject }
+if ($DevOwnershipTargets -contains $TargetKey) {
+    # A production-targeted backup belongs to the production project, not to
+    # this checkout's development project. Rehearsal is handled separately.
+    $ownedDevProject = if ($BackupSelection -and $TargetKey -ne 'rehearse-restore') {
+        $BackupSelection.Profile.Project
+    } else {
+        $DevProject
+    }
+    $OwnedProjects += $ownedDevProject
+}
 if ($TestOwnershipTargets -contains $TargetKey) { $OwnedProjects += $TestProject }
 if ($TargetKey -eq 'rehearse-restore') { $OwnedProjects += @($DevProject, $TestProject) }
 if ($OwnedProjects.Count -gt 0) {
@@ -3426,6 +4205,7 @@ switch ($TargetKey) {
     'restore-redis'    { Invoke-RestoreRedis }
     'rehearse-restore' { Invoke-RehearseRestore }
     'prune-backups'    { Invoke-PruneBackups }
+    'backup-age-check' { Invoke-BackupAgeCheck }
     'uv-sync'          { Invoke-UvSync }
     'fe-install'       { Invoke-FeInstall }
     'open'             { Invoke-Open }

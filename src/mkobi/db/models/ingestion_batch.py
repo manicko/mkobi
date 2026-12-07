@@ -114,6 +114,7 @@ class IngestionBatch(Base):
         Index("ix_ingestion_recovery", "status", "expires_at", "lease_deadline"),
         Index("ix_ingestion_dashboard", "dashboard_id", "created_at"),
         Index("ix_ingestion_cleanup", "cleanup_status", "cleanup_deadline"),
+        Index("ix_ingestion_paging", "updated_at", "id"),
     )
 
 

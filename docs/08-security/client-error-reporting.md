@@ -66,11 +66,16 @@ Accepts error details from the frontend for server-side logging.
 | `userAgent`      | `string`              | Yes      | 32768 chars                      | Browser user agent string                         |
 | `timestamp`      | `string` (ISO 8601)   | Yes      | 32768 chars                      | Client-side timestamp of the error                |
 
-The whole body is also bounded: a request that **declares** a `Content-Length`
-above 262 144 bytes is refused with **`413 CONTENT_TOO_LARGE`** before its
-values are parsed (Product Owner ruling `DP-11`, option (c), 2026-10-03). A
-chunked request declares no length and is instead held by the per-value caps
-above, which truncate rather than reject so the single first-party caller keeps
+The whole body is bounded by a scoped ASGI admission middleware
+(`mkobi.core.request_body_admission`), which runs **before FastAPI parses the
+body**. For this route it refuses with **`413 CONTENT_TOO_LARGE`**
+(`application/problem+json`, code `FILE_TOO_LARGE`) when a request **declares** a
+`Content-Length` above 262 144 bytes, and it aborts a streamed/chunked body as
+soon as the bytes actually delivered exceed the same 262 144-byte ceiling
+(Product Owner ruling `DP-11`, option (c), 2026-10-03, tightened in the external
+boundary remediation). A chunked request is therefore bounded by its delivered
+bytes, not by the per-value caps alone. Values that do arrive are still truncated
+(not rejected) on the parsed value, so the single first-party caller keeps
 reporting.
 
 **Response** (`204 No Content`)

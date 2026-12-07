@@ -162,6 +162,7 @@ requires recreating the service, not restarting or rebuilding it.
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | 3.0 | `app` | managed-query teardown grace |
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | `app` | legacy upload admission |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | 10.0 | `rq-worker` | CSV loader builder selection |
+| `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | 4294967296 | `app` | upload free-space preflight (`services/storage_budget.py`); `0` disables the reserve |
 
 No service receives all host environment variables: a value crosses the boundary
 only through these explicit `${KEY:-default}` entries. The `migrate` service keeps
@@ -171,6 +172,79 @@ The approved full-import example below is the copyable operational block; the
 B07 numeric table itself stays in
 [Deployment → B07 managed-import profile](../10-deployment/deployment.md#b07-managed-import-profile)
 and is not copied here.
+
+## PostgreSQL Connection Ceiling and Budget
+
+The database service declares its connection ceiling explicitly instead of
+inheriting the image default:
+
+```yaml
+# docker/docker-compose.yml, db service
+command:
+  - "postgres"
+  - "-c"
+  - "max_connections=100"
+  - "-c"
+  - "superuser_reserved_connections=3"
+```
+
+`max_connections` is the store ceiling; `superuser_reserved_connections` is a
+slice reserved **inside** it for a superuser repair session, so the application
+capacity is `100 - 3 = 97`. Both are start-up arguments, not init-script
+changes, so they apply to an existing `postgres_data` volume on the next
+database container start. The development override does not redeclare the
+command, so the PG 19 development database inherits the same ceiling; the
+standalone test stack runs the same `100 / 3` values from its own image.
+
+The production coordinate is read back, not assumed: the CI job
+`ci-postgresql18-parity` starts the production PostgreSQL 18 digest with this
+same command on a disposable tmpfs cluster and asserts the running server
+reports `max_connections=100` and `superuser_reserved_connections=3` before it
+runs migrations. The PostgreSQL 19 suite remains the primary gate; the parity
+lane is evidence for the production ceiling, not a second suite. See
+[Testing → PostgreSQL 18 production-parity
+lane](../06-backend/testing.md#postgresql-18-production-parity-lane).
+
+The deployable budget in `.ai/tools/verify_deployment_config.py`
+(`ConnectionBudget`) is additive and uses declared counts only:
+
+```
+required  = (app processes + work horses) × (pool_size + max_overflow)
+          + app processes × 1 starter connection
+          + 1 migration connection
+          + operator headroom
+available = max_connections - superuser_reserved_connections
+```
+
+- **App processes.** One per app container: the production image starts a single
+  Uvicorn process and the base service sets `restart: "no"`, so a stale
+  `--workers` fan-out or operator process flag is not accepted as a multiplier.
+- **Work horses.** One per worker container: `rq.Worker([queue])` is constructed
+  without a `concurrency` argument. Use `-WorkerHorses` only when a deployment
+  changes that construction.
+- **Steady pools plus overflow.** `DATABASE__POOL_SIZE` + `DATABASE__MAX_OVERFLOW`
+  per process, counted at its full size because a saturated pool is exactly when
+  the ceiling matters.
+- **Startup and migration.** One starter connection per app process (its five
+  `DatabaseStarter` call sites run sequentially) plus one for `alembic upgrade
+  head`, which can overlap a rolling redeploy.
+- **Operator headroom.** Ten connections by default (`-OperatorHeadroom`),
+  reserved for a `psql` repair, a backup client, a restore rehearsal and slack.
+
+With the shipped one-app/one-worker topology (`10 + 20 = 30` per process) the
+budget is `60` steady + `2` startup/migration + `10` headroom = **72 required**
+against **97 available**, leaving **25 spare**. A topology over `available` is a
+finding (exit `1`) that names the arithmetic and the fix; nothing is clamped.
+
+```powershell
+# Shipped topology from the tracked files (declares and checks the ceiling).
+uv run --no-sync python .ai/tools/verify_deployment_config.py rendered
+
+# A running owned project: replica counts are the operator's input, both server
+# settings are read from the container.
+uv run --no-sync python .ai/tools/verify_deployment_config.py runtime `
+  -Project mkobi-config-verify -AppReplicas 1 -WorkerReplicas 1
+```
 
 ## Container Resource Keys
 
@@ -233,11 +307,12 @@ defaults, and lowering the approved values would change a product acceptance bou
 
 A variable exported in the invoking shell takes precedence over the env file for
 interpolation. All four tracked templates (`.env.example`,
-`docker/.env.example`, `docker/.env.development`, `docker/.env.production`) carry
-the supported capacity, timing and connection names as **commented**
+`docker/.env.example`, `docker/.env.development`, `docker/.env.production.example`)
+carry the supported capacity, timing and connection names as **commented**
 documentation, plus one delimited approved full-import example in the two
 deployment templates, so "unset" continues to use the single conservative
-defaults.
+defaults. The tracked `docker/.env.production.example` is copied to the
+git-ignored live `docker/.env.production`, which is the file an operator edits.
 
 **Frozen B07 overlay.** `docker/docker-compose.b07.override.yml` remains an
 acceptance fixture. If an operator explicitly adds it as the **last** `-f` file,
@@ -310,23 +385,32 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/d
 ## Verify Configuration Across Deployment Layers (Read-Only)
 
 `.ai/tools/verify_deployment_config.py` is the single verification entry point.
-It has three modes, one exit contract and no write path: a render is parsed and
-discarded, and runtime mode only reads container metadata and one
-`SHOW max_connections`. It never mutates Compose state.
+It has four modes, one exit contract and no write path: a render is parsed and
+discarded, guarded mode builds settings and the app factory only inside
+temporary subprocesses, and runtime mode only reads container metadata and the
+store's `max_connections` / `superuser_reserved_connections`. It never mutates
+Compose state.
 
 | Mode | Runs on | Inspects |
 | --- | --- | --- |
 | `local` | host (or any Python env where `mkobi` is importable) | the selected `MANAGED_BATCH__*`/`DATABASE__*`/`DATA__*`/`UPLOAD__*` values from the process environment and `.env`, the pinned migration head, the migration-vs-ORM CHECK targets, and the broker delivery-grace relation |
-| `rendered` | host with the Docker Compose CLI (no daemon) | the base, base+dev and base+production renders with synthetic interpolation values and an empty `--env-file`: API/worker policy agreement, the derived member envelope, container resource bindings and the same schema targets |
-| `runtime` | **host only**, against one owned disposable project | that project's actual containers: resource limits, projected policy, and PostgreSQL connection capacity when replica/pool inputs are supplied |
+| `rendered` | host with the Docker Compose CLI (no daemon) | the base, base+dev and base+production renders with synthetic interpolation values and an empty `--env-file`: API/worker policy agreement, the derived member envelope, container resource bindings, the declared store connection ceiling and shipped connection budget, and the same schema targets |
+| `guarded` | host or container **with libmagic** | the real `Settings` projection and the application factory for production and staging, each case in a clean subprocess with synthetic credentials, an explicit origin list and a temporary upload directory. Positive cases must be accepted; intentional negative cases must be refused. A missing dependency is `2`, never a pass |
+| `runtime` | **host only**, against one owned disposable project | that project's actual containers: resource limits, projected policy, and the full PostgreSQL connection budget against the store's declared `max_connections` and `superuser_reserved_connections` when replica inputs are supplied |
 
 ```powershell
 uv run --no-sync python .ai/tools/verify_deployment_config.py local
 uv run --no-sync python .ai/tools/verify_deployment_config.py rendered
+uv run --no-sync python .ai/tools/verify_deployment_config.py guarded
 uv run --no-sync python .ai/tools/verify_deployment_config.py runtime `
   -Project mkobi-config-verify -Service rq-worker `
   -ExpectedMemoryBytes 536870912 -ExpectedMemorySwapBytes 1073741824 -ExpectedCpus 0.5
 ```
+
+On a host without libmagic (for example the Windows development host) the
+guarded mode reports `2` (unavailable) for every case that must construct the
+application; the CI `ci-config` job runs it in the pinned `test-app` image, where
+the dependency is present.
 
 Exit codes are the scan contract: `0` every requested check passed, `1` at least
 one finding, `2` unavailable (a required check could not run, so the result is
@@ -340,16 +424,38 @@ container (it has `network_mode: none` and no Docker socket), and compares the
 containers against expectations you supply (the rendered report's sanitized
 policy, the B07 table, or `-ExpectedEnv KEY=VALUE`).
 
-Redaction: only `MANAGED_BATCH__*`, `DATA__*` and the six `DATABASE__` connection
-controls are compared or reported. No secret, no digest of a secret, no rendered
-document body and no capacity derived from a RAM ratio is recorded.
+Redaction: `local`, `rendered` and `runtime` compare or report only
+`MANAGED_BATCH__*`, `DATA__*` and the six `DATABASE__` connection controls.
+`guarded` records only each case's decision, the stage that made it and the
+tier. No secret, no digest of a secret, no synthetic or resolved value, no
+rendered document body and no capacity derived from a RAM ratio is recorded.
 
 ## Free-Space Preflight
 
 Before a full data run, confirm **at least 4 GiB free** on the disk-backed
-`app_data` volume. Nothing enforces this; it is an operator check. See
-[Deployment → B07 managed-import profile](../10-deployment/deployment.md#b07-managed-import-profile)
-for the approved precondition.
+`app_data` volume. This is no longer only an operator check: both multipart
+admission routes — the legacy `/upload/{dashboard_id}` route and the managed
+member upload — call `services/storage_budget.py` and refuse with an RFC 9457
+`507 INSUFFICIENT_STORAGE` problem when the filesystem holding the configured
+upload directory is below the reserve. The reserve is
+`UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default `4294967296`, i.e. 4 GiB; `0`
+disables it). The final production number is gated on plan 06 (artifact ceiling)
+and plan 11 (measured amplification). See [Deployment → B07 managed-import
+profile](../10-deployment/deployment.md#b07-managed-import-profile) for the
+approved precondition and [Artefact and log volume
+budget](../10-deployment/deployment.md#artefact-and-log-volume-budget) for the
+50 GiB operating budget, which is declared rather than enforced per request.
+
+**What the preflight does not guard.** FastAPI/Starlette parses and spools the
+multipart body to `TMPDIR` **before** the route function runs, so by the time
+`require_storage_headroom` measures free space the body is already on disk (in
+the base tier, the bounded `/run/mkobi-upload-spool` tmpfs; under the B07 overlay,
+`/app/data/tmp_uploads`). The 4 GiB check decides whether the accepted file is
+admitted into the application upload directory; it does **not** prevent a request
+body from filling the spool. Until plan 07's streamed ASGI request-body ceiling
+lands, a full spool surfaces as `ENOSPC` mid-request rather than an early `413`
+(see [Deployment → Multipart spool and request-body temp
+files](../10-deployment/deployment.md#multipart-spool-and-request-body-temp-files)).
 
 ```powershell
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec app df -h /app/data

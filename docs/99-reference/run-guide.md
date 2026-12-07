@@ -217,6 +217,10 @@ uv run alembic upgrade head
 uv run alembic revision --autogenerate -m "description"
 
 # Rollback migration
+# The single-step rollback stays valid. A rollback that crosses revision
+# 000000000001 is refused while any graphs.type = 'scatter' row exists
+# (IncompatibleDowngradeRefused; PostgreSQL cannot remove the enum label in
+# place), so delete or retype those graphs first if a deeper reset is intended.
 uv run alembic downgrade -1
 
 # Detect schema drift (recommended path: hermetic test DB, not the dev DB)

@@ -8,17 +8,19 @@ Redis unavailability during container startup.
 import asyncio
 import logging
 import sys
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 import redis
 import rq
-from rq.defaults import DEFAULT_WORKER_TTL
-from rq.worker_registration import REDIS_WORKER_KEYS
+from rq.worker_registration import get_keys
 
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
+from mkobi.core.rq_registry import (
+    WORKER_LIVENESS_MAX_AGE,
+    parse_rq_timestamp,
+)
 from mkobi.core.task_queue import DEFAULT_QUEUE_NAME
 from mkobi.startup import WORKER_REQUIRED_MODULES, check_dependencies
 
@@ -30,29 +32,9 @@ MAX_RETRIES = 3
 # Base delay in seconds for exponential backoff
 BASE_DELAY_SECONDS = 2
 
-# A registered worker is considered dead once its last heartbeat is older than
-# the worker hash's own TTL. RQ's ``Worker.heartbeat`` performs
-# ``expire(self.key, worker_ttl + 60)`` (``timeout = timeout or
-# self.worker_ttl + 60``), so a live hash can never carry a heartbeat older than
-# ``worker_ttl + 60``: past that age the hash has already expired and no live
-# worker can produce it. Judging the heartbeat against ``worker_ttl + 60`` rather
-# than the bare ``worker_ttl`` also closes a false-negative margin - an idle
-# worker's heartbeat is refreshed only once per dequeue iteration, whose timeout
-# is ``worker_ttl - 15``, so a legitimately idle worker can present a heartbeat
-# nearly ``worker_ttl`` seconds old.
-#
-# RQ 3 adds a second TTL path while a job executes:
-# ``BaseWorker.maintain_heartbeats`` calls ``heartbeat(job_monitoring_interval +
-# 60)`` (90 s with the default 30 s interval) and refreshes ``last_heartbeat``
-# every ``job_monitoring_interval``. That hash TTL is shorter than
-# ``worker_ttl + 60`` during a job, but it is refreshed far more often, so a live
-# executing worker always presents a heartbeat well inside this bound. RQ 3 also
-# writes a separate ``rq:execution:*`` namespace for in-flight executions, and
-# on 3.0.1 ``maintain_heartbeats`` restores the worker hash
-# (``hset(self.key, mapping=self.serialize())``) when a heartbeat finds it had
-# expired. The 480 s bound therefore remains the correct liveness ceiling for
-# both the idle and the executing path; only this explanation is version-specific.
-WORKER_LIVENESS_TTL_SECONDS = DEFAULT_WORKER_TTL + 60
+# The liveness ceiling is shared with the queue exporter; see
+# ``mkobi.core.rq_registry`` for why it is ``worker_ttl + 60`` and why a bare
+# ``{last_heartbeat}`` hash must not be read for ``state``/``queues``.
 
 
 def _build_redis_url() -> str:
@@ -128,18 +110,23 @@ async def check_redis_connection(redis_url: str, max_retries: int = MAX_RETRIES)
 
 
 def check_worker_registered() -> bool:
-    """Check that a live RQ worker is registered in the worker registry.
+    """Check that a live RQ worker is subscribed to the configured queue.
 
-    Reads the RQ worker registry (the ``rq:workers`` set) rather than pinging
-    Redis. A ping measures the broker from inside the worker container and is
-    green even when the worker is dead, wedged, or sitting in a startup retry.
+    Reads the per-queue worker registry (``rq:workers:<queue>``) rather than the
+    global ``rq:workers`` set, and requires a fresh ``last_heartbeat`` on a
+    candidate. The registry observes the worker rather than the broker: a Redis
+    ping measures the broker from inside the worker container and is green even
+    when the worker is dead, wedged, or sitting in a startup retry.
 
-    A registered worker is considered alive when its id is a member of the
-    ``rq:workers`` set and the worker hash still carries a ``last_heartbeat``
-    timestamp no older than the hash's own TTL (``worker_ttl + 60``).
+    The per-queue set is the part that identifies the **wrong-queue** case. A
+    fresh worker subscribed only to a different queue is still a member of the
+    global ``rq:workers`` set, so the global membership test alone reports a
+    healthy worker that can never consume the producer's jobs. RQ maintains the
+    per-queue set from ``Worker.queue_names()`` (``worker_registration.register``)
+    and removes it on a clean shutdown.
 
-    The hash can legitimately contain ``last_heartbeat`` and nothing else. RQ's
-    ``Worker.heartbeat`` is a bare single-field ``hset(self.key,
+    The worker hash can legitimately contain ``last_heartbeat`` and nothing else.
+    RQ's ``Worker.heartbeat`` is a bare single-field ``hset(self.key,
     'last_heartbeat', ...)`` which recreates the key when it has expired. On
     RQ 3, ``maintain_heartbeats`` (the executing path) restores the full hash
     when it finds the key had expired, but the idle path
@@ -149,68 +136,55 @@ def check_worker_registered() -> bool:
     bare ``{last_heartbeat}`` hash and ``state`` / ``queues`` must not be
     required.
 
-    The heartbeat age is judged against ``worker_ttl + 60``: that is the TTL
-    ``heartbeat`` itself sets on the key, so a heartbeat older than it proves the
-    hash has already expired and no live worker can produce it.
+    The heartbeat age is judged against ``worker_ttl + 60`` (see
+    ``mkobi.core.rq_registry``): that is the TTL ``heartbeat`` itself sets on the
+    key, so a heartbeat older than it proves the hash has already expired and no
+    live worker can produce it.
 
     Returns:
-        bool: True when at least one registered worker has a recent heartbeat.
+        bool: True when at least one worker subscribed to the configured queue
+            has a recent heartbeat.
     """
     connection = redis.Redis.from_url(_build_redis_url())
     try:
-        worker_keys = connection.smembers(REDIS_WORKER_KEYS)
+        queue = rq.Queue(DEFAULT_QUEUE_NAME, connection=connection)
+        worker_keys = get_keys(queue=queue)
         if not worker_keys:
-            logger.error("No RQ workers registered")
+            logger.error(
+                "No RQ worker subscribed to queue %r", DEFAULT_QUEUE_NAME
+            )
             return False
 
         now = datetime.now(UTC)
-        max_age = timedelta(seconds=WORKER_LIVENESS_TTL_SECONDS)
-        for worker_key in worker_keys:
-            key = worker_key.decode() if isinstance(worker_key, bytes) else str(worker_key)
+        for key in worker_keys:
             raw_heartbeat = connection.hget(key, "last_heartbeat")
-            heartbeat = _parse_heartbeat(raw_heartbeat)
+            heartbeat = parse_rq_timestamp(raw_heartbeat)
             if heartbeat is None:
                 logger.warning("Worker %r has no parsable last_heartbeat", key)
                 continue
-            if now - heartbeat <= max_age:
+            if now - heartbeat <= WORKER_LIVENESS_MAX_AGE:
                 return True
             logger.warning(
-                "Worker %r heartbeat is stale by %ds", key, (now - heartbeat).total_seconds()
+                "Worker %r heartbeat is stale by %ds",
+                key,
+                (now - heartbeat).total_seconds(),
             )
 
-        logger.error("No live RQ worker registered")
+        logger.error(
+            "No live RQ worker subscribed to queue %r", DEFAULT_QUEUE_NAME
+        )
         return False
     finally:
         connection.close()
 
 
-def _parse_heartbeat(value: Any) -> datetime | None:
-    """Parse an RQ ``last_heartbeat`` Redis value into an aware UTC datetime.
-
-    RQ stores the heartbeat as an ISO-8601 string with a ``Z`` suffix
-    (``utcformat``). Returns None when the value is missing or malformed.
-    """
-    if value is None:
-        return None
-    if isinstance(value, bytes):
-        value = value.decode()
-    text = str(value)
-    try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed
-
-
 def main() -> None:
     """Entry point for the worker container healthcheck.
 
-    Exits 0 when a live RQ worker is registered with a fresh heartbeat, 1
-    otherwise, so the container healthcheck observes the worker rather than the
-    broker. The registry check does not verify which queue the worker consumes;
-    that agreement is pinned by the shared queue-name constant.
+    Exits 0 when a live RQ worker subscribed to the configured queue has a fresh
+    heartbeat, 1 otherwise, so the container healthcheck observes the worker
+    rather than the broker. The queue identity is the shared
+    ``DEFAULT_QUEUE_NAME`` constant the producer and the worker both read.
     """
     if check_worker_registered():
         sys.exit(0)
@@ -258,8 +232,9 @@ def start_rq_worker(redis_url: str | None = None) -> None:
     import mkobi.workers.data_worker  # noqa: F401
 
     # Consume the exact queue the producer enqueues into. Both sides read the
-    # one shared constant, so a queue-name divergence cannot go undetected now
-    # that the healthcheck no longer inspects the worker's ``queues`` field.
+    # one shared constant, and the healthcheck verifies the per-queue registry
+    # (``rq:workers:<queue>``), so a queue-name divergence is now detected by
+    # the probe in addition to being prevented by the shared constant.
     queue = rq.Queue(DEFAULT_QUEUE_NAME, connection=redis.Redis.from_url(redis_url))
     worker = rq.Worker([queue])
     worker.work()

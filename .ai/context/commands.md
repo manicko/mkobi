@@ -162,9 +162,11 @@ stack. Migrations are **Alembic** (`.\Makefile.ps1 migrate`,
 no ORM migration command and no Django admin bootstrap. The admin user is
 bootstrapped from `ADMIN_USERNAME` / `ADMIN_PASSWORD` at application startup.
 
-> **Important:** Use `.env` for development and `docker/.env.production` for
-> production deployments. The `.env` file contains placeholder values and is
-> gitignored. Use `Get-Content` to read `.env` files.
+> **Important:** Use `.env` for development. For production deployments, copy the
+> tracked `docker/.env.production.example` to the git-ignored live
+> docker/.env.production path and fill in real values there — never commit it.
+> Both `.env` and the live production env file are gitignored. Use `Get-Content`
+> to read `.env` files.
 
 ## Database and backup
 
@@ -200,6 +202,7 @@ output. `backup` writes the dump inside the container and copies it out itself.
 | Verify generated TypeScript API contracts without writing | `npm --prefix frontend run check` |
 | Verify configuration and contract drift offline (no Docker) | `.\Makefile.ps1 config-check --offline` |
 | Verify OpenAPI-to-TypeScript drift (pinned test-app + host Node) | `.\Makefile.ps1 config-check --contracts` |
+| Resolve guarded-tier settings and the app factory (needs libmagic) | `.\Makefile.ps1 config-check --guarded` |
 
 The frontend commands are host-native and require `.\Makefile.ps1 fe-install` once.
 `fe-test-fast` defaults to the shared enum tests and fails when no file matches the
@@ -245,10 +248,10 @@ exported in the container; the TypeScript module is generated from it on the hos
    artifacts and must never be hand-edited. The generated path is excluded from eslint
    and coverage, but it is still typechecked by `npm --prefix frontend run build`.
 
-### Configuration and contract checks (two lanes)
+### Configuration and contract checks (three lanes)
 
 `.\Makefile.ps1 config-check` is a standalone drift check, not part of `check`.
-Both lanes share the `scan` exit contract: `0` clean, `1` drift, `2` unavailable
+All lanes share the `scan` exit contract: `0` clean, `1` drift, `2` unavailable
 (never clean), `3` usage.
 
 - `.\Makefile.ps1 config-check --offline` runs on the host with no Docker and no
@@ -261,10 +264,16 @@ Both lanes share the `scan` exit contract: `0` clean, `1` drift, `2` unavailable
   `npm --prefix frontend run check` for the generated modules. It requires the
   Docker engine, the `test-app` image and host Node 24 / npm 11 with the
   installed frontend dependencies.
+- `.\Makefile.ps1 config-check --guarded` forwards to
+  `.ai/tools/verify_deployment_config.py` with the `guarded` mode. It constructs
+  the real `Settings` object and the application factory for production and
+  staging in clean per-case subprocesses. A Python environment that can import
+  the application (including `libmagic`) is required; without it the lane is `2`,
+  never a pass.
 
-The product lives in `.ai/tools/config_check.py`; the lane split, guard
-exceptions and the 210/234 handoff are documented in
-`docs/06-backend/configuration.md`.
+The products live in `.ai/tools/config_check.py` and
+`.ai/tools/verify_deployment_config.py`; the lane split, guard exceptions and
+the 210/234 handoff are documented in `docs/06-backend/configuration.md`.
 
 ## Diagnostics and cleanup
 

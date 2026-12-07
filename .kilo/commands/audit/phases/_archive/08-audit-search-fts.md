@@ -133,7 +133,7 @@ mechanisms, so a defect whose mechanism is not named here still lands by the con
 ## Report Output
 
 - Findings path: `.ai/audit/08-search-fts/findings.md`
-- Template: `.ai/audit/templates/audit-findings.md` — front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
+- Template: `.codex/templates/audit-findings.md` — front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
 - Finding-ID prefix: `SRH-`
 - Incremental append, ≤100 lines per pass
 - `problems-only: true` — findings only, omit passing checks; every finding needs runtime evidence and the exact consequence; empty state, exactly: `No problems found in this phase.`

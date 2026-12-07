@@ -121,7 +121,7 @@ An empty band is a valid outcome — do not populate it with a hypothetical, and
 ## Report Output
 
 - Findings path: `.ai/audit/06-file-artifacts/findings.md`
-- Template: `.ai/audit/templates/audit-findings.md` — follow it for front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
+- Template: `.codex/templates/audit-findings.md` — follow it for front matter, summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
 - Finding-ID prefix: `ART-` — check for a collision before minting an identifier; report the collision rather than creating a second namespace
 - Incremental append, ≤100 lines per pass
 - `problems-only: true` — findings only, omit passing checks; every finding needs runtime evidence and the exact consequence; empty state, exactly: `No problems found in this phase.`

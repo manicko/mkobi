@@ -6,34 +6,121 @@ http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
 
+    # Docker's embedded DNS server. A literal ``proxy_pass http://app:8000``
+    # resolves ``app`` once at configuration load and caches the address for the
+    # life of the process, so recreating the app container on a deploy (a new
+    # address) leaves the edge proxying to a dead IP and answering 502 until
+    # nginx is restarted. Naming the resolver and proxying through a variable
+    # upstream ($upstream_app, set in each proxied location below) makes nginx
+    # re-resolve the name on the ``valid`` interval, so a recreated app is
+    # picked up within that window without recreating the edge. ``ipv6=off``
+    # restricts the lookup to the A record the Docker bridge publishes for the
+    # service.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    # Access-log path redaction for the deprecated credential-bearing route.
+    # ``GET /api/v1/admin/temp-passwords/{token}`` carries a one-time retrieval
+    # handle in the path (AUTH-011); logging the raw path would write that
+    # handle to the access log. The map replaces the path prefix with a fixed
+    # label so the handle never reaches the log, while every other path logs
+    # unchanged. The query string is already excluded because the format below
+    # logs the path (``$loggable_uri``) and never ``$request_uri``.
+    map $uri $loggable_uri {
+        default                           $uri;
+        "~^/api/v1/admin/temp-passwords/" "/api/v1/admin/temp-passwords/[redacted]";
+    }
+
     # Logging: both destinations are the container's standard streams so an
     # operator reads them through ``docker compose logs nginx``. Logs written to
     # a file under /var/log/nginx would land on the tmpfs mount and never reach
     # ``docker logs`` -- they would vanish with the container.
     #
-    # The access format intentionally logs ``$uri`` (the path only) and never
-    # ``$request_uri`` (path plus query string): a request line carrying a
-    # ``filters=`` payload would otherwise write user-supplied filter values
-    # into the access log. ``$uri`` is a single-quoted-ish literal here in the
-    # sense that envsubst must not eat it -- see the entrypoint render script,
-    # which substitutes only ${NGINX_CLIENT_MAX_BODY_SIZE}, so nginx's own $uri
-    # reaches the runtime verbatim.
+    # The access format logs the method, the redacted path (``$loggable_uri``,
+    # never ``$request_uri`` with its query string) and the protocol, then the
+    # status, byte count and request/upstream timings. The ``$http_referer``
+    # field is deliberately absent: a referer can carry a sensitive query string
+    # or path from the linking page. These are nginx's own runtime variables --
+    # the entrypoint's envsubst substitutes only the declared placeholders, so
+    # they reach the runtime verbatim.
+    #
+    # The error log is left on nginx's default ``error`` severity with no
+    # format: nginx appends the request line itself on error-level events and
+    # open-source nginx cannot reformat it, so the access log above is the only
+    # configurable request-target surface. The credential path is closed by
+    # retiring the legacy route (plan 04) once its replacement is adopted.
     log_format mkobi_redacted '$remote_addr - $remote_user [$time_local] '
-                              '"$request_method $uri $server_protocol" '
-                              '$status $body_bytes_sent "$http_referer" '
+                              '"$request_method $loggable_uri $server_protocol" '
+                              '$status $body_bytes_sent '
+                              '$request_time $upstream_response_time '
                               '"$http_user_agent"';
     access_log /dev/stdout mkobi_redacted;
     error_log /dev/stderr;
 
+    # HTTP listener. The published port exists to redirect clients to the TLS
+    # listener at the configured public host; it does not serve the SPA or the
+    # API over plaintext in the production profile (OPS-019). The IPv4 listener
+    # is required, not optional: Docker forwards the published port to the
+    # container's IPv4 address, and a lone ``listen [::]:80;`` makes nginx bind
+    # an IPv6-only socket (it forces IPV6_V6ONLY when no IPv4 listen matches the
+    # port), so the published port would answer IPv4 clients with an empty
+    # reply.
     server {
-        # Dual-stack. The IPv4 listener is required, not optional: Docker
-        # forwards the published port to the container's IPv4 address, and a
-        # lone ``listen [::]:80;`` makes nginx bind an IPv6-only socket (it
-        # forces IPV6_V6ONLY when no IPv4 listen matches the port), so the
-        # published port would answer IPv4 clients with an empty reply.
         listen 80;
         listen [::]:80;
-        server_name localhost;
+        server_name ${NGINX_PUBLIC_HOST};
+
+        # Health stays on plain HTTP so the container/load-balancer probe has no
+        # TLS trust dependency. It is proxied straight to the application, which
+        # is authoritative for its status; /health/detailed remains admin-gated
+        # at the application layer (unsatisfied callers get 401/403 through this
+        # proxy). This is observability, not an HTTP session entry point.
+        location ~ ^/health(/detailed)?$ {
+            # Re-resolve the app container through Docker DNS on each request
+            # (see the ``resolver`` in the http block). A variable ``proxy_pass``
+            # with no URI part passes the original request URI and query string
+            # unchanged, so routing is identical to the literal form.
+            set $upstream_app "app:8000";
+            proxy_pass http://$upstream_app;
+            proxy_set_header Host $host;
+        }
+
+        # Every other HTTP request is permanently redirected to the TLS
+        # listener at the configured public host. 308 preserves the method and
+        # body, so an API client that still speaks HTTP is redirected rather
+        # than silently downgraded to a GET.
+        location / {
+            return 308 https://${NGINX_PUBLIC_HOST}$request_uri;
+        }
+    }
+
+    # HTTPS listener: the production edge terminates TLS (OPS-019). The
+    # certificate and private key are operator-supplied files mounted read-only
+    # at the paths rendered below; the entrypoint refuses to start when TLS is
+    # enabled and either path is absent or unreadable, so a broken certificate
+    # delivery fails at deploy instead of serving a half-working edge. The same
+    # resolver and variable upstream from the HTTP listener are reused here, so
+    # a recreated app is re-resolved without reinstating one-time name
+    # resolution on the TLS path.
+    server {
+        listen 443 ssl;
+        listen [::]:443 ssl;
+        http2 on;
+        server_name ${NGINX_PUBLIC_HOST};
+
+        ssl_certificate ${NGINX_TLS_CERTIFICATE};
+        ssl_certificate_key ${NGINX_TLS_CERTIFICATE_KEY};
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_prefer_server_ciphers off;
+        ssl_ciphers HIGH:!aNULL:!MD5;
+        ssl_session_cache shared:SSL:10m;
+        ssl_session_timeout 1d;
+
+        # HSTS is only meaningful over HTTPS, so it is set here and not on the
+        # redirecting HTTP listener. includeSubDomains is safe because the edge
+        # serves the configured public host and its subdomains over the same
+        # certificate; an operator who terminates with a single-label
+        # certificate lowers this deliberately.
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 
         # Upload byte ceiling for the edge.
         # The application is authoritative: it enforces UPLOAD__MAX_FILE_SIZE_MB
@@ -50,8 +137,6 @@ http {
         add_header X-Frame-Options "SAMEORIGIN" always;
         add_header X-XSS-Protection "1; mode=block" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-        # NOTE: HSTS header should only be set on HTTPS connections.
-        # See the commented HTTPS server block below for proper HSTS configuration.
         # Content Security Policy
         # Note: React SPA uses external scripts only (no inline scripts), so 'self' directive is sufficient.
         # Nonce-based CSP is not required as there are no inline <script> tags.
@@ -68,7 +153,8 @@ http {
         # API_PREFIX in src/mkobi/app.py (/api/v1/*). Requests to /api/v1/* are
         # forwarded to the app container as-is.
         location /api {
-            proxy_pass http://app:8000;
+            set $upstream_app "app:8000";
+            proxy_pass http://$upstream_app;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -78,7 +164,8 @@ http {
         # /health is unauthenticated; /health/detailed is admin-gated at the
         # application layer (unsatisfied callers get 401/403 through this proxy).
         location ~ ^/health(/detailed)?$ {
-            proxy_pass http://app:8000;
+            set $upstream_app "app:8000";
+            proxy_pass http://$upstream_app;
             proxy_set_header Host $host;
         }
 
@@ -89,44 +176,4 @@ http {
             try_files $uri $uri/ /index.html;
         }
     }
-
-    # HTTPS server block template (uncomment and configure for production TLS):
-    # server {
-    #     listen 443 ssl;
-    #     server_name _;
-    #
-    #     ssl_certificate /etc/nginx/ssl/cert.pem;
-    #     ssl_certificate_key /etc/nginx/ssl/key.pem;
-    #
-    #     # HSTS header (only meaningful over HTTPS)
-    #     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-    #     # Upload byte ceiling for the edge -- see the HTTP block above; the
-    #     # application is authoritative.
-    #     client_max_body_size ${NGINX_CLIENT_MAX_BODY_SIZE};
-    #     add_header X-Content-Type-Options "nosniff" always;
-    #     add_header X-Frame-Options "SAMEORIGIN" always;
-    #     add_header X-XSS-Protection "1; mode=block" always;
-    #     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-    #     add_header Content-Security-Policy "default-src 'self'" always;
-    #
-    #     location /api {
-    #         proxy_pass http://app:8000;
-    #         proxy_set_header Host $host;
-    #         proxy_set_header X-Real-IP $remote_addr;
-    #         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    #         proxy_set_header X-Forwarded-Proto $scheme;
-    #     }
-    #
-    #     # Health check endpoints (no auth required) - matches /health and /health/detailed
-    #     location ~ ^/health(/detailed)?$ {
-    #         proxy_pass http://app:8000;
-    #         proxy_set_header Host $host;
-    #     }
-    #
-    #     location / {
-    #         root /usr/share/nginx/html;
-    #         rewrite ^/(.*)/$ /$1 permanent;
-    #         try_files $uri $uri/ /index.html;
-    #     }
-    # }
 }

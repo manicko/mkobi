@@ -59,6 +59,7 @@ from mkobi.core.security import (
     is_user_tokens_revoked,
 )
 from mkobi.models.auth import (
+    MAX_AUTH_ENVELOPE_BYTES,
     ChangePasswordRequest,
     LoginRequest,
     RegisterRequest,
@@ -71,7 +72,7 @@ from mkobi.models.auth import (
 from mkobi.models.enums import ErrorCode, RegistrationStatus
 from mkobi.models.user import UserRead
 from mkobi.services.auth_service import AuthService
-from mkobi.utils.exceptions import AppException
+from mkobi.utils.exceptions import AppException, ValidationException
 from mkobi.utils.validators import canonical_email
 
 logger = get_logger(__name__)
@@ -261,6 +262,14 @@ async def _handle_login(
         ttl=_CREDENTIAL_RATE_LIMIT_TTL_SECONDS,
         detail="Too many login attempts. Try again later.",
     )
+
+    # Defence in depth behind the transport admission ceiling. The JSON login
+    # body is refused by the DTO validator and the streaming ceiling, but the
+    # form parser reads the credential before this point, so the submitted
+    # password is bounded here as well. The 422 shape matches the DTO path; the
+    # transport ceiling normally decides first for both parsers.
+    if len(password.encode("utf-8")) > MAX_AUTH_ENVELOPE_BYTES:
+        raise ValidationException("Password exceeds the maximum allowed size")
 
     logger.info("Login attempt", extra={"email": email})
 

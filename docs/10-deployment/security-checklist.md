@@ -46,6 +46,39 @@ When Redis is unavailable:
 | Fail-open | WARNING | "Rate limiter fail-open: allowing request for key X (Redis unavailable)" |
 | Fail-closed | CRITICAL | "Rate limiter FAIL-CLOSED: rejecting request for key X (Redis unavailable)" |
 
+## TLS Ingress at the Production Edge
+
+The production `nginx` edge terminates TLS (OPS-019). Verify all of the following
+before exposing the stack publicly. The activation itself is **operator-gated**
+(see [Deployment → TLS at the production edge](deployment.md#tls-at-the-production-edge-ops-019)).
+
+| Control | Expected |
+| --- | --- |
+| TLS listener | `443` serves the SPA and proxies `/api`; IPv4 and IPv6 are both bound. |
+| HTTP redirect | Plaintext `80` answers `308` to `https://<NGINX_PUBLIC_HOST><path>`; only `/health` stays on plain HTTP for the container probe. |
+| Certificate material | Certificate and private key are operator-supplied files mounted **read-only**; `docker/nginx/tls/` is git-ignored. Nothing is generated or stored by the edge. |
+| Fail-fast | With TLS enabled and a certificate or key absent/unreadable, the entrypoint refuses startup with a path-only, secret-free message instead of serving. |
+| Session cookies | `APP__COOKIE_SECURE=true` in production, so refresh cookies carry `Secure`. There is **no** HTTP session entry point. Development sets it `false` only because it runs plain HTTP with no nginx. |
+| Public host | `NGINX_PUBLIC_HOST` is the real FQDN, not the `localhost` default. |
+
+### Verification commands
+
+```bash
+# Plaintext must redirect (expect 308 and a Location on https://<host>/).
+curl -sI "http://<host>/" | grep -iE '^(HTTP|location):'
+
+# The TLS handshake completes and presents the deployed certificate.
+openssl s_client -connect <host>:443 -servername <host> </dev/null 2>/dev/null \
+  | grep -E 'subject=|Verify return code'
+
+# The refresh cookie is Secure (after a successful login over HTTPS).
+# ... inspect Set-Cookie for the refresh cookie: it must include `Secure`.
+```
+
+Do not publish `443` or start the `production` profile with a placeholder
+`NGINX_PUBLIC_HOST` or a missing certificate: the entrypoint fails fast, and a
+placeholder host would redirect clients to the wrong name.
+
 ## Required Production and Staging Variables
 
 ### Required by Compose (`${VAR:?}`)
@@ -93,16 +126,18 @@ whichever are actually present. No YAML layer supplies origins, so the only
 placeholder that can arrive on an unconfigured production or staging start is the Compose
 default `http://localhost:5173` — the refusal names that value, never an `app.yaml`
 origin the operator did not write. The base compose supplies `CORS_ORIGINS` to all
-three Python services — `migrate`, `app` and `rq-worker` — so the refusal surfaces on
-any of them, including the two that do not serve HTTP. A CORS-settings error on
-`migrate` or `rq-worker` means the *setting* is wrong, not that the service needs
-origins.
+four Python services — `migrate`, `app`, `rq-worker` and `queue-metrics` — so the
+refusal surfaces on any of them, including the three that do not serve API
+requests (`queue-metrics` does serve its own HTTP metrics endpoint, on container
+port `9101`). A CORS-settings error on `migrate`, `rq-worker` or `queue-metrics`
+means the *setting* is wrong, not that the service needs origins.
 
-> **`docker/.env.production` ships `CORS_ORIGINS` commented out.** It previously
-> shipped `CORS_ORIGINS='["https://your-domain.com"]'`, which was itself a
-> placeholder and was refused by the same guard. The template now carries guidance
-> and an example instead, so an operator copying it must supply real domains, for
-> example `CORS_ORIGINS='["https://app.example.org"]'`.
+> **`docker/.env.production.example` ships `CORS_ORIGINS` commented out.** It
+> previously shipped `CORS_ORIGINS='["https://your-domain.com"]'`, which was itself
+> a placeholder and was refused by the same guard. The template now carries
+> guidance and an example instead, so an operator who copies it to the
+> git-ignored live `docker/.env.production` must supply real domains, for example
+> `CORS_ORIGINS='["https://app.example.org"]'`.
 
 > **Admin password strength is a boot-time failure, not a warning.** `${ADMIN_PASSWORD:?}`
 > checks presence only, so Compose starts and the application then refuses a password
@@ -162,11 +197,11 @@ names only and cannot show a single environment value.
 The test compose file (`docker/docker-compose.test.yml`) exposes database and application ports to the host for convenient local test execution. In CI/CD environments, avoid exposing these ports for security:
 
 ```bash
-# Instead of relying on exposed ports, use:
-docker compose -f docker/docker-compose.test.yml exec app uv run pytest tests/
-
-# Or run tests inside the container network:
+# Instead of relying on exposed ports, exec the test service:
 docker compose -f docker/docker-compose.test.yml exec test-app /app/.venv/bin/pytest tests/
+
+# Or run a one-shot container on the test network:
+docker compose -f docker/docker-compose.test.yml run --rm test-app /app/.venv/bin/pytest tests/
 ```
 
 **Rationale:** While port exposure is acceptable for local development (security risk is LOW — test databases contain no production data), CI/CD environments may have different network security boundaries. Running tests inside the container via `docker compose exec` keeps ports isolated within the Docker network.

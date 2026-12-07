@@ -9,6 +9,7 @@ from starlette.status import HTTP_400_BAD_REQUEST
 from starlette.status import HTTP_401_UNAUTHORIZED
 from starlette.status import HTTP_403_FORBIDDEN
 from starlette.status import HTTP_404_NOT_FOUND
+from starlette.status import HTTP_405_METHOD_NOT_ALLOWED
 from starlette.status import HTTP_409_CONFLICT
 from starlette.status import HTTP_413_CONTENT_TOO_LARGE
 from starlette.status import HTTP_415_UNSUPPORTED_MEDIA_TYPE
@@ -16,6 +17,7 @@ from starlette.status import HTTP_422_UNPROCESSABLE_CONTENT
 from starlette.status import HTTP_429_TOO_MANY_REQUESTS
 from starlette.status import HTTP_500_INTERNAL_SERVER_ERROR
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE
+from starlette.status import HTTP_507_INSUFFICIENT_STORAGE
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -35,7 +37,9 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     # General errors
     ErrorCode.INTERNAL_ERROR: HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.SERVICE_UNAVAILABLE: HTTP_503_SERVICE_UNAVAILABLE,
+    ErrorCode.INSUFFICIENT_STORAGE: HTTP_507_INSUFFICIENT_STORAGE,
     ErrorCode.RATE_LIMIT_EXCEEDED: HTTP_429_TOO_MANY_REQUESTS,
+    ErrorCode.METHOD_NOT_ALLOWED: HTTP_405_METHOD_NOT_ALLOWED,
     # Authentication errors
     ErrorCode.AUTHENTICATION_FAILED: HTTP_401_UNAUTHORIZED,
     ErrorCode.TOKEN_REVOKED: HTTP_401_UNAUTHORIZED,
@@ -84,7 +88,9 @@ _ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
     # General errors
     ErrorCode.INTERNAL_ERROR: "Internal server error",
     ErrorCode.SERVICE_UNAVAILABLE: "Service unavailable",
+    ErrorCode.INSUFFICIENT_STORAGE: "Insufficient storage",
     ErrorCode.RATE_LIMIT_EXCEEDED: "Rate limit exceeded",
+    ErrorCode.METHOD_NOT_ALLOWED: "Method not allowed",
     # Authentication errors
     ErrorCode.AUTHENTICATION_FAILED: "Authentication failed",
     ErrorCode.TOKEN_REVOKED: "Token revoked",
@@ -301,6 +307,57 @@ def get_error_title(code: ErrorCode) -> str:
     return _ERROR_CODE_TITLE_MAP.get(code, "Error")
 
 
+def build_problem_response(
+    code: ErrorCode,
+    *,
+    detail: str = "",
+    details: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    status_code: int | None = None,
+) -> JSONResponse:
+    """Build an RFC 9457 Problem Details response from an :class:`ErrorCode`.
+
+    The single rendering path for every error the application produces. The
+    exception handlers below call it, and the request-body admission middleware
+    - which sits outside ``ExceptionMiddleware`` and therefore cannot raise an
+    ``AppException`` - calls it directly to emit its 413. Sharing the builder
+    keeps the wire shape (type URI, title, status, detail, code, details and the
+    ``application/problem+json`` media type) identical across every producer.
+
+    Args:
+        code: Machine-readable error code; it selects the status and title.
+        detail: Human-readable message for the problem document.
+        details: Optional structured context (column names, field names, ...).
+        headers: Optional response headers; ``None`` values are filtered out so
+            a caller can pass an optional header mapping without branching.
+        status_code: Status override; defaults to the ``ErrorCode`` mapping.
+
+    Returns:
+        JSONResponse: The problem document with the RFC 9457 media type.
+    """
+    resolved_status = (
+        status_code
+        if status_code is not None
+        else _ERROR_CODE_STATUS_MAP.get(code, HTTP_500_INTERNAL_SERVER_ERROR)
+    )
+    problem = ErrorResponse(
+        type=f"https://api.mkobi.com/errors/{code.value.lower()}",
+        title=get_error_title(code),
+        status=resolved_status,
+        detail=detail,
+        code=code,
+        details=details,
+    )
+    # Filter out None header values.
+    filtered_headers = {k: v for k, v in (headers or {}).items() if v is not None}
+    return JSONResponse(
+        status_code=resolved_status,
+        content=problem.model_dump(),
+        headers=filtered_headers if filtered_headers else None,
+        media_type="application/problem+json",
+    )
+
+
 def add_exception_handlers(app: FastAPI) -> None:
     """Register exception handlers for custom exceptions in FastAPI app.
 
@@ -319,21 +376,12 @@ def add_exception_handlers(app: FastAPI) -> None:
             exc.code.value,
             exc.detail,
         )
-        response = ErrorResponse(
-            type=f"https://api.mkobi.com/errors/{exc.code.value.lower()}",
-            title=get_error_title(exc.code),
-            status=exc.status_code,
+        return build_problem_response(
+            exc.code,
             detail=exc.detail,
-            code=exc.code,
             details=exc.details,
-        )
-        # Filter out None header values
-        filtered_headers = {k: v for k, v in (exc.headers or {}).items() if v is not None}
-        return JSONResponse(
+            headers=exc.headers,
             status_code=exc.status_code,
-            content=response.model_dump(),
-            headers=filtered_headers if filtered_headers else None,
-            media_type="application/problem+json",
         )
 
     @app.exception_handler(RequestValidationError)
@@ -399,6 +447,7 @@ def add_exception_handlers(app: FastAPI) -> None:
         # Map common HTTP status codes to error codes
         status_to_code: dict[int, ErrorCode] = {
             HTTP_404_NOT_FOUND: ErrorCode.NOT_FOUND,
+            HTTP_405_METHOD_NOT_ALLOWED: ErrorCode.METHOD_NOT_ALLOWED,
             HTTP_401_UNAUTHORIZED: ErrorCode.AUTHENTICATION_FAILED,
             HTTP_403_FORBIDDEN: ErrorCode.PERMISSION_DENIED,
             HTTP_400_BAD_REQUEST: ErrorCode.VALIDATION_ERROR,
@@ -413,9 +462,17 @@ def add_exception_handlers(app: FastAPI) -> None:
             code=code,
             details=None,
         )
+        # Preserve framework-supplied headers. Starlette's 405 carries the
+        # ``Allow`` header naming the methods the matched route supports; dropping
+        # it here would strip the only machine-readable method contract from the
+        # response while still returning a 405 status.
+        filtered_headers = {
+            k: v for k, v in (exc.headers or {}).items() if v is not None
+        }
         return JSONResponse(
             status_code=exc.status_code,
             content=response.model_dump(),
+            headers=filtered_headers if filtered_headers else None,
             media_type="application/problem+json",
         )
 

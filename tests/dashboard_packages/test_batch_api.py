@@ -1,6 +1,7 @@
 """ASGI admission and safe managed lifecycle response contracts."""
 
 import gzip
+import types
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -26,6 +27,7 @@ from mkobi.api.routes.upload import router as upload_router
 from mkobi.core.redis_client import (
     get_async_redis_client as _real_async_redis_client,
 )
+from mkobi.config import get_config
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
@@ -1734,3 +1736,124 @@ async def test_capabilities_takes_no_write_lock_and_writes_nothing(api_case):
     assert response.status_code == 200, response.text
     assert lock_calls == []
     assert before == after == (0, 0)
+
+
+def _fake_disk_usage(free_bytes: int):
+    """A ``shutil.disk_usage`` double with a fixed free-space result."""
+    total = 100 * 1024**3
+    return lambda _path: types.SimpleNamespace(
+        total=total, used=total - free_bytes, free=free_bytes
+    )
+
+
+async def test_managed_upload_refuses_below_the_disk_reserve(api_case, monkeypatch):
+    """Managed admission answers the stable RFC 9457 507 when free space is short."""
+    client, base, case = api_case
+    config = case[3]
+    config.upload.data_volume_reserve_bytes = 4 * 1024**3
+    created = await client.post(
+        base + "/ingestion-batches",
+        json={"members": [{"filename": "small.csv", "extension": "csv"}]},
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
+    member = (
+        base
+        + "/ingestion-batches/"
+        + value["id"]
+        + "/members/"
+        + value["members"][0]["id"]
+    )
+    monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(1024))
+
+    refused = await client.put(
+        member,
+        files={"file": ("small.csv", input_bytes([source_row()]), "text/csv")},
+    )
+
+    assert refused.status_code == 507, refused.text
+    assert refused.headers["content-type"] == "application/problem+json"
+    problem = refused.json()
+    assert problem["code"] == ErrorCode.INSUFFICIENT_STORAGE.value
+    assert problem["status"] == 507
+    assert problem["type"] == "https://api.mkobi.com/errors/insufficient_storage"
+    assert problem["details"] == {
+        "required_reserve_bytes": 4 * 1024**3,
+        "available_free_bytes": 1024,
+    }
+    assert "4294967296" in problem["detail"]
+
+
+async def test_managed_upload_succeeds_with_room_above_the_reserve(
+    api_case, monkeypatch
+):
+    """The same admission proceeds when the volume holds the reserve."""
+    client, base, case = api_case
+    config = case[3]
+    config.upload.data_volume_reserve_bytes = 4 * 1024**3
+    created = await client.post(
+        base + "/ingestion-batches",
+        json={"members": [{"filename": "small.csv", "extension": "csv"}]},
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
+    member = (
+        base
+        + "/ingestion-batches/"
+        + value["id"]
+        + "/members/"
+        + value["members"][0]["id"]
+    )
+    monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(10 * 1024**3))
+
+    uploaded = await client.put(
+        member,
+        files={"file": ("small.csv", input_bytes([source_row()]), "text/csv")},
+    )
+
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["uploaded_members"] == 1
+
+
+async def test_legacy_upload_refuses_below_the_disk_reserve(
+    legacy_upload_client, monkeypatch
+):
+    """The legacy single-file route answers the same 507 before writing to disk."""
+    client, dashboard_id = legacy_upload_client
+    monkeypatch.setattr(
+        get_config().upload, "data_volume_reserve_bytes", 4 * 1024**3
+    )
+    monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(1024))
+
+    refused = await client.post(
+        f"/upload/{dashboard_id}",
+        files={"file": ("data.csv", b"measure,value\nrevenue,1\n", "text/csv")},
+    )
+
+    assert refused.status_code == 507, refused.text
+    assert refused.headers["content-type"] == "application/problem+json"
+    problem = refused.json()
+    assert problem["code"] == ErrorCode.INSUFFICIENT_STORAGE.value
+    assert problem["status"] == 507
+    assert problem["details"] == {
+        "required_reserve_bytes": 4 * 1024**3,
+        "available_free_bytes": 1024,
+    }
+
+
+async def test_legacy_upload_succeeds_with_room_above_the_reserve(
+    legacy_upload_client, monkeypatch
+):
+    """The legacy admission proceeds when the volume holds the reserve."""
+    client, dashboard_id = legacy_upload_client
+    monkeypatch.setattr(
+        get_config().upload, "data_volume_reserve_bytes", 4 * 1024**3
+    )
+    monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(10 * 1024**3))
+
+    accepted = await client.post(
+        f"/upload/{dashboard_id}",
+        files={"file": ("data.csv", b"measure,value\nrevenue,1\n", "text/csv")},
+    )
+
+    assert accepted.status_code == 201, accepted.text

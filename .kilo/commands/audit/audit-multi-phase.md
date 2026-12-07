@@ -45,7 +45,7 @@ List documentation structure from `docs/` folder.
 
 Set variables:
 - `{BASE_CONTEXT}` = summary of the above files
-- `{REPORT_TEMPLATE_PATH}` = `.ai/audit/templates/audit-findings.md`
+- `{REPORT_TEMPLATE_PATH}` = `.codex/templates/audit-findings.md`
 
 *DO NOT* Read executor role or executor tasks and templates, just provide links
 *DO NOT* Read production code, full documentation content

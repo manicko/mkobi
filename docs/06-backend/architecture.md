@@ -284,7 +284,13 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
 
 `httpx` is a **test-tier** contract (used by `tests/conftest.py` and the API test modules), not an application dependency, and is gated at neither entrypoint.
 
-**Hand-over `HO-7` — `pyproject.toml` is not reconciled with the gate (owned by phase 01).** Trimming the gate above did not trim the manifest, and the two now disagree. `pyproject.toml` still declares `plotly` and `tenacity` as runtime dependencies with zero references anywhere in `src/`, `tests/`, `docker/` or `alembic/`, and declares `httpx` as a runtime dependency while it is in fact the test-tier contract above. Alongside those, the manifest carries `requests` (unused, `httpx` is the HTTP client in use), `pyjwt` alongside `python-jose` (the project signs with `python-jose`), and `asgiref` in a stack with no Django. None of this is corrected here: the dependency surface is phase 01's, and a trimmed gate is not a trimmed manifest.
+**`HO-7` resolved — the dependency manifest and the gate agree.** `pyproject.toml` no longer
+declares `plotly`, `httpx`, `requests`, `asgiref`, `pyjwt` or `tenacity` as runtime dependencies.
+`httpx` is a `[dependency-groups].dev` entry because the tests import it directly, while `requests`
+is not declared in `dev` and is reachable only through the dev chain
+`testcontainers -> docker -> requests`. `python-jose` stays: `jose` is the JWT library the
+application imports. `tests/test_runtime_manifest.py` pins the manifest to the `src/` import graph,
+so a re-added distribution with a real importer fails the suite.
 
 ### Step 2: Database Connectivity Check
 
@@ -299,9 +305,9 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
 - Uses the `alembic.ini` configuration with the database URL overridden from settings
 - The migration run is guarded by a **session-scoped** `pg_try_advisory_lock` whose wait is **bounded** (30 attempts at 10 s, ≈4 m 50 s) and **logged at every refusal**. The same guard covers `alembic check` (`.\Makefile.ps1 migration-check`) and `alembic current`: both run `env.py` online and take the lock, so a lock refusal there prints *"refusing to migrate"* — a lock verdict, not a drift verdict.
 - A lock that cannot be acquired in that window is a **refusal to migrate** — the process exits non-zero and the stack does not start
-- **What it does not cover** — everything `DatabaseStarter.startup` does after `alembic upgrade head` returns: the admin user, the development seeders, orphan temp-file cleanup, old-log cleanup and test-database recreation
+- **What it does not cover** — everything `DatabaseStarter.startup` does after `alembic upgrade head` returns: the admin user, the development seeders, old-log cleanup and test-database recreation. It also does not cover the stale temp-file sweep, which is not a startup step at all: it runs on the periodic reconciler loop (see [Stale Processing Log Cleanup](#stale-processing-log-cleanup))
 
-### Step 4: Admin User Creation (after an optional reset — see Step 6)
+### Step 4: Admin User Creation (after an optional reset — see Step 5)
 
 - Idempotent — safe to run on every startup
 - `ensure_admin_user()` opens **one top-level transaction** (`async with db.begin()`) and issues a
@@ -333,20 +339,14 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
 - Because the conflicting insert does nothing, a restart never overwrites an existing admin's
   stored password hash
 
-### Step 5: Stale Temp File Cleanup
-
-- Removes orphaned temporary upload files from previous application runs
-- Threshold controlled by `STALE_FILE_THRESHOLD_HOURS` (default: 24 hours)
-- Sweeps both the legacy flat `upload_temp_dir` and per-user subdirectories under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"`
-
-### Step 6: Test Database Reset (explicit request only)
+### Step 5: Test Database Reset (explicit request only)
 
 - Reached **only** when `RECREATE_TEST_DB=true` is set. The test tier alone no
   longer resets: two test-tier startups with the flag unset preserve the data
   in the configured test database (task 089). Before 089 the tier's
   `env == TEST` disjunct fired unconditionally, so `RECREATE_TEST_DB` was
   decorative under pytest and every test-tier `startup()` dropped the database.
-- The reset runs **before** the admin seed (Step 7) and after the schema check
+- The reset runs **before** the admin seed (Step 6) and after the schema check
   above, so a reset requested this run is applied to the database the process
   serves and the configured admin is seeded after it survives.
 - **Guarded twice before any statement reaches the target**: recreation is
@@ -358,16 +358,30 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
   authorise one anywhere else
   - On success: terminates existing connections, drops and recreates the database,
     then applies Alembic migrations
-  - The entire recreation (drop, create, grant, migrate) is guarded by a Redis-based
-    recreation lock (`db/test_database_lock.py::acquire_test_database_recreate_lock`);
-    the lock is held across `_apply_migrations` as well, so two xdist workers that both
-    resolve the same test database name cannot interleave recreate and migrate.
+  - The entire recreation (terminate, drop, create, grant, migrate) is mutually
+    excluded by a **PostgreSQL session-scoped advisory lock** keyed by the test
+    database name (`db/test_database_lock.py::acquire_test_database_recreate_lock`).
+    It is taken on the autocommit admin connection, because the `DROP`/`CREATE`
+    that follows needs AUTOCOMMIT and cannot run inside a transaction block.
+    Acquisition is a single statement: a transaction-scoped `lock_timeout`
+    (`set_config('lock_timeout', …, true)`) bounds the wait for `pg_advisory_lock`
+    by `DATABASE__LOCK_TIMEOUT_MS` (default 180000 ms; `0` is PostgreSQL's
+    unbounded sentinel). A wait that outlives the bound raises SQLSTATE `55P03`
+    and fails the recreation rather than proceeding. The session lock survives
+    that statement and is held across terminate/drop/create, the schema grants and
+    `_apply_migrations`, so two xdist workers that resolve the same test database
+    name cannot interleave recreate and migrate; differently named test databases
+    use different keys and do not serialise. It is released with
+    `pg_advisory_unlock` in a `finally`, with the admin connection closing as the
+    backstop. While a recreation waits, `pg_locks` is the operator's window on the
+    holder. It is a PostgreSQL lock and is independent of the Redis reconciler
+    lease described below.
 - The pytest session fixture (`setup_test_database`) and the explicit CLI
   (`python -m mkobi.db.starter --recreate-test-db`) still call
   `recreate_test_database()` **directly**; they do not depend on the startup flag
   and are unchanged by 089.
 
-### Step 7: Admin Seed and Application Ready
+### Step 6: Admin Seed and Application Ready
 
 - The configured admin is seeded **after** the optional reset above, so an
   intentional reset cannot destroy the admin it creates in the same startup
@@ -375,7 +389,8 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
 - All API endpoints are available
 - Background work is submitted to the RQ queue and executed by the `rq-worker`
   process; the application process no longer runs a queue worker of its own
-- Stale processing log cleanup is scheduled (see below)
+- The periodic reconciler loop is scheduled (see below): both processing-log
+  sweeps, the stale temp-file sweep and managed-batch reconciliation
 
 ### Stale Processing Log Cleanup
 
@@ -393,6 +408,14 @@ configured one, 30 minutes out of the box**, and the `5` never decides anything.
 
 Both mark the row `FAILED` with a message naming the cleanup, so a crashed or killed worker becomes
 visible instead of leaving a row that reads "processing" forever.
+
+The same loop runs two further operations on every tick. `cleanup_stale_temp_files()` removes
+temporary upload files older than `STALE_FILE_THRESHOLD_HOURS` (default 24 hours), sweeping both the
+legacy flat `upload_temp_dir` and the per-user subdirectories under
+`platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"`; `IngestionBatchReconciler.tick()`
+then reconciles managed batches. The temp-file sweep is **not** part of `DatabaseStarter.startup`: it
+runs here so a removal that fails is retried on the next tick instead of waiting for a process
+restart.
 
 **Why one horizon, and what it fixed.** The `PROCESSING` transition is a **durable commit on its own
 session before the work begins**, so a committed `processing` row now exists for the first time and
@@ -421,7 +444,7 @@ that crosses the horizon is marked `FAILED` on the next tick that holds the leas
 waiting for a process restart. There is therefore no "full horizon plus a restart" window: a
 stranded row is reclaimed within one tick interval of becoming eligible.
 
-The production image runs uvicorn with `--workers 4`, so every worker process executes `lifespan` and would otherwise start its own copy of this loop — and run its own orphan repair. A Redis-backed lease (`core/reconciler_lease.py`) elects a single replica to do both. The lease **fails open**: a replica that cannot reach Redis sweeps anyway, because the cleanup is a monotone, idempotent `UPDATE` and skipping it during an outage would leave nobody sweeping. Only a replica that reached Redis and found the lease held by a live peer suppresses its own sweep. Which replica won the election is published on `/health/detailed`; see [Health API](../05-health/health-api.md).
+The production container runs a single Uvicorn process — `docker/Dockerfile` starts one process with no `--workers` fan-out — so one `lifespan` starts one copy of this loop. The loop remains lease-guarded because a scaled deployment, or a second replica of the app, would otherwise run duplicate copies: a Redis-backed lease (`core/reconciler_lease.py`) elects a single replica to run all four operations. The lease **fails open**: a replica that cannot reach Redis sweeps anyway, because the cleanup is a monotone, idempotent `UPDATE` and skipping it during an outage would leave nobody sweeping. Only a replica that reached Redis and found the lease held by a live peer suppresses its own sweep. Which replica won the election is published on `/health/detailed`; see [Health API](../05-health/health-api.md).
 
 ### Shutdown
 
@@ -480,34 +503,45 @@ only because its five call sites run **sequentially** — if one is ever made
 concurrent, the divergence stops being free and becomes a second, unconfigured
 budget.
 
-The arithmetic below uses the starting defaults and PostgreSQL 18's shipped
-`max_connections` of `100` (with `superuser_reserved_connections` of `3` inside
-that figure, leaving 97 for application roles). `DatabaseStarter.startup` runs
-inside the FastAPI `lifespan` (`app.py`), so the starter engine exists once per
-uvicorn worker; it does **not** run in the `rq-worker`, which reaches the database
-only through `get_session()` and therefore carries the application engine, not a
-starter engine. The migration container runs `alembic upgrade head` and never the
-`lifespan`, so it contributes no application or starter engine.
+The arithmetic below uses the starting defaults and the store ceiling this
+repository declares: `max_connections=100` with `superuser_reserved_connections`
+of `3` inside it, set as explicit `postgres -c` arguments on the `db` service
+(see [Store Connection Ceiling](#store-connection-ceiling-prf-9)). `DatabaseStarter.startup`
+runs inside the FastAPI `lifespan` (`app.py`), so the starter engine exists once
+per API process (one Uvicorn process, no `--workers` fan-out); it does **not**
+run in the `rq-worker`, which reaches the database only through `get_session()`
+and therefore carries the application engine, not a starter engine. The
+migration container runs `alembic upgrade head` and never the `lifespan`, so it
+contributes no application or starter engine; the budget still keeps one
+connection for it because a rolling redeploy can overlap the migrator with live
+pools.
 
 ```
-per uvicorn worker:  application engine 10 + 20 = 30    starter GRANT engine 5 + 10 = 15
-per rq work horse:   application engine 10 + 20 = 30    no starter engine (no lifespan)
+per app process:     application engine 10 + 20 = 30    starter GRANT engine 1 reachable (5 + 10 pool, sequential calls)
+per work horse:      application engine 10 + 20 = 30    no starter engine (no lifespan)
 
-deployment:          4 × 30 = 120  +  4 × 1 = 4  +  1 (work horse, one job at a time)  = 125 reachable
-unconstrained:       5 × 30 = 150  +  4 × 15 = 60                                       = 210 ceiling
-PostgreSQL 18:       max_connections "typically 100", superuser_reserved_connections 3 inside it
+steady pools:        1 × 30  +  1 × 30                                        =  60
+startup/migration:   1 starter (one app process)  +  1 migration (NullPool)   =   2
+operator headroom:   explicit reserve for psql/backup/restore sessions        =  10
+required:                                                                     =  72
+available:           max_connections 100 - superuser_reserved 3               =  97
+spare:                                                                        =  25
 ```
 
-**125 > 100 is the finding:** even the demand-shaped figure exceeds
-`max_connections`, and the unconstrained ceiling is higher still. These are
-*ceilings, not demand*: a `QueuePool` grows only to its concurrent high-water mark,
-so a quiet worker holds fewer connections than its budget. The `125` figure is the
-reachable estimate for the documented shape — the four uvicorn application pools at
-their full `30`, each starter engine at its sequential high-water of `1`, and the
-work horse at one connection because RQ processes one job at a time — not a claim
-that every pool fills. The `210` ceiling is what the pools may reach if every
-process saturates at once; the work horse's own ceiling is `30`, not the `1` of the
-reachable estimate.
+The deployable budget is `72` required against `97` available, `25` spare. The
+arithmetic is owned by `.ai/tools/verify_deployment_config.py`
+([`ConnectionBudget`](../../.ai/tools/verify_deployment_config.py)) and is
+computed from declared counts only: the API process count comes from the
+one-process production contract, the work-horse count from the
+`rq.Worker([queue])` construction, the pool from `DATABASE__POOL_SIZE` +
+`DATABASE__MAX_OVERFLOW`, plus one starter connection per app process, one
+migration connection and the operator headroom. The pool values are
+*ceilings, not demand*: a `QueuePool` grows only to its concurrent high-water
+mark, so a quiet process holds fewer connections than its budget. If every pool
+saturated at once the unconstrained ceiling would be `30 + 15 + 30 = 75`, still
+below the `97` application capacity. The `pg_stat_activity` and
+`engine.pool.status()` views below are the server-side and client-side halves of
+the same measurement.
 
 Operators can see the server-side half in `pg_stat_activity`:
 
@@ -543,33 +577,52 @@ rollout changes nothing.
 ### Store Connection Ceiling (`PRF-9`)
 
 The budget arithmetic itself is in [Connection-Pool Budget](#connection-pool-budget)
-above; this records the parts that make the ceiling a **risk** rather than a
-number, and states the sizing choice. The actual values were read from the tree
-rather than taken from a plan, and they **match** the plan's record:
+above; this records the declared ceiling and the sizing choice. The actual
+values were read from the tree rather than taken from a plan, and they **match**
+the plan's record:
 `pool_size=10`, `max_overflow=20`, `pool_timeout=30`, `pool_recycle=-1`,
 `application_name=mkobi-app`, all on `DatabaseSettings`; `pool_pre_ping` is the
 module-level `POOL_PRE_PING = True` constant (`db/session.py`), not a setting —
 its only correct value is its default. No value differs from the plan.
 
-**The store's `max_connections` is configured nowhere in the repository.** A
-repository-wide search for `max_connections` returns no compose file, no script
-and no config — only audit/plan prose in `.ai/`. The deployment therefore
-declares one side of the arithmetic (`4 × 30 = 120` plus the other consumers)
-against a store whose ceiling is left at PostgreSQL 18's shipped default of
-`100` (with `superuser_reserved_connections` `3` inside it). **That undeclared
-ceiling is the finding**: the pool ceiling is multiplied by the process count on
-one side and undeclared on the other, so the reachable `125` (and the `210`
-unconstrained ceiling) can exceed a store nobody has configured. Setting
-PostgreSQL's `max_connections` explicitly is a compose/database change owned by
-the deployment phase, not made here.
+**The store's `max_connections` is declared in the deployment definition.**
+`docker/docker-compose.yml` starts the `db` service with
+`postgres -c max_connections=100 -c superuser_reserved_connections=3`, so both
+sides of the arithmetic are visible in the tree instead of one side silently
+following the image default. The values equal PostgreSQL 18's shipped defaults;
+declaring them makes a later change a reviewable diff and pins the ceiling the
+budget is checked against. The development override does not redeclare the
+command, so the PG 19 development database inherits the same ceiling; the
+standalone test stack resolves the same `100 / 3` values from its own image.
+These are start-up arguments, not init-script changes: they apply on the next
+database container start against an existing data volume as well.
+
+**The budget is verified, not just documented.**
+`.ai/tools/verify_deployment_config.py` computes
+
+```
+required  = (app processes + work horses) × (pool_size + max_overflow)
+          + app processes × 1 starter connection
+          + 1 migration connection
+          + operator headroom
+available = max_connections - superuser_reserved_connections
+```
+
+and exits `1` when a topology's `required` exceeds `available`, naming the
+arithmetic and the fix. Rendered mode checks that the shipped one-app/one-worker
+topology fits the declared ceiling; runtime mode supplies the live replica
+counts (`-AppReplicas` / `-WorkerReplicas` / `-WorkerHorses`) and reads both
+server settings from the running container. Under the declared ceiling the
+shipped topology requires `72` and leaves `25` spare (see
+[Connection-Pool Budget](#connection-pool-budget)).
 
 **The sizing choice.** `docs/SPEC.md` assigns the pool-sizing decision to the
 performance phase. The choice, as the sections above already state, is to
 **keep the values and document the budget** (option (a) of `DP-11-C`), not to
 reduce them: the pool is left at `10 + 20 = 30` per application process and the
 `DATABASE__POOL_RECYCLE` default stays `-1` (rollout is a no-op). The ceiling is
-made visible in documentation and in `pg_stat_activity` / `engine.pool.status()`
-rather than changed.
+now declared in the deployment file and enforced by the budget check, and is
+observable at runtime in `pg_stat_activity` / `engine.pool.status()`.
 
 ### Worker Topology and Throughput Ceiling (`PRF-7`)
 
@@ -590,7 +643,7 @@ each symbol:
 | --- | --- | --- |
 | `--burst` (drain and exit) | `--burst` | **absent** — the worker runs forever |
 | Result TTL | `result_ttl` | **absent** — results use rq's library default |
-| Queue-depth alert | `queue_depth`, `queue-depth`, `queue depth` | **absent** — no metric source (see [Monitoring gaps](../10-deployment/deployment.md#monitoring-gaps)) |
+| Queue-depth alert | `mkobi_rq_queue_depth` | **metric present** — the internal `queue-metrics` exporter collects depth, oldest-job age and live subscribers; the alert receiver is operator-gated (see [Monitoring gaps](../10-deployment/deployment.md#monitoring-gaps)) |
 | Rate limits | — | **absent** — nothing bounds the submission rate |
 
 **Job timeout.** A duration bound **is** present, applied at the managed delivery
@@ -668,17 +721,22 @@ hash during the executing path; the idle path still writes only
 **one replica** above, measured under the `rq-worker` container's applied limit
 of **512 MiB / 0.5 CPU**. There is **no measured throughput number**: the
 longest legitimate job duration is not measured here, and nothing in the
-repository bounds throughput — which is precisely the ceiling the ruling pairs
-with the queue-depth alert to make visible. The queue-depth alert **reads zero**
-because no component emits the metric; that gap is filed and is not built here.
+repository bounds throughput — which is precisely the ceiling the queue-depth
+metric makes visible. The internal `queue-metrics` service exports
+`mkobi_rq_queue_depth`, `mkobi_rq_queue_oldest_job_age_seconds` and
+`mkobi_rq_queue_live_subscribers`, plus `mkobi_metrics_scrape_up`; a healthy
+empty queue is `scrape_up 1` with depth `0`, while an unavailable Redis is
+`scrape_up 0` with no queue series. The exporter collects only; no alert
+receiver is shipped and wiring one remains operator-gated (see
+[Monitoring gaps](../10-deployment/deployment.md#monitoring-gaps)).
 
 **Observed registry state (transient, with conditions).** At the time of
 measurement, against the **test** cluster's Redis (`mkobi-test-test-redis-1`),
-the worker registry held **1** member
-(`rq:workers`) and the queue set held `rq:queue:default`. This is the test
-tier, not production, and the queue key is transient — the observation is
-recorded as a state with its conditions, not as a claim that the production
-worker is consuming work.
+the worker registry held **1** member in both the global `rq:workers` set and
+the per-queue `rq:workers:default` set, and the queue key held
+`rq:queue:default`. This is the test tier, not production, and the queue key is
+transient — the observation is recorded as a state with its conditions, not as a
+claim that the production worker is consuming work.
 
 ## Aggregate Rebuild Exclusion
 
@@ -692,8 +750,8 @@ than "the rebuild is locked":
   `mkobi:aggregate-rebuild:<dashboard_id>` rendered as a signed int64
   (`dashboard_rebuild_lock_key`). Two rebuilds of *one* dashboard exclude each other; rebuilds of
   different dashboards never wait on each other. It is a digest rather than Python's `hash()`,
-  which is salted per process — under `--workers 4` plus `rq-worker` each replica would otherwise
-  take a *different* lock and the exclusion would not exist at all.
+  which is salted per process — with more than one app process, or the `rq-worker`, each replica
+  would otherwise take a *different* lock and the exclusion would not exist at all.
 - **Transaction-scoped.** The worker takes `pg_advisory_xact_lock` as the **first statement inside
   its own `session.begin()` block**, and the transaction releases it — on commit, on rollback, and
   at session end if the connection dies. There is no explicit unlock to leak. The worker's

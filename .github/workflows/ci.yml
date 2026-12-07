@@ -6,8 +6,13 @@
 # target and the repository's frozen locks; the backend suite runs explicitly
 # because the `check` target deliberately omits it.
 #
-# Task 234 appends a third job (`ci-config`) for the configuration and contract
-# lanes. This file must keep the two jobs below unchanged when that happens.
+# Task 234 appended a third job (`ci-config`) for the configuration and contract
+# lanes. A fourth job (`ci-deployable-images`) builds and smokes the two
+# deployable Dockerfile targets. A fifth job (`ci-postgresql18-parity`) runs the
+# Alembic chain and a bounded asyncpg smoke against the production PostgreSQL 18
+# image on a disposable tmpfs cluster (TST-003); it does not replace the PG 19
+# suite. The original job names and triggers are stable branch-protection handles
+# and must not change.
 name: ci
 
 on:
@@ -182,6 +187,137 @@ jobs:
           docker compose -p mkobi-test -f docker/docker-compose.test.yml \
             down -v --remove-orphans || true
 
+  # TST-003: production-parity database lane. The primary suite above runs on
+  # PostgreSQL 19. This job grades the production PostgreSQL 18 coordinate (the
+  # same digest docker/docker-compose.yml resolves) with its declared server
+  # settings, the Alembic chain and the locked asyncpg driver. The cluster is a
+  # tmpfs mount, so no named volume exists to reuse or migrate. Neither the
+  # asyncpg pin nor any image pin is changed here: a pin change stays gated on
+  # plan 09's scoped smoke.
+  ci-postgresql18-parity:
+    name: ci-postgresql18-parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # Distinct from `mkobi` and `mkobi-test`, so this job cannot touch either.
+      PARITY_PROJECT: mkobi-pg18-parity
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify the Docker toolchain and the parity definition
+        run: |
+          set -euo pipefail
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+          docker compose -p "${PARITY_PROJECT}" \
+            -f docker/docker-compose.parity.yml config --quiet
+
+      - name: Pull the pinned production PostgreSQL image
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml pull parity-db
+
+      - name: Build the pinned migration carrier
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml build parity-migrate
+
+      - name: Start PostgreSQL 18 with the production settings
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml
+          up --detach --wait --wait-timeout 120 parity-db
+
+      # The server, not the compose file, is the evidence: read both values from
+      # the running cluster and prove the major version is 18.
+      - name: Assert the production server settings
+        run: |
+          set -euo pipefail
+          compose() {
+            docker compose -p "${PARITY_PROJECT}" \
+              -f docker/docker-compose.parity.yml "$@"
+          }
+          setting() {
+            compose exec -T parity-db \
+              psql -U postgres -d bidb -tAc "SHOW $1" | tr -d '[:space:]'
+          }
+          server_version_num="$(setting server_version_num)"
+          max_connections="$(setting max_connections)"
+          reserved="$(setting superuser_reserved_connections)"
+          echo "server_version_num=${server_version_num} max_connections=${max_connections} superuser_reserved_connections=${reserved}"
+          if [ "${max_connections}" != "100" ]; then
+            echo "::error::expected max_connections=100, got ${max_connections}"
+            exit 1
+          fi
+          if [ "${reserved}" != "3" ]; then
+            echo "::error::expected superuser_reserved_connections=3, got ${reserved}"
+            exit 1
+          fi
+          if [ "${server_version_num}" -lt 180000 ] || [ "${server_version_num}" -ge 190000 ]; then
+            echo "::error::expected a PostgreSQL 18 server, got version num ${server_version_num}"
+            exit 1
+          fi
+
+      # Same command as the production `migrate` service, on the locked driver.
+      - name: Migrate the parity database to head
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml
+          run --rm --no-deps -T parity-migrate
+
+      # Bounded asyncpg smoke: connect, run a basic query, read the settings and
+      # prove the migration chain is present. No application process is started.
+      - name: Smoke the locked asyncpg pair against PostgreSQL 18
+        run: |
+          set -euo pipefail
+          docker compose -p "${PARITY_PROJECT}" \
+            -f docker/docker-compose.parity.yml \
+            run --rm --no-deps -T parity-migrate python -c '
+          import asyncio
+          import os
+
+          import asyncpg
+
+
+          async def main() -> None:
+              connection = await asyncpg.connect(
+                  host=os.environ["DATABASE__HOST"],
+                  port=int(os.environ["DATABASE__PORT"]),
+                  user=os.environ["DATABASE__USER"],
+                  password=os.environ["DATABASE__PASSWORD"],
+                  database=os.environ["DATABASE__DBNAME"],
+                  timeout=15,
+              )
+              try:
+                  assert await connection.fetchval("SELECT 1") == 1
+                  max_connections = await connection.fetchval("SHOW max_connections")
+                  revision = await connection.fetchval(
+                      "SELECT version_num FROM alembic_version"
+                  )
+                  print(
+                      f"asyncpg {asyncpg.__version__} -> PostgreSQL "
+                      f"max_connections={max_connections} alembic={revision}"
+                  )
+                  assert max_connections == "100"
+                  assert revision
+              finally:
+                  await connection.close()
+
+
+          asyncio.run(main())
+          '
+
+      - name: Tear down the parity database
+        if: always()
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml
+          down -v --remove-orphans || true
+
   ci-config:
     name: ci-config
     runs-on: ubuntu-24.04
@@ -248,6 +384,18 @@ jobs:
           uv run --no-sync python .ai/tools/verify_deployment_config.py rendered \
             --output "${RUNNER_TEMP:-/tmp}/config-rendered.json"
 
+      # The guarded lane constructs the real `Settings` object and runs the
+      # application factory for both guarded tiers, so it runs in the pinned
+      # `test-app` image where libmagic (a hard startup dependency) is present.
+      # Its inputs are synthetic; the report never records a credential, a
+      # resolved value or a raw service environment.
+      - name: Resolve guarded-tier settings (synthetic inputs)
+        if: always()
+        run: |
+          docker compose -p mkobi-test -f docker/docker-compose.test.yml \
+            run --rm --no-deps test-app \
+            python .ai/tools/verify_deployment_config.py guarded
+
       - name: Tear down the test stack
         if: always()
         run: |
@@ -256,3 +404,262 @@ jobs:
           # The rendered check only runs `docker compose config` under its
           # `mkobi-config-verify` project name; it starts no containers, so no
           # additional teardown is required.
+
+  # OPS-024: the three jobs above build the `dev`, `test` and `tools` stages,
+  # but never the two stages the deployment actually runs (`prod` and
+  # `frontend-nginx`). This job builds those exact targets from the checkout and
+  # smokes them without publishing anything: no registry login, no `docker
+  # push`, no image export. The repository is the local image store.
+  ci-deployable-images:
+    name: ci-deployable-images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      # The same local tag compose uses by default; dependency-maintenance
+      # builds the same two references and scans them.
+      IMAGE_TAG: local
+      # Project name used by the disposable production-stack smoke. It is
+      # distinct from `mkobi` and `mkobi-test` so this job cannot touch them.
+      SMOKE_PROJECT: mkobi-image-smoke
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify the toolchain contract
+        run: |
+          set -euo pipefail
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+
+      # A throwaway, self-signed TEST-ONLY certificate lets the production edge
+      # start its TLS listener. It is minted fresh into the runner temp directory
+      # on every run and never committed; this is test wiring, not a production
+      # certificate path. The SANs cover the loopback and a clearly invalid host.
+      - name: Generate a TEST-ONLY edge certificate
+        run: |
+          set -euo pipefail
+          tls_dir="${RUNNER_TEMP}/edge-tls"
+          rm -rf "${tls_dir}"
+          mkdir -p "${tls_dir}"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout "${tls_dir}/key.pem" \
+            -out "${tls_dir}/cert.pem" \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          chmod 0644 "${tls_dir}/cert.pem" "${tls_dir}/key.pem"
+          echo "EDGE_TLS_DIR=${tls_dir}" >> "${GITHUB_ENV}"
+
+      # The two targets share `frontend-builder` and `prod-base`, so building
+      # `prod` first lets the edge build reuse those layers from the build
+      # cache. Plain `docker build` is the repository's existing convention
+      # (compose build delegates to the same engine); no registry is involved.
+      - name: Build the deployable prod target
+        run: |
+          set -euo pipefail
+          docker build \
+            --file docker/Dockerfile \
+            --target prod \
+            --tag "mkobi/app:${IMAGE_TAG}" \
+            --tag "mkobi/migrate:${IMAGE_TAG}" \
+            --tag "mkobi/rq-worker:${IMAGE_TAG}" \
+            .
+
+      - name: Build the deployable frontend-nginx target
+        run: |
+          set -euo pipefail
+          docker build \
+            --file docker/Dockerfile \
+            --target frontend-nginx \
+            --tag "mkobi/nginx:${IMAGE_TAG}" \
+            .
+
+      - name: Record the built image identities
+        run: |
+          set -euo pipefail
+          {
+            echo "## Deployable images built from this revision"
+            echo
+            echo "| Reference | Image ID |"
+            echo "| --- | --- |"
+            for reference in "mkobi/app:${IMAGE_TAG}" "mkobi/nginx:${IMAGE_TAG}"; do
+              image_id="$(docker image inspect --format '{{.Id}}' "${reference}")"
+              echo "| \`${reference}\` | \`${image_id}\` |"
+            done
+            echo
+            echo "Nothing is pushed: these local references are the artefacts"
+            echo "the disposable smoke below starts."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      # Render the edge template through the image's own entrypoint, exactly as
+      # production does, then validate the rendered configuration. The
+      # read-only root filesystem and tmpfs paths mirror the compose posture, so
+      # a render path that needs an undeclared writable path fails here. The
+      # throwaway certificate is mounted at the rendered TLS paths so nginx -t
+      # loads a real certificate for the 443 listener.
+      - name: Render the edge configuration and run nginx -t
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --read-only \
+            --tmpfs /tmp \
+            --tmpfs /var/cache/nginx \
+            --tmpfs /var/run \
+            --entrypoint /etc/nginx/entrypoint-render.sh \
+            --env NGINX_CLIENT_MAX_BODY_SIZE=512m \
+            --env NGINX_TLS_ENABLED=true \
+            --env NGINX_TLS_CERTIFICATE=/etc/nginx/tls/cert.pem \
+            --env NGINX_TLS_CERTIFICATE_KEY=/etc/nginx/tls/key.pem \
+            --env NGINX_PUBLIC_HOST=localhost \
+            --volume "${PWD}/docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
+            --volume "${PWD}/docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro" \
+            --volume "${EDGE_TLS_DIR}/cert.pem:/etc/nginx/tls/cert.pem:ro" \
+            --volume "${EDGE_TLS_DIR}/key.pem:/etc/nginx/tls/key.pem:ro" \
+            "mkobi/nginx:${IMAGE_TAG}" \
+            nginx -t -c /tmp/nginx.conf
+          # Ruling B6: the SPA bundle is the image's own content, not a host
+          # bind mount. An empty bundle must fail this smoke, not ship.
+          docker run --rm --entrypoint sh "mkobi/nginx:${IMAGE_TAG}" -c \
+            'test -f /usr/share/nginx/html/index.html'
+
+      # Start the edge read-only with its TLS listener, then prove from the host
+      # that the TLS handshake succeeds, the SPA is served over HTTPS, and the
+      # plaintext listener permanently redirects to the configured public host.
+      # Host curl is used (BusyBox wget in the image verifies certificates and
+      # cannot be pointed at the throwaway self-signed cert).
+      - name: Start the edge image read-only and confirm it serves over TLS
+        run: |
+          set -euo pipefail
+          container="mkobi-edge-smoke"
+          docker rm -f "${container}" >/dev/null 2>&1 || true
+          cleanup() { docker rm -f "${container}" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run --detach --name "${container}" \
+            --read-only \
+            --tmpfs /tmp \
+            --tmpfs /var/cache/nginx \
+            --tmpfs /var/run \
+            --entrypoint /etc/nginx/entrypoint-render.sh \
+            --env NGINX_CLIENT_MAX_BODY_SIZE=512m \
+            --env NGINX_TLS_ENABLED=true \
+            --env NGINX_TLS_CERTIFICATE=/etc/nginx/tls/cert.pem \
+            --env NGINX_TLS_CERTIFICATE_KEY=/etc/nginx/tls/key.pem \
+            --env NGINX_PUBLIC_HOST=localhost \
+            -p 127.0.0.1::80 -p 127.0.0.1::443 \
+            --volume "${PWD}/docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
+            --volume "${PWD}/docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro" \
+            --volume "${EDGE_TLS_DIR}/cert.pem:/etc/nginx/tls/cert.pem:ro" \
+            --volume "${EDGE_TLS_DIR}/key.pem:/etc/nginx/tls/key.pem:ro" \
+            "mkobi/nginx:${IMAGE_TAG}" \
+            nginx -c /tmp/nginx.conf -g 'daemon off;'
+          https_port="$(docker port "${container}" 443/tcp | head -n1 | awk -F: '{print $NF}')"
+          http_port="$(docker port "${container}" 80/tcp | head -n1 | awk -F: '{print $NF}')"
+          for attempt in $(seq 1 30); do
+            if curl -skf "https://127.0.0.1:${https_port}/" -o /dev/null; then
+              break
+            fi
+            if [ "${attempt}" -eq 30 ]; then
+              echo "::error::the edge image did not answer HTTPS within 30s"
+              docker logs "${container}" || true
+              exit 1
+            fi
+            sleep 1
+          done
+          body="$(curl -sk "https://127.0.0.1:${https_port}/")"
+          if ! grep -q '<div id="root"' <<<"${body}"; then
+            echo "::error::the edge served a document without the SPA root element over TLS"
+            exit 1
+          fi
+          code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${http_port}/")"
+          location="$(curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:${http_port}/")"
+          if [ "${code}" != "308" ] || [ "${location}" != "https://localhost/" ]; then
+            echo "::error::plaintext HTTP did not redirect to HTTPS (status=${code}, location=${location})"
+            exit 1
+          fi
+
+      # The full deployable topology: db, redis, migrate, app and the edge. A
+      # synthetic env file supplies strong, unique throwaway credentials so the
+      # production guard set resolves; no real secret is used or recorded. The
+      # stack is bounded by --wait-timeout and torn down with `down -v`.
+      - name: Prepare the synthetic smoke environment
+        run: |
+          set -euo pipefail
+          env_file="${RUNNER_TEMP}/image-smoke.env"
+          override="${RUNNER_TEMP}/image-smoke.override.yml"
+          secret() { python3 -c 'import secrets; print(secrets.token_hex(32))'; }
+          {
+            echo "ENV=production"
+            echo "IMAGE_TAG=${IMAGE_TAG}"
+            echo "DATABASE__PASSWORD=$(secret)"
+            echo "MKOBI_APP_PASSWORD=$(secret)"
+            echo "JWT__SECRET_KEY=$(secret)"
+            echo "ADMIN_USERNAME=ci-smoke-operator"
+            echo "ADMIN_PASSWORD=$(secret)"
+            echo 'CORS_ORIGINS=["https://ci-smoke.invalid"]'
+            # TEST-ONLY TLS wiring for the production edge: the throwaway
+            # certificate generated earlier, mounted read-only by the nginx
+            # service. The public host is a clearly invalid test name.
+            echo "NGINX_PUBLIC_HOST=ci-smoke.invalid"
+            echo "NGINX_TLS_CERTIFICATE_HOST_PATH=${EDGE_TLS_DIR}/cert.pem"
+            echo "NGINX_TLS_CERTIFICATE_KEY_HOST_PATH=${EDGE_TLS_DIR}/key.pem"
+          } > "${env_file}"
+          # The published host port is irrelevant to the smoke and could collide
+          # with a service already listening on the runner, so it is reset. The
+          # edge healthcheck still probes the container on 127.0.0.1, and the
+          # post-start checks exec into the container.
+          cat > "${override}" <<'EOF'
+          services:
+            nginx:
+              ports: !reset []
+          EOF
+
+      - name: Smoke the disposable production stack
+        run: |
+          set -euo pipefail
+          compose() {
+            docker compose -p "${SMOKE_PROJECT}" \
+              --env-file "${RUNNER_TEMP}/image-smoke.env" \
+              -f docker/docker-compose.yml \
+              -f "${RUNNER_TEMP}/image-smoke.override.yml" \
+              --profile production "$@"
+          }
+          cleanup() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          # `--no-build` grades the images built above, not a fresh build.
+          compose up --detach --wait --wait-timeout 300 --no-build \
+            db redis migrate app nginx
+          # The edge is the only externally exposed service. Prove the TLS
+          # listener is bound, that plaintext HTTP is redirected to the
+          # configured public host, and that /health proxies to the application
+          # over plain HTTP (the probe path kept off the redirect).
+          if ! compose exec -T nginx sh -c \
+            'grep -qi ":01BB" /proc/net/tcp /proc/net/tcp6 2>/dev/null'; then
+            echo "::error::the edge did not open a TLS (443) listener"
+            exit 1
+          fi
+          redirect="$(compose exec -T nginx wget -S -q --spider http://127.0.0.1/ 2>&1 || true)"
+          if ! grep -qi 'Location: https://ci-smoke.invalid/' <<<"${redirect}"; then
+            echo "::error::the edge did not redirect HTTP to the configured public host"
+            printf '%s\n' "${redirect}"
+            exit 1
+          fi
+          health="$(compose exec -T nginx wget -qO- http://127.0.0.1/health)"
+          if ! grep -q 'healthy' <<<"${health}"; then
+            echo "::error::the edge did not proxy a healthy /health response"
+            exit 1
+          fi
+          compose down -v --remove-orphans
+
+      - name: Tear down the disposable image smoke stack
+        if: always()
+        run: |
+          env_file="${RUNNER_TEMP}/image-smoke.env"
+          override="${RUNNER_TEMP}/image-smoke.override.yml"
+          if [ -f "${env_file}" ] && [ -f "${override}" ]; then
+            docker compose -p "${SMOKE_PROJECT}" --env-file "${env_file}" \
+              -f docker/docker-compose.yml -f "${override}" \
+              --profile production down -v --remove-orphans || true
+          fi
+          docker rm -f mkobi-edge-smoke >/dev/null 2>&1 || true

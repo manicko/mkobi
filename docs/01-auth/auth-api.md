@@ -45,6 +45,7 @@ Authenticate a user by email and password.
 | **Path**       | `/api/v1/auth/login`                       |
 | **Auth level** | Public                                     |
 | **Rate limit** | 5 attempts per 5 minutes per email, **50** per 5 minutes per IP (10x the identifier bound) |
+| **Body ceiling** | 262 144 bytes for the whole request body. An over-limit body is refused with `413 CONTENT_TOO_LARGE` (`application/problem+json`, code `FILE_TOO_LARGE`) before FastAPI parses it; both a declared oversized `Content-Length` and a streamed/chunked body whose delivered bytes exceed the ceiling are refused. |
 
 **Request body:**
 
@@ -112,6 +113,7 @@ Authenticate a user via OAuth2 password flow (form-encoded).
 | **Path**       | `/api/v1/auth/login/form`                  |
 | **Auth level** | Public                                     |
 | **Rate limit** | 5 attempts per 5 minutes per email, **50** per 5 minutes per IP (10x the identifier bound) |
+| **Body ceiling** | 262 144 bytes for the whole request body. An over-limit body is refused with `413 CONTENT_TOO_LARGE` (`application/problem+json`, code `FILE_TOO_LARGE`) before FastAPI parses it; both a declared oversized `Content-Length` and a streamed/chunked body whose delivered bytes exceed the ceiling are refused. |
 
 **Request:** `application/x-www-form-urlencoded` with `username` (email) and `password` fields.
 
@@ -129,6 +131,7 @@ Submit a registration request for a new account. The request must be approved by
 | **Path**       | `/api/v1/auth/register-request`            |
 | **Auth level** | Public                                     |
 | **Rate limit** | 3 attempts per hour per email, **30** per hour per IP (10x the identifier bound) |
+| **Body ceiling** | 262 144 bytes for the whole request body. An over-limit body is refused with `413 CONTENT_TOO_LARGE` (`application/problem+json`, code `FILE_TOO_LARGE`) before FastAPI parses it; both a declared oversized `Content-Length` and a streamed/chunked body whose delivered bytes exceed the ceiling are refused. |
 
 **Request body:**
 
@@ -388,6 +391,7 @@ and no verification work runs.
 | `422`  | Confirmation mismatch                  | `VALIDATION_ERROR`       | `Passwords do not match`                 |
 | `422`  | New password below the strength floor  | `VALIDATION_ERROR`       | Error message                            |
 | `422`  | Current password incorrect             | `VALIDATION_ERROR`       | `Password change failed`                 |
+| `422`  | Current password above the auth-envelope size | `VALIDATION_ERROR` | `current_password exceeds the maximum allowed size` |
 | `500`  | Server error                           | `INTERNAL_ERROR`         | `Password change error`                  |
 | `503`  | Revocation store unavailable           | `SERVICE_UNAVAILABLE`   | `Password was changed successfully, but revoking the user's sessions failed; sign in again to obtain a fresh session.` |
 
@@ -396,6 +400,12 @@ request-validation failure and therefore `422`, not `400`. A wrong current passw
 `VALIDATION_ERROR`, not `401`: the SPA's axios interceptor treats every `401` as a dead session
 (silent refresh, replay, then a sign-out), so a `401` here would cost the user their session over a
 single mistyped password. `422` falls through the interceptor's `status !== 401 && status !== 429` arm.
+
+`ChangePasswordRequest.current_password` is also bounded to the same 262 144-byte UTF-8 envelope.
+This authenticated route is not covered by the anonymous transport middleware, so the DTO — not the
+middleware — enforces the bound, and an over-limit value is refused with `422 VALIDATION_ERROR`
+before verification. bcrypt's existing 72-byte truncation of legacy passwords is unchanged for
+normal inputs.
 
 **Notes:**
 - A successful password change records a **timestamped revocation** for the user: every access and refresh token issued **at or before** the change is refused with a revocation error, so all other devices are signed out too. A session minted **after** the change (that is, by logging in again with the new password) is unaffected and works normally. The marker is not a blanket lock-out; re-login restores access. **The caller's own session is revoked too** — including the one that made the change. **After a successful change the client is signed out locally** (`logoutClient()` clears the in-memory token) and returned to `/login` with an explicit "password changed, please sign in again" message — deliberately not the generic "session expired" notice, because the sign-out is a consequence of the user's own action, not a session fault.

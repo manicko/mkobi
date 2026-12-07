@@ -39,8 +39,9 @@ By default, the application uses JSON formatting for machine-readable logs:
   "timestamp": "2026-01-15 10:30:00",
   "level": "INFO",
   "service": "mkobi",
+  "logger": "mkobi.db.starter",
   "message": "Admin user created: admin@example.com",
-  "module": "mkobi.db.starter",
+  "module": "starter",
   "function": "ensure_admin_user"
 }
 ```
@@ -56,8 +57,9 @@ credential:
   "timestamp": "2026-01-15 10:30:01",
   "level": "INFO",
   "service": "mkobi",
+  "logger": "mkobi.db.starter",
   "message": "Admin user already existed: admin@example.com (id=3f..., role=admin)",
-  "module": "mkobi.db.starter",
+  "module": "starter",
   "function": "ensure_admin_user"
 }
 ```
@@ -74,8 +76,9 @@ admin at all. The message shape matches the one above, and again no credential a
   "timestamp": "2026-01-15 10:30:02",
   "level": "WARNING",
   "service": "mkobi",
+  "logger": "mkobi.db.starter",
   "message": "Admin address is occupied by a non-admin user: admin@example.com (id=3f..., role=viewer)",
-  "module": "mkobi.db.starter",
+  "module": "starter",
   "function": "ensure_admin_user"
 }
 ```
@@ -86,7 +89,8 @@ admin at all. The message shape matches the one above, and again no credential a
 | ----------- | ------------------------------------------------ |
 | `timestamp` | Formatted as `YYYY-MM-DD HH:MM:SS`               |
 | `level`     | Log level name (INFO, WARNING, ERROR)            |
-| `service`   | Always `"mkobi"`                                 |
+| `service`   | `"mkobi"` for the API and RQ worker, `"migrate"` for the deployed migration CLI |
+| `logger`    | Logger name, for example `mkobi.db.starter` or `alembic.runtime.migration` |
 | `message`   | The log message                                  |
 | `module`    | Python module name                               |
 | `function`  | Function name where the log was emitted          |
@@ -156,7 +160,12 @@ The following events are logged:
 
 ## Log Output
 
-Logs are written to **stdout** by default. An optional rotating file handler can be configured:
+The API process and the RQ worker write their events to **stdout**. The deployed
+migration CLI writes them to **stderr** (see [Migrator Logging](#migrator-logging)),
+so an offline `alembic upgrade --sql` run keeps stdout consumable as rendered SQL.
+
+An optional rotating file handler can be configured for the API process and the
+RQ worker:
 
 - **Max file size:** 10 MB per file
 - **Backup count:** 5 rotated files
@@ -171,6 +180,9 @@ processes (app, rq-worker, migrate and the dev worker) each open one
 give. With the per-process default removed the ceiling is **zero** by default —
 one process owns the file only when an operator sets the key explicitly in
 `.env`. The setting itself is unchanged; it is simply no longer set for everyone.
+The deployed migration CLI never installs a file handler: `setup_migrator_logging`
+passes `log_file=None`, so its events stay on stderr even when `.env` sets
+`LOGGING__LOG_FILE` for the app and worker.
 
 ## Credential Path Redaction
 
@@ -231,6 +243,33 @@ worker identically to the application tier.
 The same `setup_logging` function is the application's sole call site
 (`app.py`), so both the API process and the worker resolve log format from the
 same `Settings` fields.
+
+## Migrator Logging
+
+The deployed `migrate` service routes its existing INFO/error output through the
+same structured configuration. `alembic/env.py` opts in through an explicit
+marker, because the `LOGGING__*` values alone cannot distinguish the migrate CLI
+from an in-process migration run inside the app or worker:
+
+- `docker/docker-compose.yml` sets `MKOBI_MIGRATE_STRUCTURED_LOGGING: "true"` on
+  the `migrate` service only. Without the marker, `alembic/env.py` keeps the
+  `alembic.ini` logging it has always used, so a host `alembic` command is
+  unchanged.
+- With the marker, `setup_migrator_logging()` installs the application's
+  handlers. It reads **only** `LOGGING__LEVEL` and `LOGGING__JSON_LOGGING`
+  directly from the environment: constructing `Settings` would create the upload
+  directory and validate settings the migration run does not own.
+- Events are written to **stderr** as JSON records tagged `"service": "migrate"`,
+  each carrying `timestamp`, `logger`, `level` and `message`. Alembic's own
+  (`alembic.runtime.migration`) and `alembic/env.py`'s events become exactly one
+  record each, in place of the previous plain-text lines.
+- No file handler is installed, matching the app and worker defaults. The SQL of
+  `alembic upgrade head --sql` stays on **stdout**, so an offline run remains
+  pipeable and is not mixed with log records.
+
+`DatabaseStarter` runs `alembic upgrade` in-process (`alembic.command`) inside
+the app and worker, which are already configured and never set the marker, so a
+programmatic migration never reconfigures logging.
 
 ## Cross-References
 

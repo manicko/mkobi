@@ -1,8 +1,9 @@
-"""Read-only verification of configuration across three deployment layers.
+"""Read-only verification of configuration across four deployment layers.
 
-The configuration chain (tasks 217-229) has three distinguishable layers, and
+The configuration chain (tasks 217-229) has four distinguishable layers, and
 they fail differently: the *selected local inputs* can be invalid, the *rendered
-Compose document* can disagree between the API and the worker, and a *running
+Compose document* can disagree between the API and the worker, a *guarded tier*
+can refuse at settings resolution or application construction, and a *running
 deployment* can drift from the values that were rendered. This single command
 answers one question per layer and never writes to a deployment:
 
@@ -16,18 +17,29 @@ rendered
       `docker compose config --format json` for base, base+dev and
       base+production with synthetic interpolation values and an *empty*
       `--env-file`; the sanitized API/worker policy, the derived member
-      envelope, container resource bindings, and the same source-level schema
-      targets
+      envelope, container resource bindings, the declared PostgreSQL connection
+      ceiling and the shipped connection budget, and the same source-level
+      schema targets
+guarded
+      the real ``Settings`` projection and the application factory for the
+      production and staging tiers: each sanitized environment is resolved in
+      its own subprocess with a temporary upload directory, positive cases must
+      be accepted and intentional negative cases must be refused
 runtime
       the actual containers of one **owned disposable** Compose project on the
-      host: resource limits, projected policy, and PostgreSQL connection
-      capacity where replica/process inputs are supplied
+      host: resource limits, projected policy, and the full PostgreSQL
+      connection budget (steady pools plus overflow, work horses, startup and
+      migration connections, operator headroom) against the store's declared
+      ``max_connections`` and ``superuser_reserved_connections``
 ===== ======================================================================
 
 A render is a static projection of the tracked files plus synthetic inputs. It
 is *never* evidence of what a deployment is running, and the rendered report says
 so in its own words. Only ``runtime`` inspects a real deployment, and it inspects
-it read-only: nothing is started, stopped, created or changed.
+it read-only: nothing is started, stopped, created or changed. ``guarded`` does
+not touch a deployment either: it constructs the real settings object and the
+application factory against synthetic, sanitized environments inside subprocesses
+whose filesystem effects are confined to per-case temporary directories.
 
 Exit contract (the same one ``.ai/tools/run_dependency_scan.py`` exposes, L-13):
 
@@ -64,6 +76,7 @@ import ast
 import json
 import logging
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -83,8 +96,9 @@ EXIT_USAGE = 3
 
 MODE_LOCAL = "local"
 MODE_RENDERED = "rendered"
+MODE_GUARDED = "guarded"
 MODE_RUNTIME = "runtime"
-MODES = (MODE_LOCAL, MODE_RENDERED, MODE_RUNTIME)
+MODES = (MODE_LOCAL, MODE_RENDERED, MODE_GUARDED, MODE_RUNTIME)
 
 STATUS_PASS = "pass"
 STATUS_FAIL = "fail"
@@ -120,6 +134,12 @@ _REDACTION_NOTE = (
     "document body and no capacity inferred from a RAM ratio is recorded."
 )
 
+_GUARDED_REDACTION_NOTE = (
+    "Guarded mode records only each case's decision, the stage that made it and "
+    "the tier. Synthetic credentials, resolved values, raw service environments "
+    "and rejected input values are never recorded."
+)
+
 # The two shared stacks that must never be inspected or addressed (R-13).
 RESERVED_PROJECTS = frozenset({"mkobi", "mkobi-test"})
 
@@ -132,6 +152,43 @@ FORMS = (FORM_BASE, FORM_DEV, FORM_PRODUCTION)
 APP_SERVICE = "app"
 WORKER_SERVICE = "rq-worker"
 DATABASE_SERVICE = "db"
+
+# --- PostgreSQL connection budget -------------------------------------------
+#
+# The budget is a pure arithmetic over declared counts. Every input below is a
+# *declared* count, never a figure inferred from RAM or observed load, so the
+# same function is used by rendered mode (shipped topology) and runtime mode
+# (the operator's actual replica counts).
+
+# The production process contract (plan 01, block 1.1): the image ``CMD`` starts
+# one Uvicorn process and the base Compose ``app`` service sets
+# ``restart: "no"``. One app container is therefore one API process. The verifier
+# deliberately does not accept a process multiplier: a stale operator flag or a
+# reintroduced ``--workers`` fan-out would otherwise make the budget understate
+# the reachable connection count.
+APP_PROCESSES_PER_REPLICA = 1
+
+# ``rq.Worker([queue])`` is constructed without a ``concurrency`` argument
+# (``rq_worker_wrapper.py``), so a worker replica forks one work horse and
+# processes one job at a time. Operators may override it with ``-WorkerHorses``
+# when a deployment changes the construction.
+WORKER_HORSES_PER_REPLICA = 1
+
+# ``DatabaseStarter.startup`` opens the starter GRANT engine once per app process
+# and calls it on five sequential sites, so its reachable high-water is one
+# connection per app process even though its pool may grow to ``5 + 10``.
+STARTER_CONNECTIONS_PER_APP_PROCESS = 1
+
+# ``alembic upgrade head`` runs on a ``NullPool`` engine: one connection per
+# migration run. A rolling redeploy can overlap the migrator with live pools, so
+# the budget keeps one connection for it.
+MIGRATION_CONNECTIONS = 1
+
+# Explicit operator and recovery reserve: one interactive ``psql`` repair
+# session, one ``pg_dump``/backup client, one restore-rehearsal connection, and
+# slack so a saturated pool does not lock the operator out of the store.
+DEFAULT_OPERATOR_HEADROOM = 10
+
 
 # The keys both consumers must receive with identical text: the seventeen
 # managed-batch controls and the six connection controls (task 228's matrix).
@@ -188,8 +245,9 @@ _SECRET_MARKERS: tuple[str, ...] = (
 )
 
 # Settings groups resolved by local mode, keyed by ENV prefix. Only the model
-# validators run; ``Settings()`` is never constructed (it would create the upload
-# directory and resolve secrets).
+# validators run here; local mode never constructs ``Settings`` (which would
+# create the upload directory and resolve secrets). Guarded mode is the only
+# mode that constructs the real object, and it does so in an isolated subprocess.
 SETTINGS_GROUPS: Mapping[str, tuple[str, str]] = {
     "MANAGED_BATCH__": ("managed_batch", "ManagedBatchSettings"),
     "DATABASE__": ("database", "DatabaseSettings"),
@@ -211,6 +269,143 @@ SYNTHETIC_INTERPOLATION: Mapping[str, str] = {
 }
 
 _CONTAINER_ORIGINS = (list, tuple, set, frozenset, dict)
+
+# --- Guarded mode vocabulary ------------------------------------------------
+
+GUARDED_ACCEPTED = "accepted"
+GUARDED_REFUSED = "refused"
+GUARDED_OUTCOMES = (GUARDED_ACCEPTED, GUARDED_REFUSED)
+GUARDED_TIERS = ("production", "staging")
+
+_GUARDED_RESULT_PREFIX = "MKOBI_GUARDED_PROBE="
+
+# Settings families whose ambient values are removed before a guarded probe, so
+# neither a developer shell nor the test image environment can change what the
+# real ``Settings`` object resolves. The list names the top-level groups, not a
+# regex, so an unrelated variable such as ``__PYVENV_LAUNCHER__`` survives.
+_GUARDED_NESTED_PREFIXES = (
+    "APP",
+    "EMAIL",
+    "DATABASE",
+    "JWT",
+    "UPLOAD",
+    "MANAGED_BATCH",
+    "DATA",
+    "FRONTEND",
+    "REDIS",
+    "LOGGING",
+    "CHARTS",
+)
+
+_GUARDED_TOP_LEVEL_NAMES = frozenset({
+    "ENV",
+    "DEBUG",
+    "CORS_ORIGINS",
+    "ADMIN_USERNAME",
+    "ADMIN_PASSWORD",
+    "LOGS_RETENTION_DAYS",
+    "STALE_FILE_THRESHOLD_HOURS",
+    "STALE_PROCESSING_TIMEOUT_MINUTES",
+    "STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS",
+    "RATE_LIMITER_FAIL_CLOSED",
+    "TEMP_PASSWORD_TTL_SECONDS",
+    "AUTO_MIGRATE",
+    "ALEMBIC_INI_PATH",
+    "RECREATE_TEST_DB",
+})
+
+# Synthetic, strong-looking credentials. They are not secrets and are never
+# recorded in the report; every per-case environment receives them so the
+# guarded validators are exercised rather than bypassed.
+_GUARDED_SYNTHETIC_CREDENTIALS: Mapping[str, str] = {
+    "DATABASE__PASSWORD": "G7nQ4wR2tY9uI5oP1aS8dF",
+    "DATABASE__ADMIN_PASSWORD": "H3jK6lZ9xC2vB5nM8qW1",
+    "JWT__SECRET_KEY": "guarded-verify-jwt-secret-0123456789abcdefABCDEF",
+    "ADMIN_USERNAME": "guarded-verify@mkobi.invalid",
+    "ADMIN_PASSWORD": "T5yU8iO2pA6sD9fG3hJ7",
+}
+
+_GUARDED_BASE_ENVIRONMENT: Mapping[str, str] = {
+    "CORS_ORIGINS": '["https://app.mkobi.invalid", "https://admin.mkobi.invalid"]',
+    "DEBUG": "false",
+    "LOGGING__LEVEL": "WARNING",
+    "LOGGING__JSON_LOGGING": "false",
+    **_GUARDED_SYNTHETIC_CREDENTIALS,
+}
+
+# Values that must never appear in a report even if a diagnostic echoed one.
+_GUARDED_REDACTED_VALUES: tuple[str, ...] = tuple(
+    _GUARDED_SYNTHETIC_CREDENTIALS.values()
+)
+
+# The probe runs in a fresh interpreter. It resolves the real settings object
+# first, then imports the application module and calls the factory. A dependency
+# that cannot be imported is ``unavailable``; only a settings/validator or
+# factory refusal is ``refused``. The only output is one prefixed JSON line with
+# no value from the resolved configuration.
+_GUARDED_PROBE_SCRIPT = '''
+import json
+import sys
+
+_PREFIX = "MKOBI_GUARDED_PROBE="
+
+
+def _emit(payload):
+    sys.stdout.write(_PREFIX + json.dumps(payload) + "\\n")
+    sys.stdout.flush()
+
+
+def _describe(exc):
+    return {"error_type": type(exc).__name__, "detail": str(exc)[:400]}
+
+
+def _run(tier):
+    payload = {"tier": tier}
+    try:
+        from mkobi.config import Settings
+
+        settings = Settings()
+    except ImportError as exc:
+        return {"outcome": "unavailable", "stage": "import", **_describe(exc)}
+    except Exception as exc:
+        return {"outcome": "refused", "stage": "settings", **_describe(exc)}
+
+    payload["environment"] = settings.environment.value
+    payload["requires_production_guards"] = bool(settings.requires_production_guards)
+    payload["cors_origins"] = len(settings.cors_origins)
+
+    try:
+        from mkobi.app import create_app
+    except ImportError as exc:
+        return {"outcome": "unavailable", "stage": "import", **_describe(exc)}
+    except Exception as exc:
+        return {"outcome": "unavailable", "stage": "import", **_describe(exc)}
+
+    try:
+        application = create_app()
+    except ImportError as exc:
+        return {"outcome": "unavailable", "stage": "factory", **payload, **_describe(exc)}
+    except Exception as exc:
+        return {"outcome": "refused", "stage": "factory", **payload, **_describe(exc)}
+
+    return {
+        "outcome": "accepted",
+        "stage": "factory",
+        "route_count": len(getattr(application, "routes", [])),
+        **payload,
+    }
+
+
+try:
+    _emit(_run(sys.argv[1] if len(sys.argv) > 1 else ""))
+except BaseException as exc:  # noqa: BLE001 - the probe must always answer
+    _emit({
+        "outcome": "unavailable",
+        "stage": "probe",
+        "error_type": type(exc).__name__,
+        "detail": str(exc)[:400],
+    })
+'''
 
 
 class UsageError(Exception):
@@ -234,6 +429,112 @@ class Check:
 
 
 @dataclass(frozen=True)
+class ConnectionBudget:
+    """Deployable PostgreSQL connection budget for one deployment topology.
+
+    The formula is explicit and additive::
+
+        required = app_processes * (pool_size + max_overflow)
+                 + worker_horses  * (pool_size + max_overflow)
+                 + app_processes  * STARTER_CONNECTIONS_PER_APP_PROCESS
+                 + MIGRATION_CONNECTIONS
+                 + operator_headroom
+        available = max_connections - superuser_reserved_connections
+
+    ``max_connections`` is the store's ceiling and
+    ``superuser_reserved_connections`` is reserved *inside* it, so the
+    application budget must fit ``available``. The budget counts a process's
+    full pool plus its overflow simultaneously, because a saturated pool is
+    exactly the moment the ceiling matters, and it keeps one connection per app
+    process for the sequential starter engine plus one for the migration run.
+    """
+
+    app_replicas: int
+    worker_replicas: int
+    worker_horses_per_replica: int
+    pool_size: int
+    max_overflow: int
+    max_connections: int
+    reserved_connections: int
+    operator_headroom: int = DEFAULT_OPERATOR_HEADROOM
+
+    @property
+    def app_processes(self) -> int:
+        """Return the API process count, fixed by the single-process contract."""
+        return self.app_replicas * APP_PROCESSES_PER_REPLICA
+
+    @property
+    def worker_horses(self) -> int:
+        """Return the total RQ work-horse count for the worker replicas."""
+        return self.worker_replicas * self.worker_horses_per_replica
+
+    @property
+    def per_process_pool(self) -> int:
+        """Return the steady pool plus overflow one process may hold."""
+        return self.pool_size + self.max_overflow
+
+    @property
+    def steady_connections(self) -> int:
+        """Return the pools and overflow of the API processes and work horses."""
+        return (self.app_processes + self.worker_horses) * self.per_process_pool
+
+    @property
+    def startup_connections(self) -> int:
+        """Return the starter and migration connections held outside the pools."""
+        return (
+            self.app_processes * STARTER_CONNECTIONS_PER_APP_PROCESS
+            + MIGRATION_CONNECTIONS
+        )
+
+    @property
+    def required(self) -> int:
+        """Return every connection the topology may hold at once."""
+        return (
+            self.steady_connections
+            + self.startup_connections
+            + self.operator_headroom
+        )
+
+    @property
+    def available(self) -> int:
+        """Return the connections left for application roles."""
+        return self.max_connections - self.reserved_connections
+
+    @property
+    def spare(self) -> int:
+        """Return the connections left after the full budget."""
+        return self.available - self.required
+
+    @property
+    def fits(self) -> bool:
+        """Whether the topology fits inside the store's application capacity."""
+        return self.required <= self.available
+
+    def describe(self) -> str:
+        """Return the explicit arithmetic and, when over, an actionable fix."""
+        arithmetic = (
+            f"{self.app_processes} app process(es) x {self.per_process_pool} "
+            f"({self.pool_size} pool + {self.max_overflow} overflow) + "
+            f"{self.worker_horses} work horse(s) x {self.per_process_pool} = "
+            f"{self.steady_connections} steady; + {self.startup_connections} "
+            f"startup/migration; + {self.operator_headroom} operator headroom = "
+            f"{self.required} required; {self.available} available "
+            f"(max_connections {self.max_connections} - "
+            f"{self.reserved_connections} superuser_reserved); "
+            f"{self.spare} spare"
+        )
+        if self.fits:
+            return arithmetic
+        return (
+            arithmetic
+            + ". The topology exceeds the store ceiling: raise max_connections "
+            "and superuser_reserved_connections in docker/docker-compose.yml, "
+            "lower DATABASE__POOL_SIZE/DATABASE__MAX_OVERFLOW, or reduce the "
+            "replica count"
+        )
+
+
+@dataclass(frozen=True)
 class RuntimeExpectations:
     """The approved values a running owned project is compared against."""
 
@@ -245,9 +546,11 @@ class RuntimeExpectations:
     environment: Mapping[str, str]
     app_replicas: int | None
     worker_replicas: int | None
+    worker_horses_per_replica: int
     pool_size: int | None
     max_overflow: int | None
-    reserved_connections: int
+    reserved_connections: int | None
+    operator_headroom: int
     postgres_user: str
     postgres_database: str
 
@@ -264,6 +567,67 @@ class RuntimeExpectations:
     def has_capacity_expectation(self) -> bool:
         """Whether the PostgreSQL connection-capacity check was requested."""
         return self.app_replicas is not None and self.worker_replicas is not None
+
+
+@dataclass(frozen=True)
+class GuardedCase:
+    """One sanitized guarded-tier environment and the decision it must produce."""
+
+    id: str
+    tier: str
+    expectation: str
+    overlay: Mapping[str, str]
+
+    @property
+    def directory_name(self) -> str:
+        """Return a filesystem-safe per-case directory name."""
+        return self.id.replace(".", "-")
+
+
+# The matrix CI must prove for both guarded tiers. A positive case must be
+# accepted; each negative case must be refused. The empty-origin cases reach the
+# application factory (``Settings`` still accepts an empty list by design), so
+# they exercise the factory gate rather than only the model validators.
+_GUARDED_CASES: tuple[GuardedCase, ...] = (
+    GuardedCase(
+        "production.accept-explicit-origins", "production", GUARDED_ACCEPTED, {}
+    ),
+    GuardedCase(
+        "staging.accept-explicit-origins", "staging", GUARDED_ACCEPTED, {}
+    ),
+    GuardedCase(
+        "production.refuse-empty-origins",
+        "production",
+        GUARDED_REFUSED,
+        {"CORS_ORIGINS": "[]"},
+    ),
+    GuardedCase(
+        "staging.refuse-empty-origins",
+        "staging",
+        GUARDED_REFUSED,
+        {"CORS_ORIGINS": "[]"},
+    ),
+    GuardedCase(
+        "production.refuse-weak-database-password",
+        "production",
+        GUARDED_REFUSED,
+        {"DATABASE__PASSWORD": "postgres"},
+    ),
+    GuardedCase(
+        "staging.refuse-placeholder-jwt-secret",
+        "staging",
+        GUARDED_REFUSED,
+        {"JWT__SECRET_KEY": "change_me_use_openssl_rand_hex_32"},
+    ),
+    GuardedCase(
+        "production.refuse-placeholder-admin-password",
+        "production",
+        GUARDED_REFUSED,
+        {"ADMIN_PASSWORD": "CHANGE_ME_ADMIN_PASSWORD"},
+    ),
+)
+
+_GUARDED_CASE_IDS = tuple(case.id for case in _GUARDED_CASES)
 
 
 # ---------------------------------------------------------------------------
@@ -1094,6 +1458,119 @@ def _rendered_resources_check(
     return Check(check_id, STATUS_PASS, "; ".join(described))
 
 
+def _command_tokens(command: Any) -> list[str]:
+    """Return a rendered service command as a plain token list."""
+    if isinstance(command, str):
+        try:
+            return shlex.split(command)
+        except ValueError:
+            return []
+    if isinstance(command, (list, tuple)):
+        return [str(part) for part in command]
+    return []
+
+
+def _postgres_command_settings(command: Any) -> dict[str, str]:
+    """Return the ``name=value`` settings passed to postgres with ``-c``."""
+    tokens = _command_tokens(command)
+    settings: dict[str, str] = {}
+    for index, token in enumerate(tokens):
+        value_token: str | None = None
+        if token == "-c" and index + 1 < len(tokens):
+            value_token = tokens[index + 1]
+        elif token.startswith("-c") and len(token) > 2:
+            value_token = token[2:]
+        if value_token is None:
+            continue
+        name, separator, value = value_token.partition("=")
+        if separator and name:
+            settings[name.strip()] = value.strip()
+    return settings
+
+
+def _rendered_db_budget_check(
+    form: str, document: Mapping[str, Any]
+) -> Check:
+    """Verify the declared store ceiling and that the shipped topology fits.
+
+    The rendered form is the tracked deployment definition, so this is where the
+    *declaration* is checked: the ``db`` service must pass ``max_connections``
+    and ``superuser_reserved_connections`` explicitly (an undeclared ceiling is
+    the defect the budget cannot then bound), and the shipped one-app/one-worker
+    topology must fit the resulting application capacity. Replica counts of a
+    real deployment are the runtime check's input, not this one's.
+    """
+    check_id = f"rendered.db_budget.{form}"
+    services = document.get("services") or {}
+    record = services.get(DATABASE_SERVICE) if isinstance(services, Mapping) else None
+    if not isinstance(record, Mapping):
+        return Check(
+            check_id,
+            STATUS_FAIL,
+            f"the rendered {form} form declares no {DATABASE_SERVICE} service",
+        )
+
+    settings = _postgres_command_settings(record.get("command"))
+    problems: list[str] = []
+    ceiling: int | None = None
+    reserved: int | None = None
+    for name in ("max_connections", "superuser_reserved_connections"):
+        raw = settings.get(name)
+        if raw is None:
+            problems.append(
+                f"{DATABASE_SERVICE} declares no explicit -c {name}=... "
+                "(the ceiling would silently follow the image default)"
+            )
+            continue
+        try:
+            parsed = int(raw)
+        except ValueError:
+            problems.append(f"-c {name}={raw!r} is not an integer")
+            continue
+        if name == "max_connections":
+            ceiling = parsed
+        else:
+            reserved = parsed
+
+    environment = _service_environment(document, APP_SERVICE)
+    pool_controls: dict[str, int] = {}
+    for key in ("DATABASE__POOL_SIZE", "DATABASE__MAX_OVERFLOW"):
+        raw = environment.get(key)
+        try:
+            parsed = int(raw) if raw is not None else None
+        except ValueError:
+            parsed = None
+        if parsed is None:
+            problems.append(f"{APP_SERVICE} does not project an integer {key}")
+        else:
+            pool_controls[key] = parsed
+
+    budget: ConnectionBudget | None = None
+    if ceiling is not None and reserved is not None and len(pool_controls) == 2:
+        budget = ConnectionBudget(
+            app_replicas=1,
+            worker_replicas=1,
+            worker_horses_per_replica=WORKER_HORSES_PER_REPLICA,
+            pool_size=pool_controls["DATABASE__POOL_SIZE"],
+            max_overflow=pool_controls["DATABASE__MAX_OVERFLOW"],
+            max_connections=ceiling,
+            reserved_connections=reserved,
+        )
+        if not budget.fits:
+            problems.append(budget.describe())
+
+    if problems:
+        return Check(check_id, STATUS_FAIL, "; ".join(problems))
+    assert budget is not None
+    return Check(
+        check_id,
+        STATUS_PASS,
+        f"{DATABASE_SERVICE} declares max_connections {ceiling} with {reserved} "
+        f"superuser-reserved; shipped 1 app + 1 worker topology fits: "
+        f"{budget.describe()}",
+    )
+
+
 def _rendered_checks(
     repo_root: Path, *, runner: ProcessRunner
 ) -> tuple[list[Check], list[str], dict[str, Any]]:
@@ -1117,6 +1594,7 @@ def _rendered_checks(
                 rendered[form] = document
                 checks.append(_role_agreement_check(form, document))
                 checks.append(_rendered_resources_check(form, document))
+                checks.append(_rendered_db_budget_check(form, document))
 
     checks.append(_form_agreement_check(rendered))
     checks.append(_member_envelope_check(rendered))
@@ -1158,6 +1636,242 @@ def _rendered_checks(
             "declared budgets with no container-limit relation."
         )
     return checks, observations, evidence
+
+
+# ---------------------------------------------------------------------------
+# Guarded mode: real settings resolution and application construction
+# ---------------------------------------------------------------------------
+
+
+def _is_application_environment_name(name: str) -> bool:
+    """Whether an ambient variable belongs to the application's configuration."""
+    upper = name.upper()
+    if upper in _GUARDED_TOP_LEVEL_NAMES or upper.endswith("_FILE"):
+        return True
+    if upper.startswith("COMPOSE_"):
+        return True
+    prefix, separator, _ = upper.partition("__")
+    return bool(separator) and prefix in _GUARDED_NESTED_PREFIXES
+
+
+def _guarded_environment(case: GuardedCase, upload_dir: Path) -> dict[str, str]:
+    """Return a clean per-case environment with synthetic settings and paths.
+
+    The ambient copy is filtered down to non-configuration variables (``PATH``,
+    the interpreter's own environment, terminal settings) so every case is
+    independent of the caller's shell. The upload directory and the working
+    directory are per-case temporary paths, which keeps both the settings
+    construction and the application factory from writing into the checkout.
+    """
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not _is_application_environment_name(name)
+    }
+    environment.update(_GUARDED_BASE_ENVIRONMENT)
+    environment["ENV"] = case.tier
+    environment["UPLOAD__TEMP_DIR"] = str(upload_dir)
+    environment.update(case.overlay)
+    return environment
+
+
+def _redact_guarded_detail(text: str) -> str:
+    """Strip synthetic credentials from one diagnostic and bound its length."""
+    redacted = " ".join(text.split())
+    for value in _GUARDED_REDACTED_VALUES:
+        redacted = redacted.replace(value, "[redacted]")
+    return redacted[:400]
+
+
+def _guarded_reason(result: Mapping[str, Any]) -> str:
+    """Summarise a probe result without ever echoing a resolved value."""
+    pieces: list[str] = []
+    if result.get("error_type"):
+        pieces.append(str(result["error_type"]))
+    if result.get("detail"):
+        pieces.append(_redact_guarded_detail(str(result["detail"])))
+    if result.get("exit_code") is not None:
+        pieces.append(f"exit {result['exit_code']}")
+    return "; ".join(pieces)
+
+
+def _parse_guarded_result(stdout: str) -> dict[str, Any] | None:
+    """Return the last prefixed probe payload, or ``None`` when none exists."""
+    for line in reversed(stdout.splitlines()):
+        if not line.startswith(_GUARDED_RESULT_PREFIX):
+            continue
+        try:
+            payload = json.loads(line[len(_GUARDED_RESULT_PREFIX) :])
+        except json.JSONDecodeError:
+            return None
+        return payload if isinstance(payload, dict) else None
+    return None
+
+
+def _guarded_evidence(
+    case: GuardedCase, expectation: str, result: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return the sanitized evidence record for one case; no values are copied."""
+    return {
+        "case": case.id,
+        "tier": case.tier,
+        "expected": expectation,
+        "outcome": str(result.get("outcome") or "unknown"),
+        "stage": str(result.get("stage") or "unknown"),
+        "requires_production_guards": result.get("requires_production_guards"),
+    }
+
+
+def _evaluate_guarded_case(
+    case: GuardedCase, result: Mapping[str, Any], *, expectation: str
+) -> Check:
+    """Turn one probe payload into a verdict against the required decision."""
+    check_id = f"guarded.{case.id}"
+    outcome = str(result.get("outcome") or "")
+    stage = str(result.get("stage") or "unknown")
+
+    if outcome == "unavailable":
+        reason = _guarded_reason(result)
+        return Check(
+            check_id,
+            STATUS_UNAVAILABLE,
+            "not evaluated: "
+            + (reason or "a required dependency is unavailable"),
+        )
+    if outcome not in GUARDED_OUTCOMES:
+        return Check(
+            check_id,
+            STATUS_UNAVAILABLE,
+            f"not evaluated: the probe returned an unknown outcome at {stage}",
+        )
+
+    environment = result.get("environment")
+    guards = result.get("requires_production_guards")
+    if outcome == GUARDED_ACCEPTED:
+        if environment != case.tier:
+            return Check(
+                check_id,
+                STATUS_FAIL,
+                f"the factory accepted the {environment!r} tier, expected {case.tier}",
+            )
+        if guards is not True:
+            return Check(
+                check_id,
+                STATUS_FAIL,
+                "the factory accepted a guarded tier with the runtime guards disabled",
+            )
+    elif stage == "factory":
+        # Settings resolved before the factory decided; the posture it selected
+        # must still be the guarded one, or the refusal proved the wrong thing.
+        if environment != case.tier:
+            return Check(
+                check_id,
+                STATUS_FAIL,
+                f"the factory decided for the {environment!r} tier, expected {case.tier}",
+            )
+        if guards is not True:
+            return Check(
+                check_id,
+                STATUS_FAIL,
+                "the factory decided for a guarded tier with the runtime guards disabled",
+            )
+
+    if outcome != expectation:
+        reason = _guarded_reason(result)
+        detail = f"required {expectation} but the {stage} stage was {outcome}"
+        return Check(
+            check_id, STATUS_FAIL, detail + (f" ({reason})" if reason else "")
+        )
+
+    if expectation == GUARDED_REFUSED:
+        detail = f"the {stage} stage refused the sanitized {case.tier} environment"
+        reason = _guarded_reason(result)
+        if reason:
+            detail += f" ({reason})"
+        return Check(check_id, STATUS_PASS, detail)
+    origins = result.get("cors_origins")
+    return Check(
+        check_id,
+        STATUS_PASS,
+        f"the factory accepted the sanitized {case.tier} environment"
+        + (f" with {origins} origin(s)" if isinstance(origins, int) else ""),
+    )
+
+
+def _run_guarded_case(
+    case: GuardedCase,
+    *,
+    expectation: str,
+    runner: ProcessRunner,
+    root: Path,
+) -> tuple[Check, dict[str, Any]]:
+    """Run one case in its own subprocess and evaluate the observed decision."""
+    directory = root / case.directory_name
+    directory.mkdir(parents=True, exist_ok=True)
+    environment = _guarded_environment(case, directory / "uploads")
+    try:
+        code, stdout, _stderr = runner(
+            [sys.executable, "-c", _GUARDED_PROBE_SCRIPT, case.tier],
+            env=environment,
+            cwd=directory,
+        )
+    except OSError as exc:
+        result: dict[str, Any] = {
+            "outcome": "unavailable",
+            "stage": "spawn",
+            "error_type": exc.__class__.__name__,
+        }
+    else:
+        parsed = _parse_guarded_result(stdout)
+        result = (
+            parsed
+            if parsed is not None
+            else {"outcome": "unavailable", "stage": "spawn", "exit_code": code}
+        )
+    return (
+        _evaluate_guarded_case(case, result, expectation=expectation),
+        _guarded_evidence(case, expectation, result),
+    )
+
+
+def _selected_guarded_cases(options: argparse.Namespace) -> list[GuardedCase]:
+    """Return the cases selected by the optional tier and case filters."""
+    return [
+        case
+        for case in _GUARDED_CASES
+        if (options.guarded_tier is None or case.tier == options.guarded_tier)
+        and (options.guarded_case is None or case.id == options.guarded_case)
+    ]
+
+
+def _guarded_checks(
+    options: argparse.Namespace, *, runner: ProcessRunner
+) -> tuple[list[Check], list[str], dict[str, Any]]:
+    """Resolve real settings and build the application for every guarded case."""
+    checks: list[Check] = []
+    cases: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="mkobi-guarded-verify-") as directory:
+        root = Path(directory)
+        for case in _selected_guarded_cases(options):
+            expectation = options.guarded_require or case.expectation
+            check, evidence = _run_guarded_case(
+                case,
+                expectation=expectation,
+                runner=runner,
+                root=root,
+            )
+            checks.append(check)
+            cases.append(evidence)
+    observations = [
+        "Each case ran in its own subprocess with a clean environment, a per-case "
+        "temporary working directory and a temporary upload directory; no "
+        "deployment was inspected and nothing in the checkout was written.",
+        "Synthetic credentials, resolved values and raw service environments are "
+        "never recorded: only the decision, its stage and the tier are reported.",
+        "A missing application dependency (for example libmagic) or a probe that "
+        "cannot start is unavailable, never a pass.",
+    ]
+    return checks, observations, {"cases": cases}
 
 
 # ---------------------------------------------------------------------------
@@ -1378,12 +2092,52 @@ def _postgres_record(
     return None
 
 
+def _show_postgres_setting(
+    runner: ProcessRunner,
+    identifier: str,
+    *,
+    user: str,
+    database: str,
+    name: str,
+) -> tuple[int | None, str | None]:
+    """Read one integer PostgreSQL setting through a read-only ``psql`` call."""
+    code, stdout, _ = runner(
+        [
+            "docker",
+            "exec",
+            identifier,
+            "psql",
+            "-U",
+            user,
+            "-d",
+            database,
+            "-tAc",
+            f"SHOW {name}",
+        ]
+    )
+    if code != 0:
+        return None, f"reading {name} exited {code}"
+    try:
+        return int(stdout.strip()), None
+    except ValueError:
+        return None, f"{name} did not parse as an integer"
+
+
 def _runtime_postgres_check(
     runner: ProcessRunner,
     expectations: RuntimeExpectations,
     index: Mapping[str, list[Mapping[str, Any]]],
 ) -> Check | None:
-    """Relate replica pool inputs to the store's configured capacity."""
+    """Relate the running topology's full connection budget to the store.
+
+    The store's ``max_connections`` and ``superuser_reserved_connections`` are
+    read from the running container (an explicit ``-ReservedConnections`` still
+    overrides the read), and the budget is the one in
+    :class:`ConnectionBudget`: every app process and work horse counted at its
+    full pool plus overflow, plus the starter and migration connections, plus
+    the operator headroom. A topology over the store's application capacity is a
+    finding, not a clamp.
+    """
     if not expectations.has_capacity_expectation:
         return None
     check_id = "runtime.postgres_capacity"
@@ -1418,47 +2172,51 @@ def _runtime_postgres_check(
                 "-MaxOverflow, or run a project that projects them",
             )
 
-    code, stdout, _ = runner(
-        [
-            "docker",
-            "exec",
-            identifier,
-            "psql",
-            "-U",
-            expectations.postgres_user,
-            "-d",
-            expectations.postgres_database,
-            "-tAc",
-            "SHOW max_connections",
-        ]
+    max_connections, error = _show_postgres_setting(
+        runner,
+        identifier,
+        user=expectations.postgres_user,
+        database=expectations.postgres_database,
+        name="max_connections",
     )
-    if code != 0:
-        return Check(
-            check_id,
-            STATUS_UNAVAILABLE,
-            f"reading max_connections exited {code}",
-        )
-    try:
-        max_connections = int(stdout.strip())
-    except ValueError:
-        return Check(
-            check_id,
-            STATUS_UNAVAILABLE,
-            "max_connections did not parse as an integer",
-        )
+    if max_connections is None:
+        return Check(check_id, STATUS_UNAVAILABLE, error or "max_connections is unknown")
 
-    per_process = pool_size + max_overflow
-    required = (expectations.app_replicas + expectations.worker_replicas) * per_process
-    available = max_connections - expectations.reserved_connections
-    detail = (
-        f"{expectations.app_replicas + expectations.worker_replicas} process(es) x "
-        f"{per_process} connection(s) = {required} required; {available} available "
-        f"(max_connections {max_connections} - {expectations.reserved_connections} "
-        "reserved)"
+    reserved_connections = expectations.reserved_connections
+    if reserved_connections is None:
+        reserved_connections, error = _show_postgres_setting(
+            runner,
+            identifier,
+            user=expectations.postgres_user,
+            database=expectations.postgres_database,
+            name="superuser_reserved_connections",
+        )
+        if reserved_connections is None:
+            return Check(
+                check_id,
+                STATUS_UNAVAILABLE,
+                error
+                or "superuser_reserved_connections is unknown; supply "
+                "-ReservedConnections",
+            )
+
+    assert expectations.app_replicas is not None
+    assert expectations.worker_replicas is not None
+    budget = ConnectionBudget(
+        app_replicas=expectations.app_replicas,
+        worker_replicas=expectations.worker_replicas,
+        worker_horses_per_replica=expectations.worker_horses_per_replica,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        max_connections=max_connections,
+        reserved_connections=reserved_connections,
+        operator_headroom=expectations.operator_headroom,
     )
-    if required > available:
-        return Check(check_id, STATUS_FAIL, detail)
-    return Check(check_id, STATUS_PASS, detail)
+    return Check(
+        check_id,
+        STATUS_PASS if budget.fits else STATUS_FAIL,
+        budget.describe(),
+    )
 
 
 def _runtime_checks(
@@ -1586,11 +2344,39 @@ def _build_parser() -> _UsageParser:
         prog="verify_deployment_config.py",
         description=(
             "Read-only verification of deployment configuration "
-            "(local, rendered, runtime)."
+            "(local, rendered, guarded, runtime)."
         ),
         allow_abbrev=False,
     )
     parser.add_argument("mode", choices=MODES, help="Verification layer to inspect.")
+    parser.add_argument(
+        "-Tier",
+        "--tier",
+        dest="guarded_tier",
+        choices=GUARDED_TIERS,
+        default=None,
+        help="Restrict guarded mode to one tier.",
+    )
+    parser.add_argument(
+        "-Case",
+        "--case",
+        dest="guarded_case",
+        choices=_GUARDED_CASE_IDS,
+        default=None,
+        metavar="CASE",
+        help="Run one guarded case from the matrix.",
+    )
+    parser.add_argument(
+        "-Require",
+        "--require",
+        dest="guarded_require",
+        choices=GUARDED_OUTCOMES,
+        default=None,
+        help=(
+            "Diagnostic override: require the selected guarded case(s) to be "
+            "accepted or refused regardless of their declared expectation."
+        ),
+    )
     parser.add_argument(
         "-Output",
         "--output",
@@ -1649,6 +2435,17 @@ def _build_parser() -> _UsageParser:
         default=None,
     )
     parser.add_argument(
+        "-WorkerHorses",
+        "--worker-horses",
+        dest="worker_horses",
+        type=int,
+        default=None,
+        help=(
+            "RQ work horses per worker replica. Unset reads the construction "
+            f"contract ({WORKER_HORSES_PER_REPLICA}); never inferred from CPU."
+        ),
+    )
+    parser.add_argument(
         "-PoolSize", "--pool-size", dest="pool_size", type=int, default=None
     )
     parser.add_argument(
@@ -1659,7 +2456,22 @@ def _build_parser() -> _UsageParser:
         "--reserved-connections",
         dest="reserved_connections",
         type=int,
-        default=10,
+        default=None,
+        help=(
+            "Override the store's superuser_reserved_connections; unset reads it "
+            "from the running PostgreSQL."
+        ),
+    )
+    parser.add_argument(
+        "-OperatorHeadroom",
+        "--operator-headroom",
+        dest="operator_headroom",
+        type=int,
+        default=None,
+        help=(
+            "Connections kept free for operator and recovery sessions "
+            f"(default {DEFAULT_OPERATOR_HEADROOM})."
+        ),
     )
     parser.add_argument(
         "-PostgresUser", "--postgres-user", dest="postgres_user", default="postgres"
@@ -1694,6 +2506,21 @@ def _parse_expected_environment(entries: Sequence[str]) -> dict[str, str]:
     return expectations
 
 
+def _validate_guarded_selection(options: argparse.Namespace) -> None:
+    """Refuse a guarded selection that names no case or crosses tiers."""
+    if _selected_guarded_cases(options):
+        return
+    if options.guarded_case is not None and options.guarded_tier is not None:
+        case_tier = {case.id: case.tier for case in _GUARDED_CASES}.get(
+            options.guarded_case
+        )
+        raise UsageError(
+            f"-Case {options.guarded_case!r} belongs to the {case_tier!r} tier, "
+            f"not {options.guarded_tier!r}"
+        )
+    raise UsageError("no guarded case matches the requested selection")
+
+
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     """Parse ``argv`` and validate mode-specific requirements."""
     options = _build_parser().parse_args(argv)
@@ -1705,9 +2532,30 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "expected_cpus": options.expected_cpus,
         "app_replicas": options.app_replicas,
         "worker_replicas": options.worker_replicas,
+        "worker_horses": options.worker_horses,
         "pool_size": options.pool_size,
         "max_overflow": options.max_overflow,
+        "reserved_connections": options.reserved_connections,
+        "operator_headroom": options.operator_headroom,
     }
+    guarded_flags = [
+        flag
+        for flag, value in (
+            ("-Tier", options.guarded_tier),
+            ("-Case", options.guarded_case),
+            ("-Require", options.guarded_require),
+        )
+        if value is not None
+    ]
+    if options.mode != MODE_GUARDED:
+        if guarded_flags:
+            raise UsageError(
+                f"{options.mode} mode does not resolve guarded tiers; remove "
+                + ", ".join(guarded_flags)
+            )
+    else:
+        _validate_guarded_selection(options)
+
     if options.mode != MODE_RUNTIME:
         supplied = sorted(name for name, value in runtime_only.items() if value is not None)
         if options.expected_env or supplied:
@@ -1726,8 +2574,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             f"refusing to inspect the shared project {project!r}: runtime mode only "
             "touches an owned disposable project (never mkobi/mkobi-test)"
         )
-    if options.reserved_connections < 0:
+    if options.reserved_connections is not None and options.reserved_connections < 0:
         raise UsageError("-ReservedConnections cannot be negative")
+    if options.operator_headroom is not None and options.operator_headroom < 0:
+        raise UsageError("-OperatorHeadroom cannot be negative")
+    if options.worker_horses is not None and options.worker_horses < 1:
+        raise UsageError("-WorkerHorses must be at least 1")
     environment = _parse_expected_environment(options.expected_env)
     runtime = RuntimeExpectations(
         project=project,
@@ -1738,9 +2590,19 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         environment=environment,
         app_replicas=options.app_replicas,
         worker_replicas=options.worker_replicas,
+        worker_horses_per_replica=(
+            options.worker_horses
+            if options.worker_horses is not None
+            else WORKER_HORSES_PER_REPLICA
+        ),
         pool_size=options.pool_size,
         max_overflow=options.max_overflow,
         reserved_connections=options.reserved_connections,
+        operator_headroom=(
+            options.operator_headroom
+            if options.operator_headroom is not None
+            else DEFAULT_OPERATOR_HEADROOM
+        ),
         postgres_user=options.postgres_user,
         postgres_database=options.postgres_database,
     )
@@ -1782,6 +2644,12 @@ def _scope_note(mode: str) -> str:
     """Return the honest scope statement for one mode."""
     if mode == MODE_RENDERED:
         return _RENDER_SCOPE_NOTE
+    if mode == MODE_GUARDED:
+        return (
+            "Constructs the real Settings projection and exercises the application "
+            "factory for the production and staging tiers, each case in its own "
+            "clean subprocess with synthetic inputs. No deployment was inspected."
+        )
     if mode == MODE_RUNTIME:
         return (
             "The named owned project's actual containers were inspected read-only; "
@@ -1813,7 +2681,11 @@ def _build_report(
         "generated_at": _utc_stamp(now),
         "git_revision": revision,
         "scope": _scope_note(options.mode),
-        "redaction": _REDACTION_NOTE,
+        "redaction": (
+            _GUARDED_REDACTION_NOTE
+            if options.mode == MODE_GUARDED
+            else _REDACTION_NOTE
+        ),
         "checks": [
             {"id": check.id, "status": check.status, "detail": check.detail}
             for check in checks
@@ -1831,6 +2703,8 @@ def _run(
         checks, observations, evidence = _local_checks(repo_root)
     elif options.mode == MODE_RENDERED:
         checks, observations, evidence = _rendered_checks(repo_root, runner=runner)
+    elif options.mode == MODE_GUARDED:
+        checks, observations, evidence = _guarded_checks(options, runner=runner)
     else:
         checks, observations, evidence = _runtime_checks(options, runner=runner)
 

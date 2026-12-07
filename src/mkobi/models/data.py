@@ -54,10 +54,15 @@ __all__ = [
 # ceiling here while the route truncates the parsed values before logging.
 MAX_CLIENT_ERROR_FIELD_LENGTH = 32768
 
-# Declared-length ceiling for the whole inbound body (DP-11, option (c)): a
-# body that announces a Content-Length above this is refused before parsing.
-# A chunked request declares no length and is instead held by the parsed-value
-# bounds above.
+# Ceiling for the whole inbound body of the client-error report (DP-11,
+# option (c)). The scoped request-body admission middleware
+# (``mkobi.core.request_body_admission``) enforces it at the transport
+# boundary, before the application reads the body: a declared
+# ``Content-Length`` above this is refused outright, and a streamed/chunked
+# body that declares no length is aborted while the read is in progress once
+# the delivered bytes exceed it. Both happen before Pydantic model validation
+# and before the route handler runs. The parsed-value caps below are a separate
+# (Pydantic) boundary and still truncate rather than reject (VAL-07-009).
 MAX_CLIENT_ERROR_BODY_BYTES = 262144
 
 # The three fields the one first-party caller (``ErrorBoundary.tsx``) actually

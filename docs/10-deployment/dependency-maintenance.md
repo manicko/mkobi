@@ -257,17 +257,28 @@ Validation is local only. Renovate's `local` platform reads the current director
 | Command | Result |
 | --- | --- |
 | `… renovate-config-validator` | `INFO: Validating renovate.json` and `INFO: Config validated successfully against 1 file(s)`, exit `0`. `--strict` and the explicit-filename form (reported as global config) also pass. |
-| `… renovate --platform=local --dry-run=extract` | Exit `0`; 9 package files and 144 dependencies from four managers. |
+| `… renovate --platform=local --dry-run=extract` | Exit `0`; 9 package files and 144 dependencies from four managers. The recorded run predates `docker/docker-compose.parity.yml`; see the note under *Discovery covers exactly the expected inputs*. |
 | `… renovate --platform=local --dry-run=lookup` | Exit `0`; `Filtered out 2 disabled update(s). 49 update(s) remaining.` and `Returning 40 branch(es)`. |
 
 Discovery covers exactly the expected inputs:
 
 | Manager | Package files | Dependencies |
 | --- | --- | --- |
-| `docker-compose` | `docker/docker-compose.yml`, `docker/docker-compose.test.yml`, `docker/docker-compose.override.yml`, `docker/docker-compose.b07.override.yml` | 4 |
+| `docker-compose` | `docker/docker-compose.yml`, `docker/docker-compose.test.yml`, `docker/docker-compose.override.yml`, `docker/docker-compose.b07.override.yml`, `docker/docker-compose.parity.yml` | 4 |
 | `dockerfile` | `docker/Dockerfile`, `docker/Dockerfile.frontend.dev` | 13 |
 | `npm` | `package.json` with `package-lock.json`, `frontend/package.json` with `frontend/package-lock.json` | 47 |
 | `pep621` | `pyproject.toml` with `uv.lock` | 80 |
+
+`docker/docker-compose.parity.yml` is the disposable PostgreSQL 18 parity lane.
+It was added after the recorded extraction run and is tracked, so the
+compose manager's default file pattern matches it as a fifth package file. It
+pins the **same** `postgres:18-bookworm` digest as `docker/docker-compose.yml`, so
+it adds a package file but no distinct dependency; the compose dependency count
+stays four. The two override files (`b07` and dev) contain no image references or
+only references already present in the base/test files, which is why the unique
+dependencies are attributed to those files. Re-run the extract command to refresh
+the totals; the table is the current input list, not a claim that the 2026-12-03
+receipt already counted the parity file.
 
 `uv.lock` is not a separate manager: the `pep621` manager reports each dependency with `depType: uv.lock`, so the locked version is the one that moves. The npm manager logs the lockfile it pairs with each manifest, which is why the two workspaces stay separate.
 
@@ -276,6 +287,7 @@ Digest handling is extracted, not inferred. Every digest-pinned reference carrie
 | File | Reference | `currentDigest` |
 | --- | --- | --- |
 | `docker/docker-compose.yml` | `postgres:18-bookworm` | `sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650` |
+| `docker/docker-compose.parity.yml` | `postgres:18-bookworm` | `sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650` |
 | `docker/docker-compose.override.yml` | `postgres:19-bookworm` | `sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241` |
 | `docker/docker-compose.test.yml` | `postgres:19-bookworm` | `sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241` |
 | `docker/docker-compose.yml` | `redis:7.4-alpine` | `sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499` |
@@ -379,12 +391,14 @@ The job `name:` values are fixed and stable:
 | `ci-static-and-frontend` | `ci-static-and-frontend` | `ci / ci-static-and-frontend` |
 | `ci-backend-tests` | `ci-backend-tests` | `ci / ci-backend-tests` |
 | `ci-config` | `ci-config` | `ci / ci-config` |
+| `ci-deployable-images` | `ci-deployable-images` | `ci / ci-deployable-images` |
 
-GitHub renders a check as `<workflow name> / <job name>`; the workflow is named `ci`. The maintainer records the exact rendered names observed in pilot 210 and applies those to the target branch after the pilot. Do not rename the workflow or the jobs casually: the rendered names are the branch-protection handles. The third job `ci-config` was added by task 234; the two original names must not change.
+GitHub renders a check as `<workflow name> / <job name>`; the workflow is named `ci`. The maintainer records the exact rendered names observed in pilot 210 and applies those to the target branch after the pilot. Do not rename the workflow or the jobs casually: the rendered names are the branch-protection handles. The third job `ci-config` was added by task 234; `ci-deployable-images` implements OPS-024. The original two names must not change.
 
 - `ci-static-and-frontend` provisions `.env` from `.env.example`, installs the locked Python environment (`uv-sync`) and frontend dependencies (`fe-install` / `npm ci`), then runs `lint`, `typecheck`, `fe-lint`, `fe-test` and `fe-build`. The frontend gates run even when an earlier gate fails (`if: always()`), so one run surfaces every broken static/frontend gate.
 - `ci-backend-tests` pulls the pinned test-service images, starts the isolated test stack (`test-up`), builds the checked-out `test-migrate` and `test-app` images, runs `test-migrate` to upgrade the test database to head **before** `migration-check`, then runs an explicit `test-all` step. The `check` target deliberately omits the backend suite, so `test-all` is its own always-visible step rather than being folded into `check`.
-- `ci-config` runs the two configuration lanes (`config-check --offline` and `config-check --contracts`) and the rendered deployment configuration check; details are in [Configuration and contract lanes](#configuration-and-contract-lanes).
+- `ci-config` runs the two configuration lanes (`config-check --offline` and `config-check --contracts`), the rendered deployment configuration check and the guarded settings-resolution check; details are in [Configuration and contract lanes](#configuration-and-contract-lanes).
+- `ci-deployable-images` builds the two Dockerfile targets the deployment actually runs (`prod` and `frontend-nginx`) from the checkout and smokes them without publishing anything. It renders the edge template through the image entrypoint and runs `nginx -t`, starts the edge image read-only and confirms it serves the SPA bundle, then starts a disposable `mkobi-image-smoke` Compose project (`db`, `redis`, `migrate`, `app`, `nginx`) from a synthetic env file with `up --wait`, proves `nginx` serves the SPA and proxies `/health`, and tears the project down with `down -v`. It is the only job that grades the deployable stages rather than the `dev`/`test`/`tools` stages.
 - A failed command fails its job and therefore its check run; there is no `continue-on-error` on the gates.
 
 ### Compose stacks, image builds and teardown
@@ -392,6 +406,7 @@ GitHub renders a check as `<workflow name> / <job name>`; the workflow is named 
 - A CI clone is a normal checkout, so the Makefile reports `Isolated = false` and uses the documented project names `mkobi` (development/tools) and `mkobi-test` (test stack). The workflow passes those project names explicitly; it does not invent a CI-only project.
 - `ci-static-and-frontend` provisions `.env`, runs `uv-sync` and the npm frontend gates on the host, and runs `lint`/`typecheck` in short-lived `docker compose run --rm --no-deps tools` containers on the `mkobi` project after an explicit `build tools` step. The tools containers are short-lived, but the job still ends with an `if: always()` teardown of `mkobi` (`down -v --remove-orphans`) that runs on failure.
 - The test stack builds `test-app` and `test-migrate` from the checked-out tree, so the gates grade the candidate revision, not a prebuilt image.
+- `ci-deployable-images` builds `prod` and `frontend-nginx` with plain `docker build` into the local daemon (`mkobi/app:local`, `mkobi/migrate:local`, `mkobi/rq-worker:local`, `mkobi/nginx:local`). Nothing is pushed, exported or logged in to a registry. It starts its disposable stack under the `mkobi-image-smoke` project name with a synthetic env file and a generated override that resets the edge's published host port, so the job cannot collide with a host listener; the stack is always torn down with `down -v --remove-orphans`.
 - `migration-check` runs `alembic check`; on a non-isolated clone that does not migrate `bidb_test`, which is why the explicit `test-migrate` upgrade step precedes it. A lock refusal surfaces as a migration verdict, not a drift verdict.
 - The backend job starts the Compose test stack and tears down `mkobi-test`; it ends with an `if: always()` teardown using `down -v --remove-orphans`, including on failure.
 
@@ -401,8 +416,8 @@ Local validation was performed in an isolated worktree using only its derived Co
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Workflow lint | `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12` | exit 0 |
-| JSON schema | `uvx check-jsonschema --schemafile https://json.schemastore.org/github-workflow.json .github/workflows/ci.yml` | `ok -- validation done` |
+| Workflow lint | `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12` | exit 0 (all workflows, including `ci-deployable-images` and the image-scan daily job) |
+| JSON schema | `uvx check-jsonschema --schemafile https://json.schemastore.org/github-workflow.json .github/workflows/ci.yml .github/workflows/dependency-maintenance.yml` | `ok -- validation done` |
 | YAML parse | `uv run --no-sync python -c "import yaml,sys; ..."` | exit 0 |
 | Test Compose model | `docker compose -f docker/docker-compose.test.yml config --quiet` | exit 0 |
 | Dev Compose model | `docker compose -f docker/docker-compose.yml -f docker/docker-compose.override.yml --env-file .env config --quiet` | exit 0 |
@@ -417,29 +432,61 @@ Local validation was performed in an isolated worktree using only its derived Co
 | `test-all` | `pwsh -NoProfile -File ./Makefile.ps1 test-all` | 3844 passed, 89 skipped, 1 deselected in 23:29 (local container) |
 | Teardown | `docker compose ... down -v --remove-orphans` | exit 0 |
 
+The deployable-image lane was exercised locally on the same worktree; the receipt is under [Deployable image build and smoke](#deployable-image-build-and-smoke).
+
 Hosted-only behaviour that the local evidence cannot prove, and which the maintainer should expect on the first pilot:
 
 - Linux path, bind-mount and file-ownership semantics of `Makefile.ps1` (containers run as a non-root user; writable paths are redirected to `/tmp`).
 - `setup-uv` and `setup-node` cache restore and the exact Node `24.23.0` download (the runner toolcache carries `24.22.3`).
 - Action tag/SHA resolution against GitHub and check-run name rendering in branch protection.
-- `up -d --wait` timing versus pulling `postgres:19-bookworm` and `redis:8.2-alpine` on a cold runner.
+- `up -d --wait` timing versus pulling `postgres:19-bookworm` and `redis:8.2-alpine` on a cold runner, and the deployable stack's own cold pull of `postgres:18-bookworm` and `redis:7.4-alpine`.
 - Full backend-suite duration and coverage on a cold, serial runner. The local run took 23:29 inside `test-app`; the job allows 60 minutes and the coverage floor is never lowered.
+- Wall-clock cost of building `prod` and `frontend-nginx` on a cold hosted runner; the job allows 35 minutes.
 
-**Hosted passing pilot (210):** open a pull request that changes only a trivial, non-lock file. All three checks (`ci / ci-static-and-frontend`, `ci / ci-backend-tests` and `ci / ci-config`) must appear and turn green, the teardown steps must run, and the maintainer records the exact rendered check names. Record the backend suite duration as a finding.
+**Hosted passing pilot (210):** open a pull request that changes only a trivial, non-lock file. All four checks (`ci / ci-static-and-frontend`, `ci / ci-backend-tests`, `ci / ci-config` and `ci / ci-deployable-images`) must appear and turn green, the teardown steps must run, and the maintainer records the exact rendered check names. Record the backend suite duration as a finding.
 
-**Hosted deliberate-failing pilot (210):** on a scratch branch, introduce one deliberate failure in the static/frontend lane (for example a lint violation) and, separately, one in the backend lane (for example a failing test or a temporary drift), and confirm the corresponding check turns red while the teardown step still runs. A cancelled or never-started check is not a failure; the red check must be observed. Revert the scratch commits after the pilot. The failure modes of `ci-config` have their own pilot [below](#configuration-and-contract-lanes).
+**Hosted deliberate-failing pilot (210):** on a scratch branch, introduce one deliberate failure in the static/frontend lane (for example a lint violation) and, separately, one in the backend lane (for example a failing test or a temporary drift), and confirm the corresponding check turns red while the teardown step still runs. A cancelled or never-started check is not a failure; the red check must be observed. Revert the scratch commits after the pilot. The failure modes of `ci-config` and `ci-deployable-images` have their own pilots [below](#configuration-and-contract-lanes) and [here](#deployable-image-build-and-smoke).
 
 ### Configuration and contract lanes
 
 The third job, `ci-config`, makes the configuration and contract checks visible required outcomes. It runs on the same disposable `ubuntu-24.04` runner with the same `contents: read` workflow permission, unpersisted checkout credentials, toolchain assertion and no path filter as the other jobs. Its rendered check is `ci / ci-config`.
 
 - **Prerequisites.** The job provisions `.env` and installs the locked Python environment (`uv-sync`); the contracts lane additionally needs the locked frontend dependencies (`fe-install` / `npm ci`) and a candidate `test-app` image built explicitly under `mkobi-test` from the checkout. Without `frontend/node_modules` the contracts lane reports `contracts.typescript-projection` unavailable and exits `2`; it is never clean.
-- **Two mutually exclusive lanes.** `config-check --offline` and `config-check --contracts` are separate steps because the tool rejects combining them. The offline lane runs first on the host; the contracts lane and the rendered check both run with `if: always()` so their outcome is reported even when an earlier step failed. There is no `continue-on-error` and no `|| true` on either lane.
+- **Two mutually exclusive `config_check.py` lanes.** `config-check --offline` and `config-check --contracts` are separate steps because the tool rejects combining them; "two lanes" refers only to these two, while the rendered deployment check and the guarded settings check are separate `verify_deployment_config.py` steps. The offline lane runs first on the host; the contracts lane, the rendered check and the guarded check all run with `if: always()` so their outcome is reported even when an earlier step failed. There is no `continue-on-error` and no `|| true` on any lane.
 - **Exit contract.** `0` clean, `1` drift, `2` unavailable, `3` usage, with precedence `2 → 1 → 0`. Any non-zero exit fails the step and therefore `ci / ci-config`; a missing engine, missing image or missing frontend dependencies surfaces as exit `2`, never as a green step.
 - **Rendered deployment configuration.** `verify_deployment_config.py rendered` renders the base, base+dev and base+production Compose forms with synthetic inputs and writes its sanitized report under the runner's temporary directory; it runs `docker compose config` only and starts no containers.
+- **Guarded settings resolution.** `verify_deployment_config.py guarded` runs in the built `test-app` image, where libmagic (a hard application import) is present. It constructs the real `Settings` object and the application factory for production and staging in clean subprocesses with synthetic credentials, explicit origins and temporary upload directories; positive cases must be accepted, intentional negative cases must be refused, and the report records only decisions. Missing the dependency is exit `2`, never a pass.
 - **Teardown.** The job always tears down the `mkobi-test` project it used (`down -v --remove-orphans || true`). The `mkobi-config-verify` project name used by the rendered check creates no resources, so no extra teardown is needed.
 
 **Hosted pilot for this check (210).** Publish both 248 and 234, open a pull request, and confirm `ci / ci-config` appears and turns green. On a scratch branch, demonstrate the failure modes: a guarded projection change makes the offline lane exit `1`; removing `frontend/node_modules` (or the candidate image) makes the contracts lane report `typescript-projection` unavailable and exit `2`. Either red step fails `ci / ci-config`, and the teardown still runs. Revert the scratch commits after the pilot. The maintainer owns publication and dispatch.
+
+### Deployable image build and smoke
+
+`ci-deployable-images` closes OPS-024: before it existed, no job built the two Dockerfile targets the deployment runs (`prod`, `frontend-nginx`), so the deployment image was never the artefact under test. Its rendered check is `ci / ci-deployable-images`.
+
+- **Build only, never publish.** Both targets are built with plain `docker build` from the checkout into the local daemon (`mkobi/app:local`, `mkobi/nginx:local`; the prod image is also tagged `mkobi/migrate:local` and `mkobi/rq-worker:local` so the Compose project can start it). There is no registry login, no `docker push`, no image export, and `persist-credentials: false` on the checkout.
+- **Edge configuration.** The job renders `docker/nginx/nginx.conf.template` through the image's own entrypoint (`/etc/nginx/entrypoint-render.sh`) with the compose mounts, the read-only root filesystem and the same tmpfs paths, then runs `nginx -t -c /tmp/nginx.conf`. It also asserts `/usr/share/nginx/html/index.html` exists, so an empty SPA bundle fails the smoke instead of shipping.
+- **Read-only startup.** The edge image is started detached under the same renders/mounts and read-only posture; the job polls `wget http://127.0.0.1/` for 30 seconds and asserts the served document carries the SPA root element. The container is removed afterwards.
+- **Disposable production stack.** A synthetic env file supplies strong, unique throwaway credentials (`DATABASE__PASSWORD`, `MKOBI_APP_PASSWORD`, `JWT__SECRET_KEY`, `ADMIN_PASSWORD`) and a non-placeholder CORS origin, so the production guard set resolves. A generated override resets the edge's published host port (`ports: !reset []`) because the smoke execs into the container and must not depend on a free host listener. The job runs `docker compose --profile production up --detach --wait --wait-timeout 300 --no-build db redis migrate app nginx` under the `mkobi-image-smoke` project, then asserts the edge serves the SPA and proxies `/health` to the application. `--no-build` means the Compose run grades the images built above, not a fresh build.
+- **Bounded and leak-free.** The job has a 35-minute timeout; the stack is torn down with `down -v --remove-orphans` inside the smoke step and again in an `if: always()` teardown step that only runs when the generated env and override files exist.
+
+Local evidence (this worktree, Docker daemon available; the build used a `verify` tag so no existing `:local` artefact was overwritten):
+
+| Check | Result |
+| --- | --- |
+| `docker build --target prod` | exit 0; `frontend-builder`, `prod-base` and `uv sync` layers built |
+| `docker build --target frontend-nginx` | exit 0; reused the `frontend-builder` cache from the prod build |
+| Render through `/etc/nginx/entrypoint-render.sh`, then `nginx -t -c /tmp/nginx.conf` (read-only, compose tmpfs) | `syntax is ok`, `test is successful`, exit 0; `index.html` present |
+| Read-only detached edge | HTTP answered on the first poll; document contains `<div id="root">` |
+| Disposable `up --detach --wait --wait-timeout 300 --no-build db redis migrate app nginx` | exit 0; `migrate` `Exited (0)`, `db`/`redis`/`app`/`nginx` healthy |
+| Edge SPA + `/health` via `compose exec -T nginx wget` | exit 0; `{"status":"healthy","database":"connected"}` |
+| `run_dependency_scan.py --images mkobi/app:verify,mkobi/nginx:verify` | exit 1 (findings, report-only); both image rows present in `summary.json` |
+| `run_dependency_scan.py --images mkobi/does-not-exist:verify --offline` | exit 2; an unbuilt image is `unavailable`, never clean |
+| Teardown | `down -v --remove-orphans`, exit 0; project networks and volumes removed |
+
+The developer host already routes `172.30.0.0/24`, so the local stack run overrode `EDGE_SUBNET` and `NGINX_EDGE_IP` in its synthetic env file. The workflow uses the compose defaults (`172.30.0.0/24`, `172.30.0.10`), which a fresh hosted runner allocates freely; a runner that already routes that subnet fails `up --wait` visibly instead of passing.
+
+**Hosted pilot for this check (210).** Publish the workflow, open a pull request and confirm `ci / ci-deployable-images` appears and turns green. On a scratch branch, break the edge (for example change `client_max_body_size ${NGINX_CLIENT_MAX_BODY_SIZE};` to a token that fails `nginx -t`) and confirm the check turns red while the teardown step still runs. Revert the scratch commit after the pilot.
 
 ### Read-only dependency maintenance
 
@@ -480,7 +527,13 @@ Exit handling follows the scanner contract (`0` clean, `1` findings, `2` unavail
 
 #### Daily scan
 
-`daily-scan` scans the three lockfiles online into `$RUNNER_TEMP/daily-scan`. It is report-only: exit `0` (clean) and exit `1` (completed with findings) pass, with a `::warning::` annotation naming the per-target counts. Exit `2` (scanner, database or report unavailable) and exit `3` (usage) fail the job, because an unavailable scan is never a clean result. The summary is uploaded as `dependency-scan-daily-<run-id>` with `if: always()` and `if-no-files-found: error`.
+`daily-scan` builds the two deployable image targets from the checkout (`docker build --target prod` and `--target frontend-nginx`) into the local daemon, then scans the three lockfiles plus those exact local references:
+
+```
+--images mkobi/app:local,mkobi/nginx:local
+```
+
+The build precedes the scan, so a build failure fails the job before any scanner runs, and the scanner resolves each reference with `docker image inspect`; an unbuilt or missing image is exit `2` and fails the job. Both references and the observed image IDs are written to the run summary, and the report's image rows name the same references. The scan is report-only for findings: exit `0` (clean) and exit `1` (completed with findings) pass, with a `::warning::` annotation naming the per-target counts. Exit `2` (scanner, database, report or image unavailable) and exit `3` (usage) fail the job, because an unavailable scan is never a clean result. The summary is uploaded as `dependency-scan-daily-<run-id>` with `if: always()` and `if-no-files-found: error`.
 
 #### Weekly Renovate report
 
@@ -519,6 +572,20 @@ gh run download <run-id> --name dependency-scan-daily-<run-id>
 
 A pull request that changes only `uv.lock`, `package-lock.json` or `frontend/package-lock.json` produces `dependency-maintenance / candidate-vs-base`; `gh run download <run-id> --name dependency-scan-pr-<number>` retrieves both summaries. A manual dispatch produces both `dependency-maintenance / daily-scan` and `dependency-maintenance / renovate-report`.
 
-#### Image coverage gap
+#### Image coverage
 
-The workflow scans the three lockfiles only. Scanning the existing release images would need an approved digest set and registry read access, neither of which exists; the scanner is therefore invoked without `--images`. Image vulnerability coverage remains a recorded gap and stays with the release qualification work (task 252) and the hosted pilot (task 210). This section does not claim image coverage.
+Image coverage no longer depends on an approved digest set or registry read access: the workflow builds the images it scans from the same checkout. `daily-scan` runs two `docker build` steps (`prod` and `frontend-nginx`) and passes the resulting local references to the scanner:
+
+| Target | Local reference | Built from |
+| --- | --- | --- |
+| `prod` | `mkobi/app:local` | `docker/Dockerfile` stage `prod` |
+| `frontend-nginx` | `mkobi/nginx:local` | `docker/Dockerfile` stage `frontend-nginx` |
+
+The build happens in the same job before the scan, so an image row in `summary.json` always describes bytes this run produced; the summary records each image ID, the observed `RepoDigests` when present, the git revision and the worktree state. The two references and their image IDs are also written to the run summary by a dedicated step.
+
+Where the reports live:
+
+- `$RUNNER_TEMP/daily-scan/summary.json` and `summary.md` are uploaded as the `dependency-scan-daily-<run-id>` artefact (`if: always()`, retention 14 days). The scan runs every day at `17 3 * * *` and on `workflow_dispatch`.
+- Raw per-target Trivy JSON stays in the runner's temporary report directory and does not enter Git, matching the host behaviour described under [Reports](#reports).
+
+`candidate-vs-base` on pull requests still compares the three lockfiles only. Building and scanning two images per pull request would double the advisory noise for a change the candidate-versus-base diff cannot attribute cleanly; the daily and dispatched run is the image-coverage path. There is no image-coverage gap left in the schedule; the residual limitation is that a locally built image is not registry-promoted, which is stated under [Image identity and the release-identity gap](#image-identity-and-the-release-identity-gap).

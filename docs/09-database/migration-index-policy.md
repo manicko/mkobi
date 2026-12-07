@@ -242,6 +242,14 @@ Notes on the copy-pasteable form:
 
 ---
 
+### 2.3 Revision numbering: the reserved `000000000004`
+
+The chain's revision ids are not contiguous: `000000000004` is deliberately unused. It is reserved for an unmerged candidate revision, and the cascade revision that would otherwise have taken that id was renumbered to `000000000005` in commit `9e4d5690` so the reservation stays free. It must not be minted.
+
+The operative rule for a new revision is to resolve the next free id from the committed chain with `uv run alembic heads`, never from a guessed literal and never from the reserved `000000000004`. The next revision takes the successor of the current head; when the head is `000000000006`, that id is `000000000007`.
+
+---
+
 ## 3. The half-migration hazard
 
 A migration body is not atomic across every revision in this chain. When a
@@ -306,7 +314,7 @@ surface as drift. The one index not declared by a model is
 application schema.
 
 The measured census — 15 base tables, 14 application tables, 16 foreign-key
-constraints, 9 PostgreSQL ENUM types, 46 indexes — is recorded in
+constraints, 9 PostgreSQL ENUM types, 47 indexes — is recorded in
 [Database Indexes](./indexes.md#modelchain-index-census).
 
 The drift assertion is still mandatory before every landing, not because it is
@@ -461,9 +469,127 @@ Rehearse on the disposable database from section 2, never on a shared one:
 
 ---
 
-## 7. Canonical account identities and a no-op downgrade (`000000000007`)
+## 7. Deferred: retiring the stored `range` type (`C14-17`)
 
-Revision `000000000007` is a **data-only** rewrite of `users.email` and
+The retired `range` member of `FilterType` and the live `filter_type` PostgreSQL label are **inert but still present**. Their removal is deferred out of this release and assigned to `C14-17`: nothing in the current release executes it, opens a migration, or changes a stored row. This section records the gate a later release must pass first.
+
+### 7.1 Read-only inventory (run first)
+
+Before any decision, take a read-only inventory of what a removal would have to move:
+
+```sql
+-- How many filters of each type are stored, and how many are `range`?
+SELECT type, count(*) FROM filters GROUP BY type;
+-- Which dashboards bind a `range` filter?
+SELECT df.dashboard_id, df.filter_id
+  FROM dashboard_filters df
+  JOIN filters f ON f.id = df.filter_id
+ WHERE f.type = 'range';
+```
+
+Also enumerate any config or option values a `range` filter carries through the supported store, so the disposition covers the whole footprint and not only the `filters.type` column.
+
+### 7.2 Sign-off and the populated-deployment risk
+
+Removing a stored enum label needs either a PostgreSQL enum narrowing (a type rebuild) or a deliberately retained inert label. A populated deployment whose inventory still holds `range` rows may therefore **refuse** the removal until those rows are disposed of. The decision requires the Product Owner and the database owner, and it is taken outside a migration.
+
+### 7.3 Eventual sequence (a later release)
+
+1. An approved data disposition for the inventoried `range` rows (delete, retype, or keep).
+2. PostgreSQL enum narrowing, or a retained inert label when narrowing is unsafe.
+3. Remove `FilterType.RANGE` and the transitional read/UI paths, with the OpenAPI update in the same change.
+
+### 7.4 Coordination points
+
+- [Plan 16 — chart-presentation contract](../../.ai/plans/postaudit/dashboard-chart-performance/16-chart-presentation-contract-remediation-plan.md) owns the canonical filter binding.
+- [Plan 13 — client tier](../../.ai/plans/postaudit/dashboard-chart-performance/13-client-tier-remediation-plan.md) owns the compatibility tests.
+
+Until that release lands the member must stay: a stored `range` row still has to round-trip through `FilterType` on the read path, and deleting the label would make the read model assert something the database still allows. The full retirement note lives in [Enums](./enums.md).
+
+---
+
+## 8. The ingestion paging index (`000000000007`)
+
+Revision `000000000007` adds the managed-batch paging access path — a plain
+composite B-tree over `updated_at` and `id`, named `ix_ingestion_paging`. Both
+reconciler keyset sweeps (`IngestionBatchRepository.recovery_candidates` and
+`.cleanup_candidates`) filter a page and order it by `(updated_at, id)`, carrying
+the previous page's last pair as the cursor, so this is the ordered access path
+neither the chain nor the model provided before.
+
+Shape (per 1.3): the revision runs in-transaction and issues
+`CREATE INDEX IF NOT EXISTS`. It never issues the concurrent form (1.1-1.2). It is
+a **state no-op** when the valid index already exists.
+
+### 8.1 Populated deployment: build out of band first
+
+A non-concurrent build on the populated `ingestion_batches` takes a **table-wide
+write lock for the whole build** (1.4). On a populated deployment build the index
+out of band against the live database, outside Alembic, then land the revision
+(a no-op):
+
+```sql
+-- Out of band against the populated database, outside any transaction block:
+CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_ingestion_paging
+  ON ingestion_batches (updated_at, id);
+```
+
+Then assert no model/schema drift:
+
+```powershell
+.\Makefile.ps1 migration-check
+```
+
+The reverse is also out of band:
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS ix_ingestion_paging;
+```
+
+### 8.2 Populated table with the index absent or INVALID: the revision refuses
+
+If an operator skips 8.1 and runs the revision against a populated table, the
+revision **does not build under lock and does not accept an INVALID index**: it
+raises the typed `PagingIndexRequiresOutOfBandBuild` error whose message names
+the exact statement in 8.1. Its probe:
+
+```sql
+SELECT to_regclass('ix_ingestion_paging');
+SELECT i.indisvalid, i.indisready FROM pg_index i
+  JOIN pg_class c ON c.oid = i.indexrelid
+ WHERE c.relname = 'ix_ingestion_paging';
+```
+
+### 8.3 Invalid-index retry (interrupted concurrent build)
+
+An interrupted `CREATE INDEX CONCURRENTLY` leaves the named index with
+`indisvalid = false` (the fingerprint in section 3). The revision refuses that
+state. The retry lives in the operator path — **never accept an invalid index**:
+
+1. Probe `indisvalid` / `indisready` (8.2). Accept only when **both are true**.
+2. Index absent → build with 8.1.
+3. Index present and `indisvalid IS FALSE` → `DROP INDEX CONCURRENTLY IF EXISTS
+   ix_ingestion_paging`, then rebuild with 8.1.
+4. Re-probe; only `indisvalid IS TRUE AND indisready IS TRUE` is acceptance. Then
+   land the revision (`.\Makefile.ps1 migration-check`).
+
+---
+
+## 9. The rollback floor while `scatter` graphs exist
+
+Revision `000000000001` added the `scatter` label to the `graph_type` enum. PostgreSQL cannot remove an enum label in place, so the reverse of that revision can only move the stamp: the label is retained. The chain's rollback floor is therefore `000000000001` while any row still uses the label.
+
+`000000000001`'s `downgrade` takes `ACCESS EXCLUSIVE` on `graphs`, probes `SELECT count(*) FROM graphs WHERE type = 'scatter'`, and raises a revision-local `IncompatibleDowngradeRefused` **before any reversing statement** when the count is not zero. The migration transaction then rolls back, so the stamp and every object are unchanged and the process exits non-zero. The refusal is covered by that transaction because `alembic/env.py` commits the lock-acquisition transaction before `run_sync`, so a Python-level refusal rolls back every earlier reverse.
+
+- `alembic downgrade base` fails while a `graphs.type = 'scatter'` row exists and succeeds when none does. Target `base`, not revision `000000000000`: targeting the baseline stops above it and leaves the baseline schema in place.
+- The remedy is a deliberate data decision taken outside a migration: delete or retype the scatter graphs, then downgrade. The refusal does not do it for the operator, and nothing is truncated or deleted.
+- Offline `alembic downgrade ... --sql` rendering stays available and renders the stamp-only reverse: the guard returns without probing, and Alembic still emits its `UPDATE alembic_version`.
+
+---
+
+## 10. Canonical account identities and a no-op downgrade (`000000000008`)
+
+Revision `000000000008` is a **data-only** rewrite of `users.email` and
 `registration_requests.email`. It creates no table, column, constraint or index;
 it only rewrites stored values to the one canonical account identity the
 canonicalizing application writers use (strip surrounding whitespace, lower-case
@@ -472,7 +598,7 @@ the validated address, so `EmailStr`'s punycode normalization cannot leave a
 second identity behind; the revision never imports the application function and
 never uses SQL `lower()`, whose collation is not guaranteed to match Python.
 
-### 7.1 Read-only preflight before any `UPDATE`
+### 10.1 Read-only preflight before any `UPDATE`
 
 `upgrade` first takes `SHARE ROW EXCLUSIVE` on both tables (blocking concurrent
 writes for the migration transaction) and reads every `(id, email)` row. It then
@@ -485,53 +611,54 @@ plans the rewrite and refuses, before writing anything, when:
 
 The refusal names the offending **row identifiers only**, never the addresses,
 and states that no rows were written. The migration transaction rolls back, so
-`alembic_version` stays at `000000000006` and every row is untouched. Operators
+`alembic_version` stays at `000000000007` and every row is untouched. Operators
 resolve collisions with the account owners and correct invalid legacy addresses,
 then re-run.
 
-### 7.2 Coordinated window
+### 10.2 Coordinated window
 
 Apply the revision **together with** the canonicalizing writers (B11) and
 exclude old writers for the window. An old writer could insert a non-canonical
 address after the preflight read. The table lock closes the gap inside the
 migration, but it does not replace the deployment rule.
 
-### 7.3 Downgrade is an explicit no-op
+### 10.3 Downgrade is an explicit no-op
 
 Original case cannot be reconstructed from canonical values, so `downgrade`
 changes nothing: it does not attempt a lossy "restore". `alembic downgrade`
-moves the version marker back to `000000000006` while the data stays canonical,
+moves the version marker back to `000000000007` while the data stays canonical,
 which the canonicalizing writers read correctly. Restoring the pre-revision
 values requires the **case-preserving backup** taken before the upgrade.
 
-### 7.4 Rehearsal shape
+### 10.4 Rehearsal shape
 
 1. Take the backup before the upgrade and confirm it preserves original case.
 2. Rehearse on a disposable database from section 2: seed mixed-case rows in both
-   tables, upgrade to `000000000007`, and verify the values are canonical while
+   tables, upgrade to `000000000008`, and verify the values are canonical while
    ids, hashes, roles, foreign keys and registration history are unchanged.
 3. Seed a case-variant collision (or an invalid address) on a fresh scratch
    database and verify the upgrade aborts with the named refusal, zero rows
-   written and `alembic_version` still at `000000000006`.
+   written and `alembic_version` still at `000000000007`.
 4. Drop the scratch database and run `.\Makefile.ps1 migration-check`.
 
-### 7.5 Linearization (plan 14)
+### 10.5 Linearization (plan 14)
 
-`000000000007` descends from `000000000006` and becomes the single head.
-The schema-migrations worktree's revision must set
-`down_revision = "000000000007"` (or an explicitly agreed linear order) and must
-not author a sibling head from `000000000006`; that owner also rehearses the
-combined chain. Revision `000000000004` stays reserved and untouched. No
-functional index is added for either identity column: the existing byte-exact
-unique indexes over canonical values remain the concurrency guard.
+The merged chain is `... → 000000000006 → 000000000007 (plan 14 ingestion paging
+index) → 000000000008 (identity)`. `000000000007` is the plan-14 paging-index
+revision `ix_ingestion_paging` authored against the integrated head; the identity
+revision lands **after** it as `000000000008` with
+`down_revision = "000000000007"` and becomes the single head. Revision
+`000000000004` stays reserved and untouched. No functional index is added for
+either identity column: the existing byte-exact unique indexes over canonical
+values remain the concurrency guard.
 
-### 7.6 Transitional read-only lookup fallback
+### 10.6 Transitional read-only lookup fallback
 
 Canonical writes and canonical lookups are the rule. Every identity writer
 stores the canonical address, and every lookup compares the canonical value
 **exactly** first, using the existing byte-exact unique index. A read-only
 case-insensitive fallback exists **only** to resolve a row written before the
-canonical writers and before revision `000000000007` reached that database: the
+canonical writers and before revision `000000000008` reached that database: the
 same second statement, in the two user lookups and the registration-request
 lookup, matches `lower(email)` against the canonical value.
 
@@ -543,7 +670,7 @@ lookup, matches `lower(email)` against the canonical value.
   nevertheless present, the lookup **refuses to choose arbitrarily**, logs the
   ambiguity and resolves to no account.
 - It is a **transitional** rule, not a permanent lookup contract: it stays only
-  until the `000000000007` migration is universal across the deployment, then it
+  until the `000000000008` migration is universal across the deployment, then it
   must be removed or explicitly retained under one stated lookup rule.
 
 ---

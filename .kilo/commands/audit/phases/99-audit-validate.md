@@ -30,10 +30,11 @@ their stated provenance must be re-derived here, not inherited. The seam check �
 input's own declared scope — is this phase's, and no other phase performs it. The drift gate that would
 have caught a claim's drift before its report was written is 08's; this phase adjudicates the claim as
 filed. The findings-template contract is now the artefact under validation rather than a path that resolves
-to nothing: its six front-matter fields, its six per-finding fields, its rule that the zone be the block
-title quoted verbatim, and its reserved empty-state string are each in scope; and because it enumerates no
-finding-ID prefixes, the namespace ruling rests on the phases' own declarations paired with the template's
-front-matter `phase:` value.
+to nothing: its seven front-matter fields, its twelve per-finding fields (including the explicit
+`**Zone:**` field), its rule that each finding's `Disambiguator` token occur inside its primary
+anchor's named symbol, its rule that the zone be the block title quoted verbatim, and its reserved
+empty-state string are each in scope; and because it enumerates no finding-ID prefixes, the namespace
+ruling rests on the phases' own declarations paired with the template's front-matter `phase:` value.
 
 An input report and the validated report derived from it are deliberately different artefacts: different namespaces, different
 disposition vocabulary, and a re-grade recorded rather than applied silently. That difference is the product of this phase and is
@@ -52,10 +53,12 @@ never recorded as confirmed.
 
 *Confirm or refute the claim from the executing path alone. Ignore the quoted snippet, the comment and the line anchor. Does the path still do what
 the claim says, at the location it says, after the drift? Resolve every location reference mechanically first — a reference into lines that do not
-exist is a wrong approval by default, not a formatting slip. A comment, docstring or runbook line that contradicts the executing path is itself a
+exist is a wrong approval by default, not a formatting slip. Resolve the primary anchor to its named symbol and require the finding's
+`Disambiguator` token to occur inside that symbol; a nested or function-local symbol must be written `enclosing_symbol.nested_name`, and a token
+that resolves nowhere inside the primary anchor is a template-contract defect, not a formatting slip. A comment, docstring or runbook line that contradicts the executing path is itself a
 finding, never a source of truth; so is the asserted cause, which can be false while the finding it supports survives. The drift gate that would have
 caught the drift before the report was written is 08's; adjudicating the claim as filed is this block's.*
-Evidence: per finding — the executing path, whether the anchor resolved, the claim tested on its own terms, and the asserted cause tested separately.
+Evidence: per finding — the executing path, whether the anchor and its disambiguator resolved, the claim tested on its own terms, and the asserted cause tested separately.
 
 ### 2. The Vacuous-Control Angle, and Its Bindings: Does It Exist, What Scope Does It Declare, What Did It Examine
 
@@ -123,14 +126,16 @@ provenance claim that could not be reproduced.
 ### 8. The Shared Findings Template as a Controlled Artefact
 
 *Inventory the mandates the shared template carries and establish whether each survives into the reports written under it. The template this phase
-produces against is itself under validation, and it resolves. The front-matter fields a report must set and whether each is present and honest; the
-fields every finding must carry and whether any is omitted or renamed; the rule that the zone be the block title quoted verbatim and whether any
-finding's zone is a paraphrase or absent; the reserved empty-state string and whether any report both omits it and pads a summary in its place; and
-the sections the template treats as required against those the reports actually carry. It enumerates no finding-ID prefixes, so the namespace ruling
-rests on the front-matter phase value paired with the prefix, which is the preceding block's. Record the defects — never repair the template from
-inside a per-phase run.*
-Evidence: per mandated element — present, omitted, or renamed across the reports written under it; one finding whose zone is not the block title
-quoted verbatim; one report whose front matter states a phase other than the phase that wrote it; each defect recorded, not edited.
+produces against is itself under validation, and it resolves. The seven front-matter fields a report must set and whether each is present and honest;
+the twelve per-finding fields every finding must carry — including the explicit `**Zone:**` field — and whether any is omitted or renamed; each
+finding's `Disambiguator` occurring inside its primary anchor's named symbol, with a nested or function-local symbol written
+`enclosing_symbol.nested_name`; the rule that the zone be the block title quoted verbatim and whether any finding's zone is a paraphrase or absent;
+the reserved empty-state string and whether any report both omits it and pads a summary in its place; and the sections the template treats as required
+against those the reports actually carry. It enumerates no finding-ID prefixes, so the namespace ruling rests on the front-matter phase value paired
+with the prefix, which is the preceding block's. Record the defects — never repair the template from inside a per-phase run.*
+Evidence: per mandated element — present, omitted, or renamed across the reports written under it; one finding whose disambiguator does not occur inside
+its primary anchor; one finding whose zone is not the block title quoted verbatim; one report whose front matter states a phase other than the phase
+that wrote it; each defect recorded, not edited.
 
 ### 9. Does the Input Rest on its Own Declared Blocks and Evidence Fields
 
@@ -185,7 +190,7 @@ An empty band is a valid outcome — do not populate it with a hypothetical, and
 ## Report Output
 
 - Findings path: `.ai/audit/99-validation/{NN}-{phase-name}-validated-findings.md` — one validated report per phase, carrying the audited phase's own prefix and identifiers; the directory is created by this run, and the deliberate divergence between this phase's file stem and its output directory is recorded here so a later run does not correct it
-- Template: `.ai/audit/templates/audit-findings.md` — follow it for front matter (with `phase:` set to the audited phase and `executor: validator`), summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
+- Template: `.codex/templates/audit-findings.md` — follow it for front matter (with `phase:` set to the audited phase and `executor: validator`), summary, findings, distribution, cross-finding analysis, roadmap, rollout safety, appendices
 - Finding-ID prefix: the audited phase's own prefix, preserved. Validation-level findings discovered *during* validation use `VAL-` and occupy a separate section — never interleaved into the findings table, because the two would share a `Severity` column carrying two different scales. Re-derive the audited phase's prefix from that phase's own declaration; check for a collision before minting an identifier; report the collision rather than creating a second namespace
 - Incremental append, ≤100 lines per pass — never write the entire report in a single call
 - `problems-only: true` — suppress commentary about the validation itself, **not** dispositions; every disposition is a deliverable row, and a confirmed finding still carries one

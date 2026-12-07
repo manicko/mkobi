@@ -7,7 +7,7 @@ No database persistence - errors are logged for monitoring.
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Request, status
 
 from mkobi.api.schemas.responses import auth_public_responses
 from mkobi.config import get_config
@@ -15,7 +15,6 @@ from mkobi.core import redis_client
 from mkobi.core.security import AsyncRateLimiter
 from mkobi.models.data import (
     CLIENT_ERROR_STACKED_FIELD_NAMES,
-    MAX_CLIENT_ERROR_BODY_BYTES,
     MAX_CLIENT_ERROR_FIELD_LENGTH,
     ClientErrorPayload,
 )
@@ -25,29 +24,6 @@ from mkobi.utils.exceptions import AppException
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/client-errors", tags=["client-errors"])
-
-
-async def enforce_declared_content_length(request: Request) -> None:
-    """Reject a body that *declares* a Content-Length above the ceiling.
-
-    DP-11, option (c), first half. This runs as a dependency, ahead of the
-    model validation that would otherwise reject an over-long value with 422,
-    so a request that merely announces an oversized body is refused with 413.
-    A chunked request declares no length and passes here; the parsed-value bound
-    in ``report_client_error`` is what holds it.
-    """
-    declared_length = request.headers.get("content-length")
-    if declared_length is None:
-        return
-    try:
-        declared_bytes = int(declared_length)
-    except ValueError:
-        return
-    if declared_bytes > MAX_CLIENT_ERROR_BODY_BYTES:
-        raise AppException(
-            code=ErrorCode.FILE_TOO_LARGE,
-            detail="Client error report exceeds the maximum allowed size",
-        )
 
 
 def _bounded(value: str, *, name: str, truncated: dict[str, int]) -> str:
@@ -84,7 +60,6 @@ def _bounded_error(error: dict[str, Any], *, truncated: dict[str, int]) -> dict[
     summary="Report client-side error",
     description="Accepts client error details for logging. No authentication required.",
     responses=auth_public_responses,
-    dependencies=[Depends(enforce_declared_content_length)],
 )
 async def report_client_error(payload: ClientErrorPayload, request: Request) -> None:
     """Report client-side error.

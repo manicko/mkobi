@@ -259,7 +259,9 @@ export function DashboardForm() {
 |------|-------------|-------------|
 | `INTERNAL_ERROR` | 500 | Internal server error |
 | `SERVICE_UNAVAILABLE` | 503 | Service unavailable |
+| `INSUFFICIENT_STORAGE` | 507 | Insufficient storage |
 | `RATE_LIMIT_EXCEEDED` | 429 | Rate limit exceeded |
+| `METHOD_NOT_ALLOWED` | 405 | Method not allowed (known route, unsupported method; the `Allow` header is preserved) |
 
 ### Authentication Errors
 
@@ -317,6 +319,7 @@ export function DashboardForm() {
 | `DUPLICATE_RESOURCE` | 409 | Duplicate resource |
 | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | 409 | Dashboard data requires reupload (retained data incompatible with definition) |
 | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | 409 | Dashboard generation changed (stale client expected generation) |
+| `DASHBOARD_PACKAGE_QUERY_REQUIRED` | 409 | Managed dashboard requires package query |
 
 ### Processing Errors
 
@@ -325,6 +328,7 @@ export function DashboardForm() {
 | `PROCESSING_FAILED` | 500 | Processing failed |
 | `PROCESSING_EMPTY_SELECTION` | 500 | No aggregates produced |
 | `PROCESSING_IN_PROGRESS` | 500 | Processing in progress |
+| `INVALID_TRANSITION` | 400 | Invalid state transition |
 
 ## Migration Guide: HTTPException → AppException
 

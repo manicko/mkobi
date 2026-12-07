@@ -790,7 +790,7 @@ leave it **retained** for the next reader.
   (`/dashboard/<retained V1 id>`), `unmanaged` (`/dashboard/<unmanaged id>`) — plus
   `shell` (the same URL as `owned`) and `api` (the `/api/v1` prefix, which serves no
   document of its own);
-- `bundle` — the candidate bundle's `sha256`, file count, origin and SPA mount;
+- `bundle` — the candidate bundle's `sha256`, file count, origin and the `spa_mount` directory it is served from;
 - `lifetime` — `started_at`, `expires_at`, `lifetime_minutes`, `clock: UTC`,
   `teardown_due` and `project`. `expires_at` is always `started_at + lifetime_minutes`
   and is refused if it is not;

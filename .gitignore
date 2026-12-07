@@ -166,7 +166,17 @@ activemq-data/
 # Docker environment templates (keep in repository for reference)
 !.env.example
 !docker/.env.development
-!docker/.env.production
+# The live production env file is an operator artifact and stays out of version
+# control. Only the tracked docker/.env.production.example placeholder is
+# committed; operators copy it to this anchored live path and fill it there.
+/docker/.env.production
+# Rotated runtime logs (app.json.log.1, .2, ...) and the generated log directory
+*.log.*
+data/logs/
+# Operator-supplied TLS material for the production edge (OPS-019). The default
+# compose mount paths live here, so a certificate or private key dropped in the
+# working tree can never be committed by accident.
+docker/nginx/tls/
 # MCP server config - local copy of .env for Docker Desktop Windows compatibility
 .ai/mcp/.env
 .envrc

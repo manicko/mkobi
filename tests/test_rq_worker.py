@@ -487,6 +487,40 @@ class TestCheckWorkerRegistered:
 
         assert check_worker_registered() is False
 
+    def test_fresh_worker_on_a_different_queue_is_not_healthy(self, mocker):
+        """A live worker on another queue must not satisfy the probe.
+
+        The global ``rq:workers`` set still contains that worker, which is why
+        the probe reads the per-queue ``rq:workers:<queue>`` set instead. This
+        is the wrong-queue case: the broker is healthy and a worker is alive,
+        but no worker consumes the configured queue.
+        """
+        mock_connection = MagicMock()
+        mock_connection.smembers.side_effect = lambda key: (
+            {b"rq:worker:abc"} if key == "rq:workers" else set()
+        )
+        mock_connection.hget.return_value = self._heartbeat(age_seconds=0).encode()
+        mocker.patch(
+            "mkobi.rq_worker_wrapper.redis.Redis.from_url",
+            return_value=mock_connection,
+        )
+
+        assert check_worker_registered() is False
+
+    def test_probe_reads_the_configured_queue_registry(self, mocker):
+        """The probe queries the per-queue set, not the global registry."""
+        from mkobi.core.task_queue import DEFAULT_QUEUE_NAME
+
+        mock_connection = self._patch_connection(
+            mocker,
+            {"rq:worker:abc": {"last_heartbeat": self._heartbeat(age_seconds=0)}},
+        )
+
+        assert check_worker_registered() is True
+        mock_connection.smembers.assert_called_once_with(
+            f"rq:workers:{DEFAULT_QUEUE_NAME}"
+        )
+
     def test_registry_member_with_fresh_heartbeat_is_healthy(self, mocker):
         """Regression: the real observed hash shape must pass the check.
 

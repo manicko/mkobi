@@ -58,7 +58,7 @@ these locally with `docker compose ... config --services`.
 |------------|---------------------|
 | Base file only | `db`, `migrate`, `app`, `redis`, `rq-worker` |
 | Base + `docker-compose.override.yml` (development) | `db`, `migrate`, `app`, `frontend`, `redis`, `rq-worker` |
-| Base + `--profile production` | `db`, `migrate`, `app`, `nginx`, `redis`, `rq-worker` |
+| Base + `--profile production` | `db`, `migrate`, `app`, `nginx`, `queue-metrics`, `redis`, `rq-worker` |
 | Base + `--profile ci` (+ dev override) | `db`, `migrate`, `app`, `frontend`, `redis`, `rq-worker`, `tools` |
 | `docker-compose.test.yml` | `test-db`, `test-migrate`, `test-app`, `test-redis` |
 
@@ -67,7 +67,8 @@ Two consequences cause most of the confusion in this area:
 - **`frontend` is defined only in the development override.** A base-file-only
   invocation never starts it, because no profile enables it — there is no
   `frontend` profile. Add `-f docker/docker-compose.override.yml` to reach it.
-- **Profile-gated services: `nginx` (`production`) and `tools` (`ci`).**
+- **Profile-gated services: `nginx` and `queue-metrics` (`production`), and
+  `tools` (`ci`).**
   `redis`, `rq-worker`, `app`, `migrate` and `db` are unconditional and start with
   the base file whether or not a profile is passed. `tools` is a one-shot runner
   (lint / format / typecheck); keeping it on a `ci` profile stops `docker compose
@@ -89,7 +90,8 @@ exits 0. `app` depends on it with `condition: service_completed_successfully`.
 | `rq-worker` | `docker/Dockerfile` (`prod`) | Background processing: uploads, aggregation | — |
 | `frontend` | `docker/Dockerfile.frontend.dev` | Vite dev server with HMR | — (override only) |
 | `tools` | `docker/Dockerfile` (`dev`) | Credential-free lint / format / typecheck runner | `ci` |
-| `nginx` | `nginx:1.30.8-alpine` | Production reverse proxy | `production` |
+| `queue-metrics` | `mkobi/app:${IMAGE_TAG:-local}` | Internal Prometheus-format queue exporter (`python -m mkobi.queue_exporter`), container port `9101`, no published port | `production` |
+| `nginx` | `mkobi/nginx:${IMAGE_TAG:-local}` (built from the `frontend-nginx` stage over `nginx:1.30.8-alpine`) | Production reverse proxy terminating TLS and serving the SPA bundle from its image | `production` |
 
 The test project mirrors this with a `test-` prefix on the same images: `test-db`,
 `test-redis`, `test-migrate`, `test-app`. Which pin each file selects is owned by
@@ -161,7 +163,12 @@ SIGBUS fault described under Troubleshooting.
 
 ### Networks
 
-- `mkobi` project: `mkobi_default` (bridge)
+- `mkobi` project: `mkobi_default` (bridge) for the application services (the
+  `ci`-profile `tools` runner uses `network_mode: none`), plus `mkobi_edge`
+  (bridge, fixed subnet `172.30.0.0/24` by default) for the forwarded-header
+  trust boundary. Only `app` and the production `nginx` join `edge`; the
+  development override pins the dev `app` to `default` only, so the fixed edge
+  subnet is not created on a developer machine.
 - `mkobi-test` project: `test_network` (bridge), isolated from the dev stack
 
 ### Readiness and Start Order
@@ -349,8 +356,8 @@ docker compose -p mkobi --env-file .env \
   -f docker/docker-compose.yml --profile production up -d
 ```
 
-The `production` profile adds exactly one service, `nginx`. `redis` and
-`rq-worker` are not profile-gated and are already part of the base stack.
+The `production` profile adds two services, `nginx` and `queue-metrics`. `redis`
+and `rq-worker` are not profile-gated and are already part of the base stack.
 
 The `app` service build target is `${DOCKER_TARGET:-prod}`. Set `DOCKER_TARGET` in the
 shell environment to build a different stage — the shell wins over `--env-file`:
@@ -527,15 +534,29 @@ The switch is a lock and image change only, so the queue must be empty first.
 
 ### Nginx Reverse Proxy
 
-Optional production reverse proxy, and the only service gated by the
-`production` profile. Serves the React SPA static files and proxies API requests
-to FastAPI at `app:8000`.
+Optional production reverse proxy, and one of the two services gated by the
+`production` profile (the other is `queue-metrics`). Serves the React SPA static
+files and proxies API requests to FastAPI at `app:8000`.
 
 - **Depends on:** `app`, on condition `service_healthy` — the proxy does not start
   until the application's `/health` probe passes. See
   [Readiness and Start Order](#readiness-and-start-order)
-- **Ports:** `80:80`
-   - **Volumes:** nginx config template mounted read-only; entrypoint renders `${NGINX_CLIENT_MAX_BODY_SIZE}` into `/tmp/nginx.conf` (tmpfs) and starts nginx with `-c /tmp/nginx.conf` under `read_only: true`
+- **Ports:** `80:80` and `443:443` — `443` terminates TLS; `80` answers with a
+  permanent redirect to the configured public host, except the plain-HTTP
+  `/health` probe route
+- **Networks:** `edge` only, with the fixed address `${NGINX_EDGE_IP:-172.30.0.10}`.
+  It does not join `default`; see
+  [`FORWARDED_ALLOW_IPS`](#forwarded_allow_ips-trusted-proxy-address)
+- **TLS inputs:** `NGINX_PUBLIC_HOST` and the operator-supplied certificate/key,
+  whose host paths are `NGINX_TLS_CERTIFICATE_HOST_PATH` /
+  `NGINX_TLS_CERTIFICATE_KEY_HOST_PATH` and which are mounted read-only at
+  `/etc/nginx/tls/cert.pem` and `/etc/nginx/tls/key.pem`.
+  `NGINX_TLS_ENABLED` is pinned `true`; the entrypoint refuses to start when a
+  TLS file is absent or unreadable
+- **Volumes:** nginx config template and render entrypoint mounted read-only; the
+  entrypoint renders `${NGINX_CLIENT_MAX_BODY_SIZE}` and the TLS placeholders
+  into `/tmp/nginx.conf` (tmpfs) and starts nginx with `-c /tmp/nginx.conf` under
+  `read_only: true`
 - **Ships the built SPA bundle** — the bundle is baked into the edge image at
   build time by `COPY --from=frontend-builder /app/frontend/dist
   /usr/share/nginx/html`, the same stage the app image uses. No host
@@ -547,15 +568,28 @@ to FastAPI at `app:8000`.
     (nginx writes cache and PID files there). `/var/log/nginx` is intentionally
     absent — both logs stream to stdout/stderr, so the directory is not written
     and needs no `tmpfs` entry.
+  - `security_opt: no-new-privileges:true` — the same privilege-escalation
+    guard `app`, `rq-worker` and `migrate` carry
   - All volumes mounted read-only (`:ro`)
   - Healthcheck verifies an HTTP response, not just config syntax
 
-> **Note on `no-new-privileges`:** the official `nginx` image uses `setuid`
-> internally to drop from root to the `nginx` user, so
-> `security_opt: no-new-privileges:true` would crash the container. For nginx,
-> the read-only filesystem is the primary hardening control.
+> **Note on `no-new-privileges`:** the option is safe under this image's
+> shipped posture. `no_new_privs` denies privilege *gained* through `execve` of
+> a setuid binary; it does not deny nginx's root master calling `setuid()` to
+> drop to the `nginx` user, and workers are forked rather than exec'd. The edge
+> therefore keeps the guard without losing the user drop.
+>
+> **Note on capabilities:** the edge deliberately does not set `cap_drop`. nginx
+> binds the privileged ports `80` and `443`, which need `CAP_NET_BIND_SERVICE`;
+> dropping all capabilities would require retaining that one (for example
+> `cap_drop: ALL` with `cap_add: [NET_BIND_SERVICE]`) or moving the listeners to
+> unprivileged ports.
 
-See [Deployment](../10-deployment/deployment.md) for the nginx configuration.
+See [Deployment](../10-deployment/deployment.md) for the nginx configuration,
+including [TLS at the production edge and the operator cutover
+gate](../10-deployment/deployment.md#tls-at-the-production-edge-ops-019).
+For how a failed `app` start behaves behind this dependency, see
+[Failed start / terminal restart policy](../10-deployment/deployment.md#failed-start--terminal-restart-policy).
 
 ## Environment Configuration
 
@@ -569,7 +603,8 @@ resource variables (`WORKER_*`, `DB_*`) are optional and documented in
 |------|---------|--------|
 | `.env` (repository root) | Development — ready to use | Working development values |
 | `docker/.env.development` | Development template | `CHANGE_ME` placeholders — must be copied |
-| `docker/.env.production` | Production deployment | Commented template — must be filled before deployment |
+| `docker/.env.production.example` | Production template (tracked) | Placeholder-only example — copy to the ignored live file before deployment |
+| `docker/.env.production` | Production deployment (git-ignored) | Fill-in target — never committed |
 
 ```bash
 # Development with the root .env (no setup needed)
@@ -583,10 +618,25 @@ docker compose -p mkobi --env-file docker/.env \
   -f docker/docker-compose.yml \
   -f docker/docker-compose.override.yml up -d
 
-# Production
-docker compose --env-file docker/.env.production \
-  -f docker/docker-compose.yml up -d
+# Production: copy the tracked example to the git-ignored live file and fill it
+cp docker/.env.production.example docker/.env.production   # then set real values
+docker compose -p mkobi --env-file docker/.env.production \
+  -f docker/docker-compose.yml --profile production up -d
 ```
+
+> **Makefile backup targeting:** `backup`, `restore`, `restore-redis`,
+> `prune-backups` and `backup-age-check` default to the development stack (root
+> `.env` plus the override) and accept `--target production` to run against the
+> production compose set and `docker/.env.production` instead. The production
+> pre-flight requires the five base variables only and does **not** require the
+> development-only `DATABASE__ADMIN_PASSWORD`. A backup publishes one verified
+> recovery set — a `bidb-<stamp>/` directory with `manifest.json` and a
+> `COMPLETE` marker — into the local `./backups/` store in development. A
+> production backup **requires** an explicit off-host root (`--offhost <mount>`
+> or `MKOBI_BACKUP_OFFHOST_ROOT`) and never falls back to a local path; restore,
+> prune and the age check only consume verified sets. `rehearse-restore` always
+> uses the test stack and refuses a production target. See
+> [Backup and Restore](../10-deployment/deployment.md#backup-and-restore).
 
 > **Note on Development Credentials:** in development, weak passwords are allowed
 > for `ADMIN_USERNAME` and `ADMIN_PASSWORD`, so the `CHANGE_ME_*` values in
@@ -614,15 +664,16 @@ stack. One more name is required in practice: `CORS_ORIGINS`.
 #### `CORS_ORIGINS` Is Required in Practice
 
 The base compose file supplies `${CORS_ORIGINS:-["http://localhost:5173"]}` to all
-three Python services (`migrate`, `app` and `rq-worker`), so interpolation never
-aborts on this name. A `:-` default keeps the stack *starting* only when the
-defaulted value is itself acceptable, and this default is a **placeholder origin**
-that the production or staging tier — which the base file pins for all three services — refuses
-while `Settings` is being constructed. A production or staging operator must therefore set
-`CORS_ORIGINS` explicitly, to real domains.
+four Python services (`migrate`, `app`, `rq-worker` and `queue-metrics`), so
+interpolation never aborts on this name. A `:-` default keeps the stack
+*starting* only when the defaulted value is itself acceptable, and this default
+is a **placeholder origin** that the production or staging tier — which the base
+file pins for all four services — refuses while `Settings` is being constructed.
+A production or staging operator must therefore set `CORS_ORIGINS` explicitly,
+to real domains.
 
 The refused origins, the exact error message, the services it surfaces on, the
-`docker/.env.production` template note and a worked example are documented once, in
+`docker/.env.production.example` template note and a worked example are documented once, in
 the [Security Checklist](../10-deployment/security-checklist.md), under *Required in
 Practice but Carrying a Default*. No YAML layer supplies origins: a non-Compose run
 with no `CORS_ORIGINS` resolves to the field default of an empty list, not to any
@@ -645,11 +696,12 @@ are allowed.
 | `ENV` | Environment tier. A literal `production` in the base compose file — not interpolated, so an env file cannot change it. The development override declares `development` for `migrate`, `app` and `rq-worker` |
 | `DOCKER_TARGET` | Build target for `app` (default `prod`). `migrate` and `rq-worker` are pinned to `prod` in the base file, and the development override hard-codes `dev` for `migrate` and `app` — so this variable changes the `app` image only |
 | `DATABASE__HOST` | Database host |
-| `LOGGING__LEVEL` | Logging level (`DEBUG`/`INFO`/`WARNING`/`ERROR`) |
+| `LOGGING__LEVEL` | Logging level (`DEBUG`/`INFO`/`WARNING`/`ERROR`). Governs `app`, `rq-worker` and the `migrate` service |
+| `MKOBI_MIGRATE_STRUCTURED_LOGGING` | Set to `"true"` on the base `migrate` service only. The explicit opt-in `alembic/env.py` reads before routing migration events through structured logging on stderr; unset keeps host `alembic` invocations on `alembic.ini` logging |
 | `RECREATE_TEST_DB` | Recreate the test database on startup. Supplied only by the test compose (`test-app`); the base and dev stacks leave it at `false`. See the note below |
 | `APP__COOKIE_SECURE` | Cookie `Secure` attribute. Defaults to `true`; the dev override sets `false` |
 | `REDIS__HOST`, `REDIS__PORT` | Redis address. Must be `redis` inside a container, since the default `localhost` resolves to the container itself |
-| `FORWARDED_ALLOW_IPS` | uvicorn trusted-proxy set for `X-Forwarded-For`. Base `app` defaults to the compose network subnet (`172.21.0.0/16`); the dev override sets `127.0.0.1` (trust nothing). Must be the compose network's subnet and is operator-overridable; a mismatch fails safe with no log output. **Never `*`** — see the note below |
+| `FORWARDED_ALLOW_IPS` | uvicorn trusted-proxy set for `X-Forwarded-For`. Base `app` trusts the **single edge address** `${NGINX_EDGE_IP:-172.30.0.10}` — the fixed address `nginx` holds on the dedicated `edge` bridge; the dev override sets `127.0.0.1` (trust nothing). Never a subnet and operator-overridable; a mismatch fails safe with no log output. **Never `*`** — see the note below |
 | `APP_HOST_PORT` | Host port for the dev `app` (default `8010`); read by the development compose via `${APP_HOST_PORT:-8010}` |
 | `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT`, `TEST_APP_HOST_PORT` | Host ports for the test stack (defaults `15434`, `6381`, `8001`). Read only by `docker/docker-compose.test.yml`, which runs without `--env-file`, so they are supplied by shell export, not from `.env`. See [Published Host Ports](#published-host-ports) |
 | `CORS_ORIGINS` | Allowed origins. Defaults to `["http://localhost:5173"]` in the base file, `["http://localhost:3000"]` in the dev override. No YAML layer supplies origins; the base default is a placeholder the production and staging tiers refuse — see [Required Variables](#cors_origins-is-required-in-practice) |
@@ -664,38 +716,51 @@ are allowed.
 > and it also supplies the admin credentials — but it is a behaviour change if you
 > had set the variable by hand.
 
-#### `FORWARDED_ALLOW_IPS` (trusted proxy addresses)
+#### `FORWARDED_ALLOW_IPS` (trusted proxy address)
 
 The base `app` service declares
-`FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-172.21.0.0/16}"`, and the
-development override sets `127.0.0.1`. uvicorn's `ProxyHeadersMiddleware`
-consults `X-Forwarded-For` only when the direct peer is inside this set; when
-it is, uvicorn walks the forwarded chain in reverse and returns the first host
-**not** in the set — not the client-supplied left-most entry.
+`FORWARDED_ALLOW_IPS: "${NGINX_EDGE_IP:-172.30.0.10}"`, the **single fixed
+address** `nginx` holds on the dedicated `edge` bridge
+(`ipv4_address: ${NGINX_EDGE_IP:-172.30.0.10}`, subnet
+`${EDGE_SUBNET:-172.30.0.0/24}`). The development override sets `127.0.0.1`.
+uvicorn's `ProxyHeadersMiddleware` consults `X-Forwarded-For` only when the
+direct peer is exactly this address; when it is, uvicorn walks the forwarded
+chain in reverse and returns the first host **not** in the set — not the
+client-supplied left-most entry.
 
-- **The value must be the compose network's subnet.** The `172.21.0.0/16`
-  default is the subnet `mkobi_default` uses on the reference host; it is a
-  documented, overridable default, not a constant. A deployment on a host that
-  auto-assigns a different subnet **must** set `FORWARDED_ALLOW_IPS`
-  explicitly.
+- **Trust one edge address, not a subnet.** Both sides derive from the same
+  `NGINX_EDGE_IP` value, so the trusted address and nginx's declared address
+  cannot drift. An operator who moves nginx changes that variable (and
+  `EDGE_SUBNET` if needed) and recreates `app` and `nginx` together. Nothing else
+  on `default` can spoof a forwarding header, because only the edge address is
+  trusted.
+- **nginx is edge-only.** `app` joins `default` plus `edge`; `nginx` joins
+  `edge` only and has a single route to the app. A dual-homed edge made Docker
+  DNS return both app addresses and upstream connections round-robin over
+  `default`, where nginx's source address is not trusted, so client attribution
+  was intermittent. Edge-only membership makes the observed peer deterministic.
 - **The value is tier-scoped in compose, not baked into the image.** It is an
   environment value on the service, so an operator can override it without an
   image rebuild. The Dockerfile is unchanged.
-- **A mismatch fails safe but silently.** If the value does not match the
-  host's actual subnet, no peer is trusted, the forwarded header is never read,
-  and behaviour reverts to the single-bucket state. uvicorn's `proxy_headers`
-  module does not log, so there is **no diagnostic output** for a mismatch.
+- **A mismatch fails safe but silently.** If the value does not match the peer's
+  actual address, no peer is trusted, the forwarded header is never read, and
+  behaviour reverts to the single-bucket state. uvicorn's `proxy_headers` module
+  does not log, so there is **no diagnostic output** for a mismatch.
 - **The development tier trusts nothing, explicitly.** No dev ingress path sets
   a forwarding header: the Vite proxy has no `xfwd` option and there is no
   `nginx` container in the dev stack. `127.0.0.1` states this so the tier
-  difference is visible and cannot drift silently.
+  difference is visible and cannot drift silently. The dev `app` also stays on
+  `default` alone (`networks: !override`), so the fixed `edge` subnet is never
+  created on a developer machine.
 - **Never use `*`.** Wildcard trust returns the left-most, client-controlled
   forwarded entry with no untrusted-hop walk, turning this availability defect
   into a brute-force bypass. Do not write it, not even in a comment.
 
-This setting depends on `docker/nginx/nginx.conf` continuing to emit
-`X-Forwarded-For` on the production path; that file is owned elsewhere and is
-not changed here.
+This setting depends on `docker/nginx/nginx.conf.template` continuing to emit
+`X-Forwarded-For` on the proxied `location /api` path, and on the edge holding
+that fixed `edge` address. The template is the shipped production config; a
+`docker network rm mkobi_edge` or recreate on a changed subnet is described in
+[Deployment](../10-deployment/deployment.md#operator-gate-creating-and-recreating-the-edge-network).
 
 ## Docker Internals
 
@@ -710,7 +775,7 @@ not changed here.
 | `prod-base` | Minimal runtime base for production |
 | `dev` | Development environment with hot reload |
 | `test` | Environment for running tests |
-| `prod` (default) | Production image with multiple workers |
+| `prod` (default) | Production image with one Uvicorn process |
 
 **base**
 - Python 3.12-slim-bookworm
@@ -757,7 +822,8 @@ not changed here.
 - Extends **prod-base**
 - Installs production dependencies only (`uv sync --no-dev`)
 - Copies the frontend build artifacts from `frontend-builder`
-- Runs with multiple workers (`--workers 4`)
+- Runs one Uvicorn process (no `--workers` fan-out), matching the
+  connection-pool budget; scale horizontally by adding replicas
 - Includes a `HEALTHCHECK` directive (curl `/health`)
 
 > **`npm` is not in the backend images.** It exists only in `frontend-builder`
@@ -791,8 +857,9 @@ file is the build context for all of them; there is no `docker/.dockerignore`.
 | `db` | `pg_isready -U postgres -d bidb` | |
 | `app` | `curl -f http://localhost:8000/health` | `start_period: 40s`; inherited by the dev override, so `up --wait` gates on it in development too |
 | `redis` | `test "$(REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli ping 2>/dev/null)" = "PONG"` | Authenticated PING: the credential is read from the mounted secret inside the container and never appears in argv (`-a`) or the probe output. Because redis-cli exits 0 even on `NOAUTH`, the probe requires the exact `PONG` reply, so a wrong or missing credential fails closed. The command substitution is escaped as `$$(cat ...)` in Compose so the literal `$(cat ...)` reaches the shell. |
-| `rq-worker` | Python one-liner: `from mkobi.rq_worker_wrapper import main; main()` | A registry probe against `rq:workers` with a fresh-heartbeat check, not a broker ping; window `interval 10s / timeout 10s / retries 3 / start_period 60s`. The timeout accommodates the full `mkobi` package import (~6.5s). Kept identically in the dev override — the override disables nothing. |
-| `nginx` | `wget --spider -q http://127.0.0.1/` | Verifies nginx is serving, not merely config-valid. The IPv4 literal is deliberate: `localhost` resolves to `::1` first inside the image, so the probe would pass on the IPv6 socket while IPv4 was refused, and an IPv6-only regression would never fail readiness |
+| `rq-worker` | Python one-liner: `from mkobi.rq_worker_wrapper import main; main()` | A per-queue registry probe against `rq:workers:default` with a fresh-heartbeat check, not a broker ping; window `interval 10s / timeout 10s / retries 3 / start_period 60s`. The timeout accommodates the full `mkobi` package import (~6.5s). Kept identically in the dev override — the override disables nothing. |
+| `queue-metrics` | `/app/.venv/bin/python -c "…urlopen('http://127.0.0.1:9101/healthz')"` | Listener liveness only (production profile). Redis reachability is the scraped `mkobi_metrics_scrape_up` series, so a Redis outage does not restart a correctly-reporting exporter |
+| `nginx` | `wget -q -O /dev/null http://127.0.0.1/health` | GET of the plain-HTTP `/health` route, which stays off the HTTPS redirect and is proxied to the app, so the probe needs no TLS trust store and still exercises the edge→app path. The IPv4 literal is deliberate: `localhost` resolves to `::1` first inside the image, so the probe would pass on the IPv6 socket while IPv4 was refused, and an IPv6-only regression would never fail readiness |
 
 The dev override no longer disables the `app` healthcheck, so
 `.\Makefile.ps1 up` (which runs `up -d --wait`) waits for `/health` to answer
@@ -801,8 +868,9 @@ before returning. See [Readiness and Start Order](#readiness-and-start-order).
 > **Note on the `rq-worker` probe:** it observes the worker registry, not the
 > broker. A Redis `ping` is green even when the worker is dead, wedged or in a
 > startup retry; the registry probe instead requires a live worker with a fresh
-> heartbeat. It does not inspect which queue the worker consumes — that
-> agreement is pinned by the shared `DEFAULT_QUEUE_NAME` constant.
+> heartbeat **subscribed to the configured queue** (`rq:workers:<queue>`), so a
+> fresh worker consuming a different queue is correctly unhealthy. The heartbeat
+> parser and TTL are shared with the queue exporter in `core/rq_registry`.
 
 ## PostgreSQL Locale Configuration
 
@@ -961,11 +1029,15 @@ deliberately not gated, so a stack can still be removed while `.env` is broken.
 
 1. **Non-root user:** the application runs as `app` (not root)
 2. **Read-only filesystem:** `nginx` uses `read_only: true` with explicit `tmpfs`
-   mounts (it uses `setuid` internally, so `security_opt` cannot be applied)
-3. **No privilege escalation:** `app` uses `security_opt: no-new-privileges:true`,
-   blocking `setuid`/`setgid` exploitation
-4. **Minimal capabilities:** `app` drops all Linux capabilities via
-   `cap_drop: ALL` — it binds port 8000, so no privileged port is needed
+   mounts for the cache, PID and rendered-config paths
+3. **No privilege escalation:** `app`, `rq-worker`, `migrate` and `nginx` use
+   `security_opt: no-new-privileges:true`, blocking privilege escalation through
+   `setuid`/`setgid` binaries
+4. **Minimal capabilities:** `app`, `rq-worker` and `migrate` drop all Linux
+   capabilities via `cap_drop: ALL` — they bind no privileged port. The edge is
+   the exception: it binds port 80, which needs `CAP_NET_BIND_SERVICE`, so it
+   keeps its capabilities and relies on the read-only filesystem and the
+   `no-new-privileges` guard instead
 5. **Secrets:** use Docker secrets or environment variables; the script never
    mutates `COMPOSE_PROJECT_NAME`, which would leak into unrelated invocations
 6. **`.env` is never committed** to version control
@@ -987,12 +1059,45 @@ deliberately not gated, so a stack can still be removed while `.env` is broken.
 
 ### Volume vs tmpfs for Data Directories
 
-`app_data` is used for `/app/data` rather than tmpfs mounts:
+`app_data` is used for `/app/data` rather than tmpfs mounts, with one deliberate
+exception: the multipart spool.
 
-- **tmpfs limitation:** tmpfs directories are owned by root, and the
-  application runs as `app` (uid 100, gid 101), which cannot write to them
-- **Solution:** the `app_data` named volume inherits the ownership set in the
-  Dockerfile (`chown -R app:app /app/data`)
+- **Why the volume for data:** the `app_data` named volume inherits the
+  ownership set in the Dockerfile (`chown -R app:app /app/data`), so the
+  non-root `app` process (uid 100, gid 101) can write it, and the worker reads
+  the same bytes from the same mount.
+- **Why not tmpfs for data:** a tmpfs is ephemeral and memory-backed, and a
+  worker in a different container cannot see the app's mount.
+
+#### Multipart spool tmpfs
+
+- **The mount:** `docker/docker-compose.yml` mounts a bounded tmpfs at
+  `/run/mkobi-upload-spool` and sets `TMPDIR` to it. It is a distinct path from
+  `/app/data/tmp_uploads`: a tmpfs over that path would mask the `app_data`
+  volume and hide the file the app admitted.
+- **Why it is not the artefact volume:** Starlette spills a multipart part that
+  outgrows its in-memory threshold to a temporary file. On `app_data` an
+  abandoned body would compete with the 50 GiB artefact-and-log budget, so the
+  spool is isolated from the artefacts.
+- **Non-root writability:** tmpfs mounts are root-owned by default, so this one
+  carries `uid=100,gid=101,mode=0700` — the `app` user the Dockerfile creates —
+  plus `noexec,nosuid,nodev`, because the spool only ever holds request bytes.
+- **The cap:** `size=` is `${SPOOL_TMPFS_SIZE_BYTES:-268435456}` (256 MiB). The
+  mount size is independent of `UPLOAD__SPOOL_CAPACITY_BYTES`, which is the
+  ceiling the application declares and grades at startup: the B07 overlay sets
+  it to 50 GiB for its disk-backed spool on the `app_data` volume and does not
+  resize this mount. `UPLOAD__SPOOL_DIR`, `UPLOAD__SPOOL_CAPACITY_BYTES` and
+  `UPLOAD__SPOOL_PARSER_SLOTS` (default 2) let `Settings` refuse at startup a
+  spool smaller than `slots x (UPLOAD__MAX_FILE_SIZE_MB + 1 MiB of multipart
+  framing)`, i.e. 202 MiB at the shipped 100 MiB per-file ceiling. Raise
+  `SPOOL_TMPFS_SIZE_BYTES` and the declared capacity together for a spool that
+  is this tmpfs. tmpfs pages are charged to the
+  container's memory cgroup, so the spool ceiling is inside the app's declared
+  memory limit rather than extra headroom.
+- **Parser limits arrive with plan 07:** the route-level concurrent-parser
+  guard and the streamed ASGI body ceiling are not implemented here. Today the
+  mount size is the only enforcement, so an oversized stream fails mid-request
+  with `ENOSPC` instead of an early `413`.
 
 ## Performance Tips
 
@@ -1019,7 +1124,8 @@ deliberately not gated, so a stack can still be removed while `.env` is broken.
 │   ├── init-scripts/
 │   │   └── 01-create-app-role.sh     # DB initialization (creates mkobi_app role)
 │   ├── nginx/
-│   │   └── nginx.conf                # Nginx configuration (production profile)
+│   │   ├── nginx.conf.template       # Nginx edge config template (production profile)
+│   │   └── entrypoint-render.sh      # Renders config + TLS placeholders, fail-fast checks
 └── frontend/
     ├── dist/                         # Built frontend (generated)
     └── ...

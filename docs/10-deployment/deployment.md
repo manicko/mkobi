@@ -96,9 +96,10 @@ FastAPI serves the built React static files directly. This is the simplest produ
 ```
 Client → FastAPI (port 8000)
             ├── /api/*    → REST API handlers
-            ├── /static/ → React SPA build output (frontend/dist/)
+            ├── real bundle files (for example /assets/*, /favicon.svg) → frontend/dist/
             ├── /{login|register|dashboards|dashboard|admin|profile}[/*] → React SPA index.html
-            └── unknown paths → RFC 9457 404 NotFoundException
+            ├── known /api path, unsupported method → RFC 9457 405 with Allow
+            └── unknown or unowned paths → RFC 9457 404 NotFoundException
 ```
 
 **Steps:**
@@ -112,12 +113,16 @@ Client → FastAPI (port 8000)
 
 2. **FastAPI configuration:**
 
-    The backend mounts `frontend/dist/` as static files and serves only the SPA-owned
-top-level segments — `login`, `register`, `dashboards`, `dashboard`, `admin`,
-`profile` (see `src/mkobi/app.py::SPA_TOP_LEVEL_SEGMENTS`) — to the React
-`index.html` for client-side routing. Unknown paths return RFC 9457 `404
-NotFoundException` rather than a fallback HTML page, so a bare `HTTPException` is
-never raised on the catch-all path.
+    The backend serves `frontend/dist/` through a **post-routing fallback**
+    installed on `application.router.default`, not a catch-all mount. Real bundle
+    files are served from disk first, and only the SPA-owned top-level segments —
+    `login`, `register`, `dashboards`, `dashboard`, `admin`, `profile` (see
+    `src/mkobi/app.py::SPA_TOP_LEVEL_SEGMENTS`) — fall through to the React
+    `index.html` for client-side routing. Because the fallback runs only after the
+    router has dispatched every real route and every partial method match, a known
+    `/api` path called with an unsupported method answers RFC 9457 `405` with the
+    framework `Allow` header, and every unknown or unowned path answers RFC 9457
+    `404 NotFoundException` rather than a fallback HTML page.
 
 3. **Environment variables required:**
     ```
@@ -198,6 +203,107 @@ value defaults to `512m` and exists only to stop a grossly oversized body before
 it is proxied — the application is authoritative for the upload ceiling
 (`UPLOAD__MAX_FILE_SIZE_MB`).
 
+### TLS at the production edge (OPS-019)
+
+The `nginx` production edge **terminates TLS**. It serves the SPA and proxies the
+API over HTTPS on `443`, and answers plaintext `80` with a permanent redirect to
+the configured public host:
+
+```
+Client ──HTTPS 443──> nginx ──/api, /health──> app:8000
+                     └──/ (SPA)──> image bundle
+Client ──HTTP 80───> nginx ──redirect 308──> https://<NGINX_PUBLIC_HOST><path>
+                     └──/health──> app:8000   (kept on plain HTTP for the probe)
+```
+
+There is **no HTTP session entry point in production**. Refresh cookies are
+`Secure` because `APP__COOKIE_SECURE` defaults `True` at the production tier
+(`src/mkobi/config.py`); the development override sets it `false` because
+development serves plain HTTP and runs no nginx. `GET /health` (and
+`/health/detailed`, admin-gated at the application layer) stay off the redirect
+and are proxied to the application on plain HTTP, so the container health probe
+needs no TLS trust store.
+
+Three inputs drive the edge and are read at container start:
+
+| Variable | Compose default | Meaning |
+| --- | --- | --- |
+| `NGINX_PUBLIC_HOST` | `localhost` | The FQDN clients reach; used as `server_name` and the redirect target. Set the real domain before cutover. |
+| `NGINX_TLS_CERTIFICATE_HOST_PATH` | `./nginx/tls/cert.pem` | Host path of the certificate PEM, mounted read-only at `/etc/nginx/tls/cert.pem`. |
+| `NGINX_TLS_CERTIFICATE_KEY_HOST_PATH` | `./nginx/tls/key.pem` | Host path of the private-key PEM, mounted read-only at `/etc/nginx/tls/key.pem`. |
+
+`NGINX_TLS_ENABLED` is pinned `true` in the base file; the entrypoint refuses any
+other value, because a plaintext production ingress is not a supported mode.
+Development runs the `app` directly and never starts nginx, so its HTTP path is
+unaffected.
+
+**Certificate and key delivery.** The edge never generates or stores a
+certificate. The deployment owner supplies the certificate and private key —
+including renewal — as files mounted read-only. `docker/nginx/tls/` is
+git-ignored, so a certificate or key dropped in the working tree cannot be
+committed, and the tracked example env file documents the two host-path names.
+Only the paths are rendered into the config; certificate and key contents are
+never logged.
+
+**Fail-fast startup.** `docker/nginx/entrypoint-render.sh` renders the
+configuration before nginx parses it and aborts with an actionable, secret-free
+diagnostic when TLS is enabled and either file is absent or unreadable, for
+example:
+
+```
+edge startup refused: NGINX_TLS_CERTIFICATE path /etc/nginx/tls/cert.pem is absent; mount it read-only as a regular file
+```
+
+The message names the missing container path and never reads or echoes
+certificate or key material. A broken delivery therefore fails at deploy instead
+of serving a half-working edge.
+
+**Validation.** `docker/nginx/nginx.conf.template` declares the `443` listener
+(IPv4 and IPv6) with HSTS, the shared resolver and variable upstream, and the
+existing proxy locations; `tests/test_nginx_edge_listener.py` pins the TLS
+listener matrix, the HTTP→HTTPS redirect, the fail-fast contract and (with a
+Docker daemon and `openssl`) a real TLS handshake against a freshly minted
+**test-only** self-signed certificate. The CI `ci-deployable-images` lane mints
+the same throwaway certificate, runs `nginx -t`, and starts the edge read-only to
+prove the TLS handshake and the redirect. No certificate or key is committed.
+
+**Rollout and recreation.** A certificate replacement is a file swap plus a
+recreate so nginx loads the new material; recreate only the edge:
+
+```bash
+docker compose -p mkobi --env-file docker/.env.production \
+  -f docker/docker-compose.yml --profile production \
+  up -d --force-recreate --no-deps nginx
+```
+
+`docker compose config` is only a static projection of the tracked files; confirm
+it renders (`.ai/tools/verify_deployment_config.py rendered`) before the recreate,
+then verify the live handshake and redirect (`curl -I http://<host>/` returns
+`308`; `openssl s_client -connect <host>:443 -servername <host>` completes).
+
+**Rollback.** Restore the prior image tag **and** configuration together, and
+restore the previous certificate files if the failure is the new material:
+
+```bash
+IMAGE_TAG=<previous> docker compose -p mkobi --env-file docker/.env.production \
+  -f docker/docker-compose.yml --profile production \
+  up -d --force-recreate --no-deps nginx
+```
+
+If the failure is a network change (`EDGE_SUBNET`/`NGINX_EDGE_IP`), recreate
+`nginx` and `app` together on the prior definition — see
+[Operator gate: creating and recreating the `edge` network](#operator-gate-creating-and-recreating-the-edge-network).
+The edge and app share one trust boundary, so they roll forward and back as a
+pair.
+
+**Operator gate: public cutover.** Activation is **operator-gated**. This change
+ships the code, template and CI smoke, and validates TLS with a test-only
+certificate; it does **not** expose the edge publicly. Before public cutover the
+deployment owner must supply the real FQDN and the certificate/private-key
+delivery and renewal paths, confirm the `edge` subnet does not overlap a host
+route, and rehearse a **staging TLS login + refresh** with rendered listener
+evidence and the expected `Secure` refresh-cookie attributes.
+
 ### Where the API-documentation surface is protected in production
 
 The production control for the documentation surface is **nginx's `location`
@@ -240,21 +346,38 @@ them. `.env` is **not** committed; create it from `.env.example` and fill the
 five names (see [Required Production Variables](#required-production-variables)).
 
 ```bash
-# Production (default services only; does NOT create the nginx edge)
+# Production (default services only; does NOT start the nginx service or the exporter)
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml up -d
 
-# Production with the nginx edge (production profile; rq-worker starts either way)
+# Production with the production profile (nginx edge + queue-metrics; rq-worker starts either way)
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d
 
 # Development with hot reload and frontend dev server
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml up -d
 ```
 
+A base-only `up` still **declares and creates** the `edge` bridge, with `app` as
+its only member: `app` joins `edge` in the base file, while only `nginx` and
+`queue-metrics` are profile-gated. The network therefore exists without an nginx
+container on it — and because `edge` carries a fixed subnet, that creation is
+subject to the same host-route check described in
+[Operator gate: creating and recreating the `edge` network](#operator-gate-creating-and-recreating-the-edge-network).
+
 The Makefile targets (`.\Makefile.ps1 up`, `down`, `logs`, `psql`, …) already
 pass `--env-file .env` and both `-f` files; an explicit command line must repeat
 them. Production additionally reads its own values from a production env file —
-copy `docker/.env.production` and fill it, then pass `--env-file
+copy the tracked `docker/.env.production.example` to the git-ignored live
+`docker/.env.production` and fill in the real values there, then pass `--env-file
 docker/.env.production` instead.
+
+> **Upgrading an existing install.** `docker/.env.production` used to be tracked.
+> Before checking out this revision, move your filled live file to a private
+> location (`mv docker/.env.production /secure/location/env.production`). After
+> the checkout, copy the new `docker/.env.production.example` to the ignored
+> `docker/.env.production` and restore the values you moved (or keep pointing
+> `--env-file` at your retained external copy). Never commit the filled file:
+> only the example is version-controlled, and a plain `git status` should not
+> list the live env file.
 
 **Note:** Development mode includes the frontend service running on port 5173 (Vite dev server with hot reload). Access the application at http://localhost:5173.
 
@@ -266,7 +389,7 @@ docker/.env.production` instead.
 | `prod-base` | python:3.12-slim-bookworm | Runtime only (libpq5, libmagic1) | — | Minimal base for prod |
 | `dev` | base | All (incl. dev) | 1 (--reload) | Local dev |
 | `test` | base | All (incl. dev) + git (test-only) | 1 (pytest) | CI/CD |
-| `prod` | prod-base | Production only | 4 | Production |
+| `prod` | prod-base | Production only | 1 (no `--workers` fan-out) | Production |
 | `frontend-nginx` | nginx:1.30.8-alpine | The built SPA only | — | Production edge (see [The client bundle ships inside the edge image](#the-client-bundle-ships-inside-the-edge-image)) |
 
 ### The client bundle ships inside the edge image
@@ -282,20 +405,22 @@ is never committed, so it was never a versioned carrier. A failed frontend build
 leaves no `index.html`, and the stage's `RUN test -f …/index.html` aborts the
 image rather than shipping an empty bundle.
 
-The application-side static mount (`src/mkobi/app.py::resolve_frontend_bundle`)
-is **kept**, but it is not the production edge path. It serves the SPA app-side
-when the configured `FRONTEND__DIST_DIR` exists and carries an `index.html`, for
-the dev tier and for the single-entry Option A deployment this guide documents.
-In the shipped production topology nginx proxies only `/api` and the health
-paths to the app and serves `/` from the image, so the app-side mount is never
-consulted for the SPA there.
+The application-side post-routing SPA fallback
+(`src/mkobi/app.py::_setup_static_files`, gated by the shared
+`resolve_frontend_bundle`) is **kept**, but it is not the production edge path.
+It serves the SPA app-side when the configured `FRONTEND__DIST_DIR` exists and
+carries an `index.html`, for the dev tier and for the single-entry Option A
+deployment this guide documents. In the shipped production topology nginx
+proxies only `/api` and the health paths to the app and serves `/` from the
+image, so the app-side fallback is never consulted for the SPA there.
 
 ### Production Profiles
 
-`nginx` is the **only** service gated by `profiles: [production]`. It is not started by
-default; pass `--profile production` to include it:
+Two services are gated by `profiles: [production]`. Neither is started by
+default; pass `--profile production` to include both:
 
 - **nginx** — Reverse proxy serving React SPA (from its own image) and proxying API requests to FastAPI.
+- **queue-metrics** — Internal Prometheus-format queue exporter on container port `9101`. It publishes no host port and nginx has no route to it, so a scraper must run inside the Compose network (see [Capacity Register](#capacity-register)).
 
 `redis` and `rq-worker` are **not** profile-gated. They start with the base file whether
 or not a profile is passed:
@@ -324,8 +449,25 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/d
 
 Before a live managed import, verify the operational preflight the overlay
 cannot express: the disk-backed `app_data` volume needs **at least 4 GiB free**
-(`minimum_free_bytes_before_live_run = 4294967296`). Nothing enforces this; it
-is an operator check.
+(`minimum_free_bytes_before_live_run = 4294967296`). Both multipart admission
+paths (the legacy `/upload/{dashboard_id}` route and the managed member upload)
+now run this free-space preflight themselves: they measure the filesystem that
+holds the configured upload directory and refuse with an RFC 9457
+`507 INSUFFICIENT_STORAGE` problem when free space is below the reserve. The
+reserve is configurable through `UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default
+`4294967296`, i.e. 4 GiB; `0` disables it). The final production number remains
+gated on plan 06 (artifact ceiling) and plan 11 (measured amplification).
+
+The overlay keeps the manifest's approved `infrastructure_overrides.api.tmpdir`
+(`/app/data/tmp_uploads`) as the app `TMPDIR`, so this profile spools request
+bodies onto the disk-backed `app_data` volume and binds `UPLOAD__SPOOL_DIR` to
+the same path. The base file's isolated spool tmpfs at
+`/run/mkobi-upload-spool` is still mounted but unused under this overlay, and the
+startup capacity check grades the declared spool the overlay names. Note that the
+4 GiB free-space preflight is an **admission floor on that filesystem**, not a
+guard on the spool write: Starlette has already written a spooled body to
+`TMPDIR` before the route runs (see [the spool note](#multipart-spool-and-request-body-temp-files)
+and [Capacity → Free-space preflight](../11-guides/docker-capacity.md#free-space-preflight)).
 
 The B07 deadline numbers appear in three places that must stay distinct:
 
@@ -413,6 +555,33 @@ half-started stack instead of returning early.
 See [Docker Guide](../11-guides/docker.md#readiness-and-start-order) for the
 Compose-level view, including the development-specific differences.
 
+### Failed start / terminal restart policy
+
+The production `app` service declares `restart: "no"`. A failed startup is a
+**terminal failed deployment**, not a crash loop: Compose leaves the container in
+`Exited (1)` so the failure is visible once, at deploy time.
+
+- **What the process does.** On a startup failure the lifespan handler marks the
+  failure, runs its fail-isolated teardown — database engine, Redis client,
+  reconciler lease and database starter are each released even when an earlier
+  step failed — and only then terminates with a non-zero status
+  (`src/mkobi/app.py::_terminate_process`). Uvicorn would already treat an
+  uncaught lifespan failure as terminal at one worker with reload disabled; the
+  explicit exit takes the same path after the teardown has completed.
+- **Why `restart: "no"`.** The production image runs a single Uvicorn process
+  (no `--workers`), so respawning a process whose configuration is rejected only
+  repeats the same failure. The operator sees the failed deployment, corrects the
+  configuration, and starts it again.
+- **Recovery.** Fix the value in the env file that the failing invocation used,
+  then re-run the **same** `up -d --wait` command (add the B07 overlay if that is
+  the deployment in use). `restart` alone does not help: a Compose-projected
+  variable is fixed at container creation, so the service must be recreated, and
+  `up -d --wait` blocks until `/health` answers or reports the crash.
+- **The development override is unchanged.** It re-declares
+  `restart: unless-stopped` alongside uvicorn `--reload`, so a developer edit
+  still restarts the dev `app`; the production value cannot leak into the dev
+  tier. `migrate` is one-shot with `restart: "no"` in both tiers.
+
 ### Test Environment Port Configuration
 
 The standalone test Docker Compose (`docker/docker-compose.test.yml`) uses shifted, **configurable** host ports to enable parallel dev+test execution and parallel checkouts on one machine:
@@ -470,11 +639,52 @@ only `nginx` publishes a port and proxies to `app:8000`, so without a trusted-pr
 declaration every external request arrives with the nginx container's address and the
 entire internet shares one `login:` bucket.
 
-The base compose file sets, on the `app` service:
+OPS-020 ties that trust to a **dedicated network** instead of the whole compose subnet.
+The base compose file creates an `edge` bridge and attaches **only** `app` and `nginx`
+to it. On `edge`, `nginx` holds a fixed address and `app` trusts exactly that address:
 
 ```yaml
-FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-172.21.0.0/16}"
+networks:
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.30.0.0/24}
+
+services:
+  nginx:
+    networks:
+      edge:
+        ipv4_address: ${NGINX_EDGE_IP:-172.30.0.10}
+  app:
+    networks:
+      default:
+      edge:
+    environment:
+      FORWARDED_ALLOW_IPS: "${NGINX_EDGE_IP:-172.30.0.10}"
 ```
+
+Both values are operator-configurable and the trusted address derives from the
+**same** variable nginx's declared address uses, so the two cannot drift:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EDGE_SUBNET` | `172.30.0.0/24` | The `edge` bridge subnet; must not overlap a host route. |
+| `NGINX_EDGE_IP` | `172.30.0.10` | nginx's fixed address on `edge`; the single trusted peer. |
+
+`nginx` joins **`edge` only**. It deliberately does not also join `default`: when
+the edge was dual-homed, Docker DNS returned the app's address on both networks
+and nginx round-robined its upstream connections, so some proxied requests
+reached the app over `default` with a source address that is not in
+`FORWARDED_ALLOW_IPS` and client attribution was intermittent. An edge-only
+nginx has a single route to the app, so the observed peer is always the trusted
+address. It needs no `default` connectivity because it proxies only `app` (on
+`edge`) and serves its own image bundle.
+
+`app` stays on **`default` plus `edge`**: `default` keeps the existing db/redis
+DNS and connectivity, while `edge` is where it trusts nginx. `db`, `redis`,
+`rq-worker`, `migrate`, `queue-metrics` and every other service stay on `default`
+only, so no utility container sits on the forwarded-header trust path.
 
 uvicorn's `ProxyHeadersMiddleware` consults `X-Forwarded-For` only when the direct peer
 is in this trusted set; when it is, uvicorn walks the forwarded chain in reverse and
@@ -482,24 +692,67 @@ returns the first host **not** in the set — the correct, non-attacker-controll
 behaviour. The value is passed via the environment (not a `CMD` argument), so it is
 tier-scoped in compose and overridable without an image rebuild.
 
-- The value **must be the compose network's subnet**. The default
-  `172.21.0.0/16` is the subnet the `mkobi_default` network uses on the reference host
-  — a documented, overridable default, not a constant.
+- The trusted value names **one address**, not a subnet. An operator who moves nginx on
+  `edge` changes `NGINX_EDGE_IP` (and, if needed, `EDGE_SUBNET`) and recreates the two
+  members together; they stay in lockstep because they read the same variable.
 - The `docker-compose.override.yml` development tier sets `FORWARDED_ALLOW_IPS:
-  "127.0.0.1"`, i.e. trust nothing: no dev ingress path sets a forwarding header.
-- **A mismatched value fails safe.** If the value does not match the host's actual
-  subnet, no peer is trusted, `X-Forwarded-For` is never consulted, and behaviour
+  "127.0.0.1"`, i.e. trust nothing: no dev ingress path sets a forwarding header. The
+  dev app also stays on `default` alone (`networks: !override`) because development runs
+  no nginx, so the fixed `edge` subnet is never created on a developer machine.
+- **A mismatched value fails safe.** If the value does not match the peer's actual
+  address, no peer is trusted, `X-Forwarded-For` is never consulted, and behaviour
   degrades to the single-bucket state — no bypass. There is **no diagnostic signal**:
   uvicorn's `proxy_headers` module does not log, so a mismatch produces zero output.
 - **Never set this to `*`.** Wildcard trust returns the left-most,
   fully client-controlled forwarded entry with no untrusted-hop walk, converting this
   availability defect into a brute-force bypass at internet scale.
+- The `default` network is deliberately **left unchanged** (no `ipam`); only `edge`
+  carries a fixed subnet, so unrelated services do not depend on a pinned range.
+
+#### Operator gate: creating and recreating the `edge` network
+
+The `edge` bridge carries an explicit subnet, so Docker **refuses to create it when that
+subnet is already routed on the host** (a common collision is a corporate VPN that
+routes `172.30.0.0/24`). Before the rollout that first creates the network — or any
+change to `EDGE_SUBNET`/`NGINX_EDGE_IP` — confirm the host route table is free:
+
+```bash
+# Windows host: nothing may cover 172.30.0.0/24
+route print | findstr "172.30.0.0"
+# Linux host: nothing may resolve to that subnet
+ip route | grep "172.30.0.0/24"
+```
+
+If the default overlaps a host route, set a different non-overlapping `EDGE_SUBNET` (and
+a `NGINX_EDGE_IP` inside it) in the operator env file before recreating.
+
+Compose creates `edge` on the first `up`. After that, a **subnet or address change**
+requires recreating the network, because Compose reuses an existing network that still
+has the old definition. Only `app` and `nginx` join `edge`, so stop those two, drop the
+stale project network (`<project>_edge`, i.e. `mkobi_edge`), then start them again on the
+new definition:
+
+```bash
+# First rollout (edge does not exist yet): the network is created here.
+docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d
+
+# Later subnet/address change: detach the two members, drop the stale bridge,
+# then bring the same two back on the new definition.
+docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production stop nginx app
+docker network rm mkobi_edge
+docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d --force-recreate nginx app
+```
+
+This block establishes the **rendered contract** and this procedure; the production
+cutover (and any subnet change) stays **operator-gated** on confirming the host route
+table and rehearsing the recreation.
 
 ### Database Migrations
 
 - `AUTO_MIGRATE` — **off by default**, and off everywhere in the shipped Compose files. The `auto_migrate` field defaults to `false` in `Settings.auto_migrate`, and the packaged `src/mkobi/settings/app.yaml` declares no `auto_migrate` key, so no file source supplies one. `AUTO_MIGRATE=true` makes the **application process** run `alembic upgrade head` during startup (`DatabaseStarter.startup`). It therefore takes effect only where a process actually receives the variable, and in the base compose file none does: `app` is not given `AUTO_MIGRATE` at all, and `rq-worker` receives a literal `AUTO_MIGRATE: "false"`. Setting `AUTO_MIGRATE=true` in an env file changes nothing — use the `migrate` service below.
 - **Migration advisory lock** — In multi-instance deployments (K8s replicas, multiple Gunicorn workers), parallel migrations can corrupt the schema. The lock is taken in `alembic/env.py` (not by `_apply_migrations()`): a session-scoped `pg_try_advisory_lock` with a **bounded** retry of 30 attempts at 10 s, and **every refusal is logged**. A lock that cannot be acquired within that window **stops the migration** — the process exits non-zero rather than proceeding without exclusion. The lock is released after completion, even on failure.
 - **Migration job pattern** — For production Docker Compose deployments, a dedicated `migrate` service runs `alembic upgrade head` before the app service starts. The app service depends on the migration service completing successfully (`depends_on: migrate: condition: service_completed_successfully`). This separates migration concerns from application startup and allows `AUTO_MIGRATE=false` in the app config. A rollback of `000000000006` is effectively one-way once any admission carries a policy snapshot; see [Migration Index-DDL Policy → the one-way consequence](../09-database/migration-index-policy.md#63-the-one-way-consequence).
+- **Migrator logging** — The `migrate` service sets `MKOBI_MIGRATE_STRUCTURED_LOGGING: "true"`, the explicit opt-in `alembic/env.py` reads. With it, the run emits one JSON record per Alembic and `alembic/env.py` event on **stderr** (`timestamp`, `logger`, `level`, `message`, `"service": "migrate"`), governed by `LOGGING__LEVEL` and `LOGGING__JSON_LOGGING`; the CLI reads those two values directly and never constructs full app settings. Without the marker a host `alembic` invocation keeps `alembic.ini` logging, and the app's in-process migration path never sets it. The rendered SQL of `alembic upgrade head --sql` stays on **stdout**, unmixed with log records. See [Logging](../06-backend/logging.md#migrator-logging).
 - **Schema drift check** — `.\Makefile.ps1 migration-check` runs `alembic check` as a one-shot inside the hermetic test compose (`docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm test-migrate alembic check`), against `bidb_test`. It reports "No new upgrade operations detected." when the model layer and the migrated database agree, and exits non-zero with the differing operations when they do not. Three properties of the check are load-bearing and easy to misread: it **can only be trusted against an already-migrated database** (with no version table present, `alembic check` creates `alembic_version` itself and then falsely reports no drift); it **also takes the migration advisory lock**, because `alembic check` runs `env.py` online, so a blocked run fails with *"refusing to migrate"* — a lock verdict, not a drift verdict; and the target is deliberately bound to `bidb_test` because a bare host `alembic check` resolves through `alembic.ini`'s commented-out `sqlalchemy.url` to the app config's `DATABASE_URL`, i.e. the shared dev database (`bidb` on `localhost:5432`). Two drift classes are **not** detected and must be checked by hand: a changed server default (`compare_server_default` is never enabled) and a changed native-enum label (Alembic has no enum comparator; `DashboardAccess.permission`'s `dashboard_permission_level` enum is the concrete blind spot). `alembic check` must **never** be added to the one-shot `migrate` service, which has to remain able to run against a drifted database in order to repair it.
 - Manual migration:
 ```bash
@@ -580,9 +833,9 @@ This is configured in both `docker/docker-compose.yml` and `docker/docker-compos
 
 | Volume | Container Path | Purpose | Backup | Retention | Budget |
 |--------|---------------|---------|--------|-----------|--------|
-| `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals, **daily** (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | bounded by the database, not the 50 GB artefact budget |
-| `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GB** artefact-and-log budget, a **declared** ceiling — nothing currently admits against it; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
-| `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot `bidb-<stamp>.redis.rdb` (`.\Makefile.ps1 backup`) | per `prune-backups` (7 days) | small; RQ registries and the lease marker |
+| `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals inside a verified recovery set, **daily** (`.\Makefile.ps1 backup --target production --offhost <mount>`; omit `--target` in development) | per `prune-backups` (7 days, newest verified set always kept) | bounded by the database, not the 50 GiB artefact budget |
+| `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GiB** artefact-and-log operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GiB figure; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
+| `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot inside the same verified recovery set (`.\Makefile.ps1 backup --target production --offhost <mount>`) | per `prune-backups` (7 days, newest verified set always kept) | small; RQ registries and the lease marker |
 | `redis8_data` | `/data` | Task queue + reconciler lease (dev broker, task 242) | No (dev scratch) | n/a | small; recreated on a dev reset |
 
 `app_data` holds **two** classes with different lifecycles and **no** backup:
@@ -592,6 +845,50 @@ reaches a terminal state, and a hard kill leaves it to the stale-age sweep
 Processing logs are retained 90 days. The production `postgres_data` and
 `redis_data` volumes are the durability targets; the [Backup and Restore](#backup-and-restore)
 section below describes the paired artefacts and the rehearsed restore.
+
+#### Multipart spool and request-body temp files
+
+The `app` service runs with `read_only: true`. Its only writable paths are the
+`app_data` volume at `/app/data` and a bounded tmpfs at
+`/run/mkobi-upload-spool`, which the base file also exports as `TMPDIR`.
+Starlette spills a multipart part that outgrows its in-memory threshold to a
+temp file, and that file must not land on the artefact volume: an abandoned
+body would then compete with the 50 GiB artefact-and-log budget. The mount is
+256 MiB (`size=${SPOOL_TMPFS_SIZE_BYTES:-268435456}`), owned by the app
+uid/gid (`uid=100,gid=101,mode=0700`, plus `noexec,nosuid,nodev`) and is a
+**distinct path** from `UPLOAD__TEMP_DIR` (`/app/data/tmp_uploads`); a tmpfs
+mounted over that path would mask the volume.
+
+The **mount size and the declared capacity are separate settings.**
+`SPOOL_TMPFS_SIZE_BYTES` sizes the physical tmpfs (256 MiB default);
+`UPLOAD__SPOOL_CAPACITY_BYTES` is the ceiling the application declares for the
+spool it grades at startup and does **not** resize the base mount. The B07
+overlay sets the declared capacity to 50 GiB (`53687091200`) because it spools
+on the disk-backed `app_data` volume instead (see
+[B07 managed-import profile](#b07-managed-import-profile)); it declares no tmpfs
+of its own, so the inherited base mount keeps its 256 MiB size and exporting the
+B07 value does not grow it.
+
+`UPLOAD__SPOOL_DIR` names the same path so the application can check the
+declared envelope at startup: `UPLOAD__SPOOL_CAPACITY_BYTES` must cover
+`UPLOAD__SPOOL_PARSER_SLOTS` (default `2`) parts at `UPLOAD__MAX_FILE_SIZE_MB`
+plus 1 MiB of multipart framing per slot — 202 MiB for the shipped 100 MiB
+per-file ceiling, inside the 256 MiB mount. For a spool that *is* the base
+tmpfs, raise `SPOOL_TMPFS_SIZE_BYTES` and `UPLOAD__SPOOL_CAPACITY_BYTES`
+together; raising `UPLOAD__MAX_FILE_SIZE_MB` alone fails
+startup with a message naming the required byte count. The spool is unset
+outside the app (the migrator, the worker and the test harness never parse a
+multipart body), and an unset spool is valid.
+
+tmpfs pages are charged to the container's memory cgroup, so the 256 MiB spool
+is part of the app's declared 1 GiB limit, not extra headroom: a filled spool
+leaves roughly 768 MiB for the process. Sizing that limit is a separate capacity
+decision; the spool's own ceiling is what keeps the worst case bounded.
+
+**Parser limits arrive with plan 07.** The route-level concurrent-parser guard
+and the streamed ASGI request-body ceiling belong to plan 07 and are not
+implemented here. Today the tmpfs size is the only enforcement, so an oversized
+stream fails mid-request with `ENOSPC` rather than an early `413`.
 
 ### Development broker: Redis 8.2
 
@@ -690,6 +987,14 @@ PostgreSQL 18 on `postgres_data`**; the dev selection lives only in
 - **Driver:** `asyncpg 0.32.0` is the first release that advertises PostgreSQL
   support *"9.5 to 19"* (0.31.0 states *"9.5 to 18"*). It was qualified against
   the PG 18 cluster first, then against 19.
+- **Production-parity evidence:** the `ci-postgresql18-parity` job runs the
+  Alembic chain and a bounded asyncpg smoke against the **production** digest
+  (`postgres:18-bookworm@sha256:3725f4e2…`) with `max_connections=100` and
+  `superuser_reserved_connections=3`, on a disposable tmpfs cluster. The primary
+  suite still runs on PostgreSQL 19. The lane changes no pin: `asyncpg` stays at
+  the `uv.lock` resolution, and changing the driver or image pin remains gated on
+  plan 09's scoped smoke. See [Testing → PostgreSQL 18 production-parity
+  lane](../06-backend/testing.md#postgresql-18-production-parity-lane).
 - **Volume (F1 guard):** the dev `db` mounts **`postgres19_data`**
   (`mkobi_postgres19_data`) at `/var/lib/postgresql`; PostgreSQL 19 stores its
   cluster at the version-scoped `/var/lib/postgresql/19/docker`. Reusing the old
@@ -703,7 +1008,7 @@ PostgreSQL 18 on `postgres_data`**; the dev selection lives only in
   `db:5432`. The test database publishes `${TEST_DB_HOST_PORT:-15434}`.
 - **Bootstrap:** the init scripts create the least-privilege `mkobi_app` role;
   the `migrate` service runs `alembic upgrade head` from an empty cluster to
-  `000000000007` (the current single head; `000000000004` stays reserved);
+  `000000000008` (the current single head; `000000000004` stays reserved);
   `migration-check` reports no drift.
 - **Cleanup status:** the owner-authorised `fullclean` of `mkobi` and
   `mkobi-test` was executed. The old PG 18 containers and the
@@ -721,52 +1026,194 @@ PostgreSQL 18 on `postgres_data`**; the dev selection lives only in
 
 ### Backup and Restore
 
-A restore needs **three** artefacts from one run, sharing a single timestamp
-stamp: the database dump (`bidb-<stamp>.dump`), the cluster globals
-(`bidb-<stamp>.globals.sql`) and the Redis snapshot (`bidb-<stamp>.redis.rdb`).
-`.\Makefile.ps1 backup` emits all three. Cluster globals are separate because a
-`pg_dump` of `bidb` does not contain the `mkobi_app` role (roles are
-cluster-global) — see [Database Role](#database-role-least-privilege).
+#### The recovery set
 
-**RPO 24 h · RTO 4 h, daily backups.** The recovery-point objective is 24 hours
-because backups run daily; the recovery-time objective is 4 hours. These are the
-ruled figures (`DP-10-13`), not observations.
+A backup run produces **one recovery set**: a directory named `bidb-<stamp>`
+holding every artefact a restore needs plus the manifest that proves the set is
+complete.
 
-**The acceptance gate is a rehearsed restore against a scratch database, and it
-has been executed.** `.\Makefile.ps1 rehearse-restore yes` sources a fresh dump
-and its paired globals from the hermetic test cluster, creates a uniquely-named
-throwaway database on that cluster, restores the paired artefacts into it in the
-documented order (`pg_restore --clean` first, then cluster globals), reads
-`alembic_version` **from the restored database**, and drops the scratch database
-on every exit path. It never reads or writes the dev database `bidb` and never
-restores into a `bidb_test*` database. It was run against this tree and passed:
-the restored `alembic_version` was read back and the scratch database was
-dropped. RPO is not exercised by the rehearsal (it is a policy, not a
-mechanism); RTO's restore path is.
+| File in `bidb-<stamp>/` | Content |
+|---|---|
+| `bidb-<stamp>.dump` | Custom-format `pg_dump` of the `bidb` database |
+| `bidb-<stamp>.globals.sql` | Cluster globals (the `mkobi_app` role and its grants); separate because roles are cluster-global |
+| `bidb-<stamp>.redis.rdb` | Consistent Redis snapshot (`BGSAVE`) carrying the RQ registries and the reconciler lease |
+| `manifest.json` | Schema version, run stamp, producing target, and one `sha256` + byte count per artefact |
+| `COMPLETE` | Completion marker written only after the destination checksums verify |
 
-Cross-tier restore order is **Redis first, then the database**: the reconciler
-lease and the RQ queue live in Redis, so restoring the database against a stale
-store is the worse failure. The Redis restore (`.\Makefile.ps1 restore-redis yes
-<file.redis.rdb>`) refuses while `redis` runs, because an RDB is loaded only at
-startup.
+The manifest is the authority for the set: it is schema version `1` and lists all
+three artefacts with a checksum and length. A set with a missing artefact, a
+missing manifest entry, a checksum mismatch or a missing `COMPLETE` marker is
+**not** a verified set, and restore, prune and the RPO age check refuse to treat
+it as one.
+
+**Publish is atomic.** The run stages the set in a private temporary directory,
+writes the manifest, transfers the files to `<destination>/.incoming/bidb-<stamp>/`,
+re-verifies every checksum at the destination, writes `COMPLETE` last, and then
+renames the incoming directory to `bidb-<stamp>` on the same filesystem. A
+partial or failed run leaves no visible `bidb-<stamp>` directory and exits
+non-zero, so a scheduler or alert receiver can act on it. The last good set is
+never modified by a failed run.
+
+**Run one production backup at a time.** The command deliberately takes **no
+cross-host lock**: a lock owned by one host cannot exclude a run started from
+another, and a stale lock file would block every later run. Serialisation is an
+operational rule for the scheduler, not a repository guarantee. Two overlapping
+runs against the same destination can collide on the shared
+`.incoming/bidb-<stamp>/` staging path when their run stamps (second precision)
+coincide, and `Publish-BackupSet` clears that path before transferring. The
+serial requirement is inexpensive because a partial run is safe: every artefact
+is produced in a private temporary directory and only a fully checked, renamed
+directory becomes a visible set, so an interrupted or failed run can never be
+mistaken for a good one.
+
+#### Destination: local in development, off-host in production
+
+The backup family (`backup`, `restore`, `restore-redis`, `prune-backups`,
+`backup-age-check`) defaults to the development stack: the root `.env`,
+`docker/docker-compose.yml` plus `docker/docker-compose.override.yml`, project
+`mkobi`, and the local `./backups/` store. That keeps the existing developer
+invocation unchanged; development still produces a verified set with a manifest.
+
+A **production** backup must publish to an ops-provisioned, encrypted, off-host
+filesystem: the destination root is supplied explicitly with `--offhost <mount>`
+or `MKOBI_BACKUP_OFFHOST_ROOT`. There is **no local fallback**: if the mount is
+absent or not a directory, the run fails before it touches Compose. The mount must
+be a distinct failure domain from the host that serves the database; that
+property is an operator input, not something the command can verify.
+
+```powershell
+# Development: local ./backups/, verified set
+.\Makefile.ps1 backup
+
+# Production: publish to the mounted off-host root (required)
+.\Makefile.ps1 backup --target production --offhost /mnt/mkobi-backups
+
+# Restore and Redis restore consume a verified set (directory or a file inside it)
+.\Makefile.ps1 restore backups/bidb-<stamp>/bidb-<stamp>.dump --target production
+.\Makefile.ps1 restore-redis yes backups/bidb-<stamp> --target production
+
+# Prune verified sets only; the newest known-good set is always kept
+.\Makefile.ps1 prune-backups --target production --offhost /mnt/mkobi-backups
+```
+
+The production target uses the base `docker/docker-compose.yml` under the
+`production` profile (never the development override) and the private,
+git-ignored `docker/.env.production` created from
+`docker/.env.production.example`. Its pre-flight requires only the five base
+variables (`DATABASE__PASSWORD`, `MKOBI_APP_PASSWORD`, `JWT__SECRET_KEY`,
+`ADMIN_USERNAME`, `ADMIN_PASSWORD`); the development-only
+`DATABASE__ADMIN_PASSWORD` is not required, and no root `.env` is needed.
+
+Restore and `restore-redis` verify the set against its manifest before using any
+artefact. An unverified or legacy flat artefact is refused; run a new `backup` to
+produce a verified set. Cross-tier restore order is **Redis first, then the
+database**: the reconciler lease and the RQ queue live in Redis, so restoring the
+database against a stale store is the worse failure. The Redis restore refuses
+while `redis` runs, because an RDB is loaded only at startup.
+
+#### Prune policy
+
+`prune-backups` deletes **only verified sets** whose run stamp is older than the
+retention window (7 days). It always keeps the most recent known-good set even
+when that set is older than the window, so a broken schedule cannot empty the
+store. A directory that is not a verified set is reported and left in place for
+an operator to inspect; the command never guesses that an unverified directory is
+safe to delete.
+
+#### RPO coverage and the age check
+
+The recovery-point objective is **24 hours** and the recovery-time objective is
+**4 hours** (`DP-10-13`). Coverage is bounded by what the set actually contains:
+
+- Covered: the persisted `bidb` database at dump time, the cluster roles and
+  grants, and the Redis snapshot (RQ registries and the reconciler lease).
+- Not covered: artefacts on `app_data` (uploads are scratch with a 24-hour stale
+  sweep and are not a backup target), processing logs, and any side effect of an
+  RQ job that was still executing. The DB dump and the Redis snapshot are taken
+  sequentially within one run, not as a distributed transaction, so state written
+  between them is at the set's boundary rather than inside one atomic snapshot.
+
+`backup-age-check` inspects the newest **complete, verified** set in the resolved
+destination and compares its run stamp against the 24-hour objective:
+
+```powershell
+.\Makefile.ps1 backup-age-check --target production --offhost /mnt/mkobi-backups
+.\Makefile.ps1 backup-age-check --offhost C:\temp\backups --max-age-hours 24
+```
+
+It prints a stable `RPO_CHECK=OK|STALE` line and exits `0` when the newest
+verified set is fresh, or non-zero when the set is missing or older than the
+limit. That non-zero status is the signal the operator's alert receiver wires
+to. The check reads only the filesystem, so CI can point it at a temporary
+directory and exercise both the fresh and stale cases without a real mount.
+
+#### Rehearsal
+
+`rehearse-restore` is deliberately **not** targetable: it always sources from the
+hermetic test stack and refuses `--target production`, so a rehearsal never reads
+or writes the served production database. It is the acceptance gate for the
+restore path and should be run after any change to the recovery code and before
+the unattended production schedule is enabled.
+
+`.\Makefile.ps1 rehearse-restore yes [set-directory|file.dump]` verifies and
+restores a published set into a uniquely-named scratch database on the test
+cluster, reads `alembic_version` **from the restored database**, and drops the
+scratch database on every exit path. With no argument it sources a fresh dump and
+its paired globals from the test cluster into a private temporary directory, so a
+fresh rehearsal never deposits an unverified artefact in the store. It never reads
+or writes the dev database `bidb` and never restores into a `bidb_test*` database.
+RPO is not exercised by the rehearsal (it is a policy, not a mechanism); RTO's
+restore path is.
+
+#### Schedule, rollback and the activation gate
+
+The intended production cadence is a **daily** unattended `backup` into the
+off-host root plus a more frequent `backup-age-check` that alerts on failure or
+staleness. **This repository ships the commands, not the installed job.** The
+unattended backup is **operator-gated** and is not claimed active until all of the
+following exist:
+
+1. **Mount** — the encrypted off-host filesystem is provisioned at a fixed path,
+   is outside the serving host's failure domain, and is mounted before the job
+   runs.
+2. **Service identity** — a restricted account owns the scheduled task and has
+   read access to the compose files and `docker/.env.production` and write access
+   to the mount, and nothing broader.
+3. **Alert receiver** — a monitor runs `backup-age-check` and wires its non-zero
+   status (and a failed `backup` exit) to the on-call alert path. Until it does,
+   a stale set produces no notification.
+4. **Host scheduler** — the deployment host installs the daily job in its own
+   scheduler (Windows Task Scheduler or cron) and records the invocation. The
+   scheduler is a host concern; the Makefile target is the unit it calls.
+
+Run a successful recovery rehearsal from the off-host set before enabling
+the schedule. **Rollback** does not restore configuration from Git: recover the
+private env file `docker/.env.production` from the operator's trusted copy, stop
+the stack, restore Redis from the verified set first and the database second
+(`.\Makefile.ps1 restore-redis` then `.\Makefile.ps1 restore`), then start the
+stack and confirm the restored `alembic_version` before re-enabling traffic.
 
 ### Artefact and log volume budget
 
-The `app_data` artefact-and-log volume carries a **50 GB** budget. It is a
-**declared ceiling**: **nothing currently admits against it** (see the enforcement
-note below). Retention is **temporary files 24 hours** and **processing logs
-90 days** (the `logs_retention_days` setting). The figure is ruled (`DP-10-7` /
-`DP-11-H`, Product Owner, 2026-10-03); this is the derivation it is bound to,
-published beside it:
+The `app_data` artefact-and-log volume carries a **50 GiB** operating budget. It
+is a **declared operating budget**, not a per-request admission ceiling: the
+upload free-space preflight enforces a configurable reserve (default **4 GiB**),
+never the 50 GiB figure itself. Retention is **temporary files 24 hours** and
+**processing logs 90 days** (the `logs_retention_days` setting). The figure is
+ruled (`DP-10-7` / `DP-11-H`, Product Owner, 2026-10-03); this is the derivation
+it is bound to, published beside it:
 
 - **Processing logs (90-day retention, the dominant reclaimed term).** The log
   ceiling is expressed as rotating **file** handlers only when an operator
   explicitly sets `LOGGING__LOG_FILE`; no compose service does so by default, so
   the **default deployment installs zero rotating file handlers** and this term
   is **0 MB**. In the conditional case where an operator sets
-  `LOGGING__LOG_FILE` under `--workers 4`, four rotating handlers of 6 files ×
-  10 MB ≈ **240 MB live** is the ceiling, and at 90 days the retained log set is
-  bounded by that rotating ceiling plus the database-side `processing_logs`
+  `LOGGING__LOG_FILE`, each process that sets it owns one rotating handler of
+  6 files × 10 MB; the ≈ **240 MB live** figure belongs to the historical
+  four-process default, while the shipped image runs one Uvicorn process and no
+  compose service sets the key. Adding a second opted-in process (the RQ worker)
+  adds one handler, not a second Uvicorn worker. At 90 days the retained log set
+  is bounded by that rotating ceiling plus the database-side `processing_logs`
   rows, not by the raw stream.
 - **Upload scratch (24-hour retention).** Uploads are admitted at up to
   `UPLOAD__MAX_FILE_SIZE_MB` (100 MiB default) and removed at a terminal job
@@ -779,26 +1226,35 @@ published beside it:
   `app_data` bytes — the compressed artefact is what sits on the volume until
   the job terminalises it. The expansion bounds the worker's 512 MiB ceiling,
   not the disk budget.
-- **Headroom.** The 50 GB figure is a conservative ceiling with headroom above
-  the sum of the retained terms as configured today. It is a **declared**
-  ceiling, not an accounting balance: **nothing currently admits against it**, so
-  an operator sizing this volume must not treat it as admission-bounded.
+- **Headroom.** The 50 GiB figure is a conservative operating budget with
+  headroom above the sum of the retained terms as configured today. It is a
+  **declared** budget, not an accounting balance: the admission preflight
+  enforces only the free-space reserve, so an operator sizing this volume must
+  not treat the 50 GiB figure as an admission-bounded ceiling.
 
 **Corrected arithmetic.** The original derivation added an unconditional 240 MB
 for four rotating handlers. The shipped configuration installs none, so the
 default-case terms are: processing logs **0 MB** + upload scratch (24-hour horizon
-× accept rate) + headroom. The 240 MB term applies **only** in the conditional
-`LOGGING__LOG_FILE` case; even then it is 0.24 GB against a 50 GB budget, so the
-default-vs-conditional difference does not move the published figure — it moves
-the derivation. The 50 GB ruling stands either way.
+× accept rate) + headroom. The 240 MB term was tied to the historical
+four-process topology that no longer ships; the conditional `LOGGING__LOG_FILE`
+case installs one handler per opted-in process, which is smaller again and still
+a fraction of a gigabyte against a 50 GiB budget, so the default-vs-conditional
+difference does not move the published figure — it moves the derivation. The
+50 GiB ruling stands either way.
 
 The budget is a ruling revised only if this derivation contradicts it; today it
-does not. **Nothing currently enforces the ceiling.** There is no `disk_usage`,
-`statvfs`, `free_space`, `budget_bytes` or `MAX_VOLUME` check anywhere in
-`src/mkobi`: the budget is **declared**, not enforced. The check that would
-close the gap — a pre-accept byte check expressed against the resolved upload
-directory — is phase 06's `FAB-5`; this section owns the **budget** figure and
-its derivation, per the ceiling-versus-budget separation (`C11-7`).
+does not. **The 50 GiB operating budget is not enforced as a per-request
+ceiling.** What *is* enforced is the free-space preflight: `services/storage_budget.py`
+measures the filesystem that holds the configured upload directory (the
+`app_data` volume in the shipped topology) and refuses admission with an RFC 9457
+`507 INSUFFICIENT_STORAGE` problem when free space is below
+`UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default `4294967296` bytes, i.e. 4 GiB;
+`0` disables the reserve). Both the legacy single-file route and the managed
+member upload call it at **route admission** — after FastAPI/Starlette has parsed
+and spooled the multipart body to `TMPDIR`, and before the accepted file is
+admitted into the upload directory. It is therefore an application admission
+floor, not a guard on the body spool. The final production reserve is gated on
+plan 06 (artifact ceiling) and plan 11 (measured amplification).
 
 ### Package artefact (installed release gate)
 
@@ -879,27 +1335,36 @@ this section records the deployment consequence and the gate that keeps it true.
 ### Configuration Verification (Read-Only)
 
 Before and after a deployment, `.ai/tools/verify_deployment_config.py` verifies
-configuration across three layers and never writes to one. Precede each command
+configuration across four layers and never writes to one. Precede each command
 with `uv run --no-sync python`:
 
 - `... local` — are the selected inputs valid, is the schema target current, does
   the delivery grace cover the statement timeout?
 - `... rendered` — do base, base+dev and base+production project the same
   API/worker policy? A render is **not** deployed proof.
-- `... runtime -Project <owned> ... -ExpectedMemoryBytes <n> [-ExpectedEnv K=V]` —
-  do the running containers match the supplied resource, policy and
-  connection-capacity expectations?
+- `... guarded` — do production and staging resolve the real settings projection
+  and does the application factory accept a sanitized strong configuration while
+  refusing empty origins and weak credentials? It needs libmagic and reports `2`,
+  never a pass, when it is absent.
+- `... runtime -Project <owned> -AppReplicas <n> -WorkerReplicas <n>` — does the
+  running topology's full connection budget (steady pools plus overflow, work
+  horses, starter and migration connections, operator headroom) fit the store's
+  `max_connections` minus `superuser_reserved_connections`? Both server settings
+  are read from the container unless `-ReservedConnections` overrides the read.
 
 Exit codes are the shared contract: `0` clean, `1` finding, `2` unavailable
 (never clean, including a skipped runtime lane), `3` usage. `runtime` runs on the
 host only, refuses the shared `mkobi`/`mkobi-test` projects and is never run in
-the `tools` container, which has no Docker socket. Only `MANAGED_BATCH__*`,
-`DATA__*` and the six `DATABASE__` connection controls are compared or reported:
-no secret and no RAM-ratio capacity appears. See
+the `tools` container, which has no Docker socket. The guarded lane constructs
+synthetic settings in isolated subprocesses and records only each decision; no
+credential or resolved value appears. `local`/`rendered` compare only
+`MANAGED_BATCH__*`, `DATA__*` and the six `DATABASE__` connection controls, so no
+secret and no RAM-ratio capacity appears. See
 [Import Capacity and Container Resources](../11-guides/docker-capacity.md#verify-configuration-across-deployment-layers-read-only).
 
 Configuration and client-contract drift use a separate read-only lane, `.\Makefile.ps1 config-check`
-(`--offline` on the host, `--contracts` in the pinned image); see [Configuration](../06-backend/configuration.md#configuration-and-contract-checks).
+(`--offline` on the host, `--contracts` in the pinned image, `--guarded` for the
+settings-resolution matrix); see [Configuration](../06-backend/configuration.md#configuration-and-contract-checks).
 
 ### Capacity Register
 
@@ -909,11 +1374,11 @@ Architecture rather than restated, so the register cannot drift from them.
 
 | Figure | Value | Source |
 | --- | --- | --- |
-| Connection budget | `4 × 30 = 120` reachable `125`; `210` unconstrained ceiling | **By reference** — [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) (owns the engine census). The store's `max_connections` is configured nowhere; record in [Store Connection Ceiling](../06-backend/architecture.md#store-connection-ceiling-prf-9) |
+| Connection budget | `max_connections=100` with `superuser_reserved_connections=3` declared on `db`; shipped 1 app + 1 worker topology requires **72** and leaves **25** spare of **97** application capacity | **By reference** — [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) (owns the engine census) and [Store Connection Ceiling](../06-backend/architecture.md#store-connection-ceiling-prf-9) (owns the declared ceiling). Enforced by `.ai/tools/verify_deployment_config.py` |
 | Loader ceiling (memory) | `.csv.gz` peak ~192–195 MB at 400,000 × 6; worker ceiling 512 MiB | [Loader Memory Ceiling](../06-backend/architecture.md#loader-memory-ceiling-and-csvgz-expansion-prf-8) (`PRF-8`) |
 | Worker ceiling | one replica, 512 MiB / 0.5 CPU; no job timeout / result TTL / burst; throughput unbounded | [Worker Topology](../06-backend/architecture.md#worker-topology-and-throughput-ceiling-prf-7) (`PRF-7`) |
-| Artefact-and-log budget | **50 GB**, a **declared** ceiling — nothing admits against it; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
-| Database durability | RPO **24 h** / RTO **4 h**, daily backups; rehearsed restore is the gate | [Backup and Restore](#backup-and-restore) above |
+| Artefact-and-log budget | **50 GiB** operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GiB figure; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
+| Database durability | RPO **24 h** / RTO **4 h**, daily verified off-host set; rehearsed restore is the gate and `backup-age-check` alarms on staleness | [Backup and Restore](#backup-and-restore) above |
 
 **Per-tier memory and CPU limits** (`deploy.resources`, from
 `docker/docker-compose.yml`):
@@ -924,24 +1389,39 @@ Architecture rather than restated, so the register cannot drift from them.
 | `app` | 1 GiB | 1.0 | 512 MiB |
 | `rq-worker` | 512 MiB | 0.5 | 256 MiB |
 | `redis` | 256 MiB | 0.5 | 128 MiB |
+| `queue-metrics` | 128 MiB | 0.25 | 64 MiB |
 | `nginx` | 128 MiB | — | 64 MiB |
 
 `migrate` declares no `deploy.resources` limits (it is a one-shot job). The
 `db` service's 1 GiB / 1.0 CPU limit is stated here because it is the service
 holding the largest index and is named by no other document.
 
-**Instrumentation gap (filed, not built).** There is an objective — observing
-queue depth, pool utilisation and per-tier memory headroom — that **nothing
-measures**: a search for prometheus, OpenTelemetry, Sentry, StatsD, Datadog,
-py-spy, cProfile or memory_profiler across `pyproject.toml` and `src/mkobi/**`
-returns no match. The deployment therefore has **no exported metrics series**;
-every figure above is a measured-at-a-point value or a configured limit, not a
-live signal. **What would close it:** an exporter that publishes, at minimum, the
-RQ queue depth (`rq:queue:default`) and worker registration count as a scraped
-series — which is also what would make the queue-depth alert (currently reading
-zero, see [Monitoring gaps](#monitoring-gaps)) real. Building that
-instrumentation is the operations layer's work and is **not done here**: the gap
-is filed so the flat-zero alert is never mistaken for an idle queue.
+**Queue telemetry (collected internally; alerting operator-gated).** The
+`queue-metrics` service runs `python -m mkobi.queue_exporter` from the
+`mkobi/app` image. It reads the same `RedisSettings` and configured RQ queue name
+as the producer and worker, and serves the Prometheus text format on container
+port `9101` (`/healthz` reports listener liveness). The service publishes **no
+host port**, and nginx has **no route** to it, so a scraper must run inside the
+Compose network. A production profile that starts this service must also
+provision that scraper; nothing in this tree scrapes it.
+
+| Metric | Meaning |
+| --- | --- |
+| `mkobi_metrics_scrape_up` | `1` when the scrape reached Redis, `0` when it did not |
+| `mkobi_metrics_scrape_duration_seconds` | Wall-clock duration of the Redis probe |
+| `mkobi_rq_queue_depth{queue}` | Jobs waiting in the configured queue |
+| `mkobi_rq_queue_oldest_job_age_seconds{queue}` | Age of the oldest waiting job; absent when the queue is empty or the job hash is gone |
+| `mkobi_rq_queue_live_subscribers{queue}` | Workers in `rq:workers:<queue>` with a fresh heartbeat |
+
+**Reading the series.** On a failed scrape the exporter emits
+`mkobi_metrics_scrape_up 0` and **no queue series**: an absent depth is not a
+zero. A healthy empty queue is `scrape_up 1` with depth `0` and a live-subscriber
+count. Only the oldest job id is fetched, never the whole queue, and every Redis
+round-trip is bounded, so a wedged socket cannot hold a scrape open. The
+exporter collects; it ships **no alert rule and no receiver**. Alerting is
+**operator-gated**: the deployment owner wires the scrape job and alerts on
+`mkobi_metrics_scrape_up == 0` (source unavailable) and on the queue depth or
+oldest-job age thresholds agreed for the environment.
 
 ### Health Checks
 
@@ -953,6 +1433,9 @@ is filed so the flat-zero alert is never mistaken for an idle queue.
   `REDISCLI_AUTH` from the mounted stack secret (`/run/secrets/redis_password`)
   inside the container and requires the exact `PONG` reply, so it verifies an
   authenticated Redis and never exposes the credential in argv or output
+- **queue-metrics**: HTTP GET `/healthz` — verifies the exporter listener is
+  alive; Redis reachability is the `mkobi_metrics_scrape_up` series, not the
+  container health, so an outage does not restart a correctly-reporting exporter
 
 The detailed component breakdown, including the reconciler-lease component on
 `/health/detailed` and the reason `/health` is deliberately left narrow, is in
@@ -960,21 +1443,23 @@ The detailed component breakdown, including the reconciler-lease component on
 
 ### Monitoring gaps
 
-**The queue-depth alert reads zero, and that is a known gap, not a healthy
-signal.** No component emits a queue-depth metric: a search for prometheus,
-OpenTelemetry, Sentry, StatsD or any metrics exporter across `pyproject.toml`
-and `src/mkobi/**` returns no match, so the RQ queue depth (`rq:queue:default`)
-is observable only by connecting to Redis by hand, not by any exported series.
-An alert wired to that absent series evaluates against a constant zero — it is
-flat regardless of the real depth — so a **zero reading must never be read as an
-idle queue**. The gap is filed for the operations layer; closing it requires an
-exporter that publishes the queue depth (and the worker registration count) as a
-scraped series. Building such instrumentation is not this deployment's job, and
-none is shipped in this tree.
+**The queue-depth alert is no longer blind.** `queue-metrics` exports the RQ
+queue depth, oldest-job age and live-subscriber count as scraped series, with
+`mkobi_metrics_scrape_up` separating a healthy empty queue from an unavailable
+Redis. A zero depth with `scrape_up 1` is an idle queue; `scrape_up 0` (and the
+absence of every queue series) is an unavailable source. This closes the
+previous flat-zero instrumentation gap.
+
+What remains is **operator-provisioned**: this tree ships no scrape job, no
+dashboard and no alert receiver. Pool utilisation and per-tier memory headroom
+still have no exported series; those objectives remain unmeasured here. An
+operator wires the scraper and the alerts under the deployment's normal
+monitoring gate.
 
 The worker's own registry liveness **is** observable: the `rq-worker` healthcheck
-reads the RQ worker registry and the `last_heartbeat` age rather than pinging
-Redis, so a dead, wedged or still-retrying worker is reported unhealthy.
+reads the per-queue worker registry (`rq:workers:<queue>`) and the
+`last_heartbeat` age rather than pinging Redis, so a dead, wedged, still-retrying
+or wrong-queue worker is reported unhealthy.
 
 ### Common Operations
 
@@ -1001,6 +1486,23 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml up -d --bui
 ## Rollback Procedures
 
 When a deployment fails or introduces critical bugs, use these procedures to safely roll back to a previous stable state.
+
+Roll back in this order, because each step depends on the one before it:
+
+1. **Image** — select the earlier `IMAGE_TAG` (below). `migrate`, `app`,
+   `rq-worker` and `nginx` all read it, so one value moves the whole deployment.
+2. **Configuration and private environment** — restore the live
+   `docker/.env.production` from the operator's trusted copy. It is git-ignored,
+   so Git cannot restore it; only the placeholder
+   `docker/.env.production.example` is tracked.
+3. **Network** — if the failure came from an `edge` subnet or address change,
+   recreate `nginx` and `app` together on the prior definition; they share one
+   trust boundary. See
+   [Operator gate: creating and recreating the `edge` network](#operator-gate-creating-and-recreating-the-edge-network).
+4. **Data** — if the rollback crosses a schema or queue-state change, restore the
+   verified recovery set Redis-first and database-second, then confirm the
+   restored `alembic_version` before re-enabling traffic. See
+   [Schedule, rollback and the activation gate](#schedule-rollback-and-the-activation-gate).
 
 ### Docker Image Rollback
 
@@ -1035,6 +1537,8 @@ consequence are owned by
 
 Use Alembic to revert schema changes. **Warning:** Downgrading may cause data loss if the migration included column drops or data removal.
 
+**The chain's rollback floor is `000000000001` while any `graphs.type = 'scatter'` row exists.** PostgreSQL cannot remove the enum label in place, so a downgrade that crosses `000000000001` exits non-zero with `IncompatibleDowngradeRefused` and changes nothing. A single-step `alembic downgrade -1` from the current head remains valid because it does not cross `000000000001`; resetting below that revision requires deleting or retyping the scatter graphs first, which is a deliberate data decision taken outside the migration.
+
 ```bash
 # Revert the last migration
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml exec app /app/.venv/bin/alembic downgrade -1
@@ -1056,26 +1560,33 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml exec app /a
 
 ### Configuration Rollback
 
-Restore previous configuration files from backup:
+Production configuration is **not version-controlled**. The live environment
+file is the git-ignored `docker/.env.production`, and the repository carries only
+the tracked placeholder `docker/.env.production.example`. Restore the live file
+from the operator's trusted copy; `git checkout` cannot restore an untracked
+file.
 
 ```bash
-# Restore .env from backup
+# Production: restore the private environment file from the operator's copy
+cp /secure/location/env.production docker/.env.production
+
+# Development only: the root .env is likewise git-ignored
 cp .env.backup .env
 
-# Or restore from version control
-git checkout HEAD~1 -- .env
-
-# Restart services to apply changes
-docker compose -p mkobi --env-file .env -f docker/docker-compose.yml restart app
+# Recreate the services so they read the restored environment
+docker compose -p mkobi --env-file docker/.env.production \
+  -f docker/docker-compose.yml --profile production up -d
 ```
 
-For production environments using Docker secrets or mounted config files:
+`restart` is not enough: a Compose-projected variable is fixed at container
+creation, so the services must be recreated. If the trusted copy lives outside
+the checkout, point `--env-file` at that copy instead and leave
+`docker/.env.production` absent.
 
-```bash
-# Restore secrets from backup location
-cp /secure/backups/.env.production .env
-docker compose -p mkobi --env-file .env -f docker/docker-compose.yml up -d
-```
+For production environments using Docker secrets or mounted config files, restore
+the host-side files that the `*_FILE` variables and compose secret sources point
+at from the operator's backup before recreating the services. Never move a secret
+into a tracked file.
 
 ---
 
@@ -1086,7 +1597,7 @@ This project intentionally avoids overengineering. The following decisions refle
 - **No Redux/Zustand:** TanStack Query handles all server state. React local state (`useState`, `useReducer`) handles UI state.
 - **No unnecessary abstraction layers:** API calls go through a thin Axios instance (with JWT interceptors). No additional service wrappers or API gateway abstractions.
 - **No duplicated logic:** Pydantic models from the backend are the single source of truth for data shapes. Frontend types are derived from the OpenAPI spec.
-- **No premature scaling:** A single FastAPI instance with **4 uvicorn workers** handles typical BI workloads. Scale horizontally only when metrics justify it. The connection arithmetic that bounds this figure — and the finding that it exceeds the store's `max_connections` — is the [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) in Backend Architecture; that section owns the ceiling and is not restated here. The deployment reaches a **125**-connection estimate against PostgreSQL 18's shipped `max_connections` of `100`, and up to a **210** unconstrained ceiling; the ceiling is therefore a risk rather than a comfortable number, and the pool's per-process values are reachable from `DatabaseSettings` should the sizing change.
+- **No premature scaling:** A single Uvicorn process (no `--workers` fan-out) handles typical BI workloads. Scale horizontally only when metrics justify it. The connection arithmetic that bounds this figure — and against the store's declared `max_connections` — is the [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) in Backend Architecture; that section owns the ceiling and is not restated here. The declared ceiling is `max_connections=100` with `superuser_reserved_connections=3`, and the shipped one-app/one-worker topology requires **72** connections with **25** spare of the **97** available to application roles; `.ai/tools/verify_deployment_config.py` rejects a topology that exceeds it.
 - **No framework churn:** The stack (FastAPI, React, PostgreSQL, Polars) is stable and well-supported. Avoid adding new frameworks without strong operational justification.
 
 ---

@@ -336,9 +336,14 @@ dependency callables in `src/mkobi/api/deps.py` is:
 > OpenAPI schema (`/openapi.json` in non-production tiers) because they are
 > registered with `@application.get` and carry the `health` tag. They are listed
 > in the machine-readable companion exactly as the router-owned operations are.
-> The SPA is mounted as a Starlette `Mount` (not an `APIRoute`) and is therefore
-> outside this inventory; it is the client-side landing/catch-all, not an API
-> capability.
+> The SPA is served by a post-routing fallback installed on
+> `application.router.default`, not by a route: it is neither an `APIRoute` nor a
+> catch-all `Mount`, and it is therefore outside this inventory. Because the
+> fallback runs only after the router has dispatched every real route and every
+> partial (method-mismatch) match, a known API path called with an unsupported
+> method answers RFC 9457 `405` with the framework `Allow` header, while an
+> unknown or unowned path answers RFC 9457 `404`. It is the client-side
+> landing surface, not an API capability.
 
 ## Client-Side Capabilities (no backend operation)
 
