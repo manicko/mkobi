@@ -617,9 +617,10 @@ instrumentation (`--cov=mkobi.<module>`) is a diagnostic, not a supported mode: 
 native mechanism is unverified and no gate uses it.
 
 For complete candidate verification, the reviewer records the exact revision,
-commands, results and skips. Run `.\Makefile.ps1 check` for lint, typecheck, full
-frontend coverage and migration drift, and `npm --prefix frontend run build` for the
-production build. Run separate platform or release checks when the candidate requires
+commands, results and skips. Run `.\Makefile.ps1 check` for lint, typecheck, frontend
+lint and tests, the production frontend build (`tsc -b && vite build`) and migration
+drift; it covers the build itself, so no separate `npm --prefix frontend run build`
+step is needed. Run separate platform or release checks when the candidate requires
 them. Theiss task 059 retains its own candidate-specific evidence.
 
 ### Windows host-contract lane
