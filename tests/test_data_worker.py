@@ -5114,6 +5114,116 @@ class TestCeilingComesFromConfiguration:
             csv_path.unlink(missing_ok=True)
 
 
+class TestInvalidStoredMetricAggFailsDurably:
+    """QLT-009: an invalid stored ``metric_agg`` fails with a typed durable row.
+
+    The type-first chain is pinned end-to-end here, from the stored job payload
+    to the row an operator reads. An unrecognised aggregation name in the
+    stored ``processing_config`` reaches ``AggregationService`` unchanged, the
+    service's ``_resolve_metric_agg`` raises its typed ``AppException`` with
+    ``VALIDATION_ERROR``, and the worker's failure handler writes that same
+    classification to ``processing_logs``.
+
+    Every assertion names a value the resolver produced rather than a generic
+    failure: ``error_code`` is the type-first code, not the ``PROCESSING_FAILED``
+    fallback a code-less exception would report; ``message`` is the fixed
+    validation sentence; ``detail`` is the resolver's own sentence, so a
+    text-matched or worker-composed classification would not satisfy it.
+    """
+
+    async def test_invalid_stored_metric_agg_fails_typed_durably(
+        self, async_db_session
+    ):
+        """A worker run over an invalid stored ``metric_agg`` fails with the code.
+
+        The dashboard and its log row are real, and the CSV is valid, so the run
+        reaches the aggregate write. The stored payload carries the producer's
+        top-level shape (DP-002) with an unrecognised value; preparation never
+        reads ``metric_agg``, so the value arrives at the service untouched.
+        """
+        import tempfile
+        from pathlib import Path
+
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.models.enums import GraphType
+
+        invalid_metric_agg = "not_a_function"
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"invalid_metric_agg_{uuid4().hex[:8]}",
+            description="invalid metric_agg dashboard",
+        )
+        # The graph's declared columns exist in the CSV, so the failure is the
+        # aggregation-name resolution and not the empty-selection guard.
+        await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Sales",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        log = await ProcessingLogRepository().create_log(
+            dashboard_id=dashboard.id,
+            status=ProcessingStatus.UPLOADED,
+            message="Uploaded",
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+        task_id = str(log.id)
+
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"category,sales\nA,10\nA,20\nB,30\n")
+            csv_path = Path(handle.name)
+
+        try:
+            with pytest.raises(AppException) as exc_info:
+                await process_csv_background(
+                    file_path_str=str(csv_path),
+                    task_id=task_id,
+                    dashboard_id_str=str(dashboard.id),
+                    processing_config_dict={"metric_agg": invalid_metric_agg},
+                    mode="overwrite",
+                    db_session=async_db_session,
+                )
+
+            # The raised failure is the service resolver's, carried unchanged.
+            assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+            resolver_detail = (
+                f"Unsupported aggregation function: '{invalid_metric_agg}'"
+            )
+            assert exc_info.value.detail == resolver_detail
+            # The type-first classifier reports the code the resolver raised.
+            assert _map_processing_error_to_code(exc_info.value) == (
+                ErrorCode.VALIDATION_ERROR.value
+            )
+
+            refreshed = await ProcessingLogRepository().get_by_id(
+                log.id, async_db_session
+            )
+            assert refreshed is not None
+            assert refreshed.status == ProcessingStatus.FAILED
+            # The durable column carries the ``ErrorCode`` value ("VALIDATION_ERROR").
+            assert refreshed.error_code == ErrorCode.VALIDATION_ERROR.value
+            assert refreshed.error_code != ErrorCode.PROCESSING_FAILED.value, (
+                "a code-less exception would report the generic fallback; the "
+                "stored classification must be the resolver's own code"
+            )
+            assert refreshed.message == "Processing failed: validation error"
+            assert refreshed.detail == resolver_detail, (
+                "the durable detail must be the resolver's sentence, not a "
+                "worker-composed or text-matched message"
+            )
+        finally:
+            csv_path.unlink(missing_ok=True)
+
+
 class TestNullableProcessingSettingsAreCoerced:
     """DP-101: the producer's ``dict(model)`` shape carries a present ``None``.
 
