@@ -6,6 +6,7 @@ import sys
 import time
 from contextlib import contextmanager
 from collections.abc import Callable, Iterator
+from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from uuid import UUID
 
@@ -25,6 +26,28 @@ LOCATOR_DIRECTORY = "stripes"
 # for single-attempt callers; it never waits on the mutex itself.
 LOCATOR_ATTEMPTS = 8
 LOCATOR_RETRY_SECONDS = 0.0005
+# Every per-batch mutex in the shared lock root carries this suffix; the
+# historical pass treats a canonical ``<uuid>.lock`` regular file as the only
+# retirement candidate and everything else as foreign.
+LOCK_SUFFIX = ".lock"
+
+
+class LockProof(StrEnum):
+    """The proof a caller supplies before a per-batch mutex may be unlinked."""
+
+    ELIGIBLE = "eligible"
+    RETAINED = "retained"
+    UNSAFE = "unsafe"
+
+
+class LockRetirement(StrEnum):
+    """The outcome of one retirement attempt on a per-batch mutex."""
+
+    ABSENT = "absent"
+    RECLAIMED = "reclaimed"
+    RETAINED = "retained"
+    BUSY = "busy"
+    UNSAFE = "unsafe"
 
 
 def locator_stripe(batch_id: UUID) -> int:
@@ -93,6 +116,13 @@ def _open_lock_file(path: Path, detail: str) -> int:
     return os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
 
 
+def _open_existing_lock_file(path: Path, detail: str) -> int:
+    """Open a lock file that must already exist, so retirement never creates one."""
+    if path.is_symlink() or not _resolves_to_itself(path):
+        raise AppException(ErrorCode.VALIDATION_ERROR, detail=detail)
+    return os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+
+
 def _seed_lock_file(descriptor: int) -> None:
     """Give a lock file its one locked byte, only while this handle holds it.
 
@@ -116,8 +146,10 @@ class BatchStaging:
         # ``cleanup_pass`` only ever visits this batch's own root.
         self.lock_root = self.temp_root / "batch_locks"
         self.locator_root = self.lock_root / LOCATOR_DIRECTORY
-        self.lock_path = self.lock_root / f"{batch_id}.lock"
-        self.locator_path = self.locator_root / f"{locator_stripe(batch_id):02d}.lock"
+        self.lock_path = self.lock_root / f"{batch_id}{LOCK_SUFFIX}"
+        self.locator_path = (
+            self.locator_root / f"{locator_stripe(batch_id):02d}{LOCK_SUFFIX}"
+        )
 
     def resolve(self, reference: str) -> Path:
         """Anchor identity before resolving children, including directory symlinks."""
@@ -243,6 +275,87 @@ class BatchStaging:
             if descriptor is not None:
                 _unlock(descriptor)
                 os.close(descriptor)
+
+    def retire_lock(self, verify: Callable[[], LockProof]) -> LockRetirement:
+        """Unlink one per-batch mutex while the locator stripe excludes openers.
+
+        ``verify`` is invoked with the locator held and must re-prove that this
+        batch can no longer legitimately open the mutex. The per-batch mutex is
+        then opened and tried exactly once, non-blocking: a contending holder
+        always wins, so a busy mutex is left untouched. On success the mutex
+        descriptor is closed *before* the unlink (Windows cannot remove an open
+        file) while the locator is still held, so no compliant opener can be
+        handed an inode the retirement path replaces. The locator stripe itself
+        is permanent and is never unlinked here.
+        """
+        self._prepare_lock_roots()
+        if not self.lock_path.exists():
+            return LockRetirement.ABSENT
+        locator = _open_lock_file(self.locator_path, "Unsafe batch locator identity")
+        descriptor: int | None = None
+        locator_held = False
+        try:
+            locator_held = _try_locator(locator)
+            if not locator_held:
+                return LockRetirement.BUSY
+            _seed_lock_file(locator)
+            proof = verify()
+            if proof is LockProof.RETAINED:
+                return LockRetirement.RETAINED
+            if proof is not LockProof.ELIGIBLE:
+                return LockRetirement.UNSAFE
+            try:
+                descriptor = _open_existing_lock_file(
+                    self.lock_path, "Unsafe batch lock identity"
+                )
+            except FileNotFoundError:
+                return LockRetirement.ABSENT
+            if not _try_lock(descriptor):
+                os.close(descriptor)
+                descriptor = None
+                return LockRetirement.BUSY
+            os.close(descriptor)
+            descriptor = None
+            self.lock_path.unlink(missing_ok=True)
+            return LockRetirement.RECLAIMED
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+            if locator_held:
+                _unlock(locator)
+            os.close(locator)
+
+    def iter_lock_files(self, after: str | None, limit: int) -> list[str]:
+        """List validated per-batch mutex names after a cursor.
+
+        Only regular files named by a canonical UUID directly under the owned
+        lock root are candidates. The permanent stripe directory, symlinks and
+        any foreign name never match, so the historical pass can never reclaim
+        them. The names are sorted and the pass continues after ``after`` (the
+        last inspected name), which lets a bounded pass resume instead of
+        rescanning the same first entries and starving later ones.
+        """
+        if limit <= 0:
+            raise ValueError("Lock scan bound must be positive")
+        if not self.lock_root.is_dir():
+            return []
+        names: list[str] = []
+        with os.scandir(self.lock_root) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.endswith(LOCK_SUFFIX):
+                    continue
+                stem = name[: -len(LOCK_SUFFIX)]
+                try:
+                    identity = UUID(stem)
+                except ValueError:
+                    continue
+                if str(identity) != stem:
+                    continue
+                if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                    continue
+                names.append(name)
+        return sorted(name for name in names if after is None or name > after)[:limit]
 
     def cleanup_pass(self, max_entries: int, max_seconds: float, check_live: Callable[[], None] | None = None) -> bool:
         """Delete a bounded pass of the fixed namespace shape; refuse unsafe entries."""

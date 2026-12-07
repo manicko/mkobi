@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import shutil
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -12,6 +13,7 @@ from rq.job import Job
 from sqlalchemy import func, update
 
 from mkobi.core import task_queue
+from mkobi.core.reconciler_lease import ReconcilerStatus
 from mkobi.db.models.ingestion_batch import IngestionBatch
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
 from mkobi.models.enums import (
@@ -27,7 +29,11 @@ from mkobi.models.ingestion_batch import (
     BatchInput,
     DeliveryObservation,
 )
-from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
+from mkobi.services.ingestion_batch_reconciliation import (
+    LOCK_SCAN_PER_TICK,
+    IngestionBatchReconciler,
+    LockSweepCounts,
+)
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
 from tests.dashboard_packages import test_batch_publication as publication
@@ -324,6 +330,8 @@ async def test_completed_cleanup_busy_failure_partial_retry_never_rewrites_resul
             await candidate(managed_case, completed.id), maker
         )
         assert time.monotonic() - started < 10
+        # A busy namespace is never retired from under the holder that owns it.
+        assert staging.lock_path.exists()
     assert (await status_of(managed_case, completed.id)).cleanup_status == "failed"
     original = Path.unlink
 
@@ -346,6 +354,9 @@ async def test_completed_cleanup_busy_failure_partial_retry_never_rewrites_resul
     status = await status_of(managed_case, completed.id)
     assert status.status == State.COMPLETED and status.result == completed.result
     assert status.cleanup_status == "completed" and not staging.root.exists()
+    # Durable cleanup is complete, so the per-batch mutex is retired; the
+    # permanent locator stripe is not.
+    assert not staging.lock_path.exists()
     # The locator stripe is permanent lock metadata: neither the busy attempt
     # nor the completed cleanup removes or replaces that file.
     assert stripe.stat().st_ino == stripe_identity and stripe.stat().st_size == 1
@@ -840,3 +851,131 @@ async def test_legacy_null_policy_follows_the_live_duration_for_delivery(
     )
     await IngestionBatchReconciler(config)._deliver(created.id, maker)
     assert calls[-1][1] == 7
+
+
+# --- Per-batch lock retirement and the bounded historical pass --------------
+
+
+async def test_lock_file_is_reclaimed_after_batch_cleanup_completes(managed_case):
+    """A mutex is retired only after durable cleanup COMPLETED, never before."""
+    maker, _, _, config = managed_case
+    completed = await run(managed_case, await admit(managed_case, [[source_row()]]))
+    staging = BatchStaging(config.upload.temp_dir, completed.id)
+    staging.create_parent(
+        staging.generation_reference(1, uuid4(), "unregistered.partial")
+    ).write_text("owned")
+    assert staging.lock_path.exists()
+    stripe_identity = staging.locator_path.stat().st_ino
+    counts = LockSweepCounts()
+    assert await IngestionBatchReconciler(config).cleanup(
+        await candidate(managed_case, completed.id), maker, counts=counts
+    )
+    current = await status_of(managed_case, completed.id)
+    assert current.cleanup_status == "completed" and not staging.root.exists()
+    assert not staging.lock_path.exists()
+    assert counts.reclaimed == 1 and counts.busy == 0 and counts.unsafe == 0
+    assert staging.locator_path.stat().st_ino == stripe_identity
+
+
+async def test_historical_pass_reclaims_a_crash_leftover_after_namespace_removal(
+    managed_case,
+):
+    """A lock whose namespace is gone is reclaimed; a present namespace is kept."""
+    maker, _, _, config = managed_case
+    orphan = BatchStaging(config.upload.temp_dir, uuid4())
+    retained = BatchStaging(config.upload.temp_dir, uuid4())
+    for staging in (orphan, retained):
+        with staging.namespace_lock() as acquired:
+            assert acquired
+    retained.create_parent("originals/left.csv").write_text("owned")
+    status = ReconcilerStatus()
+    reconciler = IngestionBatchReconciler(config)
+    await reconciler.tick(maker, status=status)
+    assert not orphan.lock_path.exists()
+    assert retained.lock_path.exists()
+    assert status.locks_reclaimed_count == 1
+    shutil.rmtree(retained.root)
+    for _ in range(3):
+        await reconciler.tick(maker, status=status)
+        if not retained.lock_path.exists():
+            break
+    assert not retained.lock_path.exists()
+    assert status.locks_reclaimed_count == 2
+
+
+async def test_historical_pass_preserves_a_busy_holder_foreign_file_and_stripe(
+    managed_case,
+):
+    """A contending holder, a foreign name and the permanent stripe are untouched."""
+    import threading
+
+    maker, _, _, config = managed_case
+    holder = BatchStaging(config.upload.temp_dir, uuid4())
+    entered, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with holder.namespace_lock() as acquired:
+            assert acquired
+            entered.set()
+            release.wait(10)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        foreign = holder.lock_root / "unexpected.lock"
+        foreign.write_bytes(b"\0")
+        stripe = holder.locator_path
+        stripe_identity = stripe.stat().st_ino
+        status = ReconcilerStatus()
+        await IngestionBatchReconciler(config).tick(maker, status=status)
+        assert holder.lock_path.exists()
+        assert foreign.read_bytes() == b"\0"
+        assert stripe.stat().st_ino == stripe_identity and stripe.stat().st_size == 1
+        assert status.locks_busy_count >= 1
+    finally:
+        release.set()
+        thread.join(15)
+
+
+async def test_bounded_historical_pass_resumes_across_ticks(managed_case):
+    """A page-sized pass resumes from its cursor instead of rescanning."""
+    maker, _, _, config = managed_case
+    reconciler = IngestionBatchReconciler(config)
+    created: list[BatchStaging] = []
+    for _ in range(LOCK_SCAN_PER_TICK + 3):
+        staging = BatchStaging(config.upload.temp_dir, uuid4())
+        with staging.namespace_lock() as acquired:
+            assert acquired
+        created.append(staging)
+    status = ReconcilerStatus()
+    await reconciler.tick(maker, status=status)
+    assert status.locks_reclaimed_count == LOCK_SCAN_PER_TICK
+    assert sum(1 for staging in created if staging.lock_path.exists()) == 3
+    for _ in range(3):
+        await reconciler.tick(maker, status=status)
+    assert not [staging for staging in created if staging.lock_path.exists()]
+    assert status.locks_reclaimed_count == len(created)
+
+
+async def test_lock_count_returns_to_active_batches_under_churn(managed_case):
+    """Churn leaves only the mutexes of batches that are still active."""
+    maker, _, _, config = managed_case
+    active = await admit(managed_case, [[source_row()]])
+    active_staging = BatchStaging(config.upload.temp_dir, active.id)
+    with active_staging.namespace_lock() as acquired:
+        assert acquired
+    leftovers: list[BatchStaging] = []
+    for _ in range(LOCK_SCAN_PER_TICK + 2):
+        staging = BatchStaging(config.upload.temp_dir, uuid4())
+        with staging.namespace_lock() as acquired:
+            assert acquired
+        leftovers.append(staging)
+    status = ReconcilerStatus()
+    reconciler = IngestionBatchReconciler(config)
+    for _ in range(5):
+        await reconciler.tick(maker, status=status)
+    assert active_staging.lock_path.exists()
+    assert not [staging for staging in leftovers if staging.lock_path.exists()]
+    assert status.locks_reclaimed_count == len(leftovers)
+

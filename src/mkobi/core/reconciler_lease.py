@@ -178,6 +178,11 @@ class ReconcilerStatus:
     for the process and deliberately separate from the tick counters: a settled
     row is not a "work item disposed of" in the age sweep's sense and must never
     inflate ``last_swept_count`` or ``sweep_count``.
+
+    ``locks_reclaimed_count``, ``locks_busy_count`` and ``locks_unsafe_count``
+    are the managed-batch lock-retirement totals, separate from the delivery
+    counters above because retiring a mutex is a filesystem lifecycle event, not
+    a delivery settlement. They are cumulative for the process.
     """
 
     lease_state: ReconcilerLeaseState = ReconcilerLeaseState.UNKNOWN
@@ -208,6 +213,16 @@ class ReconcilerStatus:
     terminal_count: int = 0
     busy_count: int = 0
     unsafe_count: int = 0
+    # Managed-batch per-batch mutex retirement totals
+    # (``services/ingestion_batch_reconciliation.py``). ``locks_reclaimed_count``
+    # counts mutex files unlinked after durable terminal cleanup;
+    # ``locks_busy_count`` counts entries preserved because a holder owns the
+    # mutex or its locator stripe; ``locks_unsafe_count`` counts entries
+    # preserved because eligibility or identity could not be proved. A retained
+    # active-batch mutex is not unsafe and is not counted here.
+    locks_reclaimed_count: int = 0
+    locks_busy_count: int = 0
+    locks_unsafe_count: int = 0
     _last_warning_at: datetime | None = field(default=None, repr=False)
 
     def record_operation(
@@ -335,6 +350,32 @@ class ReconcilerStatus:
         self.terminal_count += terminal
         self.busy_count += busy
         self.unsafe_count += unsafe
+
+    def record_lock_retirement(
+        self,
+        *,
+        reclaimed: int = 0,
+        busy: int = 0,
+        unsafe: int = 0,
+    ) -> None:
+        """Accumulate the managed-batch lock-retirement totals.
+
+        Kept apart from :meth:`record_legacy_settlement` and from
+        :meth:`record_success`: reclaiming a per-batch mutex after durable
+        cleanup is neither a broker delivery settlement nor a work item the age
+        sweep disposed of. A tick that retires nothing leaves every counter
+        unchanged.
+
+        Args:
+            reclaimed: Mutex files unlinked after terminal cleanup ``COMPLETED``.
+            busy: Entries preserved because a holder owns the mutex or its
+                locator stripe.
+            unsafe: Entries preserved because eligibility or identity could not
+                be proved; unverifiable is never read as reclaimable.
+        """
+        self.locks_reclaimed_count += reclaimed
+        self.locks_busy_count += busy
+        self.locks_unsafe_count += unsafe
 
 
 @dataclass(frozen=True)

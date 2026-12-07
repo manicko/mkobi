@@ -253,6 +253,54 @@ for the file (24 h) plus up to one tick of `STALE_PROCESSING_CLEANUP_INTERVAL_SE
 before the next sweep reaches it. The file figure no longer needs a process restart: the
 sweep runs on every tick.
 
+## Batch Lock Lifecycle and Retirement
+
+Managed ingestion serialises one batch's preparation, publication and cleanup with a
+native per-batch mutex on the shared staging volume. The lock metadata is deliberately
+outside the removable `<batch_id>` namespace:
+
+| Path | Lifetime | Purpose |
+| ---- | -------- | ------- |
+| `batch_locks/stripes/<NN>.lock` | **Permanent**, never unlinked | One of a fixed pool of locator stripes. A batch UUID maps to a stripe by a fixed module constant, identical in every process. |
+| `batch_locks/<batch_uuid>.lock` | Until the batch's owned namespace is durably cleaned up | The per-batch execution mutex. |
+
+Every acquisition takes the locator stripe, opens a fresh descriptor for the per-batch
+mutex, seeds its single locked byte and tries the mutex **once, non-blocking**. A busy
+attempt closes the mutex descriptor *before* releasing the locator, so a waiter can
+never be handed an inode that no longer names the mutex; the caller's existing bounded
+wait loop retries. The locator is held only for that open and attempt, never across the
+preparation or publication body.
+
+**Retirement eligibility.** A per-batch mutex is retired only after the batch is
+terminal, its cleanup is durably `COMPLETED` and no execution lease remains. The
+reconciler runs retirement from `cleanup` only after `_finish` reports durable
+`COMPLETED` and the execution namespace-lock context has been released. Retirement then
+acquires the locator, re-verifies terminal + `COMPLETED` + lease grace under it, opens
+the per-batch mutex and tries it once non-blocking. A contending holder always wins: a
+busy mutex is left untouched. On success the mutex descriptor is closed **before** the
+unlink (Windows cannot remove an open file) while the locator is still held. Locator
+stripe files are permanent and are never unlinked.
+
+**Bounded historical pass.** On the same tick the reconciler scans the owned lock root
+for crash leftovers. The directory scan is offloaded to a thread; only canonical
+`<uuid>.lock` regular files directly under `batch_locks/` match — the `stripes/`
+directory, symlinks and foreign names are never candidates. The pass is bounded by a
+module constant per tick and carries a cursor (the last inspected filename) so later
+entries are not starved: a full page resumes after its predecessor rather than
+rescanning the first entries. The batch is verified in the database before retirement
+and again under the locator with a small statement budget, and a leftover is reclaimed
+only when the batch record and the owned namespace are **both absent**, or when the
+record is terminal with cleanup `COMPLETED` and its lease grace has passed. The pass
+reuses the namespace walk's `cleanup_pass_seconds` wall-clock budget; it introduces no
+new setting. Reclaimed, busy and unsafe entries are counted separately and published on
+the existing reconciler health component (see
+[Health API](../05-health/health-api.md#21-the-stale_processing_reconciler-component)).
+
+**Coordinated pause and rollback.** Because a process that opens a per-batch lock
+outside the locator guard could split mutex identity with this scheme, rollout and
+rollback both require a coordinated pause of **all** application, worker and reconciler
+instances. The retirement pass is bounded, so a rollback cannot leave a long tick.
+
 ## What the Sweep Cannot Reach
 
 Stating these is part of the contract; they are the accepted limits, not oversights.

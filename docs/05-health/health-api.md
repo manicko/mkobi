@@ -113,7 +113,10 @@ Returns the overall application status along with per-component health informati
       "settled_count": 0,
       "terminal_count": 0,
       "busy_count": 0,
-      "unsafe_count": 0
+      "unsafe_count": 0,
+      "locks_reclaimed_count": 0,
+      "locks_busy_count": 0,
+      "locks_unsafe_count": 0
     },
     "reconciler_heartbeat": {
       "status": "live",
@@ -222,6 +225,9 @@ It is **observability only**. It is not a readiness or correctness signal, and i
 | `terminal_count` | The subset of `settled_count` whose job was found already in a terminal RQ state (`finished`, `failed`, `stopped`, `canceled`) rather than missing |
 | `busy_count` | Candidates the settlement sweep left untouched because their job still exists and may run (`queued`, `deferred`, `scheduled`, `rate_limited`, `ready_to_enqueue`, `started`). Cumulative |
 | `unsafe_count` | Candidates the settlement sweep left untouched because the delivery could not be verified: the broker was unreachable, an RQ status was unrecognised, the job id carries another identity, or the row names no dashboard. Unverifiable is never read as absence, so nothing is settled. Cumulative |
+| `locks_reclaimed_count` | Managed-batch per-batch mutex files unlinked after terminal durable cleanup `COMPLETED` (cleanup-pass retirement plus the bounded historical pass). Cumulative, separate from the delivery counters |
+| `locks_busy_count` | Per-batch lock entries preserved because a holder owns the mutex or its locator stripe. A contending holder always wins over retirement. Cumulative |
+| `locks_unsafe_count` | Per-batch lock entries preserved because retirement eligibility or lock identity could not be proved (database proof failed/timed out, unsafe path). Unverifiable is never read as reclaimable. A mutex retained for a still-active batch is not counted here. Cumulative |
 
 `lease_state` values:
 
@@ -235,6 +241,8 @@ It is **observability only**. It is not a readiness or correctness signal, and i
 The lease is a load-and-observability optimisation, never a correctness gate: only `not_holder` (proof that a live holder exists) suppresses a sweep.
 
 **The settlement counters.** On the same tick, and only on the lease holder, the loop settles abandoned legacy uploads: rows accepted after `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` whose background job is conclusively missing or already terminal are moved to `failed`. A job that still exists (waiting or running) and an unverifiable delivery are left alone. The four counters above report that work in their own fields; they are cumulative, independent of `sweep_count`, and never part of `last_swept_count`. When the cohort setting is unset or empty -- the default -- the sweep is inert: it does not read the database and does not open a broker client, and all four counters stay at `0`. A value must be an ISO-8601 timestamp with an explicit timezone offset, because the candidate window compares it against a timezone-aware `started_at`.
+
+**The lock-retirement counters.** The same reconciler retires managed-batch per-batch mutexes after durable terminal cleanup and reclaims crash leftovers in a bounded historical pass. `locks_reclaimed_count`, `locks_busy_count` and `locks_unsafe_count` report that work on this same component, in their own fields. They are cumulative and independent of `sweep_count` and `last_swept_count`: unlinking a mutex is a filesystem lifecycle event, not a work item the age sweep disposed of. The eligibility, busy-holder precedence, cursor bound and coordinated-pause procedure are documented in [Temp File Cleanup → Batch Lock Lifecycle and Retirement](../03-processing/file-cleanup.md#batch-lock-lifecycle-and-retirement).
 
 **Example** (a replica that holds the lease and has completed one tick):
 
@@ -256,7 +264,10 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
       "settled_count": 0,
       "terminal_count": 0,
       "busy_count": 0,
-      "unsafe_count": 0
+      "unsafe_count": 0,
+      "locks_reclaimed_count": 0,
+      "locks_busy_count": 0,
+      "locks_unsafe_count": 0
     }
   }
 }

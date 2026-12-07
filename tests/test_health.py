@@ -370,6 +370,49 @@ class TestDetailedHealthReconcilerComponent:
         assert component["terminal_count"] == 0
         assert component["busy_count"] == 0
         assert component["unsafe_count"] == 0
+        assert component["locks_reclaimed_count"] == 0
+        assert component["locks_busy_count"] == 0
+        assert component["locks_unsafe_count"] == 0
+
+    async def test_lock_retirement_counters_ride_the_existing_component(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        """Lock totals are published on the same component, apart from delivery."""
+        from datetime import UTC, datetime
+
+        from mkobi.core.reconciler_lease import ReconcilerStatus
+        from mkobi.main import app
+        from mkobi.models.enums import ReconcilerLeaseState
+
+        status = ReconcilerStatus()
+        status.lease_state = ReconcilerLeaseState.HOLDER
+        status.last_success_at = datetime.now(UTC)
+        status.record_success(2, failed_count=1)
+        status.record_legacy_settlement(settled=1, terminal=1, busy=2, unsafe=3)
+        status.record_lock_retirement(reclaimed=4, busy=5, unsafe=6)
+        app.state.reconciler_status = status
+
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        components = response.json()["components"]
+        # The component set is unchanged: the counters extend the existing one.
+        assert set(components) == {
+            "database",
+            "static_files",
+            "redis",
+            "stale_processing_reconciler",
+        }
+        component = components["stale_processing_reconciler"]
+        assert component["locks_reclaimed_count"] == 4
+        assert component["locks_busy_count"] == 5
+        assert component["locks_unsafe_count"] == 6
+        # The delivery counters keep their own totals.
+        assert component["settled_count"] == 1
+        assert component["busy_count"] == 2
+        assert component["unsafe_count"] == 3
+
 
 
 class TestDetailedHealthRedisComponent:

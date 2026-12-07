@@ -15,6 +15,8 @@ from mkobi.utils import batch_staging
 from mkobi.utils.batch_staging import (
     LOCATOR_STRIPE_COUNT,
     BatchStaging,
+    LockProof,
+    LockRetirement,
     locator_stripe,
 )
 from mkobi.utils.exceptions import AppException
@@ -303,3 +305,139 @@ def test_busy_attempt_closes_the_mutex_before_releasing_the_locator(
     finally:
         release.set()
         thread.join(15)
+
+
+def held_mutex(staging: BatchStaging) -> None:
+    """Create the per-batch mutex the way an execution would, then release it."""
+    with staging.namespace_lock() as acquired:
+        assert acquired
+
+
+def test_retire_lock_reclaims_an_eligible_mutex_and_keeps_the_stripe(tmp_path):
+    staging = BatchStaging(tmp_path, uuid4())
+    held_mutex(staging)
+    stripe = staging.locator_path
+    stripe_identity = stripe.stat().st_ino
+    assert staging.retire_lock(lambda: LockProof.ELIGIBLE) is LockRetirement.RECLAIMED
+    assert not staging.lock_path.exists()
+    # The permanent locator stripe is never a retirement target.
+    assert stripe.stat().st_ino == stripe_identity and stripe.stat().st_size == 1
+    assert staging.retire_lock(lambda: LockProof.ELIGIBLE) is LockRetirement.ABSENT
+
+
+def test_retire_lock_keeps_a_mutex_whose_proof_is_not_eligible(tmp_path):
+    staging = BatchStaging(tmp_path, uuid4())
+    held_mutex(staging)
+    assert staging.retire_lock(lambda: LockProof.RETAINED) is LockRetirement.RETAINED
+    assert staging.retire_lock(lambda: LockProof.UNSAFE) is LockRetirement.UNSAFE
+    assert staging.lock_path.exists()
+    assert staging.locator_path.exists()
+
+
+def test_retire_lock_preserves_a_busy_holder(tmp_path):
+    staging = BatchStaging(tmp_path, uuid4())
+    entered, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with staging.namespace_lock() as acquired:
+            assert acquired
+            entered.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    try:
+        assert entered.wait(5)
+        assert staging.retire_lock(lambda: LockProof.ELIGIBLE) is LockRetirement.BUSY
+        assert staging.lock_path.exists()
+    finally:
+        release.set()
+        thread.join(15)
+    assert staging.retire_lock(lambda: LockProof.ELIGIBLE) is LockRetirement.RECLAIMED
+
+
+def test_retire_lock_closes_the_mutex_before_unlinking_under_the_locator(
+    tmp_path, monkeypatch
+):
+    staging = BatchStaging(tmp_path, uuid4())
+    held_mutex(staging)
+    trace: list[tuple[str, object]] = []
+    opened: dict[Path, int] = {}
+    real_os = os
+
+    class TracedOs:
+        def __getattr__(self, name):
+            return getattr(real_os, name)
+
+        def open(self, path, *args, **kwargs):
+            descriptor = real_os.open(path, *args, **kwargs)
+            opened[Path(path)] = descriptor
+            return descriptor
+
+        def close(self, descriptor):
+            trace.append(("close", descriptor))
+            real_os.close(descriptor)
+
+    real_unlock = batch_staging._unlock
+    real_unlink = Path.unlink
+
+    def traced_unlock(descriptor: int) -> None:
+        trace.append(("unlock", descriptor))
+        real_unlock(descriptor)
+
+    def traced_unlink(path: Path, *args, **kwargs):
+        trace.append(("unlink", path))
+        return real_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(batch_staging, "os", TracedOs())
+        scoped.setattr(batch_staging, "_unlock", traced_unlock)
+        scoped.setattr(Path, "unlink", traced_unlink)
+        assert (
+            staging.retire_lock(lambda: LockProof.ELIGIBLE)
+            is LockRetirement.RECLAIMED
+        )
+    mutex, locator = opened[staging.lock_path], opened[staging.locator_path]
+    unlinked = trace.index(("unlink", staging.lock_path))
+    # Windows cannot unlink an open file, and the locator must still exclude
+    # openers between closing the mutex and removing its name.
+    assert trace.index(("close", mutex)) < unlinked
+    assert unlinked < trace.index(("unlock", locator))
+    assert unlinked < trace.index(("close", locator))
+
+
+def test_iter_lock_files_accepts_only_canonical_uuid_mutexes(tmp_path):
+    staging = BatchStaging(tmp_path, uuid4())
+    held_mutex(staging)
+    expected = {staging.lock_path.name}
+    for _ in range(3):
+        other = BatchStaging(tmp_path, uuid4())
+        held_mutex(other)
+        expected.add(other.lock_path.name)
+    (staging.lock_root / "unexpected.lock").write_bytes(b"\0")
+    (staging.lock_root / "not-a-uuid.lock").write_bytes(b"\0")
+    (staging.lock_root / f"{uuid4()}.tmp").write_bytes(b"\0")
+    (staging.lock_root / "stripes").mkdir(exist_ok=True)
+    names = staging.iter_lock_files(None, 100)
+    assert set(names) == expected
+    assert names == sorted(names)
+    ordered = sorted(expected)
+    assert staging.iter_lock_files(ordered[0], 100) == ordered[1:]
+    assert staging.iter_lock_files(ordered[-1], 100) == []
+    assert staging.iter_lock_files(None, 2) == ordered[:2]
+
+
+def test_iter_lock_files_skips_symlinks(tmp_path):
+    staging = BatchStaging(tmp_path, uuid4())
+    held_mutex(staging)
+    target = tmp_path / "outside.lock"
+    target.write_bytes(b"\0")
+    link = staging.lock_root / f"{uuid4()}.lock"
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Symlinks unavailable: {exc}")
+    names = staging.iter_lock_files(None, 100)
+    assert link.name not in names
+    assert target.exists() and link.is_symlink()
+

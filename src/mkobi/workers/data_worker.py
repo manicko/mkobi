@@ -2586,7 +2586,8 @@ async def start_stale_processing_cleanup_task(
                 _require_ownership(lease)
                 try:
                     recovered, cleaned = await managed_reconciler.tick(
-                        should_continue=lambda: _dispatch_allowed(lease)
+                        should_continue=lambda: _dispatch_allowed(lease),
+                        status=status,
                     )
                 except asyncio.CancelledError:
                     raise

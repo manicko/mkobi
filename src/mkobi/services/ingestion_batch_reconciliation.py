@@ -4,24 +4,30 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.config import Settings, get_config
+from mkobi.core.reconciler_lease import ReconcilerStatus
 from mkobi.core.task_queue import (
     effective_deadline,
     ensure_batch_delivery,
     inspect_batch_delivery,
 )
 from mkobi.db.models.ingestion_batch import IngestionBatch
-from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+from mkobi.db.repositories.ingestion_batch_repo import (
+    TERMINAL,
+    IngestionBatchRepository,
+)
 from mkobi.db.session import get_async_sessionlocal
 from mkobi.models.enums import (
     ErrorCode,
     IngestionBatchStatus as State,
+    IngestionCleanupStatus as Cleanup,
     IngestionDeliveryStatus as Delivery,
 )
 from mkobi.models.ingestion_batch import BatchFailure, CleanupClaim, RecoveryObservation
@@ -30,10 +36,45 @@ from mkobi.services.ingestion_batch_service import (
     install_timeouts,
     observation,
 )
-from mkobi.utils.batch_staging import BatchStaging
+from mkobi.utils.batch_staging import (
+    LOCK_SUFFIX,
+    BatchStaging,
+    LockProof,
+    LockRetirement,
+)
 from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
+
+# Bounded historical lock sweep. The per-tick scan cap, the cursor and the
+# re-verification budget are module constants owned here: no setting is added
+# and no existing setting's documented meaning changes. The wall-clock bound of
+# the pass reuses ``cleanup_pass_seconds``, the same budget the namespace walk
+# already spends.
+LOCK_SCAN_PER_TICK = 16
+# The database proof is re-run with the locator stripe held, which serialises
+# every opener of that batch. A much smaller statement budget than the shared
+# ``db_statement_timeout_seconds`` keeps a slow query from stalling them.
+LOCK_VERIFY_STATEMENT_TIMEOUT_MS = 1_000
+LOCK_VERIFY_TIMEOUT_SECONDS = 2.0
+
+
+@dataclass
+class LockSweepCounts:
+    """Per-tick lock-retirement totals, published through ``ReconcilerStatus``."""
+
+    reclaimed: int = 0
+    busy: int = 0
+    unsafe: int = 0
+
+    def record(self, outcome: LockRetirement) -> None:
+        """Count one retirement outcome; retained and absent entries add nothing."""
+        if outcome is LockRetirement.RECLAIMED:
+            self.reclaimed += 1
+        elif outcome is LockRetirement.BUSY:
+            self.busy += 1
+        elif outcome is LockRetirement.UNSAFE:
+            self.unsafe += 1
 
 
 class IngestionBatchReconciler:
@@ -44,6 +85,9 @@ class IngestionBatchReconciler:
         self.repo = IngestionBatchRepository()
         self.recovery_after: tuple[datetime, UUID] | None = None
         self.cleanup_after: tuple[datetime, UUID] | None = None
+        # The last lock file the bounded historical pass inspected. It is the
+        # cursor that lets later entries be reached across ticks.
+        self.lock_cursor: str | None = None
 
     async def _deliver(
         self, batch_id: UUID, maker: async_sessionmaker[AsyncSession]
@@ -130,8 +174,148 @@ class IngestionBatchReconciler:
             await db.commit()
             return result
 
+    async def _lock_proof(
+        self,
+        batch_id: UUID,
+        maker: async_sessionmaker[AsyncSession],
+        *,
+        crash_leftover: bool,
+    ) -> LockProof:
+        """Prove a per-batch mutex may be unlinked, or retain/flag it.
+
+        A batch this replica owns is retirable only once it is terminal, its
+        cleanup is durably ``COMPLETED`` and no execution lease remains. With
+        ``crash_leftover`` a missing record is accepted only while the owned
+        namespace is missing too, so a live namespace is never detached from a
+        record that has merely not become visible yet.
+        """
+        try:
+            async with maker() as db:
+                await db.execute(
+                    text("SELECT set_config('statement_timeout', :value, true)"),
+                    {"value": f"{LOCK_VERIFY_STATEMENT_TIMEOUT_MS}ms"},
+                )
+                now = await db.scalar(select(func.clock_timestamp()))
+                batch = await self.repo.get(batch_id, db)
+            if batch is None:
+                if not crash_leftover:
+                    return LockProof.RETAINED
+                namespace = BatchStaging(self.config.upload.temp_dir, batch_id).root
+                return (
+                    LockProof.ELIGIBLE if not namespace.exists() else LockProof.RETAINED
+                )
+            graceful = batch.lease_deadline is None or batch.lease_deadline <= now
+            if (
+                batch.status in TERMINAL
+                and batch.cleanup_status == Cleanup.COMPLETED
+                and graceful
+            ):
+                return LockProof.ELIGIBLE
+            return LockProof.RETAINED
+        except Exception:
+            logger.warning(
+                "Managed batch lock proof failed: batch_id=%s",
+                batch_id,
+                exc_info=True,
+            )
+            return LockProof.UNSAFE
+
+    async def _retire_completed_lock(
+        self,
+        staging: BatchStaging,
+        batch_id: UUID,
+        maker: async_sessionmaker[AsyncSession],
+        counts: LockSweepCounts | None,
+        *,
+        crash_leftover: bool,
+    ) -> LockRetirement:
+        """Run one retirement under the locator, counting its outcome.
+
+        The proof is re-run by the staging layer while it holds the locator, on
+        a worker thread, so the stripe is held for one small bounded database
+        round-trip rather than the shared statement budget.
+        """
+        loop = asyncio.get_running_loop()
+
+        def prove() -> LockProof:
+            future = asyncio.run_coroutine_threadsafe(
+                self._lock_proof(batch_id, maker, crash_leftover=crash_leftover),
+                loop,
+            )
+            try:
+                return future.result(timeout=LOCK_VERIFY_TIMEOUT_SECONDS)
+            except BaseException:
+                future.cancel()
+                logger.warning(
+                    "Managed batch lock re-verification failed: batch_id=%s",
+                    batch_id,
+                    exc_info=True,
+                )
+                return LockProof.UNSAFE
+
+        try:
+            outcome = await asyncio.to_thread(staging.retire_lock, prove)
+        except (AppException, OSError):
+            logger.warning(
+                "Managed batch lock retirement failed: batch_id=%s",
+                batch_id,
+                exc_info=True,
+            )
+            outcome = LockRetirement.UNSAFE
+        if counts is not None:
+            counts.record(outcome)
+        return outcome
+
+    async def _retire_historical_locks(
+        self,
+        maker: async_sessionmaker[AsyncSession],
+        counts: LockSweepCounts,
+    ) -> None:
+        """Reclaim crash leftovers in a bounded, cursored, thread-offloaded pass.
+
+        The directory scan is offloaded; ``LOCK_SCAN_PER_TICK`` caps how many
+        entries one tick inspects and ``lock_cursor`` carries the last inspected
+        name across ticks, so a full page resumes after its predecessor instead
+        of rescanning the first entries. The pass stops at the same wall-clock
+        budget the namespace walk uses.
+        """
+        deadline = time.monotonic() + self.config.managed_batch.cleanup_pass_seconds
+        # The zero UUID only addresses the shared lock root; the iterator never
+        # enters a batch namespace and never creates one.
+        scanner = BatchStaging(self.config.upload.temp_dir, UUID(int=0))
+        names = await asyncio.to_thread(
+            scanner.iter_lock_files, self.lock_cursor, LOCK_SCAN_PER_TICK
+        )
+        if not names:
+            self.lock_cursor = None
+            return
+        for name in names:
+            if time.monotonic() >= deadline:
+                break
+            batch_id = UUID(name[: -len(LOCK_SUFFIX)])
+            proof = await self._lock_proof(batch_id, maker, crash_leftover=True)
+            if proof is LockProof.UNSAFE:
+                counts.unsafe += 1
+            elif proof is LockProof.ELIGIBLE:
+                staging = BatchStaging(self.config.upload.temp_dir, batch_id)
+                await self._retire_completed_lock(
+                    staging,
+                    batch_id,
+                    maker,
+                    counts,
+                    crash_leftover=True,
+                )
+            self.lock_cursor = name
+        else:
+            if len(names) < LOCK_SCAN_PER_TICK:
+                self.lock_cursor = None
+
     async def cleanup(
-        self, candidate: IngestionBatch, maker: async_sessionmaker[AsyncSession]
+        self,
+        candidate: IngestionBatch,
+        maker: async_sessionmaker[AsyncSession],
+        *,
+        counts: LockSweepCounts | None = None,
     ) -> bool:
         async with maker() as db:
             await install_timeouts(db, self.config)
@@ -205,16 +389,25 @@ class IngestionBatchReconciler:
                             continue
                     removal.result()
                     raise
-                return (
-                    await self._finish(
-                        claim,
-                        maker,
-                        None
-                        if complete
-                        else "Bounded cleanup pass is incomplete; cleanup will retry",
-                    )
-                    and complete
+                finished = await self._finish(
+                    claim,
+                    maker,
+                    None
+                    if complete
+                    else "Bounded cleanup pass is incomplete; cleanup will retry",
                 )
+            # ``_finish`` committed the durable outcome and the execution
+            # namespace lock is released here. Retiring the per-batch mutex
+            # before either would race a holder or contradict the database.
+            if finished and complete:
+                await self._retire_completed_lock(
+                    staging,
+                    candidate.id,
+                    maker,
+                    counts,
+                    crash_leftover=False,
+                )
+            return finished and complete
         except Exception:
             logger.warning(
                 "Managed batch cleanup failed: batch_id=%s", candidate.id, exc_info=True
@@ -228,6 +421,8 @@ class IngestionBatchReconciler:
         self,
         maker: async_sessionmaker[AsyncSession] | None = None,
         should_continue: Callable[[], bool] | None = None,
+        *,
+        status: ReconcilerStatus | None = None,
     ) -> tuple[int, int]:
         """Process one bounded recovery and cleanup page set.
 
@@ -241,6 +436,9 @@ class IngestionBatchReconciler:
                 settled candidate so the following tick resumes there. It is a
                 load-control check, not a correctness gate - the per-item state
                 predicates still decide what each unit may do.
+            status: Optional shared reconciler snapshot; the bounded
+                lock-retirement pass accumulates its own counters on it when
+                supplied.
 
         Returns:
             tuple[int, int]: candidate counts processed this tick (recovered,
@@ -256,6 +454,7 @@ class IngestionBatchReconciler:
             await install_timeouts(db, self.config)
             upper = await db.scalar(select(func.clock_timestamp()))
         recovered, cleaned = 0, 0
+        counts = LockSweepCounts()
         for cleanup in (False, True):
             if not may_dispatch():
                 break
@@ -300,7 +499,9 @@ class IngestionBatchReconciler:
                     processed += 1
                     try:
                         if cleanup:
-                            cleaned += int(await self.cleanup(candidate, maker))
+                            cleaned += int(
+                                await self.cleanup(candidate, maker, counts=counts)
+                            )
                         else:
                             await self.recover(candidate, maker)
                             recovered += 1
@@ -332,8 +533,15 @@ class IngestionBatchReconciler:
                     break
             if cleanup:
                 self.cleanup_after = after
+                await self._retire_historical_locks(maker, counts)
             else:
                 self.recovery_after = after
             if stop_early:
                 break
+        if status is not None:
+            status.record_lock_retirement(
+                reclaimed=counts.reclaimed,
+                busy=counts.busy,
+                unsafe=counts.unsafe,
+            )
         return recovered, cleaned

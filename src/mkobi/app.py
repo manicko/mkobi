@@ -610,6 +610,13 @@ def create_app() -> FastAPI:
                 "terminal_count": status_snapshot.terminal_count,
                 "busy_count": status_snapshot.busy_count,
                 "unsafe_count": status_snapshot.unsafe_count,
+                # Managed-batch lock retirement totals. Published beside the
+                # delivery counters on this same component, never folded into
+                # them: reclaiming a per-batch mutex is a filesystem lifecycle
+                # event, not a settled delivery.
+                "locks_reclaimed_count": status_snapshot.locks_reclaimed_count,
+                "locks_busy_count": status_snapshot.locks_busy_count,
+                "locks_unsafe_count": status_snapshot.locks_unsafe_count,
             }
 
         # Publish the deployment-wide aggregate heartbeat beside the local
