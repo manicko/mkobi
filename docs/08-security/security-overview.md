@@ -160,7 +160,7 @@ The application **refuses to start** in production or staging mode if default cr
 
 | Variable | Default (dev) | Production Requirement |
 | --- | --- | --- |
-| `ADMIN_USERNAME` | `admin` | Must be explicitly set via environment variable |
+| `ADMIN_USERNAME` | `admin@example.com` | Must be explicitly set via environment variable to the administrator's valid email address |
 | `ADMIN_PASSWORD` | `CHANGE_ME_ADMIN_PASSWORD` | Must be explicitly set; the shipped placeholder is rejected in production and staging |
 | `JWT__SECRET_KEY` | — | Must be explicitly set; Docker Compose uses `${JWT__SECRET_KEY:?...}` fail-if-unset syntax |
 | `DATABASE__PASSWORD` | — | Must be explicitly set; same fail-if-unset pattern; placeholder validation only applies in production and staging |

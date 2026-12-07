@@ -3,7 +3,11 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, fie
 from uuid import UUID
 
 from mkobi.models.enums import UserRole
-from mkobi.utils.validators import password_policy_schema_extra, validate_password_or_raise
+from mkobi.utils.validators import (
+    canonical_email,
+    password_policy_schema_extra,
+    validate_password_or_raise,
+)
 
 
 class UserBase(BaseModel):
@@ -45,6 +49,12 @@ class UserCreate(UserBase):
         """Refuse a password the hasher cannot represent (SECB-10)."""
         validate_password_or_raise(v)
         return v
+
+    @field_validator("email")
+    @classmethod
+    def canonicalize_email(cls, value: str) -> str:
+        """Store the canonical account identity for the validated address."""
+        return canonical_email(value)
 
 
 class UserRead(UserBase):
@@ -128,6 +138,14 @@ class UserUpdate(BaseModel):
             validate_password_or_raise(v)
         return v
 
+    @field_validator("email")
+    @classmethod
+    def canonicalize_email(cls, value: str | None) -> str | None:
+        """Store the canonical account identity for the validated address."""
+        if value is None:
+            return None
+        return canonical_email(value)
+
 
 class UserCreateRequest(BaseModel):
     """Request model for creating a new user."""
@@ -153,6 +171,12 @@ class UserCreateRequest(BaseModel):
         """Refuse a password the hasher cannot represent (SECB-10)."""
         validate_password_or_raise(v)
         return v
+
+    @field_validator("email")
+    @classmethod
+    def canonicalize_email(cls, value: str) -> str:
+        """Store the canonical account identity for the validated address."""
+        return canonical_email(value)
 
 
 class UserUpdateRequest(BaseModel):

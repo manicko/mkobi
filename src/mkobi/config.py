@@ -9,7 +9,18 @@ from types import MappingProxyType
 from typing import Any, ClassVar, Final, TypedDict, cast
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, PostgresDsn, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    EmailStr,
+    Field,
+    PostgresDsn,
+    TypeAdapter,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, YamlConfigSettingsSource
 from pydantic_settings.sources import PydanticBaseSettingsSource
@@ -78,6 +89,11 @@ ADMIN_PASSWORD_MIN_LENGTH = 8
 
 # Case-insensitive prefix that marks a shipped placeholder credential.
 PLACEHOLDER_CREDENTIAL_PREFIX = "change_me"
+
+# The account-identity predicate the login request model applies. The bootstrap
+# identity is validated with this same adapter so the administrator it
+# provisions is expressible at the login boundary.
+_EMAIL_ADDRESS_ADAPTER: Final[TypeAdapter[EmailStr]] = TypeAdapter(EmailStr)
 
 # Processing-log retention window in days, fixed at 90 by the Product Owner
 # ruling (DP-10-7). Declared once here and imported by DatabaseStarterConfig so
@@ -170,6 +186,30 @@ def is_weak_admin_username(value: str | None) -> bool:
         or is_placeholder_credential(value)
         or not value.strip()
     )
+
+
+def is_valid_email_address(value: str | None) -> bool:
+    """Return True when the value is an address the login predicate accepts.
+
+    ``Settings.admin_username`` supplies the bootstrap account's sign-in
+    identity, so it must be expressible by the same ``EmailStr`` predicate the
+    JSON login request model applies. A bare username or a special-use domain
+    (for example ``.local``) is refused here exactly as it would be refused by
+    the login endpoint.
+
+    Args:
+        value: The candidate address, possibly None.
+
+    Returns:
+        bool: True when ``EmailStr`` accepts the value.
+    """
+    if not isinstance(value, str):
+        return False
+    try:
+        _EMAIL_ADDRESS_ADAPTER.validate_python(value)
+    except ValidationError:
+        return False
+    return True
 
 
 def _set_nested_value(data: dict[str, Any], key: str, value: Any) -> None:
@@ -1703,7 +1743,7 @@ class Settings(BaseSettings):
 
     # --- Admin ---
     admin_username: str = Field(
-        default="admin",
+        default="admin@example.com",
         alias="ADMIN_USERNAME",
         json_schema_extra=setting_field_metadata({
             "classification": SettingClassification.SECRET,
@@ -1838,7 +1878,19 @@ class Settings(BaseSettings):
                     )
                 raise ValueError(
                     "Admin username is unset or still a shipped placeholder "
-                    "value. Set ADMIN_USERNAME to a real, unique username."
+                    "value. Set ADMIN_USERNAME to the administrator's email "
+                    "address."
+                )
+            # The bootstrap identity must be the address the administrator signs
+            # in with, so it has to pass the same predicate as the login model.
+            # Refused before any provisioning runs, with guidance that names the
+            # variable rather than echoing the submitted value.
+            if not is_valid_email_address(self.admin_username):
+                raise ValueError(
+                    "Admin username must be a valid email address so the "
+                    "administrator can sign in. Set ADMIN_USERNAME to the "
+                    "administrator's email address (for example "
+                    "admin@your-domain.example)."
                 )
             # Ordered most-specific first so an exact weak member keeps its message.
             if is_weak_admin_password(self.admin_password):

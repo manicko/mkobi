@@ -15,6 +15,7 @@ import pytest
 
 from mkobi.models.enums import UserRole
 from mkobi.utils.validators import (
+    canonical_email,
     raise_if_invalid,
     validate_password_or_raise,
     validate_role,
@@ -312,3 +313,69 @@ class TestFormContractServiceBoundaries:
             RegisterRequest(email="user@example.com", password="12345678")
         with pytest.raises(ValidationError):
             RegisterRequest(email="user@example.com", password="abcdefgh")
+
+class TestCanonicalEmail:
+    """Tests for the single account-identity normalization rule."""
+
+    def test_strips_surrounding_whitespace_and_lowercases(self):
+        assert canonical_email("  Admin@Example.COM  ") == "admin@example.com"
+
+    def test_is_idempotent(self):
+        once = canonical_email("Mixed.Case@Example.Com")
+        assert canonical_email(once) == once
+
+    def test_normalizes_only_and_does_not_validate_or_repair(self):
+        assert canonical_email("Not-An-Address") == "not-an-address"
+
+    def test_leaves_a_password_like_value_to_its_own_owner(self):
+        password = "  SecretPass123  "
+        assert canonical_email(password) != password  # rule is address-only
+
+
+class TestRequestModelsCanonicalizeEmail:
+    """Every identity writer DTO normalizes the validated address, not passwords."""
+
+    def test_login_request(self):
+        from mkobi.models.auth import LoginRequest
+
+        assert LoginRequest(email="  User@Example.COM ", password="x").email == (
+            "user@example.com"
+        )
+
+    def test_register_request(self):
+        from mkobi.models.auth import RegisterRequest
+
+        request = RegisterRequest(
+            email="  User@Example.COM ", password="  SecretPass123  "
+        )
+        assert request.email == "user@example.com"
+        assert request.password == "  SecretPass123  "
+
+    def test_registration_request_create(self):
+        from mkobi.models.auth import RegistrationRequestCreate
+
+        assert RegistrationRequestCreate(
+            email="  User@Example.COM "
+        ).email == "user@example.com"
+
+    def test_user_create_and_update(self):
+        from mkobi.models.user import UserCreate, UserUpdate
+
+        created = UserCreate(
+            email="  User@Example.COM ", password="SecretPass123", role=UserRole.VIEWER
+        )
+        assert created.email == "user@example.com"
+
+        updated = UserUpdate(email="  Other@Example.COM ")
+        assert updated.email == "other@example.com"
+        assert UserUpdate().email is None
+
+    def test_user_create_request(self):
+        from mkobi.models.user import UserCreateRequest
+
+        request = UserCreateRequest(
+            email="  User@Example.COM ",
+            password="SecretPass123",
+            role=UserRole.VIEWER,
+        )
+        assert request.email == "user@example.com"

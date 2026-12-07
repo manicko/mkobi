@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from mkobi.config import (
     LOGS_RETENTION_DAYS_DEFAULT,
     get_config,
+    is_valid_email_address,
     is_weak_admin_password,
     is_weak_admin_username,
 )
@@ -39,6 +40,7 @@ from mkobi.db.test_database_lock import (
     release_test_database_recreate_lock,
 )
 from mkobi.models.enums import EnvironmentEnum, ProcessingStatus, UserRole
+from mkobi.utils.validators import canonical_email
 
 logger = logging.getLogger(__name__)
 
@@ -643,8 +645,11 @@ class DatabaseStarter:
         from mkobi.db.session import get_async_sessionlocal
 
         # Two explicit sources: the credential comes from the configuration
-        # authority, the tier from the injected starter config.
-        admin_email = get_config().admin_username
+        # authority, the tier from the injected starter config. The configured
+        # value is the account's sign-in identity, so it is written in the same
+        # canonical form every writer and lookup uses; the ON CONFLICT (email)
+        # upsert then matches an existing canonical row.
+        admin_email = canonical_email(get_config().admin_username)
         admin_password = get_config().admin_password
 
         # Defense-in-depth: the configuration already refuses a weak password in
@@ -668,6 +673,21 @@ class DatabaseStarter:
             logger.warning(
                 "Using default admin username - set ADMIN_USERNAME environment variable"
             )
+
+        # Defense-in-depth for the account identity: the deployed configuration
+        # already refused an address the login predicate cannot express before
+        # this method ran. Restated at the point of use so the bootstrap can
+        # never create an account nobody can sign in as in a deployed tier; a
+        # development checkout warns and proceeds, matching the password guard.
+        if not is_valid_email_address(admin_email):
+            message = (
+                "Admin username is not a valid email address, so the bootstrap "
+                "administrator could not sign in. Set ADMIN_USERNAME to the "
+                "administrator's email address (for example admin@example.com)."
+            )
+            if self._config.env == EnvironmentEnum.PRODUCTION:
+                raise ValueError(message)
+            logger.warning(message)
 
         SessionLocal = await get_async_sessionlocal()
 

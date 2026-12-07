@@ -508,12 +508,14 @@ function New-LocalSecret {
 
 function Get-EnvProvisioningDefaults {
     # Approved local development values. Secrets are generated per checkout;
-    # the admin address is the only fixed default and is not a credential.
+    # the admin address is the only fixed default and is not a credential. It
+    # must be a valid email address because the administrator signs in with it
+    # through the same address predicate the login request model applies.
     $defaults = [ordered]@{
         'DATABASE__PASSWORD'       = { New-LocalSecret -ByteCount 24 }
         'MKOBI_APP_PASSWORD'       = { New-LocalSecret -ByteCount 24 }
         'JWT__SECRET_KEY'          = { New-LocalSecret -ByteCount 32 }
-        'ADMIN_USERNAME'           = { 'admin@mkobi.local' }
+        'ADMIN_USERNAME'           = { 'admin@example.com' }
         'ADMIN_PASSWORD'           = { New-LocalSecret -ByteCount 24 }
         'DATABASE__ADMIN_PASSWORD' = { New-LocalSecret -ByteCount 24 }
     }

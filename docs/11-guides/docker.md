@@ -587,7 +587,7 @@ aborts before it will print a config or start anything:
 | `DATABASE__PASSWORD` | PostgreSQL superuser password |
 | `MKOBI_APP_PASSWORD` | Application database role password |
 | `JWT__SECRET_KEY` | JWT signing secret |
-| `ADMIN_USERNAME` | Initial admin username (must be a valid email) |
+| `ADMIN_USERNAME` | Initial admin email address (must be a valid email; local provisioning writes `admin@example.com`) |
 | `ADMIN_PASSWORD` | Initial admin password |
 
 The development override adds `DATABASE__ADMIN_PASSWORD` to the same list.

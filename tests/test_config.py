@@ -231,7 +231,7 @@ class TestSettingsFromEnv(TestSettingsBase):
     def test_load_environment_enum_from_env(self, monkeypatch):
         """Test loading ENV from environment variable."""
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "testadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "testadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "testpassword123")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         settings = Settings()
@@ -879,7 +879,7 @@ class TestWeakCredentialDetection(TestSettingsBase):
     def test_weak_password_rejected(self, monkeypatch, weak_password):
         """Verify known-weak passwords are rejected in production."""
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "secure_admin")
+        monkeypatch.setenv("ADMIN_USERNAME", "secure-admin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", weak_password)
         with pytest.raises(ValueError, match="too common"):
             Settings()
@@ -887,12 +887,12 @@ class TestWeakCredentialDetection(TestSettingsBase):
     def test_strong_credentials_accepted(self, monkeypatch):
         """Verify strong credentials pass validation in production."""
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "secure_admin")
+        monkeypatch.setenv("ADMIN_USERNAME", "secure-admin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         # Should not raise
         settings = Settings()
-        assert settings.admin_username == "secure_admin"
+        assert settings.admin_username == "secure-admin@example.com"
         assert settings.admin_password == "StrongP@ss1"
 
     @pytest.mark.parametrize("placeholder_password", [
@@ -905,7 +905,7 @@ class TestWeakCredentialDetection(TestSettingsBase):
     ):
         """Verify a placeholder-family password is rejected in production."""
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "secure_admin")
+        monkeypatch.setenv("ADMIN_USERNAME", "secure-admin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", placeholder_password)
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         with pytest.raises(ValueError, match="known placeholder value"):
@@ -954,7 +954,7 @@ class TestWeakCredentialDetection(TestSettingsBase):
     def test_empty_admin_password_rejected_in_production(self, monkeypatch):
         """Verify an empty admin password is rejected in production."""
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "secure_admin")
+        monkeypatch.setenv("ADMIN_USERNAME", "secure-admin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         with pytest.raises(ValueError, match="Admin password"):
@@ -963,11 +963,47 @@ class TestWeakCredentialDetection(TestSettingsBase):
     def test_whitespace_admin_password_rejected_in_production(self, monkeypatch):
         """Verify a whitespace-only admin password is rejected in production."""
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "secure_admin")
+        monkeypatch.setenv("ADMIN_USERNAME", "secure-admin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "        ")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         with pytest.raises(ValueError, match="Admin password"):
             Settings()
+
+    def test_shipped_admin_email_default_accepted_in_development(self, monkeypatch):
+        """The shipped bootstrap default is a valid address accepted in development."""
+        monkeypatch.setenv("ENV", "development")
+        monkeypatch.delenv("ADMIN_USERNAME", raising=False)
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        settings = Settings(_env_file=None)
+        assert settings.admin_username == "admin@example.com"
+
+    def test_admin_username_must_be_an_email_address_in_production(self, monkeypatch):
+        """A non-address admin identity is refused before provisioning."""
+        monkeypatch.setenv("ENV", "production")
+        submitted_username = "prod-admin"
+        monkeypatch.setenv("ADMIN_USERNAME", submitted_username)
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
+        with pytest.raises(ValueError) as exc_info:
+            Settings(_env_file=None)
+        message = _validation_msg(exc_info)
+        assert "Admin username must be a valid email address" in message
+        assert "ADMIN_USERNAME" in message
+        assert submitted_username not in message
+
+    def test_special_use_admin_address_domain_rejected_in_production(self, monkeypatch):
+        """A special-use domain the login predicate refuses is refused too."""
+        monkeypatch.setenv("ENV", "production")
+        submitted_username = "admin@mkobi.local"
+        monkeypatch.setenv("ADMIN_USERNAME", submitted_username)
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
+        with pytest.raises(ValueError) as exc_info:
+            Settings(_env_file=None)
+        message = _validation_msg(exc_info)
+        assert "Admin username must be a valid email address" in message
+        assert submitted_username not in message
 
     def test_empty_admin_username_rejected_in_production(self, monkeypatch):
         """Verify an empty admin username is rejected in production."""
@@ -1003,7 +1039,7 @@ class TestWeakCredentialDetection(TestSettingsBase):
         would be rejected.
         """
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "secure_admin")
+        monkeypatch.setenv("ADMIN_USERNAME", "secure-admin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "testpassword123")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         settings = Settings()
@@ -1150,7 +1186,7 @@ class TestDatabaseUrlPasswordValidation(TestSettingsBase):
         # Override password to empty string to simulate missing password
         monkeypatch.setenv("DATABASE__PASSWORD", "")
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1176,7 +1212,7 @@ class TestDebugModeValidation(TestSettingsBase):
         """Verify debug=True is rejected in production environment."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DEBUG", "true")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         from mkobi.config import clear_config_cache
         clear_config_cache()
@@ -1187,7 +1223,7 @@ class TestDebugModeValidation(TestSettingsBase):
         """Verify debug=False is accepted in production environment."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DEBUG", "false")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1237,7 +1273,7 @@ class TestStagingParityWithProduction(TestSettingsBase):
     def test_wildcard_refused_in_staging(self, monkeypatch):
         """Under ENV=staging a wildcard is refused, not dropped, naming the wildcard."""
         monkeypatch.setenv("ENV", "staging")
-        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ss123")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
@@ -1263,7 +1299,7 @@ class TestStagingParityWithProduction(TestSettingsBase):
     def test_placeholder_cors_refused_in_staging(self, monkeypatch):
         """ENV=staging refuses a known placeholder CORS origin, as production does."""
         monkeypatch.setenv("ENV", "staging")
-        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ss123")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
@@ -1339,7 +1375,7 @@ class TestCORsOriginUrlValidation(TestSettingsBase):
     def test_wildcard_refused_in_production(self, monkeypatch):
         """Under ENV=production a wildcard raises a message naming the wildcard."""
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ss123")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
@@ -1390,7 +1426,7 @@ class TestCORsOriginsPlaceholderValidation(TestSettingsBase):
     def test_placeholder_origin_rejected_in_production(self, monkeypatch, placeholder_origin):
         """Verify placeholder CORS origins are rejected in production."""
         monkeypatch.setenv("ENV", "production")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", f'["{placeholder_origin}", "https://real-domain.com"]')
         from mkobi.config import clear_config_cache
@@ -1500,7 +1536,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
             monkeypatch.setenv("ENV", "production")
             monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
             monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-            monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+            monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
             monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
             monkeypatch.setenv("CORS_ORIGINS", f'["{origin}"]')
             clear_config_cache()
@@ -1517,7 +1553,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", weak_db_password)
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1530,7 +1566,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1548,7 +1584,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("JWT__SECRET_KEY", weak_jwt_secret)
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1562,7 +1598,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1587,7 +1623,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "CHANGE_ME_GENERATE_STRONG_SECRET")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1607,7 +1643,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", submitted_password)
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1636,7 +1672,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", placeholder_admin_password)
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1650,7 +1686,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "        ")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1689,7 +1725,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         fires at staging because staging carries the production guard set.
         """
         monkeypatch.setenv("ENV", "staging")
-        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "postgres")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
@@ -1714,7 +1750,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "postgres")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1738,7 +1774,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "Ab1!x")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1758,7 +1794,7 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "Str0ngDbAdm1n!")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
         from mkobi.config import clear_config_cache
@@ -1889,7 +1925,7 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         # The value docker/docker-compose.yml resolves for every
         # Settings-constructing production service.
@@ -1914,7 +1950,7 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
-        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.delenv("CORS_ORIGINS", raising=False)
         from mkobi.config import clear_config_cache

@@ -8,7 +8,7 @@ import logging
 from uuid import UUID
 from typing import Any, cast
 
-from sqlalchemy import delete as sa_delete, select
+from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
@@ -17,6 +17,7 @@ from mkobi.db.models import user as user_model
 from mkobi.interfaces.repository_interfaces import IUserRepository
 from mkobi.models.enums import UserRole
 from mkobi.models.user import UserRead
+from mkobi.utils.validators import canonical_email
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,46 @@ def _identity_select():
     an ``InvalidRequestError`` instead of a silent full-table load.
     """
     return select(user_model.User).options(raiseload("*"))
+
+
+async def _select_identity_by_email(
+    db: AsyncSession, email: str
+) -> user_model.User | None:
+    """Resolve a user identity by email, canonical first then legacy-tolerant.
+
+    Writers store the canonical address, so the first statement is the exact
+    comparison over that value and uses the existing unique index. A row
+    written before the canonical writers existed may still carry the submitted
+    case; that is what the second, read-only statement finds. It is a
+    compatibility read, not a second storage rule: it never rewrites a row,
+    adds no index, and becomes a no-op once the identity migration has
+    canonicalized existing rows.
+
+    A case-insensitive read can match two legacy rows that differ only by case.
+    The migration preflight refuses such a collision before any rewrite, so a
+    compliant deployment never has one; if one is nevertheless present the
+    lookup logs and resolves to no account rather than choosing arbitrarily.
+    """
+    canonical = canonical_email(email)
+    result = await db.execute(
+        _identity_select().where(user_model.User.email == canonical)
+    )
+    user = result.scalar_one_or_none()
+    if user is not None:
+        return cast(user_model.User, user)
+    legacy = await db.execute(
+        _identity_select()
+        .where(func.lower(user_model.User.email) == canonical)
+        .limit(2)
+    )
+    matches = list(legacy.scalars().all())
+    if len(matches) > 1:
+        logger.error(
+            "Ambiguous legacy account identity: an email lookup matched "
+            "more than one stored value"
+        )
+        return None
+    return cast(user_model.User, matches[0]) if matches else None
 
 
 class UserRepository(IUserRepository):
@@ -74,6 +115,12 @@ class UserRepository(IUserRepository):
     async def get_by_email(self, email: str, db: AsyncSession) -> UserRead | None:
         """Get user by email.
 
+        The argument is normalized to the canonical account identity
+        (surrounding whitespace stripped, address lower-cased) and compared
+        exactly with the stored canonical value first. A read-only legacy
+        fallback resolves a row written before the canonical writers existed,
+        without rewriting it.
+
         Args:
             email: User email.
             db: Async database session.
@@ -81,21 +128,25 @@ class UserRepository(IUserRepository):
         Returns:
             UserRead model or None if not found.
         """
+        canonical = canonical_email(email)
         try:
-            result = await db.execute(
-                _identity_select().where(user_model.User.email == email)
-            )
-            user = result.scalar_one_or_none()
+            user = await _select_identity_by_email(db, canonical)
             if user:
-                logger.info("User retrieved by email: %s", email)
+                logger.info("User retrieved by email: %s", canonical)
                 return cast(UserRead, UserRead.model_validate(user))
-            logger.warning("User not found by email: %s", email)
+            logger.warning("User not found by email: %s", canonical)
             return None
         except SQLAlchemyError as e:
-            logger.error("Error getting user email=%s: %s", email, e)
+            logger.error("Error getting user email=%s: %s", canonical, e)
             raise
     async def get_by_email_with_hash(self, email: str, db: AsyncSession) -> user_model.User | None:
         """Get user by email with password hash for authentication.
+
+        The lookup uses the canonical account identity (stripped and
+        lower-cased), so a case-varied sign-in attempt resolves the stored
+        canonical row; a pre-migration row that still carries mixed case is
+        found by the same read-only legacy fallback, so a renamed bootstrap
+        account can sign in before the identity migration runs.
 
         Args:
             email: User email.
@@ -104,18 +155,16 @@ class UserRepository(IUserRepository):
         Returns:
             User DB model with password_hash or None if not found.
         """
+        canonical = canonical_email(email)
         try:
-            result = await db.execute(
-                _identity_select().where(user_model.User.email == email)
-            )
-            user: user_model.User | None = cast(user_model.User | None, result.scalar_one_or_none())
+            user = await _select_identity_by_email(db, canonical)
             if user:
-                logger.info("User retrieved by email (with hash): %s", email)
+                logger.info("User retrieved by email (with hash): %s", canonical)
                 return user
-            logger.warning("User not found by email: %s", email)
+            logger.warning("User not found by email: %s", canonical)
             return None
         except SQLAlchemyError as e:
-            logger.error("Error getting user email=%s: %s", email, e)
+            logger.error("Error getting user email=%s: %s", canonical, e)
             raise
 
     async def get_with_hash(self, id: UUID, db: AsyncSession) -> user_model.User | None:
@@ -235,6 +284,10 @@ class UserRepository(IUserRepository):
     ) -> UserRead | None:
         """Create new user.
 
+        A supplied ``email`` is stored in canonical form (stripped and
+        lower-cased) so every writer persists the same identity the lookups
+        compare against.
+
         Args:
             db: Async database session.
             **kwargs: User parameters (email, password_hash, role).
@@ -242,6 +295,8 @@ class UserRepository(IUserRepository):
         Returns:
             Created UserRead model with ID or None on error.
         """
+        if "email" in kwargs:
+            kwargs["email"] = canonical_email(kwargs["email"])
         try:
             user_obj = user_model.User(**kwargs)
             db.add(user_obj)
@@ -257,6 +312,9 @@ class UserRepository(IUserRepository):
     ) -> UserRead | None:
         """Update user data.
 
+        A supplied ``email`` is written in canonical form (stripped and
+        lower-cased), matching every other identity writer and lookup.
+
         Args:
             id: User identifier (UUID).
             db: Async database session.
@@ -265,6 +323,8 @@ class UserRepository(IUserRepository):
         Returns:
             Updated UserRead model or None if not found.
         """
+        if "email" in kwargs:
+            kwargs["email"] = canonical_email(kwargs["email"])
         try:
             result = await db.execute(
                 select(user_model.User).where(user_model.User.id == id)

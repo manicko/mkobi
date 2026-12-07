@@ -225,6 +225,23 @@ def _pin_admin_session(monkeypatch, session: _FakeAdminSession) -> None:
     )
 
 
+class _RecordingAdminSession(_FakeAdminSession):
+    """Fake admin session that also records the parameters it was given."""
+
+    def __init__(self, insert_rowcount: int = 1, occupant=None) -> None:
+        super().__init__(insert_rowcount=insert_rowcount, occupant=occupant)
+        self.insert_params: dict[str, object] | None = None
+        self.select_params: dict[str, object] | None = None
+
+    async def execute(self, statement, params=None):
+        rendered = str(statement)
+        if "INSERT INTO users" in rendered:
+            self.insert_params = params
+        if "SELECT id, role FROM users" in rendered:
+            self.select_params = params
+        return await super().execute(statement, params)
+
+
 def _capture_starter_logs():
     """Attach a collector handler to the starter logger.
 
@@ -290,6 +307,97 @@ class TestEnsureAdminUserConflictOutcome:
         assert not any(
             "already existed" in m for m in messages
         ), messages
+
+    def test_configured_address_is_canonicalized_before_the_upsert(self, monkeypatch):
+        """The bootstrap row is written in the canonical account identity.
+
+        The configured address may carry mixed case (an operator rename); the
+        single normalization rule stores and compares the stripped, lower-cased
+        value so both login operations can express it.
+        """
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongT3stP@ss!")
+        monkeypatch.setenv("ADMIN_USERNAME", "  Renamed.Admin@Example.COM ")
+
+        from mkobi.config import clear_config_cache
+
+        clear_config_cache()
+
+        session = _RecordingAdminSession(insert_rowcount=1)
+        _pin_admin_session(monkeypatch, session)
+
+        starter = DatabaseStarter(
+            DatabaseStarterConfig(env=EnvironmentEnum.DEVELOPMENT)
+        )
+
+        asyncio.run(starter.ensure_admin_user())
+
+        assert session.insert_params is not None
+        assert session.insert_params["email"] == "renamed.admin@example.com"
+
+    def test_renamed_existing_row_is_found_by_its_canonical_value(self, monkeypatch):
+        """A renamed bootstrap row keeps its id and is never re-created.
+
+        The ``ON CONFLICT (email)`` match and the occupant read both use the
+        canonical address, so an existing row whose configured value was
+        renamed still resolves to the same account.
+        """
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongT3stP@ss!")
+        monkeypatch.setenv("ADMIN_USERNAME", "Renamed.Admin@Example.COM")
+
+        from mkobi.config import clear_config_cache
+
+        clear_config_cache()
+
+        occupant = ("00000000-0000-0000-0000-0000000000dd", "admin")
+        session = _RecordingAdminSession(insert_rowcount=0, occupant=occupant)
+        _pin_admin_session(monkeypatch, session)
+        captured, restore = _capture_starter_logs()
+
+        starter = DatabaseStarter(
+            DatabaseStarterConfig(env=EnvironmentEnum.DEVELOPMENT)
+        )
+
+        try:
+            asyncio.run(starter.ensure_admin_user())
+        finally:
+            restore()
+
+        assert session.insert_params is not None
+        assert session.insert_params["email"] == "renamed.admin@example.com"
+        assert session.select_params is not None
+        assert session.select_params["email"] == "renamed.admin@example.com"
+        messages = [r.getMessage() for r in captured]
+        already = [m for m in messages if "already existed" in m]
+        assert already, messages
+        assert occupant[0] in already[0], already[0]
+
+    def test_invalid_admin_address_refused_in_production_before_provisioning(
+        self, monkeypatch
+    ):
+        """A non-address bootstrap identity is refused before any session opens."""
+        monkeypatch.delenv("ENV", raising=False)
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongT3stP@ss!")
+        monkeypatch.setenv("ADMIN_USERNAME", "Renamed.Admin")
+
+        from mkobi.config import clear_config_cache
+
+        clear_config_cache()
+
+        async def _sessionlocal():
+            raise AssertionError(
+                "an invalid admin address must be refused before provisioning"
+            )
+
+        monkeypatch.setattr(
+            "mkobi.db.session.get_async_sessionlocal", _sessionlocal
+        )
+
+        starter = DatabaseStarter(
+            DatabaseStarterConfig(env=EnvironmentEnum.PRODUCTION)
+        )
+
+        with pytest.raises(ValueError, match="valid email address"):
+            asyncio.run(starter.ensure_admin_user())
 
     def test_existing_admin_row_is_reported_not_raised(self, monkeypatch):
         """An existing admin row is reported by id and role and not raised."""
@@ -539,7 +647,7 @@ class _ConfiguredEnvironment:
         self,
         environment: EnvironmentEnum,
         user: str = "mkobi_app",
-        admin_username: str = "test_admin",
+        admin_username: str = "test-admin@example.com",
         admin_password: str = "StrongT3stP@ss!",
     ) -> None:
         self.environment = environment

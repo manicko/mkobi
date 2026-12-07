@@ -158,7 +158,8 @@ and `--skip-ports` skip one part each.
 `init` creates the ignored `<worktree>/.env` from the tracked `.env.example`:
 
 - the five required development passwords and keys are generated with a cryptographic RNG;
-- `ADMIN_USERNAME` defaults to `admin@mkobi.local`;
+- `ADMIN_USERNAME` defaults to `admin@example.com` — a valid email address, because
+  the administrator signs in with it through the login email predicate;
 - an isolated checkout writes its derived `APP_HOST_PORT`,
   `DEV_DB_HOST_PORT` and `FRONTEND_HOST_PORT`;
 - existing values (including inherited values copied from main) are preserved.

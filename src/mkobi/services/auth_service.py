@@ -30,7 +30,7 @@ from mkobi.interfaces.repository_interfaces import (
 )
 from mkobi.interfaces.service_interfaces import IAuthService
 from mkobi.utils.exceptions import AppException
-from mkobi.utils.validators import EMAIL_REGEX, validate_password_or_raise
+from mkobi.utils.validators import EMAIL_REGEX, canonical_email, validate_password_or_raise
 from mkobi.models.enums import ErrorCode, RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
 
@@ -197,6 +197,7 @@ class AuthService(IAuthService):
         """
         self._validate_role(role)
         self._validate_email_format(email)
+        email = canonical_email(email)
         validate_password_or_raise(password)
         logger.info("Starting user registration", extra={"email": email, "role": role})
 
@@ -246,6 +247,7 @@ class AuthService(IAuthService):
         Returns:
             dict: Token data with user data if authentication successful, None otherwise.
         """
+        email = canonical_email(email)
         logger.info("Attempting user authentication", extra={"email": email})
 
         user_obj = await self.user_repo.get_by_email_with_hash(email=email, db=db)
@@ -408,8 +410,9 @@ class AuthService(IAuthService):
             )
             raise ValueError("Invalid email format")
 
-        # Extract and normalize email domain to lowercase for case-insensitive comparison
-        email_domain = email.split('@')[1].lower()
+        # One canonical identity for the duplicate checks and the stored row.
+        email = canonical_email(email)
+        email_domain = email.split('@', 1)[1]
 
         # Check if request with this email already exists (before domain check)
         existing_request = await self.reg_request_repo.get_by_email(email, db)

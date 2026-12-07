@@ -20,6 +20,7 @@ from mkobi.interfaces.repository_interfaces import (
     RegistrationTransitionOutcome,
 )
 from mkobi.models.enums import RegistrationStatus
+from mkobi.utils.validators import canonical_email
 
 logger = get_logger(__name__)
 
@@ -39,7 +40,9 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
         The insert is the authority for the email uniqueness decision: it uses
         PostgreSQL ``ON CONFLICT DO NOTHING`` on the ``email`` unique key, so a
         concurrent insert of the same address (which the caller's pre-check
-        cannot see) is a no-op instead of an integrity error.
+        cannot see) is a no-op instead of an integrity error. The address is
+        written in canonical form (stripped and lower-cased) so a case-varied
+        submission conflicts with the same key.
 
         Args:
             email: Requester email.
@@ -59,10 +62,11 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
         Raises:
             SQLAlchemyError: On any database error other than the email conflict.
         """
+        canonical = canonical_email(email)
         try:
             statement = (
                 pg_insert(RegistrationRequest)
-                .values(email=email, requested_by_ip=ip)
+                .values(email=canonical, requested_by_ip=ip)
                 .on_conflict_do_nothing(index_elements=[RegistrationRequest.email])
                 .returning(
                     RegistrationRequest.id,
@@ -76,7 +80,7 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
             if row is None:
                 logger.info(
                     "Registration request already exists",
-                    extra={"email": email},
+                    extra={"email": canonical},
                 )
                 return None
             created = RegistrationRequest(
@@ -87,13 +91,13 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
             )
             logger.info(
                 "Registration request created",
-                extra={"id": str(created.id), "email": email},
+                extra={"id": str(created.id), "email": canonical},
             )
             return created
         except SQLAlchemyError as e:
             logger.error(
                 "Error creating registration request",
-                extra={"email": email, "error": str(e)},
+                extra={"email": canonical, "error": str(e)},
             )
             raise
 
@@ -102,6 +106,12 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
     ) -> RegistrationRequest | None:
         """Get registration request by email.
 
+        The argument is normalized to the canonical account identity (stripped
+        and lower-cased) and compared exactly with the stored canonical value
+        first, so a case-varied duplicate submission is found. A read-only
+        legacy fallback resolves a request row written before the canonical
+        writers existed; it rewrites nothing and adds no index.
+
         Args:
             email: Email to search.
             db: Async database session.
@@ -109,26 +119,44 @@ class RegistrationRequestRepository(IRegistrationRequestRepository):
         Returns:
             Registration request model or None if not found.
         """
+        canonical = canonical_email(email)
         try:
             result = await db.execute(
-                select(RegistrationRequest).where(RegistrationRequest.email == email)
+                select(RegistrationRequest).where(
+                    RegistrationRequest.email == canonical
+                )
             )
             req = result.scalar_one_or_none()
+            if req is None:
+                legacy = await db.execute(
+                    select(RegistrationRequest)
+                    .where(func.lower(RegistrationRequest.email) == canonical)
+                    .limit(2)
+                )
+                matches = list(legacy.scalars().all())
+                if len(matches) > 1:
+                    logger.error(
+                        "Ambiguous legacy registration identity: an email "
+                        "lookup matched more than one stored value"
+                    )
+                    req = None
+                else:
+                    req = matches[0] if matches else None
             if req:
                 logger.info(
                     "Registration request found",
-                    extra={"email": email, "status": req.status},
+                    extra={"email": canonical, "status": req.status},
                 )
             else:
                 logger.info(
                     "Registration request not found",
-                    extra={"email": email},
+                    extra={"email": canonical},
                 )
             return cast(RegistrationRequest | None, req)
         except SQLAlchemyError as e:
             logger.error(
                 "Error getting registration request",
-                extra={"email": email, "error": str(e)},
+                extra={"email": canonical, "error": str(e)},
             )
             raise
 

@@ -4,7 +4,11 @@ from uuid import UUID
 
 from mkobi.models.enums import RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
-from mkobi.utils.validators import password_policy_schema_extra, validate_password_or_raise
+from mkobi.utils.validators import (
+    canonical_email,
+    password_policy_schema_extra,
+    validate_password_or_raise,
+)
 
 
 class LoginRequest(BaseModel):
@@ -22,6 +26,12 @@ class LoginRequest(BaseModel):
             }
         },
     )
+
+    @field_validator("email")
+    @classmethod
+    def canonicalize_email(cls, value: str) -> str:
+        """Store the canonical account identity for the validated address."""
+        return canonical_email(value)
 
 
 class TempPasswordRetrievalRequest(BaseModel):
@@ -55,6 +65,12 @@ class RegistrationRequestCreate(BaseModel):
             }
         },
     )
+
+    @field_validator("email")
+    @classmethod
+    def canonicalize_email(cls, value: str) -> str:
+        """Store the canonical account identity for the validated address."""
+        return canonical_email(value)
 
 
 class RegistrationRequestResponse(BaseModel):
@@ -135,6 +151,12 @@ class RegisterRequest(BaseModel):
         """Validate password meets strength requirements."""
         validate_password_or_raise(v)
         return v
+
+    @field_validator("email")
+    @classmethod
+    def canonicalize_email(cls, value: str) -> str:
+        """Store the canonical account identity for the validated address."""
+        return canonical_email(value)
 
 
 class Token(BaseModel):

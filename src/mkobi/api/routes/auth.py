@@ -17,6 +17,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
@@ -71,6 +72,7 @@ from mkobi.models.enums import ErrorCode, RegistrationStatus
 from mkobi.models.user import UserRead
 from mkobi.services.auth_service import AuthService
 from mkobi.utils.exceptions import AppException
+from mkobi.utils.validators import canonical_email
 
 logger = get_logger(__name__)
 
@@ -79,6 +81,12 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 # Sentinel peer used when the request has no usable client address. It still
 # rate-limits, so a malformed or absent peer cannot become a bypass.
 _UNKNOWN_PEER = "unknown"
+
+# The account-identity predicate the JSON login DTO applies (``EmailStr``).
+# The OAuth2 form carries its identifier as a plain string, so the form path
+# validates it with this same adapter before canonicalizing it; otherwise the
+# two login operations would accept different identity shapes.
+_EMAIL_ADDRESS_ADAPTER = TypeAdapter(EmailStr)
 
 
 def _rate_limit_keys(
@@ -122,8 +130,31 @@ def _identifier_digest(value: str) -> str:
     truncated SHA-256 is used rather than the raw value so no email address or
     cookie is written into a rate-limit key, the same rule the ``refresh`` site
     applies to the presented session cookie.
+
+    Callers pass the canonical account identity, so case-varied attempts at the
+    same account share one digest and therefore one budget.
     """
     return sha256(value.encode("utf-8")).hexdigest()[:32]
+
+
+def _canonical_form_identifier(username: str) -> str:
+    """Validate and canonicalize the OAuth2 form login identifier.
+
+    The JSON login operation validates its email with ``EmailStr``. The form
+    operation receives the same identity as a plain string, so it applies that
+    same predicate here and then the one canonical normalization rule. A value
+    the JSON operation would refuse is refused with the same validation
+    outcome instead of being repaired or silently treated as a bare username.
+    """
+    try:
+        validated = _EMAIL_ADDRESS_ADAPTER.validate_python(username)
+    except ValidationError as exc:
+        logger.warning("Form login rejected: identifier is not an email address")
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR,
+            detail="username must be a valid email address",
+        ) from exc
+    return canonical_email(validated)
 
 
 def _resolve_client_ip(request: Request) -> str:
@@ -192,6 +223,9 @@ async def _handle_login(
     redis_client: Any,
 ) -> TokenWithUser:
     """Common login logic and error handling."""
+    # Every login path derives the throttle identity from the canonical account
+    # address, so case-varied attempts at one account share one budget.
+    email = canonical_email(email)
     # Apply rate limiting for login attempts with a dual bound: per peer (so a
     # botnet cannot spread by rotating accounts) and per submitted identifier
     # (so one user's failures cannot lock out a shared NAT). The identifier is a
@@ -302,7 +336,7 @@ async def login_form(
 ) -> TokenWithUser:
     """Login endpoint via OAuth2 form."""
     return await _handle_login(
-        email=form_data.username,
+        email=_canonical_form_identifier(form_data.username),
         password=form_data.password,
         auth_service=auth_service,
         request=request,

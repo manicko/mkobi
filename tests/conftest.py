@@ -172,7 +172,7 @@ def _apply_test_environment() -> None:
     os.environ.setdefault("DATABASE__PASSWORD", "test_app_password")
     os.environ.setdefault("DATABASE__ADMIN_USER", "postgres")
     os.environ.setdefault("DATABASE__ADMIN_PASSWORD", "test_password")
-    os.environ.setdefault("ADMIN_USERNAME", "test_admin")
+    os.environ.setdefault("ADMIN_USERNAME", "test-admin@example.com")
     os.environ.setdefault("ADMIN_PASSWORD", "test-password-for-integration-tests")
     os.environ.setdefault("JWT__SECRET_KEY", "test_secret_key_change_in_production")
     os.environ.setdefault("REDIS__HOST", "localhost")

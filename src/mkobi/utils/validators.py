@@ -50,6 +50,34 @@ def password_policy_schema_extra(schema: dict[str, Any]) -> None:
     }
 
 
+def canonical_email(value: str) -> str:
+    """Return the canonical account identity for an already-validated address.
+
+    The application keeps exactly one lower-case rule for account identities:
+    surrounding whitespace is stripped and the address is lower-cased. It is
+    applied to a value that has already passed the request-level address
+    predicate (``pydantic.EmailStr``), so it never invents, repairs or
+    re-interprets an address; in particular the punycode domain normalization
+    that ``EmailStr`` performs has already happened. Passwords, identifiers and
+    roles are never passed through this function.
+
+    The stored value and every lookup use this same function, so the existing
+    byte-exact unique constraints over canonical values are the concurrency
+    guard; no functional index re-applies a second case transform.
+
+    Args:
+        value: A validated email address.
+
+    Returns:
+        The canonical form actually stored and compared: ``strip().lower()``.
+
+    Example:
+        >>> canonical_email("  Admin@Example.COM ")
+        'admin@example.com'
+    """
+    return value.strip().lower()
+
+
 def validate_role(role: str | UserRole) -> bool:
     """Check if role is valid.
 

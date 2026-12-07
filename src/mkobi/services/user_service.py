@@ -22,6 +22,7 @@ from mkobi.interfaces.repository_interfaces import IUserRepository
 from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.models.user import UserRead
 from mkobi.utils.exceptions import AppException
+from mkobi.utils.validators import canonical_email
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +184,9 @@ class UserService(IUserService):
     async def get_user_by_email(self, email: str, db: AsyncSession) -> UserRead | None:
         """Get user by email.
 
+        The argument is normalized to the canonical account identity before the
+        repository lookup, so a case-varied argument resolves the stored row.
+
         Args:
             email: User email to search.
             db: Async database session.
@@ -190,6 +194,7 @@ class UserService(IUserService):
         Returns:
             UserRead or None if not found.
         """
+        email = canonical_email(email)
         user_obj = await self.user_repo.get_by_email(email, db)
         if user_obj:
             logger.info("User found by email: %s", email)
@@ -219,6 +224,7 @@ class UserService(IUserService):
             ValueError: If email is incorrect or email is already taken.
             SQLAlchemyError: On database error.
         """
+        email = canonical_email(email)
         logger.info("Starting user creation: email=%s, role=%s", email, role)
 
         # Check email uniqueness

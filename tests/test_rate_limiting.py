@@ -217,6 +217,40 @@ class TestRateLimitingIntegration:
             f"Request should succeed after reset, got {response.status_code}"
         )
 
+    async def test_login_throttle_treats_case_variants_as_one_identity(
+        self, async_client, strict_redis
+    ) -> None:
+        """Case-varied login attempts at one account share one identifier budget."""
+        from mkobi.api.routes.auth import _identifier_digest
+
+        email = "throttle_case_identity@example.com"
+        max_attempts = 5
+        for attempt in range(max_attempts):
+            variant = email.upper() if attempt % 2 else email
+            response = await async_client.post(
+                "/auth/login",
+                json={"email": variant, "password": "wrong_password"},
+            )
+            assert response.status_code == status.HTTP_401_UNAUTHORIZED, (
+                f"Attempt {attempt + 1} should be processed, got "
+                f"{response.status_code}"
+            )
+
+        # The next attempt uses yet another casing and must be refused by the
+        # identifier bound, not merely by the peer ceiling.
+        response = await async_client.post(
+            "/auth/login",
+            json={"email": f"  {email.title()}  ", "password": "wrong_password"},
+        )
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
+        # The budget is keyed on the canonical address: one identifier bucket.
+        app_redis = async_client._transport.app.state.mock_redis
+        canonical_key = f"login:id:{_identifier_digest(email)}"
+        assert canonical_key in app_redis._data
+        variant_key = f"login:id:{_identifier_digest(email.upper())}"
+        assert variant_key not in app_redis._data
+
     async def test_two_identifiers_behind_one_peer_have_separate_buckets(
         self, async_client, async_db_session, strict_redis
     ) -> None:

@@ -115,7 +115,7 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `REDIS__DB`                   | `redis.db`               | `0`            | Redis logical database index. Honoured in `.env.example` and compose; `settings/app.yaml` declares no value after the redundant-default removal. This row closes a pre-existing documentation gap and is not part of the transport bound below. |
 | `REDIS__SOCKET_TIMEOUT_SECONDS` | `redis.socket_timeout_seconds` | `1.0` | Bound in seconds on a single socket *read*. Without it the transport inherits the library's undeclared default — `socket_timeout=5` with a ten-retry backoff, i.e. eleven 5-second attempts, roughly 59 s, per request during an outage. `1.0 s` sits strictly below the reconciler lease's existing `2.0 s` `asyncio.wait_for` ceiling, so this inner socket bound is the one that fires, and it is far above normal in-subnet latency, so ordinary load is not reported as an outage. `gt=0`, `le=60`. |
 | `REDIS__SOCKET_CONNECT_TIMEOUT_SECONDS` | `redis.socket_connect_timeout_seconds` | `1.0` | Bound in seconds on a single socket *connect*. Set independently of the read bound: a value of `None` would silently inherit `socket_timeout`, coupling the two into one number, so both are always passed explicitly. `gt=0`, `le=60`. |
-| `ADMIN_USERNAME`              | `admin_username`         | `admin`        | Admin user email                |
+| `ADMIN_USERNAME`              | `admin_username`         | `admin@example.com` | Bootstrap administrator's sign-in email (must be a valid email address) |
 | `ADMIN_PASSWORD`              | `admin_password`         | `CHANGE_ME_ADMIN_PASSWORD` | Admin user password (secret)    |
 | `AUTO_MIGRATE`                | `auto_migrate`           | `false`        | Auto-apply Alembic migrations   |
 | `RECREATE_TEST_DB`            | `recreate_test_db`       | `false`        | The sole startup request to recreate the test database. `ENV=test` alone never resets. Still refused outside the test tier and for a non-`bidb_test…` name. |
@@ -356,7 +356,12 @@ and these guards cannot be switched off that way. Only the development override
 - carrying the **case-insensitive `change_me` prefix** — the shape every shipped
   `CHANGE_ME_*` template value takes, which exact membership alone misses;
 - **empty or whitespace-only**;
-- a password **shorter than 8 characters**.
+- a password **shorter than 8 characters**;
+- an **admin username that is not a valid email address** — the bootstrap identity
+  is the address the administrator signs in with, so it is validated with the same
+  `EmailStr` predicate the JSON login request model applies. A bare username or a
+  special-use domain such as `.local` is refused here, before any provisioning
+  runs, instead of producing an account no login operation can express.
 
 The predicates live in `config.py` as `is_weak_admin_username()` and
 `is_weak_admin_password()`, and the bootstrap path in
@@ -386,15 +391,16 @@ interpolates the rejected value:
 | Value | Message |
 | --- | --- |
 | Username is an exact weak member | `Admin username is too common. Please choose a more secure username.` |
-| Username is a placeholder or empty | `Admin username is unset or still a shipped placeholder value. Set ADMIN_USERNAME to a real, unique username.` |
+| Username is a placeholder or empty | `Admin username is unset or still a shipped placeholder value. Set ADMIN_USERNAME to the administrator's email address.` |
+| Username is not a valid email address | `Admin username must be a valid email address so the administrator can sign in. Set ADMIN_USERNAME to the administrator's email address (for example admin@your-domain.example).` |
 | Password is an exact weak member | `Admin password is too common. Please choose a more secure password.` |
 | Password carries the `change_me` prefix | `Admin password is a known placeholder value. Set ADMIN_PASSWORD to a strong, unique password.` |
 | Password is empty after strip | `Admin password must not be empty. Set ADMIN_PASSWORD to a strong, unique password.` |
 | Password is shorter than 8 characters | `Admin password is too short. Please choose a stronger password.` |
 
 **Required in production and staging:**
-- `ADMIN_USERNAME` must be explicitly set to a value outside `WEAK_USERNAMES`, with no
-  `change_me` prefix and not empty
+- `ADMIN_USERNAME` must be explicitly set to a valid email address outside
+  `WEAK_USERNAMES`, with no `change_me` prefix and not empty
 - `ADMIN_PASSWORD` must be explicitly set to a value at least 8 characters long that
   is neither a known weak value nor a `change_me` placeholder
 

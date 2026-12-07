@@ -628,3 +628,279 @@ class TestPasswordByteBudgetMint:
             json={"email": email, "password": legacy_password},
         )
         assert response.status_code == status.HTTP_200_OK, response.text
+
+
+class TestCanonicalAccountIdentity:
+    """One canonical identity across writers, lookups and both login operations."""
+
+    _PASSWORD = "TestPass123!"
+
+    @staticmethod
+    async def _delete_users(session, *emails: str) -> None:
+        """Delete the rows this test committed (the fixture does not undo them)."""
+        from sqlalchemy import delete
+
+        from mkobi.db.models.user import User
+
+        if not emails:
+            return
+        await session.execute(delete(User).where(User.email.in_(emails)))
+        await session.commit()
+
+    async def test_case_varied_json_and_form_login_succeed(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """Both login operations accept a case- and whitespace-varied address."""
+        from uuid import uuid4
+
+        from mkobi.core.security import hash_password
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        email = f"case_login_{uuid4().hex[:8]}@example.com"
+        await UserRepository().create(
+            db=async_db_session,
+            email=email.upper(),
+            password_hash=hash_password(self._PASSWORD),
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.commit()
+
+        try:
+            json_response = await async_client.post(
+                "/auth/login",
+                json={"email": email.upper(), "password": self._PASSWORD},
+            )
+            assert json_response.status_code == status.HTTP_200_OK, json_response.text
+            assert json_response.json()["user"]["email"] == email
+
+            form_response = await async_client.post(
+                "/auth/login/form",
+                data={"username": f"  {email.upper()}  ", "password": self._PASSWORD},
+            )
+            assert form_response.status_code == status.HTTP_200_OK, form_response.text
+            assert form_response.json()["user"]["email"] == email
+        finally:
+            await self._delete_users(async_db_session, email)
+
+    async def test_bootstrap_identity_signs_in_through_the_api(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """The shipped bootstrap identity works from the SPA's JSON login path."""
+        from mkobi.core.security import hash_password
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        email = "admin@example.com"
+        repo = UserRepository()
+        created_here = await repo.get_by_email(email, async_db_session) is None
+        if created_here:
+            await repo.create(
+                db=async_db_session,
+                email=email,
+                password_hash=hash_password(self._PASSWORD),
+                role=UserRole.ADMIN,
+            )
+            await async_db_session.commit()
+
+        try:
+            response = await async_client.post(
+                "/auth/login",
+                json={"email": "Admin@Example.COM", "password": self._PASSWORD},
+            )
+            assert response.status_code == status.HTTP_200_OK, response.text
+            assert response.json()["user"]["email"] == email
+        finally:
+            if created_here:
+                await self._delete_users(async_db_session, email)
+
+    async def test_admin_user_create_stores_the_canonical_address(
+        self, authenticated_client: AsyncClient, async_db_session
+    ) -> None:
+        """The admin create endpoint persists the canonical identity."""
+        from uuid import uuid4
+
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        email = f"admin_create_{uuid4().hex[:8]}@example.com"
+        response = await authenticated_client.post(
+            "/users/",
+            json={
+                "email": f"  {email.upper()}  ",
+                "password": self._PASSWORD,
+                "role": "viewer",
+            },
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.text
+        assert response.json()["email"] == email
+
+        try:
+            stored = await UserRepository().get_by_email(
+                email.upper(), async_db_session
+            )
+            assert stored is not None
+            assert stored.email == email
+        finally:
+            await self._delete_users(async_db_session, email)
+
+    async def test_repository_normalizes_create_update_and_lookup(
+        self, async_db_session
+    ) -> None:
+        """Create and update store the canonical value; lookups resolve it by any case."""
+        from uuid import uuid4
+
+        from mkobi.core.security import hash_password
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        email = f"repo_identity_{uuid4().hex[:8]}@example.com"
+        repo = UserRepository()
+        created = await repo.create(
+            db=async_db_session,
+            email=f"  {email.upper()}  ",
+            password_hash=hash_password(self._PASSWORD),
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.commit()
+        assert created is not None
+        assert created.email == email
+
+        updated_email = f"updated_{email}"
+        try:
+            updated = await repo.update(
+                created.id, async_db_session, email=f"  {updated_email.upper()}  "
+            )
+            await async_db_session.commit()
+            assert updated is not None
+            assert updated.email == updated_email
+
+            found = await repo.get_by_email(updated_email.upper(), async_db_session)
+            assert found is not None
+            assert found.id == created.id
+        finally:
+            await self._delete_users(async_db_session, email, updated_email)
+
+    async def test_registration_duplicate_check_is_case_insensitive(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """A case variant of a pending address is the documented duplicate."""
+        from uuid import uuid4
+
+        from sqlalchemy import delete
+
+        from mkobi.db.models.registration_request import RegistrationRequest
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
+        email = f"reg_case_{uuid4().hex[:8]}@example.com"
+        first = await async_client.post(
+            "/auth/register-request", json={"email": email.upper()}
+        )
+        assert first.status_code == status.HTTP_201_CREATED, first.text
+        assert first.json()["email"] == email
+
+        try:
+            second = await async_client.post(
+                "/auth/register-request", json={"email": email}
+            )
+            assert second.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+            assert second.json()["code"] == "VALIDATION_ERROR"
+
+            stored = await RegistrationRequestRepository().get_by_email(
+                email.upper(), async_db_session
+            )
+            assert stored is not None
+            assert stored.email == email
+        finally:
+            await async_db_session.execute(
+                delete(RegistrationRequest).where(RegistrationRequest.email == email)
+            )
+            await async_db_session.commit()
+
+    async def test_legacy_mixed_case_row_signs_in_without_rewrite(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """A pre-canonical row signs in and is not rewritten by the lookup."""
+        from uuid import uuid4
+
+        from sqlalchemy import select, text
+
+        from mkobi.core.security import hash_password
+        from mkobi.db.models.user import User
+
+        mixed = f"Legacy.Admin.{uuid4().hex[:8]}@Example.COM"
+        canonical = mixed.lower()
+        legacy_id = uuid4()
+        await async_db_session.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash, role, is_active) "
+                "VALUES (:id, :email, :password, :role, true)"
+            ),
+            {
+                "id": str(legacy_id),
+                "email": mixed,
+                "password": hash_password(self._PASSWORD),
+                "role": UserRole.VIEWER,
+            },
+        )
+        await async_db_session.commit()
+
+        try:
+            response = await async_client.post(
+                "/auth/login",
+                json={"email": canonical.upper(), "password": self._PASSWORD},
+            )
+            assert response.status_code == status.HTTP_200_OK, response.text
+            # The same row signed in; the stored value was not rewritten.
+            assert response.json()["user"]["id"] == str(legacy_id)
+            assert response.json()["user"]["email"].lower() == canonical
+
+            stored = await async_db_session.scalar(
+                select(User.email).where(User.email == mixed)
+            )
+            assert stored == mixed, "the lookup must not rewrite the stored value"
+        finally:
+            await self._delete_users(async_db_session, mixed)
+
+    async def test_concurrent_case_variant_registration_keeps_one_row(
+        self, async_session_maker
+    ) -> None:
+        """Two concurrent case variants leave exactly one request row."""
+        import asyncio
+        from uuid import uuid4
+
+        from sqlalchemy import delete, func, select
+
+        from mkobi.db.models.registration_request import RegistrationRequest
+        from mkobi.db.repositories.registration_request_repo import (
+            RegistrationRequestRepository,
+        )
+
+        canonical = f"concurrent_identity_{uuid4().hex[:8]}@example.com"
+        repo = RegistrationRequestRepository()
+
+        async def create(value: str):
+            async with async_session_maker() as session:
+                created = await repo.create(value, "127.0.0.1", session)
+                await session.commit()
+                return created
+
+        try:
+            results = await asyncio.gather(
+                create(canonical), create(canonical.upper())
+            )
+            assert sum(result is not None for result in results) == 1
+
+            async with async_session_maker() as session:
+                count = await session.scalar(
+                    select(func.count())
+                    .select_from(RegistrationRequest)
+                    .where(RegistrationRequest.email == canonical)
+                )
+                assert count == 1
+        finally:
+            async with async_session_maker() as session:
+                await session.execute(
+                    delete(RegistrationRequest).where(
+                        RegistrationRequest.email == canonical
+                    )
+                )
+                await session.commit()
