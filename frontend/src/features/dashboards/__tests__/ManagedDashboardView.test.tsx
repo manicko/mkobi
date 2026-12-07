@@ -318,6 +318,22 @@ const smallBrandCandidates = ['brand-000', 'brand-001', '__select_all__', '__cle
  */
 const CONTENDED_INTERACTION_TIMEOUT_MS = 80_000
 
+/**
+ * This file's own default budget, applied to every case that does not carry a
+ * larger one.
+ *
+ * The 112 cases pass in ~104 s in isolation (~0.93 s per case) but run ~214 s
+ * in the four-worker gate, where an interaction case ("pages entities and
+ * searches through the open surface ...") has exceeded the 5 s default while
+ * passing isolated. 30 s is ~16x the isolated per-case average and 6x the
+ * default, and stays far below `CONTENDED_INTERACTION_TIMEOUT_MS`, which the
+ * heaviest cases keep for themselves; a hang on a real defect still fails. This
+ * is a per-file budget only: `vite.config.ts` keeps no global `testTimeout`.
+ */
+const FILE_TEST_TIMEOUT_MS = 30_000
+
+vi.setConfig({ testTimeout: FILE_TEST_TIMEOUT_MS })
+
 function makeBrandsDashboard(): DashboardDetail {
   const dashboard = makeDashboard()
   const snapshot = dashboard.config.package_binding!.snapshot

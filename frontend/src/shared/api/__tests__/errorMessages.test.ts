@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { getErrorMessage, sharedErrorMessages, DEFAULT_ERROR_MESSAGE } from '../errorMessages'
+import { extractApiError } from '../errorHandler'
 import { ErrorCode } from '../../types/enums'
 
 const unknownWireCode = 'UNRECOGNIZED_UPLOAD_STATUS' as ErrorCode
@@ -57,6 +58,33 @@ describe('getErrorMessage', () => {
     expect(drift).toMatch(/charts/i)
     expect(exceeded).not.toBe(DEFAULT_ERROR_MESSAGE)
     expect(drift).not.toBe(DEFAULT_ERROR_MESSAGE)
+  })
+
+  it('surfaces the 409 chart-limit refusal sentence from its wire body', () => {
+    // D14: a chart-creation or package-apply refusal arrives as RFC 9457 with
+    // the code plus a server detail. The shared formatter -- extractApiError
+    // then getErrorMessage, the same chain the response interceptor runs --
+    // must publish the catalogue sentence, not the bare enum or the raw detail.
+    const refusal = {
+      response: {
+        status: 409,
+        data: {
+          type: 'https://mkobi/errors/DASHBOARD_CHART_LIMIT_EXCEEDED',
+          title: 'Dashboard chart limit exceeded',
+          status: 409,
+          code: 'DASHBOARD_CHART_LIMIT_EXCEEDED',
+          detail: 'This dashboard holds 50 charts, the configured ceiling.',
+        },
+      },
+    }
+
+    const { code } = extractApiError(refusal)
+    expect(code).toBe(ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED)
+
+    const sentence = getErrorMessage(code)
+    expect(sentence).toBe(sharedErrorMessages[ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED])
+    expect(sentence).toMatch(/chart limit/i)
+    expect(sentence).not.toBe(refusal.response.data.detail)
   })
 })
 
