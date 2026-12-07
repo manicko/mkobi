@@ -6,21 +6,52 @@ http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
 
+    # Docker's embedded DNS server. A literal ``proxy_pass http://app:8000``
+    # resolves ``app`` once at configuration load and caches the address for the
+    # life of the process, so recreating the app container on a deploy (a new
+    # address) leaves the edge proxying to a dead IP and answering 502 until
+    # nginx is restarted. Naming the resolver and proxying through a variable
+    # upstream ($upstream_app, set in each proxied location below) makes nginx
+    # re-resolve the name on the ``valid`` interval, so a recreated app is
+    # picked up within that window without recreating the edge. ``ipv6=off``
+    # restricts the lookup to the A record the Docker bridge publishes for the
+    # service.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    # Access-log path redaction for the deprecated credential-bearing route.
+    # ``GET /api/v1/admin/temp-passwords/{token}`` carries a one-time retrieval
+    # handle in the path (AUTH-011); logging the raw path would write that
+    # handle to the access log. The map replaces the path prefix with a fixed
+    # label so the handle never reaches the log, while every other path logs
+    # unchanged. The query string is already excluded because the format below
+    # logs the path (``$loggable_uri``) and never ``$request_uri``.
+    map $uri $loggable_uri {
+        default                           $uri;
+        "~^/api/v1/admin/temp-passwords/" "/api/v1/admin/temp-passwords/[redacted]";
+    }
+
     # Logging: both destinations are the container's standard streams so an
     # operator reads them through ``docker compose logs nginx``. Logs written to
     # a file under /var/log/nginx would land on the tmpfs mount and never reach
     # ``docker logs`` -- they would vanish with the container.
     #
-    # The access format intentionally logs ``$uri`` (the path only) and never
-    # ``$request_uri`` (path plus query string): a request line carrying a
-    # ``filters=`` payload would otherwise write user-supplied filter values
-    # into the access log. ``$uri`` is a single-quoted-ish literal here in the
-    # sense that envsubst must not eat it -- see the entrypoint render script,
-    # which substitutes only ${NGINX_CLIENT_MAX_BODY_SIZE}, so nginx's own $uri
-    # reaches the runtime verbatim.
+    # The access format logs the method, the redacted path (``$loggable_uri``,
+    # never ``$request_uri`` with its query string) and the protocol, then the
+    # status, byte count and request/upstream timings. The ``$http_referer``
+    # field is deliberately absent: a referer can carry a sensitive query string
+    # or path from the linking page. These are nginx's own runtime variables --
+    # the entrypoint's envsubst substitutes only ${NGINX_CLIENT_MAX_BODY_SIZE},
+    # so they reach the runtime verbatim.
+    #
+    # The error log is left on nginx's default ``error`` severity with no
+    # format: nginx appends the request line itself on error-level events and
+    # open-source nginx cannot reformat it, so the access log above is the only
+    # configurable request-target surface. The credential path is closed by
+    # retiring the legacy route (plan 04) once its replacement is adopted.
     log_format mkobi_redacted '$remote_addr - $remote_user [$time_local] '
-                              '"$request_method $uri $server_protocol" '
-                              '$status $body_bytes_sent "$http_referer" '
+                              '"$request_method $loggable_uri $server_protocol" '
+                              '$status $body_bytes_sent '
+                              '$request_time $upstream_response_time '
                               '"$http_user_agent"';
     access_log /dev/stdout mkobi_redacted;
     error_log /dev/stderr;
@@ -68,7 +99,12 @@ http {
         # API_PREFIX in src/mkobi/app.py (/api/v1/*). Requests to /api/v1/* are
         # forwarded to the app container as-is.
         location /api {
-            proxy_pass http://app:8000;
+            # Re-resolve the app container through Docker DNS on each request
+            # (see the ``resolver`` in the http block). A variable ``proxy_pass``
+            # with no URI part passes the original request URI and query string
+            # unchanged, so API routing is identical to the literal form.
+            set $upstream_app "app:8000";
+            proxy_pass http://$upstream_app;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -78,7 +114,8 @@ http {
         # /health is unauthenticated; /health/detailed is admin-gated at the
         # application layer (unsatisfied callers get 401/403 through this proxy).
         location ~ ^/health(/detailed)?$ {
-            proxy_pass http://app:8000;
+            set $upstream_app "app:8000";
+            proxy_pass http://$upstream_app;
             proxy_set_header Host $host;
         }
 
@@ -91,6 +128,10 @@ http {
     }
 
     # HTTPS server block template (uncomment and configure for production TLS):
+    # When activating it, reuse the shared ``resolver`` above and the
+    # ``set $upstream_app "app:8000"; proxy_pass http://$upstream_app;`` form
+    # from the HTTP locations instead of the literal upstream shown here, so the
+    # TLS server does not reintroduce one-time name resolution.
     # server {
     #     listen 443 ssl;
     #     server_name _;

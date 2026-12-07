@@ -13,6 +13,16 @@ The healthcheck must probe the IPv4 literal for the same reason: ``localhost``
 resolves to ``::1`` first inside the image, so a ``localhost`` probe passes on
 the IPv6 socket and masks exactly that regression.
 
+Why the upstream re-resolution assertions exist. A literal ``proxy_pass
+http://app:8000`` resolves ``app`` once at configuration load; recreating the
+app container on a deploy leaves the edge on a stale address and answering 502.
+The edge therefore names Docker's embedded DNS and proxies through a variable
+upstream, so the app is re-resolved within the configured window without
+recreating nginx. The same template owns the access-log contract: request and
+upstream timings are recorded, the referer is dropped, and the deprecated
+credential-bearing temp-password path is mapped to a static label so its
+one-time handle never reaches the log.
+
 Why the export policy assertions exist. The SPA document is served statically by
 ``location /`` and never crosses the application middleware, so this edge
 template is the effective document policy. The rendered policy must allow the
@@ -185,6 +195,40 @@ def _rendered_config() -> str:
     rendered = _strip_envsubst_variables(template_text)
     assert "0m;" not in rendered, "an undeclared variable survived the render"
     return _active_config(rendered)
+
+
+def _location_body(rendered: str, header: str) -> str:
+    """Return one location block's body from the active rendered config.
+
+    The edge config's location blocks carry no nested braces, so the first
+    closing brace after the header ends the block.
+    """
+    start = rendered.index(header)
+    end = rendered.index("}", start)
+    return rendered[start:end]
+
+
+def _access_log_format() -> str:
+    """Return the body of the active ``log_format mkobi_redacted`` statement."""
+    match = re.search(
+        r"log_format\s+mkobi_redacted\s+(?P<body>.*?);",
+        _rendered_config(),
+        re.DOTALL,
+    )
+    assert match is not None, "the redacted access log format is missing"
+    return match.group("body")
+
+
+def _temp_password_redaction() -> tuple[str, str]:
+    """Return the (regex, static label) the access log maps the legacy route to."""
+    rendered = _rendered_config()
+    assert "map $uri $loggable_uri {" in rendered, (
+        "the access log needs a $uri->$loggable_uri map to redact the "
+        "credential-bearing legacy route"
+    )
+    match = re.search(r'"~(?P<pattern>[^"]+)"\s+"(?P<label>[^"]+)"\s*;', rendered)
+    assert match is not None, "the access-log redaction map entry is missing"
+    return match.group("pattern"), match.group("label")
 
 
 def _csp_directives(policy: str) -> dict[str, list[str]]:
@@ -499,14 +543,107 @@ def test_template_does_not_force_ipv6_only() -> None:
     assert "ipv6only" not in _TEMPLATE.read_text(encoding="utf-8")
 
 
+def test_template_re_resolves_the_upstream_through_docker_dns() -> None:
+    """The edge asks Docker's embedded DNS for ``app`` and proxies via a variable.
+
+    OPS-023: a literal ``proxy_pass http://app:8000`` resolves the address once at
+    configuration load, so a recreated app container leaves the edge answering
+    502 until it restarts. The resolver plus a variable upstream re-resolves the
+    name on the configured interval, without recreating nginx.
+    """
+    rendered = _rendered_config()
+    assert "resolver 127.0.0.11 valid=10s ipv6=off;" in rendered, (
+        "the edge must name Docker's embedded DNS so the variable upstream can "
+        "be re-resolved"
+    )
+    assert "proxy_pass http://$upstream_app;" in rendered
+    assert "proxy_pass http://app:8000;" not in rendered, (
+        "a literal upstream caches the resolved address for the process lifetime"
+    )
+
+
 def test_template_keeps_ipv4_api_and_health_proxying() -> None:
-    """The proxied prefixes and the SPA fallback survive untouched."""
-    lines = _active_lines(_TEMPLATE)
-    assert "location /api {" in lines
-    assert "location ~ ^/health(/detailed)?$ {" in lines
-    assert "location / {" in lines
-    assert "proxy_pass http://app:8000;" in lines
-    assert "try_files $uri $uri/ /index.html;" in lines
+    """Both the API and health locations proxy through the re-resolved upstream.
+
+    The original URI and query string are preserved because a variable
+    ``proxy_pass`` with no URI part passes the request target unchanged.
+    """
+    rendered = _rendered_config()
+    assert "location /api {" in rendered
+    assert "location ~ ^/health(/detailed)?$ {" in rendered
+    assert "location / {" in rendered
+    assert "try_files $uri $uri/ /index.html;" in rendered
+    for header in (
+        "location /api {",
+        "location ~ ^/health(/detailed)?$ {",
+    ):
+        body = _location_body(rendered, header)
+        assert 'set $upstream_app "app:8000";' in body, header
+        assert "proxy_pass http://$upstream_app;" in body, header
+
+
+def test_access_log_format_records_timing_and_drops_referer() -> None:
+    """OPS-023/PERF-209: method, status and timings; no referer, no query URI."""
+    fmt = _access_log_format()
+    assert "$request_method" in fmt
+    assert "$status" in fmt
+    assert "$http_user_agent" in fmt
+    assert "$request_time" in fmt
+    assert "$upstream_response_time" in fmt
+    assert "$http_referer" not in fmt, (
+        "a referer can carry a sensitive query string or path; the access "
+        "format must not log it"
+    )
+    assert "$request_uri" not in fmt, (
+        "the format logs the path, never the query-bearing request URI"
+    )
+
+
+def test_access_log_redacts_the_legacy_temp_password_path() -> None:
+    """AUTH-011 hand-over: the one-time retrieval handle never reaches the log.
+
+    The deprecated ``GET /api/v1/admin/temp-passwords/{token}`` carries a live
+    handle in the path. The format logs ``$loggable_uri``, whose map maps that
+    prefix to a static label, so a representative synthetic handle cannot appear
+    in the emitted record.
+    """
+    pattern, label = _temp_password_redaction()
+    assert label == "/api/v1/admin/temp-passwords/[redacted]"
+    assert "$" not in label, (
+        "the mapped label must be static, not a variable that could echo the handle"
+    )
+    fmt = _access_log_format()
+    assert "$loggable_uri" in fmt, (
+        "the access format must log the redacted path variable, not the raw $uri"
+    )
+    synthetic_secret = "4f9c2a1e-SYNTHETIC-RETRIEVAL-HANDLE"
+    target = f"/api/v1/admin/temp-passwords/{synthetic_secret}"
+    assert re.match(pattern, target), (
+        "the redaction map must match the deprecated credential-bearing path"
+    )
+    assert synthetic_secret not in label
+
+
+def test_error_log_adds_no_request_target_surface() -> None:
+    """The error log keeps nginx's default severity and no format.
+
+    Open-source nginx appends the request line to its own error-level messages
+    and cannot reformat it; the template must not widen that surface by naming
+    variables or a lower severity, so the access log stays the configurable
+    request-target record.
+    """
+    rendered = _rendered_config()
+    directives = re.findall(r"error_log\s+(?P<rest>[^;]+);", rendered)
+    assert directives, "the error log destination is missing"
+    for rest in directives:
+        assert "$" not in rest, (
+            f"the error log must not name nginx variables; got {rest!r}"
+        )
+        for lower in ("debug", "info", "notice"):
+            assert lower not in rest, (
+                "a lower error-log severity broadens request-line emission; "
+                f"got {rest!r}"
+            )
 
 
 def test_healthcheck_probes_the_ipv4_literal() -> None:
