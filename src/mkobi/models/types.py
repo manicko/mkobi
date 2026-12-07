@@ -347,24 +347,28 @@ class FilterConfigModel(BaseModel):
 class ProcessingSettingsModel(BaseModel):
     """Pydantic model for processing settings.
 
-    The single, strict settings boundary. It declares all **nineteen** keys the
-    worker reads, so an unknown key is rejected at the request boundary instead
-    of being silently dropped.
+    The single, strict settings boundary. Every key it declares is a processing
+    setting, and an unknown key is rejected at the request boundary instead of
+    being silently dropped.
 
-    Read directly by ``workers/data_worker.py::_run_with_transaction``:
-    ``separator``, ``encoding``, ``column_types``, ``required_columns``,
-    ``decimal_separator``, ``date_format``, ``renames``, ``computed_fields``,
-    ``metric_agg``.
+    Read directly by ``workers/data_worker.py::_run_with_transaction``: the CSV
+    parsing group (``separator``, ``encoding``, ``column_types``,
+    ``required_columns``, ``decimal_separator``, ``date_format``), the frame
+    reshaping group (``renames``, ``computed_fields``) and the aggregation
+    default (``metric_agg``).
 
-    Reached through ``ProcessingConfig(**processing_config_dict)``:
-    ``filters``, ``groupby``, ``aggregations``, ``sort_by``, ``descending``,
-    ``limit``, ``yoy_config``, ``share_config``, ``custom_metrics``, ``metrics``.
+    Reached through ``ProcessingConfig(**processing_config_dict)``: the
+    transformation group (``filters``, ``groupby``, ``aggregations``,
+    ``sort_by``, ``descending``, ``limit``, ``yoy_config``, ``share_config``,
+    ``custom_metrics``, ``metrics``).
 
-    ``loader``, ``date_column`` and ``timezone`` are read by nothing in ``src/``;
-    they are kept because the dev seeder writes ``date_column`` and stored
-    payloads may carry them. No default is given to ``timezone``, ``encoding``
-    or ``separator``: a default the stored column never had would make a read
-    model assert something the database does not say.
+    ``loader``, ``date_column`` and ``timezone`` are accepted compatibility
+    keys with no worker behaviour: read by nothing in ``src/``, kept because the
+    dev seeder writes ``date_column`` and stored payloads may carry them.
+    Year-over-year configuration lives in ``yoy_config`` and reads its own
+    ``year_column``/``month_column``. No default is given to ``timezone``,
+    ``encoding`` or ``separator``: a default the stored column never had would
+    make a read model assert something the database does not say.
     """
 
     # CSV parsing (worker read)

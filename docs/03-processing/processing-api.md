@@ -742,7 +742,7 @@ reads, plus three kept only for stored payloads.
 | ------- | ---- |
 | The worker, directly | `separator`, `encoding`, `column_types`, `required_columns`, `decimal_separator`, `date_format`, `renames`, `computed_fields`, `metric_agg` |
 | Reached through `ProcessingConfig` | `filters`, `groupby`, `aggregations`, `sort_by`, `descending`, `limit`, `yoy_config`, `share_config`, `custom_metrics`, `metrics` |
-| Declared, read by nothing in `src/` | `loader`, `date_column`, `timezone` — kept because the development seeder writes them and stored payloads may carry them |
+| Accepted compatibility keys, no worker behaviour | `loader`, `date_column`, `timezone` — stored and returned, read by nothing in `src/`; kept because the development seeder writes them and stored payloads may carry them. Year-over-year configuration is `yoy_config`, which reads its own `year_column` and optional `month_column`; `date_column` is never a YoY source |
 
 **An unknown key is a `422`.** A `settings` object containing a key the model does not
 declare is rejected at the request boundary with `code = VALIDATION_ERROR`. The RFC 9457

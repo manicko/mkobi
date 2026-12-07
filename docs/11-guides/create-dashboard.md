@@ -273,9 +273,9 @@ The processing config defines how CSV data is parsed and transformed before aggr
 
 | Setting | Type | Default | Description |
 | ------- | ---- | ------- | ----------- |
-| `loader` | `string` | — | Identifier for the processing profile (e.g., `"sales_loader"`) |
-| `date_column` | `string` | — | Name of the column containing dates for YoY calculations |
-| `timezone` | `string` | `"UTC"` | Timezone for date operations |
+| `loader` | `string` | — | Accepted compatibility field with no worker behaviour: stored and returned, read by nothing in the worker |
+| `date_column` | `string` | — | Accepted compatibility field with no worker behaviour: declare YoY sources in `yoy_config.year_column` / `yoy_config.month_column` |
+| `timezone` | `string` | — | Accepted compatibility field with no worker behaviour: no date operation reads it |
 | `encoding` | `string` | `"UTF-8"` | Character encoding |
 | `separator` | `string` | `","` | CSV delimiter character |
 | `decimal_separator` | `string` | — | Decimal separator (e.g., `","` for EU format) |
@@ -289,6 +289,12 @@ The processing config defines how CSV data is parsed and transformed before aggr
 | `yoy_config` | `object` | — | Year-over-year comparison config |
 | `share_config` | `object` | — | Share calculation config |
 | `custom_metrics` | `object[]` | — | Custom metric formulas |
+
+**Compatibility keys.** `loader`, `date_column` and `timezone` are accepted so
+stored payloads and the development seeder keep validating, but the worker reads
+none of them: they change no parse, no date operation and no aggregation.
+Year-over-year comparison is configured by `yoy_config`, which names its own
+`year_column` and optional `month_column`.
 
 `metric_agg` is a **top-level** field of the processing-config request and response, not
 a key inside `settings`. It selects the default aggregation function and accepts any of
@@ -516,7 +522,6 @@ Common issues and their resolutions:
 ```json
 {
   "settings": {
-    "loader": "basic_loader",
     "encoding": "utf-8",
     "separator": ","
   }
@@ -530,27 +535,28 @@ A minimal configuration for standard CSV files with comma separator and UTF-8 en
 ```json
 {
   "settings": {
-    "loader": "sales_loader",
-    "date_column": "sale_date",
     "date_format": "%Y-%m-%d",
-    "timezone": "Europe/Moscow",
     "encoding": "utf-8",
-    "separator": ","
+    "separator": ",",
+    "yoy_config": {
+      "year_column": "sale_date",
+      "value_column": "revenue_sum"
+    }
   }
 }
 ```
 
-Includes date column specification for YoY calculations and timezone for date operations.
+`date_format` drives date parsing. The year-over-year comparison reads
+`yoy_config.year_column` (and its optional `month_column`); the top-level
+`date_column` and `timezone` keys are accepted for compatibility but change
+nothing about how dates are parsed or compared.
 
 **Complex processing config example (custom separators, type casting, computed fields):**
 
 ```json
 {
   "settings": {
-    "loader": "financial_loader",
-    "date_column": "period",
     "date_format": "%d.%m.%Y",
-    "timezone": "UTC",
     "separator": ";",
     "encoding": "utf-8",
     "decimal_separator": ",",
@@ -565,7 +571,7 @@ Includes date column specification for YoY calculations and timezone for date op
     "computed_fields": [
       {
         "name": "profit_margin",
-        "expression": "(revenue - cost) / revenue * 100"
+        "expr": "(revenue - cost) / revenue * 100"
       }
     ]
   }
