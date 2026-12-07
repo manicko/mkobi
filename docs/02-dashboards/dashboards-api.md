@@ -666,8 +666,9 @@ Two settings bound it (`src/mkobi/config.py`, `DataSettings`):
 | `DATA__MAX_ROWS_TOTAL` | `20000` | Rows returned across the whole dashboard response. |
 
 **Derivation.** 20,000 rows × 3,402 B/row is roughly **68 MB** for one dashboard
-response, which leaves comfortable headroom inside the 1 GiB application limit
-while `--workers 4` serve concurrently. The per-graph cap keeps any single
+response, which leaves comfortable headroom inside the 1 GiB application limit.
+The production image runs one Uvicorn process per replica, so this per-response
+bound is not multiplied by a worker fan-out. The per-graph cap keeps any single
 chart's payload small; the total cap bounds the whole response.
 
 **Truncation is visible, never silent.** The response reports the true,

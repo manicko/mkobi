@@ -103,7 +103,7 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `DATABASE__POOL_RECYCLE`      | `database.pool_recycle`  | `-1`           | Connection recycle age in seconds. `-1` means **no recycle**. Recommended production value is `300` (see [Architecture](architecture.md)); the sizing decision is not yet taken. |
 | `DATABASE__APPLICATION_NAME`  | `database.application_name` | `mkobi-app` | The PostgreSQL `application_name` attached to every pool connection, so per-application `pg_stat_activity` breakdowns attribute connections. |
 | `DATA__MAX_ROWS_PER_GRAPH`    | `data.max_rows_per_graph` | `2000` | Rows returned for one graph in one dashboard aggregate response. The read path allocates roughly 3,402 B/row and its linear memory curve crosses the 1 GiB application limit between 250k and 300k rows, so the read is capped. `ge=0`. |
-| `DATA__MAX_ROWS_TOTAL`        | `data.max_rows_total`   | `20000` | Rows returned across the whole dashboard aggregate response. **Derivation:** 20,000 rows × 3,402 B/row ≈ **68 MB**, leaving comfortable headroom inside the 1 GiB application limit while `--workers 4` serve concurrently. Truncation is visible: the true counts travel alongside the bounded rows in the response. `ge=0`. |
+| `DATA__MAX_ROWS_TOTAL`        | `data.max_rows_total`   | `20000` | Rows returned across the whole dashboard aggregate response. **Derivation:** 20,000 rows × 3,402 B/row ≈ **68 MB**, leaving comfortable headroom inside the 1 GiB application limit; the production image runs one Uvicorn process per replica, so the bound is not multiplied by a worker fan-out. Truncation is visible: the true counts travel alongside the bounded rows in the response. `ge=0`. |
 | `DATA__MAX_FILTER_DIM_VALUES` | `data.max_filter_dim_values` | `10000` | Per-dimension ceiling on the bounded `APPEND`-branch filter-value rebuild (`StorageManager.get_distinct_dim_values`). The APPEND rebuild reads each filter dimension's distinct `dims ->> key` values instead of scanning the full accumulated `aggregated_data` history, so a single pathological dimension cannot read an unbounded value list. Intentionally far above real filter cardinality, so it caps a runaway without truncating a genuine value set. `ge=1`. |
 | `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | `data.managed_query_timeout_seconds` | `30` | Integer work budget in seconds for a managed query, from connection acquisition through authorization, all chart/option/coverage work, cooperative assembly, and normal session exit. Also sets the transaction-local per-statement PostgreSQL `statement_timeout`; this SQL guard alone does not bound cumulative work. Owned expiry returns `503 SERVICE_UNAVAILABLE` without partial results. `gt=0`. See [Managed Dashboard Query](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options) for the lifecycle contract. |
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | `3.0` | One shared absolute rollback/close/drain grace in seconds, never restarted per cleanup step. Float, `gt=2`, `le=30`; finite values only. Supported cooperative paths have a work-plus-grace ceiling; arbitrary cancellation-suppressing coroutines and remote failure modes outside those paths have no universal finite-completion guarantee. See the [managed-query lifecycle](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options). |
@@ -124,7 +124,7 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `RATE_LIMITER_FAIL_CLOSED`    | `rate_limiter_fail_closed` | `true`      | Fail-closed on Redis outage     |
 | `CORS_ORIGINS`                | `cors_origins`           | `[]`           | Allowed CORS origins. Defaults to the empty list; no YAML layer supplies origins, so a Compose run's only default origin is the base compose `environment:` default `${CORS_ORIGINS:-["http://localhost:5173"]}` |
 | `TEMP_PASSWORD_TTL_SECONDS`   | `temp_password_ttl_seconds` | `86400`     | Temp password Redis TTL (min 60s) |
-| `FRONTEND__DIST_DIR`          | `frontend.dist_dir`    | `frontend/dist` | Location of the built SPA bundle. The **single** configured source for both the static mount and the `static_files` component of `/health/detailed`: it is resolved to an absolute path once, and both read the one availability predicate, so the route table and the health verdict cannot disagree. The bundle counts as available only when the directory exists **and** carries an `index.html` — a `dist` directory without one is reported `unavailable` and is not mounted. Container `HEALTHCHECK` is unchanged. |
+| `FRONTEND__DIST_DIR`          | `frontend.dist_dir`    | `frontend/dist` | Location of the built SPA bundle. The **single** configured source for both the post-routing SPA fallback and the `static_files` component of `/health/detailed`: it is resolved to an absolute path once, and both read the one availability predicate, so the route table and the health verdict cannot disagree. The bundle counts as available only when the directory exists **and** carries an `index.html` — a `dist` directory without one is reported `unavailable` and installs no fallback. Container `HEALTHCHECK` is unchanged. |
 
 > **Reserved: `CHARTS__*` is not operator guidance.** The `charts` group
 > (`CHARTS__DEFAULT_COLORS`, `CHARTS__LAYOUT__*`, `CHARTS__YOY__*`) is retained
@@ -334,6 +334,16 @@ variable and the field (never the value); a name that resolves to no field at al
 at debug level. So a path-valued or list-valued setting is not read as a secret
 pointer.
 
+A **recognised** secret pointer that is configured but cannot supply a value —
+the file is missing, names a directory, or is otherwise unreadable — is reported
+with a warning that names the configured variable and the condition. The warning
+never carries the path or the file contents; the field then resolves from the next
+source in the priority order (for example `.env` or the code default), and the
+warning is what makes that fall-through visible instead of silent. A pointer that
+does resolve still supplies the field and outranks `.env` and `app.yaml`, exactly
+as the [Config Source Priority](#config-source-priority) table states; its
+successful load is logged at debug level.
+
 > **Per-process log file default removed.** No compose service sets
 > `LOGGING__LOG_FILE` anymore. It used to be set for `app` and `rq-worker`, so
 > four processes each opened one rotating handler against the same file
@@ -458,14 +468,15 @@ In development and test, default credentials are permitted but a warning is logg
   than 8 characters. The two password rows are symmetric; before this guard the
   admin field checked only the placeholder prefix and emptiness, so the bare
   weak member `postgres` and a too-short value passed unexamined.
-- **The name carries two roles in the base compose file.** In the `db` service it
-  initialises the PostgreSQL **superuser** password (`POSTGRES_PASSWORD`,
-  interpolated from `DATABASE__PASSWORD`); in the `migrate` service it is the
-  migration connection password (`DATABASE__PASSWORD`). The least-privilege
-  `mkobi_app` role's password is supplied as `MKOBI_APP_PASSWORD` and mapped onto
-  `DATABASE__PASSWORD` for `app` and `rq-worker` only. `DATABASE__ADMIN_USER` and
-  `DATABASE__ADMIN_PASSWORD` are **not** part of the production definition: they
-  appear only in the development override and the test stack. See
+- **`DATABASE__PASSWORD` carries two roles in the base compose file.** In the
+  `db` service it initialises the PostgreSQL **superuser** password
+  (`POSTGRES_PASSWORD`, interpolated from `DATABASE__PASSWORD`); in the `migrate`
+  service it is the migration connection password (`DATABASE__PASSWORD`). The
+  least-privilege `mkobi_app` role's password is supplied as `MKOBI_APP_PASSWORD`
+  and mapped onto `DATABASE__PASSWORD` for `app` and `rq-worker` only.
+  `DATABASE__ADMIN_USER` and `DATABASE__ADMIN_PASSWORD` are **not** part of the
+  production definition: they appear only in the development override and the
+  test stack. See
   [Docker Guide](../11-guides/docker.md#required-variables).
 - `${DATABASE__PASSWORD:?...}` is required by `db` and `migrate`; `app` and `rq-worker`
   require `${MKOBI_APP_PASSWORD:?...}` instead.

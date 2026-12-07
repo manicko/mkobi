@@ -196,11 +196,11 @@ names only and cannot show a single environment value.
 The test compose file (`docker/docker-compose.test.yml`) exposes database and application ports to the host for convenient local test execution. In CI/CD environments, avoid exposing these ports for security:
 
 ```bash
-# Instead of relying on exposed ports, use:
-docker compose -f docker/docker-compose.test.yml exec app uv run pytest tests/
-
-# Or run tests inside the container network:
+# Instead of relying on exposed ports, exec the test service:
 docker compose -f docker/docker-compose.test.yml exec test-app /app/.venv/bin/pytest tests/
+
+# Or run a one-shot container on the test network:
+docker compose -f docker/docker-compose.test.yml run --rm test-app /app/.venv/bin/pytest tests/
 ```
 
 **Rationale:** While port exposure is acceptable for local development (security risk is LOW — test databases contain no production data), CI/CD environments may have different network security boundaries. Running tests inside the container via `docker compose exec` keeps ports isolated within the Docker network.

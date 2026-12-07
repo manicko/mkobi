@@ -114,8 +114,8 @@ app.add_middleware(
 ### Frontend Implications
 
 - The Axios instance is configured with `withCredentials: true` to include cookies in cross-origin requests.
-- The base URL is set to `/api/v1` (relative path), so in production (where FastAPI serves the React static files), requests are same-origin and CORS is not a concern.
-- In development, the React dev server (port 3000) makes cross-origin requests to FastAPI (port 8000), requiring proper CORS configuration.
+- The base URL is set to `/api/v1` (relative path), so in production — where the edge serves both the SPA and the proxied API, or FastAPI serves the bundle in a single-entry Option A deployment — requests are same-origin and CORS is not a concern.
+- In development, the Vite dev server runs on port 5173 and is published separately from the backend container, so cross-origin configuration still has to be supplied for the development stack.
 
 ---
 

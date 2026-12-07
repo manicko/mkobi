@@ -96,9 +96,10 @@ FastAPI serves the built React static files directly. This is the simplest produ
 ```
 Client → FastAPI (port 8000)
             ├── /api/*    → REST API handlers
-            ├── /static/ → React SPA build output (frontend/dist/)
+            ├── real bundle files (for example /assets/*, /favicon.svg) → frontend/dist/
             ├── /{login|register|dashboards|dashboard|admin|profile}[/*] → React SPA index.html
-            └── unknown paths → RFC 9457 404 NotFoundException
+            ├── known /api path, unsupported method → RFC 9457 405 with Allow
+            └── unknown or unowned paths → RFC 9457 404 NotFoundException
 ```
 
 **Steps:**
@@ -112,12 +113,16 @@ Client → FastAPI (port 8000)
 
 2. **FastAPI configuration:**
 
-    The backend mounts `frontend/dist/` as static files and serves only the SPA-owned
-top-level segments — `login`, `register`, `dashboards`, `dashboard`, `admin`,
-`profile` (see `src/mkobi/app.py::SPA_TOP_LEVEL_SEGMENTS`) — to the React
-`index.html` for client-side routing. Unknown paths return RFC 9457 `404
-NotFoundException` rather than a fallback HTML page, so a bare `HTTPException` is
-never raised on the catch-all path.
+    The backend serves `frontend/dist/` through a **post-routing fallback**
+    installed on `application.router.default`, not a catch-all mount. Real bundle
+    files are served from disk first, and only the SPA-owned top-level segments —
+    `login`, `register`, `dashboards`, `dashboard`, `admin`, `profile` (see
+    `src/mkobi/app.py::SPA_TOP_LEVEL_SEGMENTS`) — fall through to the React
+    `index.html` for client-side routing. Because the fallback runs only after the
+    router has dispatched every real route and every partial method match, a known
+    `/api` path called with an unsupported method answers RFC 9457 `405` with the
+    framework `Allow` header, and every unknown or unowned path answers RFC 9457
+    `404 NotFoundException` rather than a fallback HTML page.
 
 3. **Environment variables required:**
     ```
@@ -377,7 +382,7 @@ docker/.env.production` instead.
 | `prod-base` | python:3.12-slim-bookworm | Runtime only (libpq5, libmagic1) | — | Minimal base for prod |
 | `dev` | base | All (incl. dev) | 1 (--reload) | Local dev |
 | `test` | base | All (incl. dev) + git (test-only) | 1 (pytest) | CI/CD |
-| `prod` | prod-base | Production only | 4 | Production |
+| `prod` | prod-base | Production only | 1 (no `--workers` fan-out) | Production |
 | `frontend-nginx` | nginx:1.30.8-alpine | The built SPA only | — | Production edge (see [The client bundle ships inside the edge image](#the-client-bundle-ships-inside-the-edge-image)) |
 
 ### The client bundle ships inside the edge image
@@ -393,13 +398,14 @@ is never committed, so it was never a versioned carrier. A failed frontend build
 leaves no `index.html`, and the stage's `RUN test -f …/index.html` aborts the
 image rather than shipping an empty bundle.
 
-The application-side static mount (`src/mkobi/app.py::resolve_frontend_bundle`)
-is **kept**, but it is not the production edge path. It serves the SPA app-side
-when the configured `FRONTEND__DIST_DIR` exists and carries an `index.html`, for
-the dev tier and for the single-entry Option A deployment this guide documents.
-In the shipped production topology nginx proxies only `/api` and the health
-paths to the app and serves `/` from the image, so the app-side mount is never
-consulted for the SPA there.
+The application-side post-routing SPA fallback
+(`src/mkobi/app.py::_setup_static_files`, gated by the shared
+`resolve_frontend_bundle`) is **kept**, but it is not the production edge path.
+It serves the SPA app-side when the configured `FRONTEND__DIST_DIR` exists and
+carries an `index.html`, for the dev tier and for the single-entry Option A
+deployment this guide documents. In the shipped production topology nginx
+proxies only `/api` and the health paths to the app and serves `/` from the
+image, so the app-side fallback is never consulted for the SPA there.
 
 ### Production Profiles
 
@@ -1109,9 +1115,12 @@ it is bound to, published beside it:
   explicitly sets `LOGGING__LOG_FILE`; no compose service does so by default, so
   the **default deployment installs zero rotating file handlers** and this term
   is **0 MB**. In the conditional case where an operator sets
-  `LOGGING__LOG_FILE` under `--workers 4`, four rotating handlers of 6 files ×
-  10 MB ≈ **240 MB live** is the ceiling, and at 90 days the retained log set is
-  bounded by that rotating ceiling plus the database-side `processing_logs`
+  `LOGGING__LOG_FILE`, each process that sets it owns one rotating handler of
+  6 files × 10 MB; the ≈ **240 MB live** figure belongs to the historical
+  four-process default, while the shipped image runs one Uvicorn process and no
+  compose service sets the key. Adding a second opted-in process (the RQ worker)
+  adds one handler, not a second Uvicorn worker. At 90 days the retained log set
+  is bounded by that rotating ceiling plus the database-side `processing_logs`
   rows, not by the raw stream.
 - **Upload scratch (24-hour retention).** Uploads are admitted at up to
   `UPLOAD__MAX_FILE_SIZE_MB` (100 MiB default) and removed at a terminal job
@@ -1133,10 +1142,12 @@ it is bound to, published beside it:
 **Corrected arithmetic.** The original derivation added an unconditional 240 MB
 for four rotating handlers. The shipped configuration installs none, so the
 default-case terms are: processing logs **0 MB** + upload scratch (24-hour horizon
-× accept rate) + headroom. The 240 MB term applies **only** in the conditional
-`LOGGING__LOG_FILE` case; even then it is 0.24 GB against a 50 GB budget, so the
-default-vs-conditional difference does not move the published figure — it moves
-the derivation. The 50 GB ruling stands either way.
+× accept rate) + headroom. The 240 MB term was tied to the historical
+four-process topology that no longer ships; the conditional `LOGGING__LOG_FILE`
+case installs one handler per opted-in process, which is smaller again and still
+a fraction of a gigabyte against a 50 GB budget, so the default-vs-conditional
+difference does not move the published figure — it moves the derivation. The
+50 GB ruling stands either way.
 
 The budget is a ruling revised only if this derivation contradicts it; today it
 does not. **The 50 GB operating budget is not enforced as a per-request
@@ -1377,6 +1388,23 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml up -d --bui
 
 When a deployment fails or introduces critical bugs, use these procedures to safely roll back to a previous stable state.
 
+Roll back in this order, because each step depends on the one before it:
+
+1. **Image** — select the earlier `IMAGE_TAG` (below). `migrate`, `app`,
+   `rq-worker` and `nginx` all read it, so one value moves the whole deployment.
+2. **Configuration and private environment** — restore the live
+   `docker/.env.production` from the operator's trusted copy. It is git-ignored,
+   so Git cannot restore it; only the placeholder
+   `docker/.env.production.example` is tracked.
+3. **Network** — if the failure came from an `edge` subnet or address change,
+   recreate `nginx` and `app` together on the prior definition; they share one
+   trust boundary. See
+   [Operator gate: creating and recreating the `edge` network](#operator-gate-creating-and-recreating-the-edge-network).
+4. **Data** — if the rollback crosses a schema or queue-state change, restore the
+   verified recovery set Redis-first and database-second, then confirm the
+   restored `alembic_version` before re-enabling traffic. See
+   [Schedule, rollback and the activation gate](#schedule-rollback-and-the-activation-gate).
+
 ### Docker Image Rollback
 
 The image coordinate is a real tag, not a floating `latest`: the base compose
@@ -1433,26 +1461,33 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml exec app /a
 
 ### Configuration Rollback
 
-Restore previous configuration files from backup:
+Production configuration is **not version-controlled**. The live environment
+file is the git-ignored `docker/.env.production`, and the repository carries only
+the tracked placeholder `docker/.env.production.example`. Restore the live file
+from the operator's trusted copy; `git checkout` cannot restore an untracked
+file.
 
 ```bash
-# Restore .env from backup
+# Production: restore the private environment file from the operator's copy
+cp /secure/location/env.production docker/.env.production
+
+# Development only: the root .env is likewise git-ignored
 cp .env.backup .env
 
-# Or restore from version control
-git checkout HEAD~1 -- .env
-
-# Restart services to apply changes
-docker compose -p mkobi --env-file .env -f docker/docker-compose.yml restart app
+# Recreate the services so they read the restored environment
+docker compose -p mkobi --env-file docker/.env.production \
+  -f docker/docker-compose.yml --profile production up -d
 ```
 
-For production environments using Docker secrets or mounted config files:
+`restart` is not enough: a Compose-projected variable is fixed at container
+creation, so the services must be recreated. If the trusted copy lives outside
+the checkout, point `--env-file` at that copy instead and leave
+`docker/.env.production` absent.
 
-```bash
-# Restore secrets from backup location
-cp /secure/backups/.env.production .env
-docker compose -p mkobi --env-file .env -f docker/docker-compose.yml up -d
-```
+For production environments using Docker secrets or mounted config files, restore
+the host-side files that the `*_FILE` variables and compose secret sources point
+at from the operator's backup before recreating the services. Never move a secret
+into a tracked file.
 
 ---
 

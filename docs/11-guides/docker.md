@@ -720,7 +720,7 @@ not changed here.
 | `prod-base` | Minimal runtime base for production |
 | `dev` | Development environment with hot reload |
 | `test` | Environment for running tests |
-| `prod` (default) | Production image with multiple workers |
+| `prod` (default) | Production image with one Uvicorn process |
 
 **base**
 - Python 3.12-slim-bookworm
@@ -767,7 +767,8 @@ not changed here.
 - Extends **prod-base**
 - Installs production dependencies only (`uv sync --no-dev`)
 - Copies the frontend build artifacts from `frontend-builder`
-- Runs with multiple workers (`--workers 4`)
+- Runs one Uvicorn process (no `--workers` fan-out), matching the
+  connection-pool budget; scale horizontally by adding replicas
 - Includes a `HEALTHCHECK` directive (curl `/health`)
 
 > **`npm` is not in the backend images.** It exists only in `frontend-builder`
