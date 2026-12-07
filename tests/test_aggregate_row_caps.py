@@ -625,6 +625,52 @@ class TestBudgetArithmetic:
         assert body["graphs"][-1]["total_rows"] == 1
         assert body["graphs"][-1]["rows_truncated"] is True
 
+    async def test_single_chart_read_is_bounded_by_the_dashboard_budget(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """``?graph_id=`` honours ``max_rows_total``, not only the per-chart cap.
+
+        The single-chart branch is the documented recovery read, but it is still
+        one chart drawn from the same dashboard budget. With the global budget
+        below the per-chart cap, naming the chart must return the budget (3),
+        never the per-chart cap (10) -- the pre-batch ``min(per_graph, total)``
+        arithmetic. The all-graphs read is the unchanged control.
+        """
+        with _data_caps(max_rows_per_graph=10, max_rows_total=3):
+            dashboard_id, graph_ids = await _setup_dashboard_with_aggregates(
+                async_db_session,
+                test_user["id"],
+                rows_per_graph={"Solo": 8},
+            )
+            single = await authenticated_client.get(
+                "/data/aggregated",
+                params={
+                    "dashboard_id": str(dashboard_id),
+                    "graph_id": str(graph_ids["Solo"]),
+                },
+            )
+            all_graphs = await authenticated_client.get(
+                "/data/aggregated", params={"dashboard_id": str(dashboard_id)}
+            )
+
+        assert single.status_code == status.HTTP_200_OK
+        single_body = single.json()
+        assert single_body["truncated"] is True
+        single_graph = single_body["graphs"][0]
+        assert single_graph["returned_rows"] == 3
+        assert len(single_graph["data"]) == 3
+        # The true filtered total is reported, so the truncation is visible.
+        assert single_graph["total_rows"] == 8
+        assert single_graph["rows_truncated"] is True
+
+        # Control: the all-graphs path is bounded by the same budget as before.
+        assert all_graphs.status_code == status.HTTP_200_OK
+        all_body = all_graphs.json()
+        all_graph_entry = all_body["graphs"][0]
+        assert all_graph_entry["returned_rows"] == 3
+        assert all_graph_entry["total_rows"] == 8
+        assert all_graph_entry["rows_truncated"] is True
+
     async def test_allocation_arithmetic_properties(
         self, async_db_session, test_user: dict
     ) -> None:
