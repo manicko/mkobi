@@ -11,9 +11,8 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 import polars as pl
+import pytest
 
 from mkobi.data.loaders.loader import CSVLoader
 from mkobi.models.data import LoaderConfig
@@ -73,9 +72,7 @@ async def test_known_csv_yields_expected_columns_dtypes_and_no_warnings(
     """
     path = _write_csv(
         tmp_path,
-        "category;year;sales\n"
-        "A;2024;10,50\n"
-        "B;2023;4,25\n",
+        "category;year;sales\nA;2024;10,50\nB;2023;4,25\n",
     )
 
     result = await prepare_csv_frame(
@@ -115,9 +112,7 @@ async def test_validation_warnings_reach_the_summary(tmp_path: Path) -> None:
     """
     path = _write_csv(
         tmp_path,
-        "category,sales\n"
-        "A,10\n"
-        "A,10\n",
+        "category,sales\nA,10\nA,10\n",
     )
 
     result = await prepare_csv_frame(path, None, loader=_loader())
@@ -214,11 +209,7 @@ async def test_computed_fields_precede_aggregation_and_the_limit_follows_it(
     """
     path = _write_csv(
         tmp_path,
-        "category,sales,cost\n"
-        "A,10,1\n"
-        "A,5,2\n"
-        "B,40,4\n"
-        "C,100,10\n",
+        "category,sales,cost\nA,10,1\nA,5,2\nB,40,4\nC,100,10\n",
     )
 
     result = await prepare_csv_frame(
@@ -258,13 +249,7 @@ async def test_post_aggregation_limit_without_sort_keeps_the_grouped_shape(
     """
     path = _write_csv(
         tmp_path,
-        "category,sales\n"
-        "A,10\n"
-        "A,1\n"
-        "B,20\n"
-        "B,2\n"
-        "C,30\n"
-        "C,3\n",
+        "category,sales\nA,10\nA,1\nB,20\nB,2\nC,30\nC,3\n",
     )
     config: dict[str, Any] = {
         "groupby": ["category"],

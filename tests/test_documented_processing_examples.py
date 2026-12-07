@@ -159,9 +159,7 @@ def test_documented_processing_keys_are_the_ones_the_worker_reads() -> None:
     assert WORKER_READ_KEYS.isdisjoint(TRANSFORM_KEYS | COMPATIBILITY_KEYS)
     assert TRANSFORM_KEYS.isdisjoint(COMPATIBILITY_KEYS)
 
-    worker_text = "".join(
-        path.read_text(encoding="utf-8") for path in _WORKER_MODULES
-    )
+    worker_text = "".join(path.read_text(encoding="utf-8") for path in _WORKER_MODULES)
     for key in sorted(WORKER_READ_KEYS):
         assert _is_read(worker_text, key), (
             f"{key!r} is documented as worker-read but the worker pipeline never "
