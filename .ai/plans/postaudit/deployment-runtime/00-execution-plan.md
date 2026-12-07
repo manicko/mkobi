@@ -186,7 +186,7 @@ The per-block `- Status:` lines record the initial planning state. The **Progres
 - Acceptance: two-replica test either admin response sees same current holder; lease turnover cannot refresh previous holder; partial sweep not full success; anonymous readiness unchanged.
 
 #### Block 10.11 — TLS termination at edge (OPS-019) [ACTIVATION-GATED]
-- Status: pending (build against test-only cert; public cutover requires operator FQDN/certs/rehearsal)
+- Status: done (validated with a test-only certificate; public cutover operator-gated)
 - Owner: implementor
 - Files: `docker/nginx/nginx.conf.template` (live 443, HSTS, 80 redirect to configured host, cert/key read-only mounts), `docker/nginx/entrypoint-render.sh` (fail-fast actionable diagnostics), `docker/docker-compose.yml` (ports 443, cert volumes, server_name var, nginx healthcheck), `tests/test_nginx_edge_listener.py`, docs.
 - Constraints: combine with 10.5 into one template edit; keep dev HTTP; secure refresh cookies; no HTTP session entry in production.
@@ -230,7 +230,7 @@ The per-block `- Status:` lines record the initial planning state. The **Progres
 | 10.8 | pending | | |
 | 10.9 | pending | | |
 | 10.10 | done | c879ffd0 | Holder-bound short-TTL aggregate heartbeat: non-secret holder-identity key in lockstep with the lease (write/renew/release), owner-checked write, ownership-bound read; per-op outcomes + attempt/full-success times; `/health/detailed` publishes it additively beside the local replica component (unavailable on Redis outage, local diagnostics retained); `/health` unchanged. Two-replica/turnover/partial/unavailable tests green; real test-Redis round-trip verified. |
-| 10.11 | pending | | |
+| 10.11 | done | 1ef15ab0, 51aff1d7, 4749c27b | Active 443 (IPv4+IPv6) with HSTS + shared resolver/variable upstream + CSP/security headers; 80 returns 308 to `NGINX_PUBLIC_HOST` with `/health` kept on plain HTTP; entrypoint renders cert/key/public-host and fails fast (path-only, secret-free) when TLS is enabled and either file is absent/unreadable; compose publishes 443 and mounts operator cert/key read-only; secure refresh cookies unchanged (`APP__COOKIE_SECURE=true` prod, no HTTP session entry). Test-only self-signed cert: `nginx -t` + real TLS handshake + redirect + fail-fast verified in the pytest live tier and the CI smoke. Public cutover (real FQDN/certs/staging login-refresh rehearsal) operator-gated. |
 | 10.12 | pending | | |
 | 10.13 | pending | | |
 | Docs pass | pending | | |

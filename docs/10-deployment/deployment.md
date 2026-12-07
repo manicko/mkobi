@@ -198,6 +198,107 @@ value defaults to `512m` and exists only to stop a grossly oversized body before
 it is proxied — the application is authoritative for the upload ceiling
 (`UPLOAD__MAX_FILE_SIZE_MB`).
 
+### TLS at the production edge (OPS-019)
+
+The `nginx` production edge **terminates TLS**. It serves the SPA and proxies the
+API over HTTPS on `443`, and answers plaintext `80` with a permanent redirect to
+the configured public host:
+
+```
+Client ──HTTPS 443──> nginx ──/api, /health──> app:8000
+                     └──/ (SPA)──> image bundle
+Client ──HTTP 80───> nginx ──redirect 308──> https://<NGINX_PUBLIC_HOST><path>
+                     └──/health──> app:8000   (kept on plain HTTP for the probe)
+```
+
+There is **no HTTP session entry point in production**. Refresh cookies are
+`Secure` because `APP__COOKIE_SECURE` defaults `True` at the production tier
+(`src/mkobi/config.py`); the development override sets it `false` because
+development serves plain HTTP and runs no nginx. `GET /health` (and
+`/health/detailed`, admin-gated at the application layer) stay off the redirect
+and are proxied to the application on plain HTTP, so the container health probe
+needs no TLS trust store.
+
+Three inputs drive the edge and are read at container start:
+
+| Variable | Compose default | Meaning |
+| --- | --- | --- |
+| `NGINX_PUBLIC_HOST` | `localhost` | The FQDN clients reach; used as `server_name` and the redirect target. Set the real domain before cutover. |
+| `NGINX_TLS_CERTIFICATE_HOST_PATH` | `./nginx/tls/cert.pem` | Host path of the certificate PEM, mounted read-only at `/etc/nginx/tls/cert.pem`. |
+| `NGINX_TLS_CERTIFICATE_KEY_HOST_PATH` | `./nginx/tls/key.pem` | Host path of the private-key PEM, mounted read-only at `/etc/nginx/tls/key.pem`. |
+
+`NGINX_TLS_ENABLED` is pinned `true` in the base file; the entrypoint refuses any
+other value, because a plaintext production ingress is not a supported mode.
+Development runs the `app` directly and never starts nginx, so its HTTP path is
+unaffected.
+
+**Certificate and key delivery.** The edge never generates or stores a
+certificate. The deployment owner supplies the certificate and private key —
+including renewal — as files mounted read-only. `docker/nginx/tls/` is
+git-ignored, so a certificate or key dropped in the working tree cannot be
+committed, and the tracked example env file documents the two host-path names.
+Only the paths are rendered into the config; certificate and key contents are
+never logged.
+
+**Fail-fast startup.** `docker/nginx/entrypoint-render.sh` renders the
+configuration before nginx parses it and aborts with an actionable, secret-free
+diagnostic when TLS is enabled and either file is absent or unreadable, for
+example:
+
+```
+edge startup refused: NGINX_TLS_CERTIFICATE path /etc/nginx/tls/cert.pem is absent; mount it read-only as a regular file
+```
+
+The message names the missing container path and never reads or echoes
+certificate or key material. A broken delivery therefore fails at deploy instead
+of serving a half-working edge.
+
+**Validation.** `docker/nginx/nginx.conf.template` declares the `443` listener
+(IPv4 and IPv6) with HSTS, the shared resolver and variable upstream, and the
+existing proxy locations; `tests/test_nginx_edge_listener.py` pins the TLS
+listener matrix, the HTTP→HTTPS redirect, the fail-fast contract and (with a
+Docker daemon and `openssl`) a real TLS handshake against a freshly minted
+**test-only** self-signed certificate. The CI `ci-deployable-images` lane mints
+the same throwaway certificate, runs `nginx -t`, and starts the edge read-only to
+prove the TLS handshake and the redirect. No certificate or key is committed.
+
+**Rollout and recreation.** A certificate replacement is a file swap plus a
+recreate so nginx loads the new material; recreate only the edge:
+
+```bash
+docker compose -p mkobi --env-file docker/.env.production \
+  -f docker/docker-compose.yml --profile production \
+  up -d --force-recreate --no-deps nginx
+```
+
+`docker compose config` is only a static projection of the tracked files; confirm
+it renders (`.ai/tools/verify_deployment_config.py rendered`) before the recreate,
+then verify the live handshake and redirect (`curl -I http://<host>/` returns
+`308`; `openssl s_client -connect <host>:443 -servername <host>` completes).
+
+**Rollback.** Restore the prior image tag **and** configuration together, and
+restore the previous certificate files if the failure is the new material:
+
+```bash
+IMAGE_TAG=<previous> docker compose -p mkobi --env-file docker/.env.production \
+  -f docker/docker-compose.yml --profile production \
+  up -d --force-recreate --no-deps nginx
+```
+
+If the failure is a network change (`EDGE_SUBNET`/`NGINX_EDGE_IP`), recreate
+`nginx` and `app` together on the prior definition — see
+[Operator gate: creating and recreating the `edge` network](#operator-gate-creating-and-recreating-the-edge-network).
+The edge and app share one trust boundary, so they roll forward and back as a
+pair.
+
+**Operator gate: public cutover.** Activation is **operator-gated**. This change
+ships the code, template and CI smoke, and validates TLS with a test-only
+certificate; it does **not** expose the edge publicly. Before public cutover the
+deployment owner must supply the real FQDN and the certificate/private-key
+delivery and renewal paths, confirm the `edge` subnet does not overlap a host
+route, and rehearse a **staging TLS login + refresh** with rendered listener
+evidence and the expected `Secure` refresh-cookie attributes.
+
 ### Where the API-documentation surface is protected in production
 
 The production control for the documentation surface is **nginx's `location`

@@ -46,6 +46,39 @@ When Redis is unavailable:
 | Fail-open | WARNING | "Rate limiter fail-open: allowing request for key X (Redis unavailable)" |
 | Fail-closed | CRITICAL | "Rate limiter FAIL-CLOSED: rejecting request for key X (Redis unavailable)" |
 
+## TLS Ingress at the Production Edge
+
+The production `nginx` edge terminates TLS (OPS-019). Verify all of the following
+before exposing the stack publicly. The activation itself is **operator-gated**
+(see [Deployment → TLS at the production edge](deployment.md#tls-at-the-production-edge-ops-019)).
+
+| Control | Expected |
+| --- | --- |
+| TLS listener | `443` serves the SPA and proxies `/api`; IPv4 and IPv6 are both bound. |
+| HTTP redirect | Plaintext `80` answers `308` to `https://<NGINX_PUBLIC_HOST><path>`; only `/health` stays on plain HTTP for the container probe. |
+| Certificate material | Certificate and private key are operator-supplied files mounted **read-only**; `docker/nginx/tls/` is git-ignored. Nothing is generated or stored by the edge. |
+| Fail-fast | With TLS enabled and a certificate or key absent/unreadable, the entrypoint refuses startup with a path-only, secret-free message instead of serving. |
+| Session cookies | `APP__COOKIE_SECURE=true` in production, so refresh cookies carry `Secure`. There is **no** HTTP session entry point. Development sets it `false` only because it runs plain HTTP with no nginx. |
+| Public host | `NGINX_PUBLIC_HOST` is the real FQDN, not the `localhost` default. |
+
+### Verification commands
+
+```bash
+# Plaintext must redirect (expect 308 and a Location on https://<host>/).
+curl -sI "http://<host>/" | grep -iE '^(HTTP|location):'
+
+# The TLS handshake completes and presents the deployed certificate.
+openssl s_client -connect <host>:443 -servername <host> </dev/null 2>/dev/null \
+  | grep -E 'subject=|Verify return code'
+
+# The refresh cookie is Secure (after a successful login over HTTPS).
+# ... inspect Set-Cookie for the refresh cookie: it must include `Secure`.
+```
+
+Do not publish `443` or start the `production` profile with a placeholder
+`NGINX_PUBLIC_HOST` or a missing certificate: the entrypoint fails fast, and a
+placeholder host would redirect clients to the wrong name.
+
 ## Required Production and Staging Variables
 
 ### Required by Compose (`${VAR:?}`)
