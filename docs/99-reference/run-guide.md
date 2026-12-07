@@ -115,22 +115,25 @@ gates the project actually executes, and each was run to confirm it behaves as
 documented.
 
 ```bash
-# Full suite (invoked as a bare `pytest`; see the coverage note below)
+# Full suite with the coverage floor (configuration is the only authority)
 .\Makefile.ps1 test
 
-# Full suite with the live coverage gate (the only place --cov is passed)
+# Same full suite, same coverage authority and floor
 .\Makefile.ps1 test-all
 
 # Forward arguments to pytest verbatim (run `.\Makefile.ps1 test-up` first)
 .\Makefile.ps1 test-select tests/test_dashboards_api.py -v
 
-# Code style check (Invoke-Lint: ruff check src/ tests/ alembic/env.py alembic/versions/)
+# Code style check (Invoke-Lint: ruff check, then ruff format --check)
 .\Makefile.ps1 lint
+
+# Auto-fix and format (Invoke-Format: ruff check --fix, then ruff format)
+.\Makefile.ps1 format
 
 # Type checking (Invoke-Typecheck: mypy src/ alembic/env.py)
 .\Makefile.ps1 typecheck
 
-# Aggregate gate (Invoke-Check): lint + typecheck + fe-lint + fe-test + migration-check;
+# Aggregate gate (Invoke-Check): lint + typecheck + fe-lint + fe-test + fe-build + migration-check;
 # accumulates (does NOT stop at the first failure) and exits non-zero if any gate failed.
 # Requires the test stack — migration-check runs against mkobi-test; start it with `test-up`.
 .\Makefile.ps1 check
@@ -138,38 +141,57 @@ documented.
 
 The bare-host spellings these targets wrap are:
 
-- lint → `uv run ruff check src/ tests/ alembic/env.py alembic/versions/`
+- lint → `uv run ruff check src/ tests/ alembic/env.py alembic/versions/` then
+  `uv run ruff format --check src/ tests/ alembic/env.py alembic/versions/`
+- format → `uv run ruff check --fix src/ tests/ alembic/env.py alembic/versions/` then
+  `uv run ruff format src/ tests/ alembic/env.py alembic/versions/`
 - typecheck → `uv run mypy src/ alembic/env.py`
 
-Both scopes matter and neither may be narrowed. The Ruff lint gate (`Invoke-Lint`)
-now covers `src/ tests/ alembic/env.py alembic/versions/` as a **check-only** pass
-— it never passes `--fix` (auto-fix is reserved for `Invoke-Format`, which runs
-the identical path set with `--fix`) — so `alembic/versions/` is now **in** the
-lint gate, not excluded from it; a whole-tree `ruff check .` scans no code beyond
-what the gate already covers. The mypy scope is unchanged: it type-checks `src/`
-and `alembic/env.py` only, and `exclude = ["alembic/"]` in `pyproject.toml`
-leaves `alembic/versions/` and the rest of `alembic/` **untype-checked by mypy**,
-so the check-only Ruff pass is the only static gate that reaches that directory.
+Both scopes matter and neither may be narrowed. The lint gate (`Invoke-Lint`) is a
+**check-only** pass over `src/ tests/ alembic/env.py alembic/versions/`: `ruff check`
+now includes `I001`, so an unsorted import fails, and `ruff format --check` fails an
+unformatted file. Auto-fix is reserved for `Invoke-Format`, which runs `ruff check
+--fix` (import sorting included) and then `ruff format` over the identical path set, so
+`alembic/versions/` is **in** both gates. `E501` remains an explicit formatter policy:
+long string literals and comments are ignored by lint because the formatter cannot
+reflow them. `Black` and `isort` are not configured.
+
+The mypy scope is unchanged: it type-checks `src/` and `alembic/env.py` only, and
+`exclude = ["alembic/"]` in `pyproject.toml` leaves `alembic/versions/` and the rest of
+`alembic/` **untype-checked by mypy**, so the Ruff gates are the only static checks that
+reach that directory.
 
 #### Coverage floor
 
-The coverage floor is **inert on `test` and live on `test-all`**. `pyproject.toml`
-puts `--cov-fail-under=65` in `[tool.pytest.ini_options] addopts` but passes **no
-`--cov`**; the source is declared only under `[tool.coverage.run] source =
-["src/mkobi"]` with `[tool.coverage.report] fail_under = 65` restating the floor.
-`pytest-cov` (7.1.0) registers its plugin only when `cov_source` is set, so a
-bare `pytest` run measures nothing and enforces no threshold, while `test-all`
-supplies `--cov=src/mkobi` and makes the 65% floor bite.
+The floor is **live on both `test` and `test-all`**. Each target passes
+`--cov=src/mkobi --cov-report=term-missing` at its own call site; the threshold is the
+single `[tool.coverage.report] fail_under = 65`, and `[tool.coverage.run] source =
+["src/mkobi"]` declares what is measured. There is **no** `--cov-fail-under` in
+`[tool.pytest.ini_options] addopts`, so the plugin reads configuration instead of the
+CLI option and no duplicate authority exists. `test-fresh` delegates to `test` and
+inherits the same covered run.
+
+`test-fast` is deliberately `--no-cov`. `test-select` forwards its arguments verbatim
+and collects no coverage unless the caller supplies `--cov`; a selected coverage report
+is opt-in and must disable the floor, because a partial population cannot reach 65
+percent:
+
+```bash
+.\Makefile.ps1 test-select tests/test_time_utils.py --cov=src/mkobi --cov-report=term-missing --cov-fail-under=0
+```
+
+The explicit `0` makes that invocation a report rather than a gate. A focused `--cov`
+run without it is expected to fail the floor.
 
 #### mypy scope note
 
 mypy is scoped to `src/` and `alembic/env.py` (the `typecheck` target above); `tests/`
-is never type-checked, so no module there can match an override. The stale
-`[[tool.mypy.overrides]] module = ["tests.*"]` entry has been **removed**: with
-`warn_unused_configs = true` it merely printed `note: unused section(s):
-module = ['tests.*']` on every run. The remaining overrides (`mkobi.*`,
-`mkobi.db.models.*`, `mkobi.interfaces.*`) key real modules under `src/`, so
-dropping the dead entry silenced the notice without introducing a new one.
+is never type-checked. The stale `[[tool.mypy.overrides]] module = ["tests.*"]` entry
+was removed because `warn_unused_configs = true` printed `note: unused section(s)` for
+it. The `mkobi.db.models.*` and `mkobi.interfaces.*` overrides have also been removed,
+so the normal gate now type-checks those packages like the rest of `src/`. The only
+remaining override is `mkobi.*` (`ignore_missing_imports = false`), which keys real
+modules under `src/` and therefore does not print an unused-section notice.
 
 ## Troubleshooting
 

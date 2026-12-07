@@ -176,9 +176,14 @@ Create a new dashboard. Admin only.
 
 | Field         | Type            | Description                                              |
 | ------------- | --------------- | -------------------------------------------------------- |
-| `name`        | `string`        | Dashboard name (required, unique).                       |
+| `name`        | `string`        | Dashboard name (required, unique). **3..100 Unicode code points**, stored verbatim; a supplementary character counts once. |
 | `description` | `string`        | Optional dashboard description.                          |
 | `layout_id`   | `UUID`          | Optional associated layout.                              |
+
+`DashboardCreate` is a **closed write envelope**: `extra="forbid"` refuses an undeclared
+top-level key with an RFC 9457 `422` that names the offending field. Only the nested
+`config` object (`filters`, `charts`, `aggregations`) and the read shape stay tolerant,
+because they carry extension data.
 
 The created row also carries a `created_by` column (`UUID REFERENCES users(id) ON DELETE SET NULL`, nullable — see [Database Schema](../09-database/schema-core.md)). It is **server-set**: the service records the authenticated caller's id as `created_by`; it is **not** a client-supplied request field. **`created_by` records authorship and confers no access.** A user with no `dashboard_access` grant row for the dashboard cannot read it even if they created it, and a later administrator may revoke the creator's grant. The creator's readable access at creation time comes from the explicit `dashboard_access` row the service grants, not from `created_by`.
 
@@ -190,6 +195,7 @@ The created row also carries a `created_by` column (`UUID REFERENCES users(id) O
 | ------ | ---------------------------- | ---------------------------- |
 | `403`  | Caller is not admin          | Forbidden                    |
 | `409`  | Duplicate name               | `DUPLICATE_RESOURCE`         |
+| `422`  | Name outside 3..100 code points, or an undeclared top-level key | RFC 9457 problem naming the field |
 
 ---
 
@@ -221,6 +227,34 @@ Update an existing dashboard. Requires edit permission on the dashboard.
 
 **Response** (`200 OK`): Updated dashboard detail object.
 
+**`name` is optional but not null.** Omit the field to keep the stored value (patch
+semantics); an explicit `"name": null` is refused with a field-level `422` because the
+column is `NOT NULL`. A supplied name follows the same 3..100 Unicode code-point rule
+as creation and is stored verbatim. Because an unchanged name may be omitted, a legacy
+row whose stored name falls outside that rule can still receive an unrelated edit.
+
+`DashboardUpdate` is also `extra="forbid"`: an undeclared top-level key is a `422`.
+Only nested `config` data (`filters`, `charts`, `aggregations`, presentation settings)
+stays open for extension.
+
+#### Closed write envelopes
+
+The dashboard, layout and user write families are closed at the top level. An
+undeclared key is rejected with an RFC 9457 `application/problem+json` `422` that names
+the field, never silently dropped:
+
+| Family | Closed write models |
+| ------ | ------------------- |
+| Dashboard | `DashboardCreate`, `DashboardUpdate` |
+| Layout | `LayoutCreate`, `LayoutUpdate` |
+| User | `UserCreateRequest`, `UserUpdateRequest`, `UserUpdateActiveRequest` |
+
+Nested extension data remains tolerant, so stored presentation data round-trips: the
+dashboard `config` maps (filters, charts, settings), the layout `definition`, and every
+read model accept keys this service does not interpret. See
+[Layout Endpoints](dashboard-configuration-api.md#layout-endpoints) for the layout
+field rules.
+
 **Error responses:**
 
 | Status | Condition                              | Detail                       |
@@ -228,6 +262,7 @@ Update an existing dashboard. Requires edit permission on the dashboard.
 | `403`  | User lacks edit permission on dashboard  | `You don't have access to this dashboard` |
 | `404`  | Dashboard not found                    | `Dashboard not found`        |
 | `422`  | Validation error                       | Error message                |
+| `422`  | Name outside 3..100 code points, explicit `null`, or an undeclared key | RFC 9457 problem naming the field |
 
 ---
 
@@ -610,12 +645,12 @@ read under a previous session can never be shown in the next one.
 boundary is `extra="forbid"`):
 
 ```json
-{ "name": "Рынок Москвы", "description": "Optional, max 200 characters" }
+{ "name": "Café Sales", "description": "Optional, max 200 characters" }
 ```
 
 | Field         | Type   | Required | Bounds    | Description |
 | ------------- | ------ | -------- | --------- | ----------- |
-| `name`        | string | No       | 3..100    | Instance name (Unicode allowed). Defaults to the package title. |
+| `name`        | string | No       | 3..100    | Instance name (3..100 Unicode code points, stored verbatim; the same shared rule as Create Dashboard). Defaults to the package title. |
 | `description` | string | No       | `<= 200`  | Instance description. |
 
 **Creation-only semantics.** Omitting `dashboard_id` creates a **new** dashboard. Passing a

@@ -31,11 +31,23 @@ The project uses **pytest** as its testing framework with async support via `pyt
 
 ## Test Structure
 
-The suite holds **139 test modules**: 94 at the root of `tests/`, 43 in
-`tests/dashboard_packages/`, one in `tests/api/`, and one in `tests/core/`, plus
-the shared `tests/conftest.py`. `tests/api/` and `tests/core/` group modules that
-mirror the corresponding `src/mkobi/` subpackages. The tree below is the full
-root inventory; `tests/dashboard_packages/` is not expanded here — besides its API,
+Snapshot on 2026-12-07 at `21d18cb6`: the suite holds **160 test modules** — 103
+at the root of `tests/`, 55 in `tests/dashboard_packages/`, one in `tests/api/`
+and one in `tests/core/` — plus the shared `tests/conftest.py`. Treat the counts
+as a dated snapshot rather than a contract and re-derive them from the checkout:
+
+```powershell
+Get-ChildItem tests -Recurse -Filter 'test_*.py' |
+  Group-Object { $_.Directory.Name } |
+  Sort-Object Name |
+  Select-Object Name, Count
+(Get-ChildItem tests -Recurse -Filter 'test_*.py').Count
+```
+
+The command printed 103 / 55 / 1 / 1 and a total of 160 for this snapshot.
+`tests/api/` and `tests/core/` group modules that mirror the corresponding
+`src/mkobi/` subpackages. The tree below is the full root inventory;
+`tests/dashboard_packages/` is not expanded here — besides its API,
 service and package suites it carries the headless harness and operator modules
 (`theiss_v2_live_fixture.py`, `theiss_v2_live_checks.py`,
 `theiss_installed_release_check.py`, `theiss_measure_sources.py`,
@@ -81,6 +93,7 @@ tests/
 ├── test_config.py                       # Configuration loading tests
 ├── test_cors.py                         # CORS configuration tests
 ├── test_dashboard_access.py             # Dashboard access control
+├── test_dashboard_deletion_retention.py # Dashboard deletion retention policy
 ├── test_dashboard_scope_access_sweep.py # Meta-test: dashboard scope access sweep
 ├── test_dashboards_access_api.py        # Dashboard access API
 ├── test_dashboards_api.py               # Dashboard API endpoints
@@ -92,6 +105,7 @@ tests/
 ├── test_data_validator.py               # Upload data validation
 ├── test_data_worker.py                  # Background data worker
 ├── test_db_pool.py                      # Connection-pool behaviour
+├── test_dependency_scan.py              # Trivy dependency-scan wrapper contract
 ├── test_deps.py                         # FastAPI dependency wiring
 ├── test_dev_seeders.py                  # Development seeders
 ├── test_e2e_upload.py                   # End-to-end upload workflow
@@ -107,13 +121,20 @@ tests/
 ├── test_graph_name_boundary.py          # Graph-name boundary validation
 ├── test_graph_service.py                # GraphService unit tests
 ├── test_graphs.py                       # Graph API tests
+├── test_harness_smoke.py                # Infrastructure smoke for the covered entry point
 ├── test_health.py                       # Health endpoint
 ├── test_layout_service.py               # LayoutService unit tests
 ├── test_layouts.py                      # Layout API tests
+├── test_makefile_dev_env_guard.py       # Makefile dev-env guard (host contract)
+├── test_makefile_test_shadow.py         # Makefile test-shadow plan (host contract)
+├── test_makefile_worktree_isolation.py  # Makefile worktree isolation (host contract)
+├── test_makefile_worktree_provisioning.py # Makefile worktree provisioning (host contract)
+├── test_managed_import_env.py           # Managed-import Compose wiring
 ├── test_migration_index_policy.py       # Migration index policy
 ├── test_migration_lock.py               # Migration lock
 ├── test_mime_admission_contract.py      # MIME-admission contract
 ├── test_mime_validation.py              # MIME validation
+├── test_nginx_edge_listener.py          # Nginx edge listener contract
 ├── test_no_pandas.py                    # Meta-test: no test imports pandas
 ├── test_openapi.py                      # OpenAPI schema
 ├── test_permissions.py                  # Permission model
@@ -123,6 +144,7 @@ tests/
 ├── test_rate_limiting.py                # Rate limiting
 ├── test_redis_client_bound.py           # Redis client bound
 ├── test_redis_client_sharing.py         # Redis client sharing
+├── test_redis_fake_semantics.py         # Redis double expiry semantics
 ├── test_refusal_code_normalisation.py   # Refusal-code normalisation
 ├── test_registration_flow.py            # Registration flow
 ├── test_repositories.py                 # Repository layer tests
@@ -202,9 +224,10 @@ Defined in `conftest.py`:
 | Fixture              | Scope     | Description                                      |
 | -------------------- | --------- | ------------------------------------------------ |
 | `_reset_config_cache` | function  | Autouse; clears the settings singleton before each test and rebuilds it after teardown |
-| `_auto_mock_redis`   | function  | Autouse; monkeypatches `get_async_redis_client`/`get_redis_client` to one shared in-memory `MockRedis`. Does **not** bypass rate limiting (the service-owned limiter was removed, SECB-2); the `AuthService.__init__` stand-in is a pass-through |
-| `mock_redis`         | function  | Opt-in; patches `get_async_redis_client` to a fresh in-memory `MockRedis`. Does **not** bypass rate limiting; the `AuthService.__init__` stand-in is a pass-through |
-| `strict_redis`       | function  | Opt-in; stateful in-memory `MockRedis` over `get_async_redis_client`, with the original `AuthService.__init__` restored so counting behaviour runs against the real initialiser |
+| `_auto_mock_redis`   | function  | Autouse; patches `get_async_redis_client`/`get_redis_client` to one shared in-memory `MockRedis`. The fake models absolute deadlines against an injectable `time.monotonic` clock, honours the `-1` persistent / `-2` missing TTL sentinels and prunes on reads and mutations. It patches nothing in `AuthService` and does **not** bypass rate limiting (SECB-2) |
+| `mock_redis`         | function  | Opt-in; patches `get_async_redis_client` to a fresh in-memory `MockRedis` with the same deadline semantics. Does **not** bypass rate limiting and installs no `AuthService` stand-in |
+| `strict_redis`       | function  | Opt-in; stateful in-memory `MockRedis` over `get_async_redis_client` and nothing else: the service and its per-request limiter are constructed by their real code paths, so counting runs against the fake rather than a patched initialiser |
+| `pytest_sessionstart` / `pytest_sessionfinish` | session | Announce this process's owned upload staging root at session start and remove exactly that root on graceful exit; see [The Upload Staging Root Is Owned](#the-upload-staging-root-is-owned) |
 | `setup_test_database` | session  | Recreates, migrates and finally drops **this run's** test database. **Not autouse** — declared by name, see [The Fixture Is Declared, Not Forced](#the-fixture-is-declared-not-forced) |
 | `async_test_engine`  | session   | Async SQLAlchemy engine with NullPool            |
 | `async_session_maker` | session  | Async session factory                            |
@@ -304,6 +327,38 @@ Earlier, task 106 ran a narrower two-worker pilot over `test_batch_repository.py
 `test_dashboard_query_calculations.py`; that pair is recorded in
 `.ai/tasks/done/106-isolate-explicit-token-worker-staging_DONE.yaml` and is superseded
 here by the four-file run.
+
+### The Upload Staging Root Is Owned
+
+Every pytest process creates one upload staging root,
+`mkobi_test_uploads_<staging token>[_<worker id>]`, as a direct child of the system
+temp directory. At session start the process **announces** it through the terminal
+reporter (the only channel visible on a passing run) and through a `logger.info` line
+that names the run token, the worker suffix or `controller`, and the resolved path:
+
+```text
+Test run <run token> (worker <worker suffix | controller>) owns upload staging root <path>
+```
+
+On a graceful exit the process removes exactly its own root, after the sweep
+confinement check and the CSV sweep. The removal is guarded: it is refused when the
+staging base or the root resolves to a different path (a link or redirection), when
+the root is not a direct child of the base, or when the root's name is not this
+process's computed name. Sibling roots, another worktree's roots and redirected roots
+therefore survive, and a removal error is logged without suppressing the database drop.
+A hard kill — a crash, a `SIGKILL`, a closed terminal — skips
+`pytest_sessionfinish`, so that run's root remains and is manual-recovery debt.
+
+To recover, list the candidates and remove only the root the killed run announced;
+never delete every `mkobi_test_uploads_*` directory, because concurrent runs and other
+worktrees own theirs:
+
+```powershell
+Get-ChildItem $env:TEMP -Directory -Filter 'mkobi_test_uploads_*' |
+  Sort-Object LastWriteTime -Descending |
+  Select-Object -First 10 FullName, LastWriteTime
+Remove-Item -LiteralPath '<the announced root>' -Recurse -Force
+```
 
 ### The Real-Broker Queue Is Per-Run
 
@@ -534,13 +589,57 @@ is graded without an image rebuild. The mounts are writes-through: any stray art
 test leaves behind in `src/` or `tests/` can appear on the host. See
 [Docker Guide](../11-guides/docker.md#testing) for the stack.
 
+Both full-suite entry points measure the same thing. `.\Makefile.ps1 test` and
+`.\Makefile.ps1 test-all` run the complete suite with
+`--cov=src/mkobi --cov-report=term-missing`; the threshold is the single
+`[tool.coverage.report] fail_under = 65` in `pyproject.toml`. No `--cov-fail-under`
+option sits in `addopts`, so configuration is the only authority and both targets pass
+or fail against the same population. Coverage data lives under `/tmp` in the one-shot
+container, and `test-fresh` inherits the same covered run through `test`.
+
+The partial entry points stay uncovered unless the caller asks. `test-fast` passes
+`--no-cov`; `test-select` forwards every argument verbatim and collects no coverage
+unless the caller supplies `--cov`. A selected report is opt-in and must disable the
+floor, because one module cannot reach 65 percent:
+
+```powershell
+.\Makefile.ps1 test-select tests/test_time_utils.py --cov=src/mkobi --cov-report=term-missing --cov-fail-under=0
+```
+
+The explicit `0` disables the floor for that partial population; the run is a report,
+not a gate. A focused `--cov` invocation without `--cov-fail-under=0` is expected to
+fail the floor and is not a passing check.
+
+`tests/test_harness_smoke.py` is the infrastructure smoke for the documented covered
+path: it exercises session setup, the migrated schema and one query under
+`--cov=src/mkobi` and asserts nothing about production behaviour. Module-only
+instrumentation (`--cov=mkobi.<module>`) is a diagnostic, not a supported mode: its
+native mechanism is unverified and no gate uses it.
+
 For complete candidate verification, the reviewer records the exact revision,
-commands, results and skips. Run `.\Makefile.ps1 test-all` for the backend suite with
-the 65% coverage floor. Coverage data lives under `/tmp` in the one-shot container.
-Run `.\Makefile.ps1 check` for lint, typecheck, full frontend coverage and migration
-drift, and `npm --prefix frontend run build` for the production build. Run separate
-platform or release checks when the candidate requires them. Theiss task 059 retains
-its own candidate-specific evidence.
+commands, results and skips. Run `.\Makefile.ps1 check` for lint, typecheck, full
+frontend coverage and migration drift, and `npm --prefix frontend run build` for the
+production build. Run separate platform or release checks when the candidate requires
+them. Theiss task 059 retains its own candidate-specific evidence.
+
+### Windows host-contract lane
+
+Four Makefile contract modules are host-native: `tests/test_makefile_dev_env_guard.py`,
+`tests/test_makefile_test_shadow.py`, `tests/test_makefile_worktree_isolation.py` and
+`tests/test_makefile_worktree_provisioning.py`. They need pwsh 7 and a real git
+checkout; the shadow module writes a Windows `.cmd` uv recorder, and the `test-app`
+image has neither pwsh nor `.git`, so inside the container they report skips and exit
+zero. The CI job `ci-host-contracts` runs on `windows-latest` with job-level
+`shell: pwsh` and the locked uv environment. It computes the expected count with
+`--collect-only`, then requires `passed == collected > 0` and refuses any skip; the
+baseline split is 14 / 24 / 31 / 15, 84 in total.
+
+The job is required, but marking it required is a repository ruleset or
+branch-protection setting outside the workflow file: a workflow-only change can make
+the job exist and fail honestly, not block merges. The container suite remains the
+backend product gate; this job is the host contract gate. Run the same four modules
+locally with `uv run --no-sync pytest -q --no-cov <four modules>` when a change touches
+`Makefile.ps1`, the worktree helpers or the shadow plan.
 
 **Frontend concurrency is bounded to fit memory-constrained hosts.**
 `frontend/vite.config.ts` sets `test.maxWorkers` to
@@ -685,6 +784,15 @@ smoke in plan 09.
 | **Security**  | Password hashing, token creation, rate limiting          |
 | **Models**    | Pydantic model validation, StrEnum serialization         |
 | **Repositories** | Data access layer, query correctness                  |
+
+**Worker frame preparation is still inline.** `src/mkobi/workers/data_worker.py`
+keeps its CSV frame preparation inside the processing transaction body. A typed
+extraction into a separate preparation module (QLT-008) is pending plans 05 (typed
+worker errors) and 06 (artifact lifecycle) on the integrated branch, so no
+`csv_preparation` module and no focused preparation tests exist on this baseline.
+`tests/test_data_worker.py` stays the behaviour gate for the inline path; when the
+extraction lands, it needs its own focused tests rather than a rewrite of the existing
+ones.
 
 ## Key Patterns
 
