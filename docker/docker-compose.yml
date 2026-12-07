@@ -497,6 +497,15 @@ services:
       - /tmp
       - /var/cache/nginx
       - /var/run
+    # Security: prevent privilege escalation via setuid/setgid binaries. The
+    # option is safe under this image's shipped posture: ``no_new_privs`` denies
+    # privilege *gained* through ``execve`` of a setuid binary; it does not deny
+    # the root master calling ``setuid()`` to drop to the ``nginx`` user, which
+    # is what nginx does (workers are forked, not exec'd). The capability
+    # posture is deliberately unchanged: the edge binds port 80, which needs
+    # ``CAP_NET_BIND_SERVICE``, so a ``cap_drop`` is a separate decision.
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       # Probe the IPv4 literal, never ``localhost``: inside this image
       # ``localhost`` resolves to ``::1`` first, so a hostname probe would pass

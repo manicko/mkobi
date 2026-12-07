@@ -3139,6 +3139,31 @@ class TestEdgeLogStreamAndSizeBound:
             assert "mkobi_redacted" in line, line
 
 
+class TestEdgeNoNewPrivileges:
+    """OPS-027: the edge carries the guard its siblings do.
+
+    ``app``, ``rq-worker`` and ``migrate`` each declare
+    ``security_opt: [no-new-privileges:true]``; ``nginx`` was excluded on the
+    false claim that the option crashes the official image. ``no_new_privs``
+    denies privilege *gained* through ``execve`` of a setuid binary; it does not
+    deny nginx's root master calling ``setuid()`` to drop to the ``nginx`` user,
+    so the option is safe under the shipped posture.
+
+    The capability posture is deliberately *not* widened here: the edge binds
+    port 80, so ``cap_drop: ALL`` would need ``CAP_NET_BIND_SERVICE`` and is a
+    separate decision.
+    """
+
+    def test_edge_runs_with_no_new_privileges(self) -> None:
+        """The base nginx service declares the privilege-escalation guard.
+
+        Asserted against the parsed ``services.nginx`` mapping so the effective
+        posture is what is checked, not a whitespace-sensitive text slice.
+        """
+        service = _service("base", "nginx")
+        assert "no-new-privileges:true" in service.get("security_opt", [])
+
+
 class TestLogsRetentionDefaultHasOneSource:
     """The processing-log retention default is declared exactly once.
 

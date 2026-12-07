@@ -531,13 +531,22 @@ to FastAPI at `app:8000`.
     (nginx writes cache and PID files there). `/var/log/nginx` is intentionally
     absent — both logs stream to stdout/stderr, so the directory is not written
     and needs no `tmpfs` entry.
+  - `security_opt: no-new-privileges:true` — the same privilege-escalation
+    guard `app`, `rq-worker` and `migrate` carry
   - All volumes mounted read-only (`:ro`)
   - Healthcheck verifies an HTTP response, not just config syntax
 
-> **Note on `no-new-privileges`:** the official `nginx` image uses `setuid`
-> internally to drop from root to the `nginx` user, so
-> `security_opt: no-new-privileges:true` would crash the container. For nginx,
-> the read-only filesystem is the primary hardening control.
+> **Note on `no-new-privileges`:** the option is safe under this image's
+> shipped posture. `no_new_privs` denies privilege *gained* through `execve` of
+> a setuid binary; it does not deny nginx's root master calling `setuid()` to
+> drop to the `nginx` user, and workers are forked rather than exec'd. The edge
+> therefore keeps the guard without losing the user drop.
+>
+> **Note on capabilities:** the edge deliberately does not set `cap_drop`. nginx
+> binds the privileged port 80, which needs `CAP_NET_BIND_SERVICE`; dropping all
+> capabilities would require retaining that one (for example `cap_drop: ALL`
+> with `cap_add: [NET_BIND_SERVICE]`) or moving the listener to an unprivileged
+> port.
 
 See [Deployment](../10-deployment/deployment.md) for the nginx configuration.
 
@@ -947,11 +956,15 @@ deliberately not gated, so a stack can still be removed while `.env` is broken.
 
 1. **Non-root user:** the application runs as `app` (not root)
 2. **Read-only filesystem:** `nginx` uses `read_only: true` with explicit `tmpfs`
-   mounts (it uses `setuid` internally, so `security_opt` cannot be applied)
-3. **No privilege escalation:** `app` uses `security_opt: no-new-privileges:true`,
-   blocking `setuid`/`setgid` exploitation
-4. **Minimal capabilities:** `app` drops all Linux capabilities via
-   `cap_drop: ALL` — it binds port 8000, so no privileged port is needed
+   mounts for the cache, PID and rendered-config paths
+3. **No privilege escalation:** `app`, `rq-worker`, `migrate` and `nginx` use
+   `security_opt: no-new-privileges:true`, blocking privilege escalation through
+   `setuid`/`setgid` binaries
+4. **Minimal capabilities:** `app`, `rq-worker` and `migrate` drop all Linux
+   capabilities via `cap_drop: ALL` — they bind no privileged port. The edge is
+   the exception: it binds port 80, which needs `CAP_NET_BIND_SERVICE`, so it
+   keeps its capabilities and relies on the read-only filesystem and the
+   `no-new-privileges` guard instead
 5. **Secrets:** use Docker secrets or environment variables; the script never
    mutates `COMPOSE_PROJECT_NAME`, which would leak into unrelated invocations
 6. **`.env` is never committed** to version control
