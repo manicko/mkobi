@@ -257,17 +257,28 @@ Validation is local only. Renovate's `local` platform reads the current director
 | Command | Result |
 | --- | --- |
 | `… renovate-config-validator` | `INFO: Validating renovate.json` and `INFO: Config validated successfully against 1 file(s)`, exit `0`. `--strict` and the explicit-filename form (reported as global config) also pass. |
-| `… renovate --platform=local --dry-run=extract` | Exit `0`; 9 package files and 144 dependencies from four managers. |
+| `… renovate --platform=local --dry-run=extract` | Exit `0`; 9 package files and 144 dependencies from four managers. The recorded run predates `docker/docker-compose.parity.yml`; see the note under *Discovery covers exactly the expected inputs*. |
 | `… renovate --platform=local --dry-run=lookup` | Exit `0`; `Filtered out 2 disabled update(s). 49 update(s) remaining.` and `Returning 40 branch(es)`. |
 
 Discovery covers exactly the expected inputs:
 
 | Manager | Package files | Dependencies |
 | --- | --- | --- |
-| `docker-compose` | `docker/docker-compose.yml`, `docker/docker-compose.test.yml`, `docker/docker-compose.override.yml`, `docker/docker-compose.b07.override.yml` | 4 |
+| `docker-compose` | `docker/docker-compose.yml`, `docker/docker-compose.test.yml`, `docker/docker-compose.override.yml`, `docker/docker-compose.b07.override.yml`, `docker/docker-compose.parity.yml` | 4 |
 | `dockerfile` | `docker/Dockerfile`, `docker/Dockerfile.frontend.dev` | 13 |
 | `npm` | `package.json` with `package-lock.json`, `frontend/package.json` with `frontend/package-lock.json` | 47 |
 | `pep621` | `pyproject.toml` with `uv.lock` | 80 |
+
+`docker/docker-compose.parity.yml` is the disposable PostgreSQL 18 parity lane.
+It was added after the recorded extraction run and is tracked, so the
+compose manager's default file pattern matches it as a fifth package file. It
+pins the **same** `postgres:18-bookworm` digest as `docker/docker-compose.yml`, so
+it adds a package file but no distinct dependency; the compose dependency count
+stays four. The two override files (`b07` and dev) contain no image references or
+only references already present in the base/test files, which is why the unique
+dependencies are attributed to those files. Re-run the extract command to refresh
+the totals; the table is the current input list, not a claim that the 2026-12-03
+receipt already counted the parity file.
 
 `uv.lock` is not a separate manager: the `pep621` manager reports each dependency with `depType: uv.lock`, so the locked version is the one that moves. The npm manager logs the lockfile it pairs with each manifest, which is why the two workspaces stay separate.
 
@@ -276,6 +287,7 @@ Digest handling is extracted, not inferred. Every digest-pinned reference carrie
 | File | Reference | `currentDigest` |
 | --- | --- | --- |
 | `docker/docker-compose.yml` | `postgres:18-bookworm` | `sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650` |
+| `docker/docker-compose.parity.yml` | `postgres:18-bookworm` | `sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650` |
 | `docker/docker-compose.override.yml` | `postgres:19-bookworm` | `sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241` |
 | `docker/docker-compose.test.yml` | `postgres:19-bookworm` | `sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241` |
 | `docker/docker-compose.yml` | `redis:7.4-alpine` | `sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499` |

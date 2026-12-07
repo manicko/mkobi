@@ -434,15 +434,28 @@ rendered document body and no capacity derived from a RAM ratio is recorded.
 
 Before a full data run, confirm **at least 4 GiB free** on the disk-backed
 `app_data` volume. This is no longer only an operator check: both multipart
-admission paths run a free-space preflight before writing a request body to
-disk and refuse with an RFC 9457 `507 INSUFFICIENT_STORAGE` problem when free
-space is below the reserve. The reserve is `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
-(default `4294967296`, i.e. 4 GiB; `0` disables it). The final production number
-is gated on plan 06 (artifact ceiling) and plan 11 (measured amplification). See
-[Deployment → B07 managed-import profile](../10-deployment/deployment.md#b07-managed-import-profile)
-for the approved precondition and [Artefact and log volume
+admission routes — the legacy `/upload/{dashboard_id}` route and the managed
+member upload — call `services/storage_budget.py` and refuse with an RFC 9457
+`507 INSUFFICIENT_STORAGE` problem when the filesystem holding the configured
+upload directory is below the reserve. The reserve is
+`UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default `4294967296`, i.e. 4 GiB; `0`
+disables it). The final production number is gated on plan 06 (artifact ceiling)
+and plan 11 (measured amplification). See [Deployment → B07 managed-import
+profile](../10-deployment/deployment.md#b07-managed-import-profile) for the
+approved precondition and [Artefact and log volume
 budget](../10-deployment/deployment.md#artefact-and-log-volume-budget) for the
 50 GB operating budget, which is declared rather than enforced per request.
+
+**What the preflight does not guard.** FastAPI/Starlette parses and spools the
+multipart body to `TMPDIR` **before** the route function runs, so by the time
+`require_storage_headroom` measures free space the body is already on disk (in
+the base tier, the bounded `/run/mkobi-upload-spool` tmpfs; under the B07 overlay,
+`/app/data/tmp_uploads`). The 4 GiB check decides whether the accepted file is
+admitted into the application upload directory; it does **not** prevent a request
+body from filling the spool. Until plan 07's streamed ASGI request-body ceiling
+lands, a full spool surfaces as `ENOSPC` mid-request rather than an early `413`
+(see [Deployment → Multipart spool and request-body temp
+files](../10-deployment/deployment.md#multipart-spool-and-request-body-temp-files)).
 
 ```powershell
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec app df -h /app/data

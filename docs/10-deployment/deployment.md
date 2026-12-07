@@ -346,10 +346,10 @@ them. `.env` is **not** committed; create it from `.env.example` and fill the
 five names (see [Required Production Variables](#required-production-variables)).
 
 ```bash
-# Production (default services only; does NOT create the nginx edge)
+# Production (default services only; does NOT create the nginx edge or the exporter)
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml up -d
 
-# Production with the nginx edge (production profile; rq-worker starts either way)
+# Production with the production profile (nginx edge + queue-metrics; rq-worker starts either way)
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d
 
 # Development with hot reload and frontend dev server
@@ -409,10 +409,11 @@ image, so the app-side fallback is never consulted for the SPA there.
 
 ### Production Profiles
 
-`nginx` is the **only** service gated by `profiles: [production]`. It is not started by
-default; pass `--profile production` to include it:
+Two services are gated by `profiles: [production]`. Neither is started by
+default; pass `--profile production` to include both:
 
 - **nginx** — Reverse proxy serving React SPA (from its own image) and proxying API requests to FastAPI.
+- **queue-metrics** — Internal Prometheus-format queue exporter on container port `9101`. It publishes no host port and nginx has no route to it, so a scraper must run inside the Compose network (see [Capacity Register](#capacity-register)).
 
 `redis` and `rq-worker` are **not** profile-gated. They start with the base file whether
 or not a profile is passed:
@@ -452,10 +453,14 @@ gated on plan 06 (artifact ceiling) and plan 11 (measured amplification).
 
 The overlay keeps the manifest's approved `infrastructure_overrides.api.tmpdir`
 (`/app/data/tmp_uploads`) as the app `TMPDIR`, so this profile spools request
-bodies onto the disk-backed volume its preflight already budgets. The base
-file's isolated spool tmpfs at `/run/mkobi-upload-spool` is still mounted and
-its startup capacity check still runs; only where the spooled file lands
-differs, and the overlay must not change that measured, approved value.
+bodies onto the disk-backed `app_data` volume and binds `UPLOAD__SPOOL_DIR` to
+the same path. The base file's isolated spool tmpfs at
+`/run/mkobi-upload-spool` is still mounted but unused under this overlay, and the
+startup capacity check grades the declared spool the overlay names. Note that the
+4 GiB free-space preflight is an **admission floor on that filesystem**, not a
+guard on the spool write: Starlette has already written a spooled body to
+`TMPDIR` before the route runs (see [the spool note](#multipart-spool-and-request-body-temp-files)
+and [Capacity → Free-space preflight](../11-guides/docker-capacity.md#free-space-preflight)).
 
 The B07 deadline numbers appear in three places that must stay distinct:
 
@@ -543,6 +548,33 @@ half-started stack instead of returning early.
 See [Docker Guide](../11-guides/docker.md#readiness-and-start-order) for the
 Compose-level view, including the development-specific differences.
 
+### Failed start / terminal restart policy
+
+The production `app` service declares `restart: "no"`. A failed startup is a
+**terminal failed deployment**, not a crash loop: Compose leaves the container in
+`Exited (1)` so the failure is visible once, at deploy time.
+
+- **What the process does.** On a startup failure the lifespan handler marks the
+  failure, runs its fail-isolated teardown — database engine, Redis client,
+  reconciler lease and database starter are each released even when an earlier
+  step failed — and only then terminates with a non-zero status
+  (`src/mkobi/app.py::_terminate_process`). Uvicorn would already treat an
+  uncaught lifespan failure as terminal at one worker with reload disabled; the
+  explicit exit takes the same path after the teardown has completed.
+- **Why `restart: "no"`.** The production image runs a single Uvicorn process
+  (no `--workers`), so respawning a process whose configuration is rejected only
+  repeats the same failure. The operator sees the failed deployment, corrects the
+  configuration, and starts it again.
+- **Recovery.** Fix the value in the env file that the failing invocation used,
+  then re-run the **same** `up -d --wait` command (add the B07 overlay if that is
+  the deployment in use). `restart` alone does not help: a Compose-projected
+  variable is fixed at container creation, so the service must be recreated, and
+  `up -d --wait` blocks until `/health` answers or reports the crash.
+- **The development override is unchanged.** It re-declares
+  `restart: unless-stopped` alongside uvicorn `--reload`, so a developer edit
+  still restarts the dev `app`; the production value cannot leak into the dev
+  tier. `migrate` is one-shot with `restart: "no"` in both tiers.
+
 ### Test Environment Port Configuration
 
 The standalone test Docker Compose (`docker/docker-compose.test.yml`) uses shifted, **configurable** host ports to enable parallel dev+test execution and parallel checkouts on one machine:
@@ -615,7 +647,6 @@ networks:
 services:
   nginx:
     networks:
-      default:
       edge:
         ipv4_address: ${NGINX_EDGE_IP:-172.30.0.10}
   app:
@@ -626,17 +657,27 @@ services:
       FORWARDED_ALLOW_IPS: "${NGINX_EDGE_IP:-172.30.0.10}"
 ```
 
-Both values are operator-configurable and derive from the **same** variable, so the
-trusted address and nginx's declared address cannot drift:
+Both values are operator-configurable and the trusted address derives from the
+**same** variable nginx's declared address uses, so the two cannot drift:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `EDGE_SUBNET` | `172.30.0.0/24` | The `edge` bridge subnet; must not overlap a host route. |
 | `NGINX_EDGE_IP` | `172.30.0.10` | nginx's fixed address on `edge`; the single trusted peer. |
 
-`app` and `nginx` are also kept on `default` for the existing db/redis DNS and
-connectivity. `db`, `redis`, `rq-worker`, `migrate` and every other service stay on
-`default` only, so no utility container sits on the forwarded-header trust path.
+`nginx` joins **`edge` only**. It deliberately does not also join `default`: when
+the edge was dual-homed, Docker DNS returned the app's address on both networks
+and nginx round-robined its upstream connections, so some proxied requests
+reached the app over `default` with a source address that is not in
+`FORWARDED_ALLOW_IPS` and client attribution was intermittent. An edge-only
+nginx has a single route to the app, so the observed peer is always the trusted
+address. It needs no `default` connectivity because it proxies only `app` (on
+`edge`) and serves its own image bundle.
+
+`app` stays on **`default` plus `edge`**: `default` keeps the existing db/redis
+DNS and connectivity, while `edge` is where it trusts nginx. `db`, `redis`,
+`rq-worker`, `migrate`, `queue-metrics` and every other service stay on `default`
+only, so no utility container sits on the forwarded-header trust path.
 
 uvicorn's `ProxyHeadersMiddleware` consults `X-Forwarded-For` only when the direct peer
 is in this trusted set; when it is, uvicorn walks the forwarded chain in reverse and
@@ -973,6 +1014,18 @@ partial or failed run leaves no visible `bidb-<stamp>` directory and exits
 non-zero, so a scheduler or alert receiver can act on it. The last good set is
 never modified by a failed run.
 
+**Run one production backup at a time.** The command deliberately takes **no
+cross-host lock**: a lock owned by one host cannot exclude a run started from
+another, and a stale lock file would block every later run. Serialisation is an
+operational rule for the scheduler, not a repository guarantee. Two overlapping
+runs against the same destination can collide on the shared
+`.incoming/bidb-<stamp>/` staging path when their run stamps (second precision)
+coincide, and `Publish-BackupSet` clears that path before transferring. The
+serial requirement is inexpensive because a partial run is safe: every artefact
+is produced in a private temporary directory and only a fully checked, renamed
+directory becomes a visible set, so an interrupted or failed run can never be
+mistaken for a good one.
+
 #### Destination: local in development, off-host in production
 
 The backup family (`backup`, `restore`, `restore-redis`, `prune-backups`,
@@ -1157,8 +1210,11 @@ measures the filesystem that holds the configured upload directory (the
 `507 INSUFFICIENT_STORAGE` problem when free space is below
 `UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default `4294967296` bytes, i.e. 4 GiB;
 `0` disables the reserve). Both the legacy single-file route and the managed
-member upload run it before writing to disk. The final production reserve is
-gated on plan 06 (artifact ceiling) and plan 11 (measured amplification).
+member upload call it at **route admission** — after FastAPI/Starlette has parsed
+and spooled the multipart body to `TMPDIR`, and before the accepted file is
+admitted into the upload directory. It is therefore an application admission
+floor, not a guard on the body spool. The final production reserve is gated on
+plan 06 (artifact ceiling) and plan 11 (measured amplification).
 
 ### Package artefact (installed release gate)
 

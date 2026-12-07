@@ -126,10 +126,10 @@ whichever are actually present. No YAML layer supplies origins, so the only
 placeholder that can arrive on an unconfigured production or staging start is the Compose
 default `http://localhost:5173` — the refusal names that value, never an `app.yaml`
 origin the operator did not write. The base compose supplies `CORS_ORIGINS` to all
-three Python services — `migrate`, `app` and `rq-worker` — so the refusal surfaces on
-any of them, including the two that do not serve HTTP. A CORS-settings error on
-`migrate` or `rq-worker` means the *setting* is wrong, not that the service needs
-origins.
+four Python services — `migrate`, `app`, `rq-worker` and `queue-metrics` — so the
+refusal surfaces on any of them, including the three that do not serve HTTP. A
+CORS-settings error on `migrate`, `rq-worker` or `queue-metrics` means the
+*setting* is wrong, not that the service needs origins.
 
 > **`docker/.env.production.example` ships `CORS_ORIGINS` commented out.** It
 > previously shipped `CORS_ORIGINS='["https://your-domain.com"]'`, which was itself
