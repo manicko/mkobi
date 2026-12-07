@@ -1259,6 +1259,55 @@ def _empty_selection_detail(skipped_graph_names: list[str]) -> str:
     )
 
 
+# Upper bound on chart names embedded in an APPEND measure-contract refusal.
+# ``graphs.name`` is ``String(255)`` and the durable column
+# ``processing_logs.detail`` is ``String(1000)``, so the list is bounded here and
+# the composed detail is capped again below.
+_MAX_MEASURE_CONTRACT_CHART_NAMES = 10
+
+
+def _measure_contract_detail(affected_chart_names: list[str]) -> str:
+    """Build the refusal detail for an APPEND with an incompatible measure set.
+
+    The stored rows of the named charts carry measure keys that the configured
+    metrics and aggregation function would no longer produce, so appending would
+    leave those charts serving two measure-name vocabularies at once. Only an
+    explicit full OVERWRITE from complete inputs replaces those keys, which is
+    what this detail tells the operator to do.
+
+    The detail is deterministic (chart names sorted) and bounded: at most
+    ``_MAX_MEASURE_CONTRACT_CHART_NAMES`` chart names are listed, and the whole
+    sentence is truncated to ``processing_logs.detail`` so it always fits the
+    durable column. It carries identifiers only -- never a measure value, row
+    payload, or file content.
+
+    Args:
+        affected_chart_names: Names of the charts whose stored measure keys do
+            not match the configuration.
+
+    Returns:
+        A bounded, human-readable detail naming the affected charts and the
+        repair.
+    """
+    ordered = sorted(affected_chart_names)
+    shown = ordered[:_MAX_MEASURE_CONTRACT_CHART_NAMES]
+    names = ", ".join(f"'{name}'" for name in shown)
+    remaining = len(ordered) - len(shown)
+    if remaining > 0:
+        names = f"{names}, and {remaining} more"
+    detail = (
+        f"Append refused: the stored measures of chart(s) {names} do not match "
+        "the configured metrics and aggregation function. Upload the complete "
+        "data set with an explicit full OVERWRITE to rebuild these charts."
+    )
+    if len(detail) > PROCESSING_LOG_DETAIL_MAX_LENGTH:
+        return (
+            detail[: PROCESSING_LOG_DETAIL_MAX_LENGTH - len(_TRUNCATION_MARKER)]
+            + _TRUNCATION_MARKER
+        )
+    return detail
+
+
 async def _store_aggregates(
     df: pl.DataFrame,
     dashboard_id: UUID,
@@ -1284,6 +1333,14 @@ async def _store_aggregates(
     vocabulary and the caller's terminal ``COMPLETED`` share the caller's
     transaction, so any failure rolls all three back together.
 
+    APPEND additionally enforces a measure-key contract (DP-212): because an
+    APPEND only upserts the rows for the incoming dimension keys, a chart whose
+    metric set or aggregation function changed would keep serving its old
+    measure names on every untouched row. Every stored row of every affected
+    chart is therefore compared with the expected key set before anything is
+    written, and a mismatch refuses the run with ``VALIDATION_ERROR``. OVERWRITE
+    replaces the rows outright, so it is not checked.
+
     Args:
         df: Processed DataFrame.
         dashboard_id: Dashboard ID.
@@ -1307,15 +1364,20 @@ async def _store_aggregates(
             dashboard graphs (an empty selection), the dashboard has no graphs at
             all (a graph-less dashboard), or a declared graph dimension/metric is
             absent from the transformed frame. All shapes fail with
-            ``ErrorCode.PROCESSING_EMPTY_SELECTION``. The run is failed before
+            ``ErrorCode.PROCESSING_EMPTY_SELECTION``. An APPEND whose stored
+            measure keys differ from the configured ones fails with
+            ``ErrorCode.VALIDATION_ERROR`` instead. Every shape fails before
             either clear, so the previous aggregate rows and filter values are
             preserved rather than silently mixed with an empty rebuild.
     """
     from mkobi.data.storage.manager import StorageManager
-    from mkobi.models.enums import AggregationFunctionEnum, UploadMode
+    from mkobi.models.enums import UploadMode
     from mkobi.models.graph import GraphRead
     from mkobi.models.filters import FilterRead
-    from mkobi.services.aggregation_service import AggregationService
+    from mkobi.services.aggregation_service import (
+        AggregationService,
+        _resolve_metric_agg,
+    )
     from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
 
     from mkobi.services.managed_dashboard_guard import (
@@ -1391,11 +1453,18 @@ async def _store_aggregates(
     # ``or "sum"`` (not ``.get(k, "sum")``): dict(model) emits EVERY declared
     # field, so an unset metric_agg arrives as a PRESENT key carrying ``None``;
     # ``.get``'s default applies only to an ABSENT key, so a present ``None``
-    # would reach ``AggregationFunctionEnum(str(None).strip().lower())`` and
-    # raise (DP-101). Truthiness also normalizes an empty-string value.
-    metric_agg = (processing_config_dict or {}).get("metric_agg") or "sum"
-    if not isinstance(metric_agg, AggregationFunctionEnum):
-        metric_agg = AggregationFunctionEnum(str(metric_agg).strip().lower())
+    # would reach the normalizer as ``str(None).strip().lower()`` and raise
+    # (DP-101). Truthiness also normalizes an empty-string value.
+    #
+    # The normalizer is the aggregation service's own module-level
+    # ``_resolve_metric_agg`` (the symbol the plan calls
+    # ``AggregationService._resolve_metric_agg``), not a second inline
+    # ``AggregationFunctionEnum(...)``: the measure keys derived below and the
+    # measure columns ``aggregate_for_dashboard`` writes must be spelled from one
+    # resolved enum, or the APPEND contract would compare against a vocabulary
+    # the writer never emits (DP-212, QLT-009).
+    raw_metric_agg = (processing_config_dict or {}).get("metric_agg") or "sum"
+    metric_agg = _resolve_metric_agg(raw_metric_agg)
 
     # Use AggregationService for per-chart GROUP BY aggregation
     agg_service = AggregationService()
@@ -1443,6 +1512,53 @@ async def _store_aggregates(
 
     manager = StorageManager(db_session)
     clear_old = (mode == UploadMode.OVERWRITE)
+
+    # --- APPEND measure-key contract (DP-212) --------------------------------
+    # An APPEND upserts only the rows for the incoming dimension keys and leaves
+    # every other stored row of the chart untouched, so a metric addition, a
+    # metric removal, or an aggregation-function change would leave one chart
+    # serving two incompatible measure-name vocabularies. The check therefore
+    # runs in APPEND only, sits AFTER the empty-selection guard and BEFORE both
+    # writes, and covers every stored row of every affected chart -- not just the
+    # rows the incoming dimensions would touch. OVERWRITE replaces the rows
+    # outright and is never checked.
+    if not clear_old:
+        # Expected keys per affected chart. The writer emits one
+        # ``f"{metric}_{agg_name}"`` column per declared metric and drops
+        # ``_``-prefixed helper aliases from the stored record, so this mirrors
+        # exactly what a successful append would store. Computed metrics
+        # (yoy/share/custom) are declared graph metrics and are covered by the
+        # same formula.
+        expected_by_graph: dict[UUID, set[str]] = {
+            graph.id: {
+                key
+                for key in (
+                    f"{metric}_{metric_agg.value}" for metric in graph.metrics
+                )
+                if not key.startswith("_")
+            }
+            for graph in graph_reads
+        }
+        mismatched_graph_ids = await manager.find_measure_key_mismatches(
+            dashboard_id, expected_by_graph
+        )
+        if mismatched_graph_ids:
+            names_by_id = {graph.id: graph.name for graph in graph_reads}
+            affected_names = sorted(
+                names_by_id[graph_id] for graph_id in mismatched_graph_ids
+            )
+            logger.error(
+                "APPEND refused: stored measures do not match the configuration, "
+                "graphs=%s, dashboard_id=%s, task_id=%s",
+                affected_names,
+                dashboard_id,
+                task_id,
+            )
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail=_measure_contract_detail(affected_names),
+            )
+
     processed = await manager.save_aggregates(
         dashboard_id=dashboard_id,
         aggregates=aggregates,

@@ -2419,6 +2419,14 @@ class TestStoreAggregates:
             # The APPEND filter-value rebuild reads per-key distinct values
             # through this manager method (DP-109), not ``get_aggregates``.
             mock_manager_instance.get_distinct_dim_values = AsyncMock(return_value={})
+            # The APPEND measure-key contract probes the stored rows of every
+            # affected chart before writing (DP-212). This mocked graph declares
+            # no metrics, so the expected set is empty and any stored row would be
+            # refused; stub the probe as "no stored rows". The probe's own
+            # behaviour is covered by the DB-backed cases below.
+            mock_manager_instance.find_measure_key_mismatches = AsyncMock(
+                return_value=[]
+            )
             mock_storage.return_value = mock_manager_instance
 
             mock_repo_instance = AsyncMock()
@@ -2450,6 +2458,16 @@ class TestStoreAggregates:
 
             # Verify filter values are cleared in append mode (idempotent rebuild per SPEC.md)
             mock_repo_instance.clear_dashboard_values.assert_called_once()
+
+            # The measure-key contract is derived from the graph's DECLARED
+            # metrics (here none) and the resolved aggregation, and is compared
+            # against the dashboard's stored rows before anything is written.
+            probe_args = mock_manager_instance.find_measure_key_mismatches.call_args
+            assert probe_args is not None, "APPEND must probe the stored measure keys"
+            assert probe_args[0][0] == dashboard_id
+            assert probe_args[0][1] == {mock_graph.id: set()}, (
+                "expected keys must come from the declared graph metrics"
+            )
 
     async def test_store_aggregates_reads_metric_agg_from_producer_shape(
         self, mock_session
@@ -2692,6 +2710,12 @@ class TestConcurrentAppendUploads:
             mock_manager_instance = AsyncMock()
             mock_manager_instance.save_aggregates = AsyncMock(return_value=1)
             mock_manager_instance.get_distinct_dim_values = AsyncMock(return_value={})
+            # APPEND probes each affected chart's stored measure keys first
+            # (DP-212); these mocked graphs declare no metrics, so stub "no
+            # stored rows" and assert the probe once below.
+            mock_manager_instance.find_measure_key_mismatches = AsyncMock(
+                return_value=[]
+            )
             mock_storage.return_value = mock_manager_instance
 
             mock_repo_instance = AsyncMock()
@@ -2729,6 +2753,11 @@ class TestConcurrentAppendUploads:
             assert mock_manager_instance.save_aggregates.call_count == 2
             for call in mock_manager_instance.save_aggregates.call_args_list:
                 assert call[1]["clear_old"] is False, "APPEND mode should use clear_old=False"
+
+            # Each APPEND run consulted the stored measure keys before writing.
+            assert mock_manager_instance.find_measure_key_mismatches.call_count == 2, (
+                "every APPEND run must probe the stored measure keys"
+            )
 
     async def test_concurrent_append_uploads_data_integrity(
         self, mock_session
@@ -2802,6 +2831,13 @@ class TestConcurrentAppendUploads:
             # through this manager method (DP-109), not ``get_aggregates``.
             mock_manager_instance.get_distinct_dim_values = AsyncMock(
                 return_value={"category": ["A", "B"]}
+            )
+            # APPEND probes each affected chart's stored measure keys before
+            # writing (DP-212). These mocked graphs declare no metrics, so the
+            # probe is stubbed "no stored rows" -- the contract itself is covered
+            # by the DB-backed cases below.
+            mock_manager_instance.find_measure_key_mismatches = AsyncMock(
+                return_value=[]
             )
             mock_storage.return_value = mock_manager_instance
 
@@ -3423,6 +3459,541 @@ class TestFilterVocabularyRebuild:
             db=async_db_session,
         )
         assert values == ["Alpha"], "the option mutations must be rolled back too"
+
+
+# --- DP-212: the APPEND measure-key contract ---
+
+
+@pytest.mark.asyncio
+class TestAppendMeasureContract:
+    """DP-212: APPEND refuses an incompatible stored measure-key set.
+
+    An APPEND upserts only the rows for the incoming dimension keys, so a metric
+    addition, a metric removal or an aggregation-function change would leave
+    every row it does not touch serving measure names the configuration no longer
+    produces. Every stored row of every affected chart is compared with the
+    expected key set before anything is written; only an explicit full OVERWRITE
+    from complete inputs replaces the keys.
+    """
+
+    @staticmethod
+    async def _create_dashboard(
+        async_db_session,
+        graph_names,
+        *,
+        metrics,
+        dimensions=("category",),
+    ):
+        """Create a dashboard and one chart per name; return ``(dashboard, graphs)``."""
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import GraphType
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"measure_contract_{uuid4().hex[:8]}",
+            description="append measure contract",
+        )
+        graphs = [
+            await GraphRepository().create(
+                db=async_db_session,
+                dashboard_id=dashboard.id,
+                name=name,
+                type=GraphType.TABLE,
+                config={},
+                dimensions=list(dimensions),
+                metrics=list(metrics),
+            )
+            for name in graph_names
+        ]
+        await async_db_session.commit()
+        return dashboard, graphs
+
+    @staticmethod
+    async def _seed_row(async_db_session, dashboard_id, graph_id, dims, metrics):
+        """Insert one stored aggregate row directly, bypassing the service."""
+        from mkobi.db.models.aggregated_data import AggregatedData
+
+        async_db_session.add(
+            AggregatedData(
+                dashboard_id=dashboard_id,
+                graph_id=graph_id,
+                dims=dims,
+                metrics=metrics,
+            )
+        )
+        await async_db_session.commit()
+
+    @staticmethod
+    async def _stored_rows(async_db_session, dashboard_id):
+        """Read the stored ``(dims, metrics)`` pairs, normalised for comparison."""
+        from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+
+        result = await async_db_session.execute(
+            select(AggregatedData).where(
+                AggregatedData.dashboard_id == dashboard_id
+            )
+        )
+        return sorted(
+            (tuple(sorted(row.dims.items())), tuple(sorted(row.metrics.items())))
+            for row in result.scalars().all()
+        )
+
+    @staticmethod
+    async def _seed_option_value(async_db_session, dashboard_id, value="Legacy"):
+        """Store one filter option value that a clear would wipe."""
+        from mkobi.db.repositories.dashboard_filter_values_repo import (
+            DashboardFilterValuesRepository,
+        )
+
+        await DashboardFilterValuesRepository().save_filter_values(
+            dashboard_id, "category", [value], async_db_session
+        )
+        await async_db_session.commit()
+
+    @staticmethod
+    async def _option_values(async_db_session, dashboard_id):
+        """Read the dashboard's stored ``category`` option values."""
+        from mkobi.db.repositories.dashboard_filter_values_repo import (
+            DashboardFilterValuesRepository,
+        )
+
+        return await DashboardFilterValuesRepository().get_filter_values(
+            dashboard_id=dashboard_id,
+            filter_name="category",
+            db=async_db_session,
+        )
+
+    async def test_append_after_metric_agg_change_does_not_mix_measure_names(
+        self, async_db_session
+    ):
+        """An aggregation-function change is refused before any mutation.
+
+        The stored rows carry ``sales_sum``; the configured ``mean`` would emit
+        ``sales_mean`` on the incoming rows only, leaving one chart with two
+        measure-name vocabularies. The refusal names the chart, directs the
+        operator to a full OVERWRITE, and leaves both the aggregate rows and the
+        filter options exactly as they were.
+        """
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales"]
+        )
+        await _store_aggregates(
+            df=pl.DataFrame({"category": ["A", "B"], "sales": [10, 20]}),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="overwrite",
+            db_session=async_db_session,
+        )
+        await self._seed_option_value(async_db_session, dashboard.id)
+        stored_before = await self._stored_rows(async_db_session, dashboard.id)
+        assert stored_before == [
+            ((("category", "A"),), (("sales_sum", 10),)),
+            ((("category", "B"),), (("sales_sum", 20),)),
+        ]
+
+        with pytest.raises(AppException) as exc_info:
+            await _store_aggregates(
+                df=pl.DataFrame({"category": ["A"], "sales": [30]}),
+                dashboard_id=dashboard.id,
+                task_id=str(uuid4()),
+                mode="append",
+                db_session=async_db_session,
+                processing_config_dict={"metric_agg": "mean"},
+            )
+
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert "Revenue" in exc_info.value.detail
+        assert "OVERWRITE" in exc_info.value.detail
+
+        # No aggregate row changed and no option value was cleared.
+        assert await self._stored_rows(async_db_session, dashboard.id) == stored_before
+        assert await self._option_values(async_db_session, dashboard.id) == ["Legacy"]
+
+    async def test_append_after_metric_addition_is_refused(self, async_db_session):
+        """Adding a metric makes every stored row incompatible."""
+        from mkobi.db.repositories.graph_repo import GraphRepository
+
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales"]
+        )
+        await _store_aggregates(
+            df=pl.DataFrame({"category": ["A"], "sales": [10]}),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="overwrite",
+            db_session=async_db_session,
+        )
+        stored_before = await self._stored_rows(async_db_session, dashboard.id)
+
+        # The chart gains a second metric: the stored row has no ``profit_sum``.
+        await GraphRepository().update(
+            id=graph.id, db=async_db_session, metrics=["sales", "profit"]
+        )
+        await async_db_session.commit()
+
+        with pytest.raises(AppException) as exc_info:
+            await _store_aggregates(
+                df=pl.DataFrame(
+                    {"category": ["B"], "sales": [5], "profit": [1]}
+                ),
+                dashboard_id=dashboard.id,
+                task_id=str(uuid4()),
+                mode="append",
+                db_session=async_db_session,
+            )
+
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert "Revenue" in exc_info.value.detail
+        assert await self._stored_rows(async_db_session, dashboard.id) == stored_before
+
+    async def test_append_after_metric_removal_is_refused(self, async_db_session):
+        """Removing a metric leaves an orphaned measure key on every stored row."""
+        from mkobi.db.repositories.graph_repo import GraphRepository
+
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales", "profit"]
+        )
+        await _store_aggregates(
+            df=pl.DataFrame(
+                {"category": ["A"], "sales": [10], "profit": [1]}
+            ),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="overwrite",
+            db_session=async_db_session,
+        )
+        stored_before = await self._stored_rows(async_db_session, dashboard.id)
+
+        await GraphRepository().update(
+            id=graph.id, db=async_db_session, metrics=["sales"]
+        )
+        await async_db_session.commit()
+
+        with pytest.raises(AppException) as exc_info:
+            await _store_aggregates(
+                df=pl.DataFrame({"category": ["B"], "sales": [5]}),
+                dashboard_id=dashboard.id,
+                task_id=str(uuid4()),
+                mode="append",
+                db_session=async_db_session,
+            )
+
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert "Revenue" in exc_info.value.detail
+        assert await self._stored_rows(async_db_session, dashboard.id) == stored_before
+
+    async def test_append_is_refused_when_the_union_of_mixed_rows_would_match(
+        self, async_db_session
+    ):
+        """Per-row comparison: a matching union of mixed rows is still refused."""
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales", "profit"]
+        )
+        # Row A carries both measures, row B only one. The union of the stored
+        # keys equals the expected set, so only a per-row comparison refuses.
+        await self._seed_row(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"category": "A"},
+            {"sales_sum": 1, "profit_sum": 2},
+        )
+        await self._seed_row(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"category": "B"},
+            {"sales_sum": 3},
+        )
+        stored_before = await self._stored_rows(async_db_session, dashboard.id)
+
+        with pytest.raises(AppException) as exc_info:
+            await _store_aggregates(
+                df=pl.DataFrame({"category": ["C"], "sales": [4], "profit": [5]}),
+                dashboard_id=dashboard.id,
+                task_id=str(uuid4()),
+                mode="append",
+                db_session=async_db_session,
+            )
+
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert "Revenue" in exc_info.value.detail
+        assert await self._stored_rows(async_db_session, dashboard.id) == stored_before
+
+    async def test_initial_append_on_a_chart_with_no_stored_rows_succeeds(
+        self, async_db_session
+    ):
+        """A chart with no stored row is not a mismatch: the first append lands."""
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales"]
+        )
+
+        processed = await _store_aggregates(
+            df=pl.DataFrame({"category": ["A", "B"], "sales": [10, 20]}),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="append",
+            db_session=async_db_session,
+        )
+
+        assert processed == 2
+        assert await self._stored_rows(async_db_session, dashboard.id) == [
+            ((("category", "A"),), (("sales_sum", 10),)),
+            ((("category", "B"),), (("sales_sum", 20),)),
+        ]
+
+    async def test_append_with_the_same_keys_in_a_different_order_succeeds(
+        self, async_db_session
+    ):
+        """Key order alone is not a change; the managed coverage key is excluded."""
+        from mkobi.models.ingestion_batch import COVERAGE_KEY
+
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales", "profit"]
+        )
+        # The same key set, stored in a different order and beside the managed
+        # coverage key that publication bookkeeping adds.
+        await self._seed_row(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"category": "A"},
+            {"profit_sum": 2, COVERAGE_KEY: 1, "sales_sum": 1},
+        )
+
+        processed = await _store_aggregates(
+            df=pl.DataFrame({"category": ["B"], "sales": [3], "profit": [4]}),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="append",
+            db_session=async_db_session,
+        )
+
+        assert processed == 1
+        keys_by_dim = {
+            dims[0][1]: {key for key, _ in metrics}
+            for dims, metrics in await self._stored_rows(
+                async_db_session, dashboard.id
+            )
+        }
+        assert keys_by_dim == {
+            "A": {"profit_sum", "sales_sum", COVERAGE_KEY},
+            "B": {"profit_sum", "sales_sum"},
+        }
+
+    @pytest.mark.parametrize(
+        "case", ["coverage-key-only", "empty-metrics"]
+    )
+    async def test_stored_row_without_measures_is_refused(
+        self, async_db_session, case
+    ):
+        """A stored row with no measure key is a mismatch, not "no stored rows"."""
+        from mkobi.models.ingestion_batch import COVERAGE_KEY
+
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales"]
+        )
+        stored_metrics = {COVERAGE_KEY: 1} if case == "coverage-key-only" else {}
+        await self._seed_row(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"category": "A"},
+            stored_metrics,
+        )
+
+        with pytest.raises(AppException) as exc_info:
+            await _store_aggregates(
+                df=pl.DataFrame({"category": ["B"], "sales": [5]}),
+                dashboard_id=dashboard.id,
+                task_id=str(uuid4()),
+                mode="append",
+                db_session=async_db_session,
+            )
+
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR, case
+        assert "Revenue" in exc_info.value.detail
+        assert "OVERWRITE" in exc_info.value.detail
+
+    async def test_multiple_affected_charts_are_named_deterministically(
+        self, async_db_session
+    ):
+        """Every affected chart is named, bounded, and sorted by name."""
+        dashboard, graphs = await self._create_dashboard(
+            async_db_session, ["Zulu", "Mike", "Alpha"], metrics=["sales"]
+        )
+        for index, graph in enumerate(graphs):
+            # Each stored row lacks the ``profit_sum`` key the chart now declares.
+            await self._seed_row(
+                async_db_session,
+                dashboard.id,
+                graph.id,
+                {"category": f"cat{index}"},
+                {"sales_sum": index},
+            )
+
+        from mkobi.db.repositories.graph_repo import GraphRepository
+
+        for graph in graphs:
+            await GraphRepository().update(
+                id=graph.id, db=async_db_session, metrics=["sales", "profit"]
+            )
+        await async_db_session.commit()
+
+        with pytest.raises(AppException) as exc_info:
+            await _store_aggregates(
+                df=pl.DataFrame({"category": ["Z"], "sales": [1], "profit": [2]}),
+                dashboard_id=dashboard.id,
+                task_id=str(uuid4()),
+                mode="append",
+                db_session=async_db_session,
+            )
+
+        detail = exc_info.value.detail
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert all(name in detail for name in ("'Alpha'", "'Mike'", "'Zulu'")), detail
+        assert detail.index("'Alpha'") < detail.index("'Mike'") < detail.index("'Zulu'"), (
+            "affected charts must be named in a deterministic (sorted) order"
+        )
+
+    async def test_full_overwrite_replaces_keys_then_same_contract_appends_preserve(
+        self, async_db_session
+    ):
+        """OVERWRITE repairs the keys; later same-contract appends leave rows alone."""
+        from mkobi.db.repositories.graph_repo import GraphRepository
+
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales"]
+        )
+        await _store_aggregates(
+            df=pl.DataFrame({"category": ["A"], "sales": [10]}),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="overwrite",
+            db_session=async_db_session,
+        )
+        await GraphRepository().update(
+            id=graph.id, db=async_db_session, metrics=["sales", "profit"]
+        )
+        await async_db_session.commit()
+
+        # The operator's repair: a full OVERWRITE from complete inputs.
+        repaired = await _store_aggregates(
+            df=pl.DataFrame(
+                {"category": ["A", "B"], "sales": [10, 20], "profit": [1, 2]}
+            ),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="overwrite",
+            db_session=async_db_session,
+        )
+        assert repaired == 2
+        assert await self._stored_rows(async_db_session, dashboard.id) == [
+            (
+                (("category", "A"),),
+                (("profit_sum", 1), ("sales_sum", 10)),
+            ),
+            (
+                (("category", "B"),),
+                (("profit_sum", 2), ("sales_sum", 20)),
+            ),
+        ]
+
+        # A same-contract append adds its own row and leaves A and B untouched.
+        appended = await _store_aggregates(
+            df=pl.DataFrame({"category": ["C"], "sales": [30], "profit": [3]}),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="append",
+            db_session=async_db_session,
+        )
+        assert appended == 1
+        assert await self._stored_rows(async_db_session, dashboard.id) == [
+            (
+                (("category", "A"),),
+                (("profit_sum", 1), ("sales_sum", 10)),
+            ),
+            (
+                (("category", "B"),),
+                (("profit_sum", 2), ("sales_sum", 20)),
+            ),
+            (
+                (("category", "C"),),
+                (("profit_sum", 3), ("sales_sum", 30)),
+            ),
+        ]
+
+    async def test_overwrite_never_probes_the_stored_measures(
+        self, async_db_session
+    ):
+        """OVERWRITE replaces the rows outright, so the APPEND probe never runs."""
+        from mkobi.data.storage.manager import StorageManager
+
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales"]
+        )
+        await self._seed_row(
+            async_db_session, dashboard.id, graph.id, {}, {"legacy": 1}
+        )
+
+        with patch.object(
+            StorageManager,
+            "find_measure_key_mismatches",
+            AsyncMock(side_effect=AssertionError("OVERWRITE must not probe")),
+        ):
+            processed = await _store_aggregates(
+                df=pl.DataFrame({"category": ["A"], "sales": [10]}),
+                dashboard_id=dashboard.id,
+                task_id=str(uuid4()),
+                mode="overwrite",
+                db_session=async_db_session,
+            )
+
+        assert processed == 1
+        assert await self._stored_rows(async_db_session, dashboard.id) == [
+            ((("category", "A"),), (("sales_sum", 10),)),
+        ]
+
+    async def test_published_measure_keys_match_the_declared_metrics(
+        self, async_db_session
+    ):
+        """The chart API serves exactly the declared measure keys, no coverage key."""
+        from mkobi.db.repositories.aggregated_data_repo import (
+            AggregatedDataRepository,
+        )
+        from mkobi.models.ingestion_batch import COVERAGE_KEY
+
+        dashboard, (graph,) = await self._create_dashboard(
+            async_db_session, ["Revenue"], metrics=["sales", "profit"]
+        )
+        await self._seed_row(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"category": "A"},
+            {"profit_sum": 2, COVERAGE_KEY: 1, "sales_sum": 1},
+        )
+        await _store_aggregates(
+            df=pl.DataFrame({"category": ["B"], "sales": [3], "profit": [4]}),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="append",
+            db_session=async_db_session,
+        )
+
+        rows = await AggregatedDataRepository().get_by_graph_id(
+            graph_id=graph.id, db=async_db_session
+        )
+        published_keys = {
+            key
+            for row in rows
+            for key in row.metrics
+            if key != COVERAGE_KEY
+        }
+        assert published_keys == {"profit_sum", "sales_sum"}
 
 
 # --- DP-004 empty-selection guard ---

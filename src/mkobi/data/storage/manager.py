@@ -26,15 +26,26 @@ from __future__ import annotations
 import logging
 import math
 import warnings
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import and_, bindparam, column, delete, func, select, text
+from sqlalchemy import (
+    Text,
+    and_,
+    bindparam,
+    column,
+    delete,
+    func,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.dialects.postgresql import insert
 
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.models.enums import UploadMode
+from mkobi.models.ingestion_batch import COVERAGE_KEY
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -159,6 +170,40 @@ def _canonicalize_dims_value(value: Any) -> Any:
     if isinstance(value, list):
         return [_canonicalize_dims_value(item) for item in value]
     return _canonicalize_dim_scalar(value)
+
+
+# Per-row stored measure-key subquery behind the APPEND contract probe (DP-212).
+# ``jsonb_object_keys`` enumerates one row's stored measure names and the managed
+# coverage key is dropped: it is publication bookkeeping, not a measure, and a
+# naive key-set comparison would refuse every append on a dashboard that a
+# managed batch has ever published to. ``coalesce`` maps "no remaining key" --
+# an empty ``metrics`` object, or one holding only the coverage key -- onto an
+# empty array, so a stored row with no measure still takes part in the
+# comparison instead of disappearing from it.
+_STORED_MEASURE_KEYS_SQL = (
+    "SELECT coalesce(jsonb_agg(measure_key), '[]'::jsonb) AS measure_keys "
+    "FROM jsonb_object_keys(aggregated_data.metrics) AS measure_key "
+    "WHERE measure_key <> :coverage_key"
+)
+
+# The APPEND contract probe. Containment is tested in BOTH directions (``@>``
+# and ``<@``) over JSONB arrays, so the comparison is set equality and never
+# depends on key order or collation. ``LIMIT 1`` makes it an existence probe on
+# the ``(dashboard_id, graph_id)`` index: a refusal stops at the first offending
+# row and no row payload is read into Python. A graph with no stored row matches
+# nothing at all, which is what keeps an initial append allowed.
+_MEASURE_KEY_MISMATCH_PROBE_SQL = " ".join(
+    (
+        "SELECT 1 FROM aggregated_data, LATERAL (",
+        _STORED_MEASURE_KEYS_SQL,
+        ") AS stored",
+        "WHERE aggregated_data.dashboard_id = :dashboard_id",
+        "AND aggregated_data.graph_id = :graph_id",
+        "AND NOT (stored.measure_keys @> :expected_keys",
+        "AND stored.measure_keys <@ :expected_keys)",
+        "LIMIT 1",
+    )
+)
 
 
 class StorageManager:
@@ -448,6 +493,79 @@ class StorageManager:
         )
 
         return values_by_key
+
+    async def find_measure_key_mismatches(
+        self,
+        dashboard_id: UUID,
+        expected_by_graph: Mapping[UUID, set[str]],
+    ) -> list[UUID]:
+        """Return the graphs whose stored measure keys differ from the expected set.
+
+        An APPEND upserts only the rows for the incoming dimension keys and
+        leaves every other row of the same graph untouched, so a chart whose
+        metric set or aggregation function changed would end up serving two
+        incompatible measure-name vocabularies from one graph (DP-212). The
+        caller therefore compares each affected chart's expected measure keys
+        with the stored measure keys of **every** row of that chart -- including
+        rows an append would not touch -- before it writes anything.
+
+        The comparison is per row, not over a union of keys: rows whose combined
+        key sets happen to equal the expectation (`{"a_sum", "b_sum"}` beside
+        `{"a_sum"}`) are still incompatible row by row, and a union would hide
+        exactly that.
+
+        Each probe is a bounded existence check: ``jsonb_object_keys`` of one
+        row's ``metrics`` (the managed coverage key excluded) is compared with
+        the expected set by containment in both directions, and ``LIMIT 1``
+        stops at the first offending row. No row payload is read into Python and
+        the check runs on the ``(dashboard_id, graph_id)`` index.
+
+        "No stored rows" and "stored rows with an empty key set" are different
+        answers: the first matches no row at all, so the graph is not reported
+        and an initial append is allowed; the second is a stored row whose
+        measures do not carry the expected keys, so it is reported.
+
+        Args:
+            dashboard_id: Dashboard owning the rows, scoping every probe.
+            expected_by_graph: Expected measure-key set per graph id. A graph id
+                absent from this mapping is not probed.
+
+        Returns:
+            The graph ids whose stored rows are incompatible, in the order the
+            mapping was given. Empty when every stored row matches.
+        """
+        probe = text(_MEASURE_KEY_MISMATCH_PROBE_SQL).bindparams(
+            bindparam("dashboard_id", type_=PG_UUID(as_uuid=True)),
+            bindparam("graph_id", type_=PG_UUID(as_uuid=True)),
+            bindparam("coverage_key", type_=Text),
+            bindparam("expected_keys", type_=JSONB),
+        )
+
+        mismatched: list[UUID] = []
+
+        for graph_id, expected_keys in expected_by_graph.items():
+            result = await self.db.execute(
+                probe,
+                {
+                    "dashboard_id": dashboard_id,
+                    "graph_id": graph_id,
+                    "coverage_key": COVERAGE_KEY,
+                    # A JSON array bound as JSONB: containment on arrays is
+                    # set containment, so the order of this list is irrelevant.
+                    "expected_keys": sorted(expected_keys),
+                },
+            )
+            if result.first() is not None:
+                mismatched.append(graph_id)
+
+        logger.debug(
+            "Measure-key contract checked: dashboard_id=%s, graphs=%d, mismatched=%d",
+            dashboard_id,
+            len(expected_by_graph),
+            len(mismatched),
+        )
+
+        return mismatched
 
     async def delete_by_graph(
         self,

@@ -1295,3 +1295,286 @@ class TestDistinctDimValues:
         assert bounded_values == full_values
         # The value set is exactly the non-null distinct values, once each.
         assert full_values["region"] == ["north", "south"]
+
+
+class TestFindMeasureKeyMismatches:
+    """DP-212: the bounded per-graph stored measure-key probe.
+
+    ``StorageManager.find_measure_key_mismatches`` compares each graph's stored
+    per-row measure keys -- the managed coverage key excluded -- with the
+    expected set, by set containment in both directions. It reports the graphs
+    whose rows are incompatible, stops at the first offending row of a graph, and
+    distinguishes "no stored rows" (allowed) from "stored rows with an empty key
+    set" (a mismatch).
+    """
+
+    @staticmethod
+    async def _make_dashboard(
+        async_db_session: AsyncSession, name: str
+    ) -> tuple[object, object]:
+        """Create a dashboard + graph pair; the graph is required by the FK."""
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=name,
+            description="measure key probe",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name=f"{name}_graph",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["region"],
+            metrics=["revenue"],
+        )
+        await async_db_session.commit()
+        return dashboard, graph
+
+    @staticmethod
+    async def _seed(
+        async_db_session: AsyncSession,
+        dashboard_id,
+        graph_id,
+        dims: dict,
+        metrics: dict,
+    ) -> None:
+        """Insert one stored aggregate row for the probe to read."""
+        async_db_session.add(
+            AggregatedData(
+                dashboard_id=dashboard_id,
+                graph_id=graph_id,
+                dims=dims,
+                metrics=metrics,
+            )
+        )
+        await async_db_session.commit()
+
+    async def test_no_stored_rows_is_not_a_mismatch(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A graph with no stored row at all allows an initial append."""
+        dashboard, graph = await self._make_dashboard(
+            async_db_session, "probe_no_rows"
+        )
+
+        mismatched = await manager.find_measure_key_mismatches(
+            dashboard.id, {graph.id: {"revenue_sum"}}
+        )
+
+        assert mismatched == []
+
+    async def test_matching_key_set_is_not_a_mismatch(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A stored row carrying exactly the expected keys matches."""
+        dashboard, graph = await self._make_dashboard(
+            async_db_session, "probe_matching"
+        )
+        await self._seed(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"region": "north"},
+            {"revenue_sum": 1},
+        )
+
+        mismatched = await manager.find_measure_key_mismatches(
+            dashboard.id, {graph.id: {"revenue_sum"}}
+        )
+
+        assert mismatched == []
+
+    async def test_key_order_does_not_affect_the_comparison(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """The same key set stored in another order still matches."""
+        dashboard, graph = await self._make_dashboard(
+            async_db_session, "probe_key_order"
+        )
+        await self._seed(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"region": "north"},
+            {"profit_sum": 2, "revenue_sum": 1},
+        )
+
+        mismatched = await manager.find_measure_key_mismatches(
+            dashboard.id, {graph.id: {"revenue_sum", "profit_sum"}}
+        )
+
+        assert mismatched == []
+
+    async def test_the_managed_coverage_key_is_excluded(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A published coverage key beside the measures is not a mismatch."""
+        from mkobi.models.ingestion_batch import COVERAGE_KEY
+
+        dashboard, graph = await self._make_dashboard(
+            async_db_session, "probe_coverage"
+        )
+        await self._seed(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"region": "north"},
+            {"revenue_sum": 1, COVERAGE_KEY: {"observed": 1}},
+        )
+
+        mismatched = await manager.find_measure_key_mismatches(
+            dashboard.id, {graph.id: {"revenue_sum"}}
+        )
+
+        assert mismatched == []
+
+    @pytest.mark.parametrize("case", ["coverage-key-only", "empty-metrics"])
+    async def test_stored_row_without_measures_is_a_mismatch(
+        self,
+        manager: StorageManager,
+        async_db_session: AsyncSession,
+        case: str,
+    ) -> None:
+        """A stored row whose only key is the coverage key mismatches a non-empty set.
+
+        This is the difference between "the graph has no rows yet" and "the graph
+        has a row that carries no measure": only the first allows an append.
+        """
+        from mkobi.models.ingestion_batch import COVERAGE_KEY
+
+        dashboard, graph = await self._make_dashboard(
+            async_db_session, f"probe_no_measures_{uuid4().hex[:6]}"
+        )
+        metrics = (
+            {COVERAGE_KEY: {"observed": 1}} if case == "coverage-key-only" else {}
+        )
+        await self._seed(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"region": "north"},
+            metrics,
+        )
+
+        mismatched = await manager.find_measure_key_mismatches(
+            dashboard.id, {graph.id: {"revenue_sum"}}
+        )
+
+        assert mismatched == [graph.id]
+
+    async def test_mixed_rows_whose_union_matches_are_a_mismatch(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """Per-row comparison: a matching union of mixed rows is still reported."""
+        dashboard, graph = await self._make_dashboard(
+            async_db_session, "probe_mixed_rows"
+        )
+        await self._seed(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"region": "north"},
+            {"revenue_sum": 1, "profit_sum": 2},
+        )
+        await self._seed(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"region": "south"},
+            {"revenue_sum": 3},
+        )
+
+        mismatched = await manager.find_measure_key_mismatches(
+            dashboard.id, {graph.id: {"revenue_sum", "profit_sum"}}
+        )
+
+        assert mismatched == [graph.id]
+
+    async def test_only_incompatible_graphs_are_reported(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A matching graph beside a mismatching one is not reported."""
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name="probe_two_graphs",
+            description="measure key probe",
+        )
+        graphs = [
+            await GraphRepository().create(
+                db=async_db_session,
+                dashboard_id=dashboard.id,
+                name=f"probe_two_graphs_{index}",
+                type=GraphType.TABLE,
+                config={},
+                dimensions=["region"],
+                metrics=["revenue"],
+            )
+            for index in (0, 1)
+        ]
+        await async_db_session.commit()
+        await self._seed(
+            async_db_session,
+            dashboard.id,
+            graphs[0].id,
+            {"region": "north"},
+            {"revenue_sum": 1},
+        )
+        await self._seed(
+            async_db_session,
+            dashboard.id,
+            graphs[1].id,
+            {"region": "north"},
+            {"revenue_mean": 1},
+        )
+
+        mismatched = await manager.find_measure_key_mismatches(
+            dashboard.id,
+            {graphs[0].id: {"revenue_sum"}, graphs[1].id: {"revenue_sum"}},
+        )
+
+        assert mismatched == [graphs[1].id]
+
+    async def test_an_empty_expected_set_mismatches_a_stored_row(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A chart that declares no metric no longer matches stored measures."""
+        dashboard, graph = await self._make_dashboard(
+            async_db_session, "probe_empty_expected"
+        )
+        await self._seed(
+            async_db_session,
+            dashboard.id,
+            graph.id,
+            {"region": "north"},
+            {"revenue_sum": 1},
+        )
+
+        mismatched = await manager.find_measure_key_mismatches(
+            dashboard.id, {graph.id: set()}
+        )
+
+        assert mismatched == [graph.id]
+
+    async def test_rows_of_another_dashboard_are_never_probed(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """The probe is scoped to the dashboard handed to it."""
+        owned, owned_graph = await self._make_dashboard(
+            async_db_session, "probe_scope_owned"
+        )
+        other, other_graph = await self._make_dashboard(
+            async_db_session, "probe_scope_other"
+        )
+        await self._seed(
+            async_db_session,
+            other.id,
+            other_graph.id,
+            {"region": "north"},
+            {"revenue_mean": 1},
+        )
+
+        mismatched = await manager.find_measure_key_mismatches(
+            owned.id, {owned_graph.id: {"revenue_sum"}}
+        )
+
+        assert mismatched == []
