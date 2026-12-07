@@ -166,6 +166,9 @@ from this document.
 | `upload.allowed_extensions` | `UPLOAD__ALLOWED_EXTENSIONS` | operational | array<enum> | extension | `["csv.gz", "csv"]` | — | public | service | app |
 | `upload.lazy_threshold_mb` | `UPLOAD__LAZY_THRESHOLD_MB` | operational | number | MiB | `10.0` | — | operator | service | rq-worker |
 | `upload.max_file_size_mb` | `UPLOAD__MAX_FILE_SIZE_MB` | operational | integer | MiB | `100` | 1..MAX_UPLOAD_SIZE_MB MiB (derived from CsvLoaderLimit.MAX_FILE_BYTES); enforced by validate_max_file_size_mb | operator | service | app, rq-worker |
+| `upload.spool_capacity_bytes` | `UPLOAD__SPOOL_CAPACITY_BYTES` | operational | integer | bytes | `268435456` | >= spool_parser_slots x (max_file_size_mb MiB + MULTIPART_PART_OVERHEAD_BYTES); checked by validate_spool_capacity when a spool i… | operator | service | app |
+| `upload.spool_dir` | `UPLOAD__SPOOL_DIR` | infrastructure | string (optional) | path | `null` | — | operator | service | app |
+| `upload.spool_parser_slots` | `UPLOAD__SPOOL_PARSER_SLOTS` | operational | integer | slots | `2` | >= 1 | operator | service | app |
 | `upload.temp_dir` | `UPLOAD__TEMP_DIR` | infrastructure | string | path | derived: `platformdirs.user_data_dir('mkobi', 'ZOO')/tmp_uploads` | — | operator | service | app, migrate, rq-worker |
 <!-- END GENERATED: configuration-catalog -->
 
@@ -256,6 +259,9 @@ relation so a reader does not have to find it.
 | `upload.allowed_extensions` | `Settings.allowed_file_types` | `services/file_processing.py`, `utils/file_utils.py` |
 | `upload.lazy_threshold_mb` | — | `data/loaders/loader.py` |
 | `upload.max_file_size_mb` | `Settings.max_file_size` | `services/data_service.py`, `workers/data_worker.py`, `workers/ingestion_batch_worker.py` |
+| `upload.spool_capacity_bytes` | `upload.spool_parser_slots`, `upload.max_file_size_mb` | — |
+| `upload.spool_dir` | `upload.spool_capacity_bytes` | — |
+| `upload.spool_parser_slots` | `upload.max_file_size_mb`, `upload.spool_capacity_bytes` | — |
 | `upload.temp_dir` | — | `services/file_cleanup.py`, `workers/ingestion_batch_worker.py` |
 <!-- END GENERATED: configuration-coherence -->
 

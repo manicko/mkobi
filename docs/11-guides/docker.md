@@ -986,12 +986,41 @@ deliberately not gated, so a stack can still be removed while `.env` is broken.
 
 ### Volume vs tmpfs for Data Directories
 
-`app_data` is used for `/app/data` rather than tmpfs mounts:
+`app_data` is used for `/app/data` rather than tmpfs mounts, with one deliberate
+exception: the multipart spool.
 
-- **tmpfs limitation:** tmpfs directories are owned by root, and the
-  application runs as `app` (uid 100, gid 101), which cannot write to them
-- **Solution:** the `app_data` named volume inherits the ownership set in the
-  Dockerfile (`chown -R app:app /app/data`)
+- **Why the volume for data:** the `app_data` named volume inherits the
+  ownership set in the Dockerfile (`chown -R app:app /app/data`), so the
+  non-root `app` process (uid 100, gid 101) can write it, and the worker reads
+  the same bytes from the same mount.
+- **Why not tmpfs for data:** a tmpfs is ephemeral and memory-backed, and a
+  worker in a different container cannot see the app's mount.
+
+#### Multipart spool tmpfs
+
+- **The mount:** `docker/docker-compose.yml` mounts a bounded tmpfs at
+  `/run/mkobi-upload-spool` and sets `TMPDIR` to it. It is a distinct path from
+  `/app/data/tmp_uploads`: a tmpfs over that path would mask the `app_data`
+  volume and hide the file the app admitted.
+- **Why it is not the artefact volume:** Starlette spills a multipart part that
+  outgrows its in-memory threshold to a temporary file. On `app_data` an
+  abandoned body would compete with the 50 GB artefact-and-log budget, so the
+  spool is isolated from the artefacts.
+- **Non-root writability:** tmpfs mounts are root-owned by default, so this one
+  carries `uid=100,gid=101,mode=0700` — the `app` user the Dockerfile creates —
+  plus `noexec,nosuid,nodev`, because the spool only ever holds request bytes.
+- **The cap:** `size=` is `${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}` (256 MiB).
+  `UPLOAD__SPOOL_DIR`, `UPLOAD__SPOOL_CAPACITY_BYTES` and
+  `UPLOAD__SPOOL_PARSER_SLOTS` (default 2) let `Settings` refuse at startup a
+  spool smaller than `slots x (UPLOAD__MAX_FILE_SIZE_MB + 1 MiB of multipart
+  framing)`, i.e. 202 MiB at the shipped 100 MiB per-file ceiling. Raise the
+  mount size and the capacity setting together. tmpfs pages are charged to the
+  container's memory cgroup, so the spool ceiling is inside the app's declared
+  memory limit rather than extra headroom.
+- **Parser limits arrive with plan 07:** the route-level concurrent-parser
+  guard and the streamed ASGI body ceiling are not implemented here. Today the
+  mount size is the only enforcement, so an oversized stream fails mid-request
+  with `ENOSPC` instead of an early `413`.
 
 ## Performance Tips
 

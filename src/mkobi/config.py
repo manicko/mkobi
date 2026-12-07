@@ -927,6 +927,39 @@ class AppSettings(BaseModel):
 # step if the loader bound ever changes. 1024 MiB (1 GiB) today.
 MAX_UPLOAD_SIZE_MB: Final[int] = CsvLoaderLimit.MAX_FILE_BYTES // (1024 * 1024)
 
+# --- Multipart spool ---------------------------------------------------------
+#
+# Starlette spills a multipart part that outgrows its in-memory threshold to a
+# temporary file, which resolves against ``TMPDIR``. The production app runs
+# with ``read_only: true``, so that spill target has to be a writable, bounded
+# mount: ``docker/docker-compose.yml`` mounts a 256 MiB tmpfs at
+# ``/run/mkobi-upload-spool`` and points ``TMPDIR`` at it. These settings are
+# the application side of the same envelope - the declared spool path, how many
+# multipart parsers may hold a spooled part at once, and the capacity the mount
+# provides. The spool is deliberately not the shared ``app_data`` volume: an
+# artefact volume that also absorbs request bodies couples upload admission to
+# artefact retention, and a full artefact disk would then fail uploads earlier.
+#
+# The validator below is deployment arithmetic, not a second mount definition:
+# it refuses a configuration whose declared spool cannot hold one part at the
+# per-file ceiling for every parser slot, plus the framing bytes that are not
+# file content.
+
+BYTES_PER_MIB: Final[int] = 1024 * 1024
+
+# Non-payload bytes reserved per in-flight part: MIME part headers, boundary
+# delimiters and the CRLF framing Starlette writes around each part. The
+# allowance is per slot, so it grows with the admitted concurrency.
+MULTIPART_PART_OVERHEAD_BYTES: Final[int] = BYTES_PER_MIB
+
+# Multipart parsers the production app admits concurrently. Plan 07 owns the
+# route-level guard that enforces this count; this setting only states the size.
+DEFAULT_MULTIPART_PARSER_SLOTS: Final[int] = 2
+
+# Size of the production spool mount (256 MiB). It is the tmpfs size declared
+# for the app service, so both sides of the capacity check stay visible.
+DEFAULT_MULTIPART_SPOOL_CAPACITY_BYTES: Final[int] = 256 * BYTES_PER_MIB
+
 
 class UploadSettings(BaseModel):
     """File upload settings."""
@@ -987,6 +1020,54 @@ class UploadSettings(BaseModel):
             "consumers": ("data/loaders/loader.py",),
         }),
     )
+    # The tmpfs an oversized multipart part is spooled into. Optional because
+    # only the API parses multipart bodies: the migrator, the worker and every
+    # test construct ``Settings`` without it, and an absent value must stay
+    # valid. It declares the mounted path; the app never creates the directory,
+    # because the mount belongs to the Compose service and the root filesystem
+    # is read-only.
+    spool_dir: str | None = Field(
+        default=None,
+        alias="spool_dir",
+        json_schema_extra=setting_field_metadata({
+            "classification": SettingClassification.INFRASTRUCTURE,
+            "unit": "path",
+            "dependencies": ("upload.spool_capacity_bytes",),
+        }),
+    )
+    # Stated here as the size the capacity check below is computed from. The
+    # route-level guard that refuses more concurrent parsers than this arrives
+    # with plan 07; nothing in this process enforces the count yet.
+    spool_parser_slots: int = Field(
+        default=DEFAULT_MULTIPART_PARSER_SLOTS,
+        ge=1,
+        alias="spool_parser_slots",
+        json_schema_extra=setting_field_metadata({
+            "unit": "slots",
+            "dependencies": (
+                "upload.max_file_size_mb",
+                "upload.spool_capacity_bytes",
+            ),
+            "valid_range": ">= 1",
+        }),
+    )
+    spool_capacity_bytes: int = Field(
+        default=DEFAULT_MULTIPART_SPOOL_CAPACITY_BYTES,
+        gt=0,
+        alias="spool_capacity_bytes",
+        json_schema_extra=setting_field_metadata({
+            "unit": "bytes",
+            "dependencies": (
+                "upload.spool_parser_slots",
+                "upload.max_file_size_mb",
+            ),
+            "valid_range": (
+                ">= spool_parser_slots x (max_file_size_mb MiB + "
+                "MULTIPART_PART_OVERHEAD_BYTES); checked by "
+                "validate_spool_capacity when a spool is declared"
+            ),
+        }),
+    )
 
     model_config = {
         "populate_by_name": True,
@@ -1031,6 +1112,40 @@ class UploadSettings(BaseModel):
                 f"{CsvLoaderLimit.MAX_FILE_BYTES} bytes"
             )
         return value
+
+    @model_validator(mode="after")
+    def validate_spool_capacity(self) -> "UploadSettings":
+        """Refuse a declared spool that cannot hold the parts it admits.
+
+        Every admitted part may spill one file at the per-file ceiling plus the
+        multipart framing around it, and ``spool_parser_slots`` parts may exist
+        at once. A spool smaller than that turns a large but legal upload into
+        an ``ENOSPC`` in the middle of a request, so the refusal happens at
+        startup where the mount size can be corrected. An unset spool is valid:
+        the migrator, the worker and the test harness never parse a multipart
+        body, and none of them mounts the production tmpfs.
+
+        Returns:
+            UploadSettings: The validated settings.
+
+        Raises:
+            ValueError: If a declared spool is smaller than the required bytes.
+        """
+        if self.spool_dir is None:
+            return self
+        required_bytes = self.spool_parser_slots * (
+            self.max_file_size_mb * BYTES_PER_MIB + MULTIPART_PART_OVERHEAD_BYTES
+        )
+        if self.spool_capacity_bytes < required_bytes:
+            raise ValueError(
+                f"UPLOAD__SPOOL_CAPACITY_BYTES must provide at least "
+                f"{required_bytes} bytes for {self.spool_parser_slots} parser "
+                f"slot(s) at the {self.max_file_size_mb} MiB per-file ceiling "
+                f"plus {MULTIPART_PART_OVERHEAD_BYTES} bytes of multipart "
+                f"overhead per slot: {self.spool_capacity_bytes} bytes is too "
+                f"small"
+            )
+        return self
 
 
 class ManagedBatchSettings(BaseModel):

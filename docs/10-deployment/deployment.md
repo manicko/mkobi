@@ -337,6 +337,13 @@ cannot express: the disk-backed `app_data` volume needs **at least 4 GiB free**
 (`minimum_free_bytes_before_live_run = 4294967296`). Nothing enforces this; it
 is an operator check.
 
+The overlay keeps the manifest's approved `infrastructure_overrides.api.tmpdir`
+(`/app/data/tmp_uploads`) as the app `TMPDIR`, so this profile spools request
+bodies onto the disk-backed volume its preflight already budgets. The base
+file's isolated spool tmpfs at `/run/mkobi-upload-spool` is still mounted and
+its startup capacity check still runs; only where the spooled file lands
+differs, and the overlay must not change that measured, approved value.
+
 The B07 deadline numbers appear in three places that must stay distinct:
 
 - **The sizing manifest is immutable.**
@@ -602,6 +609,39 @@ reaches a terminal state, and a hard kill leaves it to the stale-age sweep
 Processing logs are retained 90 days. The production `postgres_data` and
 `redis_data` volumes are the durability targets; the [Backup and Restore](#backup-and-restore)
 section below describes the paired artefacts and the rehearsed restore.
+
+#### Multipart spool and request-body temp files
+
+The `app` service runs with `read_only: true`. Its only writable paths are the
+`app_data` volume at `/app/data` and a bounded tmpfs at
+`/run/mkobi-upload-spool`, which the base file also exports as `TMPDIR`.
+Starlette spills a multipart part that outgrows its in-memory threshold to a
+temp file, and that file must not land on the artefact volume: an abandoned
+body would then compete with the 50 GB artefact-and-log budget. The mount is
+256 MiB (`size=${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}`), owned by the app
+uid/gid (`uid=100,gid=101,mode=0700`, plus `noexec,nosuid,nodev`) and is a
+**distinct path** from `UPLOAD__TEMP_DIR` (`/app/data/tmp_uploads`); a tmpfs
+mounted over that path would mask the volume.
+
+`UPLOAD__SPOOL_DIR` names the same path so the application can check the
+declared envelope at startup: `UPLOAD__SPOOL_CAPACITY_BYTES` must cover
+`UPLOAD__SPOOL_PARSER_SLOTS` (default `2`) parts at `UPLOAD__MAX_FILE_SIZE_MB`
+plus 1 MiB of multipart framing per slot — 202 MiB for the shipped 100 MiB
+per-file ceiling, inside the 256 MiB mount. Raise the mount size and the
+capacity setting together: raising `UPLOAD__MAX_FILE_SIZE_MB` alone fails
+startup with a message naming the required byte count. The spool is unset
+outside the app (the migrator, the worker and the test harness never parse a
+multipart body), and an unset spool is valid.
+
+tmpfs pages are charged to the container's memory cgroup, so the 256 MiB spool
+is part of the app's declared 1 GiB limit, not extra headroom: a filled spool
+leaves roughly 768 MiB for the process. Sizing that limit is a separate capacity
+decision; the spool's own ceiling is what keeps the worst case bounded.
+
+**Parser limits arrive with plan 07.** The route-level concurrent-parser guard
+and the streamed ASGI request-body ceiling belong to plan 07 and are not
+implemented here. Today the tmpfs size is the only enforcement, so an oversized
+stream fails mid-request with `ENOSPC` rather than an early `413`.
 
 ### Development broker: Redis 8.2
 

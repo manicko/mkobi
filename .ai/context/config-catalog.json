@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-06T19:05:08Z",
+  "generated_at": "2026-12-07T07:31:17Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -3141,6 +3141,114 @@
         ],
         "files": [
           "docker/docker-compose.b07.override.yml",
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "upload.spool_capacity_bytes",
+      "env": "UPLOAD__SPOOL_CAPACITY_BYTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "bytes",
+      "default": 268435456,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "gt": 0
+      },
+      "valid_range": ">= spool_parser_slots x (max_file_size_mb MiB + MULTIPART_PART_OVERHEAD_BYTES); checked by validate_spool_capacity when a spool is declared",
+      "visibility": "operator",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.spool_capacity_bytes",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "upload.spool_parser_slots",
+        "upload.max_file_size_mb"
+      ],
+      "consumers": [],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "upload.spool_dir",
+      "env": "UPLOAD__SPOOL_DIR",
+      "classification": "infrastructure",
+      "type": "string (optional)",
+      "unit": "path",
+      "default": null,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "\u2014",
+      "visibility": "operator",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.spool_dir",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "upload.spool_capacity_bytes"
+      ],
+      "consumers": [],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
+      "concept": "upload.spool_parser_slots",
+      "env": "UPLOAD__SPOOL_PARSER_SLOTS",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "slots",
+      "default": 2,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 1
+      },
+      "valid_range": ">= 1",
+      "visibility": "operator",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.spool_parser_slots",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "upload.max_file_size_mb",
+        "upload.spool_capacity_bytes"
+      ],
+      "consumers": [],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
           "docker/docker-compose.yml"
         ]
       }

@@ -807,6 +807,61 @@ class TestUploadSettings(TestSettingsBase):
         assert Path(resolved).is_absolute()
         assert not resolved.endswith("data/tmp_uploads")
 
+    def test_multipart_spool_is_optional(self, monkeypatch):
+        """An unset spool stays valid: only the API parses multipart bodies.
+
+        The migrator, the worker and the test harness construct ``Settings``
+        without declaring one, so a required field would break them.
+        """
+        monkeypatch.delenv("UPLOAD__SPOOL_DIR", raising=False)
+        monkeypatch.delenv("UPLOAD__SPOOL_CAPACITY_BYTES", raising=False)
+        monkeypatch.delenv("UPLOAD__SPOOL_PARSER_SLOTS", raising=False)
+
+        upload = Settings(_env_file=None).upload
+
+        assert upload.spool_dir is None
+        assert upload.spool_parser_slots == 2
+        assert upload.spool_capacity_bytes == 256 * 1024 * 1024
+
+    def test_declared_spool_covering_the_parser_envelope_is_accepted(self, monkeypatch):
+        """The minimum accepted capacity is slots x (file ceiling + overhead)."""
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("UPLOAD__SPOOL_CAPACITY_BYTES", str(211812352))
+
+        upload = Settings(_env_file=None).upload
+
+        assert upload.spool_dir == "/run/mkobi-upload-spool"
+        assert upload.spool_capacity_bytes == 211812352
+
+    def test_spool_smaller_than_the_parser_envelope_is_refused(self, monkeypatch):
+        """A spool that cannot hold every slot at the ceiling fails at startup.
+
+        The default 100 MiB per-file ceiling with two slots needs 202 MiB; a
+        100 MiB spool would turn a legal upload into ``ENOSPC`` mid-request, so
+        the refusal names the setting and the required byte count.
+        """
+        from pydantic import ValidationError
+
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("UPLOAD__SPOOL_CAPACITY_BYTES", str(100 * 1024 * 1024))
+
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+        message = _validation_msg(raised)
+
+        assert "UPLOAD__SPOOL_CAPACITY_BYTES" in message
+        assert "211812352" in message
+
+    def test_raising_the_file_ceiling_requires_a_larger_spool(self, monkeypatch):
+        """The 256 MiB mount no longer covers a 200 MiB per-file ceiling."""
+        from pydantic import ValidationError
+
+        monkeypatch.setenv("UPLOAD__SPOOL_DIR", "/run/mkobi-upload-spool")
+        monkeypatch.setenv("UPLOAD__MAX_FILE_SIZE_MB", "200")
+
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None)
+
 
 class TestHarnessRunToken:
     """The harness rejects ambiguous resource identities before setup."""
@@ -2821,6 +2876,70 @@ class TestRuntimeBoundaryAndSupervision:
             assert healthcheck.get("timeout") == "10s", name
             assert healthcheck.get("retries") == 3, name
             assert healthcheck.get("start_period") == "60s", name
+
+
+class TestMultipartSpoolMount:
+    """OPS-017: the read-only app has a bounded, non-root-writable spool.
+
+    Starlette spills a multipart part that outgrows its in-memory threshold to a
+    temp file, which resolves against ``TMPDIR``. Under ``read_only: true`` that
+    target has to be a writable mount, and it must not be the shared
+    ``app_data`` volume, where a request body would compete with the artefacts
+    and logs the same volume retains. The assertions read the parsed base
+    service, so a comment or a differently shaped list cannot satisfy them.
+    """
+
+    _SPOOL_PATH = "/run/mkobi-upload-spool"
+
+    def test_app_mounts_a_capped_non_root_spool_tmpfs(self) -> None:
+        """The mount is bounded, non-executable and owned by the app uid/gid."""
+        entries = [
+            entry
+            for entry in _service("base", "app").get("tmpfs", [])
+            if entry.startswith(f"{self._SPOOL_PATH}:")
+        ]
+
+        assert len(entries) == 1, entries
+        options = entries[0].split(":", 1)[1].split(",")
+        assert "rw" in options
+        # The spool only holds request-body bytes, never an executable.
+        assert "noexec" in options
+        assert "nosuid" in options
+        # The Dockerfile creates the app user with uid 100 / gid 101; a
+        # root-owned tmpfs is unwritable for the process the app drops to.
+        assert "uid=100" in options
+        assert "gid=101" in options
+        assert "size=${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}" in options
+
+    def test_app_points_tmpdir_and_the_spool_settings_at_the_mount(self) -> None:
+        """The runtime spool target and the declared spool are the same path."""
+        environment = _service("base", "app")["environment"]
+
+        assert environment["TMPDIR"] == self._SPOOL_PATH
+        assert environment["UPLOAD__SPOOL_DIR"] == self._SPOOL_PATH
+        assert environment["UPLOAD__SPOOL_PARSER_SLOTS"] == (
+            "${UPLOAD__SPOOL_PARSER_SLOTS:-2}"
+        )
+        assert environment["UPLOAD__SPOOL_CAPACITY_BYTES"] == (
+            "${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}"
+        )
+
+    def test_no_tmpfs_masks_the_shared_upload_volume(self) -> None:
+        """No tier may mount a tmpfs over the volume the worker reads from."""
+        for name in ("base", "override"):
+            for entry in _service(name, "app").get("tmpfs", []):
+                target = entry.split(":", 1)[0]
+                assert target != "/app/data/tmp_uploads", name
+                assert not target.startswith("/app/data/"), name
+
+    def test_only_the_api_declares_the_spool(self) -> None:
+        """Only the API parses multipart bodies, so only it carries the spool."""
+        for name in ("base", "override"):
+            worker_environment = _service(name, "rq-worker")["environment"]
+            migrate_environment = _service(name, "migrate")["environment"]
+            assert "TMPDIR" not in worker_environment, name
+            assert "UPLOAD__SPOOL_DIR" not in worker_environment, name
+            assert "UPLOAD__SPOOL_DIR" not in migrate_environment, name
 
 
 class TestDevMigrateAlembicMount:

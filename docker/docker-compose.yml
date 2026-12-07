@@ -188,6 +188,25 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       UPLOAD__TEMP_DIR: /app/data/tmp_uploads
+      # Multipart spool (OPS-017). Starlette spills a multipart part that
+      # outgrows its in-memory threshold into ``TMPDIR``; under ``read_only``
+      # that target has to be a writable mount, and it must not be the shared
+      # ``app_data`` volume, where a request body would compete with the
+      # artefacts and logs the same volume retains. ``/run/mkobi-upload-spool``
+      # is a bounded tmpfs declared below, owned by the app uid/gid so the
+      # non-root process can write it. ``UPLOAD__SPOOL_DIR`` names the same
+      # path so the startup capacity check can refuse a configuration whose
+      # spool cannot hold every parser slot at the per-file ceiling.
+      TMPDIR: /run/mkobi-upload-spool
+      UPLOAD__SPOOL_DIR: /run/mkobi-upload-spool
+      # Multipart parsers allowed to hold a spooled part at once. The
+      # route-level guard that enforces the count arrives with plan 07; this
+      # value only sizes the capacity check today.
+      UPLOAD__SPOOL_PARSER_SLOTS: "${UPLOAD__SPOOL_PARSER_SLOTS:-2}"
+      # Must equal the tmpfs ``size=`` below: the mount is the physical ceiling
+      # and this is the declared one, checked against slots x (per-file
+      # ceiling + multipart overhead) at startup.
+      UPLOAD__SPOOL_CAPACITY_BYTES: "${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}"
       # LOGGING__LOG_FILE is intentionally not set here. Setting it on every
       # process made four rotating handlers (app, rq-worker, migrate and the
       # dev worker) write the same file, so the rotation ceiling was
@@ -263,6 +282,17 @@ services:
     restart: "no"
     # Security: read-only root filesystem with explicit writable paths via app_data volume
     read_only: true
+    # The multipart spool: a bounded, memory-backed mount for request bodies the
+    # parser has to spill. It is deliberately NOT mounted over
+    # ``/app/data/tmp_uploads``: that path lives on the ``app_data`` volume, and
+    # a tmpfs there would mask the volume and hide the file the app admitted
+    # from the worker that consumes it. ``size=`` is the physical ceiling and
+    # must equal UPLOAD__SPOOL_CAPACITY_BYTES above. ``uid``/``gid``/``mode``
+    # make the mount writable by the non-root app user (uid 100, gid 101 - the
+    # ``app`` user the Dockerfile creates) instead of root; ``noexec``/``nosuid``
+    # narrow it further, because the spool only ever holds request body bytes.
+    tmpfs:
+      - /run/mkobi-upload-spool:rw,noexec,nosuid,nodev,size=${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456},uid=100,gid=101,mode=0700
     # Security: prevent privilege escalation via setuid/setgid binaries
     security_opt:
       - no-new-privileges:true

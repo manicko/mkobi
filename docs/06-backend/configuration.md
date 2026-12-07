@@ -225,6 +225,9 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | extension | service | app |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | `10.0` | MiB | service | rq-worker |
 | `UPLOAD__MAX_FILE_SIZE_MB` | `upload.max_file_size_mb` | `100` | MiB | service | app, rq-worker |
+| `UPLOAD__SPOOL_CAPACITY_BYTES` | `upload.spool_capacity_bytes` | `268435456` | bytes | service | app |
+| `UPLOAD__SPOOL_DIR` | `upload.spool_dir` | `null` | path | service | app |
+| `UPLOAD__SPOOL_PARSER_SLOTS` | `upload.spool_parser_slots` | `2` | slots | service | app |
 | `UPLOAD__TEMP_DIR` | `upload.temp_dir` | derived (see the configuration reference) | path | service | app, migrate, rq-worker |
 <!-- END GENERATED: configuration-deployment-matrix -->
 
