@@ -694,11 +694,16 @@ services:
         reservations:
           memory: 64M
     # The edge is the other member of the dedicated `edge` network and holds the
-    # fixed address the app trusts for forwarded headers. It also stays on
-    # `default` so it resolves `app` and keeps existing connectivity; the edge
-    # address is pinned so FORWARDED_ALLOW_IPS can name exactly one peer.
+    # fixed address the app trusts for forwarded headers. It deliberately does
+    # NOT also join `default`: when nginx was dual-homed, Docker DNS returned the
+    # app's address on both networks and nginx round-robined its upstream
+    # connections, so roughly half of the proxied requests reached the app over
+    # `default` with nginx's `default` source address, which is not in
+    # FORWARDED_ALLOW_IPS. Client attribution was therefore intermittent. An
+    # edge-only nginx has a single route to the app, so the source the app
+    # observes is always the one trusted address. nginx needs no `default`
+    # connectivity: it proxies only `app` (on `edge`) and serves its own bundle.
     networks:
-      default:
       edge:
         ipv4_address: ${NGINX_EDGE_IP:-172.30.0.10}
 

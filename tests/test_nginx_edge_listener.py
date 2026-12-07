@@ -83,6 +83,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _TEMPLATE = _REPO_ROOT / "docker" / "nginx" / "nginx.conf.template"
@@ -869,6 +870,30 @@ def test_healthcheck_probes_the_ipv4_literal() -> None:
     compose = _COMPOSE.read_text(encoding="utf-8")
     assert _NGINX_HEALTHCHECK_TARGET in compose
     assert '"http://localhost/"' not in compose
+
+
+def test_nginx_is_edge_only_for_deterministic_forwarded_attribution() -> None:
+    """OPS-020: nginx declares exactly one network, so its egress source is fixed.
+
+    Forwarded-header trust is only consistent when the app always observes the
+    same nginx source address. When nginx was attached to both ``default`` and
+    ``edge``, Docker DNS returned the app's address on both networks and nginx
+    round-robined its upstream connections, so roughly half of the proxied
+    requests arrived from the untrusted ``default`` address and client
+    attribution was intermittent. A single attached network removes the second
+    route, so every proxied request reaches the app from the one trusted
+    ``edge`` address.
+
+    This is a static assertion rather than a live two-client attribution test:
+    exercising the intermittent failure needs the real application's
+    ``ProxyHeadersMiddleware`` behind a dual-homed edge, a non-deterministic
+    full-stack scenario that is not a focused unit. The topology invariant is
+    what makes attribution deterministic, and it fails here the moment a second
+    network is added to nginx.
+    """
+    service = yaml.safe_load(_COMPOSE.read_text(encoding="utf-8"))["services"]["nginx"]
+    networks = service.get("networks") or {}
+    assert set(networks) == {"edge"}, networks
 
 
 def test_edge_base_image_matches_the_qualified_pin() -> None:

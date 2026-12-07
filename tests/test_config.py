@@ -3582,11 +3582,34 @@ class TestEdgeNetworkForwardedTrust:
             networks = services[utility].get("networks") or {}
             assert "edge" not in networks, utility
 
-    def test_app_and_nginx_remain_on_default(self) -> None:
-        """Both edge members keep ``default`` for DNS and existing connectivity."""
-        for name in ("app", "nginx"):
-            networks = _service("base", name).get("networks") or {}
-            assert "default" in networks, name
+    def test_nginx_is_edge_only_and_app_keeps_default(self) -> None:
+        """nginx egresses only over ``edge``; app keeps ``default`` and joins ``edge``.
+
+        OPS-020: nginx used to be attached to both ``default`` and ``edge``.
+        Docker DNS then returned the app's address on both networks and nginx
+        round-robined its upstream connections, so about half of the proxied
+        requests reached the app over ``default`` with nginx's ``default`` source
+        address -- which is not in ``FORWARDED_ALLOW_IPS`` -- and client
+        attribution became intermittent. nginx must therefore have exactly one
+        network, so its egress source is deterministic.
+        """
+        nginx_networks = _service("base", "nginx").get("networks") or {}
+        app_networks = _service("base", "app").get("networks") or {}
+
+        assert set(nginx_networks) == {"edge"}, nginx_networks
+        assert set(app_networks) == {"default", "edge"}, app_networks
+
+    def test_nginx_single_network_makes_the_egress_source_deterministic(self) -> None:
+        """One network means one source address the app can trust consistently.
+
+        With a single network attached there is exactly one route to ``app``, so
+        every proxied request reaches the app from nginx's fixed ``edge``
+        address. A second network would reintroduce the round-robin egress that
+        made trust intermittent.
+        """
+        networks = _service("base", "nginx").get("networks") or {}
+        assert len(networks) == 1, networks
+        assert "edge" in networks, networks
 
     def test_dev_override_keeps_loopback_and_stays_off_edge(self) -> None:
         """Development trusts only loopback and joins no edge network."""
