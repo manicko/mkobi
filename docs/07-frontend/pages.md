@@ -232,7 +232,7 @@ renders the packaged controls, the chart cards and two data actions:
 | Action | Component | Effect |
 | --- | --- | --- |
 | Export a chart as PNG | `ManagedChartCard` card action (`useManagedChartPngAction`) | Calls `exportManagedChartPng`; no request |
-| Export the dashboard as PDF | V2 header action (`ManagedDashboardPdfAction` over `useManagedDashboardPdfAction`) | Calls `exportManagedDashboardPdf`; client-side encoding. See [Export → Known limitation](architecture.md#export-png-and-pdf) for the refusal recorded on a populated managed fixture |
+| Export the dashboard as PDF | V2 header action (`ManagedDashboardPdfAction` over `useManagedDashboardPdfAction`) | Calls `exportManagedDashboardPdf`; client-side encoding. A chart too dense to print legibly is exported at the largest population that fits, and its caption states the retained population. See [Export → A dense dashboard is bounded](architecture.md#export-png-and-pdf) |
 | Upload data | `ManagedDashboardActions` → `ManagedBatchUploadModal` | The managed ingestion batch (not the legacy `/upload` route) |
 | Clear data | `ManagedDashboardActions` → `ClearDashboardDataDialog` | One confirmed `DELETE …/data` |
 

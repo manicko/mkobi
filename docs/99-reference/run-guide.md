@@ -91,11 +91,7 @@ After starting, the React SPA will be available at:
 
 > In development, the React dev server runs separately on http://localhost:5173 and proxies API requests to FastAPI over the Docker network at container port 8000. The Docker dev app is published on host port **8010** (`${APP_HOST_PORT:-8010}`). See [Deployment](../10-deployment/deployment.md) for details.
 
-> **Development Login:** Use `admin@example.com` with the `ADMIN_PASSWORD` that
-> `init` generated into your `.env` (or the value you set there). The bootstrap
-> identity must be a valid email address because the login operation validates it
-> with the same predicate the JSON login model applies. Weak passwords are allowed
-> in development mode only — production rejects known weak password values.
+> **Development Login:** Sign in with the `ADMIN_USERNAME` / `ADMIN_PASSWORD` values of the checkout's `.env`; the admin identity is the account's email address, so `ADMIN_USERNAME` must be a valid email. A checkout provisioned by `Makefile.ps1 init` uses `admin@example.com` with a generated password — the password is never the email address. See [Worktree Development → Environment file](../11-guides/worktree-development.md#environment-file). Weak passwords are allowed in development mode only; production rejects known weak and placeholder values.
 
 ## Health Checks
 

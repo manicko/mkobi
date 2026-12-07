@@ -624,6 +624,10 @@ npm --prefix frontend run test -- src/features/dashboards/model/managedDashboard
 - The PDF is planned (≤2 charts per page, measured title/context/status/caption
   lines, 9 pt label floor, ≤24 pages) and encoded in the browser; the screen, PNG
   and PDF figures share one builder but render through two typography profiles.
+  A chart that cannot clear the floor at full population is exported at a bounded
+  population and says so in its caption, so a dense artifact carries `Top N of M`
+  rather than a refusal — the rule is owned by
+  [Frontend Architecture → Export](../07-frontend/architecture.md#export-png-and-pdf).
   There is no server-side export call to make: a recipe that "exports via the
   API" does not exist and would be wrong.
 

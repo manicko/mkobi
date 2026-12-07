@@ -201,22 +201,66 @@ synchronous, read-only projection over already-accepted state: the trusted
 binding, the two scoped query responses, the active palette and the shared label
 resolver. It issues no request and never mutates its input.
 
-**Known limitation — dashboard PDF export (D-A).** For a populated managed
-fixture the dashboard PDF export currently refuses with `render_failed` ("A chart
-could not be rendered for export."). The refusal reproduces identically on the
-pre-upgrade Plotly baseline and on the current Plotly v4 runtime, with no CSP
-violation, while a direct `Plotly.toImage` call at the PDF viewport succeeds for
-every chart in the same fixture. It is therefore a pre-existing
-app-orchestration defect, not a Plotly v4 regression; PNG export is unaffected.
-The defect is recorded for a follow-up task and is deliberately not worked
-around here.
+**A dense dashboard is bounded, not refused.** A PDF job bounds each drawable
+chart's population *before* measuring it. `boundManagedPopulation`
+(`model/managedExportRenderPlan.ts`) compiles one chart at the candidate width
+for the PDF typography and compares its height with
+`managedPdfImageHeightCeilingPx`: the tallest source image that still clears the
+9 pt floor on a page carrying that one chart, derived from the A3 page, its
+margins, the section heading and the caption line count (the measured
+eleven-chart fixture yields 1031–1085 px). Caption lines are counted with the
+page planner's own greedy wrap, and the ceiling is evaluated against the caption
+printed *at that population* — the original label while the whole population
+fits, the population note once it is reduced — so a note long enough to wrap to a
+second line takes its height from the image instead of leaving the planner to
+refuse the page. The export orchestrator's `planForInput`
+(`model/managedDashboardExport.ts`) applies the bound to `pdf` jobs only, so a
+PNG keeps the exact pre-task compile — a screen raster has no page ceiling to
+clear.
+
+A figure that already clears the ceiling is compiled once and used verbatim, so
+every document below the threshold keeps its pre-task width, captions and page
+count. An over-ceiling figure is reduced to the **largest** population that
+clears it: a binary search over the chart's own population, then a directional
+correction in each direction, so a height that is not perfectly monotonic in size
+never retains more than it measured. The page then prints exactly what it draws:
+
+| Family | Caption once the population is reduced |
+| --- | --- |
+| Any grouped family | `<caption> — Top N of M brands (X not shown)` |
+| Labelled profile scatter | `<caption> — Labels for top N of M brands (X unlabelled)` |
+
+The reduction truncates in the chart's own presented order — the order the chart
+already shows — and never invents a pooled "Others" aggregate. A reduced grouped
+family keeps its first N groups with their rows and group-keyed annotations, and
+**drops** a group-less total annotation: that annotation describes the full
+population, and re-aggregating it would misstate the page. The labelled scatter
+keeps every point and bounds only its labels. The bounded snapshot — replaced
+captions and truncated results — is what the renderer, admission and the encoder
+all consume, so the page and the embedded snapshot metadata state the same
+population.
+
+**Readability is its own refusal.** A chart whose smallest population still
+cannot clear the floor makes the plan refuse `readability_limit` — "The selection
+is too large to print legibly, even after limiting each chart to its most
+relevant items. Refine the selection before exporting." — rather than
+`render_failed`, which now means a genuine render-port failure only ("A chart
+could not be rendered for export."). Nothing was rendered in a readability
+refusal, so the repair is a narrower selection, never a retry.
+
+**Unchanged by the bound:** the 9 pt post-fit label floor, the 24-page cap, at
+most two charts per page, the 48 MiB encoded job cap, 48 000 000 decoded pixels
+per job, the 384 MiB working-buffer estimate, the 1920 × 2400 logical image
+limits, the 1600 × 650 viewport contract, the nginx CSP that admits the export's
+`blob:` image and worker sources, and the `pdfmake` encoder. Tests that pin the
+pre-task geometry remain valid: below the threshold nothing changes.
 
 | Stage | Module | Notes |
 | --- | --- | --- |
 | Snapshot (one projection) | `model/managedDashboardExportSnapshot.ts` | Serialized UTF-8 JSON key `mkobi.export.snapshot.v2` (version `2`); excludes actor, session revision and cache keys |
 | Coverage classifier | `model/managedMetricCoverage.ts` | The single derivation of a chart's coverage state, shared by the card affordance and the snapshot, so artifact and screen cannot disagree |
 | Commands + scheduling | `model/managedDashboardExport.ts` | `createManagedExportCommands(...)` → `exportManagedChartPng`, `exportManagedDashboardPdf`; one in-flight reservation (`busy` / `deferred`), no partial bytes |
-| Content render plan | `model/managedExportRenderPlan.ts` | One immutable geometry plan feeds admission, rendering and PDF placement. Content mode compiles at most eight unique widths inside the caller's starting-width ceiling, using measured heights and bounded refinement across resource/readability transitions. Fixed or omitted sizing retains explicit caller geometry. |
+| Content render plan | `model/managedExportRenderPlan.ts` | One immutable geometry plan feeds admission, rendering and PDF placement. Content mode compiles at most eight unique widths inside the caller's starting-width ceiling, using measured heights and bounded refinement across resource/readability transitions. For a PDF job each candidate is bounded first by `boundManagedPopulation`, so the measured height and the readability verdict describe the image that will actually be drawn (see *A dense dashboard is bounded* above). Fixed or omitted sizing retains explicit caller geometry. |
 | Offscreen render | `ui/charts/managedChartExportRenderer.ts` | Plotly `toImage` on the library's own `-5000px` host; 2× scale; shared by both formats |
 | Figure typography | `ui/charts/managedChartFigureType.ts` | Two profiles from one source: screen/PNG `12` px axis and `11` px label, PDF `17`/`17` px (the smallest size that clears the 9 pt floor at the A3 placement ratio) |
 | PNG metadata | `model/managedPngMetadata.ts` | Single uncompressed `iTXt` chunk keyed `mkobi.export.snapshot.v2`, inserted before `IEND` |
