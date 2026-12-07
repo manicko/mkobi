@@ -295,9 +295,12 @@ SERVED_LAYOUT_A: dict[str, object] = {
 class _StatementCounter:
     """Connection-level ``before_cursor_execute`` listener recording statements.
 
-    Bound to the session's own connection, so it sees only the statements a
-    service read issues on that connection and nothing from unrelated sessions
-    or from a whole HTTP request's access-control queries.
+    Bound to one connection, so it sees only that connection's statements. The
+    joint metadata suite binds it to each repository read's session connection;
+    the identity-gate case binds it to the auth gate's own short-lived session
+    connection, never to the request session (which cannot observe that read).
+    Nothing from unrelated sessions or from a whole HTTP request's access-control
+    queries is captured.
     """
 
     def __init__(self, sync_connection) -> None:
@@ -2597,6 +2600,7 @@ class TestSiblingMetadataRelationshipRefusals:
         )
         await async_db_session.commit()
         return {
+            "owner_id": owner_id,
             "dashboard_id": dashboard_id,
             "layout_id": layout.id,
             "filter_id": filter_obj.id,
@@ -2615,8 +2619,29 @@ class TestSiblingMetadataRelationshipRefusals:
         from mkobi.db.repositories.registration_request_repo import (
             RegistrationRequestRepository,
         )
+        from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import DashboardPermission
+        from mkobi.services.managed_dashboard_guard import (
+            ManagedDashboardGuard,
+            read_dashboard_config,
+        )
+
+        async def _guard_authorize() -> bool:
+            await ManagedDashboardGuard(actor_user_id=ids["owner_id"]).authorize(
+                session, ids["dashboard_id"], DashboardPermission.VIEW
+            )
+            return True
 
         return {
+            # Plan-03 counterparts: the identity select behind the auth gate's
+            # fetch, the guard's scalar role/active/password check, and the
+            # shared scalar config read.
+            "identity": lambda: UserRepository().get(ids["owner_id"], session),
+            "guard_authorize": _guard_authorize,
+            "dashboard_config": lambda: read_dashboard_config(
+                ids["dashboard_id"], session
+            ),
+            # The five metadata repositories of PERF-201.
             "layout": lambda: LayoutRepository().get(ids["layout_id"], session),
             "filter": lambda: FilterRepository().get(ids["filter_id"], session),
             "processing_config": lambda: ProcessingConfigRepository().get(
@@ -2642,9 +2667,17 @@ class TestSiblingMetadataRelationshipRefusals:
     async def test_statement_count_and_identity_map_stay_flat_as_rows_grow(
         self, async_db_session, test_user: dict
     ) -> None:
-        """The same read issues one statement with 2 and with 40 aggregate rows."""
+        """Every family read issues one statement with 1 and with 40 aggregate rows.
+
+        The family is PERF-201's five metadata repositories *and* the plan-03
+        identity counterparts: ``UserRepository._identity_select`` (through
+        ``get``), ``ManagedDashboardGuard.authorize`` and
+        ``read_dashboard_config``. The rows belong to the dashboard the identity
+        read would cascade into before plan 03's ``raiseload``, so the empty
+        aggregate identity map asserted below is not vacuous.
+        """
         observed: dict[int, dict[str, tuple[int, frozenset[str]]]] = {}
-        for rows in (2, 40):
+        for rows in (1, 40):
             ids = await self._seed(async_db_session, test_user["id"], rows=rows)
             connection = (await async_db_session.connection()).sync_connection
             per_read: dict[str, tuple[int, frozenset[str]]] = {}
@@ -2653,6 +2686,16 @@ class TestSiblingMetadataRelationshipRefusals:
                 with _StatementCounter(connection) as counter:
                     result = await read()
                 assert result is not None
+                if name == "identity":
+                    # The narrower identity select still serves the UserRead DTO,
+                    # and no credential column leaks through it.
+                    dumped = result.model_dump()
+                    assert result.id == ids["owner_id"]
+                    assert "password" not in dumped
+                    assert "password_hash" not in dumped
+                if name == "dashboard_config":
+                    # The shared scalar read still applies the compatibility rule.
+                    assert result["graph_types"] == ["bar"]
                 self._assert_no_aggregate_statements(counter)
                 assert len(counter.statements) == 1, (name, counter.statements)
                 loaded = self._loaded_types(async_db_session)
@@ -2660,12 +2703,125 @@ class TestSiblingMetadataRelationshipRefusals:
                 per_read[name] = (len(counter.statements), frozenset(loaded))
             observed[rows] = per_read
 
-        for name in observed[2]:
-            assert observed[2][name] == observed[40][name], (
+        for name in observed[1]:
+            assert observed[1][name] == observed[40][name], (
                 name,
-                observed[2][name],
+                observed[1][name],
                 observed[40][name],
             )
+
+    async def test_identity_gate_read_is_metered_on_the_gates_own_session(
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        async_session_maker,
+        test_user: dict,
+    ) -> None:
+        """The auth gate's identity read is metered on the gate's own session.
+
+        Instrumentation choice: this suite meters the **auth gate's own
+        short-lived session** (the first option), not the engine. In production
+        the gate opens that session through ``api.deps.IdentitySessionFactory``,
+        so a counter bound to the request session's connection cannot observe the
+        read. This test replaces the fixture's lent-session override with a
+        genuinely separate session -- the production shape -- and proves both
+        halves:
+
+        * the gate-session counter records exactly one ``FROM users`` identity
+          read (positive), and
+        * the request-session counter records none (negative), so an instrument
+          that watched only the request session would leave the read unmetered.
+
+        The ``request + gate == 1`` assertion is the explicit gate: it fails if
+        the gate's identity read is not metered. The set of ORM objects the gate
+        session loads is also asserted aggregate-free, so the dashboard this admin
+        owns (with its five retained rows) is not hydrated by the gate read.
+        """
+        from contextlib import asynccontextmanager
+
+        from mkobi.api.deps import get_identity_session_factory
+        from mkobi.main import app
+
+        dashboard_id, _graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, test_user["id"], rows=5
+        )
+
+        gate: dict[str, Any] = {}
+
+        @asynccontextmanager
+        async def instrumented_identity_session():
+            """The gate's own session, with a counter bound to its connection."""
+            from sqlalchemy import event
+
+            async with async_session_maker() as identity_session:
+                connection = (await identity_session.connection()).sync_connection
+                loaded_types: set[str] = set()
+
+                def _record_loaded(session, instance) -> None:
+                    # ``loaded_as_persistent`` fires as each ORM object enters the
+                    # session, so a ``selectin`` cascade would be recorded even if
+                    # the instance is later garbage-collected out of the (weakly
+                    # referenced) identity map.
+                    loaded_types.add(type(instance).__name__)
+
+                event.listen(
+                    identity_session.sync_session, "loaded_as_persistent", _record_loaded
+                )
+                try:
+                    with _StatementCounter(connection) as gate_counter:
+                        gate["counter"] = gate_counter
+                        gate["loaded"] = loaded_types
+                        yield identity_session
+                finally:
+                    event.remove(
+                        identity_session.sync_session,
+                        "loaded_as_persistent",
+                        _record_loaded,
+                    )
+
+        app.dependency_overrides[get_identity_session_factory] = (
+            lambda: instrumented_identity_session
+        )
+
+        request_connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(request_connection) as request_counter:
+            response = await authenticated_client.get(f"/dashboards/{dashboard_id}")
+
+        assert response.status_code == status.HTTP_200_OK, response.text
+
+        gate_counter = gate.get("counter")
+        assert isinstance(gate_counter, _StatementCounter), (
+            "the auth gate did not open the instrumented identity session; "
+            "its identity read is unmetered"
+        )
+
+        request_identity = request_counter.count_matching("from users")
+        gate_identity = gate_counter.count_matching("from users")
+        # Negative: the request-session instrument cannot see the gate's read ...
+        assert request_identity == 0, request_counter.statements
+        # ... so the gate-session instrument is the one that meters it.
+        assert gate_identity == 1, gate_counter.statements
+        # Explicit gate: the family measures exactly one identity read, and it is
+        # the gate's. An unmetered gate read would make this zero.
+        assert request_identity + gate_identity == 1, (
+            "the gate's identity read is unmetered: "
+            f"request={request_identity} gate={gate_identity}"
+        )
+
+        normalized_gate = [_normalize(statement) for statement in gate_counter.statements]
+        identity_sql = next(
+            statement
+            for statement in normalized_gate
+            if " from users " in f" {statement.lower()} "
+        )
+        assert identity_sql.startswith("SELECT users."), identity_sql
+        assert "users.id =" in identity_sql, identity_sql
+        assert " JOIN " not in identity_sql, identity_sql
+
+        loaded = gate["loaded"]
+        assert loaded.isdisjoint(self.AGGREGATE_ENTITIES), loaded
+        assert "User" in loaded, loaded
+        self._assert_no_aggregate_statements(gate_counter)
 
     async def test_refused_relationships_raise_instead_of_loading(
         self, async_db_session, test_user: dict
