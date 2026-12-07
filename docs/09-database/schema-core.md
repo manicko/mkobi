@@ -187,13 +187,13 @@ CREATE TABLE graphs (
 | `id`          | `UUID`       | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier              |
 | `dashboard_id`| `UUID`       | `NOT NULL`, `REFERENCES dashboards(id) ON DELETE CASCADE` | Parent dashboard               |
 | `name`        | `VARCHAR(255)` | `NOT NULL`                              | Graph name (unique per dashboard) |
-| `type`        | `graph_type` | `NOT NULL`                               | `bar` \| `line` \| `pie` \| `table` |
+| `type`        | `graph_type` | `NOT NULL`                               | `bar` \| `line` \| `pie` \| `table` \| `scatter` |
 | `config`      | `JSONB`      | `NOT NULL`                               | Axis config, colors, display options |
 | `dimensions`  | `JSONB`      | `NOT NULL`                               | List of dimension fields       |
 | `metrics`     | `JSONB`      | `NOT NULL`                               | List of metric fields          |
 | `created_at`  | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()`             | Creation timestamp             |
 
-**ENUM type:** `graph_type` = `('bar', 'line', 'pie', 'table')`
+**ENUM type:** `graph_type` = `('bar', 'line', 'pie', 'table', 'scatter')`
 
 **`config` JSONB example:**
 ```json

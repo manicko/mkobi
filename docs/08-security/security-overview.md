@@ -236,7 +236,7 @@ Registration requests are checked against a configurable email domain blocklist:
 
 - Owned by `EmailSettings.blocked_domains` in `src/mkobi/config.py`; override with `EMAIL__BLOCKED_DOMAINS`
 - Validated on the backend via Pydantic (security boundary)
-- Also validated on the frontend via Zod (UX convenience)
+- **Not** validated on the frontend: `registerSchema` checks email syntax only, because the blocklist is deployment configuration and case-normalised server-side, so eligibility is the route's alone
 - Example blocked domains: `tempmail.com`, `throwaway.email`
 
 ---

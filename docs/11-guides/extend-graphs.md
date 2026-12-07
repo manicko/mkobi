@@ -121,10 +121,10 @@ than letting a blank-named graph reach the store.
 | --- | ------- | ------ |
 | `x` | `ChartRenderer` | The axis column, **if it is among the served `dimensions`** |
 | `color` | `ChartRenderer` | The grouping column, **if it is among the served `dimensions`** |
-| `metrics` | `ChartRenderer` / `chartStates` | `metrics[0]` is the measure column, **if it is among the served `metrics`** |
+| `metrics` | `ChartRenderer` / `chartStates` | Every resolved measure is its own series: the configured keys that occur in the served `metrics` first, then the remaining served keys |
 | `orientation` | `ChartRenderer` | Bar trace orientation, `"v"` (default) or `"h"` |
 | `barmode` | `ChartRenderer` | Bar grouping mode; defaults to `group` |
-| `y` | — | Names the column the renderer's `config.metrics?.[0] ?? 'y'` fallback falls back to. Not read directly |
+| `y` | `chartStates` | The legacy single-measure fallback, read only when the payload carries no served `metrics` and no configured metric is observed on the rows |
 | `layout` | `api/routes/data.py` → `GraphDataResponse.layout` | The served layout: the nested `layout` is authoritative and the `title` / `showlegend` twins are fallbacks. Read by `ChartRenderer::convertChartLayoutToPlotly` |
 
 ### Layout precedence: nested wins, legacy twins are fallbacks
@@ -180,14 +180,14 @@ stored and returned on the wire, but `chartConversion.ts::toLayoutAxis` reads on
 ### The axis and measure rules, stated correctly
 
 The axis is **not** "the first dimension column" and the measure is **not** "the first
-metric column" unconditionally. Both resolve through one rule: a configured name wins
-if it is among the served names; an absent or empty served list is no authority; then
-each role falls back.
+metric column" unconditionally. A dimension role resolves through one rule: a
+configured name wins if it is among the served names; an absent or empty served list
+is no authority; then the role falls back.
 
 | Role | Resolution order | Fallback when unresolved |
 | ---- | ---------------- | ------------------------ |
 | Axis (`x`) | `config.x` if served | first served dimension, then the literal `'x'` |
-| Measure (`y`) | `config.metrics[0]` if served | first served metric |
+| Measure (`y`) | every configured key that occurs in the served `metrics`, then every remaining served key; a legacy payload without served `metrics` falls back to the configured metrics observed on the rows, then `config.y`, then the literal `'y'` | nothing resolves only when no measure is served and no configured metric is observed |
 | Colour (`color`) | `config.color` if among served dimensions | **no grouping** — never a guessed dimension |
 
 A **bar chart's axis type is `'category'`** unless a stored layout supplies one. The
@@ -277,7 +277,7 @@ function makeScatterTrace(xVals: ChartLabel[], yVals: ChartMeasure[]): Partial<P
 
 Do **not** read columns off `graph.data` by a hard-coded name. Read them off the served
 `graph.metrics` / `graph.dimensions` lists, or reuse `resolveColumnName` /
-`resolveMeasureColumn` — a hard-coded name is exactly the guess that served names
+`resolveMeasureColumns` — a hard-coded name is exactly the guess that served names
 replaced.
 
 If your new type can reuse the existing conversion logic (e.g. a horizontal bar chart
@@ -334,11 +334,12 @@ The aggregation pipeline in `AggregationService` produces flat records with `{di
 **Graph types that work with existing conversion:**
 Bar, line, and pie all share one conversion path: `convertToPlotlyData()` resolves the
 axis from `config.x` against the served `dimensions` (else the first served dimension)
-and the measure from `config.metrics[0]` against the served `metrics` (else the first
-served metric), then dispatches to the per-type builder. **Neither role is
-unconditionally "the first column"** — the configured name wins whenever it resolves. If
-your new type uses the same data shape with different Plotly trace properties, add a
-`traceTypeFor()` mapping and a builder.
+and **every** measure through `resolveMeasureColumns()` (the configured keys that occur
+in the served `metrics` first, then the remaining served keys), then dispatches to the
+per-type builder once per measure and colour group. **Neither role is unconditionally
+"the first column"** — the configured name wins whenever it resolves, and a graph is
+never limited to one series. If your new type uses the same data shape with different
+Plotly trace properties, add a `traceTypeFor()` mapping and a builder.
 
 **Graph types that need raw row access:**
 Table charts display flat records directly, without any Plotly conversion, and they draw

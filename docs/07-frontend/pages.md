@@ -180,24 +180,27 @@ refetch. The distinction that matters: **a present `0` is never the absent state
 | - | ----- | --------- | ------------------ |
 | 1 | `NO_CHARTS` | the served graph list is empty (or there is no response) | An info alert: *"This dashboard has no charts to display."* |
 | 2 | `NO_ROWS` | the graph served no rows | The chart frame with *"No data available for this chart"*. The graph itself still appears — it is **not** omitted from the response |
-| 3 | `MEASURE_ABSENT` | rows exist, but the **resolved measure column is absent from every one of them** | The chart drawn as a **gap** — explicit `null` points — with the empty-state text **suppressed**, plus a per-chart caption naming the column, and one dashboard-scope warning. A `0` is a value, so this state is not reached by zero-valued rows |
-| 4 | `RENDERED` | rows exist and at least one carries a value in the measure column | The chart |
+| 3 | `MEASURE_ABSENT` | rows exist, but **none of the resolved measure columns is present on them** | Every affected series drawn as a **gap** — explicit `null` points — with the empty-state text **suppressed**, plus a per-chart caption naming the column, and one dashboard-scope warning. A `0` is a value, so this state is not reached by zero-valued rows |
+| 4 | `RENDERED` | rows exist and at least one resolved measure column carries a value on them | The chart |
 | 5 | Stale retained data | a **background refetch of an already-succeeded query failed** | The **last good data stays visible**, with an out-of-date warning naming the time of the last successful update, instead of being replaced by an error page |
 
-**The measure resolution is one rule, shared with the trace builder.** A configured
-`config.metrics[0]` wins if it is among the response's served `metrics`; an absent or
-empty served list is no authority and the configured name stands; otherwise the measure
-falls back to the first served metric. Because the predicate and the trace call the same
-resolver, a chart can never claim one column and draw another. The axis resolves the same
-way against the served `dimensions`; an unresolvable **colour** column produces **no
-grouping** rather than a guessed dimension.
+**The measure resolution is one rule, shared with the trace builder.** Every resolved
+measure is its own series (`chartStates.ts::resolveMeasureColumns`): the configured keys
+that occur in the response's served `metrics` first, then every remaining served key; a
+legacy payload without served metadata falls back to the configured metrics observed on
+the rows, then `config.y`, then the literal `y`. A measure absent from the rows affects
+only its own series — the graph is `MEASURE_ABSENT` only when *no* resolved measure is
+present. Because the predicate and the traces call the same resolver, a chart can never
+claim one column and draw another. The axis resolves against the served `dimensions`
+(`config.x` if served, else the first served dimension); an unresolvable **colour**
+column produces **no grouping** rather than a guessed dimension.
 
 **How many dashboards were quietly drawing flat zeros before this was fixed is
 UNKNOWN.** Counting them needs a query over stored graph configs and aggregate rows that
 nobody is authorised to run, so the magnitude is deliberately not estimated here —
 including as zero. The state is defined by the served response, not by the historical
-data: any graph whose resolved measure is absent from every served row renders as a gap
-now, whether or not it was ever wrong before.
+data: any graph whose resolved measures are absent from every served row is drawn as a
+gap now, whether or not it was ever wrong before.
 
 State 5's condition is deliberately narrow: it requires an `error`, a non-empty served
 graph list, and a prior successful update. A first-load failure is state 1's cousin — a

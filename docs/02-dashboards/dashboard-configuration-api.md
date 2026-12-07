@@ -367,6 +367,7 @@ Graphs support the following types, defined by the `GraphType` StrEnum:
 | `line`   | Line chart with optional markers     | `plotly.graph_objects.Scatter` (mode=lines) |
 | `pie`    | Pie/donut chart                      | `plotly.graph_objects.Pie` |
 | `table`  | Tabular data display                 | HTML `<table>`             |
+| `scatter`| Scatter plot of individual points    | `plotly.graph_objects.Scatter` (mode=markers) |
 
 ### Graph Features
 

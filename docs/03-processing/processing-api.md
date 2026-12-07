@@ -623,8 +623,8 @@ list. It is not omitted.
 
 ### How a client resolves the measure, axis and colour columns
 
-The resolution rule is one rule, applied to a configured name against the served
-names (`chartStates.ts::resolveColumnName`):
+A dimension role resolves by one rule, applied to a configured name against the
+served names (`chartStates.ts::resolveColumnName`):
 
 - a configured name that **is** among the served names wins;
 - an **absent or empty** served list is no authority at all, so the configured name stands;
@@ -632,23 +632,36 @@ names (`chartStates.ts::resolveColumnName`):
 
 | Role | Resolution | If unresolved |
 | ---- | ---------- | -------------- |
-| Measure (`y`) | `config.metrics[0]` if served, else the **first served metric** | Nothing resolves, which only happens when the served `metrics` list is absent or empty; the writer skips any group with no measure, so a non-empty row set carries at least one |
 | Axis (`x`) | `config.x` if served, else the **first served dimension** | Falls back to the literal column name `x`, which no row carries |
 | Colour (`color`) | `config.color` if it is among the served **dimension** names | **No grouping.** The chart draws one ungrouped trace — never a guessed dimension |
 
-The measure resolution is shared with the render-state predicate, so the trace and
-the state classification can never disagree about which column is the measure.
+Measures are **plural** (`chartStates.ts::resolveMeasureColumns`): every resolved
+measure becomes its own series, so a graph serving several measures is no longer
+reduced to the first one.
+
+| Payload | Resolution order |
+| ------- | ---------------- |
+| Served `metrics` list present | the exact configured keys that occur in it, in configured order, then every remaining served key in served order — each kept once at its first position |
+| No served `metrics` list (legacy flat payload) | the configured metrics **observed on the rows**, then the documented `config.y` column, then the literal `y` when it is observed |
+
+A configured measure that the rows do not carry stays the selection and is drawn as
+that series' **gap**; it neither disturbs its siblings nor reports `NO_ROWS` unless
+no measure resolves at all. The measure resolution is shared with the render-state
+predicate, so the traces and the state classification can never disagree about which
+columns are the measures.
 
 ### Layout
 
-`layout` is the graph's stored `config["layout"]`, served **as stored** and validated
-as `ChartLayoutConfig`. It is `null` when the graph stored no layout.
-
-It is **not** a merge of `config["title"]`, `config["showlegend"]`, `config["xaxis"]`
-or `config["yaxis"]`. Those config-level twins are separate declared keys, and the
-two axis twins are deliberately unwired — see
-[Extend Graphs](../11-guides/extend-graphs.md#the-config-vocabulary). A bar chart's
-axis type is `'category'` unless a stored layout supplies one.
+`layout` is the graph's **served** layout, validated as `ChartLayoutConfig`. The nested
+`config["layout"]` is authoritative; the legacy top-level `config["title"]` and
+`config["showlegend"]` are lifted into the served layout **only** when the
+corresponding nested member is absent (`api/routes/data.py::_chart_layout`), so an
+explicit nested `showlegend: false` or `title: ""` wins. Config-level `xaxis` /
+`yaxis` are never lifted — they are deliberately unwired (see
+[Extend Graphs](../11-guides/extend-graphs.md#the-config-vocabulary)). It is `null`
+only when there is no nested layout and no liftable fallback, and the stored `config`
+is served unchanged. A bar chart's axis type is `'category'` unless a stored layout
+supplies one.
 
 `AxisConfig.label` is a reserved key inside the layout: the client's converter reads
 `title`, `type` and `range` only, so a stored `label` survives the wire and is

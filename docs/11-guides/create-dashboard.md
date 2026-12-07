@@ -505,8 +505,8 @@ Common issues and their resolutions:
 
 **Chart shows a gap instead of a value:**
 
-- The measure column resolved for that chart is not among the served metric names
-- Compare `config.metrics[0]` with the response's top-level `metrics`; the served names are post-alias, the configured one is pre-alias
+- The measure column resolved for that series is not among the served metric names
+- Compare the chart's configured `config.metrics` entries with the response's top-level `metrics`; the served names are post-alias, the configured ones are pre-alias
 - A re-upload under a different `metric_agg` changes the alias
 
 **Access grant not working:**
