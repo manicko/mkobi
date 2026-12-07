@@ -63,9 +63,9 @@ related:
    Docker stacks. A failure before the evidence is written leaves the target
    unchanged; a failure in the final `fullclean` happens after integration is
    proven, so retry `fullclean --yes --worktree-only` instead of repeating the
-   merge, and leave the worktree in place if it still fails. The
-   `worktree-finish` skill wraps steps 4 and 5 and asks the user to confirm the
-   destination and the removal before anything is deleted.
+   merge, and leave the worktree in place if it still fails. `/finish` wraps
+   steps 4 and 5 and asks the user to confirm the destination and the removal
+   before anything is deleted.
 5. Move the session to the target checkout and close terminals using the source
    path. Wait for the session move to take effect before removing the worktree
    through OpenCode without force. Confirm the removal with `git worktree list`
