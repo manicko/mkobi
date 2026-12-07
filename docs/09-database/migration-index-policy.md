@@ -461,6 +461,72 @@ Rehearse on the disposable database from section 2, never on a shared one:
 
 ---
 
+## 7. Canonical account identities and a no-op downgrade (`000000000007`)
+
+Revision `000000000007` is a **data-only** rewrite of `users.email` and
+`registration_requests.email`. It creates no table, column, constraint or index;
+it only rewrites stored values to the one canonical account identity the
+canonicalizing application writers use (strip surrounding whitespace, lower-case
+the validated address). The rule is frozen in the revision file and derived from
+the validated address, so `EmailStr`'s punycode normalization cannot leave a
+second identity behind; the revision never imports the application function and
+never uses SQL `lower()`, whose collation is not guaranteed to match Python.
+
+### 7.1 Read-only preflight before any `UPDATE`
+
+`upgrade` first takes `SHARE ROW EXCLUSIVE` on both tables (blocking concurrent
+writes for the migration transaction) and reads every `(id, email)` row. It then
+plans the rewrite and refuses, before writing anything, when:
+
+- two rows in the **same** table canonicalize to the same value — a case-variant
+  collision inside a byte-exact unique index;
+- a stored value is not a structurally valid address (the same `EmailStr`
+  predicate the writers use).
+
+The refusal names the offending **row identifiers only**, never the addresses,
+and states that no rows were written. The migration transaction rolls back, so
+`alembic_version` stays at `000000000006` and every row is untouched. Operators
+resolve collisions with the account owners and correct invalid legacy addresses,
+then re-run.
+
+### 7.2 Coordinated window
+
+Apply the revision **together with** the canonicalizing writers (B11) and
+exclude old writers for the window. An old writer could insert a non-canonical
+address after the preflight read. The table lock closes the gap inside the
+migration, but it does not replace the deployment rule.
+
+### 7.3 Downgrade is an explicit no-op
+
+Original case cannot be reconstructed from canonical values, so `downgrade`
+changes nothing: it does not attempt a lossy "restore". `alembic downgrade`
+moves the version marker back to `000000000006` while the data stays canonical,
+which the canonicalizing writers read correctly. Restoring the pre-revision
+values requires the **case-preserving backup** taken before the upgrade.
+
+### 7.4 Rehearsal shape
+
+1. Take the backup before the upgrade and confirm it preserves original case.
+2. Rehearse on a disposable database from section 2: seed mixed-case rows in both
+   tables, upgrade to `000000000007`, and verify the values are canonical while
+   ids, hashes, roles, foreign keys and registration history are unchanged.
+3. Seed a case-variant collision (or an invalid address) on a fresh scratch
+   database and verify the upgrade aborts with the named refusal, zero rows
+   written and `alembic_version` still at `000000000006`.
+4. Drop the scratch database and run `.\Makefile.ps1 migration-check`.
+
+### 7.5 Linearization (plan 14)
+
+`000000000007` descends from `000000000006` and becomes the single head.
+The schema-migrations worktree's revision must set
+`down_revision = "000000000007"` (or an explicitly agreed linear order) and must
+not author a sibling head from `000000000006`; that owner also rehearses the
+combined chain. Revision `000000000004` stays reserved and untouched. No
+functional index is added for either identity column: the existing byte-exact
+unique indexes over canonical values remain the concurrency guard.
+
+---
+
 ## Cross-References
 
 - [Database Indexes](./indexes.md) — index inventory

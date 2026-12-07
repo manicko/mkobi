@@ -466,9 +466,9 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
 
 
 async def test_fresh_install_publishes_the_relaxed_inventory_contract() -> None:
-    """An empty database migrated to head carries the new bounds and column."""
+    """An empty database migrated to the subject revision carries the new bounds."""
     async with _managed_database("base") as scratch:
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
 
         batch_definition = await _check_definition(
@@ -505,7 +505,7 @@ async def test_upgrade_from_previous_head_retains_legacy_rows_and_null_policy() 
             member_count=64,
             policy_column=False,
         )
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
 
         async with scratch.maker() as db:
@@ -614,7 +614,7 @@ async def test_downgrade_restores_the_original_expressions_on_compatible_rows() 
             scratch.engine, _MEMBERS, _MEMBER_ORDINAL_CONSTRAINT
         )
 
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
         assert _unwrap_check(
             await _check_definition(scratch.engine, _BATCHES, _BATCH_COUNT_CONSTRAINT)
@@ -660,7 +660,7 @@ async def test_downgrade_restores_the_original_expressions_on_compatible_rows() 
                 scratch.maker, legacy_ordinal_batch, ordinal=64, reference="too-high"
             )
 
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
         assert (await _column(scratch.engine, _BATCHES, _POLICY_COLUMN))["nullable"] is True
         assert await _member_count(scratch.maker, batch_id) == 3
