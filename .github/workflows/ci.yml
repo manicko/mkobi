@@ -434,6 +434,24 @@ jobs:
           docker version --format '{{.Server.Version}}'
           docker compose version
 
+      # A throwaway, self-signed TEST-ONLY certificate lets the production edge
+      # start its TLS listener. It is minted fresh into the runner temp directory
+      # on every run and never committed; this is test wiring, not a production
+      # certificate path. The SANs cover the loopback and a clearly invalid host.
+      - name: Generate a TEST-ONLY edge certificate
+        run: |
+          set -euo pipefail
+          tls_dir="${RUNNER_TEMP}/edge-tls"
+          rm -rf "${tls_dir}"
+          mkdir -p "${tls_dir}"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout "${tls_dir}/key.pem" \
+            -out "${tls_dir}/cert.pem" \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          chmod 0644 "${tls_dir}/cert.pem" "${tls_dir}/key.pem"
+          echo "EDGE_TLS_DIR=${tls_dir}" >> "${GITHUB_ENV}"
+
       # The two targets share `frontend-builder` and `prod-base`, so building
       # `prod` first lets the edge build reuse those layers from the build
       # cache. Plain `docker build` is the repository's existing convention
@@ -478,7 +496,9 @@ jobs:
       # Render the edge template through the image's own entrypoint, exactly as
       # production does, then validate the rendered configuration. The
       # read-only root filesystem and tmpfs paths mirror the compose posture, so
-      # a render path that needs an undeclared writable path fails here.
+      # a render path that needs an undeclared writable path fails here. The
+      # throwaway certificate is mounted at the rendered TLS paths so nginx -t
+      # loads a real certificate for the 443 listener.
       - name: Render the edge configuration and run nginx -t
         run: |
           set -euo pipefail
@@ -489,8 +509,14 @@ jobs:
             --tmpfs /var/run \
             --entrypoint /etc/nginx/entrypoint-render.sh \
             --env NGINX_CLIENT_MAX_BODY_SIZE=512m \
+            --env NGINX_TLS_ENABLED=true \
+            --env NGINX_TLS_CERTIFICATE=/etc/nginx/tls/cert.pem \
+            --env NGINX_TLS_CERTIFICATE_KEY=/etc/nginx/tls/key.pem \
+            --env NGINX_PUBLIC_HOST=localhost \
             --volume "${PWD}/docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
             --volume "${PWD}/docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro" \
+            --volume "${EDGE_TLS_DIR}/cert.pem:/etc/nginx/tls/cert.pem:ro" \
+            --volume "${EDGE_TLS_DIR}/key.pem:/etc/nginx/tls/key.pem:ro" \
             "mkobi/nginx:${IMAGE_TAG}" \
             nginx -t -c /tmp/nginx.conf
           # Ruling B6: the SPA bundle is the image's own content, not a host
@@ -498,7 +524,12 @@ jobs:
           docker run --rm --entrypoint sh "mkobi/nginx:${IMAGE_TAG}" -c \
             'test -f /usr/share/nginx/html/index.html'
 
-      - name: Start the edge image read-only and confirm it serves
+      # Start the edge read-only with its TLS listener, then prove from the host
+      # that the TLS handshake succeeds, the SPA is served over HTTPS, and the
+      # plaintext listener permanently redirects to the configured public host.
+      # Host curl is used (BusyBox wget in the image verifies certificates and
+      # cannot be pointed at the throwaway self-signed cert).
+      - name: Start the edge image read-only and confirm it serves over TLS
         run: |
           set -euo pipefail
           container="mkobi-edge-smoke"
@@ -512,24 +543,39 @@ jobs:
             --tmpfs /var/run \
             --entrypoint /etc/nginx/entrypoint-render.sh \
             --env NGINX_CLIENT_MAX_BODY_SIZE=512m \
+            --env NGINX_TLS_ENABLED=true \
+            --env NGINX_TLS_CERTIFICATE=/etc/nginx/tls/cert.pem \
+            --env NGINX_TLS_CERTIFICATE_KEY=/etc/nginx/tls/key.pem \
+            --env NGINX_PUBLIC_HOST=localhost \
+            -p 127.0.0.1::80 -p 127.0.0.1::443 \
             --volume "${PWD}/docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
             --volume "${PWD}/docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro" \
+            --volume "${EDGE_TLS_DIR}/cert.pem:/etc/nginx/tls/cert.pem:ro" \
+            --volume "${EDGE_TLS_DIR}/key.pem:/etc/nginx/tls/key.pem:ro" \
             "mkobi/nginx:${IMAGE_TAG}" \
             nginx -c /tmp/nginx.conf -g 'daemon off;'
+          https_port="$(docker port "${container}" 443/tcp | head -n1 | awk -F: '{print $NF}')"
+          http_port="$(docker port "${container}" 80/tcp | head -n1 | awk -F: '{print $NF}')"
           for attempt in $(seq 1 30); do
-            if docker exec "${container}" wget --spider -q http://127.0.0.1/; then
+            if curl -skf "https://127.0.0.1:${https_port}/" -o /dev/null; then
               break
             fi
             if [ "${attempt}" -eq 30 ]; then
-              echo "::error::the edge image did not answer HTTP within 30s"
+              echo "::error::the edge image did not answer HTTPS within 30s"
               docker logs "${container}" || true
               exit 1
             fi
             sleep 1
           done
-          body="$(docker exec "${container}" wget -qO- http://127.0.0.1/)"
+          body="$(curl -sk "https://127.0.0.1:${https_port}/")"
           if ! grep -q '<div id="root"' <<<"${body}"; then
-            echo "::error::the edge served a document without the SPA root element"
+            echo "::error::the edge served a document without the SPA root element over TLS"
+            exit 1
+          fi
+          code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${http_port}/")"
+          location="$(curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:${http_port}/")"
+          if [ "${code}" != "308" ] || [ "${location}" != "https://localhost/" ]; then
+            echo "::error::plaintext HTTP did not redirect to HTTPS (status=${code}, location=${location})"
             exit 1
           fi
 
@@ -552,6 +598,12 @@ jobs:
             echo "ADMIN_USERNAME=ci-smoke-operator"
             echo "ADMIN_PASSWORD=$(secret)"
             echo 'CORS_ORIGINS=["https://ci-smoke.invalid"]'
+            # TEST-ONLY TLS wiring for the production edge: the throwaway
+            # certificate generated earlier, mounted read-only by the nginx
+            # service. The public host is a clearly invalid test name.
+            echo "NGINX_PUBLIC_HOST=ci-smoke.invalid"
+            echo "NGINX_TLS_CERTIFICATE_HOST_PATH=${EDGE_TLS_DIR}/cert.pem"
+            echo "NGINX_TLS_CERTIFICATE_KEY_HOST_PATH=${EDGE_TLS_DIR}/key.pem"
           } > "${env_file}"
           # The published host port is irrelevant to the smoke and could collide
           # with a service already listening on the runner, so it is reset. The
@@ -578,9 +630,21 @@ jobs:
           # `--no-build` grades the images built above, not a fresh build.
           compose up --detach --wait --wait-timeout 300 --no-build \
             db redis migrate app nginx
-          # The edge is the only externally exposed service. Prove it serves the
-          # SPA bundle and proxies /health to the application, in that order.
-          compose exec -T nginx wget --spider -q http://127.0.0.1/
+          # The edge is the only externally exposed service. Prove the TLS
+          # listener is bound, that plaintext HTTP is redirected to the
+          # configured public host, and that /health proxies to the application
+          # over plain HTTP (the probe path kept off the redirect).
+          if ! compose exec -T nginx sh -c \
+            'grep -qi ":01BB" /proc/net/tcp /proc/net/tcp6 2>/dev/null'; then
+            echo "::error::the edge did not open a TLS (443) listener"
+            exit 1
+          fi
+          redirect="$(compose exec -T nginx wget -S -q --spider http://127.0.0.1/ 2>&1 || true)"
+          if ! grep -qi 'Location: https://ci-smoke.invalid/' <<<"${redirect}"; then
+            echo "::error::the edge did not redirect HTTP to the configured public host"
+            printf '%s\n' "${redirect}"
+            exit 1
+          fi
           health="$(compose exec -T nginx wget -qO- http://127.0.0.1/health)"
           if ! grep -q 'healthy' <<<"${health}"; then
             echo "::error::the edge did not proxy a healthy /health response"
