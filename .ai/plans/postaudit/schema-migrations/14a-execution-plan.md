@@ -725,3 +725,24 @@ Staging rule: explicit paths only (`git add <path>`); never `git add -A` in this
 | B3 — MIG-003 refusal + rollback floor | done | implementor | `fix(migrations): let Alembic own the migration transaction` (`7341c830`) then `fix(db): refuse the scatter downgrade while scatter graphs exist` (this commit) | env.py commits the advisory-lock acquisition transaction before `run_sync`; new source contract asserts acquire→commit→run_sync, `test_migration_lock.py` + `test_starter.py` 70 passed. T3-1: refused `downgrade base` from `000000000007` exits 1 with `IncompatibleDowngradeRefused` ("graphs holds 1 row(s)… No schema or data was changed"); fingerprint identical before/after — stamp `000000000007`, every `graphs` row, enum labels `bar,line,pie,table,scatter`, the 17-relation public list, all six `ingestion_batches` indexes including `ix_ingestion_paging`. T3-2: bar-only fixture `downgrade base` exits 0, `alembic_version` has zero rows, `graphs`/`dashboards`/`ingestion_batches` and `graph_type` gone. T3-3: AST contract proves `context.is_offline_mode()` returns before lock/probe; `alembic downgrade 000000000001:000000000000 --sql` renders only the `UPDATE alembic_version` statement. Seven-module test selection 44 passed; `migration-check` clean; `alembic heads` still `000000000007`. Policy §9, deployment rollback section and run-guide floor note added. | partial-commit defect found by T3-1 and fixed first (D9) |
 | B4 — MIG-006 helper removal | done | implementor | `refactor(db): remove the unused metadata bootstrap helpers` (this commit) | `rg "init_db|drop_db"` over `src tests docs docker alembic .github Makefile.ps1` = zero hits (was 6: two defs, import, two `__all__` entries); `rg "\bBase\b" src/mkobi/db/session.py` = zero (the `from mkobi.db.base import Base` import removed; `BaseException` builtin untouched); `ruff check src/mkobi/db/session.py src/mkobi/db/__init__.py` clean; `import mkobi.db` → `['DatabaseStarter', 'DatabaseStarterConfig', 'get_async_engine', 'get_session', 'run_dev_seeders']`; `test-select tests/test_starter.py tests/test_starter_recreate_lock.py tests/dashboard_packages/test_batch_migration.py -q` 77 passed; `migration-check` "No new upgrade operations detected."; `alembic heads` still `000000000007 (head)` | no caller found beyond the removed exports; 2 files + this row |
 | Integration gate | pending | — | — | — | resolve plan-04 head collision; pin == merged head |
+| Validation | passed | validator | — | PASS at `5d0a2835`; F-1..F-5 closed (`d1de1760`, `5d0a2835`); focused migration/startup suites 395 passed before the fix and 24 passed after; `migration-check` clean; single head `000000000007`; full `test-all` was still running at close with no observed failure and remains the CI/merge gate | report: `.ai/tmp/14-postimplementation-validation.md` (git-ignored) |
+
+---
+
+## 15. Handoff and next actions
+
+- **Plan 04 — account identity.** Plan 04 owns the `users.email`/`registration_requests.email` revision.
+  If it lands before integration, renumber this lane per §8 (revision `000000000008`, `down_revision` = plan
+  04's id) and re-run the merged-chain rehearsals. The scatter refusal test no longer hardcodes the head
+  (`d1de1760`), so only the revision ids, `PINNED_MIGRATION_HEAD` and the `deployment.md` literal move.
+- **Plan 10 — `alembic/env.py` logging.** Plan 10 owns the logging change (OPS-026). Preserve this lane's
+  transaction-ownership commit (`7341c830`) when rebasing or integrating: `env.py` must still commit the
+  advisory-lock acquisition transaction before `run_sync`.
+- **Plan 11 — cost verdict.** Plan 11 owns the index cost verdict. Because `.ai/tmp` is git-ignored, copy the
+  raw measurement table from `.ai/tmp/14-index-measurements.md` into plan 11's receipt, and re-measure the
+  build timings first: the artefact records no drop between the plain and concurrent builds, so the two
+  readings are not comparable as recorded (§10 item 14).
+- **C14-17 — gate only.** No `FilterType.RANGE`, `filter_type` label or stored `range` row was changed in this
+  lane; the retirement remains a recorded, unapproved gate (§4, §13).
+- **`docs/SPEC.md` — no row in this lane.** This lane adds no completed-remediation row to `docs/SPEC.md`
+  (§10 item 13); program close may decide to add one outside this lane.
