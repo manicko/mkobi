@@ -12,7 +12,8 @@
  *
  * These tests drive the PUBLIC command over the real orchestrator, compiler and
  * page planner with only the render/encode ports faked, exactly as
- * `managedDashboardExport.onePlan.test.ts` does.
+ * `managedDashboardExport.onePlan.test.ts` does. They run the whole dense command
+ * per case, so the suite carries the repository's explicit heavy-suite timeout.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getAuthenticatedSessionAuthority, beginAuthenticatedSession } from '../../../shared/auth/tokenStore'
@@ -29,7 +30,10 @@ import {
   type ManagedExportPngRequest,
   type ManagedExportPorts,
 } from './managedDashboardExport'
-import { managedPdfImageHeightCeilingPx } from './managedExportRenderPlan'
+import {
+  managedPdfImageHeightCeilingPx,
+  planManagedExportRender,
+} from './managedExportRenderPlan'
 import {
   CAPTION_CSS_PX_TO_PT,
   MANAGED_PDF_FIGURE_TYPE,
@@ -49,6 +53,9 @@ import {
   DENSE_WEEKLY_ROWS,
   denseManagedCapture,
 } from '../../../test/managedExportDenseCapture'
+
+/** The heavy command suite runs several whole dense exports; the repo convention. */
+const SUITE_TIMEOUT_MS = 20_000
 
 const VIEWPORT = { width: 1600, height: 650 }
 const PNG_URL = 'data:image/png;base64,iVBORw0KGgo='
@@ -125,33 +132,35 @@ function truncatedResult(result: ChartResult, shown: number): ChartResult {
   }
 }
 
-/** The settled height a figure compiles to at `width`, with the real seam. */
-function compiledHeight(
+/** The exact two-pass compile `figureFor` performs, against the real seam. */
+function compileFigure(
   capture: ManagedExportCaptureInput,
   snapshot: ManagedExportSnapshotV1,
   chartId: string,
   result: ChartResult,
   width: number,
-): { height: number; presentationLimit: string | undefined } {
+  height?: number,
+): { figure: ManagedExportPngRequest['figure']; height: number; presentationLimit: string | undefined } {
   const definition = definitionOf(capture, chartId)
   const input = {
     paletteId: snapshot.metadata.palette_id,
     dimensionMode: snapshot.metadata.dimension_mode,
     measureLabel: snapshot.metadata.labels?.measure ?? null,
   }
-  const first = convertManagedChartPresentation(
+  if (height !== undefined) {
+    const figure = convertManagedChartPresentation(
+      definition, result, { ...input, viewport: { width, height } },
+      MANAGED_PDF_FIGURE_TYPE, { omitTitle: true },
+    ).figure
+    return { figure, height: Math.max(1, Math.round(figure.layout.height ?? height)), presentationLimit: figure.presentationLimit }
+  }
+  const discovery = convertManagedChartPresentation(
     definition, result, { ...input, viewport: { width, sizing: 'content' } },
     MANAGED_PDF_FIGURE_TYPE, { omitTitle: true },
   ).figure
-  const settled = Math.max(1, Math.round(first.layout.height ?? 650))
-  const figure = convertManagedChartPresentation(
-    definition, result, { ...input, viewport: { width, height: settled } },
-    MANAGED_PDF_FIGURE_TYPE, { omitTitle: true },
-  ).figure
-  return {
-    height: Math.max(1, Math.round(figure.layout.height ?? settled)),
-    presentationLimit: first.presentationLimit,
-  }
+  const settled = Math.max(1, Math.round(discovery.layout.height ?? VIEWPORT.height))
+  const pinned = compileFigure(capture, snapshot, chartId, result, width, settled)
+  return { ...pinned, presentationLimit: discovery.presentationLimit }
 }
 
 function shownFromCaption(label: string, cloud: boolean): number {
@@ -163,9 +172,55 @@ function shownFromCaption(label: string, cloud: boolean): number {
   return Number(match[1])
 }
 
+function populationCaption(label: string, shown: number): string {
+  return `${label} — Top ${shown} of ${DENSE_BRAND_COUNT} brands (${DENSE_BRAND_COUNT - shown} not shown)`
+}
+
+/**
+ * The pre-task content plan for a capture: the exact `planForInput` recompute
+ * WITHOUT bounded population, so the committed test can deep-compare what the
+ * production command now produces below the ceiling against what it produced
+ * before this task.
+ */
+function preTaskPlan(capture: ManagedExportCaptureInput, snapshot: ManagedExportSnapshotV1) {
+  const positions = snapshot.positions.filter(
+    (position) => position.kind === 'chart' && snapshot.results[position.chartId] !== undefined,
+  )
+  const labelPt = managedFigureSmallestTextPx(MANAGED_PDF_FIGURE_TYPE) * CAPTION_CSS_PX_TO_PT
+  const resolved = planManagedExportRender({
+    charts: positions.map((position) => ({ chartId: position.chartId, height: VIEWPORT.height })),
+    defaultWidth: VIEWPORT.width,
+    policy: 'content',
+    kind: 'pdf',
+    recompute: (width) => {
+      let labelsFit = true
+      const charts = positions.map((position) => {
+        const result = snapshot.results[position.chartId]
+        if (!result) throw new Error(`missing result for ${position.chartId}`)
+        const discovery = compileFigure(capture, snapshot, position.chartId, result, width)
+        if (discovery.presentationLimit === 'label_layout_limit') labelsFit = false
+        return { chartId: position.chartId, width, height: discovery.height, figure: discovery.figure }
+      })
+      const geometry = Object.fromEntries(
+        charts.map((chart) => [chart.chartId, { width: chart.width, height: chart.height, labelPt }]),
+      )
+      const plan = planManagedPdfPages({
+        snapshot,
+        binding: capture.binding,
+        charts: geometry,
+        title: MANAGED_PDF_DOCUMENT_TITLE,
+        context: managedPdfSnapshotContext(snapshot),
+      })
+      return { charts, labelsFit, pdfFloorOk: plan.ok }
+    },
+  })
+  if (resolved.kind !== 'planned') throw new Error(`the pre-task plan refused ${resolved.reason}`)
+  return resolved
+}
+
 beforeEach(() => { beginAuthenticatedSession() })
 
-describe('task 250 — bounded population for a dense managed dashboard', () => {
+describe('task 250 — bounded population for a dense managed dashboard', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('renders one readable image per family and states the retained population', async () => {
     const capture = denseManagedCapture()
     const projection = captureManagedExportSnapshot(capture, { kind: 'pdf' })
@@ -189,7 +244,10 @@ describe('task 250 — bounded population for a dense managed dashboard', () => 
     for (const render of renders) {
       const position = projection.snapshot.positions.find((p) => p.chartId === render.chartId)
       const heading = headingOf(capture, position?.sectionId ?? '')
-      const ceiling = managedPdfImageHeightCeilingPx(position?.label ?? '', heading, MANAGED_PDF_FIGURE_TYPE)
+      // The ceiling is evaluated against the caption that is actually printed:
+      // the population note is part of the page budget (task 250 correction).
+      const printed = snapshot.positions.find((p) => p.chartId === render.chartId)?.label ?? ''
+      const ceiling = managedPdfImageHeightCeilingPx(printed, heading, MANAGED_PDF_FIGURE_TYPE)
       expect(render.height).toBeLessThanOrEqual(ceiling)
     }
 
@@ -262,27 +320,84 @@ describe('task 250 — bounded population for a dense managed dashboard', () => 
       const position = projection.snapshot.positions.find((p) => p.chartId === chartId)
       const label = snapshot.positions.find((p) => p.chartId === chartId)?.label ?? ''
       const shown = shownFromCaption(label, false)
-      const ceiling = managedPdfImageHeightCeilingPx(
-        position?.label ?? '', headingOf(capture, position?.sectionId ?? ''), MANAGED_PDF_FIGURE_TYPE,
-      )
+      const heading = headingOf(capture, position?.sectionId ?? '')
+      const originalLabel = position?.label ?? ''
       const width = renders.find((render) => render.chartId === chartId)?.width
       if (width === undefined) throw new Error(`no render width for ${chartId}`)
       const original = projection.snapshot.results[chartId]
 
-      const atN = compiledHeight(capture, projection.snapshot, chartId, truncatedResult(original, shown), width)
+      const atN = compileFigure(capture, projection.snapshot, chartId, truncatedResult(original, shown), width)
       expect(atN.presentationLimit).toBeUndefined()
-      expect(atN.height).toBeLessThanOrEqual(ceiling)
+      expect(atN.height).toBeLessThanOrEqual(
+        managedPdfImageHeightCeilingPx(populationCaption(originalLabel, shown), heading, MANAGED_PDF_FIGURE_TYPE),
+      )
 
       expect(shown + 1).toBeLessThan(DENSE_BRAND_COUNT)
-      const atNPlusOne = compiledHeight(capture, projection.snapshot, chartId, truncatedResult(original, shown + 1), width)
-      // N+1 must NOT be readable: either it is taller than the ceiling, or the
-      // complete-label layout is refused. This stops a future refactor from
-      // silently under-claiming the population.
-      expect(atNPlusOne.height > ceiling || atNPlusOne.presentationLimit !== undefined).toBe(true)
+      const atNPlusOne = compileFigure(capture, projection.snapshot, chartId, truncatedResult(original, shown + 1), width)
+      const ceilingNPlusOne = managedPdfImageHeightCeilingPx(
+        populationCaption(originalLabel, shown + 1), heading, MANAGED_PDF_FIGURE_TYPE,
+      )
+      // N+1 must NOT be readable: either it is taller than its own printed-caption
+      // ceiling, or the complete-label layout is refused. This stops a future
+      // refactor from silently under-claiming the population.
+      expect(atNPlusOne.height > ceilingNPlusOne || atNPlusOne.presentationLimit !== undefined).toBe(true)
     }
   })
 
-  it('keeps the 30-brand document unchanged: no population note below the ceiling', async () => {
+  it('sizes the ceiling for the population note it prints, including a two-line note', async () => {
+    const base = denseManagedCapture()
+    // A chart title long enough that the ORIGINAL caption is one line but the
+    // printed population note wraps to a second line; the ceiling must reserve it.
+    const longTitle = `Хронометражи ${'расширенный сегмент '.repeat(7)}`
+    const capture: ManagedExportCaptureInput = {
+      ...base,
+      binding: {
+        ...base.binding,
+        snapshot: {
+          ...base.binding.snapshot,
+          charts: base.binding.snapshot.charts.map((chart) =>
+            chart.id === 'duration-mix' ? { ...chart, title: longTitle } : chart),
+        },
+      },
+    }
+    const projection = captureManagedExportSnapshot(capture, { kind: 'pdf' })
+    if (!('snapshot' in projection)) throw new Error('the long-caption capture was refused')
+    const originalLabel = projection.snapshot.positions.find((p) => p.chartId === 'duration-mix')?.label ?? ''
+
+    const { result, renders, encodeRequests } = await exportPdf(capture)
+    if (!result.ok) throw new Error(`long-caption export refused: ${result.reason} — ${result.message}`)
+    expect(renders).toHaveLength(11)
+
+    const snapshot = encodeRequests[0].snapshot
+    const printed = snapshot.positions.find((p) => p.chartId === 'duration-mix')?.label ?? ''
+    const shown = shownFromCaption(printed, false)
+    const heading = headingOf(capture, 'duration-and-ad-type')
+    const originalCeiling = managedPdfImageHeightCeilingPx(originalLabel, heading, MANAGED_PDF_FIGURE_TYPE)
+    const printedCeiling = managedPdfImageHeightCeilingPx(printed, heading, MANAGED_PDF_FIGURE_TYPE)
+    // The note really did take a second caption line and shrank the budget.
+    expect(printedCeiling).toBeLessThan(originalCeiling)
+
+    const render = renders.find((entry) => entry.chartId === 'duration-mix')
+    if (!render) throw new Error('duration-mix was not rendered')
+    expect(render.height).toBeLessThanOrEqual(printedCeiling)
+    expect(shown).toBeLessThan(DENSE_BRAND_COUNT)
+
+    const plan = planManagedPdfPages({
+      snapshot,
+      binding: capture.binding,
+      charts: encodeRequests[0].charts ?? {},
+      title: MANAGED_PDF_DOCUMENT_TITLE,
+      context: managedPdfSnapshotContext(snapshot),
+    })
+    if (!plan.ok) throw new Error(`the two-line-note plan refused ${plan.reason}`)
+    const placed = plan.pages
+      .flatMap((page) => page.blocks.filter((block) => block.kind === 'chart'))
+      .find((block) => block.kind === 'chart' && block.position.chartId === 'duration-mix')
+    if (!placed || placed.kind !== 'chart') throw new Error('duration-mix was not placed')
+    expect(placed.image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+  })
+
+  it('keeps the 30-brand document identical to the pre-task plan (stability pin)', async () => {
     const capture = realDenseCapture()
     const projection = captureManagedExportSnapshot(capture, { kind: 'pdf' })
     if (!('snapshot' in projection)) throw new Error('the baseline capture was refused')
@@ -299,7 +414,38 @@ describe('task 250 — bounded population for a dense managed dashboard', () => 
       expect(bounded?.label).toBe(position.label)
       expect(position.label).not.toContain(' of 209 brands')
     }
-    expect(renders.every((render) => render.figure.data !== undefined)).toBe(true)
+
+    // Deep-compare the command's actual document against the PRE-TASK content
+    // plan (no bounded population): same accepted width, same per-chart geometry
+    // and the same figure objects. This is equality of real outputs, not a
+    // re-derivation of the observed numbers.
+    const reference = preTaskPlan(capture, projection.snapshot)
+    expect(renders.every((render) => render.width === reference.width)).toBe(true)
+    for (const render of renders) {
+      const expected = reference.charts.find((chart) => chart.chartId === render.chartId)
+      if (!expected) throw new Error(`the pre-task plan has no ${render.chartId}`)
+      expect(render.height).toBe(expected.height)
+      expect(render.figure, render.chartId).toEqual(expected.figure)
+    }
+    for (const [chartId, geometry] of Object.entries(encodeRequests[0].charts ?? {})) {
+      const expected = reference.charts.find((chart) => chart.chartId === chartId)
+      expect(geometry.width).toBe(reference.width)
+      expect(geometry.height).toBe(expected?.height)
+    }
+
+    // Stability pin (observable document shape): update deliberately if the
+    // 30-brand baseline document is meant to change.
+    expect(reference.width).toBe(1287)
+    const plan = planManagedPdfPages({
+      snapshot,
+      binding: capture.binding,
+      charts: encodeRequests[0].charts ?? {},
+      title: MANAGED_PDF_DOCUMENT_TITLE,
+      context: managedPdfSnapshotContext(snapshot),
+    })
+    if (!plan.ok) throw new Error(`the baseline page plan refused ${plan.reason}`)
+    expect(plan.pageCount).toBe(11)
+    expect(renders).toHaveLength(11)
   })
 
   it('refuses a family whose smallest population cannot fit with the readability reason', async () => {
@@ -324,7 +470,10 @@ describe('task 250 — bounded population for a dense managed dashboard', () => 
 
     const { result, renders, encodeRequests } = await exportPdf(capture)
     expect(refusal(result).reason).toBe('readability_limit')
-    expect(refusal(result).message).toContain('too large to print legibly')
+    // The user sees the actionable readability message, never a render failure.
+    expect(refusal(result).message).toBe(
+      'The selection is too large to print legibly, even after limiting each chart to its most relevant items. Refine the selection before exporting.',
+    )
     expect(renders).toHaveLength(0)
     expect(encodeRequests).toHaveLength(0)
   })

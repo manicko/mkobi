@@ -75,6 +75,22 @@ after the job-pixel cap). Ten families exceed the ceiling; only the 2-trace YTD 
 The resulting document is **12 pages** (title/context + 11 chart pages), inside the frozen 24-page
 cap. Every image is at or below its ceiling and every placed image clears the 9 pt floor.
 
+**Correction (validator round):** the ceiling is now evaluated against the caption that will
+actually be printed, not the original label. `boundOneChart` computes the caption for each candidate
+population (`Top N …` / `Labels for top N …`) and derives the ceiling from it inside the same
+bounded search, so a note that wraps to a second caption line shrinks the available image height
+before N is chosen. The line count reproduces the page planner's greedy word wrap exactly (via the
+planner's exported width estimator), not a `ceil(width / contentWidth)` lower bound. A regression
+forces a two-line note (a long `duration-mix` title) and asserts the printed ceiling is smaller, the
+image still clears it, and the placed image still clears the 9 pt floor with one image per family.
+
+Below the threshold the document is pinned to the pre-task plan: the test deep-compares the
+command's actual per-chart figures and geometry against an independent pre-task content plan (no
+bounded population) and pins the observable shape — accepted width **1287**, **11** images,
+**11** pages, no population note. This also caught and fixed a real regression: the full-population
+compile had been truncating group-less total annotations, so the 30-brand document was not
+byte-identical; the full population now compiles the caller's result verbatim.
+
 ## 4. Taxonomy split
 
 `pdf_floor` / `labels_incomplete` now map to `readability_limit`
@@ -118,9 +134,18 @@ Paths: `.ai/tmp/250/managed-dense.pdf`, `.ai/tmp/250/managed-dense.expect.json`,
 `.ai/tmp/250/managed-dense.txt`, `.ai/tmp/250/png/page-01..12.png`.
 
 The regression also pins the properties, not only the observation: for one legend family and one
-row family, N's compiled height clears the ceiling while N+1 does not; each retained `ChartResult`
-holds exactly N groups in the chart's original order with no pooled "Others"; and the labelled cloud
-keeps all 209 points while its caption bounds labels only.
+row family, N's compiled height clears the note-aware ceiling while N+1 does not; each retained
+`ChartResult` holds exactly N groups in the chart's original order with no pooled "Others"; the
+labelled cloud keeps all 209 points while its caption bounds labels only; and a forced two-line
+note still clears the printed ceiling and the 9 pt floor.
+
+### Verification runs (validator correction round)
+
+- `npx tsc -b` clean; `npm --prefix frontend run lint` clean; `npm --prefix frontend run build` → exit 0.
+- Focused set (10 files): **204 passed**, 12.83 s.
+- **Full frontend suite with coverage** (`npm --prefix frontend run test`): **101 files / 1967 tests
+  passed**, **199.45 s** (exit 0). The heavy dense cases carry the repository's explicit
+  `SUITE_TIMEOUT_MS = 20_000` because each runs several whole dense exports (~6–7 s under coverage).
 
 ## 7. Codex-owned remainder
 

@@ -690,18 +690,55 @@ export function planManagedExportRender(input: ManagedRenderPlanInput): ManagedR
 // Bounded population (task 250)
 // ---------------------------------------------------------------------------
 
+/** The logical line width the page planner wraps captions to, in points. */
+function pdfContentWidthPt(): number {
+  return MANAGED_PDF_PAGE.widthPt - 2 * MANAGED_PDF_PAGE.marginPt
+}
+
+/** Split one overlong word into maximal runs, exactly as the page planner does. */
+function splitOverlongWord(word: string, sizePt: number): string[] {
+  const runs: string[] = []
+  let current = ''
+  for (const character of Array.from(word)) {
+    if (current.length > 0 && managedPdfLineWidthPt(current + character, sizePt) > pdfContentWidthPt()) {
+      runs.push(current)
+      current = character
+    } else {
+      current += character
+    }
+  }
+  if (current.length > 0) runs.push(current)
+  return runs
+}
+
 /**
  * Wrapped line count of one page-planner caption or heading at `sizePt`.
  *
  * The page planner reserves a caption/heading as `lines x size x lineHeight`
- * plus one inter-block gap. This reads the planner's own width estimator, so the
- * ceiling below is derived from the same numbers the planner places with, never a
- * literal.
+ * plus one inter-block gap, and wraps it greedily on whitespace (an overlong word
+ * is split by code point). A plain `ceil(totalWidth / contentWidth)` is a lower
+ * bound and would under-reserve a caption whose words break early, so this
+ * reproduces the planner's wrap exactly using the planner's own width estimator.
+ * The ceiling below is therefore the same height the planner will reserve.
  */
 function pdfTextLines(text: string, sizePt: number): number {
-  if (text.length === 0) return 0
-  const contentWidthPt = MANAGED_PDF_PAGE.widthPt - 2 * MANAGED_PDF_PAGE.marginPt
-  return Math.max(1, Math.ceil(managedPdfLineWidthPt(text, sizePt) / contentWidthPt))
+  const words = text.split(/\s+/).filter((word) => word.length > 0)
+  if (words.length === 0) return 0
+  const widthPt = pdfContentWidthPt()
+  const lines: string[] = []
+  let current = ''
+  for (const word of words) {
+    const candidate = current.length === 0 ? word : `${current} ${word}`
+    if (current.length > 0 && managedPdfLineWidthPt(candidate, sizePt) > widthPt) {
+      lines.push(current)
+      current = word
+    } else {
+      current = candidate
+    }
+  }
+  if (current.length > 0) lines.push(current)
+  return lines
+    .reduce((count, line) => count + (managedPdfLineWidthPt(line, sizePt) > widthPt ? splitOverlongWord(line, sizePt).length : 1), 0)
 }
 
 /**
@@ -856,10 +893,18 @@ type ManagedSnapshotMetadata = ManagedExportSnapshotV1['metadata']
  * derived ceiling, or a mark that even one entity cannot.
  *
  * The search is a binary search over the chart's own population size (log2 N
- * compiles for 209 brands, versus up to N for a descending walk), then a bounded
- * one-step verification in each direction so a height that is not perfectly
- * monotonic in N can never claim a larger population than it measured. Every
- * predicate uses the real compiler and the real derived ceiling.
+ * compiles for 209 brands, versus up to N for a descending walk), then a
+ * directional verification so a height that is not perfectly monotonic in N can
+ * never claim a larger population than it measured. Every predicate uses the
+ * real compiler and the real derived ceiling.
+ *
+ * The ceiling is evaluated against the caption that will ACTUALLY be printed
+ * (task 250 correction): the original label while the whole population fits, the
+ * population note for a reduced chart. A note long enough to wrap to a second
+ * caption line therefore shrinks the available image height before N is chosen,
+ * instead of admitting a note that the page planner would then refuse. This is
+ * the iterative form — the candidate label is a pure function of N — and it
+ * converges in the same bounded search.
  */
 function boundOneChart(
   snapshot: ManagedExportSnapshotV1,
@@ -876,7 +921,11 @@ function boundOneChart(
   const labelledCloud = result.profile_scatter !== undefined
   const position = snapshot.positions.find((entry) => entry.chartId === chartId)
   const label = position?.label ?? definition.title
-  const ceiling = managedPdfImageHeightCeilingPx(label, heading, typography)
+  /** The caption printed for `shown` entities: the note is part of the page budget. */
+  const captionFor = (shown: number): string =>
+    shown >= total ? label : populationNote(label, shown, total, labelledCloud)
+  const ceilingFor = (shown: number): number =>
+    managedPdfImageHeightCeilingPx(captionFor(shown), heading, typography)
   const compileArgs = {
     definition, width, typography,
     paletteId: snapshot.metadata.palette_id,
@@ -891,17 +940,23 @@ function boundOneChart(
     if (cached) return cached
     const compiled = labelledCloud
       ? compilePopulationChart({ ...compileArgs, result, labelLimit: shown })
-      : compilePopulationChart({ ...compileArgs, result: truncatePopulation(result, shown) })
+      : compilePopulationChart({
+        ...compileArgs,
+        // The full population keeps the caller's result verbatim, so a document
+        // below the ceiling is byte-identical to the pre-task export (including a
+        // stack's group-less total annotations).
+        result: shown >= total ? result : truncatePopulation(result, shown),
+      })
     cache.set(shown, compiled)
     return compiled
   }
   const fits = (shown: number): boolean => {
     const compiled = compile(shown)
-    return compiled.height <= ceiling && compiled.presentationLimit === undefined
+    return compiled.height <= ceilingFor(shown) && compiled.presentationLimit === undefined
   }
 
   const full = compile(total)
-  if (full.height <= ceiling && full.presentationLimit === undefined) {
+  if (fits(total)) {
     return {
       chart: {
         chartId, width, height: full.height,
@@ -926,7 +981,7 @@ function boundOneChart(
   if (best < 1 || !fits(best)) return 'unreadable'
 
   const compiled = compile(best)
-  const boundedLabel = populationNote(label, best, total, labelledCloud)
+  const boundedLabel = captionFor(best)
   return {
     chart: {
       chartId, width, height: compiled.height,
