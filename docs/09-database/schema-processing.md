@@ -273,13 +273,19 @@ for logs of dashboards that still exist. See
 started → queued → processing → completed
 started → uploaded → processing → completed   (legacy: `uploaded` is no longer written by admission)
                              ↘ failed
+queued → failed   (settlement/compensation: a deliberate conditional compare-and-set, not a valid_transitions() edge)
 ```
 
 There is no `success` value — it was a legacy alias of `completed` and was removed
 by revision `4479eb53fd4e`. The `queued` value was added by revision
-`c3d4e5f6a7b8`; `uploaded` is retained for pre-deployment rows and is excluded
-from the age sweep only when it is `queued` (the sweep still drains legacy
-`uploaded` rows). The `error_code` column was added by revision `82739c97fde1`;
+`c3d4e5f6a7b8`. `uploaded` is retained for pre-deployment rows and remains the age
+sweep's selector; `queued` is **excluded** from that sweep, because age alone cannot
+distinguish a stranded accepted upload from a merely backlogged one. A `queued` row can
+still be moved to `failed` by the acceptance path's compensation or by the cohort-gated
+settlement sweep, both as a deliberate conditional compare-and-set that does not consult
+`ProcessingStatus.valid_transitions()`. **No job id is persisted** for these rows and no
+column was added; the identity is derived as `legacy-upload-{task_id}`. The `error_code`
+column was added by revision `82739c97fde1`;
 the nullable `detail` column was added by revision `e5f6a7b8c9d0` (DP-104).
 
 **Indexes:**

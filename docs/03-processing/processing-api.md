@@ -281,13 +281,29 @@ CSV loading and processing runs asynchronously through a background task queue.
 ```
 started → queued → processing → completed/failed
 started → uploaded → processing → completed/failed   (legacy: `uploaded` is retained but not written by new admissions)
+queued  → failed  (settlement/compensation: a deliberate conditional compare-and-set, not a state-machine edge)
 ```
 
-The worker's transition to `processing` is committed in its own short
-transaction *before* the pipeline runs, and the terminal transition commits
-with the aggregate write in the main transaction. The row is therefore truthful
-to an independent reader for the whole run, and a worker killed mid-job leaves
-the row in `processing` for the periodic stale-processing sweep to find.
+The worker's entry transition is a **conditional claim**: it moves a row from `queued`
+or legacy `uploaded` to `processing`, and only while the row still carries one of those
+statuses. A **lost claim** (another actor already settled or claimed the row) and a
+**missing row** both return **before** any mutation, aggregate rebuild or file unlink, and
+a missing row is never created. The claim is committed in its own short transaction
+*before* the pipeline runs, and the terminal transition commits with the aggregate write in
+the main transaction. The row is therefore truthful to an independent reader for the whole
+run, and a worker killed mid-job leaves the row in `processing` for the periodic
+stale-processing sweep to find.
+
+A still-`queued` row can also be settled directly to `failed` — by the acceptance path's
+compensation after a **definite** delivery refusal, or by the cohort-gated settlement sweep
+when the row's derived job is conclusively absent or terminal. That write is a deliberate
+**conditional compare-and-set** (`queued` → `failed`, applied only while the row is still
+`queued`) that bypasses `ProcessingStatus.valid_transitions()`; the closed map intentionally
+has no `queued → failed` edge, so it must not be "fixed" into one. A `pending` or `running`
+job, an unreachable broker and any other unverifiable delivery are left untouched. The
+sweep is disabled unless `UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` names a timezone-aware
+cutover, and it settles rows only — the accepted file is reclaimed by the age sweep. See
+[Temp File Cleanup](file-cleanup.md).
 
 | Status | Enum Value | Description |
 | ------ | ----------- | ----------- |

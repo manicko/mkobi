@@ -26,7 +26,9 @@ accepted upload that no worker ever ran, and what that reclamation cannot reach.
 ## The Terminal-State Rule
 
 **Once a job reaches a terminal state — `COMPLETED` or `FAILED` — the input file is
-removed. This is a designed property of the system, not an accident.**
+removed. This is a designed property of the system, not an accident.** A row settled to
+`FAILED` without a run (a definite acceptance refusal, or the cohort sweep) is the
+exception: no worker holds its file, so a retained artefact is left to the age sweep.
 
 Two consequences follow from it, and both are intended:
 
@@ -50,7 +52,7 @@ for why `ProcessingStatusResponse.filename` names nothing on disk.
 | **Success** | The pipeline finished and the main transaction **committed** | `workers/data_worker.py::_process_csv_file_async`, in the `else` branch that runs only after the `async with session.begin()` block has exited |
 | **Failure** | Anything raised during the run, **including a commit failure** | The `except BaseException` handlers in the same function |
 | **Cancellation** | `asyncio.CancelledError` | The same handlers |
-| **Abandonment** | The process died, or the file was written but no job ever ran | Two independent age-based mechanisms, below |
+| **Abandonment** | The process died, or the file was written but no job ever ran | Two independent age-based mechanisms plus a cohort-gated settlement sweep, below |
 
 Every one of the first three exits removes the file. Only the fourth leaves it, and it is
 reclaimed by age rather than by the job.
@@ -92,8 +94,8 @@ The residual runs the other way:
 
 | Failure between | Leaves | Reclaimed by |
 | --------------- | ----- | ------------ |
-| commit and move | a committed `uploaded` row with **no file** and no job | the orphan sweep (row) |
-| move and enqueue | a file at a final path with **no job**; the enqueue handler unlinks the moved file, so the file is normally gone | the orphan sweep (row); `cleanup_stale_temp_files` (file) |
+| commit and move | a committed `queued` row with the staged file still present and no job | a definite move refusal compensates both (conditional `queued` → `failed`, artefact removed); if compensation loses, the cohort settlement sweep (row) and `cleanup_stale_temp_files` (file) |
+| move and enqueue | a file at a final path with **no job**; the enqueue handler no longer unlinks the moved file | a definite pre-write refusal compensates both (conditional `queued` → `failed`, artefact removed); an ambiguous delivery keeps both, the cohort settlement sweep (row) and `cleanup_stale_temp_files` (file) |
 
 A failure **before** the commit is simpler: the file is still at the
 streamed staging path, named from the upload's own identity
@@ -105,21 +107,36 @@ the upload route's `finally` unlinks it. If the process dies before
 that `finally` runs, the file survives until the age-based sweep
 reaches it.
 
-So an abandoned accepted input is reclaimed on two independent horizons, by two
-different mechanisms, and **the sweep reclaims the row, not the file**.
+So an abandoned accepted input is reclaimed on **independent horizons**: a cohort-gated
+settlement sweep may reclaim the **row** by inspecting its derived job, and the age sweep
+reclaims the **file**. The settlement sweep never touches the file — it cannot derive the
+per-user path.
 
-## The Two Age-Based Mechanisms
+## Two Age-Based Mechanisms and the Cohort Settlement Sweep
 
-They are disjoint by status and share one horizon, so they never contend for the same
-row and their notion of "too old" cannot diverge.
+The two **row** age sweeps (`PROCESSING` and `UPLOADED`) are disjoint by status and share
+one horizon, so they never contend for the same row and their notion of "too old" cannot
+diverge; the file sweep carries its own, separate horizon. The settlement sweep is a third,
+separate mechanism: it reads both the database and the broker, runs on its own cohort plus
+a fixed grace, and selects the status the age sweeps deliberately exclude.
 
-| | `cleanup_stale_temp_files` | `mark_orphaned_uploaded_logs_failed` |
-| --- | --- | --- |
-| Reclaims | **Files** on disk | **Rows** in `processing_logs` |
-| Selects on | `upload_temp_dir.glob("*.csv*")` plus file `st_mtime` (legacy flat dir); `user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` per-user subdirs plus the same `*.csv*` glob | rows with `status = uploaded` and `started_at < cutoff` |
-| Reads the database | No — it never consults `processing_logs`, and uses **no record identifier at all** | Yes |
-| Runs | **On the periodic reconciler loop**, on every tick | **On the periodic reconciler loop**, on every tick |
-| Age basis | `STALE_FILE_THRESHOLD_HOURS` (default 24) | `STALE_PROCESSING_TIMEOUT_MINUTES` (default 30) |
+| | `cleanup_stale_temp_files` | `mark_orphaned_uploaded_logs_failed` | `settle_abandoned_legacy_deliveries` |
+| --- | --- | --- | --- |
+| Reclaims | **Files** on disk | **Rows** in `processing_logs` | **Rows** in `processing_logs` |
+| Selects on | `upload_temp_dir.glob("*.csv*")` plus file `st_mtime` (legacy flat dir); `user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` per-user subdirs plus the same `*.csv*` glob | rows with `status = uploaded` and `started_at < cutoff` | rows with `status = queued`, `started_at >= UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT` and `started_at < now - 300 s`, oldest first, at most 100 per tick |
+| Reads the database | No — it never consults `processing_logs`, and uses **no record identifier at all** | Yes | Yes |
+| Reads the broker | No | No | Yes — the derived job is inspected as `pending`, `running`, `terminal`, `absent` or `unavailable` |
+| Writes | Nothing in the database | `uploaded` → `failed` (age only) | `queued` → `failed`, conditionally, only when the job is `absent` or `terminal` |
+| Runs | **On the periodic reconciler loop**, on every tick | **On the periodic reconciler loop**, on every tick | **On the periodic reconciler loop**, on every tick, inside the same lease guard |
+| Age basis | `STALE_FILE_THRESHOLD_HOURS` (default 24) | `STALE_PROCESSING_TIMEOUT_MINUTES` (default 30) | Fixed `LEGACY_DELIVERY_SETTLEMENT_GRACE_SECONDS` (300 s) plus the configured cohort; unset cohort disables it and opens no broker client |
+
+The settlement sweep is the only mechanism that resolves a retained ambiguous delivery. It
+leaves a `pending` or `running` job untouched, and an `unavailable` broker or an identity
+mismatch is never read as absence. Its transition is a deliberate compare-and-set on
+`queued` that does not consult `ProcessingStatus.valid_transitions()` (the closed map has no
+`queued → failed` edge by design). Because it carries only the log and dashboard ids, it
+cannot name the per-user file: reclamation of the artefact is left to
+`cleanup_stale_temp_files`.
 
 The file sweep used to be called once from `db/starter.py` during startup. It no longer
 is: it moved onto the existing lease-guarded periodic loop, so there is **one** loop and
@@ -147,11 +164,12 @@ that no `*.csv*` glob survives anywhere in `src/` except this age sweep.
 
 ### One periodic loop, lease-guarded — not boot-only
 
-`cleanup_stale_temp_files` runs as the **third** sweep on the tick driven by
+`cleanup_stale_temp_files` runs as the **fourth** sweep on the tick driven by
 `workers/data_worker.py::start_stale_processing_cleanup_task`, after
-`cleanup_stale_processing_logs` and `mark_orphaned_uploaded_logs_failed`. All three run
-on the same tick, under one horizon and one cancellation path, and their counts are folded
-into the same `record_success`.
+`cleanup_stale_processing_logs`, `mark_orphaned_uploaded_logs_failed` and
+`settle_abandoned_legacy_deliveries`. All four run on the same tick, under one
+cancellation path, and the three age-based sweeps' counts are folded into the
+same `record_success` (the settlement sweep keeps its own counters).
 
 It used to run only from `DatabaseStarter.startup`. A removal that failed there was never
 retried until **a human restarted a process**. On the loop it is retried every tick.
@@ -187,7 +205,8 @@ failures. A genuine `OSError` still is.
 `workers/data_worker.py::start_stale_processing_cleanup_task`, immediately after
 `cleanup_stale_processing_logs`, and both counts are folded into the same
 `record_success` tick. The `PROCESSING` sweep runs first; the sweeps are disjoint by
-status.
+status. This sweep never matches `queued` — a still-`queued` accepted upload is not an
+orphan, and only the cohort settlement sweep may fail it.
 
 It used to run only from `app.py::lifespan` at boot. A process that died an hour after
 boot therefore left its `uploaded` row stranded until the next restart. On the loop it
@@ -197,12 +216,14 @@ The loop is **lease-guarded** by `core/reconciler_lease.py`, so among several re
 only the single lease holder sweeps. The guard **fails open**: an unreachable Redis
 still sweeps (Redis is a load-and-observability optimisation, never a correctness
 gate), and the only case that skips is "reached Redis and it is not mine". On a
-periodic sweep against a shared horizon the sweep **cannot distinguish a stranded row
-from a merely backlogged one**: a row the `rq-worker` has simply not picked up yet
-passes the same horizon as a genuinely abandoned one and is flipped to `FAILED`. A
-long queue delay can therefore produce a **transient false failure** in a dashboard's
-processing history, which the job overwrites to `PROCESSING` / `COMPLETED` when it
-finally runs. The horizon bounds **time to first report**, not job lifetime.
+periodic sweep against a shared horizon the age sweep **cannot distinguish a stranded
+legacy row from a merely backlogged one**: an `uploaded` row the `rq-worker` has simply
+not picked up yet passes the same horizon as a genuinely abandoned one and is flipped to
+`FAILED`. A long queue delay can therefore produce a **transient false failure** in a
+dashboard's processing history, which the job overwrites to `PROCESSING` / `COMPLETED` when
+it finally runs. The horizon bounds **time to first report**, not job lifetime. This is
+precisely why `queued` is excluded from the age sweep and settled only on positive evidence
+about its job.
 
 ### Horizon and where it is configured
 
@@ -215,7 +236,7 @@ horizon (`STALE_FILE_THRESHOLD_HOURS`) and is *not* bounded by the reconciler's
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `STALE_PROCESSING_TIMEOUT_MINUTES` | Horizon for the two **row** sweeps: an `uploaded` or `processing` row older than this is failed | 30 |
-| `STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS` | Interval between reconciler ticks; all three sweeps ride it | 300 |
+| `STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS` | Interval between reconciler ticks; all four sweeps ride it | 300 |
 | `STALE_FILE_THRESHOLD_HOURS` | Age before a temp **file** is considered stale | 24 |
 | `LOGS_RETENTION_DAYS` | Retention period for processing logs | 90 |
 
@@ -236,13 +257,14 @@ sweep runs on every tick.
 
 Stating these is part of the contract; they are the accepted limits, not oversights.
 
-- **It deletes no files.** The orphan sweep is a single `UPDATE` on `processing_logs`. It flips a row to `failed`; it does not remove anything from disk. An abandoned file is reclaimed only by `cleanup_stale_temp_files`.
+- **No row sweep deletes files.** The orphan and settlement sweeps are single `UPDATE`s on `processing_logs`. They flip a row to `failed`; neither removes anything from disk. An abandoned file is reclaimed only by `cleanup_stale_temp_files`.
 - **A file younger than `STALE_FILE_THRESHOLD_HOURS` survives until a later tick** that finds it past the horizon, even when its row has already been failed. The row and the file have separate horizons.
 - **`cleanup_stale_temp_files` cannot tell a live file from an abandoned one.** It selects on the directory glob plus `st_mtime` and never reads `processing_logs`, so it will delete the input of a run that is still in flight if that file is older than the threshold. The two horizons are deliberately far apart, which is what keeps this from biting.
 - **Only `*.csv*` in the legacy temp dir or the per-user upload tree is considered.** A file left anywhere else, or under a name the glob does not match, is outside the sweep entirely. The sweep covers both the flat `UPLOAD__TEMP_DIR` staging directory and every `<user_id>` subdirectory beneath `user_cache_dir("mkobi", appauthor=False) / "uploads"`.
-- **The row sweep is status-scoped.** It reclaims `uploaded` and `processing` rows only. A row already at `completed` or `failed` is never revisited, so a file left behind by a committed run waits for the file sweep alone.
-- **It cannot tell a stranded row from a merely backlogged one.** On a periodic clock the sweep selects on age alone, so an `uploaded` row the `rq-worker` has not yet picked up — ordinary queue depth, not a crash — passes the horizon and is marked `FAILED`, producing a **transient false failure in the processing history** that the job later overwrites to `PROCESSING` / `COMPLETED`. The horizon bounds **time to first report**, not job lifetime.
-- **Cancellation is not observable to either sweep.** A cancelled run is reclaimed by the worker's own handler at cancellation time; a hard kill is only ever recovered by age.
+- **The age-based row sweeps are status-scoped.** They reclaim `uploaded` and `processing` rows only; a `queued` row is never aged. A `queued` row is settled only by the cohort sweep, and only when its derived job is conclusively absent or terminal. A row already at `completed` or `failed` is never revisited, so a file left behind by a committed run waits for the file sweep alone.
+- **The settlement sweep cannot reclaim the artefact.** It carries the log and dashboard ids, not the per-user path, so a settled row's file is left to `cleanup_stale_temp_files`. It also leaves `pending`, `running` and `unavailable` deliveries untouched — an unverifiable broker is never read as absence.
+- **The age sweep cannot tell a stranded row from a merely backlogged one.** On a periodic clock the age sweep selects on age alone, so an `uploaded` row the `rq-worker` has not yet picked up — ordinary queue depth, not a crash — passes the horizon and is marked `FAILED`, producing a **transient false failure in the processing history** that the job later overwrites to `PROCESSING` / `COMPLETED`. The horizon bounds **time to first report**, not job lifetime.
+- **Cancellation is not observable to the age sweeps.** A cancelled run is reclaimed by the worker's own handler at cancellation time; a hard kill is only ever recovered by age.
 - **A failed removal has a reader but is not yet durable.** `failed` is counted and logged
   at ERROR with a traceback, and retried on the next tick. It now **has a reader**: the
   count is published as `last_failed_count` on `GET /health/detailed`, in the admin-gated
