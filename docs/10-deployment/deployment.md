@@ -682,7 +682,7 @@ PostgreSQL 18 on `postgres_data`**; the dev selection lives only in
   `db:5432`. The test database publishes `${TEST_DB_HOST_PORT:-15434}`.
 - **Bootstrap:** the init scripts create the least-privilege `mkobi_app` role;
   the `migrate` service runs `alembic upgrade head` from an empty cluster to
-  `000000000006`; `migration-check` reports no drift.
+  `000000000007`; `migration-check` reports no drift.
 - **Cleanup status:** the owner-authorised `fullclean` of `mkobi` and
   `mkobi-test` was executed. The old PG 18 containers and the
   `mkobi_postgres_data` / `mkobi-test_test_postgres_data` volumes are gone; the
@@ -1009,6 +1009,8 @@ consequence are owned by
 ### Database Migration Rollback
 
 Use Alembic to revert schema changes. **Warning:** Downgrading may cause data loss if the migration included column drops or data removal.
+
+**The chain's rollback floor is `000000000001` while any `graphs.type = 'scatter'` row exists.** PostgreSQL cannot remove the enum label in place, so a downgrade that crosses `000000000001` exits non-zero with `IncompatibleDowngradeRefused` and changes nothing. A single-step `alembic downgrade -1` from the current head remains valid because it does not cross `000000000001`; resetting below that revision requires deleting or retyping the scatter graphs first, which is a deliberate data decision taken outside the migration.
 
 ```bash
 # Revert the last migration

@@ -242,6 +242,14 @@ Notes on the copy-pasteable form:
 
 ---
 
+### 2.3 Revision numbering: the reserved `000000000004`
+
+The chain's revision ids are not contiguous: `000000000004` is deliberately unused. It is reserved for an unmerged candidate revision, and the cascade revision that would otherwise have taken that id was renumbered to `000000000005` in commit `9e4d5690` so the reservation stays free. It must not be minted.
+
+The operative rule for a new revision is to resolve the next free id from the committed chain with `uv run alembic heads`, never from a guessed literal and never from the reserved `000000000004`. The next revision takes the successor of the current head; when the head is `000000000006`, that id is `000000000007`.
+
+---
+
 ## 3. The half-migration hazard
 
 A migration body is not atomic across every revision in this chain. When a
@@ -306,7 +314,7 @@ surface as drift. The one index not declared by a model is
 application schema.
 
 The measured census — 15 base tables, 14 application tables, 16 foreign-key
-constraints, 9 PostgreSQL ENUM types, 46 indexes — is recorded in
+constraints, 9 PostgreSQL ENUM types, 47 indexes — is recorded in
 [Database Indexes](./indexes.md#modelchain-index-census).
 
 The drift assertion is still mandatory before every landing, not because it is
@@ -458,6 +466,124 @@ Rehearse on the disposable database from section 2, never on a shared one:
    `IncompatibleDowngradeRefused` while `alembic_version`, both constraint
    expressions and every row are unchanged.
 4. Drop the scratch database and run `.\Makefile.ps1 migration-check`.
+
+---
+
+## 7. Deferred: retiring the stored `range` type (`C14-17`)
+
+The retired `range` member of `FilterType` and the live `filter_type` PostgreSQL label are **inert but still present**. Their removal is deferred out of this release and assigned to `C14-17`: nothing in the current release executes it, opens a migration, or changes a stored row. This section records the gate a later release must pass first.
+
+### 7.1 Read-only inventory (run first)
+
+Before any decision, take a read-only inventory of what a removal would have to move:
+
+```sql
+-- How many filters of each type are stored, and how many are `range`?
+SELECT type, count(*) FROM filters GROUP BY type;
+-- Which dashboards bind a `range` filter?
+SELECT df.dashboard_id, df.filter_id
+  FROM dashboard_filters df
+  JOIN filters f ON f.id = df.filter_id
+ WHERE f.type = 'range';
+```
+
+Also enumerate any config or option values a `range` filter carries through the supported store, so the disposition covers the whole footprint and not only the `filters.type` column.
+
+### 7.2 Sign-off and the populated-deployment risk
+
+Removing a stored enum label needs either a PostgreSQL enum narrowing (a type rebuild) or a deliberately retained inert label. A populated deployment whose inventory still holds `range` rows may therefore **refuse** the removal until those rows are disposed of. The decision requires the Product Owner and the database owner, and it is taken outside a migration.
+
+### 7.3 Eventual sequence (a later release)
+
+1. An approved data disposition for the inventoried `range` rows (delete, retype, or keep).
+2. PostgreSQL enum narrowing, or a retained inert label when narrowing is unsafe.
+3. Remove `FilterType.RANGE` and the transitional read/UI paths, with the OpenAPI update in the same change.
+
+### 7.4 Coordination points
+
+- [Plan 16 — chart-presentation contract](../../.ai/plans/postaudit/dashboard-chart-performance/16-chart-presentation-contract-remediation-plan.md) owns the canonical filter binding.
+- [Plan 13 — client tier](../../.ai/plans/postaudit/dashboard-chart-performance/13-client-tier-remediation-plan.md) owns the compatibility tests.
+
+Until that release lands the member must stay: a stored `range` row still has to round-trip through `FilterType` on the read path, and deleting the label would make the read model assert something the database still allows. The full retirement note lives in [Enums](./enums.md).
+
+---
+
+## 8. The ingestion paging index (`000000000007`)
+
+Revision `000000000007` adds the managed-batch paging access path — a plain
+composite B-tree over `updated_at` and `id`, named `ix_ingestion_paging`. Both
+reconciler keyset sweeps (`IngestionBatchRepository.recovery_candidates` and
+`.cleanup_candidates`) filter a page and order it by `(updated_at, id)`, carrying
+the previous page's last pair as the cursor, so this is the ordered access path
+neither the chain nor the model provided before.
+
+Shape (per 1.3): the revision runs in-transaction and issues
+`CREATE INDEX IF NOT EXISTS`. It never issues the concurrent form (1.1-1.2). It is
+a **state no-op** when the valid index already exists.
+
+### 8.1 Populated deployment: build out of band first
+
+A non-concurrent build on the populated `ingestion_batches` takes a **table-wide
+write lock for the whole build** (1.4). On a populated deployment build the index
+out of band against the live database, outside Alembic, then land the revision
+(a no-op):
+
+```sql
+-- Out of band against the populated database, outside any transaction block:
+CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_ingestion_paging
+  ON ingestion_batches (updated_at, id);
+```
+
+Then assert no model/schema drift:
+
+```powershell
+.\Makefile.ps1 migration-check
+```
+
+The reverse is also out of band:
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS ix_ingestion_paging;
+```
+
+### 8.2 Populated table with the index absent or INVALID: the revision refuses
+
+If an operator skips 8.1 and runs the revision against a populated table, the
+revision **does not build under lock and does not accept an INVALID index**: it
+raises the typed `PagingIndexRequiresOutOfBandBuild` error whose message names
+the exact statement in 8.1. Its probe:
+
+```sql
+SELECT to_regclass('ix_ingestion_paging');
+SELECT i.indisvalid, i.indisready FROM pg_index i
+  JOIN pg_class c ON c.oid = i.indexrelid
+ WHERE c.relname = 'ix_ingestion_paging';
+```
+
+### 8.3 Invalid-index retry (interrupted concurrent build)
+
+An interrupted `CREATE INDEX CONCURRENTLY` leaves the named index with
+`indisvalid = false` (the fingerprint in section 3). The revision refuses that
+state. The retry lives in the operator path — **never accept an invalid index**:
+
+1. Probe `indisvalid` / `indisready` (8.2). Accept only when **both are true**.
+2. Index absent → build with 8.1.
+3. Index present and `indisvalid IS FALSE` → `DROP INDEX CONCURRENTLY IF EXISTS
+   ix_ingestion_paging`, then rebuild with 8.1.
+4. Re-probe; only `indisvalid IS TRUE AND indisready IS TRUE` is acceptance. Then
+   land the revision (`.\Makefile.ps1 migration-check`).
+
+---
+
+## 9. The rollback floor while `scatter` graphs exist
+
+Revision `000000000001` added the `scatter` label to the `graph_type` enum. PostgreSQL cannot remove an enum label in place, so the reverse of that revision can only move the stamp: the label is retained. The chain's rollback floor is therefore `000000000001` while any row still uses the label.
+
+`000000000001`'s `downgrade` takes `ACCESS EXCLUSIVE` on `graphs`, probes `SELECT count(*) FROM graphs WHERE type = 'scatter'`, and raises a revision-local `IncompatibleDowngradeRefused` **before any reversing statement** when the count is not zero. The migration transaction then rolls back, so the stamp and every object are unchanged and the process exits non-zero. The refusal is covered by that transaction because `alembic/env.py` commits the lock-acquisition transaction before `run_sync`, so a Python-level refusal rolls back every earlier reverse.
+
+- `alembic downgrade base` fails while a `graphs.type = 'scatter'` row exists and succeeds when none does. Target `base`, not revision `000000000000`: targeting the baseline stops above it and leaves the baseline schema in place.
+- The remedy is a deliberate data decision taken outside a migration: delete or retype the scatter graphs, then downgrade. The refusal does not do it for the operator, and nothing is truncated or deleted.
+- Offline `alembic downgrade ... --sql` rendering stays available and renders the stamp-only reverse: the guard returns without probing, and Alembic still emits its `UPDATE alembic_version`.
 
 ---
 
