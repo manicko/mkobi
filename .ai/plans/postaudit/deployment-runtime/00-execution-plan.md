@@ -229,7 +229,7 @@ The per-block `- Status:` lines record the initial planning state. The **Progres
 | 10.7 | pending | | |
 | 10.8 | pending | | |
 | 10.9 | pending | | |
-| 10.10 | pending | | |
+| 10.10 | done | c879ffd0 | Holder-bound short-TTL aggregate heartbeat: non-secret holder-identity key in lockstep with the lease (write/renew/release), owner-checked write, ownership-bound read; per-op outcomes + attempt/full-success times; `/health/detailed` publishes it additively beside the local replica component (unavailable on Redis outage, local diagnostics retained); `/health` unchanged. Two-replica/turnover/partial/unavailable tests green; real test-Redis round-trip verified. |
 | 10.11 | pending | | |
 | 10.12 | pending | | |
 | 10.13 | pending | | |
