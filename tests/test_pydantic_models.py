@@ -470,3 +470,58 @@ class TestAuthModels:
                 new_password="weak",
                 confirm_password="weak",
             )
+
+    def test_change_password_request_accepts_exactly_72_current_password_bytes(self):
+        """A 72-byte current password is accepted and preserved byte-for-byte.
+
+        Leading and trailing whitespace is part of the submitted value and must
+        survive validation unmodified; the byte ceiling is not a trimming rule.
+        """
+        current = " " + ("a" * 70) + " "
+        assert len(current.encode("utf-8")) == 72
+
+        req = ChangePasswordRequest(
+            current_password=current,
+            new_password="NewPass456!",
+            confirm_password="NewPass456!",
+        )
+        assert req.current_password == current
+
+    def test_change_password_request_rejects_73_byte_current_password(self):
+        """One byte over the bcrypt ceiling is refused at the model boundary."""
+        current = "a" * 73
+        assert len(current.encode("utf-8")) == 73
+
+        with pytest.raises(ValidationError) as exc_info:
+            ChangePasswordRequest(
+                current_password=current,
+                new_password="NewPass456!",
+                confirm_password="NewPass456!",
+            )
+        assert "72" in str(exc_info.value)
+
+    def test_change_password_request_counts_current_password_in_bytes(self):
+        """The current-password ceiling counts bytes, not characters.
+
+        ``a`` times 69 plus a 3-byte codepoint is exactly 72 bytes and accepted;
+        one more leading ``a`` pushes it to 73 bytes while the character count is
+        still only 71, so a character-based check would wrongly admit it.
+        """
+        accepted = ("a" * 69) + "\u20ac"
+        assert len(accepted) == 70
+        assert len(accepted.encode("utf-8")) == 72
+        ChangePasswordRequest(
+            current_password=accepted,
+            new_password="NewPass456!",
+            confirm_password="NewPass456!",
+        )
+
+        rejected = ("a" * 70) + "\u20ac"
+        assert len(rejected) == 71
+        assert len(rejected.encode("utf-8")) == 73
+        with pytest.raises(ValidationError):
+            ChangePasswordRequest(
+                current_password=rejected,
+                new_password="NewPass456!",
+                confirm_password="NewPass456!",
+            )

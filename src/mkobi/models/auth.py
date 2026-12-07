@@ -240,6 +240,35 @@ class ChangePasswordRequest(BaseModel):
             raise ValueError("Passwords do not match")
         return self
 
+    @field_validator("current_password")
+    @classmethod
+    def validate_current_password_byte_length(cls, v: str) -> str:
+        """Reject a current password the hasher cannot represent, before verification.
+
+        The bcrypt hasher keeps at most ``MAX_PASSWORD_LENGTH`` (72) UTF-8 bytes,
+        so a longer submitted value would only be silently truncated before the
+        comparison. This inner bound refuses such input at the request boundary
+        instead, so no verification work runs for a value that cannot match a
+        stored credential's full byte sequence. The check is bytes, not
+        characters, so a multibyte value under the character count but over the
+        byte budget is still refused.
+
+        This bound is deliberately stricter than plan 07's auth-envelope input
+        bound, which remains the outer limit for login and form verification and
+        still admits legacy over-length credentials. The change-password DTO
+        applies the 72-byte hash ceiling directly; the outer envelope is not
+        narrowed here. The value is returned byte-identical: valid input is never
+        truncated, stripped, normalized or re-encoded, so the surrounding
+        whitespace a user actually typed reaches ``verify_password`` unchanged.
+        """
+        from mkobi.core.security import MAX_PASSWORD_LENGTH
+
+        if len(v.encode("utf-8")) > MAX_PASSWORD_LENGTH:
+            raise ValueError(
+                f"Current password must be at most {MAX_PASSWORD_LENGTH} bytes"
+            )
+        return v
+
     @field_validator("new_password")
     @classmethod
     def validate_new_password_field(cls, v: str) -> str:

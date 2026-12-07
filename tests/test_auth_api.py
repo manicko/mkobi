@@ -759,6 +759,260 @@ class TestRegistrationApprovalForcePasswordChange:
         assert "revoked" in error_msg.lower()
 
 
+class TestChangePasswordDualBound:
+    """SEC-202: change-password throttling and the 72-byte current-password ceiling.
+
+    The route must bound current-password verification (5 per authenticated user,
+    50 per peer, 300 s) before any verification runs, and the request model must
+    reject an over-long current password before hashing. A stubbed verifier makes
+    the "before verification" ordering observable as a call count rather than as
+    a timing guess.
+    """
+
+    async def _user_and_token(
+        self,
+        async_client: AsyncClient,
+        async_db_session,
+        email: str,
+        password: str = "OldPass123!",
+    ):
+        """Provision a user and return ``(user, auth headers)`` after a real login."""
+        from mkobi.core.security import hash_password
+        from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import UserRole
+
+        user_repo = UserRepository()
+        user = await user_repo.create(
+            db=async_db_session,
+            email=email,
+            password_hash=hash_password(password),
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.commit()
+
+        login_response = await async_client.post(
+            "/auth/login", json={"email": email, "password": password}
+        )
+        assert login_response.status_code == status.HTTP_200_OK, login_response.text
+        return user, {"Authorization": f"Bearer {login_response.json()['access_token']}"}
+
+    @staticmethod
+    def _payload(current_password: str) -> dict[str, str]:
+        return {
+            "current_password": current_password,
+            "new_password": "NewPass456!",
+            "confirm_password": "NewPass456!",
+        }
+
+    async def test_per_user_and_per_peer_budgets_are_independent(
+        self, async_client: AsyncClient, async_db_session, monkeypatch
+    ) -> None:
+        """Exhausting one budget never consumes the other.
+
+        User A is driven through its whole per-user budget, then refused. The
+        shared peer budget is still far from its ceiling and user B, on the same
+        peer, is served. The reverse is then proven: with the peer ceiling
+        seeded at its limit, a fresh request is refused by the peer bound without
+        touching that user's own counter. A stubbed verifier records every call so
+        each 429 is shown to precede verification.
+        """
+        from mkobi.api.routes.auth import _identifier_digest, _rate_limit_keys
+
+        user_a, headers_a = await self._user_and_token(
+            async_client, async_db_session, "cp_budget_a@example.com"
+        )
+        user_b, headers_b = await self._user_and_token(
+            async_client, async_db_session, "cp_budget_b@example.com"
+        )
+
+        stub = _VerifyStub(result=False)
+        monkeypatch.setattr("mkobi.services.auth_service.verify_password", stub)
+
+        # Exhaust user A's per-user bound: 5 attempts are verified and refused
+        # as validation failures, the 6th is throttled.
+        for i in range(5):
+            response = await async_client.post(
+                "/auth/change-password",
+                headers=headers_a,
+                json=self._payload("WrongCurrent123!"),
+            )
+            assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, (
+                f"attempt {i + 1} should reach verification, got "
+                f"{response.status_code}"
+            )
+            assert response.json()["code"] == "VALIDATION_ERROR"
+        assert len(stub.calls) == 5, "each in-budget attempt must reach the verifier"
+
+        throttled_a = await async_client.post(
+            "/auth/change-password",
+            headers=headers_a,
+            json=self._payload("WrongCurrent123!"),
+        )
+        assert throttled_a.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert throttled_a.headers["retry-after"].isdigit()
+        assert len(stub.calls) == 5, "a 429 must run before the verifier"
+
+        app_redis = async_client._transport.app.state.mock_redis
+        peer_key, identifier_key_a = _rate_limit_keys(
+            "change-password", "127.0.0.1", _identifier_digest(str(user_a.id))
+        )
+        assert int(app_redis._data[identifier_key_a]) >= 5
+        assert int(app_redis._data[peer_key]) < 50, (
+            "the peer bound must not engage while only one user exhausts its budget"
+        )
+
+        # User B behind the same peer owns a separate budget and is served.
+        response_b = await async_client.post(
+            "/auth/change-password",
+            headers=headers_b,
+            json=self._payload("WrongCurrent123!"),
+        )
+        assert response_b.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response_b.json()["code"] == "VALIDATION_ERROR"
+
+        # Reverse direction: at the peer ceiling, B is refused without its own
+        # counter moving. ``_enforce_dual_rate_limit`` checks the peer first, so a
+        # peer refusal must not consume the per-user budget.
+        _, identifier_key_b = _rate_limit_keys(
+            "change-password", "127.0.0.1", _identifier_digest(str(user_b.id))
+        )
+        identifier_b_before = int(app_redis._data[identifier_key_b])
+        app_redis._data[peer_key] = "50"
+        calls_before = len(stub.calls)
+
+        throttled_peer = await async_client.post(
+            "/auth/change-password",
+            headers=headers_b,
+            json=self._payload("WrongCurrent123!"),
+        )
+        assert throttled_peer.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert throttled_peer.headers["retry-after"].isdigit()
+        assert len(stub.calls) == calls_before, "a peer 429 must run before the verifier"
+        assert int(app_redis._data[identifier_key_b]) == identifier_b_before, (
+            "a peer-bound refusal must not consume the per-user budget"
+        )
+
+    async def test_exactly_72_byte_current_password_is_accepted_verbatim(
+        self, async_client: AsyncClient, async_db_session, monkeypatch
+    ) -> None:
+        """A 72-byte value with surrounding whitespace reaches the verifier intact."""
+        _, headers = await self._user_and_token(
+            async_client, async_db_session, "cp_72_accept@example.com"
+        )
+
+        stub = _VerifyStub(result=True)
+        monkeypatch.setattr("mkobi.services.auth_service.verify_password", stub)
+
+        current = " " + ("a" * 70) + " "
+        assert len(current.encode("utf-8")) == 72
+
+        response = await async_client.post(
+            "/auth/change-password",
+            headers=headers,
+            json=self._payload(current),
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        assert stub.calls == [current], (
+            "the verifier must receive the received value byte-for-byte"
+        )
+
+    async def test_73_byte_current_password_is_rejected_before_verification(
+        self, async_client: AsyncClient, async_db_session, monkeypatch
+    ) -> None:
+        """One byte over the ceiling is a 422 and the verifier is never called."""
+        _, headers = await self._user_and_token(
+            async_client, async_db_session, "cp_73_reject@example.com"
+        )
+
+        stub = _VerifyStub(result=True)
+        monkeypatch.setattr("mkobi.services.auth_service.verify_password", stub)
+
+        current = "a" * 73
+        assert len(current.encode("utf-8")) == 73
+
+        response = await async_client.post(
+            "/auth/change-password",
+            headers=headers,
+            json=self._payload(current),
+        )
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["code"] == "VALIDATION_ERROR"
+        assert "72" in str(response.json()), "the byte ceiling must be named"
+        assert stub.calls == [], "an over-long value must not reach the verifier"
+
+    async def test_multibyte_current_password_boundary_counts_bytes(
+        self, async_client: AsyncClient, async_db_session, monkeypatch
+    ) -> None:
+        """A 3-byte codepoint is weighed by byte length, not character count."""
+        _, accepted_headers = await self._user_and_token(
+            async_client, async_db_session, "cp_multibyte_accept@example.com"
+        )
+        # A successful change revokes the caller's session, so the rejection case
+        # uses its own authenticated user rather than the now-revoked token.
+        _, rejected_headers = await self._user_and_token(
+            async_client, async_db_session, "cp_multibyte_reject@example.com"
+        )
+
+        stub = _VerifyStub(result=True)
+        monkeypatch.setattr("mkobi.services.auth_service.verify_password", stub)
+
+        # 70 characters, 72 bytes exactly: admitted and forwarded verbatim.
+        accepted = ("a" * 69) + "\u20ac"
+        assert len(accepted) == 70
+        assert len(accepted.encode("utf-8")) == 72
+        accepted_response = await async_client.post(
+            "/auth/change-password",
+            headers=accepted_headers,
+            json=self._payload(accepted),
+        )
+        assert accepted_response.status_code == status.HTTP_200_OK, accepted_response.text
+        assert stub.calls == [accepted]
+
+        # 71 characters, 73 bytes: over the ceiling although only 71 characters.
+        rejected = ("a" * 70) + "\u20ac"
+        assert len(rejected) == 71
+        assert len(rejected.encode("utf-8")) == 73
+        rejected_response = await async_client.post(
+            "/auth/change-password",
+            headers=rejected_headers,
+            json=self._payload(rejected),
+        )
+        assert rejected_response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert rejected_response.json()["code"] == "VALIDATION_ERROR"
+        assert stub.calls == [accepted], (
+            "a byte-count refusal must not reach the verifier"
+        )
+
+    async def test_wrong_current_password_inside_budget_is_validation_not_429(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """A genuinely wrong current password stays the existing 422 failure."""
+        _, headers = await self._user_and_token(
+            async_client, async_db_session, "cp_wrong_inside_budget@example.com"
+        )
+
+        response = await async_client.post(
+            "/auth/change-password",
+            headers=headers,
+            json=self._payload("WrongCurrent123!"),
+        )
+        assert response.status_code != status.HTTP_429_TOO_MANY_REQUESTS
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+class _VerifyStub:
+    """Call-recording stand-in for ``mkobi.services.auth_service.verify_password``."""
+
+    def __init__(self, result: bool) -> None:
+        self.result = result
+        self.calls: list[str] = []
+
+    def __call__(self, password: str, password_hash: str) -> bool:
+        self.calls.append(password)
+        return self.result
+
+
 class TestDisplayNameComputation:
     """Tests for display_name computed field extraction from email."""
 

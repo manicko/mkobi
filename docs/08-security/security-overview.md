@@ -46,8 +46,16 @@ Rate limiting is applied to sensitive endpoints to prevent brute-force attacks a
 | `POST /api/v1/auth/login/form` | 5 attempts per 5 minutes per email, 50 per 5 minutes per peer | Per identifier and per peer |
 | `POST /api/v1/auth/refresh` | 10 attempts per 5 minutes per presented session (cookie digest), 100 per 5 minutes per peer | Per session and per peer |
 | `POST /api/v1/auth/register-request` | 3 attempts per hour per email, 30 per hour per peer | Per identifier and per peer |
+| `POST /api/v1/auth/change-password` | 5 attempts per 5 minutes per authenticated user, 50 per 5 minutes per peer | Per user and per peer |
 | `POST /api/v1/upload/:dashboard_id` | Configured via env | Per user |
-| `POST /api/v1/upload/:dashboard_id/process` | Configured via env | Per user |
+
+The change-password site bounds current-password verification: the per-user key is the
+authenticated user id (digested, never written raw into a key) and the per-peer key is the
+resolved client address. Both limits reuse the login policy's thresholds and are checked before
+any password verification runs. The request model additionally refuses a `current_password`
+longer than the 72-byte bcrypt ceiling before verification; that inner bound is intentionally
+stricter than plan 07's auth-envelope input bound, which remains the outer limit for login and
+form verification.
 
 The refresh identifier is a digest of the presented cookie value, not the value itself, so no
 credential is ever written into a rate-limit key.

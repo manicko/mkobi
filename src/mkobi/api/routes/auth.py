@@ -88,6 +88,16 @@ _UNKNOWN_PEER = "unknown"
 # two login operations would accept different identity shapes.
 _EMAIL_ADDRESS_ADAPTER = TypeAdapter(EmailStr)
 
+# Credential-verification dual bound, shared by every site that checks a
+# submitted secret: 5 attempts per identifier and 50 per peer per 300 seconds.
+# The peer ceiling is the 10x ratio every auth site uses, so a shared egress
+# address tolerates ten times one user's failures before it engages. Named once
+# so login and change-password cannot silently drift apart; change-password
+# reuses these rather than carrying a second set of literals.
+_CREDENTIAL_MAX_ATTEMPTS = 5
+_CREDENTIAL_PEER_MAX_ATTEMPTS = 50
+_CREDENTIAL_RATE_LIMIT_TTL_SECONDS = 300
+
 
 def _rate_limit_keys(
     site: str, peer: str | None, identifier: str
@@ -246,9 +256,9 @@ async def _handle_login(
         site="login",
         peer=client_ip,
         identifier=_identifier_digest(email),
-        max_attempts=5,
-        peer_max_attempts=50,
-        ttl=300,
+        max_attempts=_CREDENTIAL_MAX_ATTEMPTS,
+        peer_max_attempts=_CREDENTIAL_PEER_MAX_ATTEMPTS,
+        ttl=_CREDENTIAL_RATE_LIMIT_TTL_SECONDS,
         detail="Too many login attempts. Try again later.",
     )
 
@@ -797,6 +807,7 @@ async def logout(
 )
 async def change_password(
     password_data: ChangePasswordRequest,
+    request: Request,
     current_user: UserRead = Depends(get_current_user_dependency),
     auth_service: AuthService = Depends(get_auth_service),
     db: AsyncSession = Depends(get_db_dependency),
@@ -809,19 +820,42 @@ async def change_password(
 
     Args:
         password_data: Password change request data.
+        request: Request object used to resolve the client peer.
         current_user: Currently authenticated user.
         auth_service: Authentication service.
-        redis_client: Async Redis client for token revocation.
+        redis_client: Async Redis client for token revocation and throttling.
 
     Returns:
         SuccessResponse: Success message.
 
     Raises:
-        AppException 422: If the current password is incorrect or the
-            confirmation does not match.
+        AppException 422: If the current password is incorrect, is longer than
+            the hasher's byte ceiling, or the confirmation does not match.
+        AppException 429: If the per-user or per-peer rate limit is exceeded.
         AppException 503: If the password change committed but the token
             revocation store was unavailable.
     """
+    # Throttle current-password verification before it runs, with the same dual
+    # bound the login site uses: a per-user bound that stops one account being
+    # guessed (the identifier is the authenticated user id, digested like every
+    # other auth identifier so no raw value enters a key) and a coarser per-peer
+    # ceiling a botnet cannot escape by rotating accounts. A 429 here carries
+    # ``Retry-After`` and is raised before ``verify_password`` is reached.
+    rate_limiter = AsyncRateLimiter(
+        redis_client,
+        fail_closed=get_config().rate_limiter_fail_closed,
+    )
+    await _enforce_dual_rate_limit(
+        rate_limiter,
+        site="change-password",
+        peer=_resolve_client_ip(request),
+        identifier=_identifier_digest(str(current_user.id)),
+        max_attempts=_CREDENTIAL_MAX_ATTEMPTS,
+        peer_max_attempts=_CREDENTIAL_PEER_MAX_ATTEMPTS,
+        ttl=_CREDENTIAL_RATE_LIMIT_TTL_SECONDS,
+        detail="Too many password change attempts. Try again later.",
+    )
+
     try:
         await auth_service.change_password(
             user_id=current_user.id,
