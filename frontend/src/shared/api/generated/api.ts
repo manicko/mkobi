@@ -2205,8 +2205,12 @@ export interface components {
      *
      * The contract keys are ``x, y, color, metrics, orientation, barmode, title,
      * showlegend``. ``x``, ``color``, ``metrics``, ``orientation`` and ``barmode``
-     * are read by ``ChartRenderer`` as named above. ``y`` names the metric column
-     * the renderer's ``config.metrics?.[0] ?? 'y'`` fallback falls back to.
+     * are read by ``ChartRenderer`` as named above. ``y`` names a single legacy
+     * measure column and is consulted last: the client resolves a chart's measures
+     * from the served measure list, then from the configured ``metrics`` observed
+     * on the served rows, then from ``config.y``, and only then from the literal
+     * ``y`` when that column is observed
+     * (``frontend/src/features/dashboards/ui/charts/chartStates.ts::resolveMeasureColumns``).
      * ``title`` and ``showlegend`` are the config-level twins of
      * ``ChartLayoutConfig.title`` / ``ChartLayoutConfig.showlegend``. They act as
      * **layout fallbacks**: ``api/routes/data.py::_chart_layout`` lifts them into
@@ -2274,8 +2278,12 @@ export interface components {
      *
      * The contract keys are ``x, y, color, metrics, orientation, barmode, title,
      * showlegend``. ``x``, ``color``, ``metrics``, ``orientation`` and ``barmode``
-     * are read by ``ChartRenderer`` as named above. ``y`` names the metric column
-     * the renderer's ``config.metrics?.[0] ?? 'y'`` fallback falls back to.
+     * are read by ``ChartRenderer`` as named above. ``y`` names a single legacy
+     * measure column and is consulted last: the client resolves a chart's measures
+     * from the served measure list, then from the configured ``metrics`` observed
+     * on the served rows, then from ``config.y``, and only then from the literal
+     * ``y`` when that column is observed
+     * (``frontend/src/features/dashboards/ui/charts/chartStates.ts::resolveMeasureColumns``).
      * ``title`` and ``showlegend`` are the config-level twins of
      * ``ChartLayoutConfig.title`` / ``ChartLayoutConfig.showlegend``. They act as
      * **layout fallbacks**: ``api/routes/data.py::_chart_layout`` lifts them into
