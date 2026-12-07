@@ -42,8 +42,11 @@ from mkobi.db.models.graphs import Graph
 from mkobi.db.starter import DatabaseStarter, DatabaseStarterConfig
 from mkobi.models.enums import EnvironmentEnum, GraphType
 
-_VERSION_FILE = Path(__file__).resolve().parents[2] / "alembic" / "versions" / (
-    "000000000001_add_scatter_graph_type.py"
+_VERSION_FILE = (
+    Path(__file__).resolve().parents[2]
+    / "alembic"
+    / "versions"
+    / ("000000000001_add_scatter_graph_type.py")
 )
 _BASELINE = "000000000000"
 
@@ -91,7 +94,9 @@ class ScatterFingerprint:
 
 def _migration_module() -> Any:
     """Load the revision as a module without running it through Alembic."""
-    spec = importlib.util.spec_from_file_location("scatter_graph_revision", _VERSION_FILE)
+    spec = importlib.util.spec_from_file_location(
+        "scatter_graph_revision", _VERSION_FILE
+    )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -246,13 +251,17 @@ async def test_downgrade_refuses_while_a_scatter_graph_exists() -> None:
             scratch.maker, name="Scatter graph", graph_type=GraphType.SCATTER
         )
         before = await _fingerprint(scratch.engine)
-        assert len(before.version) == 1, "fixture must be migrated to a single head revision"
+        assert len(before.version) == 1, (
+            "fixture must be migrated to a single head revision"
+        )
 
         module = _migration_module()
         with pytest.raises(RuntimeError) as refusal:
             await _downgrade(scratch.migration, "base")
 
-        assert type(refusal.value).__name__ == module.IncompatibleDowngradeRefused.__name__
+        assert (
+            type(refusal.value).__name__ == module.IncompatibleDowngradeRefused.__name__
+        )
         message = str(refusal.value)
         assert "graphs" in message
         assert "1 row" in message
@@ -287,7 +296,9 @@ def test_downgrade_guards_offline_before_any_probe() -> None:
     gain a new crash: offline generation cannot probe a live table, so the guard
     must render only the stamp-only reverse.
     """
-    tree = ast.parse(_VERSION_FILE.read_text(encoding="utf-8"), filename=str(_VERSION_FILE))
+    tree = ast.parse(
+        _VERSION_FILE.read_text(encoding="utf-8"), filename=str(_VERSION_FILE)
+    )
     downgrade = next(
         node
         for node in ast.walk(tree)

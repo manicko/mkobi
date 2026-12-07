@@ -404,9 +404,7 @@ async def update_dashboard_endpoint(
         updated = await dashboard_service.update_dashboard(
             dashboard_id=dashboard_id,
             db=db,
-            subject=DashboardSubject(
-                user_id=current_user.id, role=current_user.role
-            ),
+            subject=DashboardSubject(user_id=current_user.id, role=current_user.role),
             update_data=dashboard_update.model_dump(exclude_unset=True),
         )
         if updated is None:

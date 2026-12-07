@@ -887,9 +887,7 @@ class TestCanonicalAccountIdentity:
                 return created
 
         try:
-            results = await asyncio.gather(
-                create(canonical), create(canonical.upper())
-            )
+            results = await asyncio.gather(create(canonical), create(canonical.upper()))
             assert sum(result is not None for result in results) == 1
 
             async with async_session_maker() as session:

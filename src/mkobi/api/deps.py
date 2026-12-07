@@ -489,7 +489,9 @@ _AUTH_GATE_AVAILABILITY_ERRORS: tuple[type[BaseException], ...] = (
 async def get_current_user_dependency(
     request: Request,
     token: str = Depends(get_token_from_header),
-    identity_session_factory: IdentitySessionFactory = Depends(get_identity_session_factory),
+    identity_session_factory: IdentitySessionFactory = Depends(
+        get_identity_session_factory
+    ),
     redis_client: Any = Depends(get_redis_client_dependency),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> UserRead:

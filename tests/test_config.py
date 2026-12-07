@@ -502,7 +502,11 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         with caplog.at_level(logging.WARNING, logger="mkobi.config"):
             assert SecretsFileSource(Settings)() == {}
 
-        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        messages = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "mkobi.config"
+        ]
         assert any(
             "DATABASE__PASSWORD_FILE" in message and "missing" in message.lower()
             for message in messages
@@ -533,7 +537,11 @@ class TestSettingsDockerSecrets(TestSettingsBase):
 
         assert settings.database.password == env_password
 
-        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        messages = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "mkobi.config"
+        ]
         assert any(
             "DATABASE__PASSWORD_FILE" in message and "missing" in message.lower()
             for message in messages
@@ -568,7 +576,11 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         with caplog.at_level(logging.WARNING, logger="mkobi.config"):
             assert SecretsFileSource(Settings)() == {}
 
-        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        messages = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "mkobi.config"
+        ]
         assert any(
             "DATABASE__PASSWORD_FILE" in message and "unreadable" in message.lower()
             for message in messages
@@ -599,7 +611,11 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         with caplog.at_level(logging.WARNING, logger="mkobi.config"):
             assert SecretsFileSource(Settings)() == {}
 
-        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        messages = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "mkobi.config"
+        ]
         assert any(
             "DATABASE__PASSWORD_FILE" in message and "unreadable" in message.lower()
             for message in messages
@@ -986,9 +1002,7 @@ class TestSpoolDirMatchesTmpdir(TestSettingsBase):
 
         assert cohort == datetime(2026, 12, 1, tzinfo=UTC)
 
-    def test_legacy_delivery_cohort_empty_string_disables_settlement(
-        self, monkeypatch
-    ):
+    def test_legacy_delivery_cohort_empty_string_disables_settlement(self, monkeypatch):
         """Compose expands an unset key to "", so empty must mean disabled."""
         monkeypatch.setenv("UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT", "")
 
@@ -1013,9 +1027,7 @@ class TestSpoolDirMatchesTmpdir(TestSettingsBase):
         """A value that is not ISO-8601 is refused, naming the key."""
         from pydantic import ValidationError
 
-        monkeypatch.setenv(
-            "UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT", "last tuesday"
-        )
+        monkeypatch.setenv("UPLOAD__LEGACY_DELIVERY_COHORT_STARTED_AT", "last tuesday")
 
         with pytest.raises(ValidationError) as raised:
             Settings(_env_file=None)
@@ -1521,6 +1533,7 @@ class TestWeakCredentialDetection(TestSettingsBase):
         monkeypatch.setenv("ENV", "development")
         monkeypatch.delenv("ADMIN_USERNAME", raising=False)
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings(_env_file=None)
         assert settings.admin_username == "admin@example.com"
@@ -1802,8 +1815,7 @@ class TestSettingsInputRedaction(TestSettingsBase):
         env = {
             key: value
             for key, value in os.environ.items()
-            if not key.startswith(blocked_prefixes)
-            and key not in cls._TOP_LEVEL_NAMES
+            if not key.startswith(blocked_prefixes) and key not in cls._TOP_LEVEL_NAMES
         }
         env.update(overrides)
         return env
@@ -1955,7 +1967,9 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("CORS_ORIGINS", '["*", "https://real.example.com"]')
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        with pytest.raises(ValueError, match=r"wildcard '\*' is not allowed in staging"):
+        with pytest.raises(
+            ValueError, match=r"wildcard '\*' is not allowed in staging"
+        ):
             Settings()
 
     def test_weak_credentials_refused_in_staging(self, monkeypatch):
@@ -1981,7 +1995,9 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("CORS_ORIGINS", '["https://example.com", "https://real-domain.com"]')
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        with pytest.raises(ValueError, match="Placeholder CORS origins not allowed in staging"):
+        with pytest.raises(
+            ValueError, match="Placeholder CORS origins not allowed in staging"
+        ):
             Settings()
 
     def test_database_url_requires_password_in_staging(self, monkeypatch):
@@ -1994,9 +2010,12 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("CORS_ORIGINS", '["https://staging.example.com"]')
         from mkobi.config import clear_config_cache
+
         clear_config_cache()
         settings = Settings()
         with pytest.raises(
@@ -2292,7 +2311,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         for origin in sorted(discovered):
             monkeypatch.setenv("ENV", "production")
             monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
-            monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+            monkeypatch.setenv(
+                "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+            )
             monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
             monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
             monkeypatch.setenv("CORS_ORIGINS", f'["{origin}"]')
@@ -2309,7 +2330,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         """Verify weak database passwords are rejected in production."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", weak_db_password)
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2322,7 +2345,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         """Verify strong database passwords pass validation in production."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2354,7 +2379,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         """Verify strong JWT secrets pass validation in production."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2379,7 +2406,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         """Verify a CHANGE_ME_-prefixed db password that is not an exact weak member is rejected."""
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "CHANGE_ME_GENERATE_STRONG_SECRET")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2399,7 +2428,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         submitted_password = "CHANGE_ME_GENERATE_STRONG_SECRET"
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", submitted_password)
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2428,7 +2459,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", placeholder_admin_password)
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2442,7 +2475,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "        ")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2506,7 +2541,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "postgres")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2530,7 +2567,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "Ab1!x")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2550,7 +2589,9 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
         monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "Str0ngDbAdm1n!")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
@@ -2731,7 +2772,9 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
         """
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         # The value docker/docker-compose.yml resolves for every
@@ -2756,7 +2799,9 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
         """
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
-        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv(
+            "JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!"
+        )
         monkeypatch.setenv("ADMIN_USERNAME", "prodadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.delenv("CORS_ORIGINS", raising=False)
@@ -2893,7 +2938,6 @@ class TestRqWorkerComposeWiring:
             assert "mkobi.rq_worker_wrapper" in rendered, name
 
 
-
 class TestRedisAuthenticationWiring:
     """B15: one mounted Redis secret per stack, never in argv or Compose output.
 
@@ -2921,7 +2965,9 @@ class TestRedisAuthenticationWiring:
 
     @staticmethod
     def _healthcheck_text(service: dict) -> str:
-        return " ".join(str(part) for part in service.get("healthcheck", {}).get("test", []))
+        return " ".join(
+            str(part) for part in service.get("healthcheck", {}).get("test", [])
+        )
 
     def test_server_requires_auth_from_a_mounted_config(self) -> None:
         """Both stacks start redis-server on the generated config, never --requirepass."""
@@ -2935,7 +2981,8 @@ class TestRedisAuthenticationWiring:
             assert "--requirepass" not in " ".join(command), name
             volumes = self._volumes(service)
             assert any(
-                entry.endswith(":/usr/local/etc/redis/redis.conf:ro") for entry in volumes
+                entry.endswith(":/usr/local/etc/redis/redis.conf:ro")
+                for entry in volumes
             ), f"{name}: server config mount missing: {volumes}"
             assert any(
                 entry.endswith(f":{self._RAW_SECRET_PATH}:ro") for entry in volumes
@@ -3016,7 +3063,14 @@ class TestRedisAuthenticationWiring:
         extra_args = ["--env-file", str(root_env)] if root_env.exists() else []
         for compose_file in ("docker-compose.yml", "docker-compose.test.yml"):
             completed = subprocess.run(
-                [docker, "compose", *extra_args, "-f", str(_DOCKER_DIR / compose_file), "config"],
+                [
+                    docker,
+                    "compose",
+                    *extra_args,
+                    "-f",
+                    str(_DOCKER_DIR / compose_file),
+                    "config",
+                ],
                 cwd=_REPO_ROOT,
                 capture_output=True,
                 text=True,
@@ -3755,7 +3809,9 @@ def _load_deployment_verifier() -> types.ModuleType:
         "deployment_verifier", _DEPLOYMENT_VERIFIER
     )
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load the deployment verifier at {_DEPLOYMENT_VERIFIER}")
+        raise RuntimeError(
+            f"cannot load the deployment verifier at {_DEPLOYMENT_VERIFIER}"
+        )
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -3800,7 +3856,9 @@ class TestDatabaseConnectionCeiling:
         assert "command" not in _service("override", "db")
 
     @staticmethod
-    def _runtime_runner(*, max_connections: str = "100", reserved: str = "3") -> Callable:
+    def _runtime_runner(
+        *, max_connections: str = "100", reserved: str = "3"
+    ) -> Callable:
         """Answer the read-only Docker commands runtime capacity mode issues."""
         records = [
             {
@@ -3832,7 +3890,10 @@ class TestDatabaseConnectionCeiling:
             if arguments[:2] == ["docker", "exec"]:
                 value = (
                     reserved
-                    if any("superuser_reserved_connections" in str(part) for part in arguments)
+                    if any(
+                        "superuser_reserved_connections" in str(part)
+                        for part in arguments
+                    )
                     else max_connections
                 )
                 return 0, value + "\n", ""
@@ -3987,9 +4048,9 @@ class TestEdgeLogStreamAndSizeBound:
         substitution list must name exactly the template placeholder, so nginx
         variables survive rendering verbatim.
         """
-        script = (
-            self._docker_dir() / "nginx" / "entrypoint-render.sh"
-        ).read_text(encoding="utf-8")
+        script = (self._docker_dir() / "nginx" / "entrypoint-render.sh").read_text(
+            encoding="utf-8"
+        )
         placeholders = (
             "${NGINX_CLIENT_MAX_BODY_SIZE}",
             "${NGINX_TLS_CERTIFICATE}",
@@ -4105,7 +4166,9 @@ class TestEdgeNetworkForwardedTrust:
         edge = networks.get("edge") or {}
         address = _interpolation_default(edge.get("ipv4_address", ""))
         assert address == "172.30.0.10"
-        subnet = _interpolation_default(self._edge_network()["ipam"]["config"][0]["subnet"])
+        subnet = _interpolation_default(
+            self._edge_network()["ipam"]["config"][0]["subnet"]
+        )
         assert ipaddress.ip_address(address) in ipaddress.ip_network(subnet)
 
     def test_app_forwarded_allow_ips_is_the_nginx_edge_address(self) -> None:
@@ -5052,9 +5115,9 @@ class TestConfigurationCatalogArtifacts:
         ) in matrix
 
         catalog = json.loads(_CATALOG_JSON.read_text(encoding="utf-8"))
-        record = {
-            entry["concept"]: entry for entry in catalog["settings"]
-        }["upload.legacy_delivery_cohort_started_at"]
+        record = {entry["concept"]: entry for entry in catalog["settings"]}[
+            "upload.legacy_delivery_cohort_started_at"
+        ]
         assert record["compose"]["services"] == ["app"]
         assert record["restart"] == "service"
 
@@ -5802,6 +5865,7 @@ class TestConfigCheckMakefileEntry:
             "Invoke-MigrationCheck -PrepareWorktree:$Stack.Isolated",
         ]
         assert "config-check" not in body
+
 
 class TestQueueMetricsExporterService:
     """OPS-025: the queue exporter is internal-only and reuses the app image.

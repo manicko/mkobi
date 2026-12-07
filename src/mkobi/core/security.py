@@ -462,24 +462,18 @@ def create_access_token(
     if expires_delta:
         lifetime_millis = int(expires_delta.total_seconds() * MILLIS_PER_SECOND)
     else:
-        lifetime_millis = (
-            config.jwt.access_token_expire_minutes * MILLIS_PER_MINUTE
-        )
+        lifetime_millis = config.jwt.access_token_expire_minutes * MILLIS_PER_MINUTE
     expiry_millis = now_millis + lifetime_millis
     if absolute_expiry is not None:
         expiry_millis = min(expiry_millis, absolute_expiry)
-    to_encode.update(
-        {
-            "exp": datetime.fromtimestamp(
-                expiry_millis / MILLIS_PER_SECOND, tz=UTC
-            ),
-            "iat": now_millis,
-            SESSION_STARTED_AT_CLAIM: (
-                now_millis if session_started_at is None else session_started_at
-            ),
-            "jti": _generate_jti(),
-        }
-    )
+    to_encode.update({
+        "exp": datetime.fromtimestamp(expiry_millis / MILLIS_PER_SECOND, tz=UTC),
+        "iat": now_millis,
+        SESSION_STARTED_AT_CLAIM: (
+            now_millis if session_started_at is None else session_started_at
+        ),
+        "jti": _generate_jti(),
+    })
     secret_key = config.jwt.secret_key
     if secret_key is None:
         raise ValueError("JWT_SECRET_KEY must be configured")
@@ -534,23 +528,18 @@ def create_refresh_token(
 
     now_millis = current_time_millis()
     expiry_millis = (
-        now_millis
-        + config.jwt.refresh_token_expire_minutes * MILLIS_PER_MINUTE
+        now_millis + config.jwt.refresh_token_expire_minutes * MILLIS_PER_MINUTE
     )
     if absolute_expiry is not None:
         expiry_millis = min(expiry_millis, absolute_expiry)
-    to_encode.update(
-        {
-            "exp": datetime.fromtimestamp(
-                expiry_millis / MILLIS_PER_SECOND, tz=UTC
-            ),
-            "iat": now_millis,
-            SESSION_STARTED_AT_CLAIM: (
-                now_millis if session_started_at is None else session_started_at
-            ),
-            "jti": _generate_jti(),
-        }
-    )
+    to_encode.update({
+        "exp": datetime.fromtimestamp(expiry_millis / MILLIS_PER_SECOND, tz=UTC),
+        "iat": now_millis,
+        SESSION_STARTED_AT_CLAIM: (
+            now_millis if session_started_at is None else session_started_at
+        ),
+        "jti": _generate_jti(),
+    })
     secret_key = config.jwt.secret_key
     if secret_key is None:
         raise ValueError("JWT_SECRET_KEY must be configured")

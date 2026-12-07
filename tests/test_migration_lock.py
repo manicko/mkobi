@@ -184,7 +184,9 @@ class TestMigrationLockSourceContract:
         assert 'text("SELECT pg_try_advisory_lock(:lock_key)")' in source
         assert 'text("SELECT pg_advisory_unlock(:lock_key)")' in source
 
-    def test_env_py_commits_the_lock_transaction_before_running_migrations(self) -> None:
+    def test_env_py_commits_the_lock_transaction_before_running_migrations(
+        self,
+    ) -> None:
         """The lock acquisition commits before ``run_sync``, so Alembic owns the run.
 
         ``pg_try_advisory_lock`` autobegins a transaction; without this commit

@@ -106,7 +106,9 @@ def live_db_override(setup_test_database: str) -> Iterator[LiveSession]:
 
     from mkobi.db import session as session_module
 
-    engine = create_async_engine(setup_test_database, poolclass=NullPool, pool_pre_ping=True)
+    engine = create_async_engine(
+        setup_test_database, poolclass=NullPool, pool_pre_ping=True
+    )
     maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
     async def override() -> AsyncIterator[AsyncSession]:

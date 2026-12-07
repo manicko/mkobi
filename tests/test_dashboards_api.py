@@ -453,7 +453,9 @@ class TestUpdateDashboard:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
         await async_db_session.refresh(destination)
-        assert destination.layout_id is None, "a refused bind must not mutate the destination"
+        assert destination.layout_id is None, (
+            "a refused bind must not mutate the destination"
+        )
 
     async def test_update_dashboard_null_detach_layout(
         self, async_client: AsyncClient, async_db_session, async_session_maker
@@ -512,9 +514,13 @@ class TestUpdateDashboard:
         """An unbound draft is bound by a global administrator only."""
         from mkobi.db.repositories.layout_repo import LayoutRepository
 
-        editor, _referenced_layout, destination, _source, token = (
-            await self._seed_binding_fixture(async_db_session)
-        )
+        (
+            editor,
+            _referenced_layout,
+            destination,
+            _source,
+            token,
+        ) = await self._seed_binding_fixture(async_db_session)
         # A genuinely unbound layout: no dashboard references it, so the bind is
         # a first bind of a draft rather than an existing shared layout.
         draft_layout = await LayoutRepository().create(
@@ -1532,9 +1538,7 @@ class TestEffectiveDashboardPermission:
             "/dashboards/my", params={"limit": 1000}
         )
         assert response.status_code == status.HTTP_200_OK
-        row = next(
-            (d for d in response.json() if d["id"] == str(dashboard.id)), None
-        )
+        row = next((d for d in response.json() if d["id"] == str(dashboard.id)), None)
         assert row is not None
         assert row["permission"] == DashboardPermission.ADMIN.value
 
@@ -1589,9 +1593,7 @@ class TestEffectiveDashboardPermission:
             role=UserRole.VIEWER,
         )
         await async_db_session.flush()
-        token = create_access_token(
-            {"user_id": str(viewer.id), "email": viewer.email}
-        )
+        token = create_access_token({"user_id": str(viewer.id), "email": viewer.email})
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         dashboard_reads: list = []
@@ -1643,9 +1645,10 @@ class TestEffectiveDashboardPermission:
         )
         await async_db_session.flush()
 
-        token = create_access_token(
-            {"user_id": str(dash_admin.id), "email": dash_admin.email}
-        )
+        token = create_access_token({
+            "user_id": str(dash_admin.id),
+            "email": dash_admin.email,
+        })
         async_client.headers["Authorization"] = f"Bearer {token}"
 
         response = await async_client.delete(f"/dashboards/{dashboard.id}")

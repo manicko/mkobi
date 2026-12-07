@@ -257,9 +257,10 @@ class TestRequestModelsCanonicalizeEmail:
     def test_registration_request_create(self):
         from mkobi.models.auth import RegistrationRequestCreate
 
-        assert RegistrationRequestCreate(
-            email="  User@Example.COM "
-        ).email == "user@example.com"
+        assert (
+            RegistrationRequestCreate(email="  User@Example.COM ").email
+            == "user@example.com"
+        )
 
     def test_user_create_and_update(self):
         from mkobi.models.user import UserCreate, UserUpdate

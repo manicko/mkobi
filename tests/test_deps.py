@@ -132,11 +132,12 @@ class TestGetCurrentUserDependency:
         )
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
-    async def test_missing_account_returns_401(
-        self, async_client
-    ) -> None:
+    async def test_missing_account_returns_401(self, async_client) -> None:
         """A still-valid token for a deleted account is refused as a credential."""
-        token = create_access_token({"user_id": str(uuid4()), "email": "gone@example.com"})
+        token = create_access_token({
+            "user_id": str(uuid4()),
+            "email": "gone@example.com",
+        })
 
         response = await async_client.get(
             "/auth/me", headers={"Authorization": f"Bearer {token}"}
@@ -433,23 +434,22 @@ class TestIdentitySessionLifetime:
                 steps.append("lookup")
                 return None
 
-        request = StarletteRequest(
-            {
-                "type": "http",
-                "http_version": "1.1",
-                "method": "GET",
-                "scheme": "http",
-                "path": "/api/v1/dashboards",
-                "raw_path": b"/api/v1/dashboards",
-                "query_string": b"",
-                "headers": [],
-                "server": ("testserver", 80),
-                "client": ("testclient", 123),
-            }
-        )
-        token = create_access_token(
-            {"user_id": str(uuid4()), "email": "missing@example.com"}
-        )
+        request = StarletteRequest({
+            "type": "http",
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/api/v1/dashboards",
+            "raw_path": b"/api/v1/dashboards",
+            "query_string": b"",
+            "headers": [],
+            "server": ("testserver", 80),
+            "client": ("testclient", 123),
+        })
+        token = create_access_token({
+            "user_id": str(uuid4()),
+            "email": "missing@example.com",
+        })
 
         with pytest.raises(AppException) as error:
             await get_current_user_dependency(
@@ -535,9 +535,10 @@ class TestGateDependencyClassification:
     """
 
     def _valid_token(self) -> str:
-        return create_access_token(
-            {"user_id": str(uuid4()), "email": "gate-classification@example.com"}
-        )
+        return create_access_token({
+            "user_id": str(uuid4()),
+            "email": "gate-classification@example.com",
+        })
 
     def _probe_client(
         self,
@@ -553,8 +554,8 @@ class TestGateDependencyClassification:
         )
         app.dependency_overrides[get_temp_password_store] = lambda: None
         if identity_session_factory is not None:
-            app.dependency_overrides[get_identity_session_factory] = (
-                lambda: identity_session_factory
+            app.dependency_overrides[get_identity_session_factory] = lambda: (
+                identity_session_factory
             )
         if auth_service is not None:
             app.dependency_overrides[get_auth_service] = lambda: auth_service
@@ -844,10 +845,14 @@ async def test_gate_returns_identity_connection_before_package_snapshot(
                 delete(Dashboard).where(Dashboard.id == result.dashboard_id)
             )
             await db.execute(
-                delete(Filter).where(Filter.name.startswith(f"pkg.{result.dashboard_id}."))
+                delete(Filter).where(
+                    Filter.name.startswith(f"pkg.{result.dashboard_id}.")
+                )
             )
             await db.execute(
-                delete(Layout).where(Layout.name.startswith(f"pkg.{result.dashboard_id}."))
+                delete(Layout).where(
+                    Layout.name.startswith(f"pkg.{result.dashboard_id}.")
+                )
             )
             await db.execute(delete(User).where(User.id == actor))
             await db.commit()
@@ -1463,9 +1468,7 @@ class TestTempPasswordStoreDependency:
         published = TempPasswordStore(redis_client=object())
         app.state.temp_password_store = published
         try:
-            assert (
-                get_temp_password_store(self._request_for(app)) is published
-            )
+            assert get_temp_password_store(self._request_for(app)) is published
         finally:
             app.state.temp_password_store = None
 
@@ -1477,9 +1480,7 @@ class TestTempPasswordStoreDependency:
         from mkobi.main import app
         from tests.conftest import MockRedis
 
-        mocker.patch(
-            "mkobi.api.deps.get_async_redis_client", return_value=MockRedis()
-        )
+        mocker.patch("mkobi.api.deps.get_async_redis_client", return_value=MockRedis())
         app.state.temp_password_store = None
         try:
             first = get_temp_password_store(self._request_for(app))
@@ -1503,9 +1504,7 @@ class TestTempPasswordStoreDependency:
         from mkobi.core.temp_password_store import TempPasswordStore
         from tests.conftest import MockRedis
 
-        mocker.patch(
-            "mkobi.api.deps.get_async_redis_client", return_value=MockRedis()
-        )
+        mocker.patch("mkobi.api.deps.get_async_redis_client", return_value=MockRedis())
 
         lifespan_less_app = FastAPI()
 

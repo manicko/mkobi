@@ -105,7 +105,9 @@ class TestRedactCredentialPaths:
         redacted = redact_credential_paths(_access_line(unknown, 404))
 
         assert "never-issued-handle" not in redacted
-        assert f"/api/v1/admin/temp-passwords/{CREDENTIAL_HANDLE_PLACEHOLDER}" in redacted
+        assert (
+            f"/api/v1/admin/temp-passwords/{CREDENTIAL_HANDLE_PLACEHOLDER}" in redacted
+        )
         assert redacted.endswith(" 404")
 
     def test_preserves_the_query_string(self) -> None:
@@ -113,8 +115,9 @@ class TestRedactCredentialPaths:
         redacted = redact_credential_paths(_access_line(f"{GET_PATH}?trace=1", 200))
 
         assert MARKER not in redacted
-        assert f"/api/v1/admin/temp-passwords/{CREDENTIAL_HANDLE_PLACEHOLDER}?trace=1" in (
-            redacted
+        assert (
+            f"/api/v1/admin/temp-passwords/{CREDENTIAL_HANDLE_PLACEHOLDER}?trace=1"
+            in (redacted)
         )
 
     def test_redacts_a_percent_encoded_separator(self) -> None:
@@ -182,12 +185,16 @@ class TestCredentialPathRedactionFilter:
         assert CredentialPathRedactionFilter().filter(record) is True
         message = record.getMessage()
         assert MARKER not in message
-        assert f"/api/v1/admin/temp-passwords/{CREDENTIAL_HANDLE_PLACEHOLDER}" in message
+        assert (
+            f"/api/v1/admin/temp-passwords/{CREDENTIAL_HANDLE_PLACEHOLDER}" in message
+        )
         assert message.endswith(" 200")
 
     def test_keeps_records_with_non_string_arguments(self) -> None:
         """An integer argument is rendered, not raised on."""
-        record = self._record(ACCESS_RECORD_FORMAT, ("peer", "POST", GET_PATH, "1.1", 201))
+        record = self._record(
+            ACCESS_RECORD_FORMAT, ("peer", "POST", GET_PATH, "1.1", 201)
+        )
 
         assert CredentialPathRedactionFilter().filter(record) is True
         assert MARKER not in record.getMessage()
@@ -209,10 +216,7 @@ class TestCredentialPathRedactionFilter:
         )
 
         assert CredentialPathRedactionFilter().filter(record) is True
-        assert (
-            record.getMessage()
-            == 'peer - "GET /api/v1/dashboards/42 HTTP/1.1" 200'
-        )
+        assert record.getMessage() == 'peer - "GET /api/v1/dashboards/42 HTTP/1.1" 200'
 
 
 class TestInstalledLoggingConfiguration:

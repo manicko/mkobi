@@ -64,7 +64,9 @@ LegacyDeliveryState = Literal["present", "absent", "unavailable"]
 #: such job; ``unavailable`` means the delivery could not be verified at all
 #: (broker error, unknown RQ status, or an identity mismatch) and must never be
 #: read as either absence or completion.
-LegacyDeliveryProgress = Literal["pending", "running", "terminal", "absent", "unavailable"]
+LegacyDeliveryProgress = Literal[
+    "pending", "running", "terminal", "absent", "unavailable"
+]
 
 
 def legacy_job_id(task_id: str) -> str:
@@ -670,22 +672,31 @@ def _classify_legacy_delivery(
     except NoSuchJobError:
         return "absent"
     except Exception:
-        logger.warning("Legacy delivery inspection failed: job_id=%s", job_id, exc_info=True)
+        logger.warning(
+            "Legacy delivery inspection failed: job_id=%s", job_id, exc_info=True
+        )
         return "unavailable"
     try:
         matches = _legacy_identity_matches(job, task_id, dashboard_id)
         if not matches:
-            raise AppException(code=ErrorCode.INVALID_TRANSITION, detail="Legacy delivery identity mismatch")
+            raise AppException(
+                code=ErrorCode.INVALID_TRANSITION,
+                detail="Legacy delivery identity mismatch",
+            )
         status = job.get_status(refresh=True)
     except AppException:
         raise
     except Exception:
-        logger.warning("Legacy delivery identity unreadable: job_id=%s", job_id, exc_info=True)
+        logger.warning(
+            "Legacy delivery identity unreadable: job_id=%s", job_id, exc_info=True
+        )
         return "unavailable"
     return _normalize_legacy_job_status(status)
 
 
-def _inspect_legacy_delivery(job_id: str, task_id: str, dashboard_id: str) -> LegacyDeliveryState:
+def _inspect_legacy_delivery(
+    job_id: str, task_id: str, dashboard_id: str
+) -> LegacyDeliveryState:
     """Classify one legacy delivery as present, absent or unavailable."""
     progress = _classify_legacy_delivery(job_id, task_id, dashboard_id)
     if progress == "absent":
@@ -695,7 +706,9 @@ def _inspect_legacy_delivery(job_id: str, task_id: str, dashboard_id: str) -> Le
     return "present"
 
 
-def _legacy_delivery_status(job_id: str, task_id: str, dashboard_id: str) -> LegacyDeliveryProgress:
+def _legacy_delivery_status(
+    job_id: str, task_id: str, dashboard_id: str
+) -> LegacyDeliveryProgress:
     """Classify one legacy delivery's progress, never raising for a mismatch.
 
     The reconciliation sweep must not stop on a single unreadable job: an id
@@ -732,7 +745,9 @@ async def inspect_legacy_delivery(
             another identity. Any other inspection failure is reported as
             ``unavailable`` instead of raising.
     """
-    return await asyncio.to_thread(_inspect_legacy_delivery, job_id, task_id, dashboard_id)
+    return await asyncio.to_thread(
+        _inspect_legacy_delivery, job_id, task_id, dashboard_id
+    )
 
 
 async def legacy_delivery_status(
@@ -758,7 +773,9 @@ async def legacy_delivery_status(
         LegacyDeliveryProgress: ``pending``, ``running``, ``terminal``,
             ``absent`` or ``unavailable``.
     """
-    return await asyncio.to_thread(_legacy_delivery_status, job_id, task_id, dashboard_id)
+    return await asyncio.to_thread(
+        _legacy_delivery_status, job_id, task_id, dashboard_id
+    )
 
 
 async def enqueue_job(
@@ -784,7 +801,9 @@ async def enqueue_job(
     """
     try:
         queue = get_rq_queue()
-        job = await asyncio.to_thread(queue.enqueue, func, *args, job_id=job_id, **kwargs)
+        job = await asyncio.to_thread(
+            queue.enqueue, func, *args, job_id=job_id, **kwargs
+        )
         return str(job.id)
     except Exception as e:
         # Keep the broker endpoint in the operator log only. The caller gets a

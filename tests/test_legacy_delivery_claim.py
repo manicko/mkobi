@@ -217,9 +217,7 @@ class TestConditionalStatusTransition:
         assert status == ProcessingStatus.PROCESSING
         assert message == "already running"
 
-    async def test_a_missing_row_is_missing_and_not_created(
-        self, async_db_session
-    ):
+    async def test_a_missing_row_is_missing_and_not_created(self, async_db_session):
         """No row is ``missing`` -- distinct from ``lost`` -- and none appears."""
         absent_id = uuid4()
 
@@ -369,9 +367,11 @@ class TestProductionPolicyPrecedesTheClaim:
         claim = AsyncMock()
         session_opened = AsyncMock()
 
-        with patch.object(data_worker, "get_config", return_value=config), patch.object(
-            data_worker, "_update_processing_log_status", new=claim
-        ), patch.object(data_worker, "get_session", new=session_opened):
+        with (
+            patch.object(data_worker, "get_config", return_value=config),
+            patch.object(data_worker, "_update_processing_log_status", new=claim),
+            patch.object(data_worker, "get_session", new=session_opened),
+        ):
             with pytest.raises(AppException) as raised:
                 await _process_csv_file_async(
                     file_path_str=str(tmp_path / "absent.csv"),

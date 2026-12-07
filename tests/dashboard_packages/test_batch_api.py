@@ -1867,9 +1867,7 @@ async def test_legacy_upload_refuses_below_the_disk_reserve(
 ):
     """The legacy single-file route answers the same retryable 503 before writing."""
     client, dashboard_id = legacy_upload_client
-    monkeypatch.setattr(
-        get_config().upload, "data_volume_reserve_bytes", 4 * 1024**3
-    )
+    monkeypatch.setattr(get_config().upload, "data_volume_reserve_bytes", 4 * 1024**3)
     monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(1024))
 
     refused = await client.post(
@@ -1891,9 +1889,7 @@ async def test_legacy_upload_succeeds_with_room_above_the_reserve(
 ):
     """The legacy admission proceeds when the volume holds the reserve."""
     client, dashboard_id = legacy_upload_client
-    monkeypatch.setattr(
-        get_config().upload, "data_volume_reserve_bytes", 4 * 1024**3
-    )
+    monkeypatch.setattr(get_config().upload, "data_volume_reserve_bytes", 4 * 1024**3)
     monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(10 * 1024**3))
 
     accepted = await client.post(

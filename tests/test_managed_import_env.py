@@ -641,9 +641,7 @@ def test_b07_spool_target_is_bound_to_tmpdir(tmp_path: Path) -> None:
     assert "/run/mkobi-upload-spool" in targets, tmpfs
     # The declared 50 GiB capacity must not resize the inherited base tmpfs.
     spool = next(
-        entry
-        for entry in tmpfs
-        if str(entry).startswith("/run/mkobi-upload-spool:")
+        entry for entry in tmpfs if str(entry).startswith("/run/mkobi-upload-spool:")
     )
     assert "size=268435456" in str(spool), spool
 
@@ -1575,9 +1573,7 @@ def test_verifier_guarded_scrubs_ambient_configuration_and_secrets(
     synthetic = verifier._GUARDED_SYNTHETIC_CREDENTIALS
     probe_environments = [
         environment
-        for arguments, environment in zip(
-            runner.arguments, runner.calls, strict=True
-        )
+        for arguments, environment in zip(runner.arguments, runner.calls, strict=True)
         if arguments[0] == sys.executable
     ]
     # Each negative case is allowed to overlay exactly its own credential.

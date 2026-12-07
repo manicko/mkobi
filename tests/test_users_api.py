@@ -378,9 +378,10 @@ class TestLastActiveAdminDeprecatedRoutes:
 
             assert response.status_code == status.HTTP_403_FORBIDDEN
             assert response.json()["code"] == "PERMISSION_DENIED"
-            assert await _read_role_in_new_session(
-                async_session_maker, admin.id
-            ) == UserRole.ADMIN
+            assert (
+                await _read_role_in_new_session(async_session_maker, admin.id)
+                == UserRole.ADMIN
+            )
             assert mock_redis._data == before_data
         finally:
             await _delete_committed_email(async_session_maker, admin_email)
@@ -406,15 +407,14 @@ class TestLastActiveAdminDeprecatedRoutes:
                 async_db_session, viewer_email, UserRole.VIEWER
             )
 
-            response = await async_client.delete(
-                "/users/me", headers=_bearer(admin)
-            )
+            response = await async_client.delete("/users/me", headers=_bearer(admin))
 
             assert response.status_code == status.HTTP_403_FORBIDDEN
             assert response.json()["code"] == "PERMISSION_DENIED"
-            assert await _read_role_in_new_session(
-                async_session_maker, admin.id
-            ) == UserRole.ADMIN
+            assert (
+                await _read_role_in_new_session(async_session_maker, admin.id)
+                == UserRole.ADMIN
+            )
         finally:
             await _delete_committed_email(async_session_maker, admin_email)
             await _delete_committed_email(async_session_maker, viewer_email)

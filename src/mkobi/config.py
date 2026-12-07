@@ -1295,9 +1295,7 @@ class UploadSettings(BaseModel):
 
     @field_validator("legacy_delivery_cohort_started_at", mode="before")
     @classmethod
-    def validate_legacy_delivery_cohort_started_at(
-        cls, value: Any
-    ) -> datetime | None:
+    def validate_legacy_delivery_cohort_started_at(cls, value: Any) -> datetime | None:
         """Normalise the cutover instant and require an explicit timezone.
 
         The value arrives from three places with three shapes: absent (the code

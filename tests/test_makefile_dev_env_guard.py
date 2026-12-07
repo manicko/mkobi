@@ -146,7 +146,8 @@ _COMPLETE_ENV = {
 # A production env file carries the five base variables only; the
 # development-only DATABASE__ADMIN_PASSWORD is deliberately absent.
 _PRODUCTION_ENV = {
-    key: value for key, value in _COMPLETE_ENV.items()
+    key: value
+    for key, value in _COMPLETE_ENV.items()
     if key != "DATABASE__ADMIN_PASSWORD"
 }
 
@@ -156,7 +157,7 @@ def test_shipping_production_required_set_excludes_dev_admin_password(
 ) -> None:
     """The production profile validates the five base keys, not the dev set."""
     script = _assert_dev_env_harness() + (
-        '\nWrite-Output "PRODUCTION=$($RequiredProductionEnv -join \',\')"\n'
+        "\nWrite-Output \"PRODUCTION=$($RequiredProductionEnv -join ',')\"\n"
     )
     result = _run_pwsh(script, tmp_path)
     assert (

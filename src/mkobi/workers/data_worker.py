@@ -483,11 +483,7 @@ async def _update_processing_log_status(
             values["finished_at"] = finished_at or datetime.now(UTC)
 
         log_id = UUID(task_id)
-        stmt = (
-            update(ProcessingLog)
-            .where(ProcessingLog.id == log_id)
-            .values(**values)
-        )
+        stmt = update(ProcessingLog).where(ProcessingLog.id == log_id).values(**values)
         if expected_status is not None:
             stmt = stmt.where(ProcessingLog.status.in_(expected_status))
 
@@ -1887,7 +1883,7 @@ async def _store_aggregates(
         )
 
     manager = StorageManager(db_session)
-    clear_old = (mode == UploadMode.OVERWRITE)
+    clear_old = mode == UploadMode.OVERWRITE
 
     # --- APPEND measure-key contract (DP-212) --------------------------------
     # An APPEND upserts only the rows for the incoming dimension keys and leaves
@@ -1908,9 +1904,7 @@ async def _store_aggregates(
         expected_by_graph: dict[UUID, set[str]] = {
             graph.id: {
                 key
-                for key in (
-                    f"{metric}_{metric_agg.value}" for metric in graph.metrics
-                )
+                for key in (f"{metric}_{metric_agg.value}" for metric in graph.metrics)
                 if not key.startswith("_")
             }
             for graph in graph_reads
@@ -2391,6 +2385,7 @@ async def start_stale_processing_cleanup_task(
     )
     from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
     managed_reconciler = IngestionBatchReconciler()
+
     def start_renewal_job() -> asyncio.Task[None]:
         """Start the one renewal job that keeps this loop's lease alive."""
         assert lease is not None
@@ -2460,7 +2455,9 @@ async def start_stale_processing_cleanup_task(
                                 # sweeper of PROCESSING rows. Sweep unprotected and
                                 # report loudly.
                                 if status is not None:
-                                    status.lease_state = ReconcilerLeaseState.UNPROTECTED
+                                    status.lease_state = (
+                                        ReconcilerLeaseState.UNPROTECTED
+                                    )
                                 logger.critical(
                                     "Reconciler lease unreachable; sweeping without protection"
                                 )

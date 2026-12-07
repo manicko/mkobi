@@ -193,8 +193,7 @@ class TestOfflineMigrationOutput:
         structured_events = _structured_alembic_events(events)
 
         assert structured_events == baseline_events, (
-            "every original logging event must survive as exactly one "
-            "structured event"
+            "every original logging event must survive as exactly one structured event"
         )
 
         for event in events:

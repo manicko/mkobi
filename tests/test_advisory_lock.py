@@ -63,7 +63,7 @@ class TestAdminPopulationLockKey:
 
     def test_key_is_within_signed_int64_range(self):
         key = admin_population_lock_key()
-        assert -2**63 <= key <= 2**63 - 1
+        assert -(2**63) <= key <= 2**63 - 1
 
     def test_key_is_distinct_from_the_rebuild_namespace(self):
         """The global population key must not alias a per-dashboard rebuild key."""
@@ -151,7 +151,9 @@ class TestAdminPopulationLockBound:
             with pytest.raises(DBAPIError) as exc_info:
                 await acquire_admin_population_lock(waiter)
             elapsed = time.monotonic() - started
-            assert getattr(exc_info.value.orig, "sqlstate", None) == LOCK_TIMEOUT_SQLSTATE
+            assert (
+                getattr(exc_info.value.orig, "sqlstate", None) == LOCK_TIMEOUT_SQLSTATE
+            )
             assert 0.3 <= elapsed < 8
         finally:
             await waiter.rollback()
@@ -362,7 +364,9 @@ class TestLockTimeoutDoesNotLeak:
         finally:
             await waiter.close()
 
-    async def test_admin_population_lock_no_leak_after_commit(self, pooled_session_maker):
+    async def test_admin_population_lock_no_leak_after_commit(
+        self, pooled_session_maker
+    ):
         """The administrator-population bound must not survive COMMIT either."""
         session = pooled_session_maker()()
         await session.begin()

@@ -82,9 +82,7 @@ async def _enforce_last_active_admin(
     else:
         next_role = projected_role if projected_role is not None else target.role
         next_is_active = (
-            projected_is_active
-            if projected_is_active is not None
-            else target.is_active
+            projected_is_active if projected_is_active is not None else target.is_active
         )
         target_will_be_active = next_role == UserRole.ADMIN and next_is_active
         target_remains = True
@@ -95,9 +93,7 @@ async def _enforce_last_active_admin(
 
     # Projected active-administrator count after the caller's write.
     post_active_admin_count = (
-        len(active_admin_ids)
-        - int(target_was_active)
-        + int(target_will_be_active)
+        len(active_admin_ids) - int(target_was_active) + int(target_will_be_active)
     )
     if post_active_admin_count > 0:
         # Another active administrator remains.
@@ -312,8 +308,7 @@ class UserService(IUserService):
                 raise AppException(
                     code=ErrorCode.SERVICE_UNAVAILABLE,
                     detail=(
-                        "User management is temporarily unavailable. "
-                        "Try again shortly."
+                        "User management is temporarily unavailable. Try again shortly."
                     ),
                 ) from exc
             raise
@@ -383,8 +378,7 @@ class UserService(IUserService):
                 raise AppException(
                     code=ErrorCode.SERVICE_UNAVAILABLE,
                     detail=(
-                        "User management is temporarily unavailable. "
-                        "Try again shortly."
+                        "User management is temporarily unavailable. Try again shortly."
                     ),
                 ) from exc
             raise
@@ -415,9 +409,7 @@ class UserService(IUserService):
         logger.info("Deleting user: id=%s", user_id)
 
         try:
-            await _enforce_last_active_admin(
-                db, self.user_repo, user_id, removing=True
-            )
+            await _enforce_last_active_admin(db, self.user_repo, user_id, removing=True)
             result: bool = await self.user_repo.delete(user_id, db)
         except DBAPIError as exc:
             if is_lock_timeout_error(exc):
@@ -431,8 +423,7 @@ class UserService(IUserService):
                 raise AppException(
                     code=ErrorCode.SERVICE_UNAVAILABLE,
                     detail=(
-                        "User management is temporarily unavailable. "
-                        "Try again shortly."
+                        "User management is temporarily unavailable. Try again shortly."
                     ),
                 ) from exc
             raise

@@ -196,8 +196,13 @@ class TestPipelinedRevocation:
         user_id = uuid4()
         await revoke_all_user_tokens(redis, user_id, access_ttl=900, refresh_ttl=604800)
 
-        assert await are_tokens_revoked(redis, None, user_id, authenticated_at=100) is True
-        assert await are_tokens_revoked(redis, None, user_id, authenticated_at=10**18) is False
+        assert (
+            await are_tokens_revoked(redis, None, user_id, authenticated_at=100) is True
+        )
+        assert (
+            await are_tokens_revoked(redis, None, user_id, authenticated_at=10**18)
+            is False
+        )
 
 
 class TestClientLifecycle:

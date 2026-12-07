@@ -45,47 +45,39 @@ _WORKER = _SRC_ROOT / "workers" / "data_worker.py"
 
 #: Keys ``data_worker`` reads out of the settings mapping (or the top level for
 #: ``metric_agg``).
-WORKER_READ_KEYS: frozenset[str] = frozenset(
-    {
-        "separator",
-        "encoding",
-        "column_types",
-        "required_columns",
-        "decimal_separator",
-        "date_format",
-        "renames",
-        "computed_fields",
-        "metric_agg",
-    }
-)
+WORKER_READ_KEYS: frozenset[str] = frozenset({
+    "separator",
+    "encoding",
+    "column_types",
+    "required_columns",
+    "decimal_separator",
+    "date_format",
+    "renames",
+    "computed_fields",
+    "metric_agg",
+})
 
 #: Keys reached through ``ProcessingConfig(**processing_config_dict)``.
-TRANSFORM_KEYS: frozenset[str] = frozenset(
-    {
-        "filters",
-        "groupby",
-        "aggregations",
-        "sort_by",
-        "descending",
-        "limit",
-        "yoy_config",
-        "share_config",
-        "custom_metrics",
-        "metrics",
-    }
-)
+TRANSFORM_KEYS: frozenset[str] = frozenset({
+    "filters",
+    "groupby",
+    "aggregations",
+    "sort_by",
+    "descending",
+    "limit",
+    "yoy_config",
+    "share_config",
+    "custom_metrics",
+    "metrics",
+})
 
 #: Accepted for compatibility with stored payloads; read by nothing in ``src/``.
-COMPATIBILITY_KEYS: frozenset[str] = frozenset(
-    {"loader", "date_column", "timezone"}
-)
+COMPATIBILITY_KEYS: frozenset[str] = frozenset({"loader", "date_column", "timezone"})
 
 
 def _src_text() -> str:
     """Return every Python source file under ``src/mkobi`` as one string."""
-    return "".join(
-        path.read_text(encoding="utf-8") for path in _SRC_ROOT.rglob("*.py")
-    )
+    return "".join(path.read_text(encoding="utf-8") for path in _SRC_ROOT.rglob("*.py"))
 
 
 def _settings_read_patterns(key: str) -> tuple[str, ...]:
@@ -233,20 +225,19 @@ def test_documented_processing_examples_validate_against_the_settings_model() ->
     # The ``extra="forbid"`` boundary: a key the DTO does not declare is a
     # validation error at the request boundary, never a silent drop.
     with pytest.raises(ValidationError):
-        ProcessingSettingsModel.model_validate(
-            {**examples[0][1], "unknown_setting": True}
-        )
+        ProcessingSettingsModel.model_validate({
+            **examples[0][1],
+            "unknown_setting": True,
+        })
 
     # The historical computed-field defect: ``expression`` where the DTO wants
     # ``expr`` is rejected, so an edited example using it cannot pass.
     with pytest.raises(ValidationError):
-        ProcessingSettingsModel.model_validate(
-            {
-                "computed_fields": [
-                    {"name": "profit_margin", "expression": "revenue - cost"}
-                ]
-            }
-        )
+        ProcessingSettingsModel.model_validate({
+            "computed_fields": [
+                {"name": "profit_margin", "expression": "revenue - cost"}
+            ]
+        })
 
     # The other hand-edited example: ``TransformationConfig`` forbids extras, so
     # its schema example pins ``expr`` and would fail on the retired ``formula``.

@@ -261,9 +261,7 @@ class IRegistrationRequestRepository(abc.ABC):
     """Registration request repository interface."""
 
     @abc.abstractmethod
-    async def create(
-        self, email: str, ip: str | None, db: AsyncSession
-    ) -> Any | None:
+    async def create(self, email: str, ip: str | None, db: AsyncSession) -> Any | None:
         """Create new registration request.
 
         ``None`` means the email already has a request (the insert is
@@ -290,7 +288,11 @@ class IRegistrationRequestRepository(abc.ABC):
 
     @abc.abstractmethod
     async def update_status(
-        self, request_id: UUID, status: str, db: AsyncSession, reviewed_by: UUID | None = None
+        self,
+        request_id: UUID,
+        status: str,
+        db: AsyncSession,
+        reviewed_by: UUID | None = None,
     ) -> RegistrationTransition:
         """Claim a pending registration request transition.
 

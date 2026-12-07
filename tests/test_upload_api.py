@@ -323,7 +323,9 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
                     (),
                     {"max_file_size_mb": 100, "data_volume_reserve_bytes": 0},
                 )(),
-                "upload_temp_dir": str(Path(tempfile.gettempdir()) / "mkobi_test_uploads"),
+                "upload_temp_dir": str(
+                    Path(tempfile.gettempdir()) / "mkobi_test_uploads"
+                ),
             },
         )()
 
@@ -713,11 +715,14 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         async def verified_absent(*_args, **_kwargs) -> str:
             return "absent"
 
-        with patch(
-            "mkobi.services.file_processing.enqueue_job", new=unpublished_submission
-        ), patch(
-            "mkobi.services.file_processing.inspect_legacy_delivery",
-            new=verified_absent,
+        with (
+            patch(
+                "mkobi.services.file_processing.enqueue_job", new=unpublished_submission
+            ),
+            patch(
+                "mkobi.services.file_processing.inspect_legacy_delivery",
+                new=verified_absent,
+            ),
         ):
             with open(csv_file, "rb") as f:
                 response = await authenticated_client.post(
@@ -743,12 +748,16 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
 
         async with async_session_maker() as independent:
             rows = (
-                await independent.execute(
-                    ProcessingLog.__table__.select().where(
-                        ProcessingLog.dashboard_id == test_dashboard.id
+                (
+                    await independent.execute(
+                        ProcessingLog.__table__.select().where(
+                            ProcessingLog.dashboard_id == test_dashboard.id
+                        )
                     )
                 )
-            ).mappings().all()
+                .mappings()
+                .all()
+            )
         assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
         assert rows[0]["status"] == ProcessingStatus.FAILED
         assert rows[0]["message"] == LEGACY_ACCEPTANCE_REFUSAL_MESSAGE
@@ -801,11 +810,14 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         async def observed_present(*_args, **_kwargs) -> str:
             return "present"
 
-        with patch(
-            "mkobi.services.file_processing.enqueue_job", new=timed_out_submission
-        ), patch(
-            "mkobi.services.file_processing.inspect_legacy_delivery",
-            new=observed_present,
+        with (
+            patch(
+                "mkobi.services.file_processing.enqueue_job", new=timed_out_submission
+            ),
+            patch(
+                "mkobi.services.file_processing.inspect_legacy_delivery",
+                new=observed_present,
+            ),
         ):
             with open(csv_file, "rb") as f:
                 response = await authenticated_client.post(
@@ -831,12 +843,16 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
 
         async with async_session_maker() as independent:
             rows = (
-                await independent.execute(
-                    ProcessingLog.__table__.select().where(
-                        ProcessingLog.dashboard_id == test_dashboard.id
+                (
+                    await independent.execute(
+                        ProcessingLog.__table__.select().where(
+                            ProcessingLog.dashboard_id == test_dashboard.id
+                        )
                     )
                 )
-            ).mappings().all()
+                .mappings()
+                .all()
+            )
         assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
         assert rows[0]["status"] == ProcessingStatus.QUEUED
 

@@ -20,9 +20,7 @@ _NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
 def _rq_timestamp(seconds_ago: int) -> str:
     """Format an RQ-style UTC timestamp (ISO-8601, ``Z`` suffix)."""
-    return (_NOW - timedelta(seconds=seconds_ago)).strftime(
-        "%Y-%m-%dT%H:%M:%S.%fZ"
-    )
+    return (_NOW - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 class _FakeRedis:
@@ -112,8 +110,7 @@ class TestCollectSnapshot:
         assert "mkobi_metrics_scrape_up 1" in text
         assert f'mkobi_rq_queue_depth{{queue="{DEFAULT_QUEUE_NAME}"}} 0' in text
         assert (
-            f'mkobi_rq_queue_live_subscribers{{queue="{DEFAULT_QUEUE_NAME}"}} 0'
-            in text
+            f'mkobi_rq_queue_live_subscribers{{queue="{DEFAULT_QUEUE_NAME}"}} 0' in text
         )
         assert (
             f'mkobi_rq_queue_admission_permits{{queue="{DEFAULT_QUEUE_NAME}"}} 0'
@@ -150,12 +147,11 @@ class TestCollectSnapshot:
         text = render_prometheus(snapshot, scrape_duration_seconds=0.01)
         assert f'mkobi_rq_queue_depth{{queue="{DEFAULT_QUEUE_NAME}"}} 3' in text
         assert (
-            f'mkobi_rq_queue_oldest_job_age_seconds'
+            f"mkobi_rq_queue_oldest_job_age_seconds"
             f'{{queue="{DEFAULT_QUEUE_NAME}"}} 30.000'
         ) in text
         assert (
-            f'mkobi_rq_queue_live_subscribers{{queue="{DEFAULT_QUEUE_NAME}"}} 1'
-            in text
+            f'mkobi_rq_queue_live_subscribers{{queue="{DEFAULT_QUEUE_NAME}"}} 1' in text
         )
 
     async def test_stale_subscriber_is_not_counted_as_live(self) -> None:
@@ -274,9 +270,7 @@ class TestListener:
             return None
 
     async def test_healthz_answers_without_touching_redis(self, mocker) -> None:
-        redis_factory = mocker.patch(
-            "mkobi.queue_exporter.get_async_redis_client"
-        )
+        redis_factory = mocker.patch("mkobi.queue_exporter.get_async_redis_client")
         writer = self._Writer()
 
         await _handle_client(

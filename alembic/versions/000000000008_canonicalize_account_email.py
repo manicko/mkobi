@@ -232,9 +232,7 @@ def raise_for_refusal(plan: CanonicalizationPlan) -> None:
 
 def _load_rows(bind: sa.engine.Connection, table: str) -> list[tuple[uuid.UUID, str]]:
     """Read ``(id, email)`` for one identity table (read-only)."""
-    rows = bind.execute(
-        sa.text(f"SELECT id, {EMAIL_COLUMN} FROM {table}")
-    ).all()
+    rows = bind.execute(sa.text(f"SELECT id, {EMAIL_COLUMN} FROM {table}")).all()
     return [(row[0], row[1]) for row in rows]
 
 
@@ -244,8 +242,7 @@ def _apply_plan(bind: sa.engine.Connection, plan: CanonicalizationPlan) -> None:
         if not table_plan.updates:
             continue
         statement = sa.text(
-            f"UPDATE {table_plan.table} "
-            f"SET {EMAIL_COLUMN} = :email WHERE id = :id"
+            f"UPDATE {table_plan.table} SET {EMAIL_COLUMN} = :email WHERE id = :id"
         )
         for row_id, canonical in table_plan.updates:
             bind.execute(statement, {"id": row_id, "email": canonical})

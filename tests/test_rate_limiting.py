@@ -234,8 +234,7 @@ class TestRateLimitingIntegration:
                 json={"email": variant, "password": "wrong_password"},
             )
             assert response.status_code == status.HTTP_401_UNAUTHORIZED, (
-                f"Attempt {attempt + 1} should be processed, got "
-                f"{response.status_code}"
+                f"Attempt {attempt + 1} should be processed, got {response.status_code}"
             )
 
         # The next attempt uses yet another casing and must be refused by the

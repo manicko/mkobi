@@ -50,9 +50,7 @@ class TestResidenceUnderTheConfiguredRoot:
         assert path.is_absolute()
         assert path.is_dir()
 
-    def test_creating_resolver_accepts_a_canonical_uuid_string(
-        self, configured_root
-    ):
+    def test_creating_resolver_accepts_a_canonical_uuid_string(self, configured_root):
         """A UUID string and the ``UUID`` object resolve to the same directory."""
         uid = uuid4()
 
@@ -80,9 +78,7 @@ class TestResidenceUnderTheConfiguredRoot:
         assert resolved.is_relative_to(users_root)
         assert resolved != users_root
 
-    def test_already_admitted_absolute_input_path_still_resolves(
-        self, configured_root
-    ):
+    def test_already_admitted_absolute_input_path_still_resolves(self, configured_root):
         """An admitted job's stored absolute path stays readable.
 
         The worker reads the absolute ``file_path`` persisted at admission; the

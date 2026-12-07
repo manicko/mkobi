@@ -233,9 +233,7 @@ class LayoutService(ILayoutService):
             ``{layout_id: [dashboard_id, ...]}`` for every layout with at least
             one referencing dashboard.
         """
-        logger.info(
-            "Getting referencing dashboards: layout_count=%s", len(layout_ids)
-        )
+        logger.info("Getting referencing dashboards: layout_count=%s", len(layout_ids))
         return await self.layout_repo.get_dashboard_ids_by_layout_ids(layout_ids, db)
 
     async def get_layouts_by_dashboard_ids(

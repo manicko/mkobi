@@ -314,9 +314,7 @@ class TestDetailedHealthReconcilerComponent:
         status.record_legacy_settlement(settled=3, terminal=2, busy=4, unsafe=5)
         app.state.reconciler_status = status
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         component = response.json()["components"]["stale_processing_reconciler"]
         assert component["settled_count"] == 3
@@ -335,9 +333,7 @@ class TestDetailedHealthReconcilerComponent:
 
         app.state.reconciler_status = ReconcilerStatus()
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         component = response.json()["components"]["stale_processing_reconciler"]
         assert component["settled_count"] == 0
@@ -366,9 +362,7 @@ class TestDetailedHealthReconcilerComponent:
         status.record_lock_retirement(reclaimed=4, busy=5, unsafe=6)
         app.state.reconciler_status = status
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         components = response.json()["components"]
         # The component set is unchanged by the counters: they extend the
@@ -402,9 +396,7 @@ class TestDetailedHealthCapacityObservation:
     async def test_component_set_is_unchanged_and_capacity_serializes(
         self, async_client: AsyncClient, auth_headers: dict[str, str]
     ) -> None:
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         components = response.json()["components"]
         assert set(components) == {
@@ -431,17 +423,18 @@ class TestDetailedHealthCapacityObservation:
 
         app.state.reconciler_status = None
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         component = response.json()["components"]["stale_processing_reconciler"]
         assert component["status"] == "not_started"
         assert component["capacity"]["refusal_count"] >= 0
 
     async def test_capacity_fields_publish_the_last_observation(
-        self, async_client: AsyncClient, auth_headers: dict[str, str],
-        tmp_path, monkeypatch,
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+        tmp_path,
+        monkeypatch,
     ) -> None:
         """The published numbers are the ones the last admission decision saw."""
         from types import SimpleNamespace
@@ -456,9 +449,7 @@ class TestDetailedHealthCapacityObservation:
         staging_capacity.require_capacity(tmp_path, 111, 222)
         expected = staging_capacity.capacity_observation()
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         component = response.json()["components"]["stale_processing_reconciler"]
         assert component["capacity"] == {
@@ -469,8 +460,11 @@ class TestDetailedHealthCapacityObservation:
         }
 
     async def test_a_capacity_refusal_increments_the_published_count(
-        self, async_client: AsyncClient, auth_headers: dict[str, str],
-        tmp_path, monkeypatch,
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+        tmp_path,
+        monkeypatch,
     ) -> None:
         """A refusal by the request path is visible on the existing surface."""
         import pytest
@@ -488,9 +482,7 @@ class TestDetailedHealthCapacityObservation:
         with pytest.raises(AppException):
             staging_capacity.require_capacity(tmp_path, 1000, 0)
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         capacity_component = response.json()["components"][
             "stale_processing_reconciler"
@@ -709,9 +701,7 @@ class TestDetailedHealthReconcilerHeartbeat:
     """The aggregate heartbeat is holder-bound and deployment-wide."""
 
     @staticmethod
-    async def _publish_holder(
-        shared, holder_id: str, *, sweep: int = 0
-    ):
+    async def _publish_holder(shared, holder_id: str, *, sweep: int = 0):
         """Take the lease for one simulated replica and publish its heartbeat."""
         from datetime import UTC, datetime
 
@@ -736,16 +726,10 @@ class TestDetailedHealthReconcilerHeartbeat:
         shared = _SharedHeartbeatRedis()
         lease, _status = await self._publish_holder(shared, "replica-a")
 
-        monkeypatch.setattr(
-            app_module, "get_async_redis_client", lambda: shared
-        )
+        monkeypatch.setattr(app_module, "get_async_redis_client", lambda: shared)
 
-        first = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
-        second = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        first = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
+        second = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert first.status_code == 200
         assert second.status_code == 200
 
@@ -800,12 +784,8 @@ class TestDetailedHealthReconcilerHeartbeat:
         assert await lease_a.publish_heartbeat(status_a) is False
         assert shared._data[HEARTBEAT_KEY] == stale_payload
 
-        monkeypatch.setattr(
-            app_module, "get_async_redis_client", lambda: shared
-        )
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        monkeypatch.setattr(app_module, "get_async_redis_client", lambda: shared)
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         component = response.json()["components"]["reconciler_heartbeat"]
         # The record is bound to A, but B is the current owner: not live.
@@ -820,9 +800,7 @@ class TestDetailedHealthReconcilerHeartbeat:
         status_b.last_success_at = datetime.now(UTC)
         status_b.record_success(0)
         assert await lease_b.publish_heartbeat(status_b) is True
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         component = response.json()["components"]["reconciler_heartbeat"]
         assert component["status"] == "live"
         assert component["holder_id"] == "replica-b"
@@ -855,12 +833,8 @@ class TestDetailedHealthReconcilerHeartbeat:
         )
         assert await lease.publish_heartbeat(status) is True
 
-        monkeypatch.setattr(
-            app_module, "get_async_redis_client", lambda: shared
-        )
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        monkeypatch.setattr(app_module, "get_async_redis_client", lambda: shared)
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         component = response.json()["components"]["reconciler_heartbeat"]
         assert component["status"] == "live"
         assert component["last_tick_at"] is not None
@@ -895,9 +869,7 @@ class TestDetailedHealthReconcilerHeartbeat:
             app_module, "get_async_redis_client", lambda: _UnreachableRedis()
         )
 
-        response = await async_client.get(
-            _DETAILED_HEALTH_URL, headers=auth_headers
-        )
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
         assert response.status_code == 200
         data = response.json()
         # Overall liveness stays database-only.
@@ -908,4 +880,3 @@ class TestDetailedHealthReconcilerHeartbeat:
         assert local["lease_state"] == "holder"
         assert local["last_success_at"] is not None
         assert local["sweep_count"] >= 1
-

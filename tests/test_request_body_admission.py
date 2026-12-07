@@ -64,13 +64,11 @@ def _request_messages(total_bytes: int, *, chunk: int = _CHUNK) -> list[dict[str
     while remaining > 0:
         size = min(chunk, remaining)
         remaining -= size
-        messages.append(
-            {
-                "type": "http.request",
-                "body": b"x" * size,
-                "more_body": remaining > 0,
-            }
-        )
+        messages.append({
+            "type": "http.request",
+            "body": b"x" * size,
+            "more_body": remaining > 0,
+        })
     return messages
 
 
@@ -170,9 +168,9 @@ def _assert_no_limiter_keys(async_client: AsyncClient, *prefixes: str) -> None:
     the handler did not run and the refusal consumed no attempt.
     """
     for client in _limiter_clients(async_client):
-        assert not any(
-            key.startswith(prefixes) for key in client._data
-        ), f"a 413 must not consume a rate-limit attempt ({prefixes})"
+        assert not any(key.startswith(prefixes) for key in client._data), (
+            f"a 413 must not consume a rate-limit attempt ({prefixes})"
+        )
 
 
 class TestAdmissionTable:
@@ -248,7 +246,9 @@ class TestMiddlewareContract:
 
         assert app.entries == 1, "the downstream app is entered"
         assert app.completed is False, "the body read must be aborted"
-        assert app.bytes_read <= MAX_AUTH_ENVELOPE_BYTES, "no over-ceiling bytes forwarded"
+        assert app.bytes_read <= MAX_AUTH_ENVELOPE_BYTES, (
+            "no over-ceiling bytes forwarded"
+        )
         start, payload = _single_response(sent)
         assert start["status"] == status.HTTP_413_CONTENT_TOO_LARGE
         assert json.loads(payload)["code"] == "FILE_TOO_LARGE"
@@ -311,7 +311,9 @@ class TestClientErrorAdmissionIntegration:
     async def test_declared_over_limit_is_one_problem_response(
         self, async_client: AsyncClient
     ) -> None:
-        body = json.dumps(_telemetry_payload(MAX_CLIENT_ERROR_BODY_BYTES)).encode("utf-8")
+        body = json.dumps(_telemetry_payload(MAX_CLIENT_ERROR_BODY_BYTES)).encode(
+            "utf-8"
+        )
         assert len(body) > MAX_CLIENT_ERROR_BODY_BYTES
 
         response = await async_client.post(
@@ -330,7 +332,9 @@ class TestClientErrorAdmissionIntegration:
         # prove the handler never ran and the refusal consumed no attempt.
         _assert_no_limiter_keys(async_client, "client-errors:")
 
-    async def test_streamed_over_limit_is_refused(self, async_client: AsyncClient) -> None:
+    async def test_streamed_over_limit_is_refused(
+        self, async_client: AsyncClient
+    ) -> None:
         """Chunked delivery with no declared length is bounded by actual bytes."""
 
         async def chunks():
@@ -392,7 +396,9 @@ class TestClientErrorAdmissionIntegration:
         In a deployment with an allowed origin the CORS layer would add the
         header because it wraps the admission middleware.
         """
-        body = json.dumps(_telemetry_payload(MAX_CLIENT_ERROR_BODY_BYTES)).encode("utf-8")
+        body = json.dumps(_telemetry_payload(MAX_CLIENT_ERROR_BODY_BYTES)).encode(
+            "utf-8"
+        )
 
         response = await async_client.post(
             "/client-errors",
@@ -434,9 +440,10 @@ class TestAuthRouteAdmissionIntegration:
     async def test_register_request_over_limit_is_refused(
         self, async_client: AsyncClient
     ) -> None:
-        body = json.dumps(
-            {"email": "new@example.com", "filler": "x" * MAX_AUTH_ENVELOPE_BYTES}
-        ).encode("utf-8")
+        body = json.dumps({
+            "email": "new@example.com",
+            "filler": "x" * MAX_AUTH_ENVELOPE_BYTES,
+        }).encode("utf-8")
         assert len(body) > MAX_AUTH_ENVELOPE_BYTES
 
         response = await async_client.post(

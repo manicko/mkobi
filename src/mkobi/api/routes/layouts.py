@@ -210,9 +210,7 @@ async def get_layout_endpoint(
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db_dependency),
     layout_service: LayoutService = Depends(get_layout_service),
-    accessible_dashboards: list[UUID] | None = Depends(
-        get_accessible_dashboard_ids
-    ),
+    accessible_dashboards: list[UUID] | None = Depends(get_accessible_dashboard_ids),
 ) -> LayoutRead:
     """Get layout by ID against the layout's whole referencing set.
 

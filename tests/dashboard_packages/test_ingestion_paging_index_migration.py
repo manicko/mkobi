@@ -52,8 +52,11 @@ _PARENT = "000000000006"
 _INDEX = "ix_ingestion_paging"
 _TABLE = "ingestion_batches"
 _BATCHES = "ingestion_batches"
-_VERSION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / (
-    f"{_REVISION}_add_ingestion_batch_paging_index.py"
+_VERSION = (
+    Path(__file__).resolve().parents[2]
+    / "alembic"
+    / "versions"
+    / (f"{_REVISION}_add_ingestion_batch_paging_index.py")
 )
 
 _BATCH_COLUMNS = (
@@ -152,7 +155,9 @@ async def _downgrade(migration: Config, target: str) -> None:
 
 async def _version(engine: AsyncEngine) -> str:
     async with engine.connect() as connection:
-        return str(await connection.scalar(text("SELECT version_num FROM alembic_version")))
+        return str(
+            await connection.scalar(text("SELECT version_num FROM alembic_version"))
+        )
 
 
 async def _index_state(engine: AsyncEngine) -> dict[str, Any] | None:
@@ -169,7 +174,11 @@ async def _index_state(engine: AsyncEngine) -> dict[str, Any] | None:
         ).first()
     if row is None:
         return None
-    return {"indisvalid": bool(row[0]), "indisready": bool(row[1]), "indexdef": str(row[2])}
+    return {
+        "indisvalid": bool(row[0]),
+        "indisready": bool(row[1]),
+        "indexdef": str(row[2]),
+    }
 
 
 async def _index_names(engine: AsyncEngine) -> set[str]:
@@ -225,8 +234,18 @@ async def _insert_batch(
 _PARITY_ROWS = 250
 _ROWS_PER_TIMESTAMP = 50
 _PARITY_BASE = datetime(2026, 1, 1, tzinfo=UTC)
-_NON_TERMINAL = ("admitting", "queued", "preparing", "awaiting_confirmation", "publishing")
-_TERMINAL_UNFINISHED = (("completed", "pending"), ("failed", "failed"), ("cancelled", "pending"))
+_NON_TERMINAL = (
+    "admitting",
+    "queued",
+    "preparing",
+    "awaiting_confirmation",
+    "publishing",
+)
+_TERMINAL_UNFINISHED = (
+    ("completed", "pending"),
+    ("failed", "failed"),
+    ("cancelled", "pending"),
+)
 
 
 @dataclass(frozen=True)
@@ -294,9 +313,7 @@ class EligibleSets:
     cleanup: list[tuple[datetime, UUID]]
 
 
-async def _expected_pairs(
-    maker: async_sessionmaker[AsyncSession]
-) -> EligibleSets:
+async def _expected_pairs(maker: async_sessionmaker[AsyncSession]) -> EligibleSets:
     """The full ordered result of each query (a very large single page)."""
     repo = IngestionBatchRepository()
     async with maker() as db:
@@ -433,7 +450,9 @@ async def test_downgrade_drops_only_the_new_index_and_reupgrade_restores_it() ->
 # --- Refusals ----------------------------------------------------------------
 
 
-async def test_populated_table_without_the_index_is_refused_by_the_typed_guard() -> None:
+async def test_populated_table_without_the_index_is_refused_by_the_typed_guard() -> (
+    None
+):
     """A populated table refuses an in-transaction build, naming the operator step."""
     async with _managed_database(_PARENT) as scratch:
         await _insert_batch(scratch.maker)
@@ -441,7 +460,10 @@ async def test_populated_table_without_the_index_is_refused_by_the_typed_guard()
 
         with pytest.raises(RuntimeError) as refusal:
             await _upgrade(scratch.migration, _REVISION)
-        assert type(refusal.value).__name__ == module.PagingIndexRequiresOutOfBandBuild.__name__
+        assert (
+            type(refusal.value).__name__
+            == module.PagingIndexRequiresOutOfBandBuild.__name__
+        )
         message = str(refusal.value)
         assert _INDEX in message
         assert "CREATE INDEX CONCURRENTLY" in message
@@ -466,12 +488,17 @@ async def test_invalid_leftover_index_is_never_accepted() -> None:
             )
         state = await _index_state(scratch.engine)
         assert state is not None
-        assert state["indisvalid"] is False, "the failed concurrent build must leave INVALID"
+        assert state["indisvalid"] is False, (
+            "the failed concurrent build must leave INVALID"
+        )
 
         module = _migration_module()
         with pytest.raises(RuntimeError) as refusal:
             await _upgrade(scratch.migration, _REVISION)
-        assert type(refusal.value).__name__ == module.PagingIndexRequiresOutOfBandBuild.__name__
+        assert (
+            type(refusal.value).__name__
+            == module.PagingIndexRequiresOutOfBandBuild.__name__
+        )
         assert "INVALID" in str(refusal.value)
         # The version never advanced, and the invalid index was never accepted.
         assert await _version(scratch.engine) == _PARENT
@@ -524,7 +551,10 @@ async def test_pagination_is_identical_with_and_without_the_index() -> None:
                     flat = _flatten(indexed_pages)
                     assert flat == expected, (method, limit)
                     # No page exceeds the cap; no row duplicated.
-                    assert all(len(page) <= limit for page in base_pages), (method, limit)
+                    assert all(len(page) <= limit for page in base_pages), (
+                        method,
+                        limit,
+                    )
                     assert len(set(flat)) == len(flat), (method, limit)
 
                 # Cursor-less first page and a cursor from the middle of a tie.
@@ -536,9 +566,9 @@ async def test_pagination_is_identical_with_and_without_the_index() -> None:
                         base_page = await fetch(db, limit=3, after=after)
                     async with indexed_db.maker() as db:
                         indexed_page = await fetch(db, limit=3, after=after)
-                    assert [
-                        (batch.updated_at, batch.id) for batch in base_page
-                    ] == [(batch.updated_at, batch.id) for batch in indexed_page], (
+                    assert [(batch.updated_at, batch.id) for batch in base_page] == [
+                        (batch.updated_at, batch.id) for batch in indexed_page
+                    ], (
                         method,
                         after is None,
                     )

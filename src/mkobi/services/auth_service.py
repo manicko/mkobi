@@ -79,6 +79,7 @@ def _is_users_email_unique_violation(exc: IntegrityError) -> bool:
     statement = (exc.statement or "").lstrip().lower()
     return statement.startswith(("insert into users ", "insert into users("))
 
+
 # Valid cost-12 bcrypt hash of a fixed non-secret dummy string. Its only purpose
 # is to make the non-existent-email login path perform the same key derivation
 # as a real verification, so the two paths cannot be distinguished by response
@@ -144,9 +145,7 @@ class AuthService(IAuthService):
             logger.warning(
                 "Registration attempt with existing email", extra={"email": email}
             )
-            raise DuplicateUserEmailError(
-                f"User with email '{email}' already exists"
-            )
+            raise DuplicateUserEmailError(f"User with email '{email}' already exists")
 
     async def register_user(
         self,
@@ -396,7 +395,7 @@ class AuthService(IAuthService):
 
         # One canonical identity for the duplicate checks and the stored row.
         email = canonical_email(email)
-        email_domain = email.split('@', 1)[1]
+        email_domain = email.split("@", 1)[1]
 
         # Check if request with this email already exists (before domain check)
         existing_request = await self.reg_request_repo.get_by_email(email, db)

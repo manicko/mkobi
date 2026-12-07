@@ -42,7 +42,9 @@ async def test_generic_managed_mutation_rejected(package_env, operation):
     async with maker() as db:
         with pytest.raises(AppException):
             if operation == "dashboard":
-                await DashboardService(DashboardRepository(), AccessRepository(), guard).update_dashboard(
+                await DashboardService(
+                    DashboardRepository(), AccessRepository(), guard
+                ).update_dashboard(
                     result.dashboard_id,
                     db,
                     DashboardSubject(user_id=guard.actor_user_id, role=UserRole.ADMIN),

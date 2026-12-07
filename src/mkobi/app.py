@@ -344,9 +344,7 @@ def _build_reconciler_heartbeat_component(
     """
     age_seconds: float | None = None
     if read.written_at is not None:
-        age_seconds = round(
-            (datetime.now(UTC) - read.written_at).total_seconds(), 3
-        )
+        age_seconds = round((datetime.now(UTC) - read.written_at).total_seconds(), 3)
     return {
         "status": read.state.value,
         "holder_id": read.holder_id,
@@ -441,9 +439,7 @@ def create_app() -> FastAPI:
     # router: the 413 this produces still gets the security and CORS layers.
     # The middleware renders its own RFC 9457 document because it sits outside
     # ExceptionMiddleware and cannot raise AppException.
-    application.add_middleware(
-        RequestBodyAdmissionMiddleware, api_prefix=API_PREFIX
-    )
+    application.add_middleware(RequestBodyAdmissionMiddleware, api_prefix=API_PREFIX)
 
     # Configure CORS middleware
     logger.info("Configuring CORS with allowed origins: %s", config.cors_origins)
@@ -665,11 +661,9 @@ def create_app() -> FastAPI:
         # When Redis is unreachable the reader reports ``unavailable`` and the
         # local ``stale_processing_reconciler`` component above is retained - the
         # aggregate is never fabricated as healthy.
-        heartbeat_read = await read_reconciler_heartbeat(
-            get_async_redis_client()
-        )
-        components["reconciler_heartbeat"] = (
-            _build_reconciler_heartbeat_component(heartbeat_read)
+        heartbeat_read = await read_reconciler_heartbeat(get_async_redis_client())
+        components["reconciler_heartbeat"] = _build_reconciler_heartbeat_component(
+            heartbeat_read
         )
 
         health_status["components"] = components
@@ -773,7 +767,9 @@ def _setup_static_files(application: FastAPI) -> None:
         )
         return
 
-    logger.info("Serving static files from %s via the post-routing fallback", static_dir)
+    logger.info(
+        "Serving static files from %s via the post-routing fallback", static_dir
+    )
 
     # The SPA-owned segment vocabulary is the module-level constant above, so the
     # offline route-parity reader and this fallback cannot disagree.

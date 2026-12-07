@@ -172,8 +172,8 @@ def _apply_groupby_aggregations(
             column = agg.get("column")
             func_str = agg.get("function")
         else:
-            column = getattr(agg, 'column', None)
-            func_str = getattr(agg, 'function', None)
+            column = getattr(agg, "column", None)
+            func_str = getattr(agg, "function", None)
 
         try:
             func_enum = AggregationFunctionEnum(func_str) if isinstance(func_str, str) else func_str

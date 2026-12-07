@@ -721,9 +721,7 @@ class MockRedis:
             if key not in self._ttls:
                 self._ttls[key] = window
             return [1, 0]
-        raise NotImplementedError(
-            "MockRedis.eval does not model this script"
-        )
+        raise NotImplementedError("MockRedis.eval does not model this script")
 
     def pipeline(self, transaction=True):
         return MockPipeline(self)

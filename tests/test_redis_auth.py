@@ -67,7 +67,9 @@ def _require_authenticated_stack():
     try:
         probe.ping()
     except Exception as exc:  # noqa: BLE001 - any fault means this lane cannot prove auth
-        pytest.skip(f"no live authenticated Redis at {settings.host}:{settings.port}: {exc}")
+        pytest.skip(
+            f"no live authenticated Redis at {settings.host}:{settings.port}: {exc}"
+        )
     finally:
         probe.close()
     return settings

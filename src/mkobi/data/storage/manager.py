@@ -306,18 +306,16 @@ _STORED_MEASURE_KEYS_SQL = (
 # the ``(dashboard_id, graph_id)`` index: a refusal stops at the first offending
 # row and no row payload is read into Python. A graph with no stored row matches
 # nothing at all, which is what keeps an initial append allowed.
-_MEASURE_KEY_MISMATCH_PROBE_SQL = " ".join(
-    (
-        "SELECT 1 FROM aggregated_data, LATERAL (",
-        _STORED_MEASURE_KEYS_SQL,
-        ") AS stored",
-        "WHERE aggregated_data.dashboard_id = :dashboard_id",
-        "AND aggregated_data.graph_id = :graph_id",
-        "AND NOT (stored.measure_keys @> :expected_keys",
-        "AND stored.measure_keys <@ :expected_keys)",
-        "LIMIT 1",
-    )
-)
+_MEASURE_KEY_MISMATCH_PROBE_SQL = " ".join((
+    "SELECT 1 FROM aggregated_data, LATERAL (",
+    _STORED_MEASURE_KEYS_SQL,
+    ") AS stored",
+    "WHERE aggregated_data.dashboard_id = :dashboard_id",
+    "AND aggregated_data.graph_id = :graph_id",
+    "AND NOT (stored.measure_keys @> :expected_keys",
+    "AND stored.measure_keys <@ :expected_keys)",
+    "LIMIT 1",
+))
 
 
 class StorageManager:

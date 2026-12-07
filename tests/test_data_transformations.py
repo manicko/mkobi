@@ -1155,8 +1155,7 @@ class TestYoyFromDeclaredGroupBy:
         )
 
         by_entity = {
-            (row["year"], row["region"]): row["yoy"]
-            for row in result.to_dicts()
+            (row["year"], row["region"]): row["yoy"] for row in result.to_dicts()
         }
         # Each region is its own entity: N +50%, S +100%. Fragmenting on
         # ``profit_sum`` would leave every value null.
@@ -1210,8 +1209,7 @@ class TestYoyFromDeclaredGroupBy:
         )
 
         by_entity = {
-            (row["year"], row["entity"]): row["yoy"]
-            for row in result.to_dicts()
+            (row["year"], row["entity"]): row["yoy"] for row in result.to_dicts()
         }
         # Entity A: 100 -> 400 = +300%, B: 200 -> 300 = +50%. The declared grain
         # (region, entity) would have split every entity into one-row groups.
@@ -1244,8 +1242,7 @@ class TestYoyFromDeclaredGroupBy:
         )
 
         by_period = {
-            (row["year"], row["month"]): row["yoy"]
-            for row in result.to_dicts()
+            (row["year"], row["month"]): row["yoy"] for row in result.to_dicts()
         }
         # Month 1 jumps 2021 -> 2023 (not a one-year comparison): null.
         assert by_period[(2021, 1)] is None
@@ -1270,8 +1267,7 @@ class TestYoyFromDeclaredGroupBy:
         )
 
         by_entity = {
-            (row["year"], row["region"]): row["yoy"]
-            for row in result.to_dicts()
+            (row["year"], row["region"]): row["yoy"] for row in result.to_dicts()
         }
         assert by_entity[(2022, "N")] is None
         assert by_entity[(2023, "N")] == pytest.approx(50.0)

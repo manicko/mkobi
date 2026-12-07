@@ -192,9 +192,7 @@ class TempPasswordHolder:
         """Remove every expired entry and return how many were removed."""
         now = self._clock()
         expired = [
-            token
-            for token, entry in self._entries.items()
-            if entry.expires_at <= now
+            token for token, entry in self._entries.items() if entry.expires_at <= now
         ]
         for token in expired:
             del self._entries[token]
@@ -389,9 +387,7 @@ class TempPasswordStore:
 
         password = self._holder.pop(token)
         if password is None:
-            logger.warning(
-                "Temporary credential locator claimed without a local entry"
-            )
+            logger.warning("Temporary credential locator claimed without a local entry")
             return None
         logger.info("Temporary credential retrieved")
         return password

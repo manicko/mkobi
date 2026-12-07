@@ -274,9 +274,7 @@ class TestUserServiceCommitOwnership:
         # instead of hanging. The fallback warning path is exercised separately.
         monkeypatch.setattr(
             "mkobi.db.advisory_lock.get_config",
-            lambda: SimpleNamespace(
-                database=SimpleNamespace(lock_timeout_ms=500)
-            ),
+            lambda: SimpleNamespace(database=SimpleNamespace(lock_timeout_ms=500)),
         )
 
         repo = UserRepository()
@@ -466,9 +464,7 @@ class TestDeleteUserForeignKeyDisposition:
         verify = async_session_maker()
         try:
             user_row = await verify.execute(
-                select(user_model.User.id).where(
-                    user_model.User.id == ids["user_id"]
-                )
+                select(user_model.User.id).where(user_model.User.id == ids["user_id"])
             )
             assert user_row.scalar_one_or_none() is None
 
@@ -527,9 +523,7 @@ class TestDeleteUserLockBound:
 
         monkeypatch.setattr(
             "mkobi.db.advisory_lock.get_config",
-            lambda: SimpleNamespace(
-                database=SimpleNamespace(lock_timeout_ms=400)
-            ),
+            lambda: SimpleNamespace(database=SimpleNamespace(lock_timeout_ms=400)),
         )
         ids = await _create_related_user(async_session_maker, role=UserRole.VIEWER)
         service = UserService(UserRepository())
@@ -554,9 +548,7 @@ class TestDeleteUserLockBound:
         verify = async_session_maker()
         try:
             user_row = await verify.execute(
-                select(user_model.User.id).where(
-                    user_model.User.id == ids["user_id"]
-                )
+                select(user_model.User.id).where(user_model.User.id == ids["user_id"])
             )
             assert user_row.scalar_one_or_none() == ids["user_id"]
 
@@ -568,9 +560,7 @@ class TestDeleteUserLockBound:
             assert access_row.first() is not None
 
             creator = await verify.execute(
-                select(Dashboard.created_by).where(
-                    Dashboard.id == ids["dashboard_id"]
-                )
+                select(Dashboard.created_by).where(Dashboard.id == ids["dashboard_id"])
             )
             assert creator.scalar_one() == ids["user_id"]
         finally:
@@ -585,10 +575,14 @@ class TestDeleteUserLockBound:
         service = UserService(UserRepository())
         session = async_session_maker()
         try:
-            before = await session.scalar(select(func.count()).select_from(user_model.User))
+            before = await session.scalar(
+                select(func.count()).select_from(user_model.User)
+            )
             result = await service.delete_user(uuid4(), session)
             assert result is False
-            after = await session.scalar(select(func.count()).select_from(user_model.User))
+            after = await session.scalar(
+                select(func.count()).select_from(user_model.User)
+            )
             assert after == before
             assert not session.new
             assert not session.dirty
@@ -660,7 +654,8 @@ class TestDeleteUserStatementShape:
         # is a single ``DELETE ... RETURNING`` rather than a select-then-delete
         # pair (the ORM cascade the guard replaced).
         delete_statements = [
-            statement for statement in statements
+            statement
+            for statement in statements
             if "delete from users" in statement.lower()
         ]
         assert len(delete_statements) == 1, (
@@ -834,12 +829,14 @@ class TestLastActiveAdminInvariant:
         service = UserService(UserRepository())
 
         try:
-            assert await _attempt_transition(
-                async_session_maker, service, first, admin_a
-            ) is True
-            assert await _attempt_transition(
-                async_session_maker, service, second, admin_b
-            ) is False
+            assert (
+                await _attempt_transition(async_session_maker, service, first, admin_a)
+                is True
+            )
+            assert (
+                await _attempt_transition(async_session_maker, service, second, admin_b)
+                is False
+            )
 
             survivors = await _read_admin_population(
                 async_session_maker, UserRepository()
@@ -1040,9 +1037,10 @@ class TestLastActiveAdminInvariant:
         service = UserService(UserRepository())
 
         try:
-            assert await _read_admin_population(
-                async_session_maker, UserRepository()
-            ) == set(), "the premise is zero active administrators"
+            assert (
+                await _read_admin_population(async_session_maker, UserRepository())
+                == set()
+            ), "the premise is zero active administrators"
 
             assert (
                 await _attempt_transition(
@@ -1052,20 +1050,19 @@ class TestLastActiveAdminInvariant:
             )
             expected_role = None if operation == "delete" else UserRole.VIEWER
             assert (
-                await _read_role(async_session_maker, inactive_admin)
-                == expected_role
+                await _read_role(async_session_maker, inactive_admin) == expected_role
             )
         finally:
             cleanup = async_session_maker()
             try:
-                await _delete_by_email_values(
-                    cleanup, (inactive_email, other_email)
-                )
+                await _delete_by_email_values(cleanup, (inactive_email, other_email))
                 await _restore_admins(cleanup, parked_admin_ids)
             finally:
                 await cleanup.close()
 
-    async def test_final_user_deletion_is_allowed(self, async_session_maker, monkeypatch) -> None:
+    async def test_final_user_deletion_is_allowed(
+        self, async_session_maker, monkeypatch
+    ) -> None:
         """Deleting the final user is permitted and removes the row.
 
         The shared test database holds committed rows from other tests, so the

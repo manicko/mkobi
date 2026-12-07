@@ -86,10 +86,7 @@ def downgrade() -> None:
 
 
 def _create_statement() -> str:
-    return (
-        f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} "
-        f"ON {TABLE_NAME} (updated_at, id)"
-    )
+    return f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} ON {TABLE_NAME} (updated_at, id)"
 
 
 def _index_state(bind: Any) -> dict[str, bool] | None:

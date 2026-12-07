@@ -384,9 +384,7 @@ async def _create_dim_graph(
     return dashboard, graph
 
 
-def _build_aggregate(
-    graph_id: object, dims: dict, metrics: dict | None = None
-) -> dict:
+def _build_aggregate(graph_id: object, dims: dict, metrics: dict | None = None) -> dict:
     """Build a hand-built aggregate dict, bypassing the service."""
     return {
         "graph_id": graph_id,
@@ -490,9 +488,7 @@ class TestDimensionIdentityRenderer:
         assert render_dimension_scalar(1e-07) == "1e-07"
         assert render_dimension_scalar(1e22) == "1e+22"
 
-    @pytest.mark.parametrize(
-        "value", [float("nan"), float("inf"), float("-inf")]
-    )
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
     def test_non_finite_floats_are_the_null_identity(self, value: float) -> None:
         """A non-finite number is not a category: it renders as ``None``.
 
@@ -535,9 +531,7 @@ class TestDimensionIdentityRenderer:
         """
         moment = dt.datetime(2024, 1, 1, 12, 30, 0)
         assert render_dimension_scalar(moment) is moment
-        assert render_dimension_scalar(dt.date(2024, 1, 1)) == dt.date(
-            2024, 1, 1
-        )
+        assert render_dimension_scalar(dt.date(2024, 1, 1)) == dt.date(2024, 1, 1)
 
 
 class TestDimsCanonicalisation:
@@ -1443,9 +1437,7 @@ class TestDimensionIdentityReadBack:
         rule -- ``"1.0"``, ``"001"`` and ``"1e3"`` are categories of their own
         and are neither merged with each other nor with a number.
         """
-        dashboard, graph = await _create_dim_graph(
-            async_db_session, "dp205_boundaries"
-        )
+        dashboard, graph = await _create_dim_graph(async_db_session, "dp205_boundaries")
         repo = AggregatedDataRepository()
 
         for key, native, stored_text in self.BOUNDARY_CASES:
@@ -1478,9 +1470,7 @@ class TestDimensionIdentityReadBack:
         path resolve them to ``None``; the filter is the null arm, not a text
         comparison against ``"nan"``.
         """
-        dashboard, graph = await _create_dim_graph(
-            async_db_session, "dp205_non_finite"
-        )
+        dashboard, graph = await _create_dim_graph(async_db_session, "dp205_non_finite")
         repo = AggregatedDataRepository()
 
         for value in (float("nan"), float("inf"), float("-inf")):
@@ -2226,9 +2216,7 @@ class TestFindMeasureKeyMismatches:
         self, manager: StorageManager, async_db_session: AsyncSession
     ) -> None:
         """A graph with no stored row at all allows an initial append."""
-        dashboard, graph = await self._make_dashboard(
-            async_db_session, "probe_no_rows"
-        )
+        dashboard, graph = await self._make_dashboard(async_db_session, "probe_no_rows")
 
         mismatched = await manager.find_measure_key_mismatches(
             dashboard.id, {graph.id: {"revenue_sum"}}
@@ -2318,9 +2306,7 @@ class TestFindMeasureKeyMismatches:
         dashboard, graph = await self._make_dashboard(
             async_db_session, f"probe_no_measures_{uuid4().hex[:6]}"
         )
-        metrics = (
-            {COVERAGE_KEY: {"observed": 1}} if case == "coverage-key-only" else {}
-        )
+        metrics = {COVERAGE_KEY: {"observed": 1}} if case == "coverage-key-only" else {}
         await self._seed(
             async_db_session,
             dashboard.id,

@@ -116,7 +116,9 @@ async def test_unmanaged_editor_permission_is_preserved(package_env):
         await db.flush()
         await package_service.access_repo.grant_access(db, actor, dashboard.id, DashboardPermission.EDIT)
         await db.commit()
-        service = DashboardService(DashboardRepository(), AccessRepository(), package_service.guard)
+        service = DashboardService(
+            DashboardRepository(), AccessRepository(), package_service.guard
+        )
         updated = await service.update_dashboard(
             dashboard.id,
             db,

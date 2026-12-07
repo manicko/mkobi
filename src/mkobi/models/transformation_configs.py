@@ -134,7 +134,9 @@ class TransformationConfig(BaseModel):
         json_schema_extra={
             "example": {
                 "filters": [{"column": "year", "operator": ">=", "value": 2020}],
-                "computed_fields": [{"name": "profit_margin", "expr": "profit / revenue * 100"}],
+                "computed_fields": [
+                    {"name": "profit_margin", "expr": "profit / revenue * 100"}
+                ],
                 "rename": {"revenue": "total_revenue"},
                 "dtype": {"year": "INTEGER", "revenue": "FLOAT"},
             }

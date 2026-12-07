@@ -96,10 +96,7 @@ async def test_async_concurrent_decisions_do_not_exceed_the_bound() -> None:
     limiter = AsyncRateLimiter(client)
     try:
         results = await asyncio.gather(
-            *(
-                limiter.check_rate_limit(key, max_attempts, ttl)
-                for _ in range(burst)
-            )
+            *(limiter.check_rate_limit(key, max_attempts, ttl) for _ in range(burst))
         )
         allowed = sum(1 for is_allowed, _retry in results if is_allowed)
         assert allowed == max_attempts

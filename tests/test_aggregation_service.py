@@ -885,12 +885,10 @@ class TestMissingDeclaredFieldsDetail:
 
     def test_charts_and_fields_are_sorted(self) -> None:
         """Unsorted input yields sorted chart names and sorted field names."""
-        detail = _missing_declared_fields_detail(
-            [
-                ("Zeta Chart", ["sales", "category"]),
-                ("Alpha Chart", ["profit"]),
-            ]
-        )
+        detail = _missing_declared_fields_detail([
+            ("Zeta Chart", ["sales", "category"]),
+            ("Alpha Chart", ["profit"]),
+        ])
 
         assert detail.index("Alpha Chart") < detail.index("Zeta Chart")
         assert detail.index("'category'") < detail.index("'sales'")
@@ -899,7 +897,9 @@ class TestMissingDeclaredFieldsDetail:
 
     def test_per_chart_field_cap(self) -> None:
         """Only the first N fields per chart are shown; the remainder is counted."""
-        fields = [f"field_{i:02d}" for i in range(_MAX_MISSING_FIELD_NAMES_PER_GRAPH + 3)]
+        fields = [
+            f"field_{i:02d}" for i in range(_MAX_MISSING_FIELD_NAMES_PER_GRAPH + 3)
+        ]
 
         detail = _missing_declared_fields_detail([("Capped Chart", fields)])
 
@@ -912,8 +912,7 @@ class TestMissingDeclaredFieldsDetail:
     def test_chart_cap(self) -> None:
         """Only the first N charts are shown; the remainder is counted."""
         charts = [
-            (f"chart_{i:02d}", ["sales"])
-            for i in range(_MAX_MISSING_CHART_NAMES + 2)
+            (f"chart_{i:02d}", ["sales"]) for i in range(_MAX_MISSING_CHART_NAMES + 2)
         ]
 
         detail = _missing_declared_fields_detail(charts)
@@ -925,18 +924,14 @@ class TestMissingDeclaredFieldsDetail:
 
     def test_identifiers_only_and_bounded(self) -> None:
         """The detail carries identifiers only and is bounded by the caps."""
-        charts = [
-            (f"Chart {i}", [f"field_{j}" for j in range(20)]) for i in range(30)
-        ]
+        charts = [(f"Chart {i}", [f"field_{j}" for j in range(20)]) for i in range(30)]
         detail = _missing_declared_fields_detail(charts)
 
         # Fixed framing sentences; identifiers only, never file contents.
         assert detail.startswith(
             "Declared chart fields are absent from the transformed data:"
         )
-        assert detail.endswith(
-            "The upload was not applied; existing data was kept."
-        )
+        assert detail.endswith("The upload was not applied; existing data was kept.")
         assert "\n" not in detail
         # Bounded by the caps: exactly the chart cap of chart entries is named,
         # and each names the field cap followed by a counted remainder (plus the

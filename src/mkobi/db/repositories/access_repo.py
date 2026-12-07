@@ -295,13 +295,11 @@ class AccessRepository(IAccessRepository):
             select(access_model.DashboardAccess.dashboard_id).where(
                 access_model.DashboardAccess.user_id == user_id,
                 access_model.DashboardAccess.dashboard_id.in_(candidates),
-                access_model.DashboardAccess.permission.in_(
-                    [
-                        DashboardPermission.VIEW,
-                        DashboardPermission.EDIT,
-                        DashboardPermission.ADMIN,
-                    ]
-                ),
+                access_model.DashboardAccess.permission.in_([
+                    DashboardPermission.VIEW,
+                    DashboardPermission.EDIT,
+                    DashboardPermission.ADMIN,
+                ]),
             )
         )
         return {cast(UUID, value) for value in result.scalars().all()}

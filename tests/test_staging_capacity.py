@@ -237,7 +237,10 @@ class TestVolumeLock:
             str(Path(__file__).resolve().parents[1] / "src"),
         ]
         process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
         try:
             deadline = time.monotonic() + 10
@@ -283,9 +286,7 @@ class TestVolumeLock:
 async def test_async_volume_lock_offloads_and_excludes(tmp_path: Path) -> None:
     def contend() -> bool:
         try:
-            with capacity.volume_lock(
-                tmp_path, timeout_seconds=0.1, poll_seconds=0.01
-            ):
+            with capacity.volume_lock(tmp_path, timeout_seconds=0.1, poll_seconds=0.01):
                 return True
         except capacity.VolumeLockTimeout:
             return False

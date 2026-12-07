@@ -301,9 +301,7 @@ class TestLogoutRevocationOutage:
         )
 
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        assert response.headers["content-type"].startswith(
-            "application/problem+json"
-        )
+        assert response.headers["content-type"].startswith("application/problem+json")
         body = response.json()
         assert body["code"] == "SERVICE_UNAVAILABLE"
         assert "revocation could not be confirmed" in body["detail"].lower()

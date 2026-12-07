@@ -81,8 +81,7 @@ def _dev_distributions() -> set[str]:
     """Return the normalized names declared in ``[dependency-groups].dev``."""
     pyproject = _load_pyproject()
     return {
-        _distribution_name(entry)
-        for entry in pyproject["dependency-groups"]["dev"]
+        _distribution_name(entry) for entry in pyproject["dependency-groups"]["dev"]
     }
 
 

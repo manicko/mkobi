@@ -238,7 +238,9 @@ class ManagedDashboardGuard:
             raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="References changed; retry mutation")
         await self.authorize(db, required=False)
 
-    async def attachment(self, object_id: UUID | None, db: AsyncSession, *, layout: bool = False) -> None:
+    async def attachment(
+        self, object_id: UUID | None, db: AsyncSession, *, layout: bool = False
+    ) -> None:
         """Owned globals cannot be attached through generic dashboard/binding operations.
 
         For a layout the object must exist and the actor must be able to read it
@@ -257,10 +259,14 @@ class ManagedDashboardGuard:
         if not layout:
             return
         if obj is None:
-            raise AppException(code=ErrorCode.LAYOUT_NOT_FOUND, detail="Layout not found")
+            raise AppException(
+                code=ErrorCode.LAYOUT_NOT_FOUND, detail="Layout not found"
+            )
         await self.authorize_layout_reference(object_id, db)
 
-    async def authorize_layout_reference(self, layout_id: UUID, db: AsyncSession) -> None:
+    async def authorize_layout_reference(
+        self, layout_id: UUID, db: AsyncSession
+    ) -> None:
         """Require existing read access before a generic dashboard binds a layout.
 
         The whole referencing set is read once and intersected with the actor's

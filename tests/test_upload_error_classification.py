@@ -46,7 +46,9 @@ class TestUploadValueErrorClassification:
                 id="app_exception_file_too_large",
             ),
             pytest.param(
-                AppException(code=ErrorCode.FILE_PROCESSING_ERROR, detail="read failed"),
+                AppException(
+                    code=ErrorCode.FILE_PROCESSING_ERROR, detail="read failed"
+                ),
                 ErrorCode.FILE_PROCESSING_ERROR,
                 id="app_exception_file_processing_error",
             ),

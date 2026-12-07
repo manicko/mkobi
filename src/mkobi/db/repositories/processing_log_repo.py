@@ -259,9 +259,7 @@ class ProcessingLogRepository(IProcessingLogRepository):
             )
             return rowcount == 1
         except SQLAlchemyError as e:
-            logger.error(
-                "Error in conditional status transition id=%s: %s", log_id, e
-            )
+            logger.error("Error in conditional status transition id=%s: %s", log_id, e)
             raise
 
     async def get_by_dashboard(

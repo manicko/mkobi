@@ -180,7 +180,9 @@ async def _downgrade(migration: Config, target: str) -> None:
 
 async def _version(engine: AsyncEngine) -> str:
     async with engine.connect() as connection:
-        return str(await connection.scalar(text("SELECT version_num FROM alembic_version")))
+        return str(
+            await connection.scalar(text("SELECT version_num FROM alembic_version"))
+        )
 
 
 async def _snapshot(engine: AsyncEngine) -> list[str]:
@@ -356,8 +358,7 @@ async def test_upgrade_refuses_a_user_collision_before_any_write() -> None:
             await _upgrade(scratch.migration, _SUBJECT_REVISION)
 
         assert (
-            type(refusal.value).__name__
-            == module.EmailCanonicalizationRefused.__name__
+            type(refusal.value).__name__ == module.EmailCanonicalizationRefused.__name__
         )
         message = str(refusal.value)
         assert str(first) in message
@@ -384,8 +385,7 @@ async def test_upgrade_refuses_a_registration_collision_before_any_write() -> No
             await _upgrade(scratch.migration, _SUBJECT_REVISION)
 
         assert (
-            type(refusal.value).__name__
-            == module.EmailCanonicalizationRefused.__name__
+            type(refusal.value).__name__ == module.EmailCanonicalizationRefused.__name__
         )
         message = str(refusal.value)
         assert str(first) in message
@@ -406,8 +406,7 @@ async def test_upgrade_refuses_invalid_addresses_before_any_write() -> None:
             await _upgrade(scratch.migration, _SUBJECT_REVISION)
 
         assert (
-            type(refusal.value).__name__
-            == module.EmailCanonicalizationRefused.__name__
+            type(refusal.value).__name__ == module.EmailCanonicalizationRefused.__name__
         )
         message = str(refusal.value)
         assert str(invalid_user) in message
@@ -492,12 +491,8 @@ async def test_renamed_bootstrap_row_keeps_its_id_and_signs_in() -> None:
             assert stored.email == "renamed.admin@example.com"
             assert stored.role == UserRole.ADMIN
 
-            service = AuthService(
-                UserRepository(), RegistrationRequestRepository()
-            )
-            result = await service.login_user(
-                "RENAMED.ADMIN@example.com", password, db
-            )
+            service = AuthService(UserRepository(), RegistrationRequestRepository())
+            result = await service.login_user("RENAMED.ADMIN@example.com", password, db)
 
         assert result is not None
         assert result["user"].id == admin_id
@@ -507,9 +502,7 @@ async def test_renamed_bootstrap_row_keeps_its_id_and_signs_in() -> None:
 async def test_downgrade_is_an_explicit_noop_and_data_stays_canonical() -> None:
     """Downgrading moves the marker only; no lossy case "restore" is attempted."""
     async with _managed_database(_PREVIOUS_HEAD) as scratch:
-        user_id = await _insert_user(
-            scratch.engine, "Mixed.Case@Example.COM"
-        )
+        user_id = await _insert_user(scratch.engine, "Mixed.Case@Example.COM")
 
         await _upgrade(scratch.migration, _SUBJECT_REVISION)
         await _downgrade(scratch.migration, _PREVIOUS_HEAD)

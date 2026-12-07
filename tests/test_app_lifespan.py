@@ -595,9 +595,7 @@ class TestLifespanTempPasswordStore:
             return instance
 
         with patch.object(app_module, "DatabaseStarter", return_value=starter):
-            with patch.object(
-                app_module, "get_async_redis_client", return_value=redis
-            ):
+            with patch.object(app_module, "get_async_redis_client", return_value=redis):
                 with patch.object(
                     app_module,
                     "TempPasswordStore",
@@ -639,9 +637,7 @@ class TestLifespanTempPasswordStore:
 
         first_app = MagicMock()
         with patch.object(app_module, "DatabaseStarter", return_value=starter):
-            with patch.object(
-                app_module, "get_async_redis_client", return_value=redis
-            ):
+            with patch.object(app_module, "get_async_redis_client", return_value=redis):
                 with patch.object(
                     app_module,
                     "start_stale_processing_cleanup_task",
@@ -649,15 +645,11 @@ class TestLifespanTempPasswordStore:
                 ):
                     async with app_module.lifespan(first_app):
                         first_store = first_app.state.temp_password_store
-                        assert await first_store.store(
-                            handle, "RestartPass123"
-                        ) is True
+                        assert await first_store.store(handle, "RestartPass123") is True
 
         second_app = MagicMock()
         with patch.object(app_module, "DatabaseStarter", return_value=starter):
-            with patch.object(
-                app_module, "get_async_redis_client", return_value=redis
-            ):
+            with patch.object(app_module, "get_async_redis_client", return_value=redis):
                 with patch.object(
                     app_module,
                     "start_stale_processing_cleanup_task",
@@ -667,9 +659,7 @@ class TestLifespanTempPasswordStore:
                         second_store = second_app.state.temp_password_store
                         assert second_store is not first_store
                         assert await second_store.retrieve(handle) is None
-                        assert await second_store.store(
-                            handle, "FreshPass1234"
-                        ) is True
+                        assert await second_store.store(handle, "FreshPass1234") is True
                         assert await second_store.retrieve(handle) == "FreshPass1234"
 
 
@@ -696,7 +686,6 @@ class _LocatorRedisDouble:
 
 
 class _AcloseRecordingRedis:
-
     """Async Redis double that counts ``aclose`` calls, for the lease teardown."""
 
     def __init__(self) -> None:

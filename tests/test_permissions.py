@@ -45,12 +45,8 @@ class TestResolveEffectivePermission:
         assert effective.provenance is PermissionProvenance.DASHBOARD_GRANT
 
     def test_editor_and_viewer_report_their_stored_grant(self):
-        editor = resolve_effective_permission(
-            UserRole.EDITOR, DashboardPermission.EDIT
-        )
-        viewer = resolve_effective_permission(
-            UserRole.VIEWER, DashboardPermission.VIEW
-        )
+        editor = resolve_effective_permission(UserRole.EDITOR, DashboardPermission.EDIT)
+        viewer = resolve_effective_permission(UserRole.VIEWER, DashboardPermission.VIEW)
         assert editor is not None and editor.permission is DashboardPermission.EDIT
         assert viewer is not None and viewer.permission is DashboardPermission.VIEW
         assert editor.provenance is PermissionProvenance.DASHBOARD_GRANT

@@ -150,9 +150,7 @@ def check_worker_registered() -> bool:
         queue = rq.Queue(DEFAULT_QUEUE_NAME, connection=connection)
         worker_keys = get_keys(queue=queue)
         if not worker_keys:
-            logger.error(
-                "No RQ worker subscribed to queue %r", DEFAULT_QUEUE_NAME
-            )
+            logger.error("No RQ worker subscribed to queue %r", DEFAULT_QUEUE_NAME)
             return False
 
         now = datetime.now(UTC)
@@ -170,9 +168,7 @@ def check_worker_registered() -> bool:
                 (now - heartbeat).total_seconds(),
             )
 
-        logger.error(
-            "No live RQ worker subscribed to queue %r", DEFAULT_QUEUE_NAME
-        )
+        logger.error("No live RQ worker subscribed to queue %r", DEFAULT_QUEUE_NAME)
         return False
     finally:
         connection.close()

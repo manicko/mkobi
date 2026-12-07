@@ -217,8 +217,7 @@ class TestTempPasswordRetrievalEndpoint:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert (
-            f"{_LOCATOR_KEY_PREFIX}{retrieval_token}"
-            not in app.state.mock_redis._data
+            f"{_LOCATOR_KEY_PREFIX}{retrieval_token}" not in app.state.mock_redis._data
         )
 
     async def test_retrieve_temp_password_store_fault_returns_503(
@@ -368,9 +367,7 @@ class TestClaimCompetition:
         saved_db = app.dependency_overrides[get_db_dependency]
         saved_factory = app.dependency_overrides[get_identity_session_factory]
         app.dependency_overrides[get_db_dependency] = override_fresh_db
-        app.dependency_overrides[get_identity_session_factory] = (
-            override_fresh_factory
-        )
+        app.dependency_overrides[get_identity_session_factory] = override_fresh_factory
         try:
             first, second = await asyncio.gather(
                 async_client.post(
@@ -488,10 +485,8 @@ class TestIssuanceRecovery:
         )
         await async_db_session.commit()
 
-        app.dependency_overrides[get_temp_password_store] = (
-            lambda: TempPasswordStore(
-                _PublishFaultRedis(), holder=TempPasswordHolder()
-            )
+        app.dependency_overrides[get_temp_password_store] = lambda: TempPasswordStore(
+            _PublishFaultRedis(), holder=TempPasswordHolder()
         )
         try:
             failed = await async_client.post(

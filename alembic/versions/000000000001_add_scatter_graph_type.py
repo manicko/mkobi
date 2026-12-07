@@ -43,7 +43,8 @@ def downgrade() -> None:
 def _refuse_scatter_rows() -> None:
     """Raise before the stamp moves when retained scatter graphs exist."""
     scatter_rows = int(
-        op.get_bind()
+        op
+        .get_bind()
         .execute(
             text("SELECT count(*) FROM graphs WHERE type = :graph_type"),
             {"graph_type": SCATTER_LABEL},

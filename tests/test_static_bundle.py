@@ -163,7 +163,9 @@ class TestPresenceStatesRouteTable:
         application, _client = await client_for_state("present_but_wrong")
         assert _spa_fallback(application) is None
 
-    async def test_correct_bundle_registers_the_fallback(self, client_for_state) -> None:
+    async def test_correct_bundle_registers_the_fallback(
+        self, client_for_state
+    ) -> None:
         """A dist with index.html installs the post-routing SPA fallback."""
         application, _client = await client_for_state("correct")
         fallback = _spa_fallback(application)
@@ -285,9 +287,7 @@ class TestSpaFallbackRequestMatrix:
         response = await client.post("/api/v1/auth/me")
 
         assert response.status_code == 405
-        assert response.headers["content-type"].startswith(
-            "application/problem+json"
-        )
+        assert response.headers["content-type"].startswith("application/problem+json")
         body = response.json()
         assert body["status"] == 405
         assert body["code"] == "METHOD_NOT_ALLOWED"
@@ -309,9 +309,7 @@ class TestSpaFallbackRequestMatrix:
         response = await client.get("/api/v1/does-not-exist")
 
         assert response.status_code == 404
-        assert response.headers["content-type"].startswith(
-            "application/problem+json"
-        )
+        assert response.headers["content-type"].startswith("application/problem+json")
         assert response.json()["code"] == "NOT_FOUND"
 
     async def test_unowned_path_is_404(self, client_for_state) -> None:
@@ -321,9 +319,7 @@ class TestSpaFallbackRequestMatrix:
         response = await client.get("/nonexistent-route-zzz")
 
         assert response.status_code == 404
-        assert response.headers["content-type"].startswith(
-            "application/problem+json"
-        )
+        assert response.headers["content-type"].startswith("application/problem+json")
         assert response.json()["code"] == "NOT_FOUND"
 
     async def test_existing_asset_is_served_from_disk(self, client_for_state) -> None:
@@ -375,9 +371,7 @@ class TestSpaFallbackRequestMatrix:
         response = await client.post("/dashboards/42")
 
         assert response.status_code == 404
-        assert response.headers["content-type"].startswith(
-            "application/problem+json"
-        )
+        assert response.headers["content-type"].startswith("application/problem+json")
         assert response.json()["code"] == "NOT_FOUND"
 
     @pytest.mark.parametrize(
@@ -421,9 +415,7 @@ class TestNoBundleSemantics:
         # An SPA-owned deep link is not served; it is now just an unknown path.
         deep_link = await client.get("/dashboards/42")
         assert deep_link.status_code == 404
-        assert deep_link.headers["content-type"].startswith(
-            "application/problem+json"
-        )
+        assert deep_link.headers["content-type"].startswith("application/problem+json")
         assert deep_link.json()["code"] == "NOT_FOUND"
 
         # An unowned path is a 404 too.

@@ -67,7 +67,9 @@ class TestDashboardAccessCascadeDelete:
         access_after_for_user = await access_repo.check_access(
             other_user.id, dashboard.id, async_db_session
         )
-        assert access_after_for_user is None, "User should no longer have access after dashboard deletion"
+        assert access_after_for_user is None, (
+            "User should no longer have access after dashboard deletion"
+        )
 
 
 class TestAccessGrantReferenceClassification:

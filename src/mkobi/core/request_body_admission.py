@@ -132,9 +132,10 @@ class RequestBodyAdmissionMiddleware:
             await self.app(scope, receive, send)
             return
 
-        limit = self._route_limits.get(
-            (scope.get("method", "").upper(), scope.get("path", ""))
-        )
+        limit = self._route_limits.get((
+            scope.get("method", "").upper(),
+            scope.get("path", ""),
+        ))
         if limit is None:
             # Not one of the bounded routes: no inspection, no accounting. This
             # is how uploads, managed admission and authenticated routes keep

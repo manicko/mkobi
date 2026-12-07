@@ -394,8 +394,7 @@ def test_retire_lock_closes_the_mutex_before_unlinking_under_the_locator(
         scoped.setattr(batch_staging, "_unlock", traced_unlock)
         scoped.setattr(Path, "unlink", traced_unlink)
         assert (
-            staging.retire_lock(lambda: LockProof.ELIGIBLE)
-            is LockRetirement.RECLAIMED
+            staging.retire_lock(lambda: LockProof.ELIGIBLE) is LockRetirement.RECLAIMED
         )
     mutex, locator = opened[staging.lock_path], opened[staging.locator_path]
     unlinked = trace.index(("unlink", staging.lock_path))
@@ -440,4 +439,3 @@ def test_iter_lock_files_skips_symlinks(tmp_path):
     names = staging.iter_lock_files(None, 100)
     assert link.name not in names
     assert target.exists() and link.is_symlink()
-

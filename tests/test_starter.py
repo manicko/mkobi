@@ -383,13 +383,9 @@ class TestEnsureAdminUserConflictOutcome:
                 "an invalid admin address must be refused before provisioning"
             )
 
-        monkeypatch.setattr(
-            "mkobi.db.session.get_async_sessionlocal", _sessionlocal
-        )
+        monkeypatch.setattr("mkobi.db.session.get_async_sessionlocal", _sessionlocal)
 
-        starter = DatabaseStarter(
-            DatabaseStarterConfig(env=EnvironmentEnum.PRODUCTION)
-        )
+        starter = DatabaseStarter(DatabaseStarterConfig(env=EnvironmentEnum.PRODUCTION))
 
         with pytest.raises(ValueError, match="valid email address"):
             asyncio.run(starter.ensure_admin_user())

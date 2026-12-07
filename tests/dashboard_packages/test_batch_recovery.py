@@ -1022,4 +1022,3 @@ async def test_lock_count_returns_to_active_batches_under_churn(managed_case):
     assert active_staging.lock_path.exists()
     assert not [staging for staging in leftovers if staging.lock_path.exists()]
     assert status.locks_reclaimed_count == len(leftovers)
-

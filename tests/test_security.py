@@ -427,9 +427,7 @@ class TestSessionOriginClaim:
         assert payload["iat"] == now
         assert payload["iat"] > payload[SESSION_STARTED_AT_CLAIM]
 
-    def test_access_expiry_is_capped_at_the_family_deadline(
-        self, monkeypatch
-    ) -> None:
+    def test_access_expiry_is_capped_at_the_family_deadline(self, monkeypatch) -> None:
         now = security.current_time_millis()
         deadline = now + 60_000
         monkeypatch.setattr(security, "current_time_millis", lambda: now)
@@ -489,16 +487,12 @@ class TestSessionDeadline:
 
     def test_deadline_is_origin_plus_refresh_lifetime(self) -> None:
         origin = 1_700_000_000_000
-        expected = (
-            origin + get_config().jwt.refresh_token_expire_minutes * 60_000
-        )
+        expected = origin + get_config().jwt.refresh_token_expire_minutes * 60_000
         assert session_deadline_millis(origin) == expected
 
     def test_boundary_is_exclusive(self, monkeypatch) -> None:
         deadline = 2_000_000_060_000
-        monkeypatch.setattr(
-            security, "current_time_millis", lambda: deadline - 1
-        )
+        monkeypatch.setattr(security, "current_time_millis", lambda: deadline - 1)
         assert session_lifetime_expired(deadline) is False
         monkeypatch.setattr(security, "current_time_millis", lambda: deadline)
         assert session_lifetime_expired(deadline) is True

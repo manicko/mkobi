@@ -236,7 +236,9 @@ class TestDashboardServiceIntegration:
         )
         assert len(results) >= 2
 
-    async def test_update_dashboard_with_db(self, dashboard_service, async_db_session, dashboard, owner_id):
+    async def test_update_dashboard_with_db(
+        self, dashboard_service, async_db_session, dashboard, owner_id
+    ):
         """Test updating dashboard."""
         unique_name = f"Updated Dashboard {uuid4().hex[:8]}"
         result = await dashboard_service.update_dashboard(
@@ -314,9 +316,7 @@ class TestDashboardServiceIntegration:
             listed = await dashboard_service.get_user_dashboards(
                 user_id=user.id, db=async_db_session, user_role=role
             )
-            listed_row = next(
-                (row for row in listed if row.id == dashboard.id), None
-            )
+            listed_row = next((row for row in listed if row.id == dashboard.id), None)
             assert listed_row is not None, f"{role} cannot see the dashboard"
             assert listed_row.permission is expected
 
@@ -401,7 +401,9 @@ class TestDashboardLayoutReferenceRace:
     async def _cleanup(self, async_session_maker, admin_id, layout_id, dashboard_id):
         async with async_session_maker() as cleanup:
             await cleanup.execute(delete(Dashboard).where(Dashboard.id == dashboard_id))
-            await cleanup.execute(delete(LayoutModel).where(LayoutModel.id == layout_id))
+            await cleanup.execute(
+                delete(LayoutModel).where(LayoutModel.id == layout_id)
+            )
             await cleanup.execute(delete(UserModel).where(UserModel.id == admin_id))
             await cleanup.commit()
 
@@ -443,9 +445,7 @@ class TestDashboardLayoutReferenceRace:
             assert refusal.value.code is ErrorCode.LAYOUT_NOT_FOUND
             await self._assert_destination_unbound(async_session_maker, dashboard_id)
         finally:
-            await self._cleanup(
-                async_session_maker, admin_id, layout_id, dashboard_id
-            )
+            await self._cleanup(async_session_maker, admin_id, layout_id, dashboard_id)
 
     async def test_bind_layout_fk_race_at_commit_rolls_back(
         self, async_db_session, async_session_maker, monkeypatch
@@ -484,9 +484,7 @@ class TestDashboardLayoutReferenceRace:
             assert refusal.value.code is ErrorCode.LAYOUT_NOT_FOUND
             await self._assert_destination_unbound(async_session_maker, dashboard_id)
         finally:
-            await self._cleanup(
-                async_session_maker, admin_id, layout_id, dashboard_id
-            )
+            await self._cleanup(async_session_maker, admin_id, layout_id, dashboard_id)
 
 
 class _FakeAsyncpgForeignKeyError(Exception):
@@ -614,7 +612,9 @@ class TestReferenceIntegrityClassifier:
         )
         assert self._classify(exc, layout=False) is False
 
-    def test_table_and_column_prove_the_reference_without_a_constraint_name(self) -> None:
+    def test_table_and_column_prove_the_reference_without_a_constraint_name(
+        self,
+    ) -> None:
         """A driver that omits the name still identifies the exact reference."""
         exc = _foreign_key_integrity_error(
             constraint=None, table="dashboard_access", column="user_id"

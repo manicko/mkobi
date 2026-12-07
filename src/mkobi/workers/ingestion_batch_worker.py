@@ -396,9 +396,7 @@ def rebuild_admission(
         raise corrupt from exc
 
 
-def _preflight_intermediate_capacity(
-    config: Settings, required_bytes: int
-) -> None:
+def _preflight_intermediate_capacity(config: Settings, required_bytes: int) -> None:
     """Refuse preparation the staging volume cannot hold above the reserve.
 
     Runs from the preparation thread while the caller already holds the per-batch

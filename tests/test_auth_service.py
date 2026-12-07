@@ -1,4 +1,5 @@
 """Unit tests for AuthService business logic."""
+
 import asyncio
 import re
 import time
@@ -555,7 +556,9 @@ class TestAuthService:
         """
         order: list[str] = []
 
-        mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
+        mock_reg_request_repo.get_by_id = AsyncMock(
+            return_value=self._make_pending_request()
+        )
         mock_reg_request_repo.update_status = AsyncMock(
             return_value=_claimed("approve@example.com")
         )
@@ -611,7 +614,9 @@ class TestAuthService:
         """
         order: list[str] = []
 
-        mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
+        mock_reg_request_repo.get_by_id = AsyncMock(
+            return_value=self._make_pending_request()
+        )
         mock_reg_request_repo.update_status = AsyncMock(
             return_value=_claimed("approve@example.com")
         )
@@ -667,7 +672,9 @@ class TestAuthService:
         The store is a durable, non-transactional write; if the commit that
         makes the user real fails, the store must never be called.
         """
-        mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
+        mock_reg_request_repo.get_by_id = AsyncMock(
+            return_value=self._make_pending_request()
+        )
         mock_reg_request_repo.update_status = AsyncMock(
             return_value=_claimed("approve@example.com")
         )
@@ -717,7 +724,9 @@ class TestAuthService:
         The store fails open by design, so the service must not treat its
         success as guaranteed, nor let its failure undo the committed user.
         """
-        mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
+        mock_reg_request_repo.get_by_id = AsyncMock(
+            return_value=self._make_pending_request()
+        )
         mock_reg_request_repo.update_status = AsyncMock(
             return_value=_claimed("approve@example.com")
         )
@@ -1007,7 +1016,9 @@ class TestAuthService:
         self, mock_user_repo, mock_reg_request_repo
     ):
         """A successful store on the approval path must report True."""
-        mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
+        mock_reg_request_repo.get_by_id = AsyncMock(
+            return_value=self._make_pending_request()
+        )
         mock_reg_request_repo.update_status = AsyncMock(
             return_value=_claimed("approve@example.com")
         )
@@ -1058,7 +1069,9 @@ class TestAuthService:
             is_active=True,
             password_hash=hash_password("TempPass123!"),
         )
-        mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
+        mock_reg_request_repo.get_by_id = AsyncMock(
+            return_value=self._make_pending_request()
+        )
         mock_reg_request_repo.update_status = AsyncMock(
             return_value=_claimed("approve@example.com")
         )
@@ -1452,9 +1465,7 @@ class TestRegistrationTransitionDecisions:
         return AsyncMock()
 
     @staticmethod
-    async def _create_reviewer(
-        session_maker, email: str, role=UserRole.ADMIN
-    ) -> UUID:
+    async def _create_reviewer(session_maker, email: str, role=UserRole.ADMIN) -> UUID:
         from mkobi.db.repositories.user_repo import UserRepository
 
         async with session_maker() as session:
@@ -1585,7 +1596,9 @@ class TestRegistrationTransitionDecisions:
             assert len(refusals) == 1, results
             assert refusals[0].outcome is RegistrationTransitionOutcome.NOT_PENDING
 
-            status, reviewer = await self._read_decision(async_session_maker, request_id)
+            status, reviewer = await self._read_decision(
+                async_session_maker, request_id
+            )
             assert status is RegistrationStatus.APPROVED
             assert reviewer in {admin_a, admin_b}
             assert await self._count_users(async_session_maker, email) == 1
@@ -1630,7 +1643,11 @@ class TestRegistrationTransitionDecisions:
 
         approve_call = self._approve(session_maker, request_id, approver, store)
         reject_call = self._reject_through_endpoint(session_maker, request_id, rejecter)
-        ordered = (approve_call, reject_call) if approve_first else (reject_call, approve_call)
+        ordered = (
+            (approve_call, reject_call)
+            if approve_first
+            else (reject_call, approve_call)
+        )
 
         try:
             results = await asyncio.gather(*ordered, return_exceptions=True)
@@ -1823,8 +1840,11 @@ class TestRegistrationTransitionDecisions:
             # The asyncpg wrapper drops the constraint name; the statement is the
             # identity the operative branch reads.
             assert getattr(driver_error.orig, "constraint_name", None) is None
-            assert (driver_error.statement or "").lstrip().lower().startswith(
-                "insert into users "
+            assert (
+                (driver_error.statement or "")
+                .lstrip()
+                .lower()
+                .startswith("insert into users ")
             )
             assert _is_users_email_unique_violation(driver_error) is True
 
@@ -1893,7 +1913,9 @@ class TestRegistrationTransitionDecisions:
                 temp_password_store=store,
             )
             with pytest.raises(RuntimeError, match="injected failure"):
-                await service.approve_registration_request(request_id, reviewer, session)
+                await service.approve_registration_request(
+                    request_id, reviewer, session
+                )
 
         try:
             # The claim and the user insert were rolled back together.

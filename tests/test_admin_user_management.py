@@ -879,15 +879,11 @@ class TestReactivateUser:
                 json={"email": target_email, "password": "TargetPass123!"},
             )
             assert login.status_code == status.HTTP_200_OK
-            old_headers = {
-                "Authorization": f"Bearer {login.json()['access_token']}"
-            }
+            old_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
 
-            saved_override = app.dependency_overrides.get(
-                get_redis_client_dependency
-            )
-            app.dependency_overrides[get_redis_client_dependency] = (
-                lambda: _FaultingRevocationRedis()
+            saved_override = app.dependency_overrides.get(get_redis_client_dependency)
+            app.dependency_overrides[get_redis_client_dependency] = lambda: (
+                _FaultingRevocationRedis()
             )
             try:
                 deactivate = await async_client.patch(
@@ -924,9 +920,7 @@ class TestReactivateUser:
                         saved_override
                     )
                 else:
-                    app.dependency_overrides.pop(
-                        get_redis_client_dependency, None
-                    )
+                    app.dependency_overrides.pop(get_redis_client_dependency, None)
 
             # The retry now succeeds and establishes the cutoff before the commit.
             retry = await async_client.patch(
@@ -1315,9 +1309,7 @@ class TestLastActiveAdminRoute:
             assert response.status_code == status.HTTP_403_FORBIDDEN
             assert response.json()["code"] == "PERMISSION_DENIED"
             assert (
-                await _read_is_active_in_new_session(
-                    async_session_maker, admin.id
-                )
+                await _read_is_active_in_new_session(async_session_maker, admin.id)
                 is True
             )
             # No revocation write: the refused transition stopped before the
@@ -1342,9 +1334,7 @@ class TestLastActiveAdminRoute:
             admin = await _create_committed_user(
                 async_db_session, admin_email, UserRole.ADMIN
             )
-            await _create_committed_user(
-                async_db_session, peer_email, UserRole.ADMIN
-            )
+            await _create_committed_user(async_db_session, peer_email, UserRole.ADMIN)
 
             response = await async_client.patch(
                 f"/admin/users/{admin.id}/role",
@@ -1375,9 +1365,7 @@ class TestLastActiveAdminRoute:
             admin = await _create_committed_user(
                 async_db_session, admin_email, UserRole.ADMIN
             )
-            await _create_committed_user(
-                async_db_session, peer_email, UserRole.ADMIN
-            )
+            await _create_committed_user(async_db_session, peer_email, UserRole.ADMIN)
 
             response = await async_client.patch(
                 f"/admin/users/{admin.id}/active",
@@ -1388,9 +1376,7 @@ class TestLastActiveAdminRoute:
             assert response.status_code == status.HTTP_200_OK
             assert response.json()["is_active"] is False
             assert (
-                await _read_is_active_in_new_session(
-                    async_session_maker, admin.id
-                )
+                await _read_is_active_in_new_session(async_session_maker, admin.id)
                 is False
             )
         finally:
@@ -1419,9 +1405,7 @@ async def test_admin_delete_reraises_typed_refusal(
 
     app.dependency_overrides[get_user_service] = lambda: _StubService()
     try:
-        response = await authenticated_client.delete(
-            f"/admin/users/{uuid.uuid4()}"
-        )
+        response = await authenticated_client.delete(f"/admin/users/{uuid.uuid4()}")
     finally:
         app.dependency_overrides.pop(get_user_service, None)
 

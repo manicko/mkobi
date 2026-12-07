@@ -118,7 +118,9 @@ class TestManagedMemberReserve:
     """A managed member cannot be accepted beyond the configured reserve."""
 
     async def test_member_above_the_reserve_is_refused_without_a_partial(
-        self, api_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811 - imported fixture
+        self,
+        api_case,  # noqa: F811 - imported fixture
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811 - imported fixture
     ) -> None:
         client, base, case = api_case
         maker, _, _, config = case
@@ -147,7 +149,9 @@ class TestManagedMemberReserve:
         assert await _stored_compressed_bytes(maker, UUID(created["id"])) == [None]
 
     async def test_active_reserve_still_admits_valid_managed_work(
-        self, api_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811 - imported fixture
+        self,
+        api_case,  # noqa: F811 - imported fixture
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811 - imported fixture
     ) -> None:
         """An active reserve does not disturb a member that fits above it."""
         client, base, case = api_case
@@ -173,7 +177,9 @@ class TestMemberPartialCleanup:
     """The in-flight partial is removed on every failure path, not only success."""
 
     async def test_failed_validation_removes_the_partial(
-        self, api_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811 - imported fixture
+        self,
+        api_case,  # noqa: F811 - imported fixture
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811 - imported fixture
     ) -> None:
         client, base, case = api_case
         _, _, _, config = case
@@ -183,14 +189,18 @@ class TestMemberPartialCleanup:
         batch = base + "/ingestion-batches/" + created["id"]
         member = batch + "/members/" + created["members"][0]["id"]
 
-        refused = await client.put(member, files={"file": ("empty.csv", b"", "text/csv")})
+        refused = await client.put(
+            member, files={"file": ("empty.csv", b"", "text/csv")}
+        )
 
         assert refused.status_code == 422, refused.text
         assert _member_partials(config.upload.temp_dir, UUID(created["id"])) == []
         assert (await client.get(batch)).json()["uploaded_members"] == 0
 
     async def test_publication_failure_removes_the_partial(
-        self, api_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811 - imported fixture
+        self,
+        api_case,  # noqa: F811 - imported fixture
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811 - imported fixture
     ) -> None:
         client, base, case = api_case
         _, _, _, config = case
@@ -283,7 +293,9 @@ class TestWorkerIntermediateReserve:
     """A worker that cannot reserve intermediates keeps the published generation."""
 
     async def test_intermediate_refusal_maps_to_capacity_and_keeps_the_generation(
-        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811 - imported fixture
+        self,
+        managed_case,  # noqa: F811 - imported fixture
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811 - imported fixture
     ) -> None:
         maker, _, _, config = managed_case
         first = await publication.run(
@@ -296,9 +308,7 @@ class TestWorkerIntermediateReserve:
 
         # The second batch is admitted and uploaded while enforcement is still
         # disabled, so only the preparation preflight can refuse it.
-        second = await publication.admit(
-            managed_case, [[source_row(RtgPerSum="50")]]
-        )
+        second = await publication.admit(managed_case, [[source_row(RtgPerSum="50")]])
         config.upload.data_volume_reserve_bytes = 8 * MIB
         _patch_free_bytes(monkeypatch, 1 * MIB)
 
@@ -328,7 +338,9 @@ class TestConcurrentManagedWriters:
     """Two managed writers on one volume cannot over-commit the reserve."""
 
     async def test_concurrent_members_respect_the_shared_budget(
-        self, managed_case, monkeypatch: pytest.MonkeyPatch  # noqa: F811 - imported fixture
+        self,
+        managed_case,  # noqa: F811 - imported fixture
+        monkeypatch: pytest.MonkeyPatch,  # noqa: F811 - imported fixture
     ) -> None:
         maker, service, activated, config = managed_case
         root = Path(config.upload.temp_dir)
@@ -369,7 +381,9 @@ class TestConcurrentManagedWriters:
             _upload(*first), _upload(*second), return_exceptions=True
         )
 
-        accepted = [result for result in results if not isinstance(result, BaseException)]
+        accepted = [
+            result for result in results if not isinstance(result, BaseException)
+        ]
         refused = [result for result in results if isinstance(result, BaseException)]
         assert len(accepted) == 1 and len(refused) == 1, results
         assert isinstance(refused[0], AppException)

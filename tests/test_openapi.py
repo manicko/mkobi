@@ -922,8 +922,7 @@ class TestStableRefusalCodesInOpenAPI:
     def test_deprecated_user_routes_share_the_same_codes(self) -> None:
         """The deprecated PUT/DELETE advertise the same refusal classes."""
         assert (
-            self._example_code("/users/{user_id}", "put", "403")
-            == "PERMISSION_DENIED"
+            self._example_code("/users/{user_id}", "put", "403") == "PERMISSION_DENIED"
         )
         assert (
             self._example_code("/users/{user_id}", "delete", "403")

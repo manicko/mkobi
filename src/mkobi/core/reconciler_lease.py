@@ -519,16 +519,12 @@ async def read_reconciler_heartbeat(
             timeout=HEARTBEAT_READ_TIMEOUT_SECONDS,
         )
     except (RedisError, OSError, TimeoutError):
-        return ReconcilerHeartbeatRead(
-            state=ReconcilerHeartbeatState.UNAVAILABLE
-        )
+        return ReconcilerHeartbeatRead(state=ReconcilerHeartbeatState.UNAVAILABLE)
     except Exception as e:
         # A health probe must never fail the endpoint. Anything else the client
         # raises (e.g. a misconfigured client object) is reported as unavailable.
         logger.warning("Reconciler heartbeat read failed: %s", e)
-        return ReconcilerHeartbeatRead(
-            state=ReconcilerHeartbeatState.UNAVAILABLE
-        )
+        return ReconcilerHeartbeatRead(state=ReconcilerHeartbeatState.UNAVAILABLE)
 
     owner = _decode_text(owner_raw)
     payload = _decode_text(payload_raw)
@@ -622,9 +618,7 @@ class ReconcilerLease:
         """
         try:
             await asyncio.wait_for(
-                self._client.set(
-                    HOLDER_KEY, self._holder_id, ex=self._ttl_seconds
-                ),
+                self._client.set(HOLDER_KEY, self._holder_id, ex=self._ttl_seconds),
                 timeout=ACQUIRE_TIMEOUT_SECONDS,
             )
         except (RedisError, OSError, TimeoutError):
@@ -807,9 +801,7 @@ class ReconcilerLease:
         """
         if self._token is None:
             return False
-        payload = _serialize_heartbeat(
-            self._holder_id, status, datetime.now(UTC)
-        )
+        payload = _serialize_heartbeat(self._holder_id, status, datetime.now(UTC))
         try:
             result = await asyncio.wait_for(
                 self._client.eval(

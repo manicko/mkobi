@@ -146,9 +146,7 @@ async def install_timeouts(db: AsyncSession, config: Settings) -> None:
 _MEMBER_CAPACITY_BLOCK_SIZE = 1024 * 1024
 
 
-def _member_upload_required_bytes(
-    declared_size: int | None, budget_bytes: int
-) -> int:
+def _member_upload_required_bytes(declared_size: int | None, budget_bytes: int) -> int:
     """Return the byte count the managed member preflight must reserve.
 
     A declared size is the honest figure; it is clamped to ``budget_bytes`` so a

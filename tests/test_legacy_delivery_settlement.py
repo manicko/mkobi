@@ -103,9 +103,7 @@ def cohort(monkeypatch, settlement_clock) -> datetime:
         data_worker,
         "get_config",
         lambda: SimpleNamespace(
-            upload=SimpleNamespace(
-                legacy_delivery_cohort_started_at=cohort_started_at
-            )
+            upload=SimpleNamespace(legacy_delivery_cohort_started_at=cohort_started_at)
         ),
     )
     return cohort_started_at
