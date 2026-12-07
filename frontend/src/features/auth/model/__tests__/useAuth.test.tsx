@@ -60,6 +60,20 @@ function acceptLogin(user = profile, token = 'new-token') {
   })
 }
 
+/**
+ * An axios-shaped rejection carrying a served RFC 9457 problem document, so the
+ * shared classifier reads the real status and `code` instead of a message.
+ */
+function servedFailure(status: number, code?: string): Error {
+  return Object.assign(new Error(`Request failed with status code ${status}`), {
+    isAxiosError: true,
+    response: {
+      status, statusText: 'Error', headers: {}, config: {},
+      data: code ? { code, detail: 'refused' } : {},
+    },
+  })
+}
+
 describe('useAuth', () => {
   beforeEach(() => {
     vi.resetAllMocks()
@@ -92,14 +106,50 @@ describe('useAuth', () => {
       await waitFor(() => expect(getToken()).toBe('new-token'))
     })
 
-    it('clears the token and reports no user when the silent refresh fails', async () => {
+    it('keeps a recoverable boot state when the silent refresh fails transiently', async () => {
       vi.mocked(refreshToken).mockRejectedValue(new Error('No refresh cookie'))
 
       const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() })
 
       await waitFor(() => expect(result.current.isLoading).toBe(false))
       expect(result.current.user).toBeNull()
+      expect(result.current.bootFailure).toBe(true)
       expect(getToken()).toBeNull()
+    })
+
+    it('reports an anonymous boot, not an error, when the silent refresh is refused', async () => {
+      vi.mocked(refreshToken).mockRejectedValue(servedFailure(401, 'AUTHENTICATION_FAILED'))
+
+      const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() })
+
+      await waitFor(() => expect(result.current.isLoading).toBe(false))
+      expect(result.current.user).toBeNull()
+      expect(result.current.bootFailure).toBe(false)
+      expect(getToken()).toBeNull()
+    })
+
+    it('recovers a reload with a live refresh cookie through the retry surface', async () => {
+      vi.mocked(refreshToken).mockRejectedValueOnce(new Error('temporary outage'))
+      vi.mocked(getProfile).mockResolvedValue(profile)
+
+      const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() })
+      await waitFor(() => expect(result.current.bootFailure).toBe(true))
+
+      vi.mocked(refreshToken).mockResolvedValue({ access_token: 'restored-token', token_type: 'bearer' })
+      act(() => { result.current.retry() })
+
+      await waitFor(() => expect(result.current.user).toEqual(profile))
+      expect(getToken()).toBe('restored-token')
+      expect(result.current.bootFailure).toBe(false)
+    })
+
+    it('keeps the forced password change redirect on the cached identity', async () => {
+      setToken('valid-token')
+      vi.mocked(getProfile).mockResolvedValue({ ...profile, force_password_change: true })
+
+      renderHook(() => useAuth(), { wrapper: createWrapper() })
+
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/profile/change-password?force=true'))
     })
   })
 
@@ -203,19 +253,100 @@ describe('useAuth', () => {
       await waitFor(() => expect(result.current.user).toEqual(profile))
     })
 
-    it('clears auth state and rethrows when the profile fetch fails', async () => {
-      vi.mocked(refreshToken).mockRejectedValue(new Error('no cookie'))
-      vi.mocked(getProfile).mockRejectedValue(new Error('Unauthorized'))
+    it('rethrows a transient profile failure without clearing authority', async () => {
+      setToken('valid-token')
+      vi.mocked(getProfile).mockResolvedValueOnce(profile)
 
       const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() })
-      await waitFor(() => expect(result.current.isLoading).toBe(false))
-      setToken('candidate-token')
+      await waitFor(() => expect(result.current.user).toEqual(profile))
 
+      vi.mocked(getProfile).mockRejectedValueOnce(servedFailure(503, 'SERVICE_UNAVAILABLE'))
       await act(async () => {
-        await expect(result.current.getProfile()).rejects.toThrow('Unauthorized')
+        await expect(result.current.getProfile()).rejects.toThrow('Request failed with status code 503')
+      })
+
+      expect(getToken()).toBe('valid-token')
+      expect(result.current.user).toEqual(profile)
+    })
+
+    it('clears only the current session when the profile read is authoritatively refused', async () => {
+      setToken('valid-token')
+      vi.mocked(getProfile).mockResolvedValueOnce(profile)
+
+      const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() })
+      await waitFor(() => expect(result.current.user).toEqual(profile))
+
+      vi.mocked(getProfile).mockRejectedValueOnce(servedFailure(401, 'INVALID_TOKEN'))
+      await act(async () => {
+        await expect(result.current.getProfile()).rejects.toThrow('Request failed with status code 401')
       })
 
       expect(getToken()).toBeNull()
+      expect(result.current.user).toBeNull()
+    })
+  })
+
+  describe('identity refetch', () => {
+    it('keeps authority and identity through a transient failure, then retries in place', async () => {
+      setToken('valid-token')
+      vi.mocked(getProfile).mockResolvedValueOnce(profile)
+      const client = createClient()
+      const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(client) })
+      await waitFor(() => expect(result.current.user).toEqual(profile))
+      const revision = getAuthenticatedSessionAuthority().revision
+
+      vi.mocked(getProfile).mockRejectedValueOnce(servedFailure(503, 'SERVICE_UNAVAILABLE'))
+      await client.refetchQueries({ queryKey: authIdentityQueryKey(revision) })
+
+      expect(getToken()).toBe('valid-token')
+      expect(result.current.user).toEqual(profile)
+      expect(result.current.bootFailure).toBe(false)
+
+      const recovered = { ...profile, display_name: 'Recovered' }
+      vi.mocked(getProfile).mockResolvedValueOnce(recovered)
+      await client.refetchQueries({ queryKey: authIdentityQueryKey(revision) })
+
+      await waitFor(() => expect(result.current.user).toEqual(recovered))
+      expect(getToken()).toBe('valid-token')
+    })
+
+    it('clears only the current session on a terminal rejection during a refetch', async () => {
+      setToken('valid-token')
+      vi.mocked(getProfile).mockResolvedValueOnce(profile)
+      const client = createClient()
+      const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(client) })
+      await waitFor(() => expect(result.current.user).toEqual(profile))
+      const revision = getAuthenticatedSessionAuthority().revision
+
+      vi.mocked(getProfile).mockRejectedValueOnce(servedFailure(401, 'TOKEN_REVOKED'))
+      await client.refetchQueries({ queryKey: authIdentityQueryKey(revision) })
+
+      await waitFor(() => expect(result.current.user).toBeNull())
+      expect(getToken()).toBeNull()
+      expect(getAuthenticatedSessionAuthority().revision).toBe(revision)
+      expect(result.current.bootFailure).toBe(false)
+    })
+
+    it('ignores a late terminal rejection from a superseded identity read', async () => {
+      setToken('old-token')
+      let rejectOld!: (error: unknown) => void
+      vi.mocked(getProfile).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject }))
+
+      const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() })
+      await waitFor(() => expect(getProfile).toHaveBeenCalledOnce())
+
+      const nextProfile = { ...profile, display_name: 'Fresh' }
+      acceptLogin(nextProfile, 'new-token')
+      await act(async () => { await result.current.login('same@example.com', 'password') })
+      await waitFor(() => expect(result.current.user).toEqual(nextProfile))
+
+      await act(async () => {
+        rejectOld(servedFailure(401, 'TOKEN_REVOKED'))
+        await Promise.resolve()
+      })
+
+      expect(getToken()).toBe('new-token')
+      await waitFor(() => expect(result.current.user).toEqual(nextProfile))
     })
   })
 

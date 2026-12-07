@@ -9,13 +9,14 @@
  * mount, and keeps the dependency arrow pointing shared ← features.
  */
 
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UserProfile } from '../types/api.types'
 import {
   AuthSessionSupersededError, getAuthenticatedSessionAuthority, isAuthenticatedSessionCurrent,
-  subscribeToken, useAuthenticatedSessionAuthority,
+  removeToken, subscribeToken, useAuthenticatedSessionAuthority,
 } from './tokenStore'
+import { classifyIdentityFailure, IdentityFailureKind } from './identityFailure'
 
 /** The one cache key under which the signed-in identity lives. */
 export const AUTH_IDENTITY_QUERY_KEY = ['auth', 'identity'] as const
@@ -46,6 +47,14 @@ export function getIdentityLoader(): IdentityLoader | null {
 export interface AuthIdentity {
   user: UserProfile | null
   isLoading: boolean
+  /**
+   * True when the first identity resolution failed for a recoverable reason:
+   * the visitor is neither signed in nor signed out. A protected route must
+   * offer a retry instead of redirecting to the login page.
+   */
+  bootFailure: boolean
+  /** Retries the identity read in place after a recoverable boot failure. */
+  retry: () => void
 }
 
 /**
@@ -54,6 +63,10 @@ export interface AuthIdentity {
  * React Query deduplicates concurrent consumers on the same key, so N mounted
  * components issue at most one profile fetch — identity no longer depends on
  * how many components called this hook.
+ *
+ * A terminal credential rejection ends only the session that issued it and
+ * publishes the anonymous identity; a transient fault is rethrown so a cached
+ * identity survives and the first load becomes a recoverable boot state.
  */
 export function useAuthIdentity(): AuthIdentity {
   const { revision, revoked } = useAuthenticatedSessionAuthority()
@@ -63,18 +76,30 @@ export function useAuthIdentity(): AuthIdentity {
       queryClient.removeQueries({ queryKey: authIdentityQueryKey(revision), exact: true })
     }
   }), [queryClient, revision])
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: authIdentityQueryKey(revision),
     enabled: !revoked,
     queryFn: async ({ queryKey: [, , requestedRevision], signal }): Promise<UserProfile | null> => {
       if (!isAuthenticatedSessionCurrent(requestedRevision)) throw new AuthSessionSupersededError()
       const loader = getIdentityLoader()
       if (!loader) return null
-      const profile = await loader(requestedRevision, signal)
-      signal.throwIfAborted()
-      if (!isAuthenticatedSessionCurrent(requestedRevision)) throw new AuthSessionSupersededError()
-      return profile
+      try {
+        const profile = await loader(requestedRevision, signal)
+        signal.throwIfAborted()
+        if (!isAuthenticatedSessionCurrent(requestedRevision)) throw new AuthSessionSupersededError()
+        return profile
+      } catch (failure) {
+        const terminal = classifyIdentityFailure(failure) === IdentityFailureKind.TERMINAL
+        if (!terminal || !isAuthenticatedSessionCurrent(requestedRevision)) throw failure
+        // The server refused this session's credential: end only this session
+        // and let the query publish the anonymous identity.
+        removeToken()
+        return null
+      }
     },
   })
-  return { user: revoked ? null : data ?? null, isLoading: !revoked && isLoading }
+  const bootFailure = !revoked && isError && data === undefined
+    && classifyIdentityFailure(error) === IdentityFailureKind.TRANSIENT
+  const retry = useCallback(() => { void refetch() }, [refetch])
+  return { user: revoked ? null : data ?? null, isLoading: !revoked && isLoading, bootFailure, retry }
 }

@@ -21,6 +21,8 @@ const createMockUser = (role: string) => ({
     is_active: true,
   },
   isLoading: false,
+  bootFailure: false,
+  retry: () => {},
 })
 
 describe('RoleBasedAccess', () => {
@@ -80,7 +82,7 @@ describe('RoleBasedAccess', () => {
   })
 
   it('renders fallback when user is null', () => {
-    vi.mocked(useAuthIdentity).mockReturnValue({ user: null, isLoading: false })
+    vi.mocked(useAuthIdentity).mockReturnValue({ user: null, isLoading: false, bootFailure: false, retry: () => {} })
 
     render(
       <RoleBasedAccess roles={['admin']} fallback={<div>Login Required</div>}>

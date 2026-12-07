@@ -497,13 +497,21 @@ describe('an expired access token during a managed import', { timeout: SUITE_TIM
 // ---------------------------------------------------------------------------
 
 describe('session endings and fences around the refresh', { timeout: SUITE_TIMEOUT_MS }, () => {
-  it('ends the session when the refresh itself fails', async () => {
+  it('ends the session when the refresh is authoritatively refused', async () => {
     beginAuthenticatedSession(jwt(SHORT_LIFETIME_SECONDS))
     const lane = mountLane()
     await mountApplication(lane)
     await runAdmission(lane)
 
-    const refusal = new Error('refresh refused')
+    // A served credential verdict, not a transport fault: the refresh endpoint
+    // refuses the presented session.
+    const refusal = Object.assign(new Error('refresh refused'), {
+      isAxiosError: true,
+      response: {
+        status: 401, statusText: '', headers: {}, config: {},
+        data: { code: 'TOKEN_REVOKED', detail: 'Token has been revoked' },
+      },
+    })
     const refresh = vi.fn(() => Promise.reject(refusal))
     registerRefreshHandler(refresh)
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + SHORT_LIFETIME_SECONDS * 1000 + 1)
@@ -517,10 +525,39 @@ describe('session endings and fences around the refresh', { timeout: SUITE_TIMEO
     expect(toast.error).toHaveBeenCalledWith(SESSION_EXPIRED_MESSAGE)
     expect(getToken()).toBeNull()
     expect(location.href).toBe('/login')
-    // A refresh that genuinely fails still ends the guarded session: the real
-    // guard sees the cleared credential and leaves the authenticated view.
+    // A terminal refusal ends the guarded session: the real guard sees the
+    // cleared credential and leaves the authenticated view.
     expect(screen.getByTestId('login-page')).toBeInTheDocument()
     expect(screen.queryByTestId('dashboard-route')).not.toBeInTheDocument()
+    clock.mockRestore()
+  })
+
+  it('keeps the guarded view mounted when the refresh fails transiently', async () => {
+    beginAuthenticatedSession(jwt(SHORT_LIFETIME_SECONDS))
+    const initialToken = getToken()
+    const lane = mountLane()
+    await mountApplication(lane)
+    await runAdmission(lane)
+
+    // A transport failure carries no server verdict, so it must not sign out.
+    const refresh = vi.fn(() => Promise.reject(new Error('network unreachable')))
+    registerRefreshHandler(refresh)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + SHORT_LIFETIME_SECONDS * 1000 + 1)
+    const location = { href: '/dashboard' }
+    Object.defineProperty(window, 'location', { configurable: true, value: location })
+
+    await scheduler.advance(POLL)
+    await settle()
+
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(getToken()).toBe(initialToken)
+    expect(location.href).toBe('/dashboard')
+    // The same route and lane survive: authority is preserved for a retry.
+    expect(screen.getByTestId('dashboard-route')).toBeInTheDocument()
+    expect(screen.queryByTestId('login-page')).not.toBeInTheDocument()
+    expect(screen.getByTestId('batch-disposed').textContent).toBe('false')
+    expect(lane.getSnapshot()).toMatchObject({ disposed: false, revoked: false })
     clock.mockRestore()
   })
 

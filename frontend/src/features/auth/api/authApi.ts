@@ -173,9 +173,14 @@ export async function registerRequest(email: string): Promise<RegistrationRespon
   return response.data
 }
 
+/**
+ * Identity reads are owned by the shared identity surface: the request opts out
+ * of interceptor toasts so a transient outage renders exactly one local
+ * recovery message instead of a generic notification.
+ */
 export async function getProfile(revision = getAuthenticatedSessionAuthority().revision, signal?: AbortSignal): Promise<UserProfile> {
   const response = await axiosInstance.get<UserProfile>('/auth/me', {
-    authSessionRevision: revision, signal, errorScope: 'auth',
+    authSessionRevision: revision, signal, errorScope: 'auth', skipErrorToast: true,
   })
   return response.data
 }

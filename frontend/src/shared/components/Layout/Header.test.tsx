@@ -35,6 +35,8 @@ function renderHeader(role: UserRole | null = UserRole.ADMIN) {
       is_active: true,
     },
     isLoading: false,
+    bootFailure: false,
+    retry: () => {},
   })
   return render(
     <MemoryRouter initialEntries={['/dashboard/example']}>

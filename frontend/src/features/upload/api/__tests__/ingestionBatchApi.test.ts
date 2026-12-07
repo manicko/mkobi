@@ -416,25 +416,62 @@ describe('ingestionBatchApi status read refresh', () => {
     expect(tokens.getToken()).toBe(refreshed)
   })
 
-  it('refuses the stale read when the refresh itself fails', async () => {
+  it('ends the current session when the refresh is authoritatively refused', async () => {
     const instance = await sharedAxiosInstance()
     const { registerRefreshHandler } = await import('../../../../shared/api/refreshHandler')
     const tokens = await import('../../../../shared/auth/tokenStore')
-    const refusal = new Error('refresh refused')
+    const refusal = Object.assign(new Error('refresh refused'), {
+      isAxiosError: true,
+      response: {
+        status: 401, statusText: '', headers: {}, config: {},
+        data: { code: 'TOKEN_REVOKED', detail: 'Token has been revoked' },
+      },
+    })
     const refresh = vi.fn(() => Promise.reject(refusal))
     registerRefreshHandler(refresh)
     const { adapter } = readAdapter(99)
     instance.defaults.adapter = adapter
     const revision = tokens.beginAuthenticatedSession(accessToken())
+    // Capture the redirect instead of letting jsdom attempt a real navigation.
+    const originalLocation = window.location
+    const location = { href: '/protected' }
+    Object.defineProperty(window, 'location', { configurable: true, value: location })
+    try {
+      // The shared policy surfaces the terminal verdict, and the read it was
+      // serving is refused: nothing is replayed and the credential is gone.
+      await expect(ingestionBatchApi.getStatus(DASHBOARD_ID, BATCH_ID, { sessionRevision: revision }))
+        .rejects.toBe(refusal)
 
-    // The shared policy surfaces the refresh failure itself, and the read it
-    // was serving is refused: nothing is replayed and the credential is gone.
+      expect(refresh).toHaveBeenCalledOnce()
+      expect(adapter).toHaveBeenCalledOnce()
+      expect(tokens.getToken()).toBeNull()
+      expect(location.href).toBe('/login')
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
+  it('keeps the credential when the refresh fails transiently', async () => {
+    const instance = await sharedAxiosInstance()
+    const { registerRefreshHandler } = await import('../../../../shared/api/refreshHandler')
+    const tokens = await import('../../../../shared/auth/tokenStore')
+    const refusal = new Error('network unreachable')
+    const refresh = vi.fn(() => Promise.reject(refusal))
+    registerRefreshHandler(refresh)
+    const { adapter } = readAdapter(99)
+    instance.defaults.adapter = adapter
+    const credential = accessToken()
+    const revision = tokens.beginAuthenticatedSession(credential)
+
+    // A transport fault is not a credential verdict: the read is still refused
+    // for now, but the session keeps its credential for the retry.
     await expect(ingestionBatchApi.getStatus(DASHBOARD_ID, BATCH_ID, { sessionRevision: revision }))
       .rejects.toBe(refusal)
 
     expect(refresh).toHaveBeenCalledOnce()
     expect(adapter).toHaveBeenCalledOnce()
-    expect(tokens.getToken()).toBeNull()
+    expect(tokens.getToken()).toBe(credential)
+    expect(tokens.isAuthenticatedSessionCurrent(revision)).toBe(true)
   })
 
   it('refuses the read when the caller aborts while the refresh is in flight', async () => {

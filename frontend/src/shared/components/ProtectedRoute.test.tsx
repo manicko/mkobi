@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
+import type { AuthIdentity } from '../auth/identity'
 import { ProtectedRoute } from './ProtectedRoute'
 
 // Mock react-router-dom's Navigate component
@@ -24,12 +26,23 @@ vi.mock('../auth/tokenStore', () => ({
 
 // Mock MUI components
 vi.mock('@mui/material', () => ({
+  Alert: ({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) => (
+    <div role="alert">{children}{action}</div>
+  ),
   Box: ({ children }: { children: React.ReactNode }) => <div data-testid="box">{children}</div>,
+  Button: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) => (
+    <button onClick={onClick}>{children}</button>
+  ),
   CircularProgress: () => <div data-testid="circular-progress">Loading...</div>,
 }))
 
 import { useAuthIdentity } from '../auth/identity'
 import { useAuthToken } from '../auth/tokenStore'
+
+/** The full shared identity shape; every case starts from a settled read. */
+function identity(overrides: Partial<AuthIdentity> = {}): AuthIdentity {
+  return { user: null, isLoading: false, bootFailure: false, retry: vi.fn(), ...overrides }
+}
 
 describe('ProtectedRoute', () => {
   beforeEach(() => {
@@ -37,7 +50,7 @@ describe('ProtectedRoute', () => {
   })
 
   it('renders children when authenticated', () => {
-    vi.mocked(useAuthIdentity).mockReturnValue({ user: null, isLoading: false })
+    vi.mocked(useAuthIdentity).mockReturnValue(identity())
     vi.mocked(useAuthToken).mockReturnValue('valid-token')
 
     render(
@@ -52,7 +65,7 @@ describe('ProtectedRoute', () => {
   })
 
   it('shows loading spinner when isLoading is true', () => {
-    vi.mocked(useAuthIdentity).mockReturnValue({ user: null, isLoading: true })
+    vi.mocked(useAuthIdentity).mockReturnValue(identity({ isLoading: true }))
     vi.mocked(useAuthToken).mockReturnValue(null)
 
     render(
@@ -68,7 +81,7 @@ describe('ProtectedRoute', () => {
   })
 
   it('redirects to login when not authenticated and not loading', () => {
-    vi.mocked(useAuthIdentity).mockReturnValue({ user: null, isLoading: false })
+    vi.mocked(useAuthIdentity).mockReturnValue(identity())
     vi.mocked(useAuthToken).mockReturnValue(null)
 
     render(
@@ -85,7 +98,7 @@ describe('ProtectedRoute', () => {
   })
 
   it('preserves location state when redirecting', () => {
-    vi.mocked(useAuthIdentity).mockReturnValue({ user: null, isLoading: false })
+    vi.mocked(useAuthIdentity).mockReturnValue(identity())
     vi.mocked(useAuthToken).mockReturnValue(null)
 
     render(
@@ -98,5 +111,56 @@ describe('ProtectedRoute', () => {
 
     const navigateElement = screen.getByTestId('navigate')
     expect(navigateElement).toHaveAttribute('data-to', '/login')
+  })
+
+  it('offers a retry instead of redirecting when boot failed without a token', () => {
+    vi.mocked(useAuthIdentity).mockReturnValue(identity({ bootFailure: true }))
+    vi.mocked(useAuthToken).mockReturnValue(null)
+
+    render(
+      <MemoryRouter initialEntries={['/protected']}>
+        <ProtectedRoute>
+          <div>Protected Content</div>
+        </ProtectedRoute>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByTestId('navigate')).not.toBeInTheDocument()
+    expect(screen.queryByText('Protected Content')).not.toBeInTheDocument()
+  })
+
+  it('offers a retry during a reload whose refresh cookie is still being checked', () => {
+    const retry = vi.fn()
+    vi.mocked(useAuthIdentity).mockReturnValue(identity({ bootFailure: true, retry }))
+
+    render(
+      <MemoryRouter initialEntries={['/protected']}>
+        <ProtectedRoute>
+          <div>Protected Content</div>
+        </ProtectedRoute>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByTestId('navigate')).not.toBeInTheDocument()
+  })
+
+  it('retries the identity read from the recovery surface', async () => {
+    const retry = vi.fn()
+    const user = userEvent.setup()
+    vi.mocked(useAuthIdentity).mockReturnValue(identity({ bootFailure: true, retry }))
+    vi.mocked(useAuthToken).mockReturnValue(null)
+
+    render(
+      <MemoryRouter>
+        <ProtectedRoute>
+          <div>Protected Content</div>
+        </ProtectedRoute>
+      </MemoryRouter>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(retry).toHaveBeenCalledOnce()
   })
 })

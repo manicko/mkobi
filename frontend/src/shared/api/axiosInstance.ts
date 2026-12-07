@@ -8,6 +8,7 @@ import { getRefreshHandler } from './refreshHandler'
 import { extractApiError } from './errorHandler'
 import { getErrorMessage } from './errorMessages'
 import { getFeatureErrorMessage, SESSION_EXPIRED_MESSAGE } from './errorSurfaces'
+import { classifyIdentityFailure, IdentityFailureKind } from '../auth/identityFailure'
 import { getApiBaseUrl } from '../config/env'
 import './axiosRequestConfig'
 
@@ -81,7 +82,11 @@ function refreshAccess(revision: number): Promise<void> {
       if (!isAuthenticatedSessionCurrent(revision)) throw new AuthSessionSupersededError()
       setToken(token.access_token)
     } catch (error) {
-      if (isAuthenticatedSessionCurrent(revision) && !(error instanceof AuthSessionSupersededError)) {
+      // Only an authoritative credential rejection ends the session. A
+      // transport fault, throttling or an unavailable dependency keeps the
+      // credential so the caller can retry the same session in place.
+      if (classifyIdentityFailure(error) === IdentityFailureKind.TERMINAL &&
+          isAuthenticatedSessionCurrent(revision)) {
         removeToken()
         if (isAuthenticatedSessionCurrent(revision)) {
           toast.error(SESSION_EXPIRED_MESSAGE)

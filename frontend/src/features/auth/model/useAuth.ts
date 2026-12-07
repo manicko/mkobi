@@ -20,15 +20,15 @@ import {
   useAuthIdentity,
 } from '../../../shared/auth/identity'
 import { registerLogoutHandler, logout as performLogout } from '../../../shared/auth/actions'
+import { classifyIdentityFailure, IdentityFailureKind } from '../../../shared/auth/identityFailure'
 
 /**
  * Fetch the signed-in profile for the shared identity cache.
  *
  * With no access token, a silent refresh is attempted first so a reload with a
- * live refresh cookie restores the session. Any failure clears the token and
- * returns `null` — the single signed-in state for an anonymous visitor. The
- * failure message is carried on the error's `message`; there is one arm, not
- * two byte-identical ones.
+ * live refresh cookie restores the session. Failures are rethrown untouched:
+ * the shared identity surface classifies them, so a transient outage keeps the
+ * session authority and a credential rejection ends only the current session.
  */
 async function loadIdentity(revision: number, signal: AbortSignal): Promise<UserProfile> {
   const requireCurrent = () => {
@@ -49,16 +49,9 @@ async function loadIdentity(revision: number, signal: AbortSignal): Promise<User
 
 // Register once at module load. The shared layer reads identity through the
 // registered loader; the auth feature never has to be imported by `shared/`.
-registerIdentityLoader(async (revision, signal) => {
-  try {
-    return await loadIdentity(revision, signal)
-  } catch (error) {
-    if (!signal.aborted && isAuthenticatedSessionCurrent(revision) && !(error instanceof AuthSessionSupersededError)) {
-      removeToken()
-    }
-    throw error
-  }
-})
+// Terminal-vs-transient handling lives in that shared surface, so the loader
+// stays free of credential decisions.
+registerIdentityLoader(loadIdentity)
 
 registerLogoutHandler(async (context) => {
   try {
@@ -73,7 +66,7 @@ registerLogoutHandler(async (context) => {
 export function useAuth() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const { user, isLoading } = useAuthIdentity()
+  const { user, isLoading, bootFailure, retry } = useAuthIdentity()
   const accessToken = useAuthToken()
 
   // Security: a forced password change (admin reset) must land on the change
@@ -101,7 +94,10 @@ export function useAuth() {
       if (!isAuthenticatedSessionCurrent(revision)) throw new AuthSessionSupersededError()
       setIdentity(revision, profile)
     } catch (error) {
-      if (isAuthenticatedSessionCurrent(revision) && !(error instanceof AuthSessionSupersededError)) {
+      // Only an authoritative credential rejection ends the session. A
+      // transient fault keeps the current identity so the caller can retry.
+      if (classifyIdentityFailure(error) === IdentityFailureKind.TERMINAL &&
+          isAuthenticatedSessionCurrent(revision)) {
         removeToken()
         setIdentity(revision, null)
       }
@@ -147,6 +143,8 @@ export function useAuth() {
     user,
     accessToken,
     isLoading,
+    bootFailure,
+    retry,
     login,
     logout,
     registerRequest,

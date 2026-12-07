@@ -133,9 +133,10 @@ describe('authApi refresh-handler registration', () => {
   it('rejects when the refresh call fails, and does not swallow the error', async () => {
     const { axiosInstance } = await import('../../../shared/api/axiosInstance')
     const { getRefreshHandler } = await import('../../../shared/api/refreshHandler')
-    // 401 on /auth/refresh is the interceptor's "no refresh cookie" path: it
-    // clears the token and re-rejects without redirecting, so the rejection
-    // reaches the caller of the registered handler.
+    // A 401 on /auth/refresh is an opt-in request: the interceptor never replays
+    // it, so the rejection reaches the caller unchanged. Deciding whether that
+    // verdict ends the session belongs to the shared identity classifier, not to
+    // this endpoint.
     installAdapter(axiosInstance, { rejectStatus: 401 })
 
     await import('../api/authApi')
@@ -143,6 +144,22 @@ describe('authApi refresh-handler registration', () => {
     expect(handler).not.toBeNull()
 
     await expect(handler?.()).rejects.toThrow()
+  })
+
+  it('leaves session clearing to the identity classifier when refresh is refused', async () => {
+    const { axiosInstance } = await import('../../../shared/api/axiosInstance')
+    const { getRefreshHandler } = await import('../../../shared/api/refreshHandler')
+    const tokens = await import('../../../shared/auth/tokenStore')
+    tokens.beginAuthenticatedSession(credential('actor'))
+    installAdapter(axiosInstance, { rejectStatus: 401 })
+
+    await import('../api/authApi')
+    const handler = getRefreshHandler()
+    await expect(handler?.()).rejects.toThrow()
+
+    // The refresh endpoint reports the refusal; the identity surface classifies
+    // it and ends only the session that issued the credential.
+    expect(tokens.getToken()).toBe(credential('actor'))
   })
 })
 
@@ -198,6 +215,21 @@ describe('bounded per-document cookie writers', () => {
 
     calls[0].settle(signedIn('new'))
     await accepted
+  })
+
+  it('opts the identity profile read out of interceptor toasts', async () => {
+    const { api, calls, urls } = await writerFixture()
+    const tokens = await import('../../../shared/auth/tokenStore')
+    tokens.beginAuthenticatedSession(credential('actor'))
+
+    const pending = api.getProfile()
+    await vi.waitFor(() => expect(urls()).toEqual(['/auth/me']))
+
+    // The shared identity surface owns the recovery message, so the read must
+    // not also raise a generic toast.
+    expect(calls[0].config).toMatchObject({ skipErrorToast: true, errorScope: 'auth' })
+    calls[0].settle({})
+    await pending
   })
 
   it.each([false, true])('reserves captured logout before a reentrant login (active refresh=%s)', async (refreshing) => {
