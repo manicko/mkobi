@@ -76,6 +76,7 @@ from mkobi.services.managed_dashboard_guard import (
     package_binding,
     package_data_state,
 )
+from mkobi.services.storage_budget import require_storage_headroom
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
 
@@ -469,6 +470,12 @@ class IngestionBatchService(IIngestionBatchService):
         db: AsyncSession,
     ) -> BatchStatus:
         batch = await self._batch(dashboard_id, batch_id, db)
+        # Authorization above is resolved first, so an unauthorized caller is
+        # refused before the capacity check can disclose the volume's headroom.
+        # This is the earliest point the managed route can run it: the multipart
+        # body is already spooled by Starlette, but nothing is written to the
+        # batch staging area yet. A zero reserve always passes (test harness).
+        require_storage_headroom(self.config)
         policy = admitted_execution_policy(batch, self.config)
         # The resolver already applied the version rule: a version 2 snapshot is
         # authoritative, a version 1 or NULL row took the live legacy minimum

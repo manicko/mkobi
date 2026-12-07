@@ -43,6 +43,7 @@ from mkobi.models.data import (
 )
 from mkobi.models.enums import ErrorCode, FileExtensionEnum, UploadMode
 from mkobi.services.data_service import DataService
+from mkobi.services.storage_budget import require_storage_headroom
 from mkobi.utils.exceptions import AppException, get_error_title
 from mkobi.utils.file_utils import get_user_temp_dir
 
@@ -182,6 +183,13 @@ async def upload_file_endpoint(
 
     try:
         config = get_config()
+
+        # Refuse admission when the shared data volume is below its configured
+        # free-space reserve. This is the earliest point the legacy route can
+        # run it: FastAPI has already spooled the multipart body, but nothing has
+        # been written to the application's upload directory yet. The refusal is
+        # the central RFC 9457 507 problem, never an ad-hoc body.
+        require_storage_headroom(config)
 
         # Enforce file size limit before reading into memory
         if file.size is not None and file.size > config.max_file_size:

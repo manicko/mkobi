@@ -94,6 +94,7 @@ export const SERVER_ONLY_FAMILIES = [
   'LeaseAcquisitionResult',
   'ReconcilerLeaseState',
   'ReconcilerOperation',
+  'ReconcilerHeartbeatState',
   'EnvironmentEnum',
   'MimeTypeEnum',
   'ButtonVariant',
@@ -133,6 +134,7 @@ export const ErrorCode = {
   // General errors
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
+  INSUFFICIENT_STORAGE: 'INSUFFICIENT_STORAGE',
   RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED',
   METHOD_NOT_ALLOWED: 'METHOD_NOT_ALLOWED',
   // Authentication errors

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T08:23:19Z",
+  "generated_at": "2026-12-07T09:53:14Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -212,6 +212,7 @@
         "services": [
           "app",
           "migrate",
+          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -250,6 +251,7 @@
         "services": [
           "app",
           "migrate",
+          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -616,6 +618,7 @@
         "services": [
           "app",
           "migrate",
+          "queue-metrics",
           "rq-worker"
         ],
         "files": [
@@ -1447,6 +1450,7 @@
         "services": [
           "app",
           "migrate",
+          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate",
@@ -1548,6 +1552,7 @@
         "services": [
           "app",
           "migrate",
+          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -1619,6 +1624,7 @@
         "services": [
           "app",
           "migrate",
+          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -1659,6 +1665,7 @@
         "services": [
           "app",
           "migrate",
+          "queue-metrics",
           "rq-worker"
         ],
         "files": [
@@ -1695,6 +1702,7 @@
         "services": [
           "app",
           "migrate",
+          "queue-metrics",
           "rq-worker",
           "test-app"
         ],
@@ -2724,6 +2732,7 @@
       ],
       "compose": {
         "services": [
+          "queue-metrics",
           "rq-worker"
         ],
         "files": [
@@ -2761,6 +2770,7 @@
       "compose": {
         "services": [
           "app",
+          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -2833,6 +2843,7 @@
       "compose": {
         "services": [
           "app",
+          "queue-metrics",
           "rq-worker",
           "test-app",
           "test-migrate"
@@ -3074,6 +3085,46 @@
       }
     },
     {
+      "concept": "upload.data_volume_reserve_bytes",
+      "env": "UPLOAD__DATA_VOLUME_RESERVE_BYTES",
+      "classification": "operational",
+      "type": "integer",
+      "unit": "bytes",
+      "default": 4294967296,
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {
+        "ge": 0
+      },
+      "valid_range": ">= 0; 0 disables the free-space reserve",
+      "visibility": "operator",
+      "owner": "mkobi.config.UploadSettings",
+      "source": "src/mkobi/config.py#UploadSettings.data_volume_reserve_bytes",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [
+        "upload.temp_dir"
+      ],
+      "consumers": [
+        "services/storage_budget.py",
+        "api/routes/upload.py",
+        "services/ingestion_batch_service.py"
+      ],
+      "compose": {
+        "services": [
+          "app"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
+      }
+    },
+    {
       "concept": "upload.lazy_threshold_mb",
       "env": "UPLOAD__LAZY_THRESHOLD_MB",
       "classification": "operational",
@@ -3285,6 +3336,7 @@
         "services": [
           "app",
           "migrate",
+          "queue-metrics",
           "rq-worker"
         ],
         "files": [

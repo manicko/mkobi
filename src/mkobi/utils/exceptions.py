@@ -17,6 +17,7 @@ from starlette.status import HTTP_422_UNPROCESSABLE_CONTENT
 from starlette.status import HTTP_429_TOO_MANY_REQUESTS
 from starlette.status import HTTP_500_INTERNAL_SERVER_ERROR
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE
+from starlette.status import HTTP_507_INSUFFICIENT_STORAGE
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -36,6 +37,7 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     # General errors
     ErrorCode.INTERNAL_ERROR: HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.SERVICE_UNAVAILABLE: HTTP_503_SERVICE_UNAVAILABLE,
+    ErrorCode.INSUFFICIENT_STORAGE: HTTP_507_INSUFFICIENT_STORAGE,
     ErrorCode.RATE_LIMIT_EXCEEDED: HTTP_429_TOO_MANY_REQUESTS,
     ErrorCode.METHOD_NOT_ALLOWED: HTTP_405_METHOD_NOT_ALLOWED,
     # Authentication errors
@@ -86,6 +88,7 @@ _ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
     # General errors
     ErrorCode.INTERNAL_ERROR: "Internal server error",
     ErrorCode.SERVICE_UNAVAILABLE: "Service unavailable",
+    ErrorCode.INSUFFICIENT_STORAGE: "Insufficient storage",
     ErrorCode.RATE_LIMIT_EXCEEDED: "Rate limit exceeded",
     ErrorCode.METHOD_NOT_ALLOWED: "Method not allowed",
     # Authentication errors

@@ -85,8 +85,8 @@ from this document.
 
 | Setting | Environment variable | Class | Type | Unit | Default | Valid range | Visibility | Restart | Compose |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `admin_password` | `ADMIN_PASSWORD` | secret | string | secret | [redacted] | — | secret | service | app, migrate, rq-worker, test-app, test-migrate |
-| `admin_username` | `ADMIN_USERNAME` | secret | string | identity | [redacted] | — | secret | service | app, migrate, rq-worker, test-app, test-migrate |
+| `admin_password` | `ADMIN_PASSWORD` | secret | string | secret | [redacted] | — | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `admin_username` | `ADMIN_USERNAME` | secret | string | identity | [redacted] | — | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `alembic_ini_path` | `ALEMBIC_INI_PATH` | internal | string | path | `alembic.ini` | — | internal | process | — |
 | `app.cookie_secure` | `APP__COOKIE_SECURE` | operational | boolean | boolean | `true` | — | public | service | app |
 | `app.name` | `APP__NAME` | operational | string | text | `mkobi` | — | public | process | — |
@@ -97,7 +97,7 @@ from this document.
 | `charts.layout.template` | `CHARTS__LAYOUT__TEMPLATE` | design (reserved, unused) | string | text | `plotly_white` | — | internal | process | — |
 | `charts.yoy.current_year_style.line` | `CHARTS__YOY__CURRENT_YEAR_STYLE__LINE` | design (reserved, unused) | object | text | `{"dash": "solid", "width": 3}` | — | internal | process | — |
 | `charts.yoy.previous_year_style.line` | `CHARTS__YOY__PREVIOUS_YEAR_STYLE__LINE` | design (reserved, unused) | object | text | `{"dash": "dash", "width": 2}` | — | internal | process | — |
-| `cors_origins` | `CORS_ORIGINS` | operational | array<string> | origin | `[]` | — | public | service | app, migrate, rq-worker |
+| `cors_origins` | `CORS_ORIGINS` | operational | array<string> | origin | `[]` | — | public | service | app, migrate, queue-metrics, rq-worker |
 | `data.managed_query_teardown_grace_seconds` | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | operational | number | seconds | `3.0` | > 2, <= 30 | operator | service | app |
 | `data.managed_query_timeout_seconds` | `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | operational | integer | seconds | `30` | > 0 | operator | service | app |
 | `data.max_filter_dim_values` | `DATA__MAX_FILTER_DIM_VALUES` | operational | integer | values | `10000` | >= 1 | operator | service | rq-worker |
@@ -119,14 +119,14 @@ from this document.
 | `database.user` | `DATABASE__USER` | infrastructure | string | role | `mkobi_app` | — | operator | service | app, migrate, rq-worker, test-app, test-migrate |
 | `debug` | `DEBUG` | operational | boolean | boolean | `false` | — | operator | process | — |
 | `email.blocked_domains` | `EMAIL__BLOCKED_DOMAINS` | operational | array<string> | domain | `["tempmail.com", "throwaway.email"]` | — | internal | process | — |
-| `environment` | `ENV` | operational | enum | tier | `development` | — | operator | service | app, migrate, rq-worker, test-app, test-migrate, tools |
+| `environment` | `ENV` | operational | enum | tier | `development` | — | operator | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `frontend.dist_dir` | `FRONTEND__DIST_DIR` | infrastructure | string | path | `frontend/dist` | — | operator | process | — |
 | `jwt.access_token_expire_minutes` | `JWT__ACCESS_TOKEN_EXPIRE_MINUTES` | operational | integer | minutes | `15` | — | operator | process | — |
-| `jwt.algorithm` | `JWT__ALGORITHM` | operational | string | algorithm | `HS256` | — | operator | service | app, migrate, rq-worker, test-app, test-migrate |
+| `jwt.algorithm` | `JWT__ALGORITHM` | operational | string | algorithm | `HS256` | — | operator | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `jwt.refresh_token_expire_minutes` | `JWT__REFRESH_TOKEN_EXPIRE_MINUTES` | operational | integer | minutes | `10080` | — | operator | process | — |
-| `jwt.secret_key` | `JWT__SECRET_KEY` | secret | string (optional) | secret | [redacted] | — | secret | service | app, migrate, rq-worker, test-app, test-migrate |
-| `logging.json_logging` | `LOGGING__JSON_LOGGING` | operational | boolean | boolean | `true` | — | operator | service | app, migrate, rq-worker |
-| `logging.level` | `LOGGING__LEVEL` | operational | string | level | `INFO` | — | operator | service | app, migrate, rq-worker, test-app |
+| `jwt.secret_key` | `JWT__SECRET_KEY` | secret | string (optional) | secret | [redacted] | — | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `logging.json_logging` | `LOGGING__JSON_LOGGING` | operational | boolean | boolean | `true` | — | operator | service | app, migrate, queue-metrics, rq-worker |
+| `logging.level` | `LOGGING__LEVEL` | operational | string | level | `INFO` | — | operator | service | app, migrate, queue-metrics, rq-worker, test-app |
 | `logging.log_file` | `LOGGING__LOG_FILE` | operational | string (optional) | path | `null` | — | operator | service | app |
 | `logs_retention_days` | `LOGS_RETENTION_DAYS` | operational | integer | days | `90` | — | operator | process | — |
 | `managed_batch.admission_timeout_seconds` | `MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS` | operational | integer | seconds | `120` | > 0 | public | service | app, rq-worker |
@@ -153,10 +153,10 @@ from this document.
 | `managed_batch.recovery_candidates_per_tick` | `MANAGED_BATCH__RECOVERY_CANDIDATES_PER_TICK` | internal | integer | count | `100` | > 0 | internal | process | — |
 | `rate_limiter_fail_closed` | `RATE_LIMITER_FAIL_CLOSED` | operational | boolean | boolean | `true` | — | operator | service | app, rq-worker |
 | `recreate_test_db` | `RECREATE_TEST_DB` | internal | boolean | boolean | `false` | — | internal | process | test-app |
-| `redis.db` | `REDIS__DB` | infrastructure | integer | index | `0` | — | operator | service | rq-worker |
-| `redis.host` | `REDIS__HOST` | infrastructure | string | host | `localhost` | — | operator | service | app, rq-worker, test-app, test-migrate |
+| `redis.db` | `REDIS__DB` | infrastructure | integer | index | `0` | — | operator | service | queue-metrics, rq-worker |
+| `redis.host` | `REDIS__HOST` | infrastructure | string | host | `localhost` | — | operator | service | app, queue-metrics, rq-worker, test-app, test-migrate |
 | `redis.password` | `REDIS__PASSWORD` | secret | string (optional) | secret | [redacted] | — | secret | process | — |
-| `redis.port` | `REDIS__PORT` | infrastructure | integer | port | `6379` | — | operator | service | app, rq-worker, test-app, test-migrate |
+| `redis.port` | `REDIS__PORT` | infrastructure | integer | port | `6379` | — | operator | service | app, queue-metrics, rq-worker, test-app, test-migrate |
 | `redis.socket_connect_timeout_seconds` | `REDIS__SOCKET_CONNECT_TIMEOUT_SECONDS` | infrastructure | number | seconds | `1.0` | > 0, <= 60 | operator | process | — |
 | `redis.socket_timeout_seconds` | `REDIS__SOCKET_TIMEOUT_SECONDS` | infrastructure | number | seconds | `1.0` | > 0, <= 60 | operator | process | — |
 | `stale_file_threshold_hours` | `STALE_FILE_THRESHOLD_HOURS` | operational | integer | hours | `24` | — | operator | process | — |
@@ -164,12 +164,13 @@ from this document.
 | `stale_processing_timeout_minutes` | `STALE_PROCESSING_TIMEOUT_MINUTES` | operational | integer | minutes | `30` | — | operator | process | — |
 | `temp_password_ttl_seconds` | `TEMP_PASSWORD_TTL_SECONDS` | operational | integer | seconds | `86400` | 60..unbounded; the lower bound is enforced by validate_temp_password_ttl | operator | process | — |
 | `upload.allowed_extensions` | `UPLOAD__ALLOWED_EXTENSIONS` | operational | array<enum> | extension | `["csv.gz", "csv"]` | — | public | service | app |
+| `upload.data_volume_reserve_bytes` | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | operational | integer | bytes | `4294967296` | >= 0; 0 disables the free-space reserve | operator | service | app |
 | `upload.lazy_threshold_mb` | `UPLOAD__LAZY_THRESHOLD_MB` | operational | number | MiB | `10.0` | — | operator | service | rq-worker |
 | `upload.max_file_size_mb` | `UPLOAD__MAX_FILE_SIZE_MB` | operational | integer | MiB | `100` | 1..MAX_UPLOAD_SIZE_MB MiB (derived from CsvLoaderLimit.MAX_FILE_BYTES); enforced by validate_max_file_size_mb | operator | service | app, rq-worker |
 | `upload.spool_capacity_bytes` | `UPLOAD__SPOOL_CAPACITY_BYTES` | operational | integer | bytes | `268435456` | >= spool_parser_slots x (max_file_size_mb MiB + MULTIPART_PART_OVERHEAD_BYTES); checked by validate_spool_capacity when a spool i… | operator | service | app |
 | `upload.spool_dir` | `UPLOAD__SPOOL_DIR` | infrastructure | string (optional) | path | `null` | — | operator | service | app |
 | `upload.spool_parser_slots` | `UPLOAD__SPOOL_PARSER_SLOTS` | operational | integer | slots | `2` | >= 1 | operator | service | app |
-| `upload.temp_dir` | `UPLOAD__TEMP_DIR` | infrastructure | string | path | derived: `platformdirs.user_data_dir('mkobi', 'ZOO')/tmp_uploads` | — | operator | service | app, migrate, rq-worker |
+| `upload.temp_dir` | `UPLOAD__TEMP_DIR` | infrastructure | string | path | derived: `platformdirs.user_data_dir('mkobi', 'ZOO')/tmp_uploads` | — | operator | service | app, migrate, queue-metrics, rq-worker |
 <!-- END GENERATED: configuration-catalog -->
 
 ## Coherence and Consumers
@@ -257,6 +258,7 @@ relation so a reader does not have to find it.
 | `stale_processing_timeout_minutes` | — | `app.py`, `workers/data_worker.py` |
 | `temp_password_ttl_seconds` | — | `api/deps.py` |
 | `upload.allowed_extensions` | `Settings.allowed_file_types` | `services/file_processing.py`, `utils/file_utils.py` |
+| `upload.data_volume_reserve_bytes` | `upload.temp_dir` | `services/storage_budget.py`, `api/routes/upload.py`, `services/ingestion_batch_service.py` |
 | `upload.lazy_threshold_mb` | — | `data/loaders/loader.py` |
 | `upload.max_file_size_mb` | `Settings.max_file_size` | `services/data_service.py`, `workers/data_worker.py`, `workers/ingestion_batch_worker.py` |
 | `upload.spool_capacity_bytes` | `upload.spool_parser_slots`, `upload.max_file_size_mb` | — |

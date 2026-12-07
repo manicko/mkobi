@@ -2945,6 +2945,7 @@
         "enum": [
           "INTERNAL_ERROR",
           "SERVICE_UNAVAILABLE",
+          "INSUFFICIENT_STORAGE",
           "RATE_LIMIT_EXCEEDED",
           "METHOD_NOT_ALLOWED",
           "AUTHENTICATION_FAILED",

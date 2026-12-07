@@ -349,6 +349,10 @@ class ErrorCode(StrEnum):
     # General errors
     INTERNAL_ERROR = "INTERNAL_ERROR"
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
+    # Capacity refusal: the data volume lacks the free-space reserve an upload
+    # admission requires. Distinct from SERVICE_UNAVAILABLE (a dependency is
+    # unreachable) and FILE_TOO_LARGE (the request itself is too big).
+    INSUFFICIENT_STORAGE = "INSUFFICIENT_STORAGE"
     RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED"
     # HTTP method errors: the route exists but the request used a method it does
     # not support. Served with the framework's ``Allow`` header preserved.

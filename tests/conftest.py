@@ -154,14 +154,16 @@ def _host_test_database_port() -> str:
 def _apply_test_environment() -> None:
     """Set the environment variables the test process depends on.
     Every variable here is assigned with ``setdefault`` except the two database
-    names and the upload temp dir, which are assigned unconditionally:
-    ``docker/docker-compose.test.yml`` hardcodes ``bidb_test`` for both database
-    names on the ``test-app`` service, so a ``setdefault`` would always lose and
-    every run would collide on the same database; and a pre-set
-    ``UPLOAD__TEMP_DIR`` must not redirect test writes -- or the session-end
-    sweep -- to a real staging directory (see
-    ``_configure_upload_staging_isolation``). Both database names are set because
-    the database URL used by the health tests is built from ``DATABASE__DBNAME``.
+    names, the upload temp dir and the data-volume reserve, which are assigned
+    unconditionally: ``docker/docker-compose.test.yml`` hardcodes ``bidb_test``
+    for both database names on the ``test-app`` service, so a ``setdefault``
+    would always lose and every run would collide on the same database; a
+    pre-set ``UPLOAD__TEMP_DIR`` must not redirect test writes -- or the
+    session-end sweep -- to a real staging directory (see
+    ``_configure_upload_staging_isolation``); and a non-zero
+    ``UPLOAD__DATA_VOLUME_RESERVE_BYTES`` would make the upload preflight
+    depend on the host's free space. Both database names are set because the
+    database URL used by the health tests is built from ``DATABASE__DBNAME``.
     """
     os.environ.setdefault("ENV", "test")
     os.environ.setdefault("DATABASE__HOST", "localhost")
@@ -181,6 +183,10 @@ def _apply_test_environment() -> None:
     # Assigned unconditionally - see docstring. Never setdefault.
     os.environ["DATABASE__DBNAME"] = TEST_DB_NAME
     os.environ["DATABASE__TEST_DBNAME"] = TEST_DB_NAME
+    # Disable the upload free-space reserve so the suite never depends on host
+    # disk headroom. The dedicated preflight tests set a reserve and patch
+    # ``shutil.disk_usage`` instead.
+    os.environ["UPLOAD__DATA_VOLUME_RESERVE_BYTES"] = "0"
 
 
 # Set required environment variables before ANY mkobi module imports.

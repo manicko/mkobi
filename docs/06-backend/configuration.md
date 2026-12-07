@@ -170,11 +170,11 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 
 | Variable | Setting | Default | Unit | Restart | Forwarded to |
 | --- | --- | --- | --- | --- | --- |
-| `ADMIN_PASSWORD` | `admin_password` | [redacted] | secret | service | app, migrate, rq-worker, test-app, test-migrate |
-| `ADMIN_USERNAME` | `admin_username` | [redacted] | identity | service | app, migrate, rq-worker, test-app, test-migrate |
+| `ADMIN_PASSWORD` | `admin_password` | [redacted] | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `ADMIN_USERNAME` | `admin_username` | [redacted] | identity | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `APP__COOKIE_SECURE` | `app.cookie_secure` | `true` | boolean | service | app |
 | `AUTO_MIGRATE` | `auto_migrate` | `false` | boolean | service | app, rq-worker |
-| `CORS_ORIGINS` | `cors_origins` | `[]` | origin | service | app, migrate, rq-worker |
+| `CORS_ORIGINS` | `cors_origins` | `[]` | origin | service | app, migrate, queue-metrics, rq-worker |
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | `3.0` | seconds | service | app |
 | `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | `data.managed_query_timeout_seconds` | `30` | seconds | service | app |
 | `DATA__MAX_FILTER_DIM_VALUES` | `data.max_filter_dim_values` | `10000` | values | service | rq-worker |
@@ -194,11 +194,11 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `DATABASE__PORT` | `database.port` | `5432` | port | service | app, migrate, rq-worker, test-app, test-migrate |
 | `DATABASE__TEST_DBNAME` | `database.test_dbname` | `bidb_test` | identifier | service | app, migrate, rq-worker, test-app, test-migrate |
 | `DATABASE__USER` | `database.user` | `mkobi_app` | role | service | app, migrate, rq-worker, test-app, test-migrate |
-| `ENV` | `environment` | `development` | tier | service | app, migrate, rq-worker, test-app, test-migrate, tools |
-| `JWT__ALGORITHM` | `jwt.algorithm` | `HS256` | algorithm | service | app, migrate, rq-worker, test-app, test-migrate |
-| `JWT__SECRET_KEY` | `jwt.secret_key` | [redacted] | secret | service | app, migrate, rq-worker, test-app, test-migrate |
-| `LOGGING__JSON_LOGGING` | `logging.json_logging` | `true` | boolean | service | app, migrate, rq-worker |
-| `LOGGING__LEVEL` | `logging.level` | `INFO` | level | service | app, migrate, rq-worker, test-app |
+| `ENV` | `environment` | `development` | tier | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `JWT__ALGORITHM` | `jwt.algorithm` | `HS256` | algorithm | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `JWT__SECRET_KEY` | `jwt.secret_key` | [redacted] | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `LOGGING__JSON_LOGGING` | `logging.json_logging` | `true` | boolean | service | app, migrate, queue-metrics, rq-worker |
+| `LOGGING__LEVEL` | `logging.level` | `INFO` | level | service | app, migrate, queue-metrics, rq-worker, test-app |
 | `LOGGING__LOG_FILE` | `logging.log_file` | `null` | path | service | app |
 | `MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS` | `managed_batch.admission_timeout_seconds` | `120` | seconds | service | app, rq-worker |
 | `MANAGED_BATCH__CHUNK_ROWS` | `managed_batch.chunk_rows` | `2000` | rows | service | app, rq-worker |
@@ -219,16 +219,17 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES` | `managed_batch.max_total_expanded_bytes` | `104857600` | bytes | service | app, rq-worker |
 | `RATE_LIMITER_FAIL_CLOSED` | `rate_limiter_fail_closed` | `true` | boolean | service | app, rq-worker |
 | `RECREATE_TEST_DB` | `recreate_test_db` | `false` | boolean | process | test-app |
-| `REDIS__DB` | `redis.db` | `0` | index | service | rq-worker |
-| `REDIS__HOST` | `redis.host` | `localhost` | host | service | app, rq-worker, test-app, test-migrate |
-| `REDIS__PORT` | `redis.port` | `6379` | port | service | app, rq-worker, test-app, test-migrate |
+| `REDIS__DB` | `redis.db` | `0` | index | service | queue-metrics, rq-worker |
+| `REDIS__HOST` | `redis.host` | `localhost` | host | service | app, queue-metrics, rq-worker, test-app, test-migrate |
+| `REDIS__PORT` | `redis.port` | `6379` | port | service | app, queue-metrics, rq-worker, test-app, test-migrate |
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | extension | service | app |
+| `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | `4294967296` | bytes | service | app |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | `10.0` | MiB | service | rq-worker |
 | `UPLOAD__MAX_FILE_SIZE_MB` | `upload.max_file_size_mb` | `100` | MiB | service | app, rq-worker |
 | `UPLOAD__SPOOL_CAPACITY_BYTES` | `upload.spool_capacity_bytes` | `268435456` | bytes | service | app |
 | `UPLOAD__SPOOL_DIR` | `upload.spool_dir` | `null` | path | service | app |
 | `UPLOAD__SPOOL_PARSER_SLOTS` | `upload.spool_parser_slots` | `2` | slots | service | app |
-| `UPLOAD__TEMP_DIR` | `upload.temp_dir` | derived (see the configuration reference) | path | service | app, migrate, rq-worker |
+| `UPLOAD__TEMP_DIR` | `upload.temp_dir` | derived (see the configuration reference) | path | service | app, migrate, queue-metrics, rq-worker |
 <!-- END GENERATED: configuration-deployment-matrix -->
 
 ## Configuration and Contract Checks

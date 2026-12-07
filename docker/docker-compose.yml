@@ -250,6 +250,12 @@ services:
       # Legacy upload admission controls read by services/file_processing.py.
       # Defaults equal UploadSettings in src/mkobi/config.py.
       UPLOAD__ALLOWED_EXTENSIONS: '${UPLOAD__ALLOWED_EXTENSIONS:-["csv.gz", "csv"]}'
+      # Free-space reserve the upload admission preflight keeps on the shared
+      # ``app_data`` volume. Both multipart admission paths refuse with a 507
+      # problem when free space falls below it. The 4 GiB default is the
+      # documented B07 approved minimum_free_bytes_before_live_run; the final
+      # production number is gated on plans 06 (artifact ceiling) and 11.
+      UPLOAD__DATA_VOLUME_RESERVE_BYTES: "${UPLOAD__DATA_VOLUME_RESERVE_BYTES:-4294967296}"
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
       # Managed batch admission capacity, shared by the API and the worker.
       # UNSET keeps the conservative application defaults; set a key in the

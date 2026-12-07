@@ -122,7 +122,12 @@ class TestStreamingSizeLimit:
             {
                 "max_file_size": config.max_file_size,
                 "upload": type(
-                    "MockUpload", (), {"max_file_size_mb": config.upload.max_file_size_mb}
+                    "MockUpload",
+                    (),
+                    {
+                        "max_file_size_mb": config.upload.max_file_size_mb,
+                        "data_volume_reserve_bytes": 0,
+                    },
                 )(),
                 "upload_temp_dir": str(tmp_path),
                 "rate_limiter_fail_closed": False,
@@ -177,7 +182,7 @@ class TestStreamingSizeLimit:
             (),
             {
                 "max_file_size": 1,  # Very small limit to trigger during streaming
-                "upload": type("MockUpload", (), {"max_file_size_mb": 100})(),
+                "upload": type("MockUpload", (), {"max_file_size_mb": 100, "data_volume_reserve_bytes": 0})(),
                 "upload_temp_dir": str(tmp_path),
                 "rate_limiter_fail_closed": False,
             },
@@ -232,7 +237,7 @@ class TestStreamingSizeLimit:
             (),
             {
                 "max_file_size": 1,  # Very small limit
-                "upload": type("MockUpload", (), {"max_file_size_mb": 100})(),
+                "upload": type("MockUpload", (), {"max_file_size_mb": 100, "data_volume_reserve_bytes": 0})(),
                 "upload_temp_dir": str(tmp_path),
                 "rate_limiter_fail_closed": False,
             },
@@ -292,7 +297,7 @@ class TestStreamingSizeLimit:
             (),
             {
                 "max_file_size": 1,  # Very small limit to trigger during streaming
-                "upload": type("MockUpload", (), {"max_file_size_mb": 100})(),
+                "upload": type("MockUpload", (), {"max_file_size_mb": 100, "data_volume_reserve_bytes": 0})(),
                 "upload_temp_dir": str(tmp_path),
                 "rate_limiter_fail_closed": False,
             },
@@ -352,7 +357,7 @@ class TestStreamingSizeLimit:
             (),
             {
                 "max_file_size": 1,  # Very small limit
-                "upload": type("MockUpload", (), {"max_file_size_mb": 100})(),
+                "upload": type("MockUpload", (), {"max_file_size_mb": 100, "data_volume_reserve_bytes": 0})(),
                 "upload_temp_dir": str(tmp_path),
                 "rate_limiter_fail_closed": False,
             },
