@@ -41,11 +41,13 @@ restoring the case-preserving backup taken before the revision ran; downgrading
 only the revision marker leaves the canonical values in place, which the
 canonicalizing writers read correctly.
 
-**Linearization (plan 14).** This revision descends from ``000000000006`` and
-becomes the single head. The schema-migrations worktree's revision must set
-``down_revision = "000000000007"`` (or an explicitly agreed linear order) and
-must not author a sibling head from ``000000000006``; the combined chain is
-rehearsed by that owner. Revision ``000000000004`` stays reserved and untouched.
+**Linearization (plan 14).** This revision descends from ``000000000007``, the
+plan-14 ingestion-batch paging index (``ix_ingestion_paging``), and becomes the
+single head of the merged chain. The order is
+``... -> 000000000006 -> 000000000007 (paging index) -> 000000000008
+(identity)``. Revision ``000000000004`` stays reserved and untouched. The
+merged-chain rehearsal runs that full sequence and re-runs the collision
+preflight and downgrade rehearsals.
 """
 
 import uuid
@@ -56,8 +58,8 @@ import sqlalchemy as sa
 from alembic import op
 from pydantic import EmailStr, TypeAdapter, ValidationError
 
-revision: str = "000000000007"
-down_revision: str | None = "000000000006"
+revision: str = "000000000008"
+down_revision: str | None = "000000000007"
 branch_labels: str | None = None
 depends_on: str | None = None
 
@@ -272,7 +274,7 @@ def downgrade() -> None:
 
     This revision only rewrites stored values. Reversing it would have to invent
     the original case, so it deliberately changes nothing; the version marker
-    moves back to ``000000000006`` while the data stays canonical, which the
+    moves back to ``000000000007`` while the data stays canonical, which the
     canonicalizing writers read correctly. Restoring the pre-revision values
     requires the case-preserving backup taken before the upgrade.
     """

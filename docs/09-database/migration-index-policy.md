@@ -246,7 +246,7 @@ Notes on the copy-pasteable form:
 
 The chain's revision ids are not contiguous: `000000000004` is deliberately unused. It is reserved for an unmerged candidate revision, and the cascade revision that would otherwise have taken that id was renumbered to `000000000005` in commit `9e4d5690` so the reservation stays free. It must not be minted.
 
-The operative rule for a new revision is to resolve the next free id from the committed chain with `uv run alembic heads`, never from a guessed literal and never from the reserved `000000000004`. The next revision takes the successor of the current head; when the head is `000000000006`, that id is `000000000007`.
+The operative rule for a new revision is to resolve the next free id from the committed chain with `uv run alembic heads`, never from a guessed literal and never from the reserved `000000000004`. The next revision takes the successor of the current head; when the head is `000000000007`, that id is `000000000008`.
 
 ---
 

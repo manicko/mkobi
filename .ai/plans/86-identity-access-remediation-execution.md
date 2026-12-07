@@ -81,7 +81,7 @@ implemented here.
 | **04.1** | Remove `clear_user_tokens_revocation` and the reactivation delete branch; typed `RevocationStoreUnavailableError` on both blacklist writers; monotonic cutoff; reactivation requires fresh login; logout 503 with expiry cookie on the error response; truthful deactivation/reset partial state; correct the stale comment | B09 | implement | `core/security.py`; `admin.py`; `auth.py::logout`; `[D4]`, `[F6]`, `[F14]` |
 | **04.2** | Signed `session_started_at` on fresh login, carried through refresh; absolute family lifetime = configured refresh lifetime; cap refresh expiry, cookie Max-Age and refreshed access expiry; one-release `iat`-as-origin for legacy tokens | B10 | implement | `core/security.py::create_access_token`, `::create_refresh_token`, `::are_tokens_revoked`; `auth_service.py`; `auth.py`; `deps.py`; `[D5]`, `[F7]` |
 | **04.3** | One normalization function used by login DTO/form, registration, user create/update, both email repositories, throttle digest, `ensure_admin_user`; settings/provisioning alignment; `admin@example.com` for local development | B11 | implement | `utils/validators.py`; `models/auth.py`; `models/user.py`; both repositories; `db/starter.py`; `config.py`; `Makefile.ps1`; `.env.example` |
-| **04.4** | Alembic revision for `users.email` and `registration_requests.email`; frozen canonical transform; read-only collision/invalid-address preflight before any `UPDATE`; coordinated writer window; backup/rollback preserving original case | B12 | **partial** | Revision `000000000007` with `down_revision = "000000000006"` authored and verified here per `[D10]`. Joint rehearsal with plan 14's lane is blocked; see [§4.21](#421-deferred-and-blocked-items) |
+| **04.4** | Alembic revision for `users.email` and `registration_requests.email`; frozen canonical transform; read-only collision/invalid-address preflight before any `UPDATE`; coordinated writer window; backup/rollback preserving original case | B12 | **implement** | Revision `000000000008` with `down_revision = "000000000007"` after plan 14's ingestion paging index, authored and verified here per `[D10]`. The merged-chain rehearsal (`006 → 007 paging index → 008 identity`) ran during integration; see [§4.21](#421-deferred-and-blocked-items) DF6 |
 | **04.5** | Application access-log redaction for credential-shaped path segments; AUTH-012 documentation correction; then retire the deprecated GET route, its OpenAPI entry and its compatibility test | B13 | **partial** | Redaction + AUTH-012 documentation implemented now. Route retirement deferred by `[D12]`; see [§4.21](#421-deferred-and-blocked-items) |
 | **12.1** | Reuse the 03.1 lock in `update_user_role`, `update_user_active_status` and all delete paths; post-transition **active** administrator availability; one typed business refusal shared by current and deprecated routes | B04 | implement | `user_service.py`; `user_repo.py`; `admin.py`; `users.py`; `[F16]` |
 | **12.2** | One typed effective-permission resolver for list/detail/update; explicit subject contract on update; remove the summary `VIEW` fallback and hardcoded `EDIT`; remove `get_dashboard_by_name` service read | B06 | implement | `dashboard_service.py`; `core/permissions.py`; `interfaces/service_interfaces.py`; `dashboards_crud.py`; `[F9]` |
@@ -216,7 +216,7 @@ Recorded verbatim in substance; `[D#]` markers are referenced from the blocks.
 | **D7** | The token-store storage listener and stale-entry cleanup are gated by the same development-only opt-in; update the ~22 Vitest cases that assume `sessionStorage`. |
 | **D8** | Administrator advisory-lock bound: always issue a positive PostgreSQL `lock_timeout`. Use the configured positive `lock_timeout_ms`; if configured `0`/negative, fall back to the project `DatabaseSettings` default (180 000 ms) — never unbounded. Map SQLSTATE `55P03` to the existing RFC 9457 retryable service-unavailable problem after rollback. |
 | **D9** | Plan 03 step 4 lease work is implemented for renewal/ownership/stop-dispatch, but the acceptance scenario "tick longer than TTL including the legacy filesystem sweep" is deferred to plan 11 PERF-205 integration. Tests use an injected clock; no dependency on the sweep. |
-| **D10** | Plan 04 step 4: author Alembic revision `000000000007` with `down_revision` `000000000006`, a frozen Python canonical transform, read-only collision preflight before any `UPDATE`, and a documented linearization requirement for plan 14's lane. Do not touch the reserved `004` revision. Verify upgrade/downgrade and preflight in the Docker test tier. |
+| **D10** | Plan 04 step 4: author Alembic revision `000000000008` with `down_revision` `000000000007`, a frozen Python canonical transform, read-only collision preflight before any `UPDATE`, and the documented merged-chain order (`006 → 007 paging index → 008 identity`). Plan 14's ingestion-batch paging index owns `000000000007`; the identity revision lands next. Do not touch the reserved `004` revision. Verify upgrade/downgrade and preflight in the Docker test tier. |
 | **D11** | Real-Redis acceptance items in plans 04/15 are verified with the existing mocked-Redis fixtures plus targeted fault injection; live-Redis evidence is recorded as deferred and owned by plan 09 fixtures / plan 10 operations integration. State this limitation explicitly in the plan's evidence section. |
 | **D12** | Plan 04 step 5: implement application access-log path redaction and the AUTH-012 documentation correction now; defer removal of the legacy GET route, its OpenAPI entry and its compatibility test until plan 15 cutover and client migration (plan 01 + 10 + 15.3). |
 | **D13** | Plan 15 steps 1–3: implement the issuer-local holder + opaque locator registry and authenticated Redis wiring locally, but defer the Redis credential cutover (15.3) and single-issuer topology (plan 01) as blocked. The holder must work under tests without lifespan (audit LOW finding) via an injectable seam while the production holder is lifespan-scoped. |
@@ -1415,22 +1415,24 @@ regeneration mechanics (use the existing tooling).
 
 ### B12 · 04.4 — Identity migration revision and collision preflight
 
-**Objective.** Author Alembic revision `000000000007` that rewrites
+**Objective.** Author Alembic revision `000000000008` that rewrites
 `users.email` and `registration_requests.email` to their canonical form, with a
 frozen Python transform, a read-only collision/invalid-address preflight before
-any `UPDATE`, and a documented linearization requirement for plan 14's lane.
+any `UPDATE`, and the documented merged-chain order behind plan 14's ingestion
+paging index (`000000000007`).
 
 **Source step.** [S] plan 04 step 4; acceptance criterion 4 (migration half).
-**Evidence.** [B] head is `000000000006`; `000000000004` is reserved and absent;
-`000000000006` is the precedent for a refusing downgrade; single migration
-transaction under a session-scoped advisory lock; `alembic check` runs in CI.
-Caveats [D10], [F3].
+**Evidence.** [B] the integrated head below this revision is `000000000007`
+(plan 14's ingestion-batch paging index `ix_ingestion_paging`); `000000000004` is
+reserved and absent; `000000000006` is the precedent for a refusing downgrade;
+single migration transaction under a session-scoped advisory lock; `alembic check`
+runs in CI. Caveats [D10], [F3].
 
 **Files / semantic units.**
 
 | Unit | Change |
 | --- | --- |
-| `alembic/versions/000000000007_<slug>.py` | **new** revision: `revision = "000000000007"`, `down_revision = "000000000006"` |
+| `alembic/versions/000000000008_<slug>.py` | **new** revision: `revision = "000000000008"`, `down_revision = "000000000007"` (plan 14's paging index) |
 | same file | frozen canonical transform (Python-side row loop, not SQL `lower()`), read-only preflight, ordered `UPDATE`s, explicit downgrade refusal |
 | `tests/` | a migration rehearsal module `tests/test_identity_email_migration.py`, modelled on `tests/dashboard_packages/test_batch_migration.py` |
 | `docs/` (run guide / migration notes) | coordinated-window, preflight, backup/rollback and linearization notes |
@@ -1450,11 +1452,12 @@ Caveats [D10], [F3].
    or grants.
 4. Downgrade: refuse when a value rewrite cannot restore original case; point at
    the backup/rollback procedure instead of a Python "restore".
-5. Document the linearization requirement: this revision becomes the single head.
-   Plan 14's index revision must set `down_revision = "000000000007"` (or an
-   explicitly agreed linear order) and must not author a sibling head from `006`.
-   State the joint rehearsal as a plan-14 owner task. Do **not** touch
-   `000000000004`.
+5. Document the linearization: this revision becomes the single head **after**
+   plan 14's paging index. The order is
+   `... → 000000000006 → 000000000007 (paging index) → 000000000008 (identity)`,
+   so this revision's `down_revision` is `000000000007`. A merged-chain rehearsal
+   runs that full sequence and re-runs the collision/preflight and downgrade
+   rehearsals. Do **not** touch `000000000004`.
 6. Add the rehearsal test: a throwaway database, upgrade with a colliding fixture
    → refusal with zero rows written; upgrade with clean data → canonical values;
    downgrade refusal when case was rewritten; `alembic check` clean afterwards.
@@ -1469,7 +1472,7 @@ Caveats [D10], [F3].
 
 **Required behavior tests (Docker test tier).**
 
-- Upgrade from `000000000006` to `000000000007` on a database seeded with
+- Upgrade from `000000000007` to `000000000008` on a database seeded with
   case-variant duplicates in `users` and in `registration_requests`: the revision
   raises before any row changes; assert row counts and values are untouched.
 - Clean fixture: both tables hold canonical lowercase values afterwards; unique
@@ -1481,7 +1484,7 @@ Caveats [D10], [F3].
 **Negative / error-path tests.**
 
 - A collision only in `registration_requests` (not `users`) still refuses.
-- A preflight failure leaves the Alembic version table at `000000000006`.
+- A preflight failure leaves the Alembic version table at `000000000007`.
 
 **Evidence commands.**
 
@@ -1494,14 +1497,15 @@ pwsh -NoProfile -File .\Makefile.ps1 migration-check
 **Risk.** **H** — a data rewrite with unique constraints. A missed collision
 aborts mid-update or, worse, silently merges accounts.
 
-**Acceptance criteria.** Revision `000000000007` upgrades and downgrades as
-specified, the preflight aborts before writes, and the linearization requirement
-for plan 14 is documented.
+**Acceptance criteria.** Revision `000000000008` upgrades and downgrades as
+specified, the preflight aborts before writes, and the merged-chain order behind
+plan 14's `000000000007` is documented and rehearsed.
 
 **Commit.** `feat(migrations): canonicalize account emails with a collision preflight`
 
-**Out of scope.** Plan 14's index revision and the joint head rehearsal (blocked;
-[§4.21](#421-deferred-and-blocked-items)).
+**Out of scope.** Plan 14's index revision itself (owned by plan 14 at
+`000000000007`). The joint merged-chain rehearsal now runs during integration;
+see [§4.21](#421-deferred-and-blocked-items) DF6.
 
 ---
 
@@ -2122,7 +2126,7 @@ Every deferred item names its owner and the reason. None may be silently closed.
 | DF3 | **Legacy GET retrieval retirement** — remove the route, its OpenAPI entry and its compatibility test | Plan 15 cutover + client migration (plans 01, 10, 15.3) | Clients have not moved and the cutover is blocked. `[D12]` | B13 keeps redaction on the live route and its 404, and documents both delivery paths |
 | DF4 | **Live-Redis acceptance evidence** — deactivation/reactivation, revocation, one-winner claim, readiness | Plan 09 fixtures / plan 10 operations integration | The suite mocks Redis by autouse fixture; there is no real-Redis fixture in this tree. `[D11]` | Every Redis-dependent criterion is proven with stateful doubles plus targeted fault injection and labelled as such |
 | DF5 | **Long-tick lease test including the filesystem sweep** | Plan 11 PERF-205 | The sweep is synchronous on the event loop, so no renewal task can run during it; the test would be vacuous or flaky. `[D9]`, `[F12]` | B18 tests renewal/ownership with an injected clock and no sweep |
-| DF6 | **Plan 14 linearization** — plan 14's index revision must descend from `000000000007`, and the combined chain must be rehearsed | Plan 14 owner | This branch cannot author the other lane's revision. `[D10]`, `[F3]` | B12 authors `000000000007` from `000000000006`, documents the requirement, and proves its own upgrade/downgrade |
+| DF6 | **Plan 14 linearization** — plan 14's ingestion paging index owns `000000000007`; the identity revision is `000000000008` with `down_revision = "000000000007"`, and the merged chain `006 → 007 (paging index) → 008 (identity)` must be rehearsed | Plan 14 owner (index); identity tree (renumber + rehearsal) | The identity tree cannot author plan 14's revision, so it lands after it. `[D10]`, `[F3]` | **Applied during integration:** B12's revision was renumbered `000000000007` → `000000000008` after the plan-14 paging index merged; the merged-chain rehearsal re-ran the collision/preflight and downgrade rehearsals |
 | DF7 | **Edge access-log redaction and referrer removal** | Plan 10 OPS-023 | Edge log format is plan 10's. | B13 covers the application half only |
 | DF8 | **Pool sizing and the measured checkout budget** | Plan 10 PERF-206 | Sizing depends on production measurements. | B03 supplies the checkout/check-in shape and the test |
 | DF9 | **Shared limiter internals and body admission; trusted peer chain** | Plan 07 (limiter), plan 10 OPS-020 (peer chain) | Different branches. | B16 uses the stable helper signature and `_resolve_client_ip` as-is |
@@ -2255,7 +2259,7 @@ labelled. No block is accepted on a claim without a command.
 | R8 | **Redis auth rollout outage** | One consumer left unauthenticated (health, backup, worker, readiness) | Consumer inventory in B15; authenticated smoke for each; mismatch fails readiness loudly; production cutover is DF1 | B15 implementor |
 | R9 | **Frontend storage default-off surprises developers** | A reload loses the token and signs out unless the refresh cookie is valid | Documented flag and reload behaviour; the silent refresh path is unchanged; explicit tests for both flag states | B17 implementor |
 | R10 | **Approval double-provision** | A zero-row transition misread; or the claim is not the decision point | Typed transition claims first; one commit; injected-failure retry test; eight mock stubs updated [D3] | B02 implementor |
-| R11 | **Two Alembic heads** | Plan 14 authors a sibling revision from `006` | B12 authors `000000000007` and documents that plan 14 must descend from it; `migration-check` in the gate | B12 + plan 14 owner |
+| R11 | **Two Alembic heads** | Plan 14 and this tree both author from `006` | Plan 14 owns `000000000007` (paging index); the identity revision is `000000000008` with `down_revision = "000000000007"`; `migration-check` and `alembic heads` in the gate | B12 + plan 14 owner |
 | R12 | **Half redaction** | Only one of the two access-log formats filtered | Filter installed on both handler sets; JSON and standard asserted; the 404 path covered | B13 implementor |
 | R13 | **Layout read expansion leaks a draft** | A referencing-set query misses the only readable association | Order-independent two-dashboard test; batch intersection; unbound → 404 | B07 implementor |
 | R14 | **Merge conflict in `api/deps.py` / `admin.py` / `data_worker.py`** | Five blocks write `admin.py`; three write `deps.py`; plan 01 writes the worker loop | [D14] serialized merge order; never two implementors; sync before starting a dependent block | Tech Lead |
@@ -2287,8 +2291,9 @@ the affected block's scoped evidence before merging.
   bootstrap account explicitly by id, preserving hash, role and grants.
 - Take a backup that preserves original case; the downgrade path refuses and
   points at that backup rather than reconstructing case.
-- Plan 14's index revision must descend from `000000000007`. Rehearse the
-  combined chain before either merges to the integration baseline.
+- The merged chain is `000000000006 → 000000000007 (plan 14 paging index) →
+  000000000008 (identity)`. Rehearse the combined chain during integration; the
+  identity revision's `down_revision` is `000000000007`.
 
 ### 7.3 Writer ordering (canonical identity)
 
@@ -2350,7 +2355,7 @@ only when its gate column reads `accepted`.
 | B09 | 04.1 | accepted | implementor | `cf2a920` | 122 passed + 235 regression; lint + typecheck clean; live-Redis evidence deferred (D11) | accepted |
 | B10 | 04.2 | accepted | implementor | `9d6c38f` + `bb845fc` | 265 + 126 passed; lint + typecheck clean; boundary exclusive; docs + adr-005; one origin per login | accepted |
 | B11 | 04.3 | accepted | implementor | `141cd5c` | 654 passed + 293 regression / 29 host; lint + typecheck clean; config-check clean | accepted; O13 recorded |
-| B12 | 04.4 | accepted | implementor | `4bb7854` | 121 + 6 + 106 passed; migration-check exit 0; head 000000000007; lint + typecheck clean | accepted; downgrade no-op approved by D17 |
+| B12 | 04.4 | accepted | implementor | `4bb7854` | 121 + 6 + 106 passed; migration-check exit 0; head 000000000007; lint + typecheck clean | accepted; downgrade no-op approved by D17. Renumbered `000000000007` → `000000000008` (`down_revision = "000000000007"`) when the plan-14 paging index merged; merged-chain rehearsal re-run |
 | B13 | 04.5 | accepted | implementor | `40be7c8` | 77 + 200 passed; lint + typecheck clean; live handler redaction proven; docs truthful | accepted |
 | B14 | 15.1 | accepted | implementor | `34c0d83` | 183 + 475 passed; lint + typecheck clean; opaque-only Redis content proven; release gate documented | accepted |
 | B15 | 15.2 | accepted | implementor | `7bece0e` | 407 + 471 passed; rendered compose has no secret; auth/mismatch/readiness proven; lint + typecheck clean | accepted |
@@ -2376,14 +2381,23 @@ only when its gate column reads `accepted`.
 | O10 | V1 review | No positive assertion that the delete statement is `DELETE … RETURNING id` in the SQL-capture test. | B20 | closed by `5450d448` |
 | O11 | V1 review | Three legacy tests still tolerate `404 or 500` for unknown targets that now deterministically return 404. | B20 | closed by `5450d448` |
 | O12 | V2 review | `docs/02-dashboards/dashboards-managed-query-api.md` and `docs/08-security/error-handling-guide.md` still present `ACCESS_DENIED` as a live refusal, contradicting `error-format.md` (the code retains the enum for wire compatibility only). | B19 | closed by `31b1ec5` (actual file: `docs/99-reference/error-handling-guide.md`) |
-| O13 | B11 review | The read-only case-insensitive fallback in the two user lookups and the registration lookup is a transitional rule for pre-migration mixed-case rows; after the migration is universal it must be removed or explicitly retained with one lookup rule. | B19 documents; removal after rollout | documented in `migration-index-policy.md` §7.6 (B19); removal remains a post-rollout action |
-| O14 | B12 review | `docs/10-deployment/deployment.md` still names `000000000006` as the Alembic head in one bootstrap sentence; the head is now `000000000007`. | B19 | closed by `31b1ec5` |
+| O13 | B11 review | The read-only case-insensitive fallback in the two user lookups and the registration lookup is a transitional rule for pre-migration mixed-case rows; after the migration is universal it must be removed or explicitly retained with one lookup rule. | B19 documents; removal after rollout | documented in `migration-index-policy.md` §10.6 (B19); removal remains a post-rollout action |
+| O14 | B12 review | `docs/10-deployment/deployment.md` still names `000000000006` as the Alembic head in one bootstrap sentence; the head is now `000000000008` (after the plan-14 `000000000007` paging index). | B19 | closed by `31b1ec5`; head literal corrected to `000000000008` during integration |
 | O15 | B14 review | `docs/SPEC.md` and the registration-approval sequence diagram in `docs/04-admin/admin-api.md` still describe the retired `temp_pwd:{token}` plaintext round-trip. | B19 | closed by `31b1ec5` |
 | O16 | B20 review | `/health` is database-only by the established ops ruling and `/health/detailed` stays 200 with `redis: disconnected`; plan 15's "readiness must fail with a mismatched credential" is therefore satisfied at component level only. Do not change the health contract here. | 15.3 cutover (blocked) | accepted deviation per D18; test renamed to describe component-level reporting |
 | O17 | B20 review | Reactivation reads the current active state before the service takes the advisory lock; two concurrent activations can have the loser write a newer cutoff after the winner commits, logging out a session created in between. Availability-only, fail-closed. | post-integration hardening | accepted per D19; documented residual risk |
 | O18 | B20 review | The transitional case-insensitive identity fallback and the B15 production-secret provisioning are operational follow-ups after rollout. | post-rollout operations | accepted; documented |
 | O19 | B20 revalidation | Dead `LayoutService`/`LayoutRepository.get_dashboard_id_for_layout` remains because `tests/test_layout_service.py` still exercises it; production has no caller. Remove the method and its tests together in a scoped cleanup. | post-integration cleanup | accepted; recorded |
 | O20 | B20 fixes | `users.py` delete handlers have no residual-`ValueError` arm; no current pin requires one, but a future service change raising `ValueError` there would surface as 500. | future hardening | accepted; recorded |
+
+**Post-integration revision note (applied, not conditional).** Plan 14's
+ingestion-batch paging index owns `000000000007` on `feat/react`. The identity
+revision lands next: it is `000000000008` with
+`down_revision = "000000000007"`. B12's revision was renumbered from
+`000000000007` to `000000000008` when the two lanes merged. Any merged-chain
+rehearsal must run `006 → 007 (paging index) → 008 (identity)` and re-run the
+collision/preflight and downgrade rehearsals. The ledger row for B12 and DF6/R11
+record the completed renumber; this is the applied state, not a pending decision.
 
 ---
 
@@ -2478,8 +2492,8 @@ plus an early validation gate (V1), a documentation pass (B19) and a final
 validation cycle (B20), with fourteen deferred items that all have owners. Three
 things are decided rather than discovered: the change-password bound is plan 15's
 strict 72 bytes with plan 07's envelope retained `[D1]`; the identity migration is
-authored here as `000000000007` with a documented linearization requirement for
-plan 14 `[D10]`; and the issuer-local credential work lands as tested components
+authored here as `000000000008` after plan 14's `000000000007` paging index, with
+the merged-chain order documented `[D10]`; and the issuer-local credential work lands as tested components
 behind a hard release gate while its cutover stays blocked `[D13]`.
 
 The sequence is forced in only three places: `api/routes/admin.py`

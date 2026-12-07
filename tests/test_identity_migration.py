@@ -1,4 +1,4 @@
-"""Rehearse revision ``000000000007`` (canonical account identities).
+"""Rehearse revision ``000000000008`` (canonical account identities).
 
 The revision is a data-only rewrite of ``users.email`` and
 ``registration_requests.email`` with a read-only preflight. These tests
@@ -7,7 +7,7 @@ rehearse it without ever touching the shared test schema:
 * every database fixture runs in a **uniquely named, disposable database**
   provisioned through the repository's documented test-database recreation
   path (the starter creates it, grants the application role and migrates it to
-  ``000000000006``), and drops it in a ``finally``;
+  ``000000000007``), and drops it in a ``finally``;
 * the collision and invalid-address fixtures therefore exist only inside that
   throwaway database; nothing mixed-case or colliding is left behind;
 * where no database is needed, the revision's pure planner functions are
@@ -61,13 +61,13 @@ from mkobi.models.enums import (
 )
 from mkobi.services.auth_service import AuthService
 
-_PREVIOUS_HEAD = "000000000006"
-_SUBJECT_REVISION = "000000000007"
+_PREVIOUS_HEAD = "000000000007"
+_SUBJECT_REVISION = "000000000008"
 _VERSION_FILE = (
     Path(__file__).resolve().parents[1]
     / "alembic"
     / "versions"
-    / "000000000007_canonicalize_account_email.py"
+    / "000000000008_canonicalize_account_email.py"
 )
 
 _USERS = "users"
