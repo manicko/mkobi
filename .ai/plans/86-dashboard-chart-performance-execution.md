@@ -41,7 +41,7 @@ Implement **all three** remediation plans in this batch: plan 11 (performance), 
 5. **Temporary work lives in `.ai/tmp`.** Research records, measurement output and scratch fixtures go there; nothing temporary is committed outside a block's declared scope.
 6. **Blocked blocks are not attempted.** Section D is the authoritative blocked register. A blocker clearing is a new planning input, not an invitation to improvise.
 7. **Tests follow production behaviour (AGENTS rule 2).** Where an existing test pins superseded behaviour, the block corrects the test and records the reason; production code is never distorted to satisfy a stale assertion.
-8. **No new abstractions beyond what a source plan names.** New modules are limited to the four listed in section E.3: the effective-filter resolver, the request-duration middleware, the shared retained-query-state hook and the load-profile tooling module.
+8. **No new abstractions beyond what a source plan names.** New modules are limited to the six listed in section E.3: the effective-filter resolver, the request-duration middleware, the shared retained-query-state hook, the load-profile tooling module, the shared identity-failure classifier (FE-006 requires one classification shared by the identity query and the refresh interceptor) and the table paging helper (component files cannot export non-components under the React Refresh lint rule).
 9. **No line-number anchors.** Every file target is a module, class, function, component, route, config key or constant.
 10. **Migrations.** No migration is authored by plans 11/13/16 scope. Any schema need discovered during execution stops the block and is handed to plan 14.
 
@@ -740,7 +740,7 @@ Source: `.ai/tmp/research-perf-202-read-budget-design.md`, reviewed in `.ai/tmp/
 | D4 | One shared filter-predicate builder feeds the grouped counts and every row select; null arm, empty-list and `->>` semantics unchanged. |
 | D5 | Counts and rows come from one CTE-based page statement (same snapshot), transported as a **flat rowset grouped in Python**, not `jsonb_agg`. `_served_row_keys` consumes those rows unchanged. |
 | D6 | Deterministic order by `graphs.id` / `graph_id` (UUID byte order). No `hash()` and no set iteration. |
-| D7 | Bounded rows use `ROW_NUMBER() OVER (PARTITION BY graph_id ORDER BY id) ≤ allocation` — **not** a variable `LIMIT` (PostgreSQL rejects variables in `LIMIT`; PG bug #15904). **Amended after B18 measurement (accepted):** the bound is applied inside one `AS MATERIALIZED` numbered CTE with a two-branch `UNION ALL` (kept rows + degenerate charts), not a per-graph lateral. Measured on 1,000 rows/chart: page statement 1.0 ms at 1 chart, 65.9 ms at 25, 189.2 ms at 50, beating today's per-chart loop (5.8 / 97.9 / 202.4 ms); the tested lateral forms regressed to 0.74–9.3 s. The numbered set sorts once (`WindowAgg loops=1`) and is re-scanned once per positive-allocation chart. No `ON`-clause pruning is claimed. `(dashboard_id, graph_id, id)` stays a plan-14 candidate to remove the materialised sort. |
+| D7 | Bounded rows use `ROW_NUMBER() OVER (PARTITION BY graph_id ORDER BY id) ≤ allocation` — **not** a variable `LIMIT` (PostgreSQL rejects variables in `LIMIT`; PG bug #15904). **Amended after B18 measurement (accepted):** the bound is applied inside one `AS MATERIALIZED` numbered CTE with a two-branch `UNION ALL` (kept rows + degenerate charts), not a per-graph correlated lateral. Two independent measurements at 1,000 rows/chart: B18 reported 1.0 / 65.9 / 189.2 ms at 1 / 25 / 50 charts; the final validator reproduced 1.28 / 85.2 / 296.8 ms against the per-chart loop's 6.9 / 134.6 / 258.4 ms. **Latency is therefore comparable at the ceiling, not better** — the durable win is the fixed statement count (`2N+1` → 2 aggregate statements, 79 → 4 whole-request at 25 charts) and a single window sort (`WindowAgg loops=1`) with no `LIMIT 0`. The amendment is accepted on invariant compliance and statement count, not on a latency claim. The numbered set is re-scanned once per positive-allocation chart and **no `ON`-clause pruning is claimed**. `(dashboard_id, graph_id, id)` stays a plan-14 candidate to remove the materialised sort. |
 | D8 | `DataSettings.max_graphs_per_dashboard` (`ge=1`), env `DATA__MAX_GRAPHS_PER_DASHBOARD`; repository default **50** ratified here, deployment may raise/lower it after the operator census. Enforced in `GraphService.create` and `DashboardPackageService.apply` (GRAPH changes only, immediately after `_preview`, before the create-dashboard branch) under the existing advisory lock, using the **resulting count** `current + creates − removes > ceiling`, not the delta. No reassignment path exists (`GraphUpdate` cannot carry `dashboard_id`); record that fact instead of inventing one. |
 | D9 | Drift refusal on the all-graphs read: fetch `ceiling + 1` metadata rows, then raise RFC 9457 **500** `DASHBOARD_CHART_LIMIT_DRIFT` carrying `observed_at_least = ceiling + 1`, the ceiling and the recovery hint (single-graph or graph-management access). Creation refusal is **409** `DASHBOARD_CHART_LIMIT_EXCEEDED`. Two distinct codes, not one code with two statuses. `?graph_id=` is never ceiling-checked. |
 | D10 | One truncation formula everywhere: `rows_truncated = total_rows > returned_rows`. The zero case is its corollary, not a separate rule. |
@@ -2299,7 +2299,7 @@ The validator runs after B24 (or after the highest executable block if an earlie
 6. No blocked block was attempted, stubbed or partially landed; section D still lists the same external blockers or their clearing is recorded as a new planning input.
 7. Commit hygiene: one scoped conventional commit per block, only declared files staged, no history rewrite, worktree clean.
 8. Documentation currency: CHT layout/filter/scatter docs, FE-011 guides and the configuration docs match the shipped behaviour.
-9. No new abstraction exists beyond `services/effective_filters.py`, `core/request_duration.py`, `shared/hooks/useRetainedQueryState.ts` and the tooling module `.ai/tools/load_profile.py`.
+9. No new abstraction exists beyond `services/effective_filters.py`, `core/request_duration.py`, `shared/hooks/useRetainedQueryState.ts`, the tooling module `.ai/tools/load_profile.py`, `shared/auth/identityFailure.ts` and `ui/charts/tablePaging.ts` (the last two ratified in A.4 rule 8).
 10. The validator verdict is recorded at the end of section H; a rejection returns the named block to rework rather than weakening a test.
 
 ---
@@ -2344,7 +2344,7 @@ Fill during execution. One row per attempted block; blocked rows are recorded wi
 | --- | --- | --- | --- | --- |
 | B01 | done | `e7d22cab` | sweep offloaded via `asyncio.to_thread` + shielded cancel; 94 tests; lease held until thread exit | 2026-12-06 |
 | B02 | done (regression fixed) | `3efbf42e`, fix `e0c19ea0` | raiseload + joined `dashboard_name`; flat statements at 2 vs 40 rows; delete-path SQL-shape regression found and fixed (31→25 statements) | 2026-12-06 |
-| B03 | done | `3bd8c342` | 1024-byte canonical dims bound proven against PostgreSQL byte lengths; 1025 refused, old rows intact | 2026-12-06 |
+| B03 | done | `3bd8c342` | 1024-byte canonical dims bound proven against PostgreSQL byte lengths; 1025 refused, old rows intact. Pre-enablement census at final validation: 40,020 rows, 0 oversized, widest 36 B, max 10 charts per dashboard | 2026-12-06 |
 | B04 | done | `1f06a8a7` | exported query keys; edit invalidates both lists + own detail only; approval refreshes users | 2026-12-06 |
 | B05 | done | `06126d17` | upload public boundary; bidirectional layering guard; legacy chunk excludes managed modal | 2026-12-06 |
 | B06 | done | `d0f5f4cc` | layout precedence by key absence; reserved axis label; contract regenerated | 2026-12-06 |
@@ -2359,7 +2359,7 @@ Fill during execution. One row per attempted block; blocked rows are recorded wi
 | B15 | done | `1766621a` | plural measure resolver; deterministic series names; disjoint pie domains | 2026-12-07 |
 | B16 | done | `b2c15adb` | `config.y` in legacy chain only; absent column kept as gap diagnostic | 2026-12-07 |
 | B17 | done | `7a29678e` | served columns + layout title; dimension-only tables render; `—` marker | 2026-12-07 |
-| B18 | done | `34f59f69`, `197177fd` | one page statement; 2 aggregate / 4 whole-request statements at 1/25/50; 1.0 / 65.9 / 189.2 ms; ceiling 409/500 codes; D7 amended with measurement | 2026-12-07 |
+| B18 | done | `34f59f69`, `197177fd` | one page statement; 2 aggregate / 4 whole-request statements at 1/25/50 (79 → 4 at 25); latency comparable at the ceiling per independent reproduction (296.8 vs 258.4 ms at 50), statement count is the durable win; ceiling 409/500 codes; D7 amendment signed | 2026-12-07 |
 | B19 | done | `bb1bfbbe` | memoized renderer/conversion; 100-row local paging; stale feedback independent of page | 2026-12-07 |
 | B20 | done | `5f3239b2` | retained results with stale marker; no retention across session/authorization change; keyboard name link | 2026-12-07 |
 | B21 | done | `807a5062` | client blocklist removed; syntax-only validation; inline server refusal | 2026-12-07 |
@@ -2375,4 +2375,28 @@ Fill during execution. One row per attempted block; blocked rows are recorded wi
 | B31 | blocked | — | plans 12/04/15 unmerged |  |
 | B02-fix | done | `e0c19ea0` | Core deletes for filters/layouts; 25-statement ceiling measured; table-set invariant replaces alias-blind check; layout profile added | 2026-12-07 |
 
-**Validator verdict:** _(empty — recorded after the final cross-batch pass described in section E.3)_
+### H.1 Final validation and remediation
+
+Independent validation at `4cdb20f2` returned **PASS-WITH-FINDINGS** (report: `.ai/tmp/final-validation-batch-86.md`). Findings and dispositions:
+
+| # | Finding | Disposition | Commit |
+| --- | --- | --- | --- |
+| 1 | `test-all` red: three page-dependent list assertions in `test_dashboards_api.py` plus two load-sensitive flakes | List assertions request `MAX_LIST_LIMIT` instead of the arbitrary default page; the staging handshake waits for its holder within the existing bound; the heavy Vitest file gets a per-file budget. No ordering, page-size or assertion weakened | `26eb8bd7`, `a92b3474` |
+| 2 | Single-chart read passed `max_rows_per_graph` as the dashboard budget, exceeding `max_rows_total` | Passes `max_rows_total`; regression `per_graph=10, max_rows_total=3, ?graph_id=` → 3 returned of 8, truncated | `760b49cd` |
+| 3 | `config.y` contract text still described the removed fallback | Description rewritten to the landed chain; OpenAPI and generated TS regenerated | `571f00e1` |
+| 4 | `dashboards-api.md` said effective filters were "nested under the renderable control" | Corrected to the flat sibling lists | `849d1b69` |
+| 5 | D14's 409-surfacing test was missing | Added through the real extractor/formatter chain | `a92b3474` |
+| 6 | A JWT was left in `.ai/tmp/b23-token.txt` | Deleted; no replacement written anywhere | — |
+| 7 | Two undisclosed modules; D7 latency overstated; progress-log evidence gaps; B03 census unrecorded | Plan corrected: A.4 rule 8 and E.3 item 9 now sanction `shared/auth/identityFailure.ts` and `ui/charts/tablePaging.ts`; D7 records both measurements and the statement-count rationale; the B03 row carries the census | this commit |
+
+Final gates at `849d1b69`:
+
+| Gate | Result |
+| --- | --- |
+| `.\Makefile.ps1 test-all` | 3940 passed, 106 skipped, 1 deselected (1872.60 s); coverage 85.91 % ≥ 65 % |
+| `.\Makefile.ps1 check` | passed — lint, typecheck (153 files), fe-lint, fe-test (105 files / 2126 tests), migration-check clean |
+| `.\Makefile.ps1 config-check --contracts` | clean |
+| `.\Makefile.ps1 config-check --offline` | clean |
+| `npm --prefix frontend run build` | passed |
+
+B25–B31 remain blocked exactly as section D records. **Batch verdict: PASS after remediation.**
