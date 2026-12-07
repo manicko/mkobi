@@ -76,10 +76,6 @@ def setup_temp_dir_fixture(monkeypatch):
     monkeypatch.setattr(
         "platformdirs.user_cache_dir", lambda *args, **kwargs: str(per_user_base.parent)
     )
-    monkeypatch.setattr(
-        "mkobi.utils.file_utils.platformdirs.user_cache_dir",
-        lambda *args, **kwargs: str(per_user_base.parent),
-    )
 
     yield temp_dir
     

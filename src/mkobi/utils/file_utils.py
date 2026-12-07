@@ -1,6 +1,6 @@
 """File utilities for the application.
 
-Provides file operations using platformdirs for temp files and validation helpers.
+Provides the configured upload staging residence and validation helpers.
 """
 
 import logging
@@ -8,24 +8,106 @@ import shutil
 from pathlib import Path
 from uuid import UUID
 
-import platformdirs
-
 from mkobi.models.enums import FileExtensionEnum, MimeTypeEnum
 
 logger = logging.getLogger(__name__)
 
+# Owned segment of the single configured staging root. Per-user directories live
+# at ``<UploadSettings.temp_dir>/users/<uuid>``. The segment name is owned here so
+# the creating resolver, the non-creating resolver and the cleanup sweep cannot
+# disagree about the residence.
+USERS_SEGMENT = "users"
 
-def get_user_temp_dir(user_id: UUID | str) -> Path:
-    """Get temporary directory for a user using platformdirs.
+
+def _configured_users_root() -> Path:
+    """Resolve the owned per-user root under the configured staging directory.
+
+    ``mkobi.config`` imports ``mkobi.models``, which transitively executes
+    ``mkobi.utils`` (this module) while the configuration module is still being
+    imported. A module-level ``from mkobi.config import get_config`` therefore
+    re-enters a partially initialized ``mkobi.config`` and raises ``ImportError``.
+    Importing lazily, per call, breaks the cycle: by the time a caller resolves a
+    residence the configuration module is fully initialized.
+
+    Returns:
+        Path: ``<UploadSettings.temp_dir>/users``.
+    """
+    from mkobi.config import get_config
+
+    return Path(get_config().upload.temp_dir) / USERS_SEGMENT
+
+
+def _validated_user_id(user_id: UUID | str) -> UUID:
+    """Return the user identifier as a ``UUID`` or refuse it.
+
+    The identifier becomes a single path segment, so it must be a UUID and
+    nothing else: arbitrary text, including a traversal sequence, is refused
+    rather than coerced.
 
     Args:
-        user_id: User identifier (UUID or string).
+        user_id: A user identifier, already a ``UUID`` or its canonical string.
+
+    Returns:
+        UUID: The validated identifier.
+
+    Raises:
+        ValueError: If ``user_id`` is not a UUID.
+    """
+    if isinstance(user_id, UUID):
+        return user_id
+    try:
+        return UUID(user_id)
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError(f"User id must be a UUID: {user_id!r}") from exc
+
+
+def resolve_user_temp_dir(user_id: UUID | str) -> Path:
+    """Resolve the per-user staging directory without creating it.
+
+    This is the non-creating counterpart of :func:`get_user_temp_dir`. The
+    cleanup sweep must enumerate the residence without a side effect, so it never
+    calls ``mkdir``.
+
+    Args:
+        user_id: User identifier, a ``UUID`` or its canonical string.
+
+    Returns:
+        Path: ``<UploadSettings.temp_dir>/users/<uuid>``.
+
+    Raises:
+        ValueError: If ``user_id`` is not a UUID, or the resolved directory would
+            escape the owned ``users`` segment.
+    """
+    users_root = _configured_users_root()
+    candidate = users_root / str(_validated_user_id(user_id))
+    # Defence in depth: the UUID validation already prevents traversal, but a
+    # symlinked ``users/<uuid>`` could still resolve outside the owned segment,
+    # so compare the fully resolved paths and refuse any escape.
+    if not candidate.resolve().is_relative_to(users_root.resolve()):
+        raise ValueError(
+            f"Refusing user temp directory outside the owned root: {candidate}"
+        )
+    return candidate
+
+
+def get_user_temp_dir(user_id: UUID | str) -> Path:
+    """Get the per-user staging directory under the configured staging root.
+
+    Creates ``<UploadSettings.temp_dir>/users/<uuid>`` (and its parents) when it
+    does not exist. The staging directory and the final move target both live
+    here, so the final ``replace`` stays on one filesystem and is atomic.
+
+    Args:
+        user_id: User identifier, a ``UUID`` or its canonical string.
 
     Returns:
         Path: Temporary directory path for the user.
+
+    Raises:
+        ValueError: If ``user_id`` is not a UUID, or the resolved directory would
+            escape the owned ``users`` segment.
     """
-    cache_dir = Path(platformdirs.user_cache_dir("mkobi", appauthor=False))
-    temp_dir = cache_dir / "uploads" / str(user_id)
+    temp_dir = resolve_user_temp_dir(user_id)
     temp_dir.mkdir(parents=True, exist_ok=True)
     logger.info("User temp directory: user_id=%s, path=%s", user_id, temp_dir)
     return temp_dir
