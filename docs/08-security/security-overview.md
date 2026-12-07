@@ -454,7 +454,9 @@ Admin Panel                    Backend                     Redis
 The handle is carried in the **request body** of `POST /api/v1/admin/temp-passwords`, so it never
 appears in the request line and therefore never reaches the **application's** access log. The legacy
 `GET /api/v1/admin/temp-passwords/{retrieval_token}` still serves and is marked **deprecated**, with
-removal named for release **1.0.9**. Both operations share one implementation, so their `403` /
+removal named for release **1.0.9**. While it serves, the application's access-log handlers replace
+the handle segment with `[redacted]` (`src/mkobi/core/logging_config.py`), for a served handle and for
+an unknown one that ends in `404` alike. Both operations share one implementation, so their `403` /
 `404` / `503` behaviour is identical.
 
 ### Security Properties
@@ -462,10 +464,10 @@ removal named for release **1.0.9**. Both operations share one implementation, s
 - **No plaintext passwords in API logs**: Reset/approve endpoints return `retrieval_token`, not `temp_password`. Only the retrieval endpoint returns the plaintext password, in a separate API call that can be audited.
 - **One-time use**: Passwords are deleted from Redis upon retrieval via atomic pipeline (GET+DEL in single transaction).
 - **Auto-expiry**: Redis TTL ensures passwords don't persist indefinitely even if never retrieved.
-- **No Redis log entries**: The plaintext password is never logged by the application. Only the handle's first eight characters are logged, and a prefix is not a replayable handle.
+- **No Redis log entries**: The plaintext password is never logged by the application, and no log record carries the handle — not the whole value and not a prefix of it. The retrieval route logs only the administrator id and the outcome.
 - **Commit-then-store ordering**: The Redis write happens **after** the database commit that makes the credential real. A credential written first would survive a database rollback and unlock a password for a user that does not exist; the chosen order inverts that into a recoverable state.
 - **Endpoints affected**: `POST /api/v1/admin/users/{id}/reset-password` and `POST /api/v1/admin/registration-requests/{id}/approve` — both return `retrieval_token` instead of `temp_password`.
-- **Partially fixed at the proxy**: The retrieval handle no longer reaches the application's request line, but `docker/nginx/nginx.conf` declares no `log_format` and writes the full request line to its **own** access log in the default `combined` format, so a legacy `GET` path still appears there. That file belongs to another phase; this is recorded as a hand-over, not as a closed finding.
+- **Partially fixed at the proxy**: The retrieval handle no longer reaches the application's request line on either operation, and the application access log redacts the deprecated `GET` path's handle segment. `docker/nginx/nginx.conf` still declares no `log_format` and writes the full request line to its **own** access log in the default `combined` format, so a legacy `GET` path still appears there. That file belongs to another phase; this is recorded as a hand-over, not as a closed finding.
 
 ### Configuration
 

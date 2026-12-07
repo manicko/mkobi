@@ -112,11 +112,7 @@ class TempPasswordStore:
         key = f"{_KEY_PREFIX}{token}"
         try:
             await self._redis.set(key, password, ex=self._ttl)
-            logger.info(
-                "Temp password stored for token %s... (TTL=%ds)",
-                token[:8],
-                self._ttl,
-            )
+            logger.info("Temp password stored (TTL=%ds)", self._ttl)
             return True
         except Exception as exc:
             logger.error("Failed to store temp password in Redis: %s", exc)
@@ -147,9 +143,9 @@ class TempPasswordStore:
                 results = await pipe.execute()
             password: str | None = results[0]
             if password is not None:
-                logger.info("Temp password retrieved for token %s...", token[:8])
+                logger.info("Temp password retrieved")
             else:
-                logger.warning("Temp password not found for token %s...", token[:8])
+                logger.warning("Temp password not found or already retrieved")
             return password
         except Exception as exc:
             logger.error("Failed to retrieve temp password from Redis: %s", exc)

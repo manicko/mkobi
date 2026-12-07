@@ -1,6 +1,7 @@
 """Tests for TempPasswordStore class."""
 
 import asyncio
+import logging
 import os
 
 import pytest
@@ -9,6 +10,45 @@ from mkobi.core.temp_password_store import (
     TempPasswordStore,
     TempPasswordStoreUnavailableError,
 )
+
+
+class _CollectorHandler(logging.Handler):
+    """A handler that keeps every record it is given."""
+
+    def __init__(self, records: list[logging.LogRecord], level: int) -> None:
+        super().__init__(level=level)
+        self._records = records
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._records.append(record)
+
+
+class _LogCollector:
+    """Attach a collector handler to a logger and restore its state on exit.
+
+    The test tier runs with ``LOGGING__LEVEL=WARNING``, so an ``INFO`` record is
+    dropped before it reaches any handler unless the emitting logger's level is
+    raised for the duration of the capture.
+    """
+
+    def __init__(self, logger_name: str, level: int) -> None:
+        self.records: list[logging.LogRecord] = []
+        self._logger = logging.getLogger(logger_name)
+        self._level = level
+        self._original_level = self._logger.level
+        self._was_disabled = self._logger.disabled
+        self._handler = _CollectorHandler(self.records, level)
+
+    def __enter__(self) -> list[logging.LogRecord]:
+        self._logger.addHandler(self._handler)
+        self._logger.setLevel(self._level)
+        self._logger.disabled = False
+        return self.records
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._logger.removeHandler(self._handler)
+        self._logger.setLevel(self._original_level)
+        self._logger.disabled = self._was_disabled
 
 
 class MockPipeline:
@@ -167,6 +207,27 @@ class TestTempPasswordStore:
         result = await store.retrieve(token)
 
         assert result == password
+
+    @pytest.mark.asyncio
+    async def test_store_and_retrieve_log_no_part_of_the_handle(self) -> None:
+        """Neither the credential nor any fragment of the handle is logged."""
+        store = TempPasswordStore(MockRedis(), ttl_seconds=3600)
+
+        token = "fixtureStoreHandle1a2b3c"
+        password = "TempPassFixture123"
+
+        with _LogCollector("mkobi.core.temp_password_store", logging.INFO) as records:
+            assert await store.store(token, password) is True
+            assert await store.retrieve(token) == password
+            assert await store.retrieve("fixtureUnknownHandle") is None
+
+        assert records, "store and retrieve must emit operational records"
+        for record in records:
+            message = record.getMessage()
+            assert token not in message
+            assert token[:8] not in message
+            assert "fixtureUnknownHandle" not in message
+            assert password not in message
 
     @pytest.mark.asyncio
     async def test_retrieve_deletes_password(self) -> None:

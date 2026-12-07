@@ -521,38 +521,53 @@ async def reject_registration_request_admin_endpoint(
 # body field on the POST operation below; the legacy GET path keeps serving for
 # one release (removal: 1.0.9) so no caller breaks during the deprecation window.
 # Both operations share one body so the 404/403/503 behaviour is identical.
+# While the GET serves, the application access log redacts its handle segment
+# (``core/logging_config.py``); the edge proxy log is plan 10's to redact.
 
 
 async def _retrieve_temp_password(
     retrieval_token: str,
     temp_password_store: TempPasswordStore,
+    admin_user_id: UUID,
 ) -> TempPasswordResponse:
     """Retrieve a temporary password by its retrieval token (one-time, admin only).
 
     Shared body for the deprecated GET and the POST. The caller must already have
     passed the admin dependency.
 
-    Only the first eight characters of the handle are logged, so the application's
-    own access-log record never carries the full handle via a log line. That is a
-    property of the application record only: it holds for the POST operation, where
-    the handle travels in the body and never reaches the request line. The
-    deprecated GET operation carries the handle in the request path, which the nginx
-    edge logs as ``$uri``; the token-prefix truncation above does not cover that
-    (tracked as C04-5).
+    Nothing about the handle or the credential is ever logged here: not the whole
+    value, not a prefix of it. The only identifiers a record may carry are the
+    administrator's id and the outcome, which is enough to audit who collected a
+    credential and whether that succeeded. The application access log is redacted
+    separately, by a filter installed on the logging handlers, because the
+    deprecated GET operation still puts the handle in the request line. That
+    filter is what covers the request path; this function's own records carry no
+    handle at all.
     """
-    logger.info("Admin: retrieving temp password: token=%s...", retrieval_token[:8])
     try:
         password = await temp_password_store.retrieve(retrieval_token)
     except TempPasswordStoreUnavailableError as exc:
+        logger.warning(
+            "Admin temp password retrieval failed: admin_user_id=%s outcome=store_unavailable",
+            admin_user_id,
+        )
         raise AppException(
             code=ErrorCode.SERVICE_UNAVAILABLE,
             detail="Temporary password store is temporarily unavailable",
         ) from exc
     if password is None:
+        logger.info(
+            "Admin temp password retrieval failed: admin_user_id=%s outcome=not_found_or_retrieved",
+            admin_user_id,
+        )
         raise AppException(
             code=ErrorCode.NOT_FOUND,
             detail="Temporary password not found or already retrieved",
         )
+    logger.info(
+        "Admin temp password retrieval succeeded: admin_user_id=%s outcome=retrieved",
+        admin_user_id,
+    )
     return TempPasswordResponse(temp_password=password)
 
 
@@ -562,8 +577,9 @@ async def _retrieve_temp_password(
     status_code=status.HTTP_200_OK,
     summary="Retrieve temporary password (admin, deprecated)",
     description=(
-        "Deprecated: the retrieval handle travels in the request line, where it "
-        "can reach the access log. Use POST /admin/temp-passwords instead. Removed "
+        "Deprecated: the retrieval handle travels in the request line, where the "
+        "edge proxy's access log can record it; the application's own access log "
+        "redacts the handle. Use POST /admin/temp-passwords instead. Removed "
         "in release 1.0.9."
     ),
     responses={**admin_responses, 503: error_503},
@@ -579,7 +595,9 @@ async def retrieve_temp_password_admin_endpoint(
     Deprecated: the handle is carried in the path. Removal is scheduled for
     release 1.0.9; use the POST operation, which carries the handle in the body.
     """
-    return await _retrieve_temp_password(retrieval_token, temp_password_store)
+    return await _retrieve_temp_password(
+        retrieval_token, temp_password_store, admin_user.id
+    )
 
 
 @router.post(
@@ -600,4 +618,6 @@ async def retrieve_temp_password_post_admin_endpoint(
     temp_password_store: TempPasswordStore = Depends(get_temp_password_store),
 ) -> TempPasswordResponse:
     """Retrieve a temporary password with the handle in the request body."""
-    return await _retrieve_temp_password(body.retrieval_token, temp_password_store)
+    return await _retrieve_temp_password(
+        body.retrieval_token, temp_password_store, admin_user.id
+    )

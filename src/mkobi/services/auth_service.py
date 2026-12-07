@@ -627,7 +627,9 @@ class AuthService(IAuthService):
             )
 
         logger.info(
-            "Password reset successful: user_id=%s, token=%s...", user_id, retrieval_token[:8],
+            "Password reset successful: user_id=%s, admin_id=%s",
+            user_id,
+            admin_user_id,
         )
         return {
             "message": "Password reset successfully",

@@ -1,9 +1,15 @@
 """Tests for GET /admin/temp-passwords/{retrieval_token} endpoint."""
 
+import logging
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
 from fastapi import status
 from httpx import AsyncClient
 
 from mkobi.main import app
+from mkobi.models.enums import ErrorCode
 
 
 class _FaultingPipeline:
@@ -400,3 +406,124 @@ class TestTempPasswordRetrievalEndpoint:
             headers={"Authorization": f"Bearer {viewer_token}"},
         )
         assert get_response.status_code == status.HTTP_403_FORBIDDEN
+
+
+class _StubStore:
+    """Minimal store double returning (or not returning) a known credential."""
+
+    def __init__(self, password: str | None) -> None:
+        self._password = password
+
+    async def retrieve(self, token: str) -> str | None:
+        return self._password
+
+
+class _CollectorHandler(logging.Handler):
+    """A handler that keeps every record it is given."""
+
+    def __init__(self, records: list[logging.LogRecord], level: int) -> None:
+        super().__init__(level=level)
+        self._records = records
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._records.append(record)
+
+
+class _LogCollector:
+    """Attach a collector handler to a logger and restore its state on exit.
+
+    The test tier runs with ``LOGGING__LEVEL=WARNING``, so an ``INFO`` record is
+    dropped before it reaches any handler. The collector raises the emitting
+    logger's level explicitly and restores it afterwards.
+    """
+
+    def __init__(self, logger_name: str, level: int) -> None:
+        self.records: list[logging.LogRecord] = []
+        self._logger = logging.getLogger(logger_name)
+        self._level = level
+        self._original_level = self._logger.level
+        self._was_disabled = self._logger.disabled
+        self._handler = _CollectorHandler(self.records, level)
+
+    def __enter__(self) -> list[logging.LogRecord]:
+        self._logger.addHandler(self._handler)
+        self._logger.setLevel(self._level)
+        self._logger.disabled = False
+        return self.records
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._logger.removeHandler(self._handler)
+        self._logger.setLevel(self._original_level)
+        self._logger.disabled = self._was_disabled
+
+
+class TestTempPasswordRetrievalLogging:
+    """The retrieval body logs the administrator and the outcome, never the handle."""
+
+    async def test_success_logs_no_part_of_the_handle(self) -> None:
+        """A successful retrieval emits no substring of the handle or credential."""
+        from mkobi.api.routes.admin import _retrieve_temp_password
+
+        handle = "fixtureHandle9b3c7e1d4a"
+        credential = "TempPassFixture123"
+        admin_user_id = uuid4()
+        with _LogCollector("mkobi.api.routes.admin", logging.INFO) as records:
+            response = await _retrieve_temp_password(
+                handle, _StubStore(credential), admin_user_id
+            )
+
+        assert response.temp_password == credential
+        assert records, "retrieval must emit at least one operational record"
+        for record in records:
+            message = record.getMessage()
+            assert handle not in message
+            assert handle[:8] not in message
+            assert credential not in message
+        joined = " ".join(record.getMessage() for record in records)
+        assert str(admin_user_id) in joined
+        assert "outcome=retrieved" in joined
+
+    async def test_missing_handle_logs_no_part_of_the_handle(self) -> None:
+        """A 404 outcome logs neither the handle nor a prefix of it."""
+        from mkobi.api.routes.admin import _retrieve_temp_password
+        from mkobi.utils.exceptions import AppException
+
+        handle = "fixtureHandleNeverIssued"
+        admin_user_id = uuid4()
+        with _LogCollector("mkobi.api.routes.admin", logging.INFO) as records:
+            with pytest.raises(AppException) as exc_info:
+                await _retrieve_temp_password(handle, _StubStore(None), admin_user_id)
+
+        assert exc_info.value.code == ErrorCode.NOT_FOUND
+        assert records, "the failed retrieval must emit an operational record"
+        for record in records:
+            message = record.getMessage()
+            assert handle not in message
+            assert handle[:8] not in message
+        joined = " ".join(record.getMessage() for record in records)
+        assert str(admin_user_id) in joined
+        assert "outcome=not_found_or_retrieved" in joined
+
+
+class TestCredentialRecoveryDocumentation:
+    """AUTH-012: a committed approval with no stored credential recovers by reset."""
+
+    @staticmethod
+    def _docs_root() -> Path:
+        return Path(__file__).resolve().parents[2] / "docs"
+
+    def test_auth_and_admin_guides_name_the_reset_recovery(self) -> None:
+        """Both guides document the reset route and the non-repeatable approval."""
+        auth_api = (self._docs_root() / "01-auth" / "auth-api.md").read_text(
+            encoding="utf-8"
+        )
+        admin_api = (self._docs_root() / "04-admin" / "admin-api.md").read_text(
+            encoding="utf-8"
+        )
+        reset_route = "/api/v1/admin/users/{user_id}/reset-password"
+
+        for name, text in (("auth-api.md", auth_api), ("admin-api.md", admin_api)):
+            assert "credential_stored" in text, name
+            assert reset_route in text, name
+            assert "cannot be repeated" in text, name
+            assert "user_id" in text, name

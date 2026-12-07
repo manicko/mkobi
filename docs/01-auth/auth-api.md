@@ -562,7 +562,7 @@ Browser              FastAPI              Database
 6. Admin approves the request — a user account is created with a random temporary password
 7. The user's `force_password_change` flag is set to `True`, requiring them to change their password on first login
 8. The response includes a `retrieval_token` (UUID) instead of the plaintext password, plus `credential_stored`
-9. Admin retrieves the temporary password via `POST /api/v1/admin/temp-passwords` with `{ "retrieval_token": "…" }` in the request body (one-time, admin only). A `credential_stored` of `false` means the token will not work and the approval must be repeated.
+9. Admin retrieves the temporary password via `POST /api/v1/admin/temp-passwords` with `{ "retrieval_token": "…" }` in the request body (one-time, admin only). A `credential_stored` of `false` means the handle is not a working one: the credential never reached the store. The recovery is a **new admin reset** for the `user_id` returned by the approval — `POST /api/v1/admin/users/{user_id}/reset-password` — which issues a fresh handle. The approval itself cannot be repeated: the request is already `approved`, so a second approve answers `409` (`Request already approved`).
 10. Admin communicates the temporary password to the new user
 11. New user logs in and is redirected to `/profile/change-password?force=true` to set a new password
 

@@ -479,7 +479,7 @@ Approve a pending registration request. Creates a new user account with a random
 - Sets `force_password_change=True` on the new user
 - Updates the `registration_requests` record: status → `approved`, `reviewed_by` → admin user ID, `reviewed_at` → current timestamp
 - **Commits**, and only then stores the plaintext temporary password in Redis via `TempPasswordStore` under the `retrieval_token`
-- The response also carries `credential_stored`, which is `false` when the Redis write faulted or no store was wired
+- The response also carries `credential_stored`, which is `false` when the Redis write faulted or no store was wired. The returned `retrieval_token` is then **not** a working handle. Recover with a **new admin reset** for the returned `user_id` — `POST /api/v1/admin/users/{user_id}/reset-password` — which issues a fresh handle. The approval cannot be repeated: the request is already `approved`, so a second call answers `409` (`Request already approved`).
 
 The same `409` covers a request that exists but is not `pending`, and a request that disappeared
 between the existence check and the service call; the detail interpolates the status the route
@@ -846,7 +846,11 @@ The body gains one key, `credential_stored`, which says whether the plaintext
 temporary password actually reached Redis under the returned `retrieval_token`.
 It is `false` whenever the store swallowed a Redis fault **or** no store was
 wired. A `false` value means the token is **not** a working handle — the account
-exists with a new password nobody can read, and a second reset is required.
+exists with a new password nobody can read. The only recovery is a **new admin
+reset** for the returned `user_id`
+(`POST /api/v1/admin/users/{user_id}/reset-password`), which issues a fresh
+handle; the same approval cannot be re-run, because the request is already
+`approved` and a second call answers `409`.
 
 **`credential_stored` reports; it does not prevent.** The endpoint still returns a
 `retrieval_token` on a `false`, so an administrator can hold a handle for a

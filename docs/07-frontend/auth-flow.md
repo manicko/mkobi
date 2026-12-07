@@ -135,7 +135,7 @@ Browser              FastAPI              Database
 3. `POST /api/v1/auth/register-request` is called.
 4. On success (`201`): success message is displayed.
 5. Admin reviews and approves the request via the Admin Panel.
-6. On approval, a temporary password is generated and a **retrieval token** is returned to the admin. The plaintext password is **never** in the approval response; the admin fetches it in a second, one-time call (`POST /api/v1/admin/temp-passwords` with the handle in the request body). The approval response also carries `credential_stored`: if it is `false`, the temporary password never reached the store and the returned token will not work, so the approval has to be repeated.
+6. On approval, a temporary password is generated and a **retrieval token** is returned to the admin. The plaintext password is **never** in the approval response; the admin fetches it in a second, one-time call (`POST /api/v1/admin/temp-passwords` with the handle in the request body). The approval response also carries `credential_stored`: if it is `false`, the temporary password never reached the store and the returned token will not work. The approval itself cannot be repeated (the request is already `approved`), so the recovery is a **new admin reset** for the returned `user_id` (`POST /api/v1/admin/users/{user_id}/reset-password`), which issues a fresh handle.
 
 ## Role-Based Access Control
 

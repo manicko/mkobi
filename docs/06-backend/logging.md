@@ -172,6 +172,24 @@ give. With the per-process default removed the ceiling is **zero** by default �
 one process owns the file only when an operator sets the key explicitly in
 `.env`. The setting itself is unchanged; it is simply no longer set for everyone.
 
+## Credential Path Redaction
+
+Every handler built by `setup_logging` carries `CredentialPathRedactionFilter`. The
+filter rewrites the temporary-password handle segment of the credential-shaped
+route family — `/temp-passwords/<handle>` — to the fixed marker `[redacted]`,
+keeping the client address, method, path prefix, query string, HTTP version and
+status code around it intact. It is applied before formatting, so the JSON and
+the standard formats and the console and rotating-file handlers all observe the
+same redacted text, and `uvicorn.access` (attached to the console handler) is
+covered too.
+
+The rule is scoped to the route family, not to a value shape: it does not treat
+every UUID or number in a path as a secret, and it redacts an unknown handle
+exactly like a served one, so the record for a `404` is redacted too. The pure
+rewrite is `redact_credential_paths()`; `build_logging_config()` exposes the
+installed mapping without mutating process state. Edge-proxy log redaction is
+not part of this module; see [Deployment](../10-deployment/deployment.md).
+
 ## Code Comments
 
 **All code comments must be in English.** This applies to:

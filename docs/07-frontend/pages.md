@@ -480,7 +480,7 @@ The admin panel uses a tabbed interface with 4 sections. Tab state (pagination, 
 
 > **Note:** Both flows use a two-step retrieval pattern — reset/approve returns a `retrieval_token`, and the password is fetched separately via `POST /admin/temp-passwords` with the handle in the **request body**. Carrying the handle in the body keeps it out of the request line and therefore out of the **application's** access log; the legacy `GET /admin/temp-passwords/{token}` still serves and is deprecated, with removal named for release 1.0.9. This ensures plaintext passwords never appear in the reset/approve API responses. Toast notifications confirm success/failure of actions.
 >
-> Each issuance response also carries `credential_stored`. If it is `false`, the temporary password never reached the store and the returned token will not work — the reset or approval has to be repeated. The response status is still `200`, because the password change itself succeeded.
+> Each issuance response also carries `credential_stored`. If it is `false`, the temporary password never reached the store and the returned token will not work. The recovery for either flow is a **new admin reset** for the returned `user_id` (`POST /api/v1/admin/users/{user_id}/reset-password`), which issues a fresh handle; a reset can simply be issued again. An approval cannot be repeated, because the request is already `approved` and a second approve answers `409`. The response status is still `200`, because the password change itself succeeded.
 
 ---
 
