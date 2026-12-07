@@ -252,7 +252,18 @@ def _apply_plan(bind: sa.engine.Connection, plan: CanonicalizationPlan) -> None:
 
 
 def upgrade() -> None:
-    """Preflight both identity tables, then rewrite them to canonical values."""
+    """Preflight both identity tables, then rewrite them to canonical values.
+
+    A ``--sql`` offline render cannot build this plan: it must read every stored
+    address before deciding, and an offline bind has no result set. The revision
+    therefore emits no data statement offline and only advances the version
+    stamp; this is a data migration and operators run it online, where the table
+    lock, the read-only preflight and the rewrite all execute inside the
+    migration transaction. The frozen transform and the refusal rules below stay
+    exactly as specified for that online path.
+    """
+    if op.get_context().as_sql:
+        return
     bind = op.get_bind()
     # Block concurrent writes for the duration of the preflight and rewrite, so
     # a legacy writer cannot introduce a row the plan did not see. The lock is
