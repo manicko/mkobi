@@ -17,17 +17,24 @@ Dimension identity
 its canonical form and the conflict target ``((dims)::text)`` matches. The
 canonical form is injective: a missing value or a non-finite float becomes a
 real JSON ``null`` (a distinct identity from the empty string ``""``), and a
-finite scalar becomes its ``str()``. See :func:`_canonicalize_dim_scalar` for
-the rule (DP-103).
+finite scalar becomes its canonical text spelling. See
+:func:`_canonicalize_dim_scalar` for the rule (DP-103, refined by DP-205).
+
+The numeric half of that rule is **shared with the read path**: both this
+module and ``db/repositories/aggregated_data_repo.py`` render through
+:func:`mkobi.utils.dimension_identity.render_dimension_scalar`, so an equal
+``int`` and ``float`` value (``1`` and ``1.0``) store as one identity and a
+filter spelled either way finds the row that was written. A writer-only
+normalisation would split the category on the next append or stop the filter
+from matching.
 """
 
 from __future__ import annotations
 
 import logging
-import math
 import warnings
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from sqlalchemy import (
@@ -46,6 +53,7 @@ from sqlalchemy.dialects.postgresql import insert
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.models.enums import UploadMode
 from mkobi.models.ingestion_batch import COVERAGE_KEY
+from mkobi.utils.dimension_identity import render_dimension_scalar
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,38 +95,42 @@ def _canonicalize_dim_scalar(value: Any) -> str | None:
     match occurs and one category becomes two rows, doubling every chart total.
 
     The canonical form must also be **injective**: two logically distinct
-    categories may never share one stored identity (DP-103). The rule:
+    categories may never share one stored identity (DP-103). The numeric and
+    null arms are delegated to the shared renderer
+    :func:`mkobi.utils.dimension_identity.render_dimension_scalar`, which the
+    read path (``AggregatedDataRepository._graph_filter_conditions``) uses as
+    well, so a filter value renders exactly as the identity that was stored
+    (DP-205). Its rule, and the ``2**53`` boundary above which an equal ``int``
+    and ``float`` value deliberately diverge, are documented there. Applied at
+    this layer:
 
     - ``None`` -> ``None`` (a real JSON ``null``). This is a distinct identity
       from the empty string ``""``: "the dimension is missing" and "the
       dimension's value is the empty string" are different categories, and
       collapsing them onto one row let an APPEND upsert silently replace one
       group's aggregate with the other's.
-    - A non-finite ``float`` (``nan``, ``inf``, ``-inf``) -> ``None``, via
-      :func:`math.isfinite`. Falling through to ``str()`` would render ``nan``
-      as the string ``"nan"``, colliding with a literal ``"nan"`` text
-      dimension. A non-finite number is not a meaningful category, so it shares
-      the ``null`` identity; this guard is defense-in-depth for dimension
+    - A non-finite ``float`` (``nan``, ``inf``, ``-inf``) -> ``None``. A
+      non-finite number is not a meaningful category, so it shares the ``null``
+      identity instead of the string ``"nan"``, which belongs to a literal
+      ``"nan"`` text dimension. This guard is defense-in-depth for dimension
       columns the validator does not cover (DP-102 covers metrics only).
+    - A ``bool`` -> ``"True"`` / ``"False"``; a finite ``int`` -> exact decimal
+      text; a finite ``float`` -> ``"0"`` for signed zero, the integer spelling
+      when integral and within the exactly-representable range, otherwise its
+      shortest ``repr`` (``'1e-07'``, ``'1e+22'``). Storing ``1e-07`` as a JSON
+      string keeps ``->>`` returning ``'1e-07'``; native storage would render it
+      through ``numeric`` as ``0.0000001`` and no reader could reproduce it.
     - A value with ``isoformat`` (``date``, ``datetime``) -> its ISO string,
       keeping the ``T`` separator. A blanket ``str()`` would give
       ``'2024-01-01 00:00:00'`` and silently re-space every stored datetime.
-    - A FINITE ``int``, ``float``, ``bool`` -> ``str(value)``. ``str(True) ==
-      "True"`` is distinct from ``str(1) == "1"``, so a boolean dimension does
-      not collide with a 0/1 dimension. A ``Float64`` value holding ``1e-07``
-      becomes the string ``'1e-07'``, which ``->>`` returns unchanged -- native
-      storage would render it through ``numeric`` as ``0.0000001`` and make it
-      unreadable by the read path's ``astext == str(value)`` comparison.
     - Anything else -> ``str(value)``.
 
     ``metrics`` are deliberately NOT canonicalised -- numbers there are the data.
     """
-    if value is None:
-        return None
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    if isinstance(value, (int, float, bool)):
-        return str(value)
+    if value is None or isinstance(value, (int, float)):
+        # ``bool`` is an ``int`` subclass and is handled by the shared rule's
+        # boolean arm, which is checked first there.
+        return cast("str | None", render_dimension_scalar(value))
     if hasattr(value, "isoformat"):
         return str(value.isoformat())
     return str(value)
@@ -138,6 +150,10 @@ def _canonicalize_dims(data: Any) -> dict[str, Any]:
     the stored value are provably identical, and the only one that covers all
     three write surfaces including a hand-built ``save_aggregates`` call that
     bypasses the service.
+
+    The numeric spelling this produces is the same one the read path applies to
+    a filter value, both coming from
+    :func:`mkobi.utils.dimension_identity.render_dimension_scalar` (DP-205).
 
     Args:
         data: A ``dims`` mapping (already validated as a dict).

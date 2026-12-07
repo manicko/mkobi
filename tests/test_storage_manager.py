@@ -22,6 +22,10 @@ from mkobi.models.enums import GraphType
 
 from mkobi.data.storage.manager import StorageManager
 from mkobi.services.aggregation_service import AggregationService
+from mkobi.utils.dimension_identity import (
+    INTEGER_EXACT_LIMIT,
+    render_dimension_scalar,
+)
 
 
 @pytest.fixture
@@ -353,6 +357,184 @@ def _scalar_repr_type(value: object) -> str:
     return type(value).__name__
 
 
+async def _create_dim_graph(
+    async_db_session: AsyncSession, name: str
+) -> tuple[object, object]:
+    """Create a dashboard + graph pair; the graph is required by the FK."""
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=name,
+        description="dims canonicalisation",
+    )
+    graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"{name}_graph",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=["revenue"],
+    )
+    await async_db_session.commit()
+    return dashboard, graph
+
+
+def _build_aggregate(
+    graph_id: object, dims: dict, metrics: dict | None = None
+) -> dict:
+    """Build a hand-built aggregate dict, bypassing the service."""
+    return {
+        "graph_id": graph_id,
+        "dims": dims,
+        "metrics": metrics or {"revenue_sum": 1},
+    }
+
+
+async def _read_graph_rows(
+    async_db_session: AsyncSession, dashboard_id: object, graph_id: object
+) -> list:
+    """Read a graph's stored rows through the repository read path."""
+    return await AggregatedDataRepository().get_by_graph_id(
+        graph_id=graph_id,
+        db=async_db_session,
+        dashboard_id=dashboard_id,
+    )
+
+
+def _region_measures(rows: list) -> dict[object, float]:
+    """Map each stored ``region`` identity to its stored measure."""
+    return {row.dims["region"]: row.metrics["revenue_sum"] for row in rows}
+
+
+class TestDimensionIdentityRenderer:
+    """DP-205: the shared renderer that defines a dimension's stored spelling.
+
+    The write path (``_canonicalize_dim_scalar``) and the read path
+    (``AggregatedDataRepository._graph_filter_conditions``) both render through
+    :func:`mkobi.utils.dimension_identity.render_dimension_scalar`, so this
+    table is the contract they share. Equal *finite* numeric identities must
+    render identically -- a writer that spells ``1.0`` differently from ``1``
+    splits one category into two rows, and a reader that renders a filter
+    differently from the writer stops matching a row that exists.
+    """
+
+    def test_the_exact_limit_is_two_to_the_fifty_third(self) -> None:
+        """The inclusive boundary is pinned, not remembered."""
+        assert INTEGER_EXACT_LIMIT == 2**53
+
+    def test_int_and_float_dimension_values_share_one_identity(self) -> None:
+        """``1`` and ``1.0`` are one identity: that is the whole defect."""
+        assert render_dimension_scalar(1) == "1"
+        assert render_dimension_scalar(1.0) == "1"
+
+    def test_zero_and_signed_zero_share_one_identity(self) -> None:
+        """``0``, ``0.0`` and ``-0.0`` all render as ``"0"``.
+
+        ``-0.0 == 0.0`` is one numeric value; its ``repr`` is ``'-0.0'``, which
+        would be a second identity for the same category.
+        """
+        assert render_dimension_scalar(0) == "0"
+        assert render_dimension_scalar(0.0) == "0"
+        assert render_dimension_scalar(-0.0) == "0"
+
+    def test_integral_floats_within_the_limit_render_as_integers(self) -> None:
+        """An integral float inside the exact range renders as its integer."""
+        for value in (2.0, -3.0, 5.0, 123456789.0):
+            assert render_dimension_scalar(value) == str(int(value))
+        assert render_dimension_scalar(float(INTEGER_EXACT_LIMIT)) == str(
+            INTEGER_EXACT_LIMIT
+        )
+        assert render_dimension_scalar(-float(INTEGER_EXACT_LIMIT)) == str(
+            -INTEGER_EXACT_LIMIT
+        )
+
+    def test_precision_boundaries_are_exact_and_diverge_above_the_limit(
+        self,
+    ) -> None:
+        """``2**53``, ``2**53 + 1`` and ``2**53 + 2`` are pinned both ways.
+
+        At the limit an ``int`` and an equal ``float`` are one identity. Above
+        it they deliberately diverge: the integer keeps every digit, while the
+        float cannot represent the value (``float(2**53 + 1)`` rounds down to
+        ``2**53``) and so renders as its shortest ``repr``. Rendering that
+        float as an integer would invent a category the source never held.
+        """
+        at_limit = INTEGER_EXACT_LIMIT
+        assert render_dimension_scalar(at_limit) == "9007199254740992"
+        assert render_dimension_scalar(float(at_limit)) == "9007199254740992"
+
+        # ``2**53 + 1`` exists as an int only: the float rounds to ``2**53``.
+        assert render_dimension_scalar(at_limit + 1) == "9007199254740993"
+        assert float(at_limit + 1) == float(at_limit)
+
+        # ``2**53 + 2`` is representable: the int and the float still differ.
+        assert render_dimension_scalar(at_limit + 2) == "9007199254740994"
+        assert render_dimension_scalar(float(at_limit + 2)) == "9007199254740994.0"
+        assert render_dimension_scalar(at_limit + 2) != render_dimension_scalar(
+            float(at_limit + 2)
+        )
+
+    def test_non_integral_and_wide_values_use_the_shortest_repr(self) -> None:
+        """Outside the integer-exact range the float keeps its ``repr``.
+
+        ``repr`` is the shortest spelling that round-trips, so the stored text
+        is exactly what a reader can reproduce from the same value.
+        """
+        assert render_dimension_scalar(2.5) == "2.5"
+        assert render_dimension_scalar(-0.25) == "-0.25"
+        assert render_dimension_scalar(1e-07) == "1e-07"
+        assert render_dimension_scalar(1e22) == "1e+22"
+
+    @pytest.mark.parametrize(
+        "value", [float("nan"), float("inf"), float("-inf")]
+    )
+    def test_non_finite_floats_are_the_null_identity(self, value: float) -> None:
+        """A non-finite number is not a category: it renders as ``None``.
+
+        It must not become the string ``"nan"``, which belongs to a literal
+        text dimension of that name.
+        """
+        assert render_dimension_scalar(value) is None
+
+    def test_booleans_are_independent_from_one_and_zero(self) -> None:
+        """A boolean never collides with a ``0``/``1`` dimension.
+
+        ``bool`` is an ``int`` subclass, so the renderer must check it first;
+        otherwise ``True`` would render as ``"1"``.
+        """
+        assert render_dimension_scalar(True) == "True"
+        assert render_dimension_scalar(False) == "False"
+        assert render_dimension_scalar(True) != render_dimension_scalar(1)
+        assert render_dimension_scalar(False) != render_dimension_scalar(0)
+
+    def test_literal_numeric_looking_text_stays_literal(self) -> None:
+        """Text is not a number: ``"1.0"`` must not become ``"1"``.
+
+        A text column holding ``"001"`` or ``"1e3"`` is a different category
+        from the numbers those spellings could denote, and collapsing them
+        would merge two source categories.
+        """
+        for literal in ("1.0", "001", "1e3", "1", "-2.5", "True", ""):
+            assert render_dimension_scalar(literal) == literal
+
+    def test_none_is_the_null_identity(self) -> None:
+        """``None`` stays ``None``: a real JSON null, distinct from ``""``."""
+        assert render_dimension_scalar(None) is None
+
+    def test_non_numeric_scalars_are_returned_unchanged(self) -> None:
+        """The renderer owns numbers only; a date is handed back untouched.
+
+        The write path keeps its own ``isoformat()`` arm for date/datetime and
+        its ``str()`` fallback for anything else, so the renderer must not
+        coerce those.
+        """
+        moment = dt.datetime(2024, 1, 1, 12, 30, 0)
+        assert render_dimension_scalar(moment) is moment
+        assert render_dimension_scalar(dt.date(2024, 1, 1)) == dt.date(
+            2024, 1, 1
+        )
+
+
 class TestDimsCanonicalisation:
     """DP-003: one category is one row -- the ``dims`` identity canonicalisation.
 
@@ -364,11 +546,19 @@ class TestDimsCanonicalisation:
     ``{"region": 1}`` when it inferred ``Int64``. Different text, no conflict
     match, a second row for one category, every chart total doubled.
 
-    The rule (ruling ``D-05-E``): every scalar dimension value is stored as its
-    ``str()``. It is applied at the storage layer -- ``_canonicalize_dims`` --
-    because the conflict target is evaluated by PostgreSQL on the bytes about to
-    be inserted, so that is the only placement where the index key and the
-    stored value are provably identical for all three write surfaces.
+    The rule (ruling ``D-05-E``, refined by ``DP-205``): every scalar dimension
+    value is stored as its canonical text spelling, produced by the shared
+    renderer :func:`mkobi.utils.dimension_identity.render_dimension_scalar` --
+    the same one the read path applies to a filter value, so an equal ``int``
+    and ``float`` (``1`` and ``1.0``) is one identity on both sides. It is
+    applied at the storage layer -- ``_canonicalize_dims`` -- because the
+    conflict target is evaluated by PostgreSQL on the bytes about to be
+    inserted, so that is the only placement where the index key and the stored
+    value are provably identical for all three write surfaces.
+
+    Stored identities that were written under an older spelling are not
+    repaired here; the legacy inventory and the per-dashboard rebuild are the
+    operational task 266, and the rebuild itself is exercised below.
 
     ``metrics`` are deliberately NOT canonicalised: numbers there are the data.
     """
@@ -378,31 +568,12 @@ class TestDimsCanonicalisation:
         async_db_session: AsyncSession, name: str
     ) -> tuple[object, object]:
         """Create a dashboard + graph pair; the graph is required by the FK."""
-        dashboard = await DashboardRepository().create(
-            db=async_db_session,
-            name=name,
-            description="dims canonicalisation",
-        )
-        graph = await GraphRepository().create(
-            db=async_db_session,
-            dashboard_id=dashboard.id,
-            name=f"{name}_graph",
-            type=GraphType.TABLE,
-            config={},
-            dimensions=["region"],
-            metrics=["revenue"],
-        )
-        await async_db_session.commit()
-        return dashboard, graph
+        return await _create_dim_graph(async_db_session, name)
 
     @staticmethod
     def _agg(graph_id: object, dims: dict, metrics: dict | None = None) -> dict:
         """Build a hand-built aggregate dict, bypassing the service."""
-        return {
-            "graph_id": graph_id,
-            "dims": dims,
-            "metrics": metrics or {"revenue_sum": 1},
-        }
+        return _build_aggregate(graph_id, dims, metrics)
 
     async def _stored_dims(
         self, async_db_session: AsyncSession, dashboard_id: object
@@ -477,8 +648,9 @@ class TestDimsCanonicalisation:
     ) -> None:
         """A stored row is readable by ``get_by_graph_id`` with an int filter.
 
-        The read path compares ``dims[key].astext == str(value)``; storing the
-        string keeps that comparison true for a native int filter, which is the
+        The read path renders the filter value through the shared rule and
+        compares ``dims[key].astext`` with the result; storing the canonical
+        text keeps that comparison true for a native int filter, which is the
         frontend range-slider case.
         """
         dashboard, graph = await self._make_graph(async_db_session, "dims_int_filter")
@@ -559,26 +731,36 @@ class TestDimsCanonicalisation:
     async def test_float_values_are_readable(
         self, manager: StorageManager, async_db_session: AsyncSession
     ) -> None:
-        """``1e-07`` and ``1e+22`` written after the change ARE readable.
+        """Every float dim is readable under the renderer's own spelling.
 
-        Both fail today: a ``Float64`` dim holding ``1e-07`` renders through
-        ``numeric`` as ``0.0000001``, which is not ``str(1e-07) == '1e-07'``.
-        Storing the value as a JSON string fixes it because ``->>`` on a JSON
-        string returns the string unchanged.
+        ``1e-07`` and ``1e+22`` fail without a stored string: a ``Float64`` dim
+        renders through ``numeric`` as ``0.0000001`` / an expanded ``1e+22``,
+        which is not the spelling a reader can reproduce from the value.
+        Storing the rendered string fixes it because ``->>`` on a JSON string
+        returns the string unchanged.
+
+        The integral floats are the DP-205 extension: ``5.0`` stores as ``"5"``
+        -- the identity an ``Int64`` holding ``5`` produces -- so a later append
+        of the integer merges instead of adding a row, and the integer filter
+        reads it back. The expected spelling is derived from the shared
+        renderer, so this table and the read path cannot drift apart.
         """
         dashboard, graph = await self._make_graph(async_db_session, "dims_float")
         repo = AggregatedDataRepository()
+        values = (1e-07, 1e22, 5.0, -3.0)
 
         await manager.save_aggregates(
             dashboard_id=dashboard.id,
-            aggregates=[
-                self._agg(graph.id, {"region": 1e-07}),
-                self._agg(graph.id, {"region": 1e22}),
-            ],
+            aggregates=[self._agg(graph.id, {"region": value}) for value in values],
             clear_old=True,
         )
 
-        for value in (1e-07, 1e22):
+        stored = await self._stored_dims(async_db_session, dashboard.id)
+        assert {d["region"] for d in stored} == {
+            render_dimension_scalar(value) for value in values
+        }
+
+        for value in values:
             rows = await repo.get_by_graph_id(
                 graph_id=graph.id,
                 db=async_db_session,
@@ -586,7 +768,26 @@ class TestDimsCanonicalisation:
                 filters={"region": value},
             )
             assert len(rows) == 1
-            assert rows[0].dims["region"] == str(value)
+            assert rows[0].dims["region"] == render_dimension_scalar(value)
+
+        # ``5`` and ``5.0`` are one identity: the append merges, and the same
+        # row is readable by an integer filter.
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": 5})],
+            clear_old=False,
+        )
+        stored = await self._stored_dims(async_db_session, dashboard.id)
+        assert len(stored) == len(values)
+
+        integer_rows = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": 5},
+        )
+        assert len(integer_rows) == 1
+        assert integer_rows[0].dims["region"] == "5"
 
     # --- 6. Key-order independence (regression guard) ------------------------
 
@@ -646,17 +847,23 @@ class TestDimsCanonicalisation:
     async def test_full_matrix_round_trip_stored_value_and_read_back(
         self, manager: StorageManager, async_db_session: AsyncSession
     ) -> None:
-        """Every scalar type stores its canonical form and reads back as str.
+        """Every scalar type stores its canonical form and reads it back.
 
         The first half catches a rule that changed; the second catches a
-        regression to native types. ``None`` canonicalises to a real JSON
-        ``null`` (not ``""`` and not ``str(None) == "None"``): since DP-103 a
-        missing dimension value is a distinct identity from the empty string, so
-        it is no longer readable by any ``astext == str(value)`` filter and the
-        read-back half is skipped for it. The read-back half covers the scalars
-        whose canonical form equals ``str(value)`` (numbers, booleans, strings);
-        a date/datetime canonicalises through ``isoformat()`` and its own
-        ``T``-separator test covers it.
+        regression to native types. The expected stored spelling comes from the
+        same two rules the write path applies: ``isoformat()`` for a
+        date/datetime (keeping the ``T``) and
+        :func:`render_dimension_scalar` for a number, a boolean, text and
+        ``None`` -- so an integer-valued float and an int are one spelling
+        (``2.5`` stays ``"2.5"``, ``5`` stays ``"5"``, ``True`` stays
+        ``"True"``).
+
+        ``None`` canonicalises to a real JSON ``null`` (not ``""`` and not
+        ``str(None) == "None"``): since DP-103 a missing dimension value is a
+        distinct identity from the empty string, so it is read back through the
+        null arm rather than by text equality. A date/datetime has its own
+        ``T``-separator test; the read-back half covers the scalars whose stored
+        text a filter reproduces.
         """
         dashboard, graph = await self._make_graph(async_db_session, "dims_matrix")
         repo = AggregatedDataRepository()
@@ -664,6 +871,7 @@ class TestDimsCanonicalisation:
             ("utf8", "5"),
             ("int64", 5),
             ("float64", 2.5),
+            ("integral_float", 5.0),
             ("boolean", True),
             ("none", None),
             ("date", dt.date(2024, 1, 1)),
@@ -671,15 +879,11 @@ class TestDimsCanonicalisation:
         ]
 
         for key, value in matrix:
-            if value is None:
-                expected = None
-            elif isinstance(value, (int, float, bool)):
-                expected = str(value)
-            elif hasattr(value, "isoformat"):
+            if hasattr(value, "isoformat"):
                 # date/datetime canonicalise through isoformat(), keeping the T.
                 expected = str(value.isoformat())
             else:
-                expected = str(value)
+                expected = render_dimension_scalar(value)
 
             await manager.save_aggregates(
                 dashboard_id=dashboard.id,
@@ -701,8 +905,8 @@ class TestDimsCanonicalisation:
                 assert result.scalar_one() == "null"
                 continue
 
-            # For every scalar except date/datetime the read path's
-            # ``astext == str(value)`` comparison selects the stored string.
+            # For every scalar except date/datetime the read path renders the
+            # filter value through the same rule, so it selects the stored text.
             if isinstance(value, (dt.date, dt.datetime)):
                 continue
 
@@ -714,6 +918,7 @@ class TestDimsCanonicalisation:
             )
             assert len(rows) == 1
             assert isinstance(rows[0].dims[key], str)
+            assert rows[0].dims[key] == expected
 
     # --- The tripwire --------------------------------------------------------
 
@@ -985,6 +1190,59 @@ class TestDimsCanonicalisation:
         assert isinstance(excinfo.value.orig.__cause__, CardinalityViolationError)
         assert "cannot affect row a second time" in str(excinfo.value)
 
+    async def test_mixed_numeric_spellings_in_one_batch_raise(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """DP-205: two spellings of ONE numeric value in one batch stay loud.
+
+        Before the rule, ``1`` and ``1.0`` were two identities and a batch
+        holding both wrote two rows. Now they render to the same identity, so
+        the batch violates the unique index (:class:`IntegrityError`). The
+        APPEND arm is its own test below, where ``ON CONFLICT DO UPDATE`` makes
+        the same batch hit one row twice. Silence here would mean two spellings
+        of one category were stored as two chart rows again.
+        """
+        dashboard, graph = await self._make_graph(
+            async_db_session, "dp205_loud_mixed_spelling"
+        )
+        duplicated = [
+            self._agg(graph.id, {"region": 1}, {"revenue_sum": 1}),
+            self._agg(graph.id, {"region": 1.0}, {"revenue_sum": 2}),
+        ]
+
+        with pytest.raises(IntegrityError):
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=duplicated,
+                clear_old=True,
+            )
+
+    async def test_mixed_numeric_spellings_in_one_append_batch_raise(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """The APPEND arm of the same collision: one row cannot be hit twice.
+
+        ``ON CONFLICT DO UPDATE`` cannot affect the same row twice within one
+        statement, so asyncpg raises ``CardinalityViolationError`` and
+        SQLAlchemy surfaces it as :class:`DBAPIError` with that error chained.
+        """
+        dashboard, graph = await self._make_graph(
+            async_db_session, "dp205_loud_mixed_spelling_append"
+        )
+        duplicated = [
+            self._agg(graph.id, {"region": 1}, {"revenue_sum": 1}),
+            self._agg(graph.id, {"region": 1.0}, {"revenue_sum": 2}),
+        ]
+
+        with pytest.raises(DBAPIError) as excinfo:
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=duplicated,
+                clear_old=False,
+            )
+        assert isinstance(excinfo.value.orig.__cause__, CardinalityViolationError)
+        assert "cannot affect row a second time" in str(excinfo.value)
+
     async def test_read_path_returns_each_groups_own_values(
         self, manager: StorageManager, async_db_session: AsyncSession
     ) -> None:
@@ -1019,10 +1277,10 @@ class TestDimsCanonicalisation:
         assert empty_rows[0].dims["region"] == ""
         assert empty_rows[0].metrics == {"revenue_sum": 999}
 
-        # The "missing" filter: ``None`` is rendered to ``str(None) == "None"``
-        # by the scalar arm, which the null arm's ``is_(None)`` then matches --
-        # no stored row is literally the string "None", so this selects only the
-        # JSON-null row.
+        # The "missing" filter: ``None`` renders to the null identity, so the
+        # null arm's ``is_(None)`` is the ONLY predicate -- there is no
+        # ``str(None) == "None"`` text comparison to accidentally match a stored
+        # literal "None" (DP-205).
         null_rows = await repo.get_by_graph_id(
             graph_id=graph.id,
             db=async_db_session,
@@ -1109,6 +1367,339 @@ class TestDimsCanonicalisation:
         stored = await self._stored_dims(async_db_session, dashboard.id)
         assert len(stored) == 1
         assert stored[0] == {"category": "A", "region": None}
+
+
+class TestDimensionIdentityReadBack:
+    """DP-205: a filter reads back exactly the identity the writer stored.
+
+    Every case writes one boundary value through the real write path and then
+    reads it back twice through ``get_by_graph_id``: once with the native
+    number, once with the canonical option string a chart's filter list would
+    offer. Both spellings must select the same single row, because that is the
+    symmetry the defect broke -- the writer stored one spelling and the reader
+    compared ``str(value)``.
+    """
+
+    # ``(key, native value, stored spelling)`` -- the spelling is pinned here,
+    # not derived, so a change to the renderer's contract fails this table.
+    BOUNDARY_CASES: tuple[tuple[str, object, str], ...] = (
+        ("one", 1, "1"),
+        ("one_float", 1.0, "1"),
+        ("zero", 0, "0"),
+        ("zero_float", 0.0, "0"),
+        ("negative_zero", -0.0, "0"),
+        ("integral_float", 5.0, "5"),
+        ("at_limit", 2**53, "9007199254740992"),
+        ("at_limit_float", float(2**53), "9007199254740992"),
+        ("above_limit", 2**53 + 1, "9007199254740993"),
+        ("above_limit_float", float(2**53 + 2), "9007199254740994.0"),
+        ("tiny", 1e-07, "1e-07"),
+        ("huge", 1e22, "1e+22"),
+        ("fraction", 2.5, "2.5"),
+        ("flag_true", True, "True"),
+        ("flag_false", False, "False"),
+        ("literal_one_zero", "1.0", "1.0"),
+        ("literal_leading_zero", "001", "001"),
+        ("literal_scientific", "1e3", "1e3"),
+        ("literal_one", "1", "1"),
+    )
+
+    @staticmethod
+    async def _stored_dims(
+        async_db_session: AsyncSession, dashboard_id: object
+    ) -> list[dict]:
+        """Return ``dims`` for a dashboard in stored id order."""
+        result = await async_db_session.execute(
+            select(AggregatedData.dims)
+            .where(AggregatedData.dashboard_id == dashboard_id)
+            .order_by(AggregatedData.id)
+        )
+        return list(result.scalars().all())
+
+    async def test_every_boundary_identity_reads_back_from_native_and_text(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """Each boundary value stores its pinned spelling and reads back twice.
+
+        The read-back is the point: it proves the read predicate renders a
+        filter value exactly as the writer rendered the dimension, at the
+        signed-zero, integral-float, ``2**53`` and ``1e+22`` edges as well as
+        for plain integers. The literal text cases prove the other half of the
+        rule -- ``"1.0"``, ``"001"`` and ``"1e3"`` are categories of their own
+        and are neither merged with each other nor with a number.
+        """
+        dashboard, graph = await _create_dim_graph(
+            async_db_session, "dp205_boundaries"
+        )
+        repo = AggregatedDataRepository()
+
+        for key, native, stored_text in self.BOUNDARY_CASES:
+            assert render_dimension_scalar(native) == stored_text
+
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=[_build_aggregate(graph.id, {key: native})],
+                clear_old=True,
+            )
+            stored = await self._stored_dims(async_db_session, dashboard.id)
+            assert stored[0][key] == stored_text
+
+            for filter_value in (native, stored_text):
+                rows = await repo.get_by_graph_id(
+                    graph_id=graph.id,
+                    db=async_db_session,
+                    dashboard_id=dashboard.id,
+                    filters={key: filter_value},
+                )
+                assert len(rows) == 1, (key, filter_value)
+                assert rows[0].dims[key] == stored_text
+
+    async def test_non_finite_identity_reads_back_through_the_null_arm(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A non-finite float stores the null identity and reads back as it.
+
+        ``nan``/``inf`` are not categories, so both the write path and the read
+        path resolve them to ``None``; the filter is the null arm, not a text
+        comparison against ``"nan"``.
+        """
+        dashboard, graph = await _create_dim_graph(
+            async_db_session, "dp205_non_finite"
+        )
+        repo = AggregatedDataRepository()
+
+        for value in (float("nan"), float("inf"), float("-inf")):
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=[_build_aggregate(graph.id, {"region": value})],
+                clear_old=True,
+            )
+            stored = await self._stored_dims(async_db_session, dashboard.id)
+            assert stored[0]["region"] is None
+
+            rows = await repo.get_by_graph_id(
+                graph_id=graph.id,
+                db=async_db_session,
+                dashboard_id=dashboard.id,
+                filters={"region": value},
+            )
+            assert len(rows) == 1
+            assert rows[0].dims["region"] is None
+
+    async def test_scalar_none_filter_does_not_match_stored_none_text(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A null filter selects the null row only, never the text ``"None"``.
+
+        The previous scalar arm compared ``astext == str(None)`` before testing
+        for null, so a stored literal ``"None"`` matched a "missing" filter.
+        The null arm is now the only predicate for a value that renders to
+        ``None``.
+        """
+        dashboard, graph = await _create_dim_graph(
+            async_db_session, "dp205_null_only_arm"
+        )
+        repo = AggregatedDataRepository()
+
+        for value in (None, "None"):
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=[_build_aggregate(graph.id, {"region": value})],
+                clear_old=False,
+            )
+
+        stored = await self._stored_dims(async_db_session, dashboard.id)
+        assert {d["region"] for d in stored} == {None, "None"}
+
+        rows = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": None},
+        )
+        assert len(rows) == 1
+        assert rows[0].dims["region"] is None
+
+        text_rows = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": "None"},
+        )
+        assert len(text_rows) == 1
+        assert text_rows[0].dims["region"] == "None"
+
+    async def test_list_membership_renders_each_item(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """A list filter renders every member, including ``[None]`` and ``[""]``.
+
+        The multiselect form must agree with the scalar form on the same
+        dimension: a numeric member matches the canonical identity, a ``None``
+        member adds the null arm, and ``""`` stays a concrete identity that
+        matches only the empty-string row. All three read entry points funnel
+        through the same predicate, so ``count_by_graph_id`` and the bounded
+        read agree with the unbounded one.
+        """
+        dashboard, graph = await _create_dim_graph(
+            async_db_session, "dp205_list_membership"
+        )
+        repo = AggregatedDataRepository()
+
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                _build_aggregate(graph.id, {"region": 1}),
+                _build_aggregate(graph.id, {"region": 2.0}),
+                _build_aggregate(graph.id, {"region": None}),
+                _build_aggregate(graph.id, {"region": ""}),
+            ],
+            clear_old=True,
+        )
+
+        async def stored_values(filters: dict) -> list:
+            rows = await repo.get_by_graph_id(
+                graph_id=graph.id,
+                db=async_db_session,
+                dashboard_id=dashboard.id,
+                filters=filters,
+            )
+            return sorted(
+                (row.dims["region"] for row in rows),
+                key=lambda value: (value is not None, value or ""),
+            )
+
+        # Mixed spellings of the same numeric identities: both rows, once each.
+        assert await stored_values({"region": [1, 2.0]}) == ["1", "2"]
+        assert await stored_values({"region": [2.0]}) == ["2"]
+        assert await stored_values({"region": [1]}) == ["1"]
+
+        # ``[None]`` selects the null arm only -- not ``""``.
+        assert await stored_values({"region": [None]}) == [None]
+
+        # A concrete member and a ``None`` member combine: null arm OR text.
+        assert await stored_values({"region": [None, 1]}) == [None, "1"]
+
+        # ``[""]`` is a concrete identity, distinct from the null identity.
+        assert await stored_values({"region": [""]}) == [""]
+
+        # The bounded read and the count agree with the same predicate.
+        limited = await repo.get_by_graph_id_limited(
+            graph_id=graph.id,
+            db=async_db_session,
+            max_rows=10,
+            dashboard_id=dashboard.id,
+            filters={"region": [None, 1]},
+        )
+        assert len(limited) == 2
+        count = await repo.count_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": [None, 1]},
+        )
+        assert count == 2
+
+    async def test_overwrite_rebuild_from_mixed_spellings_matches_a_clean_upload(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """The documented repair -- one overwrite from complete inputs -- is exact.
+
+        The legacy fixture is what task 266 inventories: rows whose dimension
+        text was written under an older spelling, so one category is split into
+        ``"1"`` and ``"1.0"`` and its measure is counted twice. Both the seed and
+        the rebuild run inside one transaction (the overwrite path deletes then
+        inserts in the caller's transaction), so the dashboard never exposes a
+        half-rebuilt state. After the rebuild the rows and measures must equal a
+        clean full upload of the same authoritative input.
+        """
+        # Authoritative input: one measure per region, in native numeric form.
+        source = ((1.0, 30.0), (2.0, 12.0), (3.0, 7.0))
+
+        clean_dashboard, clean_graph = await _create_dim_graph(
+            async_db_session, "dp205_rebuild_clean"
+        )
+        await manager.save_aggregates(
+            dashboard_id=clean_dashboard.id,
+            aggregates=[
+                _build_aggregate(
+                    graph_id=clean_graph.id,
+                    dims={"region": region},
+                    metrics={"revenue_sum": revenue},
+                )
+                for region, revenue in source
+            ],
+            clear_old=True,
+        )
+
+        legacy_dashboard, legacy_graph = await _create_dim_graph(
+            async_db_session, "dp205_rebuild_legacy"
+        )
+        # The seed and the rebuild below share the caller's one open
+        # transaction -- the transaction ``_bulk_insert`` deletes and re-inserts
+        # in -- so the dashboard never exposes a half-rebuilt state, and the
+        # assertions read exactly what a commit publishes.
+        #
+        # Legacy rows as they were stored before the rule: two spellings for
+        # region 1, so the chart total for it was doubled. Inserted through the
+        # table itself so the mixed text reaches the store unchanged.
+        for region_text, revenue in (
+            ("1", 10.0),
+            ("1.0", 20.0),
+            ("2", 12.0),
+            ("3.0", 7.0),
+        ):
+            await async_db_session.execute(
+                AggregatedData.__table__.insert().values(
+                    dashboard_id=legacy_dashboard.id,
+                    graph_id=legacy_graph.id,
+                    dims={"region": region_text},
+                    metrics={"revenue_sum": revenue},
+                )
+            )
+
+        # The fixture really is mixed and really is double-counted.
+        legacy_rows = await _read_graph_rows(
+            async_db_session, legacy_dashboard.id, legacy_graph.id
+        )
+        assert {row.dims["region"] for row in legacy_rows} == {
+            "1",
+            "1.0",
+            "2",
+            "3.0",
+        }
+        double_counted = sum(
+            row.metrics["revenue_sum"]
+            for row in legacy_rows
+            if row.dims["region"] in {"1", "1.0"}
+        )
+        assert double_counted == 30.0
+
+        # The repair: one overwrite from the same complete source.
+        await manager.save_aggregates(
+            dashboard_id=legacy_dashboard.id,
+            aggregates=[
+                _build_aggregate(
+                    graph_id=legacy_graph.id,
+                    dims={"region": region},
+                    metrics={"revenue_sum": revenue},
+                )
+                for region, revenue in source
+            ],
+            clear_old=True,
+        )
+
+        rebuilt_rows = await _read_graph_rows(
+            async_db_session, legacy_dashboard.id, legacy_graph.id
+        )
+        clean_rows = await _read_graph_rows(
+            async_db_session, clean_dashboard.id, clean_graph.id
+        )
+        assert _region_measures(rebuilt_rows) == _region_measures(clean_rows)
+        assert {row.dims["region"] for row in rebuilt_rows} == {"1", "2", "3"}
+
+        await async_db_session.commit()
+
 
 class TestDistinctDimValues:
     """DP-109: the bounded DISTINCT read behind the APPEND filter-value rebuild.

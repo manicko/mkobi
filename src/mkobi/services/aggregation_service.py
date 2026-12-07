@@ -66,10 +66,15 @@ def _coerce_dim_value(value: Any) -> str | int | float | bool | None:
     Native scalars are preserved **here** because this layer builds the
     aggregate record; the stored-row identity is enforced one layer down, in
     ``data/storage/manager.py::_canonicalize_dims``, which maps every scalar
-    dimension value to its canonical stored form at the write path. This
-    function is deliberately kept separate from that one -- the layering is
-    intentional, so the coercion rule is NOT extracted into a shared helper.
-    Chart order does NOT depend on these native types: it is set upstream by
+    dimension value to its canonical stored form at the write path. That
+    canonical form is the shared rule in
+    ``utils/dimension_identity.py::render_dimension_scalar`` -- the same
+    function the read path applies to a filter value (DP-205) -- and this
+    function deliberately does **not** apply it: rendering here would replace
+    the native number the aggregate record is built from with text, and the
+    storage layer stays the only placement where the rendered value and the
+    ``((dims)::text)`` conflict target are provably identical. Chart order does
+    NOT depend on these native types: it is set upstream by
     :meth:`_apply_chart_sorting` on the Polars frame, before coercion, and no
     frontend code sorts on a dim value.
     """

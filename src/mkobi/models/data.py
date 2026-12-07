@@ -527,10 +527,17 @@ FilterValue = str | int | float | bool | list[str]
 class AggregatedFiltersRequest(BaseModel):
     """Validated ``filters`` payload for the aggregated data endpoint.
 
-    Keys are dimension names compared with ``->>`` equality; values are coerced
-    to text by the repository. Four bounds apply (``PRF-5``): a maximum key
-    count, a maximum key-name length, a maximum value length, and a maximum
-    serialised payload size. See ``MAX_FILTER_*`` for the derivation.
+    Keys are dimension names compared with ``->>`` equality. Values are **not**
+    uniformly coerced to text: a numeric value (``int``, ``float``, ``bool``)
+    renders to its canonical stored spelling by the shared rule
+    ``utils/dimension_identity.py::render_dimension_scalar`` -- the same rule
+    the write path stores with -- so ``1`` and ``1.0`` both address the one
+    identity the writer produced, while a literal string (``"1.0"``, ``"001"``,
+    ``"1e3"``) stays literal and addresses the row stored under that exact text.
+    ``None`` and a non-finite float address the null identity. Four bounds apply
+    (``PRF-5``): a maximum key count, a maximum key-name length, a maximum value
+    length, and a maximum serialised payload size. See ``MAX_FILTER_*`` for the
+    derivation.
 
     A ``list[str]`` value here means **"a list was supplied"**, not "a
     multiselect was meant" -- this model decides shape only. Which declared

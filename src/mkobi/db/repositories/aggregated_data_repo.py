@@ -32,6 +32,15 @@ covered by an explicit test
 (``tests/test_repositories.py::TestAggregatedDataReadOrder::test_append_mode_upsert_keeps_stale_id_order``)
 that makes the divergence visible, so phase 14 has a test that tells it when
 the behaviour changed.
+
+Filter identity
+---------------
+``_graph_filter_conditions`` renders every filter value through
+:func:`mkobi.utils.dimension_identity.render_dimension_scalar` -- the same
+function the write path canonicalises a dimension with -- so a filter spelled
+``1``, ``1.0`` or ``"1"`` matches the one identity that was stored (DP-205).
+A value that renders to ``None`` (``None`` itself, or a non-finite float)
+addresses the JSON-null identity through the null arm.
 """
 
 import logging
@@ -47,9 +56,36 @@ from sqlalchemy.orm import load_only, noload
 from mkobi.db.models import aggregated_data as aggregated_data_model
 from mkobi.interfaces.repository_interfaces import IAggregatedDataRepository
 from mkobi.models.enums import ErrorCode
+from mkobi.utils.dimension_identity import render_dimension_scalar
 from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
+
+
+def _render_filter_value(value: Any) -> str | None:
+    """Render one filter value to the stored dimension identity's spelling.
+
+    Delegates the numeric and null arms to
+    :func:`mkobi.utils.dimension_identity.render_dimension_scalar` -- the same
+    function the write path uses (DP-205) -- so a filter spelled ``1``, ``1.0``
+    or ``"1"`` matches the single identity that was stored, and ``None`` or a
+    non-finite float addresses the null identity.
+
+    A non-numeric object (anything the renderer returns unchanged) falls back to
+    ``str()``, which is the read path's only rule for values that are not
+    numbers. An empty string stays the empty string: it is a concrete identity,
+    distinct from ``None``.
+
+    Args:
+        value: One scalar filter value from the request.
+
+    Returns:
+        The stored spelling to compare against, or ``None`` for the null identity.
+    """
+    rendered = render_dimension_scalar(value)
+    if rendered is None or isinstance(rendered, str):
+        return rendered
+    return str(rendered)
 
 
 def _response_columns_only() -> list[Any]:
@@ -209,25 +245,36 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         same predicates, so the reported total can never disagree with the rows
         the same request is allowed to return.
 
+        Every filter value is rendered **first**, through the same
+        :func:`mkobi.utils.dimension_identity.render_dimension_scalar` the write
+        path uses (DP-205), and only then matched. Without that, a filter
+        spelled ``1`` or ``1.0`` would look for ``"1"`` / ``"1.0"`` while the
+        writer stored the single canonical spelling and the read would silently
+        return nothing.
+
         A ``list`` value produces a membership predicate over the **same**
         ``->>`` operator the scalar branch uses, so a ``select`` and a
-        ``multiselect`` over one dimension can never disagree. An empty list is
-        treated as no constraint (an empty multi-select expresses no
-        constraint); ``in_([])`` would compile to an always-false predicate and
-        blank every chart with no visible cause. The ``->>`` form leaves
-        ``idx_aggregated_data_dims_gin`` unreached, and the read continues to be
-        served by ``idx_aggregated_data_dashboard_graph``.
+        ``multiselect`` over one dimension can never disagree; each item is
+        rendered by that same rule. An empty list is treated as no constraint
+        (an empty multi-select expresses no constraint); ``in_([])`` would
+        compile to an always-false predicate and blank every chart with no
+        visible cause. The ``->>`` form leaves ``idx_aggregated_data_dims_gin``
+        unreached, and the read continues to be served by
+        ``idx_aggregated_data_dashboard_graph``.
 
         Each predicate carries a **null arm** when the filter selects the
-        "missing" category (``None`` in the scalar case, ``None`` in the list):
-        ``->>`` on a JSON ``null`` yields SQL ``NULL``, and ``NULL = x`` /
-        ``NULL IN (...)`` never match, so a filter for the missing category
-        would otherwise silently drop every null-identity row (DP-103).
-        ``dims[key].astext.is_(None)`` selects the JSON-null rows. The arm is
-        added **only** for a ``None`` value: a filter for a concrete value --
-        including the empty string ``""`` -- must match exactly that value and
-        not the null identity, so ``""`` and ``null`` stay distinct on the read
-        path too.
+        "missing" category: ``->>`` on a JSON ``null`` yields SQL ``NULL``, and
+        ``NULL = x`` / ``NULL IN (...)`` never match, so a filter for the missing
+        category would otherwise silently drop every null-identity row (DP-103).
+        ``dims[key].astext.is_(None)`` selects the JSON-null rows. The null arm
+        is selected by a filter value that **renders** to ``None`` -- ``None``
+        itself and a non-finite float, which share that identity -- in the
+        scalar case as the only predicate and in the list case alongside the
+        rendered concrete members. A filter for a concrete value -- including
+        the empty string ``""`` -- must match exactly that value and not the
+        null identity, so ``""`` and ``null`` stay distinct on the read path
+        too, and a stored text ``"None"`` is no longer mistaken for the missing
+        category.
 
         Args:
             graph_id: Graph identifier (UUID).
@@ -250,15 +297,23 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 if isinstance(value, list):
                     if not value:
                         continue
-                    predicate = value_expr.in_(value)
-                    if any(item is None for item in value):
+                    rendered = [_render_filter_value(item) for item in value]
+                    concrete = [item for item in rendered if item is not None]
+                    selects_null = len(concrete) < len(rendered)
+                    if not concrete:
+                        # Every member renders to the null identity.
+                        conditions.append(value_expr.is_(None))
+                        continue
+                    predicate = value_expr.in_(concrete)
+                    if selects_null:
                         predicate = or_(predicate, value_expr.is_(None))
                     conditions.append(predicate)
                 else:
-                    predicate = value_expr == str(value)
-                    if value is None:
-                        predicate = or_(predicate, value_expr.is_(None))
-                    conditions.append(predicate)
+                    rendered_value = _render_filter_value(value)
+                    if rendered_value is None:
+                        conditions.append(value_expr.is_(None))
+                    else:
+                        conditions.append(value_expr == rendered_value)
         return conditions
 
     async def get_by_graph_id(
