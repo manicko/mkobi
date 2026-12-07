@@ -50,8 +50,9 @@ numbered decisions in the planning brief) · **[A]** planning assumption, stated
 
 **Out of scope by decision:** `FilterType.RANGE`, the `filter_type` PostgreSQL label, stored `range`
 rows and every transitional read/UI path (`[D4]`, SPEC row 3.44). Regenerating `enums.md` from code and
-the rendered `CREATE TYPE` set (`[D4]`). Any change to `alembic/env.py` (plan 10 owns it;
-`tests/test_migration_lock.py` pins it; pre-audit §8). Pagination code, the reconciler tick, the worker,
+the rendered `CREATE TYPE` set (`[D4]`). Any `alembic/env.py` change **beyond** the §6/`[D9]`
+transaction-ownership fix — log configuration remains plan 10's
+(`tests/test_migration_lock.py` pins both; pre-audit §8). Pagination code, the reconciler tick, the worker,
 and any repository/service/worker behaviour (pre-audit §8; plans 01/03).
 
 ---
@@ -92,7 +93,8 @@ and any repository/service/worker behaviour (pre-audit §8; plans 01/03).
 - `[A2]` The isolated test stack can hold a 250 000-row `ingestion_batches` seed. Minimum acceptable
   backlog size is 100 000 rows; the measurement artefact must record the achieved count.
 - `[A3]` Plan 10's `alembic/env.py` logging change has not landed in this worktree. If it has, re-run
-  `tests/test_migration_lock.py` before any rehearsal; this plan never edits `env.py`.
+  `tests/test_migration_lock.py` before rehearsing; this plan edits `env.py` only for the `[D9]`
+  transaction-ownership fix.
 - `[A4]` Plans 01/03 have not yet changed `ingestion_batch_repo.py`/the reconciler in this worktree, so the
   parity and measurement baselines describe the current pagination contract (pre-audit R-11).
 - `[A5]` No consumer imports `mkobi.db.init_db`/`drop_db` outside the four hits recorded in the validated
@@ -551,7 +553,7 @@ work, so **both lanes race for `000000000007`** (pre-audit R-2). Rules:
 | 15 | Helper removal | smoke/static | shell + `ruff` | no call sites; import clean; `__all__` updated | B4 |
 | 16 | Startup path | regression | `test_starter.py`, `test_starter_recreate_lock.py` | startup/migrate unchanged | B4 |
 | 17 | Policy source contract | source contract | `test_migration_index_policy.py` | "not expressible" retained; no forbidden target; no fenced concurrent `upgrade()` | B1, B2, B3 |
-| 18 | `env.py` untouched | source contract | `test_migration_lock.py` | lock statements unchanged | B1–B4 |
+| 18 | `env.py` transaction fix present | source contract | `test_migration_lock.py` | `env.py` transaction-ownership fix present; lock SQL, logging, unlock and `finally` unchanged; the acquire→commit→run_sync ordering contract holds | B1–B4 |
 | 19 | Deployment doc contract | source contract | `test_app_role_grants_artefact.py` | three restore-contract strings survive the `deployment.md` edits | B2, B3 |
 | 20 | Drift | integration | `.\Makefile.ps1 migration-check` | "No new upgrade operations detected." | B2, B3, B4 |
 
@@ -560,7 +562,9 @@ work, so **both lanes race for `000000000007`** (pre-audit R-2). Rules:
 ## 10. Bounded residual uncertainty
 
 1. **Plan-04 collision** (§8). The revision id and both head literals are resolved at integration; this
-   plan cannot pre-state them. Mitigation is the gate, not a guess.
+   plan cannot pre-state them. Mitigation is the gate, not a guess. The scatter refusal test no longer
+   hardcodes `000000000007`: it asserts a single-row stamp against a `head`-migrated fixture, so the
+   plan-04 renumber touches only the revision ids, `PINNED_MIGRATION_HEAD` and the `deployment.md` literal.
 2. **`docs/09-database/enums.md` remains incomplete by decision.** The page documents 6 of the 9 live
    PostgreSQL enum types, has no ingestion section, and claims "Total StrEnum classes: 24" against 49
    declared in `src/mkobi/models/enums.py`. `[D4]` scopes this release to the eight `scatter`/`queued`
@@ -597,6 +601,15 @@ work, so **both lanes race for `000000000007`** (pre-audit R-2). Rules:
     untouched; it is a recorded decision, not a defect.
 12. **`000000000004` stays an intentional gap** in every outcome; its reservation is now in-tree, which is
     the whole point of MIG-007.
+13. **`docs/SPEC.md` gains no completed-remediation version row** — a follow-up documentation decision, not
+    a defect. The source plan does not require one, the lane treats rows 3.44/3.48 as do-not-touch, and
+    both are correct as written; if the repository's convention still requires such a row, it is owed at
+    program close, outside this lane.
+14. **The build-cost timings are not self-explanatory.** `.ai/tmp/14-index-measurements.md` records
+    identical `pg_indexes_size` readings for the plain and concurrent builds and a lower concurrent wall
+    time, with no recorded index drop between the two builds. The artefact is raw and plan 11 owns the cost
+    verdict, but plan 11 must re-measure (dropping the plain-built index first) before relying on those
+    timings.
 
 ---
 
@@ -612,7 +625,7 @@ tasks:
     title: "Correct migration documentation and record the reserved revision"
     type: implementation
     executor: implementor
-    status: pending
+    status: done
     priority: high
     depends_on: []
     blocked_by: []
@@ -625,7 +638,7 @@ tasks:
     title: "Add the ingestion paging index revision and move the head"
     type: implementation
     executor: implementor
-    status: pending
+    status: done
     priority: high
     depends_on: ["14a-1"]
     blocked_by: ["14a-1"]
@@ -638,7 +651,7 @@ tasks:
     title: "Refuse the scatter downgrade and document the rollback floor"
     type: implementation
     executor: implementor
-    status: pending
+    status: done
     priority: normal
     depends_on: ["14a-2"]
     blocked_by: ["14a-2"]
@@ -651,7 +664,7 @@ tasks:
     title: "Remove the unused metadata bootstrap helpers"
     type: implementation
     executor: implementor
-    status: pending
+    status: done
     priority: normal
     depends_on: ["14a-3"]
     blocked_by: ["14a-3"]
@@ -708,7 +721,7 @@ Staging rule: explicit paths only (`git add <path>`); never `git add -A` in this
 | Block | Status | Implementor | Commit | Evidence | Notes |
 | --- | --- | --- | --- | --- | --- |
 | B1 — documentation corrections | done | implementor | `docs(db): record the chain derivation and correct stale schema references` (this commit) | 7-file diff; `alembic heads` still `000000000006`; `d4e5f6a7b8c9` zero in `docs/` (only the baseline omission record in `alembic/`); `4479eb53fd4e` zero in `enums.md`; `scatter`/`queued` exactly 4 sites each; `000000000004` in the baseline docstring and policy §2.3; policy §7 `C14-17` gate; `test_migration_index_policy.py` + `test_app_role_grants_artefact.py` 13 passed | must land before B2 (004 reservation) |
-| B2 — MIG-001 index, head, rehearsals, measurements | done | implementor | `feat(db): add the ingestion batch paging index revision` (this commit) | 8 files + this row; pre-authoring `alembic heads` = `000000000007 (head)`; `PINNED_MIGRATION_HEAD` and the `deployment.md` literal both `000000000007`; `.\Makefile.ps1 migration-check` "No new upgrade operations detected."; clean-install `base → 000000000007` stamp 007 with `ix_ingestion_paging` btree `(updated_at, id)`, scratch dropped; previous-head 006→007→006→007 (downgrade drops only the paging index, neighbours intact); populated-guard refusal typed (`PagingIndexRequiresOutOfBandBuild`, exit 1, stamp 006, index absent) while the empty-table path succeeds; `test-select` 312 passed (7 new paging tests); raw measurements `.ai/tmp/14-index-measurements.md` (ignored): sparse 2 000, backlog-heavy 250 000 rows (25 000 recovery / 40 000 cleanup), 16 `EXPLAIN (ANALYZE, BUFFERS)` captures with the Q2/Q4 cursors taken from the middle of a tie inside each query's eligible set (a non-terminal row for recovery, a terminal-unfinished-cleanup row for cleanup; 50 rows per tie), build timings and `pg_indexes_size` before/after | measurement DBs seeded only after the 007 upgrade on an empty table (populated guard silent) |
+| B2 — MIG-001 index, head, rehearsals, measurements | done | implementor | `feat(db): add the ingestion batch paging index revision` (this commit) | 8 files + this row; pre-authoring `alembic heads` = `000000000006 (head)`; authored head `000000000007`; `PINNED_MIGRATION_HEAD` and the `deployment.md` literal both `000000000007`; `.\Makefile.ps1 migration-check` "No new upgrade operations detected."; clean-install `base → 000000000007` stamp 007 with `ix_ingestion_paging` btree `(updated_at, id)`, scratch dropped; previous-head 006→007→006→007 (downgrade drops only the paging index, neighbours intact); populated-guard refusal typed (`PagingIndexRequiresOutOfBandBuild`, exit 1, stamp 006, index absent) while the empty-table path succeeds; `test-select` 312 passed (7 new paging tests); raw measurements `.ai/tmp/14-index-measurements.md` (ignored): sparse 2 000, backlog-heavy 250 000 rows (25 000 recovery / 40 000 cleanup), 16 `EXPLAIN (ANALYZE, BUFFERS)` captures with the Q2/Q4 cursors taken from the middle of a tie inside each query's eligible set (a non-terminal row for recovery, a terminal-unfinished-cleanup row for cleanup; 50 rows per tie), build timings and `pg_indexes_size` before/after | measurement DBs seeded only after the 007 upgrade on an empty table (populated guard silent) |
 | B3 — MIG-003 refusal + rollback floor | done | implementor | `fix(migrations): let Alembic own the migration transaction` (`7341c830`) then `fix(db): refuse the scatter downgrade while scatter graphs exist` (this commit) | env.py commits the advisory-lock acquisition transaction before `run_sync`; new source contract asserts acquire→commit→run_sync, `test_migration_lock.py` + `test_starter.py` 70 passed. T3-1: refused `downgrade base` from `000000000007` exits 1 with `IncompatibleDowngradeRefused` ("graphs holds 1 row(s)… No schema or data was changed"); fingerprint identical before/after — stamp `000000000007`, every `graphs` row, enum labels `bar,line,pie,table,scatter`, the 17-relation public list, all six `ingestion_batches` indexes including `ix_ingestion_paging`. T3-2: bar-only fixture `downgrade base` exits 0, `alembic_version` has zero rows, `graphs`/`dashboards`/`ingestion_batches` and `graph_type` gone. T3-3: AST contract proves `context.is_offline_mode()` returns before lock/probe; `alembic downgrade 000000000001:000000000000 --sql` renders only the `UPDATE alembic_version` statement. Seven-module test selection 44 passed; `migration-check` clean; `alembic heads` still `000000000007`. Policy §9, deployment rollback section and run-guide floor note added. | partial-commit defect found by T3-1 and fixed first (D9) |
 | B4 — MIG-006 helper removal | done | implementor | `refactor(db): remove the unused metadata bootstrap helpers` (this commit) | `rg "init_db|drop_db"` over `src tests docs docker alembic .github Makefile.ps1` = zero hits (was 6: two defs, import, two `__all__` entries); `rg "\bBase\b" src/mkobi/db/session.py` = zero (the `from mkobi.db.base import Base` import removed; `BaseException` builtin untouched); `ruff check src/mkobi/db/session.py src/mkobi/db/__init__.py` clean; `import mkobi.db` → `['DatabaseStarter', 'DatabaseStarterConfig', 'get_async_engine', 'get_session', 'run_dev_seeders']`; `test-select tests/test_starter.py tests/test_starter_recreate_lock.py tests/dashboard_packages/test_batch_migration.py -q` 77 passed; `migration-check` "No new upgrade operations detected."; `alembic heads` still `000000000007 (head)` | no caller found beyond the removed exports; 2 files + this row |
 | Integration gate | pending | — | — | — | resolve plan-04 head collision; pin == merged head |
