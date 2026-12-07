@@ -110,6 +110,8 @@ One classification, `classifyIdentityFailure` (`shared/auth/identityFailure.ts`)
 
 This is what keeps an outage from looking like a sign-out: an unreadable revocation store answers `503`, which is transient, so no open SPA is mass-redirected to the login screen.
 
+A `403 PERMISSION_DENIED` reaches the transient arm as well, and it cannot loop on the identity read because `/auth/me`, `/auth/refresh`, `/auth/logout` and `/auth/change-password` are exactly the server's `_PASSWORD_CHANGE_EXEMPT_PATHS`.
+
 ### Axios Interceptors
 
 **Request interceptor** (`shared/api/axiosInstance.ts`):

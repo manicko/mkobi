@@ -233,6 +233,8 @@ The identity query, the manual profile read and the refresh interceptor share on
 | Terminal | `AUTHENTICATION_FAILED`, `TOKEN_REVOKED`, `INVALID_TOKEN`, or any `401` that carried no recognised code | the **current** session ends: its credential is removed, its identity cache publishes the signed-out state, and the route guard sends the visitor to `/login` |
 | Transient | no response (transport fault, timeout, cancellation), `RATE_LIMIT_EXCEEDED`, `SERVICE_UNAVAILABLE`, or any other status | the session authority and the cached identity are kept, so the surface can retry in place |
 
+A `403 PERMISSION_DENIED` reaches the transient arm as well, and it cannot loop on the identity read because `/auth/me`, `/auth/refresh`, `/auth/logout` and `/auth/change-password` are exactly the server's `_PASSWORD_CHANGE_EXEMPT_PATHS`.
+
 Only the session that was refused ends. A late answer from any other revision is dropped as superseded rather than published or cleared.
 
 ### A Store Outage Is Not an Expiration
