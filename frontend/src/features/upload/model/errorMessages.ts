@@ -18,6 +18,8 @@ export const uploadErrorMessages: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.FILE_PROCESSING_ERROR]: 'File processing error. Please check the data format.',
   [ErrorCode.PROCESSING_FAILED]: 'Failed to process file. Please contact the administrator.',
   [ErrorCode.PROCESSING_IN_PROGRESS]: 'File is already being processed. Please wait for completion.',
+  [ErrorCode.UPLOAD_STORAGE_UNAVAILABLE]:
+    'Server storage is temporarily unavailable. Wait a moment, then retry the upload.',
 }
 
 /**

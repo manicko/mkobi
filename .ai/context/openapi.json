@@ -2979,6 +2979,7 @@
           "FILE_TOO_LARGE",
           "INVALID_FILE_TYPE",
           "FILE_PROCESSING_ERROR",
+          "UPLOAD_STORAGE_UNAVAILABLE",
           "EMAIL_ALREADY_EXISTS",
           "FILTER_ALREADY_BOUND",
           "DUPLICATE_RESOURCE",
@@ -5607,7 +5608,7 @@
       },
       "ProcessingSettingsModel": {
         "additionalProperties": false,
-        "description": "Pydantic model for processing settings.\n\nThe single, strict settings boundary. It declares all **nineteen** keys the\nworker reads, so an unknown key is rejected at the request boundary instead\nof being silently dropped.\n\nRead directly by ``workers/data_worker.py::_run_with_transaction``:\n``separator``, ``encoding``, ``column_types``, ``required_columns``,\n``decimal_separator``, ``date_format``, ``renames``, ``computed_fields``,\n``metric_agg``.\n\nReached through ``ProcessingConfig(**processing_config_dict)``:\n``filters``, ``groupby``, ``aggregations``, ``sort_by``, ``descending``,\n``limit``, ``yoy_config``, ``share_config``, ``custom_metrics``, ``metrics``.\n\n``loader``, ``date_column`` and ``timezone`` are read by nothing in ``src/``;\nthey are kept because the dev seeder writes ``date_column`` and stored\npayloads may carry them. No default is given to ``timezone``, ``encoding``\nor ``separator``: a default the stored column never had would make a read\nmodel assert something the database does not say.",
+        "description": "Pydantic model for processing settings.\n\nThe single, strict settings boundary. Every key it declares is a processing\nsetting, and an unknown key is rejected at the request boundary instead of\nbeing silently dropped.\n\nRead directly by ``workers/data_worker.py::_run_with_transaction``: the CSV\nparsing group (``separator``, ``encoding``, ``column_types``,\n``required_columns``, ``decimal_separator``, ``date_format``), the frame\nreshaping group (``renames``, ``computed_fields``) and the aggregation\ndefault (``metric_agg``).\n\nReached through ``ProcessingConfig(**processing_config_dict)``: the\ntransformation group (``filters``, ``groupby``, ``aggregations``,\n``sort_by``, ``descending``, ``limit``, ``yoy_config``, ``share_config``,\n``custom_metrics``, ``metrics``).\n\n``loader``, ``date_column`` and ``timezone`` are accepted compatibility\nkeys with no worker behaviour: read by nothing in ``src/``, kept because the\ndev seeder writes ``date_column`` and stored payloads may carry them.\nYear-over-year configuration lives in ``yoy_config`` and reads its own\n``year_column``/``month_column``. No default is given to ``timezone``,\n``encoding`` or ``separator``: a default the stored column never had would\nmake a read model assert something the database does not say.",
         "properties": {
           "aggregations": {
             "anyOf": [
@@ -11962,6 +11963,25 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable - Upload storage cannot currently accept the requested bytes; retry after the Retry-After interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the upload",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -14014,6 +14034,25 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable - Upload storage cannot currently accept the requested bytes; retry after the Retry-After interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the upload",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [

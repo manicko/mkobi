@@ -1932,7 +1932,7 @@ export interface components {
      * convention for type safety and easy serialization.
      * @enum {string}
      */
-    ErrorCode: "INTERNAL_ERROR" | "SERVICE_UNAVAILABLE" | "INSUFFICIENT_STORAGE" | "RATE_LIMIT_EXCEEDED" | "METHOD_NOT_ALLOWED" | "AUTHENTICATION_FAILED" | "TOKEN_REVOKED" | "INVALID_TOKEN" | "PERMISSION_DENIED" | "INSUFFICIENT_PERMISSIONS" | "ACCESS_DENIED" | "NOT_FOUND" | "DASHBOARD_NOT_FOUND" | "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" | "USER_NOT_FOUND" | "GRAPH_NOT_FOUND" | "FILTER_NOT_FOUND" | "LAYOUT_NOT_FOUND" | "PROCESSING_CONFIG_NOT_FOUND" | "VALIDATION_ERROR" | "INVALID_EMAIL" | "INVALID_PASSWORD" | "MISSING_REQUIRED_FIELD" | "INVALID_FIELD_VALUE" | "FILE_UPLOAD_ERROR" | "FILE_TOO_LARGE" | "INVALID_FILE_TYPE" | "FILE_PROCESSING_ERROR" | "EMAIL_ALREADY_EXISTS" | "FILTER_ALREADY_BOUND" | "DUPLICATE_RESOURCE" | "DASHBOARD_PACKAGE_GENERATION_CONFLICT" | "DASHBOARD_PACKAGE_QUERY_REQUIRED" | "PROCESSING_FAILED" | "PROCESSING_EMPTY_SELECTION" | "PROCESSING_IN_PROGRESS" | "INVALID_TRANSITION";
+    ErrorCode: "INTERNAL_ERROR" | "SERVICE_UNAVAILABLE" | "INSUFFICIENT_STORAGE" | "RATE_LIMIT_EXCEEDED" | "METHOD_NOT_ALLOWED" | "AUTHENTICATION_FAILED" | "TOKEN_REVOKED" | "INVALID_TOKEN" | "PERMISSION_DENIED" | "INSUFFICIENT_PERMISSIONS" | "ACCESS_DENIED" | "NOT_FOUND" | "DASHBOARD_NOT_FOUND" | "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" | "USER_NOT_FOUND" | "GRAPH_NOT_FOUND" | "FILTER_NOT_FOUND" | "LAYOUT_NOT_FOUND" | "PROCESSING_CONFIG_NOT_FOUND" | "VALIDATION_ERROR" | "INVALID_EMAIL" | "INVALID_PASSWORD" | "MISSING_REQUIRED_FIELD" | "INVALID_FIELD_VALUE" | "FILE_UPLOAD_ERROR" | "FILE_TOO_LARGE" | "INVALID_FILE_TYPE" | "FILE_PROCESSING_ERROR" | "UPLOAD_STORAGE_UNAVAILABLE" | "EMAIL_ALREADY_EXISTS" | "FILTER_ALREADY_BOUND" | "DUPLICATE_RESOURCE" | "DASHBOARD_PACKAGE_GENERATION_CONFLICT" | "DASHBOARD_PACKAGE_QUERY_REQUIRED" | "PROCESSING_FAILED" | "PROCESSING_EMPTY_SELECTION" | "PROCESSING_IN_PROGRESS" | "INVALID_TRANSITION";
     /**
      * ErrorResponse
      * @description Standardized error response model following RFC 7807 Problem Details format.
@@ -3244,24 +3244,28 @@ export interface components {
      * ProcessingSettingsModel
      * @description Pydantic model for processing settings.
      *
-     * The single, strict settings boundary. It declares all **nineteen** keys the
-     * worker reads, so an unknown key is rejected at the request boundary instead
-     * of being silently dropped.
+     * The single, strict settings boundary. Every key it declares is a processing
+     * setting, and an unknown key is rejected at the request boundary instead of
+     * being silently dropped.
      *
-     * Read directly by ``workers/data_worker.py::_run_with_transaction``:
-     * ``separator``, ``encoding``, ``column_types``, ``required_columns``,
-     * ``decimal_separator``, ``date_format``, ``renames``, ``computed_fields``,
-     * ``metric_agg``.
+     * Read directly by ``workers/data_worker.py::_run_with_transaction``: the CSV
+     * parsing group (``separator``, ``encoding``, ``column_types``,
+     * ``required_columns``, ``decimal_separator``, ``date_format``), the frame
+     * reshaping group (``renames``, ``computed_fields``) and the aggregation
+     * default (``metric_agg``).
      *
-     * Reached through ``ProcessingConfig(**processing_config_dict)``:
-     * ``filters``, ``groupby``, ``aggregations``, ``sort_by``, ``descending``,
-     * ``limit``, ``yoy_config``, ``share_config``, ``custom_metrics``, ``metrics``.
+     * Reached through ``ProcessingConfig(**processing_config_dict)``: the
+     * transformation group (``filters``, ``groupby``, ``aggregations``,
+     * ``sort_by``, ``descending``, ``limit``, ``yoy_config``, ``share_config``,
+     * ``custom_metrics``, ``metrics``).
      *
-     * ``loader``, ``date_column`` and ``timezone`` are read by nothing in ``src/``;
-     * they are kept because the dev seeder writes ``date_column`` and stored
-     * payloads may carry them. No default is given to ``timezone``, ``encoding``
-     * or ``separator``: a default the stored column never had would make a read
-     * model assert something the database does not say.
+     * ``loader``, ``date_column`` and ``timezone`` are accepted compatibility
+     * keys with no worker behaviour: read by nothing in ``src/``, kept because the
+     * dev seeder writes ``date_column`` and stored payloads may carry them.
+     * Year-over-year configuration lives in ``yoy_config`` and reads its own
+     * ``year_column``/``month_column``. No default is given to ``timezone``,
+     * ``encoding`` or ``separator``: a default the stored column never had would
+     * make a read model assert something the database does not say.
      */
     ProcessingSettingsModel: {
       /** Aggregations */
@@ -6466,6 +6470,16 @@ export interface operations {
           "application/problem+json": components["schemas"]["HTTPValidationError"];
         };
       };
+      /** @description Service Unavailable - Upload storage cannot currently accept the requested bytes; retry after the Retry-After interval */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the upload */
+          "Retry-After"?: number;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorResponse"];
+        };
+      };
     };
   };
   /**
@@ -7606,6 +7620,16 @@ export interface operations {
       };
       /** @description Internal Server Error */
       500: {
+        content: {
+          "application/problem+json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable - Upload storage cannot currently accept the requested bytes; retry after the Retry-After interval */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the upload */
+          "Retry-After"?: number;
+        };
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };

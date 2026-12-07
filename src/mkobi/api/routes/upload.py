@@ -30,6 +30,7 @@ from mkobi.api.schemas.responses import (
     error_422,
     error_429,
     error_500,
+    error_503_storage_unavailable,
 )
 from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
@@ -131,6 +132,7 @@ def _staging_extension(filename: str) -> str:
         422: error_422,
         429: error_429,
         500: error_500,
+        503: error_503_storage_unavailable,
     },
 )
 async def upload_file_endpoint(

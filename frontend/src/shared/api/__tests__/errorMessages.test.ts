@@ -127,4 +127,10 @@ describe('sharedErrorMessages', () => {
       expect(cyrillicPattern.test(message)).toBe(false)
     })
   })
+
+  it('defines a message for every error code (total Record)', () => {
+    for (const code of Object.values(ErrorCode)) {
+      expect(sharedErrorMessages[code], `missing shared message for ${code}`).toBeTruthy()
+    }
+  })
 })

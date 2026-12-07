@@ -17,6 +17,9 @@ describe('uploadErrorMessages', () => {
     expect(uploadErrorMessages[ErrorCode.FILE_PROCESSING_ERROR]).toBe('File processing error. Please check the data format.')
     expect(uploadErrorMessages[ErrorCode.PROCESSING_FAILED]).toBe('Failed to process file. Please contact the administrator.')
     expect(uploadErrorMessages[ErrorCode.PROCESSING_IN_PROGRESS]).toBe('File is already being processed. Please wait for completion.')
+    expect(uploadErrorMessages[ErrorCode.UPLOAD_STORAGE_UNAVAILABLE]).toBe(
+      'Server storage is temporarily unavailable. Wait a moment, then retry the upload.',
+    )
   })
 
   it('claims no size limit of its own for FILE_TOO_LARGE', () => {

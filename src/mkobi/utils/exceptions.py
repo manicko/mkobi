@@ -68,6 +68,7 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     ErrorCode.FILE_TOO_LARGE: HTTP_413_CONTENT_TOO_LARGE,
     ErrorCode.INVALID_FILE_TYPE: HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     ErrorCode.FILE_PROCESSING_ERROR: HTTP_500_INTERNAL_SERVER_ERROR,
+    ErrorCode.UPLOAD_STORAGE_UNAVAILABLE: HTTP_503_SERVICE_UNAVAILABLE,
     # Conflict errors
     ErrorCode.EMAIL_ALREADY_EXISTS: HTTP_409_CONFLICT,
     ErrorCode.FILTER_ALREADY_BOUND: HTTP_409_CONFLICT,
@@ -119,6 +120,7 @@ _ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
     ErrorCode.FILE_TOO_LARGE: "File too large",
     ErrorCode.INVALID_FILE_TYPE: "Invalid file type",
     ErrorCode.FILE_PROCESSING_ERROR: "File processing error",
+    ErrorCode.UPLOAD_STORAGE_UNAVAILABLE: "Upload storage unavailable",
     # Conflict errors
     ErrorCode.EMAIL_ALREADY_EXISTS: "Email already exists",
     ErrorCode.FILTER_ALREADY_BOUND: "Filter already bound",

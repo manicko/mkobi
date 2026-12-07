@@ -96,6 +96,25 @@ error_503 = {
     "model": ErrorResponse,
 }
 
+# A capacity refusal is temporary: the staging volume cannot currently accept
+# the declared bytes. The declared response carries the same ``Retry-After``
+# header the upload routes set on the wire, so a generated client can publish a
+# finite retry interval. It is deliberately distinct from ``error_503``: routes
+# that only report an unreachable dependency publish no retry interval.
+error_503_storage_unavailable = {
+    "description": (
+        "Service Unavailable - Upload storage cannot currently accept the "
+        "requested bytes; retry after the Retry-After interval"
+    ),
+    "model": ErrorResponse,
+    "headers": {
+        "Retry-After": {
+            "description": "Seconds to wait before retrying the upload",
+            "schema": {"type": "integer", "minimum": 1},
+        },
+    },
+}
+
 error_413 = {
     "description": "Payload Too Large - File size exceeds limit",
     "model": ErrorResponse,
@@ -229,6 +248,7 @@ __all__ = [
     "error_404_layout",
     "error_404_access_grant",
     "error_422_invalid_role",
+    "error_503_storage_unavailable",
     "auth_public_responses",
     "auth_protected_responses",
     "admin_responses",

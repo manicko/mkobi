@@ -48,6 +48,8 @@ export const sharedErrorMessages: Record<ErrorCode, string> = {
   [ErrorCode.FILE_TOO_LARGE]: 'File too large',
   [ErrorCode.INVALID_FILE_TYPE]: 'Invalid file type',
   [ErrorCode.FILE_PROCESSING_ERROR]: 'File processing error',
+  [ErrorCode.UPLOAD_STORAGE_UNAVAILABLE]:
+    'Upload storage is temporarily unavailable; retry the upload later',
   // Conflict errors
   [ErrorCode.EMAIL_ALREADY_EXISTS]: 'Email already in use',
   [ErrorCode.FILTER_ALREADY_BOUND]: 'Filter already bound',

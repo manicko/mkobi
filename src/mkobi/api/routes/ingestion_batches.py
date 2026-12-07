@@ -13,6 +13,7 @@ from mkobi.api.deps import (
     get_ingestion_batch_service,
     require_dashboard_write_access,
 )
+from mkobi.api.schemas.responses import error_503_storage_unavailable
 from mkobi.config import get_config
 from mkobi.models.enums import ErrorCode
 from mkobi.models.ingestion_admission_limits import admission_json_budget
@@ -160,7 +161,9 @@ async def batch_status(
 
 
 @router.put(
-    "/ingestion-batches/{batch_id}/members/{member_id}", response_model=BatchStatus
+    "/ingestion-batches/{batch_id}/members/{member_id}",
+    response_model=BatchStatus,
+    responses={503: error_503_storage_unavailable},
 )
 async def upload_member(
     dashboard_id: UUID,

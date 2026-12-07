@@ -391,6 +391,10 @@ class ErrorCode(StrEnum):
     FILE_TOO_LARGE = "FILE_TOO_LARGE"
     INVALID_FILE_TYPE = "INVALID_FILE_TYPE"
     FILE_PROCESSING_ERROR = "FILE_PROCESSING_ERROR"
+    # Storage capacity is a temporary, retryable condition: the staging volume
+    # cannot currently accept the declared bytes above the configured reserve.
+    # Distinct from FILE_TOO_LARGE, which is a permanent refusal of the input.
+    UPLOAD_STORAGE_UNAVAILABLE = "UPLOAD_STORAGE_UNAVAILABLE"
 
     # Conflict errors
     EMAIL_ALREADY_EXISTS = "EMAIL_ALREADY_EXISTS"

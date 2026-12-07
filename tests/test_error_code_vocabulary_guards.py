@@ -18,6 +18,7 @@ and restoring it after the call.
 """
 
 import pytest
+from starlette.status import HTTP_503_SERVICE_UNAVAILABLE
 
 from mkobi.models.enums import ErrorCode
 from mkobi.utils import exceptions as exceptions_module
@@ -73,3 +74,24 @@ class TestGuardDetectsDrift:
         )
         with pytest.raises(RuntimeError, match="title map drift"):
             _assert_error_vocabulary_is_complete()
+
+
+class TestUploadStorageUnavailableContract:
+    """The staging-capacity refusal is a stable retryable problem code.
+
+    B09 publishes this contract before any capacity guard raises it, so the
+    status and title are pinned here: a silent re-mapping to 500 or a title
+    change would otherwise reach the wire and the generated client unnoticed.
+    """
+
+    def test_maps_to_503_service_unavailable(self):
+        assert (
+            _ERROR_CODE_STATUS_MAP[ErrorCode.UPLOAD_STORAGE_UNAVAILABLE]
+            == HTTP_503_SERVICE_UNAVAILABLE
+        )
+
+    def test_title_is_stable(self):
+        assert (
+            _ERROR_CODE_TITLE_MAP[ErrorCode.UPLOAD_STORAGE_UNAVAILABLE]
+            == "Upload storage unavailable"
+        )

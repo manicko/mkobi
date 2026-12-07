@@ -309,6 +309,7 @@ export function DashboardForm() {
 | `FILE_TOO_LARGE` | 413 | File too large |
 | `INVALID_FILE_TYPE` | 415 | Invalid file type |
 | `FILE_PROCESSING_ERROR` | 500 | File processing error |
+| `UPLOAD_STORAGE_UNAVAILABLE` | 503 | Upload storage is temporarily unavailable; retry after the finite `Retry-After` interval |
 
 ### Conflict Errors
 

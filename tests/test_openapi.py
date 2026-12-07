@@ -460,6 +460,60 @@ class TestGeneratedErrorResponsesDeclareProblemJson:
         )
 
 
+class TestUploadStorageCapacityProblemContract:
+    """Both upload admission routes publish the retryable storage-capacity 503.
+
+    B09 publishes the contract before any capacity guard raises it. The two
+    routes that will refuse an upload for lack of space must declare the same
+    problem response, including the finite ``Retry-After`` header, so a
+    generated client sees the retry surface rather than an undocumented 503.
+    """
+
+    _UPLOAD_PATH = "/api/v1/upload/{dashboard_id}"
+    _MEMBER_PATH = (
+        "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
+        "/members/{member_id}"
+    )
+
+    def _declared_503(self, path: str, method: str) -> dict[str, Any]:
+        from mkobi.main import app
+
+        schema = app.openapi()
+        return schema["paths"][path][method]["responses"]["503"]
+
+    def test_legacy_upload_declares_the_retryable_503(self) -> None:
+        response = self._declared_503(self._UPLOAD_PATH, "post")
+        content = response.get("content", {})
+        assert _PROBLEM_JSON in content
+        assert _PLAIN_JSON not in content
+        assert content[_PROBLEM_JSON]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse"
+        }
+        assert "Retry-After" in response.get("headers", {})
+
+    def test_managed_member_declares_the_retryable_503(self) -> None:
+        response = self._declared_503(self._MEMBER_PATH, "put")
+        content = response.get("content", {})
+        assert _PROBLEM_JSON in content
+        assert _PLAIN_JSON not in content
+        assert content[_PROBLEM_JSON]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse"
+        }
+        assert "Retry-After" in response.get("headers", {})
+
+    def test_committed_openapi_document_is_current(self) -> None:
+        """The committed artifact must match the live application."""
+        from mkobi.api.openapi_document import (
+            DEFAULT_OUTPUT,
+            check_openapi_document,
+        )
+
+        assert check_openapi_document(DEFAULT_OUTPUT) == 0, (
+            ".ai/context/openapi.json is stale against the live app; regenerate "
+            "it in the pinned test-app image and commit the result"
+        )
+
+
 class TestOpenAPIContractGeneration:
     """The client contract renderer is deterministic and its check is read-only.
 

@@ -329,6 +329,10 @@ describe('ErrorCode', () => {
     expect(ErrorCode.FILE_PROCESSING_ERROR).toBe('FILE_PROCESSING_ERROR')
   })
 
+  it('has the retryable upload storage capacity error', () => {
+    expect(ErrorCode.UPLOAD_STORAGE_UNAVAILABLE).toBe('UPLOAD_STORAGE_UNAVAILABLE')
+  })
+
   it('has correct values for conflict errors', () => {
     expect(ErrorCode.EMAIL_ALREADY_EXISTS).toBe('EMAIL_ALREADY_EXISTS')
     expect(ErrorCode.FILTER_ALREADY_BOUND).toBe('FILTER_ALREADY_BOUND')
