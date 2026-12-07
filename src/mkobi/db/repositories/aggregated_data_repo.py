@@ -682,7 +682,7 @@ class AggregatedDataRepository(IAggregatedDataRepository):
             )
             .where(
                 *AggregatedDataRepository._dashboard_filter_conditions(
-                    dashboard_id, filters
+                    dashboard_id, filters, graph_id=graph_id
                 )
             )
             .cte("numbered_rows")
