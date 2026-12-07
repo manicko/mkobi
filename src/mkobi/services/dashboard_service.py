@@ -22,6 +22,7 @@ from mkobi.core.permissions import (
     resolve_effective_permission,
 )
 from mkobi.db.models import dashboard as dashboard_model
+from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.interfaces.service_interfaces import IDashboardService
 from mkobi.interfaces.repository_interfaces import (
     IDashboardRepository,
@@ -31,11 +32,13 @@ from mkobi.models.dashboard import (
     DashboardConfig,
     DashboardRead,
     DashboardSummary,
+    EffectiveFilters,
 )
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.layout import LayoutRead
 from mkobi.utils.exceptions import AppException, PermissionDeniedException
-from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+from mkobi.services.effective_filters import resolve_effective_filters
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard, package_binding
 
 logger = logging.getLogger(__name__)
 
@@ -179,16 +182,23 @@ class DashboardService(IDashboardService):
         dashboard_repo: IDashboardRepository,
         access_repo: IAccessRepository,
         guard: ManagedDashboardGuard | None = None,
+        dashboard_filter_repo: DashboardFilterRepository | None = None,
     ) -> None:
         """Initialize service with injected repositories.
 
         Args:
             dashboard_repo: Dashboard repository instance.
             access_repo: Access repository instance.
+            guard: Managed-dashboard guard; a default one is built from
+                ``dashboard_repo`` when omitted.
+            dashboard_filter_repo: Repository owning the bound-filter read. A
+                default instance is built when omitted, so existing direct
+                constructions keep working and ``api/deps.py`` needs no change.
         """
         self.guard = guard or ManagedDashboardGuard(dashboard_repo=dashboard_repo)
         self.dashboard_repo = dashboard_repo
         self.access_repo = access_repo
+        self.dashboard_filter_repo = dashboard_filter_repo or DashboardFilterRepository()
         logger.debug("DashboardService initialized with injected repositories")
 
     async def create_dashboard(
@@ -549,18 +559,31 @@ class DashboardService(IDashboardService):
     ) -> list[DashboardRead]:
         """Get dashboards, optionally bounded.
 
+        The admin list maps every row through ``_dashboard_to_read`` only to be
+        projected into ``DashboardAdmin``, which drops ``config`` entirely. It
+        therefore opts out of the effective-filter projection explicitly: one
+        binding statement per dashboard for a payload nobody reads would be the
+        read-budget regression the performance plans close.
+
         Args:
             db: Async database session.
             limit: Optional maximum number of rows; ``None`` returns all.
             skip: Number of rows to skip (offset).
 
         Returns:
-            list[DashboardRead]: List of dashboards.
+            list[DashboardRead]: List of dashboards without the projection.
         """
         dashboards = await self.dashboard_repo.get_all(db, limit=limit, skip=skip)
         result = []
         for dashboard in dashboards:
-            result.append(await self._dashboard_to_read(dashboard, db, DashboardPermission.VIEW))
+            result.append(
+                await self._dashboard_to_read(
+                    dashboard,
+                    db,
+                    DashboardPermission.VIEW,
+                    include_effective_filters=False,
+                )
+            )
         return result
 
     async def grant_access(
@@ -735,6 +758,8 @@ class DashboardService(IDashboardService):
         dashboard_obj: dashboard_model.Dashboard,
         db: AsyncSession,
         permission: DashboardPermission | None = None,
+        *,
+        include_effective_filters: bool = True,
     ) -> DashboardRead:
         """Convert dashboard ORM model to Pydantic DashboardRead model.
 
@@ -742,14 +767,24 @@ class DashboardService(IDashboardService):
         present in the database schema. The permission is determined at runtime based
         on the requesting user's access level and passed explicitly to this method.
 
+        It is also the assembly anchor of the additive effective-filter
+        projection (reconciliation F2: the route stays a thin wrapper). The
+        projection is assembled from the stored config plus one dashboard-scoped
+        binding read, and published as ``DashboardRead.effective_filters``. It
+        never mutates the stored ``config`` and never raises because of an
+        unmappable or conflicting stored definition: conflicts are data.
+
         Args:
             dashboard_obj: Dashboard ORM model instance from database.
-            db: Async database session (unused but kept for interface consistency).
+            db: Async database session used for the one binding read.
             permission: User's permission level for this dashboard. If not provided,
                 defaults to DashboardPermission.VIEW.
+            include_effective_filters: ``False`` opts a caller out (the admin
+                list, whose payload drops ``config``); it publishes ``None`` and
+                issues no additional statement.
 
         Returns:
-            DashboardRead: Pydantic model with permission injected.
+            DashboardRead: Pydantic model with permission and projection injected.
         """
         # Handle config which might be None or empty dict
         config_data = dashboard_obj.config
@@ -761,12 +796,17 @@ class DashboardService(IDashboardService):
         # Use default permission if not provided
         perm_value = permission if permission is not None else DashboardPermission.VIEW
 
+        effective_filters = await self._effective_filters(
+            dashboard_obj.id, config_data, config, db, include_effective_filters
+        )
+
         dashboard_dict = {
             "id": dashboard_obj.id,
             "name": dashboard_obj.name,
             "description": dashboard_obj.description,
             "config": config,
             "permission": perm_value,
+            "effective_filters": effective_filters,
             "layout_id": dashboard_obj.layout_id,
             "created_at": dashboard_obj.created_at,
             "updated_at": dashboard_obj.updated_at,
@@ -775,3 +815,27 @@ class DashboardService(IDashboardService):
         if dashboard_obj.layout:
             dashboard_dict["layout"] = LayoutRead.model_validate(dashboard_obj.layout)
         return cast(DashboardRead, DashboardRead.model_validate(dashboard_dict))
+
+    async def _effective_filters(
+        self,
+        dashboard_id: UUID,
+        config_data: dict[str, Any] | None,
+        config: DashboardConfig,
+        db: AsyncSession,
+        include: bool,
+    ) -> EffectiveFilters | None:
+        """Resolve the effective-filter projection, or ``None`` when not applicable.
+
+        A package-bound dashboard publishes ``None`` and issues no binding
+        query: the package binding and the managed query API stay authoritative,
+        and resolving package-owned filter rows as legacy definitions would
+        publish a second, duplicate contract for the same fields.
+        """
+        if not include:
+            return None
+        if package_binding(config_data) is not None:
+            return None
+        bound = await self.dashboard_filter_repo.get_bound_filter_definitions(
+            dashboard_id, db
+        )
+        return resolve_effective_filters(config.filters, bound)

@@ -6,7 +6,8 @@ in the dashboard's data.
 """
 
 from pathlib import Path
-from uuid import uuid4
+from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import status
@@ -19,7 +20,14 @@ from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterVa
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+from mkobi.models.dashboard import (
+    EffectiveFilterConflictReason,
+    EffectiveFilterOrigin,
+    EvaluableFilterType,
+)
 from mkobi.models.enums import DashboardPermission, FilterType, GraphType
+from mkobi.models.filters import FilterRead
+from mkobi.services.effective_filters import resolve_effective_filters
 
 
 @pytest.fixture(autouse=True)
@@ -146,6 +154,301 @@ async def owner_user(async_db_session):
 
 
 @pytest.mark.asyncio
+def _bound_filter(
+    name: str,
+    *,
+    field: str | None = None,
+    type_label: str = "select",
+    config: dict[str, Any] | None = None,
+    filter_id: UUID | None = None,
+) -> FilterRead:
+    """Build a prepared bound-filter DTO without any database access."""
+    config_dict = dict(config or {})
+    if field is not None:
+        config_dict["field"] = field
+    return FilterRead(
+        id=filter_id or uuid4(),
+        name=name,
+        type=FilterType(type_label),
+        config=config_dict,
+    )
+
+
+class TestEffectiveFilterResolution:
+    """The pure effective-filter resolver: no session, no repository, no I/O.
+
+    Every case here calls ``resolve_effective_filters`` directly. If the
+    resolver ever needed a session these tests could not construct their inputs,
+    which is the point: the one database read belongs to the repository and the
+    resolver receives prepared ``FilterRead`` definitions.
+    """
+
+    def test_config_only_declaration_publishes_a_definition(self) -> None:
+        """A declared field with no binding is a config-only definition."""
+        result = resolve_effective_filters(
+            [{"field": "year", "type": "select"}], []
+        )
+
+        assert [definition.field for definition in result.definitions] == ["year"]
+        definition = result.definitions[0]
+        assert definition.origins == [EffectiveFilterOrigin.CONFIG]
+        assert definition.filter_id is None
+        assert definition.type is EvaluableFilterType.SELECT
+        assert definition.multi is False
+        assert result.conflicts == []
+
+    def test_binding_only_filter_is_keyed_by_its_config_field(self) -> None:
+        """A bound filter is keyed by ``config.field`` when it is present."""
+        bound = _bound_filter("Region control", field="region")
+
+        result = resolve_effective_filters([], [bound])
+
+        assert [definition.field for definition in result.definitions] == ["region"]
+        definition = result.definitions[0]
+        assert definition.origins == [EffectiveFilterOrigin.BINDING]
+        assert definition.filter_id == bound.id
+        # The display name stays separate from the canonical field.
+        assert definition.name == "Region control"
+
+    def test_binding_without_a_config_field_is_keyed_by_its_name(self) -> None:
+        """A legacy bound row with no ``config.field`` falls back to its name."""
+        bound = _bound_filter("region")
+
+        result = resolve_effective_filters([], [bound])
+
+        assert [definition.field for definition in result.definitions] == ["region"]
+
+    def test_bound_name_equal_to_a_declared_field_collapses_onto_that_field(
+        self,
+    ) -> None:
+        """An old bound-name key joins the declaration it exactly names."""
+        bound = _bound_filter("region")
+        declared = [{"field": "region", "type": "select"}]
+
+        result = resolve_effective_filters(declared, [bound])
+
+        assert len(result.definitions) == 1
+        definition = result.definitions[0]
+        assert definition.field == "region"
+        assert definition.origins == [
+            EffectiveFilterOrigin.CONFIG,
+            EffectiveFilterOrigin.BINDING,
+        ]
+        assert definition.filter_id == bound.id
+        assert result.conflicts == []
+
+    def test_bound_name_that_is_not_exactly_a_declared_field_stays_separate(
+        self,
+    ) -> None:
+        """No trim, case folding or fuzzy merge: two controls, not one guess."""
+        bound = _bound_filter("region")
+        declared = [{"field": "Region", "type": "select"}]
+
+        result = resolve_effective_filters(declared, [bound])
+
+        assert [definition.field for definition in result.definitions] == [
+            "Region",
+            "region",
+        ]
+        assert result.definitions[0].origins == [EffectiveFilterOrigin.CONFIG]
+        assert result.definitions[1].origins == [EffectiveFilterOrigin.BINDING]
+
+    def test_matching_definition_prefers_dashboard_configuration_metadata(
+        self,
+    ) -> None:
+        """A declared + bound field takes its control metadata from the declaration."""
+        declared = [
+            {
+                "field": "region",
+                "type": "multiselect",
+                "name": "Declared Region",
+                "source": "dims",
+                "options": ["north", "south"],
+                "default": "north",
+            }
+        ]
+        bound = _bound_filter(
+            "Bound Region",
+            field="region",
+            type_label="select",
+            config={"source": "metrics", "options": ["east"], "default": "east"},
+        )
+
+        result = resolve_effective_filters(declared, [bound])
+
+        assert len(result.definitions) == 1
+        definition = result.definitions[0]
+        assert definition.origins == [
+            EffectiveFilterOrigin.CONFIG,
+            EffectiveFilterOrigin.BINDING,
+        ]
+        assert definition.type is EvaluableFilterType.MULTISELECT
+        assert definition.multi is True
+        assert definition.name == "Declared Region"
+        assert definition.source == "dims"
+        assert [option.value for option in definition.options] == ["north", "south"]
+        assert definition.default == ["north"]
+        assert definition.filter_id == bound.id
+
+    def test_two_declarations_for_one_field_with_the_same_type_collapse(self) -> None:
+        """Equivalent declarations collapse; the first declaration wins."""
+        declared = [
+            {"field": "year", "type": "select", "options": [2020]},
+            {"field": "year", "type": "select", "options": [2021]},
+        ]
+
+        result = resolve_effective_filters(declared, [])
+
+        assert len(result.definitions) == 1
+        assert [option.value for option in result.definitions[0].options] == [2020]
+        assert result.conflicts == []
+
+    def test_two_declarations_for_one_field_with_different_types_conflict(
+        self,
+    ) -> None:
+        """Contradictory declarations are reported and publish no control."""
+        declared = [
+            {"field": "year", "type": "select"},
+            {"field": "year", "type": "multiselect"},
+        ]
+
+        result = resolve_effective_filters(declared, [])
+
+        assert result.definitions == []
+        assert [conflict.reason for conflict in result.conflicts] == [
+            EffectiveFilterConflictReason.CONFLICTING_DECLARATIONS
+        ]
+        conflict = result.conflicts[0]
+        assert conflict.field == "year"
+        assert conflict.sources[0].origin == EffectiveFilterOrigin.CONFIG
+        assert conflict.sources[0].type == "select"
+
+    def test_duplicate_bindings_are_reported_and_collapse_to_one_control(self) -> None:
+        """Two bindings for one field become one control plus an advisory."""
+        first_id = UUID("00000000-0000-0000-0000-000000000001")
+        second_id = UUID("00000000-0000-0000-0000-000000000002")
+        first = _bound_filter("region", field="region", filter_id=second_id)
+        second = _bound_filter("region", field="region", filter_id=first_id)
+
+        result = resolve_effective_filters([], [first, second])
+
+        assert len(result.definitions) == 1
+        # The surviving filter is the first in ``(name, id)`` order.
+        assert result.definitions[0].filter_id == first_id
+        assert [conflict.reason for conflict in result.conflicts] == [
+            EffectiveFilterConflictReason.DUPLICATE_BINDINGS
+        ]
+        assert [source.origin for source in result.conflicts[0].sources] == [
+            EffectiveFilterOrigin.BINDING,
+            EffectiveFilterOrigin.BINDING,
+        ]
+
+    def test_binding_only_duplicates_with_different_storage_types_conflict(
+        self,
+    ) -> None:
+        """With no declaration to arbitrate, disagreeing storage types block."""
+        one = _bound_filter("region", field="region", type_label="select")
+        other = _bound_filter("area", field="region", type_label="multiselect")
+
+        result = resolve_effective_filters([], [one, other])
+
+        assert result.definitions == []
+        assert [conflict.reason for conflict in result.conflicts] == [
+            EffectiveFilterConflictReason.CONFLICTING_BINDINGS
+        ]
+        assert [source.type for source in result.conflicts[0].sources] == [
+            "multiselect",
+            "select",
+        ]
+
+    def test_a_range_storage_type_is_reported_not_published(self) -> None:
+        """A stored ``range`` binding is a conflict, never a control."""
+        bound = _bound_filter("price", field="price", type_label="range")
+
+        result = resolve_effective_filters([], [bound])
+
+        assert result.definitions == []
+        assert [conflict.reason for conflict in result.conflicts] == [
+            EffectiveFilterConflictReason.FILTER_TYPE_NOT_EVALUABLE
+        ]
+        assert result.conflicts[0].sources[0].type == "range"
+        assert result.conflicts[0].sources[0].filter_id == bound.id
+
+    def test_a_range_declared_type_is_reported_not_published(self) -> None:
+        """A stored ``range`` declaration is a conflict, never a control."""
+        result = resolve_effective_filters([{"field": "price", "type": "range"}], [])
+
+        assert result.definitions == []
+        assert [conflict.reason for conflict in result.conflicts] == [
+            EffectiveFilterConflictReason.FILTER_TYPE_NOT_EVALUABLE
+        ]
+        source = result.conflicts[0].sources[0]
+        assert source.origin == EffectiveFilterOrigin.CONFIG
+        assert source.type == "range"
+
+    def test_resolution_is_deterministic_for_a_permuted_binding_list(self) -> None:
+        """The bound sequence's order never changes the projection."""
+        early = UUID("00000000-0000-0000-0000-00000000000a")
+        late = UUID("00000000-0000-0000-0000-00000000000b")
+        bindings = [
+            _bound_filter("zeta", field="zeta", filter_id=late),
+            _bound_filter("region", field="region", filter_id=late),
+            _bound_filter("region", field="region", filter_id=early),
+        ]
+
+        forward = resolve_effective_filters([{"field": "year", "type": "date"}], bindings)
+        backward = resolve_effective_filters(
+            [{"field": "year", "type": "date"}], list(reversed(bindings))
+        )
+
+        assert forward.model_dump() == backward.model_dump()
+        assert [definition.field for definition in forward.definitions] == [
+            "year",
+            "region",
+            "zeta",
+        ]
+
+    def test_empty_inputs_publish_empty_lists(self) -> None:
+        """``None`` and ``[]`` declarations both publish an empty projection."""
+        for declared in (None, []):
+            result = resolve_effective_filters(declared, [])
+            assert result.definitions == []
+            assert result.conflicts == []
+
+    def test_malformed_stored_elements_are_skipped_without_raising(self) -> None:
+        """Legacy JSONB never turns the detail read into a 500 surface.
+
+        A non-mapping element, an element without a field, a present-but-null
+        ``options``, a nested-list option and an object default are all
+        tolerated: the malformed parts are skipped and the publishable field
+        still appears.
+        """
+        declared = [
+            "not-a-mapping",
+            {"type": "select"},
+            {
+                "field": "region",
+                "type": "select",
+                "options": None,
+                "default": {"nested": "object"},
+            },
+            {"field": "bad", "type": "select", "options": [[1, 2], None]},
+        ]
+
+        result = resolve_effective_filters(declared, [])
+
+        assert [definition.field for definition in result.definitions] == [
+            "region",
+            "bad",
+        ]
+        assert result.definitions[0].options == []
+        # The key was present and non-null, so a default was declared; nothing in
+        # it is usable, which is an explicit empty selection, not "no default".
+        assert result.definitions[0].default == []
+        assert result.definitions[1].options == []
+        assert result.conflicts == []
+
+
 class TestFilterValuesConsistency:
     """Tests for filter values consistency after upload in different modes."""
 

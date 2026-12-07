@@ -38,6 +38,121 @@ class EvaluableFilterType(StrEnum):
     DATE = "date"
 
 
+class EffectiveFilterOrigin(StrEnum):
+    """Which input produced an effective filter definition.
+
+    ``config`` is a stored ``DashboardConfig.filters`` declaration, ``binding``
+    is a ``Filter`` row bound to the dashboard. A definition produced by both
+    publishes both members in this order, so ``origins`` alone distinguishes a
+    config-only definition, a binding-only definition and a matching one.
+    """
+
+    CONFIG = "config"
+    BINDING = "binding"
+
+
+class EffectiveFilterConflictReason(StrEnum):
+    """Why a resolved field cannot be rendered or needs operator attention.
+
+    ``filter_type_not_evaluable``, ``conflicting_declarations`` and
+    ``conflicting_bindings`` are blocking: the field is reported but no control
+    is published for it. ``duplicate_bindings`` is advisory: the control is
+    renderable and the operator only has a redundant binding to remove. There is
+    no separate ``blocking`` flag on the wire -- the presence of a definition for
+    the same field already says whether a control can be rendered.
+    """
+
+    FILTER_TYPE_NOT_EVALUABLE = "filter_type_not_evaluable"
+    CONFLICTING_DECLARATIONS = "conflicting_declarations"
+    CONFLICTING_BINDINGS = "conflicting_bindings"
+    DUPLICATE_BINDINGS = "duplicate_bindings"
+
+
+#: A stored option/default scalar. It is a plain aliased union (not a PEP 695
+#: ``type`` alias) so Pydantic inlines it into an ``anyOf`` of
+#: string/integer/number/boolean: the generated client sees
+#: ``string | number | boolean`` and no extra component is published.
+EffectiveFilterOptionValue = str | int | float | bool
+
+
+class EffectiveFilterOption(BaseModel):
+    """One normalized static selectable option.
+
+    ``label`` is display text only and is never a selection key. ``value`` is
+    the selection key: the declared JSON scalar for ``select``/``date`` controls
+    and its text form for ``multiselect``, because the aggregate payload's array
+    branch is ``list[str]``.
+    """
+
+    label: str
+    value: EffectiveFilterOptionValue
+
+
+class EffectiveFilterDefinition(BaseModel):
+    """One typed, renderable filter control for a dashboard.
+
+    ``field`` is the canonical key shared with the stored declaration, the bound
+    filter row and the aggregate read predicate; it is the stored/declared
+    string verbatim. ``name`` is display text only. ``type`` is always a member
+    of :class:`EvaluableFilterType`, and ``multi`` is derived from it rather
+    than copied from a stored ``multi`` so the two cannot disagree. ``options``
+    is required and never null (empty means "no static options"); ``default`` is
+    ``None`` when no default is declared and ``[]`` for an explicit clear.
+    """
+
+    field: str
+    name: str | None
+    type: EvaluableFilterType
+    multi: bool
+    source: str | None
+    filter_id: UUID | None
+    origins: list[EffectiveFilterOrigin]
+    options: list[EffectiveFilterOption]
+    default: list[EffectiveFilterOptionValue] | None
+
+
+class EffectiveFilterConflictSource(BaseModel):
+    """One input that took part in a conflict, with its raw type label.
+
+    Raw labels (``"range"``, ``"select"``, ...) are published rather than
+    :class:`EvaluableFilterType` members because a conflict may involve a type
+    that has no evaluable member at all.
+    """
+
+    origin: EffectiveFilterOrigin
+    filter_id: UUID | None
+    name: str | None
+    type: str | None
+
+
+class EffectiveFilterConflict(BaseModel):
+    """A field an operator must reconcile, reported by field.
+
+    ``definitions`` and ``conflicts`` are complementary: every resolved field
+    appears in at least one of them. A field appears only in ``conflicts`` when
+    no control can be rendered; it appears in both when the control is
+    renderable but the configuration is suspicious.
+    """
+
+    field: str
+    reason: EffectiveFilterConflictReason
+    sources: list[EffectiveFilterConflictSource]
+
+
+class EffectiveFilters(BaseModel):
+    """The effective-filter projection published on the dashboard detail read.
+
+    ``definitions`` is ordered by declaration order first and then binding-only
+    fields by ``(name, filter_id)``; ``conflicts`` is ordered by field. Both
+    lists are required and never null: an empty list is a fact, while a ``null``
+    projection means "not applicable" (a package-bound dashboard) or "not
+    computed" (the admin list).
+    """
+
+    definitions: list[EffectiveFilterDefinition]
+    conflicts: list[EffectiveFilterConflict]
+
+
 class DashboardFilterConfig(BaseModel):
     """One declared dashboard filter, as submitted to a write boundary.
 
@@ -49,6 +164,12 @@ class DashboardFilterConfig(BaseModel):
     ``min``, ``max`` ...) instead of silently deleting them on a save round
     trip. ``type`` is the closed ``EvaluableFilterType`` vocabulary, so a
     declared ``range`` is refused with a named field.
+
+    Deliberately absent here are typed ``options``/``default``: declaring them
+    on the write element would validate on save and could refuse a
+    configuration the read path still must accept. The normalized, published
+    form of those keys is :class:`EffectiveFilters` on the response DTO, and
+    the stored form is never rewritten by that projection.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -179,6 +300,12 @@ class DashboardRead(BaseModel):
     by the service layer based on the requesting user's access level. When constructing
     DashboardRead from ORM, the permission must be provided explicitly via the
     `_dashboard_to_read` method or by passing permission to the constructor.
+
+    ``effective_filters`` is the additive effective-filter projection: it is
+    ``None`` when it is not applicable (a package-bound dashboard) or not
+    computed (the admin list), and an :class:`EffectiveFilters` value --
+    possibly with empty lists -- otherwise. ``config`` keeps the stored shape
+    unchanged; the projection is derived, never stored.
     """
 
     id: UUID
@@ -188,6 +315,7 @@ class DashboardRead(BaseModel):
     permission: DashboardPermission
     layout_id: UUID | None = None
     layout: LayoutRead | None = None
+    effective_filters: EffectiveFilters | None = None
     created_at: datetime
     updated_at: datetime
 

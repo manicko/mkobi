@@ -4,7 +4,7 @@ Contains TypedDict and Pydantic models for typing structures
 that previously used dict[str, Any] or Any.
 """
 
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -226,7 +226,17 @@ class GraphConfigDict(TypedDict, total=False):
 
 
 class FilterConfigDict(TypedDict, total=False):
-    """Filter configuration (config field)."""
+    """Filter configuration (config field).
+
+    The ``options`` and ``default`` members admit every shape this repository
+    has stored: historical scalar options, the current ``{label, value}``
+    entries (CHT-013) and scalar defaults including numeric zero, floats and
+    booleans. The widening is internal typing/validation only -- it never
+    rewrites a stored value and never refuses one that was accepted before --
+    because a prepared ``FilterRead`` must tolerate a stored labeled option
+    instead of raising while the projection is assembled. The normalized,
+    published form of these members is ``models/dashboard.EffectiveFilters``.
+    """
 
     field: str  # Field for filtering
     source: str  # "dims", "metrics", "custom"
@@ -236,8 +246,8 @@ class FilterConfigDict(TypedDict, total=False):
     #   evaluates it, and it is refused by name on both a dashboard
     #   save and the aggregate read. The FilterType.RANGE member and
     #   the filter_type PostgreSQL label remain until phase 14 (C14-17).
-    options: list[str | int] | None  # Available options
-    default: str | int | list[str | int] | None
+    options: list[str | int | float | bool | dict[str, Any]] | None
+    default: str | int | float | bool | list[str | int | float | bool] | None
 
 
 # ==================== Processing Settings Types ====================
@@ -342,14 +352,20 @@ class GraphConfigModel(BaseModel):
 
 
 class FilterConfigModel(BaseModel):
-    """Pydantic model for filter configuration."""
+    """Pydantic model for filter configuration.
+
+    Mirrors :class:`FilterConfigDict`, including its widened ``options`` and
+    ``default`` members. It is not the authority for the stored shape; it is
+    referenced nowhere in ``src/`` and is kept in step only so a future reader
+    of the mirror sees the same vocabulary as the ``TypedDict``.
+    """
 
     field: str | None = None
     source: str | None = None
     multi: bool = False
     type: str | None = None
-    options: list[str | int] | None = None
-    default: str | int | list[str | int] | None = None
+    options: list[str | int | float | bool | dict[str, Any]] | None = None
+    default: str | int | float | bool | list[str | int | float | bool] | None = None
 
     model_config = {"extra": "allow"}
 

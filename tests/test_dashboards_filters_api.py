@@ -24,6 +24,7 @@ from mkobi.core.security import create_access_token
 from mkobi.db.models import Dashboard, DashboardAccess, Filter, User
 from mkobi.db.models.filters import dashboard_filters
 from mkobi.db.repositories.access_repo import AccessRepository
+from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.user_repo import UserRepository
@@ -396,3 +397,84 @@ class TestUnbindFilterAudience:
             assert response.json()["code"] == "FILTER_NOT_FOUND"
         finally:
             await _cleanup(async_db_session, dashboard_id=dashboard.id)
+
+
+class TestListDashboardFiltersContract:
+    """``GET /dashboards/{id}/filters`` keeps its ID-only body.
+
+    The effective-filter projection on the dashboard detail read is additive;
+    this endpoint must not start returning names, types or options to the
+    callers that already consume the ID stubs.
+    """
+
+    @pytest.mark.asyncio
+    async def test_bound_filter_list_returns_id_only_stubs(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """The response is exactly ``[{"filter_id": "<uuid>"}]``."""
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"id-only-{uuid4().hex[:8]}",
+            created_by=test_user["id"],
+        )
+        assert dashboard is not None
+        filter_obj = await FilterRepository().create(
+            db=async_db_session,
+            name=f"id-only-filter-{uuid4().hex[:8]}",
+            type=FilterType.SELECT,
+            config={"field": "region", "options": ["north", "south"]},
+        )
+        assert filter_obj is not None
+        await DashboardFilterRepository().bind_filter(
+            dashboard_id=dashboard.id, filter_id=filter_obj.id, db=async_db_session
+        )
+        await async_db_session.flush()
+
+        response = await authenticated_client.get(f"/dashboards/{dashboard.id}/filters")
+
+        assert response.status_code == 200
+        assert response.json() == [{"filter_id": str(filter_obj.id)}]
+
+    @pytest.mark.asyncio
+    async def test_the_list_is_unchanged_when_filters_carry_names_options_and_types(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """Names, options and types stay out of the ID-only response."""
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"id-only-rich-{uuid4().hex[:8]}",
+            created_by=test_user["id"],
+        )
+        assert dashboard is not None
+        suffix = uuid4().hex[:8]
+        first = await FilterRepository().create(
+            db=async_db_session,
+            name=f"region-{suffix}",
+            type=FilterType.SELECT,
+            config={"field": "region", "options": ["north", "south"]},
+        )
+        second = await FilterRepository().create(
+            db=async_db_session,
+            name=f"category-{suffix}",
+            type=FilterType.MULTISELECT,
+            config={"field": "category", "options": [{"label": "A", "value": "a"}]},
+        )
+        assert first is not None and second is not None
+        for filter_obj in (first, second):
+            await DashboardFilterRepository().bind_filter(
+                dashboard_id=dashboard.id,
+                filter_id=filter_obj.id,
+                db=async_db_session,
+            )
+        await async_db_session.flush()
+
+        response = await authenticated_client.get(f"/dashboards/{dashboard.id}/filters")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert {row["filter_id"] for row in body} == {
+            str(first.id),
+            str(second.id),
+        }
+        for row in body:
+            assert set(row) == {"filter_id"}

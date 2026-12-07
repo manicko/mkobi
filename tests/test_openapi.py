@@ -699,6 +699,113 @@ class TestFormContractConstraintProjectionOpenAPI:
             assert policy == expected
 
 
+class TestDashboardEffectiveFilterProjectionOpenAPI:
+    """The effective-filter projection is published additively on DashboardRead.
+
+    The seven new components must be reachable from the ordinary dashboard
+    detail read, keep every array required, reference the one evaluable enum and
+    never collide with the unrelated processing ``FilterConfig`` component.
+    """
+
+    def test_dashboard_read_publishes_an_optional_effective_filters_reference(
+        self,
+    ) -> None:
+        """The field is a nullable reference and is not required."""
+        from mkobi.main import app
+
+        schema = app.openapi()
+        read = schema["components"]["schemas"]["DashboardRead"]
+        prop = read["properties"]["effective_filters"]
+
+        assert prop["anyOf"] == [
+            {"$ref": "#/components/schemas/EffectiveFilters"},
+            {"type": "null"},
+        ]
+        assert "effective_filters" not in read["required"]
+
+    def test_effective_filters_requires_definitions_and_conflicts_arrays(self) -> None:
+        """Both lists are required arrays: an empty list is a fact, null is not."""
+        from mkobi.main import app
+
+        component = app.openapi()["components"]["schemas"]["EffectiveFilters"]
+
+        assert set(component["required"]) == {"definitions", "conflicts"}
+        assert component["properties"]["definitions"]["type"] == "array"
+        assert component["properties"]["conflicts"]["type"] == "array"
+        assert component["properties"]["definitions"]["items"] == {
+            "$ref": "#/components/schemas/EffectiveFilterDefinition"
+        }
+        assert component["properties"]["conflicts"]["items"] == {
+            "$ref": "#/components/schemas/EffectiveFilterConflict"
+        }
+
+    def test_definition_type_references_the_evaluable_enum(self) -> None:
+        """``type`` reuses the closed evaluable vocabulary instead of a new enum."""
+        from mkobi.main import app
+
+        schema = app.openapi()
+        definition = schema["components"]["schemas"]["EffectiveFilterDefinition"]
+
+        assert definition["properties"]["type"] == {
+            "$ref": "#/components/schemas/EvaluableFilterType"
+        }
+        assert set(
+            schema["components"]["schemas"]["EvaluableFilterType"]["enum"]
+        ) == {"select", "multiselect", "date"}
+        # The inner fields are required-and-nullable so the generated client sees
+        # ``string | null`` rather than an optional property.
+        assert "name" in definition["required"]
+        assert "options" in definition["required"]
+        assert "origins" in definition["required"]
+
+    def test_conflict_reason_and_origin_are_closed_enums(self) -> None:
+        """Both vocabularies are closed and carry exactly their declared members."""
+        from mkobi.main import app
+
+        schemas = app.openapi()["components"]["schemas"]
+
+        assert set(schemas["EffectiveFilterConflictReason"]["enum"]) == {
+            "filter_type_not_evaluable",
+            "conflicting_declarations",
+            "conflicting_bindings",
+            "duplicate_bindings",
+        }
+        assert set(schemas["EffectiveFilterOrigin"]["enum"]) == {"config", "binding"}
+
+    def test_the_effective_filter_schema_is_additive(self) -> None:
+        """Pre-existing components are untouched and the new names are distinct."""
+        from mkobi.main import app
+
+        schemas = app.openapi()["components"]["schemas"]
+        for name in (
+            "EffectiveFilters",
+            "EffectiveFilterDefinition",
+            "EffectiveFilterOption",
+            "EffectiveFilterConflict",
+            "EffectiveFilterConflictSource",
+        ):
+            assert name in schemas, f"{name} is not published"
+
+        # The unrelated processing filter component keeps its own shape ...
+        assert set(schemas["FilterConfig"]["properties"]) == {
+            "column",
+            "operator",
+            "value",
+        }
+        # ... and the tolerant stored filter list is still published unchanged.
+        assert schemas["DashboardConfig"]["properties"]["filters"]["anyOf"] == [
+            {
+                "items": {"additionalProperties": True, "type": "object"},
+                "type": "array",
+            },
+            {"type": "null"},
+        ]
+        # Removed global filter CRUD components must not come back through this
+        # feature: the projection is the only published filter DTO family.
+        for name in ("FilterConfigDict", "FilterRead", "FilterCreate", "FilterUpdate"):
+            assert name not in schemas
+
+
 class TestStableRefusalCodesInOpenAPI:
     """Each touched operation advertises its stable refusal code as an example.
 

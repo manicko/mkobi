@@ -10,7 +10,8 @@ from uuid import UUID
 from sqlalchemy import delete, insert, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from mkobi.db.models.filters import dashboard_filters
+from mkobi.db.models.filters import Filter, dashboard_filters
+from mkobi.models.filters import FilterRead
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -161,6 +162,71 @@ class DashboardFilterRepository:
                 e,
             )
             raise
+    async def get_bound_filter_definitions(
+        self, dashboard_id: UUID, db: AsyncSession
+    ) -> list[FilterRead]:
+        """Read the dashboard's bound filters as prepared definitions.
+
+        One dashboard-scoped statement selecting scalar columns only:
+
+        ``SELECT filters.id, filters.name, filters.type, filters.config FROM
+        filters JOIN dashboard_filters ON dashboard_filters.filter_id =
+        filters.id WHERE dashboard_filters.dashboard_id = :dashboard_id ORDER BY
+        filters.name, filters.id``
+
+        Selecting the ``Filter`` entity instead would trip its
+        ``lazy="selectin"`` ``dashboards`` back-reference into a per-filter
+        dashboard select that cascades into the retained aggregate volume.
+        Projecting the four columns materialises no entity, so no loader option
+        is needed. The result is the same prepared ``FilterRead`` DTO the
+        aggregation service already consumes.
+
+        No pagination: the binding set is bounded by the dashboard itself, and a
+        silently truncated binding list would publish a wrong projection. The
+        ID-only list endpoint keeps its own bounded ``get_dashboard_filters``
+        read, which this method deliberately does not change.
+
+        Args:
+            dashboard_id: Dashboard identifier (UUID).
+            db: Async database session.
+
+        Returns:
+            The bound filters, ordered by ``(name, id)``.
+
+        Raises:
+            SQLAlchemyError: On database error.
+        """
+        try:
+            result = await db.execute(
+                select(Filter.id, Filter.name, Filter.type, Filter.config)
+                .join(dashboard_filters, dashboard_filters.c.filter_id == Filter.id)
+                .where(dashboard_filters.c.dashboard_id == dashboard_id)
+                .order_by(Filter.name, Filter.id)
+            )
+            definitions = [
+                FilterRead(
+                    id=row.id,
+                    name=row.name,
+                    type=row.type,
+                    config=row.config,
+                )
+                for row in result.all()
+            ]
+            logger.info(
+                "Got bound filter definitions for dashboard: dashboard_id=%s, count=%s",
+                dashboard_id,
+                len(definitions),
+            )
+            return definitions
+        except SQLAlchemyError as e:
+            logger.error(
+                "Error getting bound filter definitions for dashboard: "
+                "dashboard_id=%s, error=%s",
+                dashboard_id,
+                e,
+            )
+            raise
+
     async def get_filter_dashboards(
         self, filter_id: UUID, db: AsyncSession
     ) -> list[UUID]:

@@ -9,8 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.db.models import dashboard as dashboard_model
 from mkobi.db.repositories.access_repo import AccessRepository
+from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
+from mkobi.db.repositories.filter_repo import FilterRepository
+from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, UserRole
 
 
 class TestGetMyDashboards:
@@ -1192,6 +1194,294 @@ class TestDashboardFilterTypeBoundary:
         served = detail.json()["config"]["filters"][0]
         assert served["options"] == ["a", "b"]
         assert served["min"] == 0
+
+    async def test_a_tolerated_range_element_still_reads_back_and_is_reported(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A stored ``range`` element is still served and now carries a conflict.
+
+        The stored element is what the read path must keep passing through; the
+        projection reports the field by name instead of publishing a control.
+        """
+        repo = DashboardRepository()
+        dashboard = await repo.create(
+            db=async_db_session,
+            name=f"legacy-range-projection-{uuid.uuid4().hex[:8]}",
+            created_by=test_user["id"],
+            config={
+                "graph_types": ["bar"],
+                "filters": [{"field": "price", "type": "range", "min": 0, "max": 100}],
+            },
+        )
+        await async_db_session.flush()
+        await AccessRepository().grant_access(
+            db=async_db_session,
+            user_id=test_user["id"],
+            dashboard_id=dashboard.id,
+            permission=DashboardPermission.VIEW,
+        )
+        await async_db_session.flush()
+
+        response = await authenticated_client.get(f"/dashboards/{dashboard.id}")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        # The stored element is unchanged ...
+        assert body["config"]["filters"] == [
+            {"field": "price", "type": "range", "min": 0, "max": 100}
+        ]
+        # ... and the projection reports it rather than publishing a control.
+        assert body["effective_filters"]["definitions"] == []
+        assert [
+            (conflict["field"], conflict["reason"])
+            for conflict in body["effective_filters"]["conflicts"]
+        ] == [("price", "filter_type_not_evaluable")]
+
+
+async def _bind_filter(
+    session,
+    dashboard_id,
+    *,
+    name: str,
+    type_label: str = "select",
+    config: dict | None = None,
+):
+    """Create one global filter and bind it to the dashboard."""
+    filter_obj = await FilterRepository().create(
+        db=session,
+        name=name,
+        type=FilterType(type_label),
+        config=dict(config or {}),
+    )
+    assert filter_obj is not None
+    await DashboardFilterRepository().bind_filter(
+        dashboard_id=dashboard_id, filter_id=filter_obj.id, db=session
+    )
+    await session.flush()
+    return filter_obj
+
+
+async def _seed_dashboard(
+    session,
+    *,
+    owner_id,
+    config: dict | None = None,
+    name_prefix: str = "projection",
+    grant: bool = True,
+):
+    """Create one dashboard with the given stored config, optionally granting view."""
+    dashboard = await DashboardRepository().create(
+        db=session,
+        name=f"{name_prefix}-{uuid.uuid4().hex[:8]}",
+        created_by=owner_id,
+        config=config,
+    )
+    assert dashboard is not None
+    await session.flush()
+    if grant:
+        await AccessRepository().grant_access(
+            db=session,
+            user_id=owner_id,
+            dashboard_id=dashboard.id,
+            permission=DashboardPermission.VIEW,
+        )
+        await session.flush()
+    return dashboard
+
+
+class TestDashboardEffectiveFilters:
+    """The effective-filter projection over the normal dashboard API.
+
+    The projection is additive: ``config`` keeps its stored shape and the new
+    ``effective_filters`` field carries normalized definitions plus conflicts.
+    """
+
+    async def test_detail_read_distinguishes_binding_config_matching_and_conflicting_fields(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """Four fields on one dashboard are distinguishable by field and origin."""
+        dashboard = await _seed_dashboard(
+            async_db_session,
+            owner_id=test_user["id"],
+            config={
+                "graph_types": ["bar"],
+                "filters": [
+                    {"field": "config_only", "type": "date"},
+                    {"field": "shared", "type": "multiselect"},
+                    {"field": "broken", "type": "select"},
+                    {"field": "broken", "type": "multiselect"},
+                ],
+            },
+        )
+        suffix = uuid.uuid4().hex[:8]
+        await _bind_filter(
+            async_db_session,
+            dashboard.id,
+            name=f"binding-only-{suffix}",
+            config={"field": "binding_only"},
+        )
+        await _bind_filter(
+            async_db_session,
+            dashboard.id,
+            name=f"shared-{suffix}",
+            config={"field": "shared"},
+        )
+
+        response = await authenticated_client.get(f"/dashboards/{dashboard.id}")
+
+        assert response.status_code == status.HTTP_200_OK
+        projection = response.json()["effective_filters"]
+        definitions = {
+            definition["field"]: definition
+            for definition in projection["definitions"]
+        }
+        # Declaration order first, then binding-only fields by (name, id).
+        assert list(definitions) == ["config_only", "shared", "binding_only"]
+        assert definitions["config_only"]["origins"] == ["config"]
+        assert definitions["config_only"]["filter_id"] is None
+        assert definitions["binding_only"]["origins"] == ["binding"]
+        assert definitions["binding_only"]["filter_id"] is not None
+        assert definitions["shared"]["origins"] == ["config", "binding"]
+        assert definitions["shared"]["type"] == "multiselect"
+        assert definitions["shared"]["filter_id"] is not None
+        # The contradictory field publishes no control, only a conflict.
+        assert "broken" not in definitions
+        assert [
+            (conflict["field"], conflict["reason"])
+            for conflict in projection["conflicts"]
+        ] == [("broken", "conflicting_declarations")]
+
+    async def test_a_filter_only_field_absent_from_the_graph_axes_is_published(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """A filter-only dimension is published even when no graph groups on it."""
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.graph import GraphCreate
+        from mkobi.services.graph_service import GraphService
+
+        dashboard = await _seed_dashboard(
+            async_db_session,
+            owner_id=test_user["id"],
+            config={
+                "graph_types": ["bar"],
+                "filters": [{"field": "region", "type": "select"}],
+            },
+        )
+        graph = await GraphService(GraphRepository()).create(
+            GraphCreate(
+                name=f"axes-{uuid.uuid4().hex[:8]}",
+                type="bar",
+                dashboard_id=dashboard.id,
+                config={"x": "category"},
+                dimensions=["category"],
+                metrics=["revenue"],
+            ),
+            db=async_db_session,
+        )
+        assert graph.dimensions == ["category"]
+
+        response = await authenticated_client.get(f"/dashboards/{dashboard.id}")
+
+        assert response.status_code == status.HTTP_200_OK
+        projection = response.json()["effective_filters"]
+        assert [definition["field"] for definition in projection["definitions"]] == [
+            "region"
+        ]
+        assert projection["conflicts"] == []
+
+    async def test_a_package_bound_dashboard_publishes_no_legacy_projection(
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        test_user: dict,
+        monkeypatch,
+    ) -> None:
+        """A package-bound dashboard publishes ``null`` and resolves nothing.
+
+        The package binding itself is validated by its own module; this pins the
+        projection decision at the service seam: when a binding is present, the
+        stored declarations and the package-owned bound rows are not re-resolved
+        as legacy definitions. A real bound row is present here, so the test
+        fails if the resolver would have published it.
+        """
+        monkeypatch.setattr(
+            "mkobi.services.dashboard_service.package_binding",
+            lambda config: object(),
+        )
+        dashboard = await _seed_dashboard(
+            async_db_session,
+            owner_id=test_user["id"],
+            config={
+                "graph_types": ["bar"],
+                "filters": [{"field": "legacy_field", "type": "select"}],
+            },
+        )
+        await _bind_filter(
+            async_db_session,
+            dashboard.id,
+            name=f"package-owned-{uuid.uuid4().hex[:8]}",
+            config={"field": "legacy_field"},
+        )
+
+        response = await authenticated_client.get(f"/dashboards/{dashboard.id}")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["effective_filters"] is None
+        # The stored config is still served untouched.
+        assert body["config"]["filters"] == [
+            {"field": "legacy_field", "type": "select"}
+        ]
+
+    async def test_create_and_update_responses_carry_the_same_projection_as_the_detail_read(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """Every detail-shaped response carries one identical projection."""
+        created = await authenticated_client.post(
+            "/dashboards/",
+            json={
+                "name": f"projection-create-{uuid.uuid4().hex[:8]}",
+                "config": {
+                    "graph_types": ["bar"],
+                    "filters": [{"field": "region", "type": "select"}],
+                },
+            },
+        )
+        assert created.status_code == status.HTTP_201_CREATED
+        dashboard_id = created.json()["id"]
+
+        detail_after_create = await authenticated_client.get(
+            f"/dashboards/{dashboard_id}"
+        )
+        assert detail_after_create.status_code == status.HTTP_200_OK
+        assert (
+            created.json()["effective_filters"]
+            == detail_after_create.json()["effective_filters"]
+        )
+
+        updated = await authenticated_client.put(
+            f"/dashboards/{dashboard_id}",
+            json={
+                "config": {
+                    "graph_types": ["bar"],
+                    "filters": [{"field": "region", "type": "multiselect"}],
+                }
+            },
+        )
+        assert updated.status_code == status.HTTP_200_OK
+        detail_after_update = await authenticated_client.get(
+            f"/dashboards/{dashboard_id}"
+        )
+        assert detail_after_update.status_code == status.HTTP_200_OK
+        assert (
+            updated.json()["effective_filters"]
+            == detail_after_update.json()["effective_filters"]
+        )
+        assert (
+            detail_after_update.json()["effective_filters"]["definitions"][0]["type"]
+            == "multiselect"
+        )
+
 
 
 class TestEffectiveDashboardPermission:

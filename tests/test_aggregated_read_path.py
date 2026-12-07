@@ -382,6 +382,26 @@ def _tables_read(statement: str) -> set[str]:
     }
 
 
+def _assert_binding_projection(statement: str) -> None:
+    """The one deliberate binding select behind the effective-filter projection.
+
+    Asserted structurally -- projected column set, tables read, dashboard scope
+    and stable order -- so a dialect rendering change does not turn this into a
+    red gate while an entity load or an extra table still fails.
+    """
+    assert statement.startswith("SELECT "), statement
+    assert _select_list(statement) == [
+        "filters.id",
+        "filters.name",
+        "filters.type",
+        "filters.config",
+    ], statement
+    assert _tables_read(statement) == {"filters"}, statement
+    assert "dashboard_filters.dashboard_id = " in statement, statement
+    assert "ORDER BY filters.name, filters.id" in statement, statement
+    assert "aggregated_data" not in statement, statement
+
+
 class TestAggregateReadStatementCount:
     """The read path must not fire the dashboard's nine selectin queries.
 
@@ -1414,9 +1434,22 @@ class TestDashboardMetadataReads:
         )
 
     @staticmethod
-    def _assert_metadata_only(counter: "_StatementCounter") -> None:
-        """No statement reads an aggregate or walks a relationship cascade."""
+    def _assert_metadata_only(
+        counter: "_StatementCounter", *, allow_binding_select: bool = False
+    ) -> None:
+        """No statement reads an aggregate or walks a relationship cascade.
+
+        ``allow_binding_select`` admits the one deliberate dashboard-scoped
+        ``FROM filters JOIN dashboard_filters`` select that the effective-filter
+        projection issues. That is a scalar-column read, not a relationship
+        cascade (``Dashboard.filters`` is refused by name at the repository
+        boundary), so the aggregate refusals still apply unchanged to every
+        other statement. The shape of the admitted select is asserted by
+        :func:`_assert_binding_projection`, never merely tolerated.
+        """
         for fragment in TestDashboardMetadataReads.UNRELATED:
+            if allow_binding_select and fragment == "from filters":
+                continue
             assert counter.count_matching(fragment) == 0, (
                 f"{fragment!r} in {counter.statements}"
             )
@@ -1458,12 +1491,105 @@ class TestDashboardMetadataReads:
         assert detail is not None
         assert detail.layout is not None
         assert str(detail.layout.id) == str(stored_layout_id)
-        self._assert_metadata_only(counter)
+        # The detail read now also publishes the effective-filter projection,
+        # whose one binding select is admitted here and asserted by shape below.
+        self._assert_metadata_only(counter, allow_binding_select=True)
+        statements = [_normalize(statement) for statement in counter.statements]
+        binding = [s for s in statements if " from filters " in f" {s.lower()} "]
+        assert len(binding) == 1, statements
+        _assert_binding_projection(binding[0])
 
         with pytest.raises(AppException):
             await service.get_dashboard(
                 dashboard_id, uuid4(), async_db_session, user_role="user"
             )
+
+    async def test_detail_read_issues_one_dashboard_scoped_binding_select(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """The projection adds exactly one scalar-column binding select.
+
+        The repository-level read keeps its pinned two statements (the row and
+        its layout); the access gate contributes its own ``dashboard_access``
+        query, and the service adds exactly one deliberate
+        ``FROM filters JOIN dashboard_filters`` select. Nothing else: no
+        ``aggregated_data`` statement and no relationship cascade.
+        """
+        from mkobi.db.repositories.dashboard_filter_repo import (
+            DashboardFilterRepository,
+        )
+        from mkobi.db.repositories.filter_repo import FilterRepository
+        from mkobi.models.enums import FilterType
+
+        dashboard_id, service = await self._service(async_db_session, test_user["id"])
+        filter_obj = await FilterRepository().create(
+            db=async_db_session,
+            name=f"statement-pin-{uuid4().hex[:8]}",
+            type=FilterType.SELECT,
+            config={"field": "region"},
+        )
+        assert filter_obj is not None
+        await DashboardFilterRepository().bind_filter(
+            dashboard_id=dashboard_id, filter_id=filter_obj.id, db=async_db_session
+        )
+        await async_db_session.flush()
+
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            detail = await service.get_dashboard(
+                dashboard_id, test_user["id"], async_db_session, user_role="user"
+            )
+
+        assert detail is not None
+        assert detail.effective_filters is not None
+        assert [
+            definition.field for definition in detail.effective_filters.definitions
+        ] == ["region"]
+
+        self._assert_metadata_only(counter, allow_binding_select=True)
+        statements = [_normalize(statement) for statement in counter.statements]
+        binding = [s for s in statements if " from filters " in f" {s.lower()} "]
+        assert len(binding) == 1, statements
+        _assert_binding_projection(binding[0])
+
+        # Composition: the repository's row + layout, the access gate, the
+        # projection. A fourth relationship statement would fail here.
+        assert counter.count_matching("from dashboards ") == 1, statements
+        assert counter.count_matching("from layouts") == 1, statements
+        assert counter.count_matching("from dashboard_access") == 1, statements
+        assert counter.count_matching("from aggregated_data") == 0, statements
+        assert len(statements) == 4, statements
+
+    async def test_admin_dashboard_list_does_not_pay_for_the_projection(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """The admin list's statement count is flat in the number of dashboards.
+
+        The list is projected into ``DashboardAdmin``, which drops ``config``;
+        resolving a projection per row would add one binding select per
+        dashboard. The explicit opt-out keeps the read at the repository's own
+        two statements -- the rows and the batched layout select -- regardless of
+        how many dashboards the page holds.
+        """
+        _dashboard_id, service = await self._service(async_db_session, test_user["id"])
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as baseline_counter:
+            await service.get_all_dashboards(async_db_session, limit=100)
+        baseline = len(baseline_counter.statements)
+        assert baseline_counter.count_matching("from filters") == 0
+
+        for _ in range(2):
+            await self._service(async_db_session, test_user["id"])
+
+        # ``_service`` commits, so the tracked connection is re-acquired for the
+        # measured read; a stale one would silently see no statements at all.
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as grown_counter:
+            page = await service.get_all_dashboards(async_db_session, limit=100)
+
+        assert len(page) >= 3
+        assert len(grown_counter.statements) == baseline, grown_counter.statements
+        assert grown_counter.count_matching("from filters") == 0
 
     async def test_user_list_reads_no_aggregate_and_keeps_the_permission(
         self, async_db_session, test_user: dict

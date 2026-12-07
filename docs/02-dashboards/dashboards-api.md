@@ -114,6 +114,22 @@ Retrieve a single dashboard by ID. Requires access to the dashboard.
 
 > The system distinguishes between "dashboard exists but no access" (403) and "dashboard does not exist" (404). Admin users bypass the access check entirely. See [Access Control](../08-security/access-control.md) for details.
 
+**Effective-filter projection.** Every detail-shaped response (detail, create and
+update) also carries `effective_filters`: one typed control per canonical filter
+field, assembled from the stored `config.filters` declarations plus the filters
+bound to the dashboard, with normalized `options`/`default`. `origins` names the
+inputs that produced a control (`["config"]`, `["binding"]`, or both), so
+config-only, binding-only and matching fields are distinguishable by field. A
+declared field is published even when no graph groups on it. `conflicts` reports
+a field an operator must reconcile — `reason` is one of
+`filter_type_not_evaluable`, `conflicting_declarations`, `conflicting_bindings`
+(a blocking conflict publishes no control) or `duplicate_bindings` (advisory,
+nested under the renderable control) — and never fails the read. The field is
+`null` for a package-bound dashboard, whose controls come from the managed
+package binding, and on the admin dashboard list. `config` is served unchanged:
+the projection is derived, never stored, and
+`GET /api/v1/dashboards/{dashboard_id}/filters` still returns filter IDs only.
+
 ---
 
 ### 3. Create Dashboard

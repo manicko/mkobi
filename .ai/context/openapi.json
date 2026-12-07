@@ -1710,7 +1710,7 @@
       },
       "DashboardFilterConfig": {
         "additionalProperties": true,
-        "description": "One declared dashboard filter, as submitted to a write boundary.\n\nThis element validates a **submission**; it does not own the stored shape.\n``DashboardConfig.filters`` stays ``list[dict[str, Any]] | None`` so the\nread path (``DashboardRead.config``) keeps passing every already-stored\nelement through byte-for-byte. ``extra=\"allow\"`` preserves and passes\nthrough any additional keys an operator stored (``options``, ``default``,\n``min``, ``max`` ...) instead of silently deleting them on a save round\ntrip. ``type`` is the closed ``EvaluableFilterType`` vocabulary, so a\ndeclared ``range`` is refused with a named field.",
+        "description": "One declared dashboard filter, as submitted to a write boundary.\n\nThis element validates a **submission**; it does not own the stored shape.\n``DashboardConfig.filters`` stays ``list[dict[str, Any]] | None`` so the\nread path (``DashboardRead.config``) keeps passing every already-stored\nelement through byte-for-byte. ``extra=\"allow\"`` preserves and passes\nthrough any additional keys an operator stored (``options``, ``default``,\n``min``, ``max`` ...) instead of silently deleting them on a save round\ntrip. ``type`` is the closed ``EvaluableFilterType`` vocabulary, so a\ndeclared ``range`` is refused with a named field.\n\nDeliberately absent here are typed ``options``/``default``: declaring them\non the write element would validate on save and could refuse a\nconfiguration the read path still must accept. The normalized, published\nform of those keys is :class:`EffectiveFilters` on the response DTO, and\nthe stored form is never rewritten by that projection.",
         "properties": {
           "field": {
             "title": "Field",
@@ -2623,7 +2623,7 @@
         "type": "string"
       },
       "DashboardRead": {
-        "description": "Model for reading dashboard data.\n\nNote: The `permission` field is NOT a database column. It is injected at runtime\nby the service layer based on the requesting user's access level. When constructing\nDashboardRead from ORM, the permission must be provided explicitly via the\n`_dashboard_to_read` method or by passing permission to the constructor.",
+        "description": "Model for reading dashboard data.\n\nNote: The `permission` field is NOT a database column. It is injected at runtime\nby the service layer based on the requesting user's access level. When constructing\nDashboardRead from ORM, the permission must be provided explicitly via the\n`_dashboard_to_read` method or by passing permission to the constructor.\n\n``effective_filters`` is the additive effective-filter projection: it is\n``None`` when it is not applicable (a package-bound dashboard) or not\ncomputed (the admin list), and an :class:`EffectiveFilters` value --\npossibly with empty lists -- otherwise. ``config`` keeps the stored shape\nunchanged; the projection is derived, never stored.",
         "example": {
           "config": {
             "filters": [
@@ -2672,6 +2672,16 @@
               }
             ],
             "title": "Description"
+          },
+          "effective_filters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EffectiveFilters"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -2946,6 +2956,263 @@
           "graph_types"
         ],
         "title": "DashboardWriteConfig",
+        "type": "object"
+      },
+      "EffectiveFilterConflict": {
+        "description": "A field an operator must reconcile, reported by field.\n\n``definitions`` and ``conflicts`` are complementary: every resolved field\nappears in at least one of them. A field appears only in ``conflicts`` when\nno control can be rendered; it appears in both when the control is\nrenderable but the configuration is suspicious.",
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/EffectiveFilterConflictReason"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveFilterConflictSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "field",
+          "reason",
+          "sources"
+        ],
+        "title": "EffectiveFilterConflict",
+        "type": "object"
+      },
+      "EffectiveFilterConflictReason": {
+        "description": "Why a resolved field cannot be rendered or needs operator attention.\n\n``filter_type_not_evaluable``, ``conflicting_declarations`` and\n``conflicting_bindings`` are blocking: the field is reported but no control\nis published for it. ``duplicate_bindings`` is advisory: the control is\nrenderable and the operator only has a redundant binding to remove. There is\nno separate ``blocking`` flag on the wire -- the presence of a definition for\nthe same field already says whether a control can be rendered.",
+        "enum": [
+          "filter_type_not_evaluable",
+          "conflicting_declarations",
+          "conflicting_bindings",
+          "duplicate_bindings"
+        ],
+        "title": "EffectiveFilterConflictReason",
+        "type": "string"
+      },
+      "EffectiveFilterConflictSource": {
+        "description": "One input that took part in a conflict, with its raw type label.\n\nRaw labels (``\"range\"``, ``\"select\"``, ...) are published rather than\n:class:`EvaluableFilterType` members because a conflict may involve a type\nthat has no evaluable member at all.",
+        "properties": {
+          "filter_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/EffectiveFilterOrigin"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "origin",
+          "filter_id",
+          "name",
+          "type"
+        ],
+        "title": "EffectiveFilterConflictSource",
+        "type": "object"
+      },
+      "EffectiveFilterDefinition": {
+        "description": "One typed, renderable filter control for a dashboard.\n\n``field`` is the canonical key shared with the stored declaration, the bound\nfilter row and the aggregate read predicate; it is the stored/declared\nstring verbatim. ``name`` is display text only. ``type`` is always a member\nof :class:`EvaluableFilterType`, and ``multi`` is derived from it rather\nthan copied from a stored ``multi`` so the two cannot disagree. ``options``\nis required and never null (empty means \"no static options\"); ``default`` is\n``None`` when no default is declared and ``[]`` for an explicit clear.",
+        "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "filter_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Id"
+          },
+          "multi": {
+            "title": "Multi",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveFilterOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "origins": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveFilterOrigin"
+            },
+            "title": "Origins",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "type": {
+            "$ref": "#/components/schemas/EvaluableFilterType"
+          }
+        },
+        "required": [
+          "field",
+          "name",
+          "type",
+          "multi",
+          "source",
+          "filter_id",
+          "origins",
+          "options",
+          "default"
+        ],
+        "title": "EffectiveFilterDefinition",
+        "type": "object"
+      },
+      "EffectiveFilterOption": {
+        "description": "One normalized static selectable option.\n\n``label`` is display text only and is never a selection key. ``value`` is\nthe selection key: the declared JSON scalar for ``select``/``date`` controls\nand its text form for ``multiselect``, because the aggregate payload's array\nbranch is ``list[str]``.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "EffectiveFilterOption",
+        "type": "object"
+      },
+      "EffectiveFilterOrigin": {
+        "description": "Which input produced an effective filter definition.\n\n``config`` is a stored ``DashboardConfig.filters`` declaration, ``binding``\nis a ``Filter`` row bound to the dashboard. A definition produced by both\npublishes both members in this order, so ``origins`` alone distinguishes a\nconfig-only definition, a binding-only definition and a matching one.",
+        "enum": [
+          "config",
+          "binding"
+        ],
+        "title": "EffectiveFilterOrigin",
+        "type": "string"
+      },
+      "EffectiveFilters": {
+        "description": "The effective-filter projection published on the dashboard detail read.\n\n``definitions`` is ordered by declaration order first and then binding-only\nfields by ``(name, filter_id)``; ``conflicts`` is ordered by field. Both\nlists are required and never null: an empty list is a fact, while a ``null``\nprojection means \"not applicable\" (a package-bound dashboard) or \"not\ncomputed\" (the admin list).",
+        "properties": {
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveFilterConflict"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveFilterDefinition"
+            },
+            "title": "Definitions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "definitions",
+          "conflicts"
+        ],
+        "title": "EffectiveFilters",
         "type": "object"
       },
       "ErrorCode": {
