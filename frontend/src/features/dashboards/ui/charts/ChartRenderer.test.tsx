@@ -98,8 +98,8 @@ describe('ChartRenderer', () => {
 
     await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
     expect(lastPlotlyProps().data).toEqual([
-      { x: ['A'], y: [10], type: 'bar', name: '2023' },
-      { x: ['A'], y: [15], type: 'bar', name: '2024' },
+      { x: ['A'], y: [10], type: 'bar', orientation: 'v', name: '2023' },
+      { x: ['A'], y: [15], type: 'bar', orientation: 'v', name: '2024' },
     ])
   })
 
@@ -328,6 +328,121 @@ describe('ChartRenderer', () => {
     const data = lastLineProps().data ?? []
     expect(data).toHaveLength(3)
     expect(data.map((trace) => trace.name)).toEqual(['North', 'South', 'East'])
+  })
+
+  // --- B12: declared-type dispatch and per-trace presentation options ---
+
+  it('renders a flat x/y scatter as a marker trace with the exact values', async () => {
+    // The first `x` is a genuine `0`: a scalar column literally named `x` is
+    // aggregated data, never a trace vector, and the value must survive as the
+    // number it is.
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          type: 'scatter',
+          data: [
+            { x: 0, y: 12.5 },
+            { x: 3, y: 0 },
+          ],
+          config: { x: 'x', metrics: ['y'] },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data).toEqual([
+      { x: [0, 3], y: [12.5, 0], type: 'scatter', mode: 'markers' },
+    ])
+  })
+
+  it('gives every colour-group scatter the marker mode, not just the first', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          type: 'scatter',
+          data: [
+            { period: 'P1', region: 'North', revenue: 1 },
+            { period: 'P2', region: 'North', revenue: 2 },
+            { period: 'P1', region: 'South', revenue: 3 },
+          ],
+          config: { x: 'period', color: 'region', metrics: ['revenue'] },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data).toEqual([
+      { x: ['P1', 'P2'], y: [1, 2], type: 'scatter', mode: 'markers', name: 'North' },
+      { x: ['P1'], y: [3], type: 'scatter', mode: 'markers', name: 'South' },
+    ])
+  })
+
+  it('keeps a grouped one-point line in lines mode', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          type: 'line',
+          data: [
+            { period: 'P1', region: 'North', revenue: 1 },
+            { period: 'P1', region: 'South', revenue: 2 },
+          ],
+          config: { x: 'period', color: 'region', metrics: ['revenue'] },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('line')).toBeInTheDocument())
+    expect(lastLineProps().data).toEqual([
+      { x: ['P1'], y: [1], type: 'scatter', mode: 'lines', name: 'North' },
+      { x: ['P1'], y: [2], type: 'scatter', mode: 'lines', name: 'South' },
+    ])
+  })
+
+  it('puts a horizontal grouped bar measure on x and the category on y', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          type: 'bar',
+          data: [
+            { category: 'A', year: '2023', revenue: 10 },
+            { category: 'A', year: '2024', revenue: 15 },
+          ],
+          config: {
+            x: 'category',
+            color: 'year',
+            orientation: 'h',
+            metrics: ['revenue'],
+          },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data).toEqual([
+      { x: [10], y: ['A'], type: 'bar', orientation: 'h', name: '2023' },
+      { x: [15], y: ['A'], type: 'bar', orientation: 'h', name: '2024' },
+    ])
+  })
+
+  it('converts flat rows whose columns are literally named x and y', async () => {
+    // The passthrough check requires array-valued members: a scalar `x` and `y`
+    // on a row is aggregated data, so it must be converted, not passed through.
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          data: [
+            { x: 'A', y: 1 },
+            { x: 'B', y: 2 },
+          ],
+          config: { x: 'x', metrics: ['y'] },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data).toEqual([
+      { x: ['A', 'B'], y: [1, 2], type: 'bar', orientation: 'v' },
+    ])
   })
 
   it('preserves the trace count and sorted name set across row order', async () => {

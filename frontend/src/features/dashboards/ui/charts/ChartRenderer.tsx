@@ -14,6 +14,7 @@ import {
   toOrientation,
   type ChartMeasure,
   type ChartLabel,
+  type ChartTraceOptions,
   type ChartTraceType,
 } from './chartConversion'
 import {
@@ -27,18 +28,75 @@ interface ChartRendererProps {
 }
 
 /**
- * True when the server already sent Plotly-shaped traces (`x`/`y` present on
- * the first record) rather than flat aggregated records.
+ * Narrows any non-null object to its string-keyed member view.
+ *
+ * The server may send already-Plotly traces or flat records, and both are `Data`
+ * at the type level, so probing a prebuilt trace's members goes through an
+ * `unknown` step; this guard is that step, with no assertion.
+ */
+function isMemberRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+/** True when `value` carries an array under `key`, i.e. a Plotly trace vector. */
+function hasTraceVector(value: unknown, key: 'x' | 'y'): boolean {
+  return isMemberRecord(value) && Array.isArray(value[key])
+}
+
+/**
+ * True when the server already sent Plotly-shaped traces (`x` and `y` present
+ * as **arrays** on the first record) rather than flat aggregated records.
+ *
+ * Both members must be array-valued: a flat row whose column happens to be
+ * named `x` or `y` holds a scalar there, is aggregated data, and must still be
+ * converted instead of leaking through as a scalar-valued "trace".
  */
 function isPlotlyShaped(data: Data[]): boolean {
   const first: unknown = data[0]
-  return 'x' in Object(first) && 'y' in Object(first)
+  return hasTraceVector(first, 'x') && hasTraceVector(first, 'y')
+}
+
+/**
+ * The trace payload type each declared graph type builds.
+ *
+ * The table entry exists only because the map is total over the declared graph
+ * types; a table renders as native HTML and never reaches the converter. Every
+ * other type is named explicitly, so a scatter is a scatter trace and never
+ * falls through to the bar default.
+ */
+const TRACE_TYPE_BY_GRAPH_TYPE: Record<GraphDataWithConfig['type'], ChartTraceType> = {
+  bar: 'bar',
+  line: 'scatter',
+  pie: 'pie',
+  scatter: 'scatter',
+  table: 'bar',
 }
 
 function traceTypeFor(graphType: GraphDataWithConfig['type']): ChartTraceType {
-  if (graphType === 'pie') return 'pie'
-  if (graphType === 'line') return 'scatter'
-  return 'bar'
+  return TRACE_TYPE_BY_GRAPH_TYPE[graphType]
+}
+
+/**
+ * The type-specific presentation options every trace of one graph carries.
+ *
+ * Built once per conversion and reused for the single ungrouped trace and for
+ * each colour-group trace, so a grouped series can never lose the orientation
+ * or mode its ungrouped counterpart gets. A line keeps `lines` even when a
+ * colour group holds one point; a scatter is markers; a pie carries no
+ * cartesian presentation member.
+ */
+function traceOptionsFor(graph: GraphDataWithConfig): ChartTraceOptions {
+  switch (graph.type) {
+    case 'bar':
+      return { orientation: toOrientation(graph.config?.orientation) }
+    case 'line':
+      return { mode: 'lines' }
+    case 'scatter':
+      return { mode: 'markers' }
+    case 'pie':
+    case 'table':
+      return {}
+  }
 }
 
 function collectSeries(
@@ -84,8 +142,10 @@ function convertToPlotlyData(graph: GraphDataWithConfig): Data[] {
   // The same resolution the state predicate reads, so the trace and the
   // classification can never disagree about which column is the measure.
   const metricCol = resolveMeasureColumn(graph) ?? 'y'
-  const orientation = config.orientation ?? 'v'
+  // One options bag per graph, consumed by the ungrouped trace and every
+  // colour-group trace below, so the two branches cannot drift apart.
   const traceType = traceTypeFor(graph.type)
+  const traceOptions = traceOptionsFor(graph)
 
   if (graph.data.length === 0) return []
 
@@ -97,17 +157,12 @@ function convertToPlotlyData(graph: GraphDataWithConfig): Data[] {
   if (colorCol) {
     const groups = groupByColor(graph.data, colorCol, xCol, metricCol)
     return [...groups.entries()].map(([name, series]) =>
-      makeTrace(traceType, series.x, series.y, { name }),
+      makeTrace(traceType, series.x, series.y, { ...traceOptions, name }),
     )
   }
 
   const { xVals, yVals } = collectSeries(graph.data, xCol, metricCol)
-  return [
-    makeTrace(traceType, xVals, yVals, {
-      orientation: graph.type === 'bar' ? toOrientation(orientation) : undefined,
-      mode: graph.type === 'line' ? 'lines' : undefined,
-    }),
-  ]
+  return [makeTrace(traceType, xVals, yVals, traceOptions)]
 }
 
 /**

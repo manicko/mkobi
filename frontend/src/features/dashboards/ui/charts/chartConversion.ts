@@ -54,6 +54,27 @@ export type ChartElement = ChartLabel
 /** The trace types this module builds; each maps to a distinct payload shape. */
 export type ChartTraceType = 'pie' | 'scatter' | 'bar'
 
+/** The bar trace orientation Plotly accepts; `'v'` is Plotly's own default. */
+export type ChartOrientation = 'h' | 'v'
+
+/** The scatter trace mode Plotly accepts. */
+export type ChartTraceMode = 'lines' | 'markers' | 'lines+markers'
+
+/**
+ * The presentation options one graph's traces carry.
+ *
+ * `name` distinguishes a trace from its siblings; `orientation` and `mode` are
+ * the per-type presentation members, and each builder reads only the member its
+ * own trace type declares. One bag therefore carries the options for every
+ * trace of a graph — the single ungrouped trace and each colour group — so the
+ * grouped and ungrouped paths cannot pass different options.
+ */
+export interface ChartTraceOptions {
+  name?: string
+  orientation?: ChartOrientation
+  mode?: ChartTraceMode
+}
+
 /**
  * True when a value is a flat chart record (a plain object whose fields are
  * strings, numbers, booleans, or `null`). Arrays and non-record objects are
@@ -132,7 +153,7 @@ const AXIS_TYPES: readonly AxisType[] = [
  * The backend declares `config.orientation` as `str`; Plotly accepts `'h' | 'v'`.
  * Anything else yields `'v'`, the backend's own default.
  */
-export function toOrientation(value: string | undefined): 'h' | 'v' {
+export function toOrientation(value: string | undefined): ChartOrientation {
   return value === 'h' ? 'h' : 'v'
 }
 
@@ -222,31 +243,38 @@ function makePieTrace(
  * Builds a Plotly bar trace.
  *
  * A bar trace carries `x`/`y` plus `orientation`; `Partial<Data>` is the
- * only shape that declares all three. Absent members are omitted, never
- * emitted as explicit `undefined`.
+ * only shape that declares all three. A horizontal bar puts the measure on the
+ * horizontal axis and the category on the vertical one (`x` is the measure
+ * column and `y` the dimension column); the vertical default keeps the category
+ * on `x`. Absent members are omitted, never emitted as explicit `undefined`.
  */
 function makeBarTrace(
   xVals: ChartLabel[],
   yVals: ChartMeasure[],
-  options: { name?: string; orientation?: 'h' | 'v' } = {},
+  options: { name?: string; orientation?: ChartOrientation } = {},
 ): Partial<Data> {
-  const trace: Partial<Data> = { x: xVals, y: yVals, type: 'bar' }
+  const trace: Partial<Data> =
+    options.orientation === 'h'
+      ? { x: yVals, y: xVals, type: 'bar' }
+      : { x: xVals, y: yVals, type: 'bar' }
   if (options.name !== undefined) trace.name = options.name
   if (options.orientation !== undefined) trace.orientation = options.orientation
   return trace
 }
 
 /**
- * Builds a Plotly scatter (line) trace.
+ * Builds a Plotly scatter trace.
  *
  * A scatter trace carries `x`/`y` plus `mode`; the literal union Plotly
- * declares for `mode` requires a `Partial<Data>` local. Absent members are
+ * declares for `mode` requires a `Partial<Data>` local, so the mode is the
+ * caller's presentation choice — `lines` for a line graph even when a colour
+ * group holds a single point, `markers` for a scatter. Absent members are
  * omitted, never emitted as explicit `undefined`.
  */
 function makeLineTrace(
   xVals: ChartLabel[],
   yVals: ChartMeasure[],
-  options: { name?: string; mode?: 'lines' | 'markers' | 'lines+markers' } = {},
+  options: { name?: string; mode?: ChartTraceMode } = {},
 ): Partial<Data> {
   const trace: Partial<Data> = { x: xVals, y: yVals, type: 'scatter' }
   if (options.name !== undefined) trace.name = options.name
@@ -267,11 +295,7 @@ export function makeTrace(
   type: ChartTraceType,
   xVals: ChartLabel[],
   yVals: ChartMeasure[],
-  options: {
-    name?: string
-    orientation?: 'h' | 'v'
-    mode?: 'lines' | 'markers' | 'lines+markers'
-  } = {},
+  options: ChartTraceOptions = {},
 ): Data {
   if (type === 'pie') return makePieTrace(xVals, yVals, options)
   if (type === 'scatter') return makeLineTrace(xVals, yVals, options)
