@@ -154,6 +154,15 @@ def test_importing_the_oracle_loads_no_service_module_in_a_clean_interpreter() -
     assert json.loads(completed.stdout.strip().splitlines()[-1]) == []
 
 
+def imported_names(source: str, module: str) -> set[str]:
+    """The names a module imports from ``module``, read structurally from its AST."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module == module:
+            names.update(alias.name for alias in node.names)
+    return names
+
+
 def test_oracle_takes_only_pure_vocabulary_besides_polars() -> None:
     """The production imports are vocabulary only; the arithmetic is plain Python."""
     import sys
@@ -163,11 +172,16 @@ def test_oracle_takes_only_pure_vocabulary_besides_polars() -> None:
         == "tests.dashboard_packages.theiss_v2_value_oracle"
     )
     source = Path(oracle.__file__).read_text(encoding="utf-8")
-    assert (
-        "from mkobi.models.dashboard_query import ChartResult, DashboardPackageQueryResponse, TypedValue"
-        in source
-    )
-    assert "from mkobi.models.enums import (" in source
+    assert imported_names(source, "mkobi.models.dashboard_query") == {
+        "ChartResult",
+        "DashboardPackageQueryResponse",
+        "TypedValue",
+    }
+    assert imported_names(source, "mkobi.models.enums") == {
+        "DashboardQueryValueReason",
+        "PackageMeasureFamily",
+        "PackagePeriodPolicy",
+    }
     assert (
         sys.modules["mkobi.models.dashboard_query"].TypedValue.__module__
         == "mkobi.models.dashboard_query"
