@@ -18,7 +18,7 @@ related:
 | Worktree creation, registration, list refresh and removal | Native OpenCode. Project configuration selects `.worktrees` and disables the `worktrunk` strategy plugin. |
 | Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
 | Branch attachment and local environment | Native OpenCode. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. The project startup command (`commands.start`) then runs `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. |
-| Review, commit, optional squash or rebase, pre-merge checks and integration | Git and Worktrunk CLI. The project has one `pre-merge` hook (`Makefile.ps1 check`); there are no `pre-start` or `pre-remove` hooks. Use an explicit target and keep the worktree. |
+| Review, commit, pre-merge checks and integration | Git and Worktrunk CLI. `worktree-finish` runs the single `pre-merge` hook (`Makefile.ps1 check`) and then `git-wt merge --no-commit --no-remove -- <target>`: it rebases the source branch onto the target, fast-forwards the target, creates no merge commit or squash, and keeps the worktree. There are no `pre-start` or `pre-remove` hooks. Use an explicit target and keep the worktree. |
 | Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. `fullclean --yes --worktree-only` checks ownership and integration, then removes the associated containers, networks and volumes; `worktree-purge` deletes the branch after removal. |
 
 ## OpenCode setup and routine workflow
@@ -47,20 +47,34 @@ related:
    worktree after a recoverable failure.
 4. Commit the intended changes. Invoke `/finish feat/react` for the current
    integration branch, or supply another explicit local target. The equivalent
-   shell command is `Makefile.ps1 worktree-finish feat/react`. Worktrunk runs
-   the single `pre-merge` hook (`Makefile.ps1 check`) and integrates the
-   committed changes with `--no-remove`; there are no `pre-start` or
-   `pre-remove` hooks. `worktree-finish` resolves Worktrunk from `git-wt` on
-   PATH or `$env:WORKTRUNK_BIN`; both `wt` and `git-wt` v0.83.0 are currently on
-   PATH. An isolated check migrates its test database before checking schema
-   drift. After verifying integration, `worktree-finish` runs
-   `fullclean --yes --worktree-only` and cleans the worktree's Docker stacks.
+   shell command is `Makefile.ps1 worktree-finish feat/react`. The command
+   requires a linked worktree, an attached source branch, a clean tree, and an
+   existing local target that differs from the source. Worktrunk runs the single
+   `pre-merge` hook (`Makefile.ps1 check`) and then
+   `git-wt merge --no-commit --no-remove -- <target>`: `--no-commit` skips the
+   auto-commit and the squash, so the source branch is rebased onto the target
+   and the target is fast-forwarded without a merge commit; `--no-remove` keeps
+   the worktree. A hook-approval refusal is surfaced to the operator and must
+   never be bypassed with `--no-hooks`. `worktree-finish` resolves Worktrunk from
+   `git-wt` on PATH or `$env:WORKTRUNK_BIN`; both `wt` and `git-wt` v0.83.0 are
+   currently on PATH. An isolated check migrates its test database before
+   checking schema drift. After verifying integration, `worktree-finish` records
+   the evidence and runs `fullclean --yes --worktree-only` for this worktree's
+   Docker stacks. A failure before the evidence is written leaves the target
+   unchanged; a failure in the final `fullclean` happens after integration is
+   proven, so retry `fullclean --yes --worktree-only` instead of repeating the
+   merge, and leave the worktree in place if it still fails. The
+   `worktree-finish` skill wraps steps 4 and 5 and asks the user to confirm the
+   destination and the removal before anything is deleted.
 5. Move the session to the target checkout and close terminals using the source
    path. Wait for the session move to take effect before removing the worktree
-   through OpenCode without force. After removal, run
-   `Makefile.ps1 worktree-purge <source-branch>` from the primary checkout; it
-   deletes the branch only when the recorded integration evidence still matches
-   the exact tip, and a refusal leaves the branch available.
+   through OpenCode without force. Confirm the removal with `git worktree list`
+   before proceeding. After removal, run
+   `Makefile.ps1 worktree-purge <source-branch>`; purge resolves the primary
+   checkout itself, so any checkout of this repository works. It deletes the
+   branch only when the recorded integration evidence still matches the exact
+   tip, and a refusal leaves the branch available. If the source branch name was
+   lost, recover it with `git branch --list 'worktree/*'`.
 
 `/finish` deliberately uses a second turn or a separate Desktop action for
 removal. Native removal is an explicit operation that runs no `Makefile.ps1`
@@ -140,7 +154,7 @@ Run from the worktree root or with an absolute script path:
 .\Makefile.ps1 test-down
 .\Makefile.ps1 worktree-finish feat/react
 .\Makefile.ps1 fullclean --yes --worktree-only
-.\Makefile.ps1 worktree-purge <source-branch>   # from the primary checkout, after removal
+.\Makefile.ps1 worktree-purge <source-branch>   # after removal; works from any checkout
 ```
 
 `init` never starts Docker. It is safe to re-run:
@@ -219,20 +233,26 @@ integration before teardown and records the proof outside the worktree.
 
 Pre-removal, choose one path:
 
-- `Makefile.ps1 worktree-finish <target>` merges or fast-forwards the committed
-  work, verifies integration, records evidence and then runs the scoped
-  `fullclean`.
+- `Makefile.ps1 worktree-finish <target>` rebases the committed work onto the
+  target and fast-forwards it, verifies integration, records evidence and then
+  runs the scoped `fullclean`.
 - `Makefile.ps1 fullclean --yes --worktree-only` refuses a dirty or unmerged
   worktree. It proceeds only with recorded evidence, ancestry of `feat/react`,
   or the explicit `--allow-unmerged` override.
 
-Post-removal, `Makefile.ps1 worktree-purge <branch>` runs from the primary
-checkout after the directory is gone. It refuses protected branches, branches
-still checked out in any worktree, and any branch whose tip changed since
-integration was recorded. It prefers `git branch -d`; it force-deletes with
-`git branch -D` only when the recorded target moved (Worktrunk's squash or rebase
-path rewrites commit identities) and prints the justification. A branch that is
-already gone is a successful no-op, so the command is retryable.
+Post-removal, `Makefile.ps1 worktree-purge <branch>` runs after the directory is
+gone; it resolves the primary checkout itself, so any checkout of the repository
+works. It refuses protected branches, branches still checked out in any worktree,
+and any branch whose tip changed since integration was recorded. It prefers
+`git branch -d`; it force-deletes with `git branch -D` only when the recorded
+evidence proves the branch's tip is an ancestor of the recorded target, or, when
+ancestry cannot be proven, when the recorded evidence shows the target moved
+after integration. The second rule is a heuristic for history rewritten outside
+`worktree-finish`; because `worktree-finish` itself rebases and fast-forwards, a
+target rewritten later for an unrelated reason also satisfies it. The evidence
+ref keeps the tip recoverable, and task 259 replaces this heuristic with a
+tree-based proof. A branch that is already gone is a successful no-op, so the
+command is retryable.
 
 Integration evidence lives in two places, both outside the worktree:
 
@@ -312,3 +332,7 @@ mounted into a container beyond the environment file Compose already reads.
   is not nested inside the live checkout must set `MKOBI_STACK_NAMESPACE` or be
   placed under the live checkout to avoid identity collision; the ownership
   pre-flight refuses to operate on a stack created from another path.
+- The full lifecycle (finish → session move → removal → purge) is not yet
+  exercised end to end. The task 254 report lists native Desktop removal, the
+  post-removal purge, and a disposable `git-wt merge` as PENDING; task 260 owns
+  the acceptance run and task 259 replaces the target-movement purge heuristic.

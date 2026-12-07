@@ -1,0 +1,52 @@
+id: '260'
+title: Run the worktree lifecycle acceptance end to end
+executor: Operator for Desktop steps, agent for CLI steps
+verification_owner: Codex
+type: verification
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/research/254-257-worktree-hardening-report.md
+source_section: Verified vs PENDING
+
+description: >-
+  The chain finish -> session move -> removal -> purge has never been run end to
+  end. The task 254 and 255 reports leave three items PENDING: native Desktop
+  removal, post-removal purge, and a disposable `git-wt merge`. Run the
+  acceptance pass in a disposable clone so the live checkout, feat/react and the
+  existing worktrees are untouched, and record operator observations separately
+  from CLI evidence.
+
+execution:
+  - >-
+    Prepare a disposable clone at the current feat/react tip, nested under the
+    live checkout or with MKOBI_STACK_NAMESPACE set, so it receives isolated
+    Compose projects and ports. Create a local target branch standing in for
+    feat/react and one linked worktree with a committed change.
+  - >-
+    Run `Makefile.ps1 worktree-finish <target>` with Docker available. Confirm
+    the pre-merge `check` hook ran, the target was rebased and fast-forwarded
+    with no merge commit, evidence exists in refs/mkobi/integrated/<key> and
+    .ai/tmp/worktree-integration/<key>.json with the exact source tip, and the
+    scoped `fullclean` exited 0. Repeat with Docker stopped to confirm the
+    cleanup-stage failure is reported without undoing the integration.
+  - >-
+    Operator: move the session to the target checkout at a turn boundary, close
+    terminals that used the source path, remove the worktree through OpenCode
+    without force, and confirm `git worktree list` no longer shows it.
+  - >-
+    Run `Makefile.ps1 worktree-purge <source-branch>` from the target checkout.
+    Confirm the branch is deleted only with matching evidence and that the
+    evidence ref still resolves the tip. Confirm a retried purge is a no-op.
+  - >-
+    Negative cases: a clean-but-unmerged linked worktree must be refused by
+    `fullclean --yes --worktree-only` before any Docker query and preserved by
+    Desktop removal only under an explicit operator decision; a dirty worktree
+    must be refused. After task 259 lands, repeat the rewritten-target case.
+
+acceptance_criteria:
+  - Every stage is evidenced, with operator Desktop steps recorded separately from CLI output.
+  - The integrated source tip remains recoverable from the recorded ref after branch deletion.
+  - The negative cases refuse with the documented messages and preserve the worktree and branch.
+  - No live checkout, feat/react tip, sibling worktree or Compose project is modified.

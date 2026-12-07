@@ -1,0 +1,52 @@
+id: '259'
+title: Tie the worktree purge proof to source content instead of target movement
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: medium
+depends_on: []
+source_reference: .ai/research/254-257-worktree-hardening-report.md
+source_section: '254 - Guarded removal + safe branch purge'
+
+description: >-
+  worktree-purge currently authorizes `git branch -D` when ancestry fails but
+  the recorded evidence shows target_before != target_after (Makefile.ps1 lines
+  3946-3957). worktree-finish records evidence only after ancestry passes and
+  always moves the target on the merge path, so that rule does not distinguish a
+  squash integration from a target rewritten later for an unrelated reason.
+  Deletion stays recoverable through refs/mkobi/integrated/<key>, but the
+  printed justification is unsound and a rewritten target can authorize deleting
+  work that is no longer reachable. Task 254 required "equivalent recorded
+  integration evidence tied to the exact branch tip"; this task supplies it.
+
+execution:
+  - >-
+    Reproduce the false positive in a disposable repository: finish a worktree
+    into target T (evidence records T1->T2 and the source tip is an ancestor of
+    T2), then rewrite T to a tip that drops the integration, and confirm purge
+    currently force-deletes the branch with the squash justification.
+  - >-
+    Replace the movement heuristic with a content proof. When ancestry fails,
+    require the recorded source tip's tree or patch identity to appear in the
+    recorded target's history since the recorded merge base (for example
+    `git log --format=%T`, `git cherry`/patch-id equivalence or `git range-diff`).
+    Choose one method, justify it in the evidence, and refuse deletion when the
+    content is absent.
+  - >-
+    Keep the ancestry path and the `git branch -d` preference unchanged. Keep
+    the protected-branch, checked-out-branch and changed-tip refusals unchanged.
+    Do not force-delete on the mere absence or cleanliness of a worktree.
+  - >-
+    Update tests/test_makefile_worktree_isolation.py: keep a positive squash case
+    whose tree matches the recorded source, add a negative case where the target
+    was rewritten without the source content, and keep the changed-tip case.
+    Update docs/11-guides/worktree-development.md to state the final rule and
+    remove the heuristic wording.
+
+acceptance_criteria:
+  - A target rewritten without the source content refuses purge and preserves the branch.
+  - A squash-style integration whose content matches the recorded source still purges with a printed justification.
+  - The ancestry path, protected branches, checked-out branches and changed tips behave exactly as before.
+  - Host worktree-isolation tests pass, and the guide states the final rule without describing target movement as proof.
