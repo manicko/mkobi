@@ -672,9 +672,9 @@ This is configured in both `docker/docker-compose.yml` and `docker/docker-compos
 
 | Volume | Container Path | Purpose | Backup | Retention | Budget |
 |--------|---------------|---------|--------|-----------|--------|
-| `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals, **daily** (`.\Makefile.ps1 backup --target production`; omit `--target` in development) | per `prune-backups` (7 days) | bounded by the database, not the 50 GB artefact budget |
+| `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals inside a verified recovery set, **daily** (`.\Makefile.ps1 backup --target production --offhost <mount>`; omit `--target` in development) | per `prune-backups` (7 days, newest verified set always kept) | bounded by the database, not the 50 GB artefact budget |
 | `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GB** artefact-and-log budget, a **declared** ceiling — nothing currently admits against it; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
-| `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot `bidb-<stamp>.redis.rdb` (`.\Makefile.ps1 backup --target production`) | per `prune-backups` (7 days) | small; RQ registries and the lease marker |
+| `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot inside the same verified recovery set (`.\Makefile.ps1 backup --target production --offhost <mount>`) | per `prune-backups` (7 days, newest verified set always kept) | small; RQ registries and the lease marker |
 | `redis8_data` | `/data` | Task queue + reconciler lease (dev broker, task 242) | No (dev scratch) | n/a | small; recreated on a dev reset |
 
 `app_data` holds **two** classes with different lifecycles and **no** backup:
@@ -824,25 +824,62 @@ PostgreSQL 18 on `postgres_data`**; the dev selection lives only in
 
 ### Backup and Restore
 
-A restore needs **three** artefacts from one run, sharing a single timestamp
-stamp: the database dump (`bidb-<stamp>.dump`), the cluster globals
-(`bidb-<stamp>.globals.sql`) and the Redis snapshot (`bidb-<stamp>.redis.rdb`).
-`.\Makefile.ps1 backup` emits all three. Cluster globals are separate because a
-`pg_dump` of `bidb` does not contain the `mkobi_app` role (roles are
-cluster-global) — see [Database Role](#database-role-least-privilege).
+#### The recovery set
 
-**Target selection: development by default, production on request.** The backup
-family (`backup`, `restore`, `restore-redis`, `prune-backups`) defaults to the
-development stack: the root `.env`, `docker/docker-compose.yml` plus
-`docker/docker-compose.override.yml`, project `mkobi`, and the local `./backups/`
-store. That keeps the existing developer invocation unchanged. On a production
-host pass `--target production` to the same targets:
+A backup run produces **one recovery set**: a directory named `bidb-<stamp>`
+holding every artefact a restore needs plus the manifest that proves the set is
+complete.
+
+| File in `bidb-<stamp>/` | Content |
+|---|---|
+| `bidb-<stamp>.dump` | Custom-format `pg_dump` of the `bidb` database |
+| `bidb-<stamp>.globals.sql` | Cluster globals (the `mkobi_app` role and its grants); separate because roles are cluster-global |
+| `bidb-<stamp>.redis.rdb` | Consistent Redis snapshot (`BGSAVE`) carrying the RQ registries and the reconciler lease |
+| `manifest.json` | Schema version, run stamp, producing target, and one `sha256` + byte count per artefact |
+| `COMPLETE` | Completion marker written only after the destination checksums verify |
+
+The manifest is the authority for the set: it is schema version `1` and lists all
+three artefacts with a checksum and length. A set with a missing artefact, a
+missing manifest entry, a checksum mismatch or a missing `COMPLETE` marker is
+**not** a verified set, and restore, prune and the RPO age check refuse to treat
+it as one.
+
+**Publish is atomic.** The run stages the set in a private temporary directory,
+writes the manifest, transfers the files to `<destination>/.incoming/bidb-<stamp>/`,
+re-verifies every checksum at the destination, writes `COMPLETE` last, and then
+renames the incoming directory to `bidb-<stamp>` on the same filesystem. A
+partial or failed run leaves no visible `bidb-<stamp>` directory and exits
+non-zero, so a scheduler or alert receiver can act on it. The last good set is
+never modified by a failed run.
+
+#### Destination: local in development, off-host in production
+
+The backup family (`backup`, `restore`, `restore-redis`, `prune-backups`,
+`backup-age-check`) defaults to the development stack: the root `.env`,
+`docker/docker-compose.yml` plus `docker/docker-compose.override.yml`, project
+`mkobi`, and the local `./backups/` store. That keeps the existing developer
+invocation unchanged; development still produces a verified set with a manifest.
+
+A **production** backup must publish to an ops-provisioned, encrypted, off-host
+filesystem: the destination root is supplied explicitly with `--offhost <mount>`
+or `MKOBI_BACKUP_OFFHOST_ROOT`. There is **no local fallback**: if the mount is
+absent or not a directory, the run fails before it touches Compose. The mount must
+be a distinct failure domain from the host that serves the database; that
+property is an operator input, not something the command can verify.
 
 ```powershell
-.\Makefile.ps1 backup --target production
-.\Makefile.ps1 restore backups/bidb-<stamp>.dump --target production
-.\Makefile.ps1 restore-redis yes backups/bidb-<stamp>.redis.rdb --target production
-.\Makefile.ps1 prune-backups --target production
+# Development: local ./backups/, verified set
+.\Makefile.ps1 backup
+
+# Production: publish to the mounted off-host root (required)
+.\Makefile.ps1 backup --target production --offhost /mnt/mkobi-backups
+
+# Restore and Redis restore consume a verified set (directory or a file inside it)
+.\Makefile.ps1 restore backups/bidb-<stamp>/bidb-<stamp>.dump --target production
+.\Makefile.ps1 restore-redis yes backups/bidb-<stamp> --target production
+
+# Prune verified sets only; the newest known-good set is always kept
+.\Makefile.ps1 prune-backups --target production --offhost /mnt/mkobi-backups
 ```
 
 The production target uses the base `docker/docker-compose.yml` under the
@@ -853,31 +890,94 @@ variables (`DATABASE__PASSWORD`, `MKOBI_APP_PASSWORD`, `JWT__SECRET_KEY`,
 `ADMIN_USERNAME`, `ADMIN_PASSWORD`); the development-only
 `DATABASE__ADMIN_PASSWORD` is not required, and no root `.env` is needed.
 
-`rehearse-restore` is deliberately **not** targetable: it always sources from
-the hermetic test stack and refuses `--target production`, so a rehearsal never
-reads or writes the served production database.
+Restore and `restore-redis` verify the set against its manifest before using any
+artefact. An unverified or legacy flat artefact is refused; run a new `backup` to
+produce a verified set. Cross-tier restore order is **Redis first, then the
+database**: the reconciler lease and the RQ queue live in Redis, so restoring the
+database against a stale store is the worse failure. The Redis restore refuses
+while `redis` runs, because an RDB is loaded only at startup.
 
-**RPO 24 h · RTO 4 h, daily backups.** The recovery-point objective is 24 hours
-because backups run daily; the recovery-time objective is 4 hours. These are the
-ruled figures (`DP-10-13`), not observations.
+#### Prune policy
 
-**The acceptance gate is a rehearsed restore against a scratch database, and it
-has been executed.** `.\Makefile.ps1 rehearse-restore yes` sources a fresh dump
-and its paired globals from the hermetic test cluster, creates a uniquely-named
-throwaway database on that cluster, restores the paired artefacts into it in the
-documented order (`pg_restore --clean` first, then cluster globals), reads
-`alembic_version` **from the restored database**, and drops the scratch database
-on every exit path. It never reads or writes the dev database `bidb` and never
-restores into a `bidb_test*` database. It was run against this tree and passed:
-the restored `alembic_version` was read back and the scratch database was
-dropped. RPO is not exercised by the rehearsal (it is a policy, not a
-mechanism); RTO's restore path is.
+`prune-backups` deletes **only verified sets** whose run stamp is older than the
+retention window (7 days). It always keeps the most recent known-good set even
+when that set is older than the window, so a broken schedule cannot empty the
+store. A directory that is not a verified set is reported and left in place for
+an operator to inspect; the command never guesses that an unverified directory is
+safe to delete.
 
-Cross-tier restore order is **Redis first, then the database**: the reconciler
-lease and the RQ queue live in Redis, so restoring the database against a stale
-store is the worse failure. The Redis restore (`.\Makefile.ps1 restore-redis yes
-<file.redis.rdb>`) refuses while `redis` runs, because an RDB is loaded only at
-startup.
+#### RPO coverage and the age check
+
+The recovery-point objective is **24 hours** and the recovery-time objective is
+**4 hours** (`DP-10-13`). Coverage is bounded by what the set actually contains:
+
+- Covered: the persisted `bidb` database at dump time, the cluster roles and
+  grants, and the Redis snapshot (RQ registries and the reconciler lease).
+- Not covered: artefacts on `app_data` (uploads are scratch with a 24-hour stale
+  sweep and are not a backup target), processing logs, and any side effect of an
+  RQ job that was still executing. The DB dump and the Redis snapshot are taken
+  sequentially within one run, not as a distributed transaction, so state written
+  between them is at the set's boundary rather than inside one atomic snapshot.
+
+`backup-age-check` inspects the newest **complete, verified** set in the resolved
+destination and compares its run stamp against the 24-hour objective:
+
+```powershell
+.\Makefile.ps1 backup-age-check --target production --offhost /mnt/mkobi-backups
+.\Makefile.ps1 backup-age-check --offhost C:\temp\backups --max-age-hours 24
+```
+
+It prints a stable `RPO_CHECK=OK|STALE` line and exits `0` when the newest
+verified set is fresh, or non-zero when the set is missing or older than the
+limit. That non-zero status is the signal the operator's alert receiver wires
+to. The check reads only the filesystem, so CI can point it at a temporary
+directory and exercise both the fresh and stale cases without a real mount.
+
+#### Rehearsal
+
+`rehearse-restore` is deliberately **not** targetable: it always sources from the
+hermetic test stack and refuses `--target production`, so a rehearsal never reads
+or writes the served production database. It is the acceptance gate for the
+restore path and should be run after any change to the recovery code and before
+the unattended production schedule is enabled.
+
+`.\Makefile.ps1 rehearse-restore yes [set-directory|file.dump]` verifies and
+restores a published set into a uniquely-named scratch database on the test
+cluster, reads `alembic_version` **from the restored database**, and drops the
+scratch database on every exit path. With no argument it sources a fresh dump and
+its paired globals from the test cluster into a private temporary directory, so a
+fresh rehearsal never deposits an unverified artefact in the store. It never reads
+or writes the dev database `bidb` and never restores into a `bidb_test*` database.
+RPO is not exercised by the rehearsal (it is a policy, not a mechanism); RTO's
+restore path is.
+
+#### Schedule, rollback and the activation gate
+
+The intended production cadence is a **daily** unattended `backup` into the
+off-host root plus a more frequent `backup-age-check` that alerts on failure or
+staleness. **This repository ships the commands, not the installed job.** The
+unattended backup is **operator-gated** and is not claimed active until all of the
+following exist:
+
+1. **Mount** — the encrypted off-host filesystem is provisioned at a fixed path,
+   is outside the serving host's failure domain, and is mounted before the job
+   runs.
+2. **Service identity** — a restricted account owns the scheduled task and has
+   read access to the compose files and `docker/.env.production` and write access
+   to the mount, and nothing broader.
+3. **Alert receiver** — a monitor runs `backup-age-check` and wires its non-zero
+   status (and a failed `backup` exit) to the on-call alert path. Until it does,
+   a stale set produces no notification.
+4. **Host scheduler** — the deployment host installs the daily job in its own
+   scheduler (Windows Task Scheduler or cron) and records the invocation. The
+   scheduler is a host concern; the Makefile target is the unit it calls.
+
+Run a successful recovery rehearsal from the off-host set before enabling
+the schedule. **Rollback** does not restore configuration from Git: recover the
+private env file `docker/.env.production` from the operator's trusted copy, stop
+the stack, restore Redis from the verified set first and the database second
+(`.\Makefile.ps1 restore-redis` then `.\Makefile.ps1 restore`), then start the
+stack and confirm the restored `alembic_version` before re-enabling traffic.
 
 ### Artefact and log volume budget
 
@@ -1051,7 +1151,7 @@ Architecture rather than restated, so the register cannot drift from them.
 | Loader ceiling (memory) | `.csv.gz` peak ~192–195 MB at 400,000 × 6; worker ceiling 512 MiB | [Loader Memory Ceiling](../06-backend/architecture.md#loader-memory-ceiling-and-csvgz-expansion-prf-8) (`PRF-8`) |
 | Worker ceiling | one replica, 512 MiB / 0.5 CPU; no job timeout / result TTL / burst; throughput unbounded | [Worker Topology](../06-backend/architecture.md#worker-topology-and-throughput-ceiling-prf-7) (`PRF-7`) |
 | Artefact-and-log budget | **50 GB**, a **declared** ceiling — nothing admits against it; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
-| Database durability | RPO **24 h** / RTO **4 h**, daily backups; rehearsed restore is the gate | [Backup and Restore](#backup-and-restore) above |
+| Database durability | RPO **24 h** / RTO **4 h**, daily verified off-host set; rehearsed restore is the gate and `backup-age-check` alarms on staleness | [Backup and Restore](#backup-and-restore) above |
 
 **Per-tier memory and CPU limits** (`deploy.resources`, from
 `docker/docker-compose.yml`):

@@ -583,13 +583,19 @@ docker compose -p mkobi --env-file docker/.env.production \
   -f docker/docker-compose.yml --profile production up -d
 ```
 
-> **Makefile backup targeting:** `backup`, `restore`, `restore-redis` and
-> `prune-backups` default to the development stack (root `.env` plus the
-> override) and accept `--target production` to run against the production
-> compose set and `docker/.env.production` instead. The production pre-flight
-> requires the five base variables only and does **not** require the
-> development-only `DATABASE__ADMIN_PASSWORD`. `rehearse-restore` always uses
-> the test stack and refuses a production target.
+> **Makefile backup targeting:** `backup`, `restore`, `restore-redis`,
+> `prune-backups` and `backup-age-check` default to the development stack (root
+> `.env` plus the override) and accept `--target production` to run against the
+> production compose set and `docker/.env.production` instead. The production
+> pre-flight requires the five base variables only and does **not** require the
+> development-only `DATABASE__ADMIN_PASSWORD`. A backup publishes one verified
+> recovery set — a `bidb-<stamp>/` directory with `manifest.json` and a
+> `COMPLETE` marker — into the local `./backups/` store in development. A
+> production backup **requires** an explicit off-host root (`--offhost <mount>`
+> or `MKOBI_BACKUP_OFFHOST_ROOT`) and never falls back to a local path; restore,
+> prune and the age check only consume verified sets. `rehearse-restore` always
+> uses the test stack and refuses a production target. See
+> [Backup and Restore](../10-deployment/deployment.md#backup-and-restore).
 
 > **Note on Development Credentials:** in development, weak passwords are allowed
 > for `ADMIN_USERNAME` and `ADMIN_PASSWORD`, so the `CHANGE_ME_*` values in
