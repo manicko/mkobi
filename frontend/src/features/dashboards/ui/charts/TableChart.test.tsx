@@ -13,6 +13,18 @@ function renderCell(value: unknown): string {
   return cell?.textContent ?? ''
 }
 
+/** The header labels of the rendered table, in display order. */
+function columnHeaders(container: HTMLElement): Array<string | null> {
+  return Array.from(container.querySelectorAll('thead th')).map((cell) => cell.textContent)
+}
+
+/** Every body row's cell texts, in display order. */
+function bodyRows(container: HTMLElement): Array<Array<string | null>> {
+  return Array.from(container.querySelectorAll('tbody tr')).map((row) =>
+    Array.from(row.querySelectorAll('td')).map((cell) => cell.textContent),
+  )
+}
+
 describe('TableChart', () => {
   it('renders absent cells (null and undefined) as the marker', () => {
     // `undefined` and `null` are distinguishable inside the reader but render
@@ -45,5 +57,52 @@ describe('TableChart', () => {
   it('renders the shared no-rows message when there are no rows', () => {
     render(<TableChart data={{ rows: [] }} />)
     expect(screen.getByText('No data available for this chart')).toBeInTheDocument()
+  })
+
+  // --- B17: served columns, the layout title and the row-zero fallback ---
+
+  it('shows a later-row column and marks the earlier missing value', () => {
+    // The defect this block fixes: columns inferred from row zero drop `value`,
+    // so a column that first appears on a later row is lost.
+    const { container } = render(
+      <TableChart
+        data={{
+          columns: ['category', 'value'],
+          rows: [{ category: 'A' }, { category: 'B', value: 2 }],
+        }}
+      />,
+    )
+    expect(columnHeaders(container)).toEqual(['category', 'value'])
+    // The missing earlier value is a gap marker, never an empty cell.
+    expect(bodyRows(container)).toEqual([
+      ['A', '—'],
+      ['B', '2'],
+    ])
+  })
+
+  it('uses the served column order instead of the row-zero key order', () => {
+    const { container } = render(
+      <TableChart
+        data={{ columns: ['value', 'category'], rows: [{ category: 'A', value: 1 }] }}
+      />,
+    )
+    expect(columnHeaders(container)).toEqual(['value', 'category'])
+    expect(bodyRows(container)).toEqual([['1', 'A']])
+  })
+
+  it('keeps the row-zero column fallback when no served columns are passed', () => {
+    // The pre-contract payload: row zero is the only column authority.
+    const { container } = render(
+      <TableChart data={{ rows: [{ first: 'a', second: 'b' }] }} />,
+    )
+    expect(columnHeaders(container)).toEqual(['first', 'second'])
+  })
+
+  it('renders the served layout title as the heading and the accessible table name', () => {
+    render(<TableChart title="Sales by Category" data={{ rows: [{ a: 1 }] }} />)
+    expect(screen.getByRole('heading', { name: 'Sales by Category' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('grid', { name: 'Data table: Sales by Category' }),
+    ).toBeInTheDocument()
   })
 })

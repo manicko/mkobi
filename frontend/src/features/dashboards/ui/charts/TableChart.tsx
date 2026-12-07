@@ -27,8 +27,22 @@ function getDisplayValue(value: unknown): string {
   return String(value)
 }
 
+/**
+ * The columns to show: the served union when the caller has one, otherwise the
+ * row-zero key set.
+ *
+ * The row-zero fallback is the pre-contract behaviour and is kept only for
+ * older payloads without served lists. A row-zero key set cannot see a column
+ * that first appears on a later row, which is exactly what the served union
+ * fixes.
+ */
+function tableColumns(data: TableChartData): string[] {
+  if (data.columns !== undefined && data.columns.length > 0) return data.columns
+  return Object.keys(data.rows[0] ?? {})
+}
+
 export function TableChart({ data, title }: TableChartProps) {
-  const displayColumns = data.columns || Object.keys(data.rows[0] || {})
+  const displayColumns = tableColumns(data)
 
   if (!data.rows || data.rows.length === 0) {
     return <p>{NO_ROWS_MESSAGE}</p>

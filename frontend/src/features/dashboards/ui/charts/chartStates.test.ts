@@ -10,6 +10,8 @@ import {
   classifyGraph,
   hasAbsentMeasure,
   resolveMeasureColumns,
+  resolveServedColumns,
+  resolveTableColumns,
 } from './chartStates'
 
 /**
@@ -207,6 +209,50 @@ describe('resolveMeasureColumns', () => {
   })
 })
 
+describe('resolveServedColumns', () => {
+  it('orders served dimensions before measures and deduplicates at first position', () => {
+    const graph = makeGraph({
+      data: [{ category: 'A', value: 1 }],
+      dimensions: ['category', 'value'],
+      metrics: ['value', 'cost_sum', 'value'],
+    })
+    // `value` is kept once, where the dimension list first named it.
+    expect(resolveServedColumns(graph)).toEqual(['category', 'value', 'cost_sum'])
+  })
+
+  it('returns undefined when the payload carries no served lists', () => {
+    const graph = makeGraph({ data: [{ category: 'A', value: 1 }] })
+    expect(resolveServedColumns(graph)).toBeUndefined()
+  })
+
+  it('treats empty served lists as no served lists', () => {
+    // An empty list carries no authority, matching the dimension resolver.
+    const graph = makeGraph({ data: [{ category: 'A' }], dimensions: [], metrics: [] })
+    expect(resolveServedColumns(graph)).toBeUndefined()
+  })
+})
+
+describe('resolveTableColumns', () => {
+  it('uses the served union when the payload carries served lists', () => {
+    const graph = makeGraph({
+      data: [{ category: 'A', revenue_sum: 1 }],
+      dimensions: ['category'],
+      metrics: ['revenue_sum'],
+    })
+    expect(resolveTableColumns(graph)).toEqual(['category', 'revenue_sum'])
+  })
+
+  it('falls back to the row-zero key set for an older payload without served lists', () => {
+    const graph = makeGraph({ data: [{ category: 'A', value: 1 }] })
+    expect(resolveTableColumns(graph)).toEqual(['category', 'value'])
+  })
+
+  it('resolves no column for rows without keys', () => {
+    const graph = makeGraph({ data: [{}] })
+    expect(resolveTableColumns(graph)).toEqual([])
+  })
+})
+
 describe('chartStates', () => {
   it('classifies an empty graph list as NO_CHARTS and no graph state applies', () => {
     const response = makeResponse([])
@@ -308,6 +354,55 @@ describe('chartStates', () => {
     })
     expect(classifyGraph(graph)).toBe(GraphRenderState.RENDERED)
     expect(hasAbsentMeasure(graph)).toBe(false)
+  })
+
+  // --- B17: a table is classified by its rows and columns, not a measure ---
+
+  it('classifies a measure-less dimension-only table as RENDERED, not NO_ROWS', () => {
+    // A table draws the served rows themselves, so dimensions without a measure
+    // are a complete table, never an empty chart.
+    const graph = makeGraph({
+      type: 'table',
+      data: [{ category: 'A' }, { category: 'B' }],
+      dimensions: ['category'],
+    })
+    expect(classifyGraph(graph)).toBe(GraphRenderState.RENDERED)
+    expect(classifyGraph(graph)).not.toBe(GraphRenderState.NO_ROWS)
+    expect(hasAbsentMeasure(graph)).toBe(false)
+  })
+
+  it('does not classify a table by an absent measure', () => {
+    // A served measure the rows do not carry is a cell gap in the table, not
+    // the chart-level absent-measure warning.
+    const graph = makeGraph({
+      type: 'table',
+      data: [{ category: 'A' }],
+      dimensions: ['category'],
+      metrics: ['revenue'],
+    })
+    expect(classifyGraph(graph)).toBe(GraphRenderState.RENDERED)
+    expect(classifyGraph(graph)).not.toBe(GraphRenderState.MEASURE_ABSENT)
+    expect(hasAbsentMeasure(graph)).toBe(false)
+  })
+
+  it('classifies an older table payload without served lists by its row-zero keys', () => {
+    // The row-zero fallback is the only column authority for a payload that
+    // predates the served lists.
+    const graph = makeGraph({ type: 'table', data: [{ category: 'A', value: 1 }] })
+    expect(resolveTableColumns(graph)).toEqual(['category', 'value'])
+    expect(classifyGraph(graph)).toBe(GraphRenderState.RENDERED)
+  })
+
+  it('classifies a table with no rows as NO_ROWS', () => {
+    const graph = makeGraph({ type: 'table', data: [], dimensions: ['category'] })
+    expect(classifyGraph(graph)).toBe(GraphRenderState.NO_ROWS)
+  })
+
+  it('classifies a table whose rows carry no columns as NO_ROWS', () => {
+    // Nothing to render at all: the same empty surface as a graph with no rows.
+    const graph = makeGraph({ type: 'table', data: [{}] })
+    expect(resolveTableColumns(graph)).toEqual([])
+    expect(classifyGraph(graph)).toBe(GraphRenderState.NO_ROWS)
   })
 
   it('is pairwise exclusive across one fixture per graph state', () => {

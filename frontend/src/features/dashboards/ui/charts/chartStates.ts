@@ -189,6 +189,43 @@ export function resolveMeasureColumns(graph: GraphDataWithConfig): string[] {
   return columns
 }
 
+/**
+ * The ordered, deduplicated union of the served dimension and measure keys.
+ *
+ * A table shows the raw served rows, so every served key is a column — a
+ * dimension with no measure beside it still has to be displayed. Dimensions
+ * come first, then measures, each kept once at its first position, which is the
+ * same ordering contract the measure resolver follows.
+ *
+ * `undefined` means the payload carries no served lists at all: an older
+ * response, where the row-zero key set is the only column authority.
+ */
+export function resolveServedColumns(graph: GraphDataWithConfig): string[] | undefined {
+  const dimensions = graph.dimensions ?? []
+  const measures = graph.metrics ?? []
+  if (dimensions.length === 0 && measures.length === 0) return undefined
+
+  const columns: string[] = []
+  const seen = new Set<string>()
+  for (const column of dimensions) addOnce(columns, seen, column)
+  for (const column of measures) addOnce(columns, seen, column)
+  return columns
+}
+
+/**
+ * The columns a table renders: the served union, or the row-zero key set for an
+ * older payload without served lists.
+ *
+ * A table has no plottable measure, so this — not {@link resolveMeasureColumns}
+ * — is what its state is classified by.
+ */
+export function resolveTableColumns(graph: GraphDataWithConfig): string[] {
+  const served = resolveServedColumns(graph)
+  if (served !== undefined) return served
+  const firstRow = graph.data[0]
+  return firstRow === undefined ? [] : Object.keys(firstRow)
+}
+
 /** True when a value read off a row is absent (never a real `0` or `''`). */
 export function isAbsentValue(value: unknown): boolean {
   return value === null || value === undefined
@@ -200,7 +237,7 @@ export function classifyDashboard(response: AggregatedDataResponse): DashboardDa
 }
 
 /**
- * Classifies one graph by its served rows and resolved measure columns.
+ * Classifies one graph by its served rows and columns.
  *
  * A present-but-`0` measure is `RENDERED`, never `MEASURE_ABSENT`: the whole
  * point of the state is that the column is served, whatever its value is. A
@@ -208,12 +245,22 @@ export function classifyDashboard(response: AggregatedDataResponse): DashboardDa
  * `MEASURE_ABSENT` only when *no* resolved measure is on the rows, which is
  * exactly when the per-chart gap warning is shown.
  *
+ * A table draws the served rows themselves, so it has no plottable measure to
+ * resolve. Its state derives from rows and columns instead: a table with rows
+ * and at least one column is `RENDERED` — a dimension-only table is complete,
+ * not a gap — and only a table with nothing to show is `NO_ROWS`.
+ *
  * Rows that resolve no measure at all (no served metadata, no configured
  * metric and no literal `y`) leave nothing to read or name, so they share the
  * empty-chart surface with a graph the server served no rows for.
  */
 export function classifyGraph(graph: GraphDataWithConfig): GraphRenderState {
   if (graph.data.length === 0) return GraphRenderState.NO_ROWS
+  if (graph.type === 'table') {
+    return resolveTableColumns(graph).length > 0
+      ? GraphRenderState.RENDERED
+      : GraphRenderState.NO_ROWS
+  }
   const measureColumns = resolveMeasureColumns(graph)
   if (measureColumns.length === 0) return GraphRenderState.NO_ROWS
   const hasValue = measureColumns.some((column) => isObservedColumn(graph.data, column))

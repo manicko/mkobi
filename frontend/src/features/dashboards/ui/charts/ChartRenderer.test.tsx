@@ -7,10 +7,16 @@ import type { Data, Layout } from 'plotly.js'
 // declared here and returned from the mock factories (hoisted by vitest).
 const plotlySpy = vi.hoisted(() => vi.fn())
 const lineSpy = vi.hoisted(() => vi.fn())
+const tableSpy = vi.hoisted(() => vi.fn())
 
 interface PlotProps {
   data?: Data[]
   layout?: Partial<Layout>
+}
+
+interface TableProps {
+  data?: { columns?: string[]; rows?: unknown[] }
+  title?: string
 }
 
 vi.mock('./PlotlyChart', () => ({
@@ -25,7 +31,12 @@ vi.mock('./LineChart', () => ({
     return <div data-testid="line" />
   },
 }))
-vi.mock('./TableChart', () => ({ TableChart: () => <div data-testid="table" /> }))
+vi.mock('./TableChart', () => ({
+  TableChart: (props: TableProps) => {
+    tableSpy(props)
+    return <div data-testid="table" />
+  },
+}))
 
 import { ChartRenderer } from './ChartRenderer'
 import type { GraphDataWithConfig } from '../../../../shared/types/api.types'
@@ -59,6 +70,11 @@ function lastPlotlyProps(): PlotProps {
 function lastLineProps(): PlotProps {
   const call = lineSpy.mock.calls.at(-1)
   return (call?.[0] as PlotProps | undefined) ?? {}
+}
+
+function lastTableProps(): TableProps {
+  const call = tableSpy.mock.calls.at(-1)
+  return (call?.[0] as TableProps | undefined) ?? {}
 }
 
 /** The pie-trace members these tests inspect; `Data` is a union, so it is narrowed here. */
@@ -107,6 +123,7 @@ describe('ChartRenderer', () => {
   beforeEach(() => {
     plotlySpy.mockClear()
     lineSpy.mockClear()
+    tableSpy.mockClear()
   })
 
   it('renders a flat-record single series as one trace', async () => {
@@ -892,5 +909,54 @@ describe('ChartRenderer', () => {
     const domains = pieDomains(pieTraces())
     expect(domains).toHaveLength(3)
     expectOverlapFree(domains)
+  })
+
+  // --- B17: table served columns and the effective layout title ---
+
+  it('passes the served dimensions-plus-measures union and the layout title to the table', () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          type: 'table',
+          data: [{ category: 'A', revenue_sum: 1 }],
+          dimensions: ['category'],
+          metrics: ['revenue_sum', 'cost_sum'],
+          layout: { title: 'Sales by Category' },
+        })}
+      />,
+    )
+
+    expect(screen.getByTestId('table')).toBeInTheDocument()
+    // Dimensions come first, then every served measure — including one that
+    // first appears on a later row and is therefore absent from row zero.
+    expect(lastTableProps().data?.columns).toEqual(['category', 'revenue_sum', 'cost_sum'])
+    expect(lastTableProps().title).toBe('Sales by Category')
+  })
+
+  it('passes no served columns for an older table payload so the row-zero fallback applies', () => {
+    render(
+      <ChartRenderer graph={makeGraph({ type: 'table', data: [{ category: 'A' }] })} />,
+    )
+
+    expect(screen.getByTestId('table')).toBeInTheDocument()
+    expect(lastTableProps().data?.columns).toBeUndefined()
+    expect(lastTableProps().title).toBeUndefined()
+  })
+
+  it('renders a dimension-only table without the chart no-rows surface', () => {
+    // A table has no plottable measure: its dimensions alone are a complete
+    // table, never the empty-chart message the other types share.
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          type: 'table',
+          data: [{ category: 'A' }],
+          dimensions: ['category'],
+        })}
+      />,
+    )
+
+    expect(screen.getByTestId('table')).toBeInTheDocument()
+    expect(screen.queryByText('No data available for this chart')).not.toBeInTheDocument()
   })
 })

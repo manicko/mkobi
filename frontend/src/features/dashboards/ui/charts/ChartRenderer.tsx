@@ -21,6 +21,7 @@ import {
   NO_ROWS_MESSAGE,
   resolveColumnName,
   resolveMeasureColumns,
+  resolveServedColumns,
 } from './chartStates'
 
 interface ChartRendererProps {
@@ -292,9 +293,17 @@ function convertChartLayoutToPlotly(
 }
 
 export function ChartRenderer({ graph }: ChartRendererProps) {
-  // Table charts render as native HTML tables (no Plotly conversion)
+  // Table charts render as native HTML tables (no Plotly conversion). The table
+  // shows every served column and the effective layout title. When the payload
+  // carries no served lists, `columns` stays undefined and the component keeps
+  // its own row-zero fallback.
   if (graph.type === 'table') {
-    return <TableChart data={{ rows: graph.data }} />
+    return (
+      <TableChart
+        data={{ columns: resolveServedColumns(graph), rows: graph.data }}
+        title={graph.layout?.title}
+      />
+    )
   }
 
   const plotlyData = convertToPlotlyData(graph)
