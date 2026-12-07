@@ -5098,6 +5098,14 @@ _CONFIG_CHECK_EXPECTED_EXPORTS = frozenset({
     "PASSWORD_POLICY",
 })
 
+# The formatter may wrap the module-level SPA fallback literal across several
+# lines, so the fixture rewrites match the whole assignment rather than one
+# line's exact spelling.
+_SPA_SEGMENTS_ASSIGNMENT = re.compile(
+    r"^SPA_TOP_LEVEL_SEGMENTS(?::[^=\n]+)?\s*=\s*frozenset\(\{.*?\}\)",
+    re.DOTALL | re.MULTILINE,
+)
+
 
 def _load_config_check() -> types.ModuleType:
     """Load the tracked configuration/contract checker from ``.ai/tools``."""
@@ -5515,11 +5523,19 @@ class TestConfigCheckLanes:
         root = _build_offline_fixture(tmp_path)
         app_module = root / "src" / "mkobi" / "app.py"
         text = app_module.read_text(encoding="utf-8")
-        assert '"profile"}' in text
+        # Match the whole assignment: the formatter may wrap the literal.
+        matches = list(_SPA_SEGMENTS_ASSIGNMENT.finditer(text))
+        assert len(matches) == 1, "the fallback vocabulary is not one assignment"
+        match = matches[0]
+        body = match.group(0)[: -len("})")].rstrip()
+        extension = body if body.endswith(",") else f"{body},"
+        rewritten = f'{extension}\n    "reports",\n}})'
+        assert '"reports"' in rewritten
         app_module.write_text(
-            text.replace('"profile"}', '"profile", "reports"}', 1),
+            text[: match.start()] + rewritten + text[match.end() :],
             encoding="utf-8",
         )
+        assert "reports" in app_module.read_text(encoding="utf-8")
 
         exit_code = module.main(
             ["--offline"],
@@ -5590,14 +5606,17 @@ class TestConfigCheckLanes:
         module = _load_config_check()
         root = _build_offline_fixture(tmp_path)
         app_module = root / "src" / "mkobi" / "app.py"
-        literal = (
-            '{"login", "register", "dashboards", "dashboard", "admin", "profile"}'
-        )
         text = app_module.read_text(encoding="utf-8")
-        assert literal in text
+        # Replace the whole assignment: the formatter may wrap the literal.
+        matches = list(_SPA_SEGMENTS_ASSIGNMENT.finditer(text))
+        assert len(matches) == 1, "the fallback vocabulary is not one assignment"
+        match = matches[0]
+        rewritten = "SPA_TOP_LEVEL_SEGMENTS = ROUTE_SEGMENTS"
         app_module.write_text(
-            text.replace(literal, "ROUTE_SEGMENTS", 1), encoding="utf-8"
+            text[: match.start()] + rewritten + text[match.end() :],
+            encoding="utf-8",
         )
+        assert rewritten in app_module.read_text(encoding="utf-8")
 
         exit_code = module.main(
             ["--offline"],
