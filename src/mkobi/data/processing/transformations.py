@@ -67,8 +67,8 @@ def apply_transformations(
     The configured ``limit`` is deliberately **not** applied here (DP-008). A
     limit truncates the number of stored groups, so it must be applied to the
     frame the number is computed in -- the aggregated frame produced by
-    ``calculate_aggregations`` -- not to this frame. The worker
-    (``workers/data_worker.py::_run_with_transaction``) applies the limit after
+    ``calculate_aggregations`` -- not to this frame. The worker pipeline
+    (``workers/csv_preparation.py::prepare_csv_frame``) applies the limit after
     aggregation; see :func:`_apply_post_aggregation_limit`. Applying it here
     truncated the raw rows before any ``sum``/``mean`` was computed, so the
     stored aggregate was a function of the input row order.

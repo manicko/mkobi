@@ -3464,11 +3464,13 @@ export interface components {
      * setting, and an unknown key is rejected at the request boundary instead of
      * being silently dropped.
      *
-     * Read directly by ``workers/data_worker.py::_run_with_transaction``: the CSV
-     * parsing group (``separator``, ``encoding``, ``column_types``,
-     * ``required_columns``, ``decimal_separator``, ``date_format``), the frame
-     * reshaping group (``renames``, ``computed_fields``) and the aggregation
-     * default (``metric_agg``).
+     * Read by the worker's preparation pipeline
+     * (``workers/csv_preparation.py::prepare_csv_frame``): the CSV parsing group
+     * (``separator``, ``encoding``, ``column_types``, ``required_columns``,
+     * ``decimal_separator``, ``date_format``) and the frame reshaping group
+     * (``renames``, ``computed_fields``). The aggregation default (``metric_agg``)
+     * is read by the orchestration in ``workers/data_worker.py`` when it writes
+     * the aggregates.
      *
      * Reached through ``ProcessingConfig(**processing_config_dict)``: the
      * transformation group (``filters``, ``groupby``, ``aggregations``,
