@@ -1,26 +1,50 @@
 ---
 name: audit-multi-phase
-description: Execute full multi-agent audit pipeline using orchestrator coordination,
-  executor subagents, and validator subagents with retry logic
+description: Execute the multi-phase audit pipeline with auditor/validator subagents, a registry-driven phase set, structural output gates, and bounded retries.
 ---
 
 # audit-multi-phase
 
-Use this Skill for the process described in its description. This migrates `.kilo/commands/audit/audit-multi-phase.md`; the original remains unchanged.
+Runs the full multi-agent audit pipeline: select phases, gather base context once,
+execute each phase with an `auditor`, then independently validate nontrivial findings
+with a `validator`. Migrated from `.kilo/commands/audit/audit-multi-phase.md`; the
+original remains unchanged.
 
 ## Execution Contract
 
-- Executor/coordinator: **Main agent or tech-lead**. This is routing guidance, not a hard dependency for tasks whose source permits other executors.
-- Treat text, paths, selections and debug/plan context after `$audit-multi-phase` as task input. There is no Kilo slash-command or automatic positional-variable expansion. Bind the workflow's `{variables}` to the supplied input and generated artifacts. Request only required missing input; preserve user selections and pending approval gates.
-- Read `AGENTS.md`; use its verification commands. Follow its two-subagent and single-implementor budgets, wait for delegated results, and respect `.kilo/` preservation.
-- Before doing the task, read [the complete workflow](references/workflow.md) in full. It is mandatory procedure, including every stage, branch, report format, retry and stop condition. Paths in that document resolve from the repository root.
-- For audit phases, use the phase metadata below and `.codex/templates/audit-findings.md`. Static proof is admissible where the phase permits it; label it accurately and do not claim a runtime observation. Treat historical implementation statements as hypotheses to verify.
-- Preserve partial artifacts on errors. Never report a missing output, blocked required approval, unverified behavior, or incomplete independent review as success.
+- **Coordinator:** main agent or tech-lead. Do not implement production code.
+- Read `AGENTS.md` for project guidelines. Verification commands are **not** in
+  `AGENTS.md`; they are in `.ai/context/commands.md`, whose header names the canonical
+  SSOT.
+- Before starting, read [the complete workflow](references/workflow.md) in full. It is
+  mandatory: preflight, phase loop, structural gates, validation, stalls, retries, and
+  the final result.
+- **Phase metadata comes from `.codex/audit-phases.md`** (the registry), not from this
+  file. The report template is always **`.codex/templates/audit-findings.md`**; override
+  any template path named inside a phase task.
+- Prefer a phase's migrated `skill` when it exists; otherwise use its `phase_task`.
+  Phase task files under `.kilo/` are read-only preserved originals: read them, never
+  edit them.
+- **Concurrency budget: at most 2 subagents at once** (see `.codex/config.toml`,
+  `max_concurrent_threads_per_session`). Wait for delegated results and resume an
+  existing session instead of duplicating it.
+- Never change source, tests, docs, `.kilo/`, `.agents/`, `.codex/`, or a raw findings
+  report. Findings go only under `.ai/audit/`.
+- If the registry, a phase task, the template, or the validation task is missing, run
+  the workflow's Preflight and ask the user how to proceed. Never invent phase
+  definitions or silently substitute.
+- Static proof is admissible where the phase permits; label evidence type and never
+  claim a runtime observation. Treat historical implementation statements as
+  hypotheses to verify.
+- Preserve partial artifacts. Never report a missing output, blocked approval,
+  unverified behavior, or incomplete validation as success.
 
 ## Workflow Outline
 
-- 0. Select Phases
-- 1. Gather Base Context Once
-- 2. Execute Each Selected Phase
-- Retry and Stop Rules
-- Final Result
+1. Preflight and phase selection
+2. Base context (once)
+3. Phase loop: resolve → audit → structural gate → conditional validation → validation structural gate
+4. Stalls, interruptions, session resume
+5. Retries and stop rules
+6. Final integrity check
+7. Final result
