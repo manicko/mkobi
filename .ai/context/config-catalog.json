@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T18:44:23Z",
+  "generated_at": "2026-12-07T18:48:20Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -3111,7 +3111,7 @@
         "upload.temp_dir"
       ],
       "consumers": [
-        "services/storage_budget.py",
+        "utils/staging_capacity.py",
         "api/routes/upload.py",
         "services/ingestion_batch_service.py"
       ],

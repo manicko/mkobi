@@ -259,7 +259,7 @@ relation so a reader does not have to find it.
 | `stale_processing_timeout_minutes` | — | `app.py`, `workers/data_worker.py` |
 | `temp_password_ttl_seconds` | — | `api/deps.py` |
 | `upload.allowed_extensions` | `Settings.allowed_file_types` | `services/file_processing.py`, `utils/file_utils.py` |
-| `upload.data_volume_reserve_bytes` | `upload.temp_dir` | `services/storage_budget.py`, `api/routes/upload.py`, `services/ingestion_batch_service.py` |
+| `upload.data_volume_reserve_bytes` | `upload.temp_dir` | `utils/staging_capacity.py`, `api/routes/upload.py`, `services/ingestion_batch_service.py` |
 | `upload.lazy_threshold_mb` | — | `data/loaders/loader.py` |
 | `upload.legacy_delivery_cohort_started_at` | — | `workers/data_worker.py` |
 | `upload.max_file_size_mb` | `Settings.max_file_size` | `services/data_service.py`, `workers/data_worker.py`, `workers/ingestion_batch_worker.py` |

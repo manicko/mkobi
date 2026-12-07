@@ -1147,7 +1147,7 @@ class UploadSettings(BaseModel):
             "unit": "bytes",
             "dependencies": ("upload.temp_dir",),
             "consumers": (
-                "services/storage_budget.py",
+                "utils/staging_capacity.py",
                 "api/routes/upload.py",
                 "services/ingestion_batch_service.py",
             ),
