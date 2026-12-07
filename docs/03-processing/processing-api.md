@@ -129,22 +129,30 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
 | **5. Transform** | Row `filters` applied, then base `groupby`, then `computed_fields` |
 | **6. Aggregate** | `groupby` + `aggregations`, then `yoy_config`, `share_config`, `custom_metrics` |
 | **7. Limit** | `sort_by` / `descending` order the frame, then `limit` truncates it — **after** aggregation |
-| **8. Save** | Aggregated records written to `aggregated_data`; filter values written to `dashboard_filter_values` (idempotent overwrite) |
+| **8. Save** | Aggregated records written to `aggregated_data`; `dashboard_filter_values` is cleared unconditionally, then rebuilt from one bounded `SELECT DISTINCT` read over the accumulated rows (both modes) |
 | **9. Cleanup** | The input file is unlinked. On success this happens **after** the transaction commits, never before — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule) |
 
 **Important:** Recalculation semantics depend on the `mode` query parameter (default
 `overwrite`) — there is no incremental aggregation within either mode.
 
-- **`OVERWRITE`** (default): a **full recalculation** — both `aggregated_data` and
-  `dashboard_filter_values` are rebuilt from scratch. The uploaded file is the single
-  source of truth for the dashboard.
+- **`OVERWRITE`** (default): a **full recalculation** — `aggregated_data` is
+  deleted and rebuilt from the uploaded file, which is the single source of truth
+  for the dashboard.
 - **`APPEND`**: the new aggregates are **upserted** onto the existing rows (every prior
   row is kept) rather than rebuilding from the file, so the result accumulates across
-  appends. The APPEND build then rebuilds the filter-value list by reading each filter
-  dimension's **distinct** values across the accumulated `dims`, via a bounded
-  `SELECT DISTINCT dims ->> key` (capped at `DataSettings.max_filter_dim_values`,
-  default `10000`; see [Configuration](../06-backend/configuration.md)) rather than
-  scanning every prior row.
+  appends.
+
+The filter vocabulary behaves identically in both modes. After the aggregates are
+persisted, `dashboard_filter_values` is **cleared unconditionally** and then rebuilt
+from **one** bounded, deterministic `SELECT DISTINCT dims ->> key` read over the
+dashboard's accumulated `aggregated_data` rows in the caller's transaction, capped at
+`DataSettings.max_filter_dim_values` (default `10000`; see
+[Configuration](../06-backend/configuration.md)). There is no second source, so
+identical stored data publishes identical option membership, and the cap applies in
+both modes. Because the clear runs before the "has filters" check, removing all of a
+dashboard's filters and uploading drops its stale options — reusing a filter name later
+does not resurrect them. Aggregates, the vocabulary rebuild and the terminal
+`COMPLETED` status share one transaction.
 
 The empty-selection guard is unconditional within each mode: an upload whose selection
 matches no graph is a **failed run**, not a silent success — the worker raises **before
@@ -170,7 +178,7 @@ The `AggregationService` (`src/mkobi/services/aggregation_service.py`) performs 
 - Dimension values are coerced for JSON serialisation by `_coerce_dim_value` (native scalars preserved, dates and datetimes to ISO, a missing or non-finite value to `None`); the **stored**, injective identity is enforced one layer down at the write boundary, in `StorageManager._canonicalize_dims`
 - **Dimension identity is injective.** A missing value stores a real JSON `null`, distinct from the empty string `""`, and a non-finite number (`nan`, `inf`) stores `null` rather than the text `"nan"`. Two logically distinct categories therefore never share one stored row. Before this rule both canonicalisers collapsed `None`/`""` onto `""` and `nan`/`"nan"` onto `"nan"`, so under `APPEND` the upsert's `ON CONFLICT DO UPDATE` silently replaced one group's aggregate with another's across uploads (DP-103). The read path matches each identity with an explicit null arm; `extract_filter_values()` skips `None` (a missing value is not a selectable label and must not become the string `"None"`), and the skipped value is absent from the filter-value list
 - The aggregation function comes from `metric_agg`, read from the **top level** of the processing-config payload the producer builds. All ten `AggregationFunctionEnum` members (`sum`, `mean`, `count`, `min`, `max`, `median`, `std`, `var`, `first`, `last`) are reachable and each produces its own value through `AGG_FUNC_MAP`. An unrecognised function name is **rejected** with `VALIDATION_ERROR` rather than silently stored as a sum
-- Filter values are extracted after aggregation via `extract_filter_values()` which scans all aggregated records for distinct values per filter name, and are written as text at the storage boundary
+- Filter values are extracted after aggregation: both write modes read each filter dimension's distinct values from `aggregated_data` with one bounded `SELECT DISTINCT dims ->> key`, and `extract_filter_values()` collates the per-(key, value) results into sorted value sets; values are written as text at the storage boundary
 
 #### Dimension-identity migration and rollout [HIGH-RISK]
 
