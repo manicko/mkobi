@@ -61,7 +61,7 @@ export interface paths {
     /**
      * Retrieve temporary password (admin, deprecated)
      * @deprecated
-     * @description Deprecated: the retrieval handle travels in the request line, where it can reach the access log. Use POST /admin/temp-passwords instead. Removed in release 1.0.9.
+     * @description Deprecated: the retrieval handle travels in the request line, where the edge proxy's access log can record it; the application's own access log redacts the handle. Use POST /admin/temp-passwords instead. Removed in release 1.0.9.
      */
     get: operations["retrieve_temp_password_admin_endpoint_api_v1_admin_temp_passwords__retrieval_token__get"];
   };
@@ -82,7 +82,7 @@ export interface paths {
   "/api/v1/admin/users/{user_id}/active": {
     /**
      * Update user active status (admin)
-     * @description Deactivates or reactivates a user. Revokes all tokens on deactivation. Admin only.
+     * @description Deactivates or reactivates a user. Deactivation withdraws every existing session; reactivation requires a fresh sign-in because the withdrawal cutoff is preserved. Admin only.
      */
     patch: operations["update_user_active_admin_endpoint_api_v1_admin_users__user_id__active_patch"];
   };
@@ -124,7 +124,7 @@ export interface paths {
   "/api/v1/auth/logout": {
     /**
      * User logout
-     * @description Logout current user by revoking tokens and clearing refresh token cookie.
+     * @description Logout current user by revoking tokens and clearing refresh token cookie. Supports 503 when the revocation store is unreachable.
      */
     post: operations["logout_api_v1_auth_logout_post"];
   };
@@ -178,7 +178,7 @@ export interface paths {
   "/api/v1/dashboards/my": {
     /**
      * Get user dashboards
-     * @description Returns list of dashboards available to current user.
+     * @description Returns list of dashboards available to current user. Each row's `permission` is the effective grant: a global administrator reports `admin` even without a stored access row, and every other principal reports exactly its stored dashboard grant.
      */
     get: operations["get_my_dashboards_endpoint_api_v1_dashboards_my_get"];
   };
@@ -206,12 +206,12 @@ export interface paths {
   "/api/v1/dashboards/{dashboard_id}": {
     /**
      * Get dashboard by ID
-     * @description Returns dashboard data by its ID with access check.
+     * @description Returns dashboard data by its ID with access check. The response `permission` is the effective grant: a global administrator reports `admin`, and every other principal reports its stored dashboard grant.
      */
     get: operations["get_dashboard_endpoint_api_v1_dashboards__dashboard_id__get"];
     /**
      * Update dashboard
-     * @description Updates dashboard configuration. Available to admins or editors with edit access.
+     * @description Updates dashboard configuration. Available to admins or editors with edit access. The response `permission` is the effective grant resolved from the authenticated subject (a global administrator reports `admin`).
      */
     put: operations["update_dashboard_endpoint_api_v1_dashboards__dashboard_id__put"];
     /**
@@ -1801,6 +1801,7 @@ export interface components {
      *   },
      *   "layout_id": "550e8400-e29b-41d4-a716-446655440001",
      *   "name": "Sales Dashboard",
+     *   "permission": "admin",
      *   "updated_at": "2026-04-24T16:02:46+03:00"
      * }
      */
@@ -1832,7 +1833,18 @@ export interface components {
     };
     /**
      * DashboardSummary
-     * @description Model for dashboard list view with user's access permission.
+     * @description Model for dashboard list view with the caller's effective permission.
+     *
+     * ``permission`` is resolved once by the service layer: a global administrator
+     * reports the ``admin`` override without a stored access row, and every other
+     * principal reports exactly its stored dashboard grant.
+     * @example {
+     *   "created_at": "2026-04-24T16:02:46+03:00",
+     *   "description": "Overview of sales performance",
+     *   "id": "550e8400-e29b-41d4-a716-446655440000",
+     *   "name": "Sales Dashboard",
+     *   "permission": "admin"
+     * }
      */
     DashboardSummary: {
       /**
@@ -4416,7 +4428,7 @@ export interface operations {
   /**
    * Retrieve temporary password (admin, deprecated)
    * @deprecated
-   * @description Deprecated: the retrieval handle travels in the request line, where it can reach the access log. Use POST /admin/temp-passwords instead. Removed in release 1.0.9.
+   * @description Deprecated: the retrieval handle travels in the request line, where the edge proxy's access log can record it; the application's own access log redacts the handle. Use POST /admin/temp-passwords instead. Removed in release 1.0.9.
    */
   retrieve_temp_password_admin_endpoint_api_v1_admin_temp_passwords__retrieval_token__get: {
     parameters: {
@@ -4554,7 +4566,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - Insufficient permissions */
+      /** @description Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -4584,11 +4596,17 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
+      /** @description Service Unavailable - Upstream dependency unreachable */
+      503: {
+        content: {
+          "application/problem+json": components["schemas"]["ErrorResponse"];
+        };
+      };
     };
   };
   /**
    * Update user active status (admin)
-   * @description Deactivates or reactivates a user. Revokes all tokens on deactivation. Admin only.
+   * @description Deactivates or reactivates a user. Deactivation withdraws every existing session; reactivation requires a fresh sign-in because the withdrawal cutoff is preserved. Admin only.
    */
   update_user_active_admin_endpoint_api_v1_admin_users__user_id__active_patch: {
     parameters: {
@@ -4614,7 +4632,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - Insufficient permissions */
+      /** @description Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -4640,6 +4658,12 @@ export interface operations {
       };
       /** @description Internal Server Error */
       500: {
+        content: {
+          "application/problem+json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable - Upstream dependency unreachable */
+      503: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
@@ -4699,6 +4723,12 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
+      /** @description Service Unavailable - Upstream dependency unreachable */
+      503: {
+        content: {
+          "application/problem+json": components["schemas"]["ErrorResponse"];
+        };
+      };
     };
   };
   /**
@@ -4729,7 +4759,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - Insufficient permissions */
+      /** @description Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -4741,7 +4771,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Unprocessable Content - Validation error */
+      /** @description Unprocessable Content - The request body failed validation at the boundary (VALIDATION_ERROR); an invalid role is rejected here before the handler runs */
       422: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -4755,6 +4785,12 @@ export interface operations {
       };
       /** @description Internal Server Error */
       500: {
+        content: {
+          "application/problem+json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable - Upstream dependency unreachable */
+      503: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
@@ -4910,7 +4946,7 @@ export interface operations {
   };
   /**
    * User logout
-   * @description Logout current user by revoking tokens and clearing refresh token cookie.
+   * @description Logout current user by revoking tokens and clearing refresh token cookie. Supports 503 when the revocation store is unreachable.
    */
   logout_api_v1_auth_logout_post: {
     responses: {
@@ -5324,7 +5360,7 @@ export interface operations {
   };
   /**
    * Get user dashboards
-   * @description Returns list of dashboards available to current user.
+   * @description Returns list of dashboards available to current user. Each row's `permission` is the effective grant: a global administrator reports `admin` even without a stored access row, and every other principal reports exactly its stored dashboard grant.
    */
   get_my_dashboards_endpoint_api_v1_dashboards_my_get: {
     parameters: {
@@ -5508,7 +5544,7 @@ export interface operations {
   };
   /**
    * Get dashboard by ID
-   * @description Returns dashboard data by its ID with access check.
+   * @description Returns dashboard data by its ID with access check. The response `permission` is the effective grant: a global administrator reports `admin`, and every other principal reports its stored dashboard grant.
    */
   get_dashboard_endpoint_api_v1_dashboards__dashboard_id__get: {
     parameters: {
@@ -5563,7 +5599,7 @@ export interface operations {
   };
   /**
    * Update dashboard
-   * @description Updates dashboard configuration. Available to admins or editors with edit access.
+   * @description Updates dashboard configuration. Available to admins or editors with edit access. The response `permission` is the effective grant resolved from the authenticated subject (a global administrator reports `admin`).
    */
   update_dashboard_endpoint_api_v1_dashboards__dashboard_id__put: {
     parameters: {
@@ -5771,7 +5807,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Not Found - Resource does not exist */
+      /** @description Not Found - The dashboard does not exist, or the referenced user was removed before the grant committed (DASHBOARD_NOT_FOUND / USER_NOT_FOUND) */
       404: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -6956,7 +6992,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - Insufficient permissions */
+      /** @description Forbidden - The caller's role does not satisfy the route prerequisite (INSUFFICIENT_PERMISSIONS) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7011,13 +7047,13 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - Insufficient permissions */
+      /** @description Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Not Found - Resource does not exist */
+      /** @description Not Found - The layout does not exist, or (for a non-administrator) it is an unbound draft that must not be enumerated (LAYOUT_NOT_FOUND) */
       404: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7071,13 +7107,13 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - Insufficient permissions */
+      /** @description Forbidden - The caller's role does not satisfy the route prerequisite (INSUFFICIENT_PERMISSIONS) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Not Found - Resource does not exist */
+      /** @description Not Found - The layout does not exist, or (for a non-administrator) it is an unbound draft that must not be enumerated (LAYOUT_NOT_FOUND) */
       404: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7130,13 +7166,13 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - Insufficient permissions */
+      /** @description Forbidden - The caller's role does not satisfy the route prerequisite (INSUFFICIENT_PERMISSIONS) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Not Found - Resource does not exist */
+      /** @description Not Found - The layout does not exist, or (for a non-administrator) it is an unbound draft that must not be enumerated (LAYOUT_NOT_FOUND) */
       404: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7827,7 +7863,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - Insufficient permissions */
+      /** @description Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7839,7 +7875,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Unprocessable Content - Validation error */
+      /** @description Unprocessable Content - The request body failed validation at the boundary (VALIDATION_ERROR); an invalid role is rejected here before the handler runs */
       422: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7853,6 +7889,12 @@ export interface operations {
       };
       /** @description Internal Server Error */
       500: {
+        content: {
+          "application/problem+json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable - Upstream dependency unreachable */
+      503: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
@@ -7880,7 +7922,7 @@ export interface operations {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Forbidden - Insufficient permissions */
+      /** @description Forbidden - Authorization policy denied the request or an administrative invariant refused the transition (PERMISSION_DENIED) */
       403: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
@@ -7906,6 +7948,12 @@ export interface operations {
       };
       /** @description Internal Server Error */
       500: {
+        content: {
+          "application/problem+json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable - Upstream dependency unreachable */
+      503: {
         content: {
           "application/problem+json": components["schemas"]["ErrorResponse"];
         };
