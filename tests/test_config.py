@@ -2982,7 +2982,7 @@ class TestMultipartSpoolMount:
         # root-owned tmpfs is unwritable for the process the app drops to.
         assert "uid=100" in options
         assert "gid=101" in options
-        assert "size=${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}" in options
+        assert "size=${SPOOL_TMPFS_SIZE_BYTES:-268435456}" in options
 
     def test_app_points_tmpdir_and_the_spool_settings_at_the_mount(self) -> None:
         """The runtime spool target and the declared spool are the same path."""
@@ -2996,6 +2996,33 @@ class TestMultipartSpoolMount:
         assert environment["UPLOAD__SPOOL_CAPACITY_BYTES"] == (
             "${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}"
         )
+
+    def test_tmpfs_size_is_decoupled_from_the_declared_capacity(self) -> None:
+        """A larger declared capacity must not resize the base tmpfs.
+
+        ``UPLOAD__SPOOL_CAPACITY_BYTES`` is the application's declared ceiling;
+        the base tmpfs is a physical mount sized by ``SPOOL_TMPFS_SIZE_BYTES``
+        (256 MiB by default). The B07 overlay raises the declared capacity to
+        50 GiB for its disk-backed spool yet declares no tmpfs of its own, so
+        the inherited base mount keeps its default size.
+        """
+        entries = [
+            entry
+            for entry in _service("base", "app").get("tmpfs", [])
+            if entry.startswith(f"{self._SPOOL_PATH}:")
+        ]
+        assert len(entries) == 1, entries
+        options = entries[0].split(":", 1)[1].split(",")
+        assert "size=${SPOOL_TMPFS_SIZE_BYTES:-268435456}" in options
+
+        overlay_app = _compose_document(
+            _DOCKER_DIR / "docker-compose.b07.override.yml"
+        )["services"]["app"]
+        assert int(overlay_app["environment"]["UPLOAD__SPOOL_CAPACITY_BYTES"]) == (
+            53687091200
+        )
+        assert "SPOOL_TMPFS_SIZE_BYTES" not in overlay_app.get("environment", {})
+        assert "tmpfs" not in overlay_app
 
     def test_no_tmpfs_masks_the_shared_upload_volume(self) -> None:
         """No tier may mount a tmpfs over the volume the worker reads from."""
