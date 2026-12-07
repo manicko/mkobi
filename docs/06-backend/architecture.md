@@ -226,29 +226,33 @@ is the enumeration of which surface consults which.
 | `POST /auth/refresh` | the **database row**, co-authoritative with the **Redis user-level marker** — the marker branch runs first and keeps its `TOKEN_REVOKED` contract, then the freshly re-read row is compared | revokes already-issued access *and* refresh tokens without touching the row, and independently refuses a deactivated row whose marker has expired or been flushed |
 | `POST /auth/login`, `POST /auth/login/form` | the **database row**, consulted at login | a deactivated user is refused **at login** with `401 AUTHENTICATION_FAILED`, indistinguishable from a wrong password; the marker is deliberately not consulted there, and no freshly signed tokens are issued |
 
-**The ordering is deliberate: the commit lands first, the revocation second.**
+**The ordering is deliberate and direction-specific.** On **deactivation**,
 `PATCH /admin/users/{user_id}/active` calls `update_user_active_status()`, which commits, and only
-then revokes in Redis. Three reasons, in order of weight:
+then revokes in Redis. On a true **reactivation** (inactive→active) the withdrawal cutoff is
+established *before* the service commits the active state, so a failed cutoff leaves the account
+inactive and a retry is safe; activating an already-active account performs no withdrawal work.
+Three reasons follow for the deactivation order, in order of weight:
 
 1. **It fails closed on the axis that matters.** A committed deactivation stops the user at every
    protected endpoint on its own. The reverse order fails open: an account believed deactivated
    stays fully usable and merely has its current tokens revoked.
 2. **This failure is reported; the reverse one is silent.** A Redis fault after the commit is a
-   **500** naming the condition (`INTERNAL_ERROR`, "User was deactivated successfully, but
-   revoking the user's tokens failed"), and the endpoint is idempotent, so a retry re-commits the
-   same `is_active` and re-issues the marker. With the commit *after* the revocation, a database
-   fault would leave `is_active` unchanged, the user would log in again, and nothing in the
-   response would say the deactivation never happened.
+   **503 SERVICE_UNAVAILABLE** naming the condition ("User was deactivated successfully, but
+   revoking the user's tokens failed because the token revocation store is unavailable..."),
+   and the endpoint is idempotent, so a retry re-commits the same `is_active` and re-issues the
+   marker. With the commit *after* the revocation, a database fault would leave `is_active`
+   unchanged, the user would log in again, and nothing in the response would say the deactivation
+   never happened.
 3. **The residual exposure is bounded and enumerated.** The login gap this paragraph used to name
    was **closed in phase 04** — `is_active` is now authoritative at login and on `POST /auth/refresh`
-   — so what remains is narrower and honest. (i) The **reactivate branch never clears the Redis
-   user-level marker**: that branch belongs to a **later phase** and is deliberately not fixed here.
-   Because the marker is now **timestamped** (it records the instant of revocation and rejects only
-   tokens issued at or before it), a reactivated account's freshly issued tokens are newer than the
-   marker and are accepted, so the account works again after re-login. This **partially relieves**
-   the gap the previous marker's blanket effect left open; the reactivation path itself is still
-   owned by a later phase. (ii) A Redis flush between a deactivation and a request leaves the
-   **database row** as the only backstop, which is correct for protected access and for the two
+   — so what remains is narrower and honest. (i) **Reactivation establishes the withdrawal cutoff
+   before it commits**: a true inactive→active transition writes the user-level marker first and
+   leaves the account inactive if that write fails, while setting an already-active account to
+   active performs no withdrawal work. The marker is **never cleared**, so a credential issued
+   before the withdrawal stays refused after reactivation and the account must sign in again; a
+   fresh login has a later origin and works immediately. The cutoff also outlives a failed
+   deactivation, so a retry is safe. (ii) A Redis flush between a deactivation and a request leaves
+   the **database row** as the only backstop, which is correct for protected access and for the two
    token-issuing paths, but means the already-issued-token revocation is lost with the marker.
 
 The route's `await db.rollback()` in its `except Exception` handler **stays** and is still correct

@@ -365,7 +365,7 @@ not establish complete source ingestion.
 
 | Status | Condition | Error code |
 | --- | --- | --- |
-| `403` | Actor lacks active `VIEW` | `ACCESS_DENIED` / `PERMISSION_DENIED` |
+| `403` | Actor lacks active `VIEW`, or is not an active authorized actor | `PERMISSION_DENIED` |
 | `404` | Dashboard absent / mapped graph absent or not owned | `DASHBOARD_NOT_FOUND` / `GRAPH_NOT_FOUND` |
 | `409` | Stale expected generation | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` |
 | `409` | Retained data incompatible with definition | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` |

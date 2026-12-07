@@ -62,11 +62,15 @@ raise AppException(
 # Using specialized exception
 raise PermissionDeniedException("You don't have access to this dashboard")
 
-# Or with ACCESS_DENIED
+# Or with the stable policy code
 raise AppException(
-    code=ErrorCode.ACCESS_DENIED,
-    detail="Access denied",
+    code=ErrorCode.PERMISSION_DENIED,
+    detail="You do not have access to this resource",
 )
+
+# A role prerequisite uses INSUFFICIENT_PERMISSIONS instead:
+# ErrorCode.ACCESS_DENIED is retained for wire compatibility only and no
+# route emits it after the refusal-code normalization.
 ```
 
 #### Validation Errors
@@ -269,9 +273,9 @@ export function DashboardForm() {
 
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
-| `PERMISSION_DENIED` | 403 | Permission denied |
-| `INSUFFICIENT_PERMISSIONS` | 403 | Insufficient permissions |
-| `ACCESS_DENIED` | 403 | Access denied |
+| `PERMISSION_DENIED` | 403 | Authorization policy or business invariant denied the request |
+| `INSUFFICIENT_PERMISSIONS` | 403 | Role prerequisite not met |
+| `ACCESS_DENIED` | 403 | Legacy wire value; no route emits it after normalization |
 
 ### Resource Errors
 

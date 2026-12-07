@@ -211,6 +211,17 @@ than hand-written, so it cannot drift from the settings model. Note the double
 underscore: `redis` is a nested model, so the single-underscore `REDIS_PASSWORD_FILE`
 addresses no field.
 
+**Redis authentication.** The local stack runs Redis with a `requirepass` read
+from a generated, git-ignored server config, and the API, the RQ worker and the
+test migration job read the same per-stack secret through
+`REDIS__PASSWORD_FILE`, as do the backup/restore helpers. The healthcheck authenticates with
+`REDISCLI_AUTH` sourced from that file inside the container, so the credential
+never appears in argv, `docker compose config` output or health output. The files
+must be provisioned before a raw `docker compose ... up`; `.\Makefile.ps1`
+generates them on start. The coordinated **production** credential cutover and
+the single-issuer topology remain pending release work, and enabling
+authentication for only some consumers is an outage, not a partial win.
+
 - Nested variables use double underscore format: `DATABASE__HOST`, `DATABASE__PORT`, `JWT__SECRET_KEY`
 - The YAML source is for non-sensitive overrides only; the packaged `app.yaml` is comment-only and currently declares none.
 
@@ -238,7 +249,13 @@ Registration requests are checked against a configurable email domain blocklist:
   - At least one letter (`a-zA-Z`)
   - At least one digit (`0-9`)
 - Frontend Zod schema also enforces these rules for UX (real-time feedback)
-- Password change requires current password verification
+- Password change requires current password verification. The submitted
+  `current_password` is bounded at **72 UTF-8 bytes** — the bcrypt hash ceiling —
+  by a validator that runs **before** any hashing or comparison and refuses an
+  over-long value with `422 VALIDATION_ERROR` without truncating or re-encoding
+  valid bytes. `POST /auth/change-password` is also enrolled in the shared dual
+  rate limit: 5 attempts per 300 s per authenticated user and 50 per 300 s per
+  peer, answering `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
 - **A successful password change revokes the user's existing sessions.** The committed change
   invalidates the old credential, so every credential whose **session origin** (the signed
   `session_started_at` claim, or a legacy token's `iat`) is **at or before** it is refused on its
@@ -594,7 +611,7 @@ indistinguishable from a wrong password because both share the detail `"Invalid 
 | Category | HTTP Status | Example Codes |
 | --- | --- | --- |
 | Authentication | `401` | `AUTHENTICATION_FAILED`, `INVALID_TOKEN`, `TOKEN_REVOKED` |
-| Authorization | `403` | `PERMISSION_DENIED`, `INSUFFICIENT_PERMISSIONS`, `ACCESS_DENIED` |
+| Authorization | `403` | `PERMISSION_DENIED` (policy or invariant), `INSUFFICIENT_PERMISSIONS` (role prerequisite) |
 | Not Found | `404` | `NOT_FOUND`, `USER_NOT_FOUND`, `DASHBOARD_NOT_FOUND` |
 | Validation | `422` | `VALIDATION_ERROR`, `INVALID_EMAIL`, `INVALID_PASSWORD` |
 | Rate Limit | `429` | `RATE_LIMIT_EXCEEDED` |
@@ -602,6 +619,10 @@ indistinguishable from a wrong password because both share the detail `"Invalid 
 | Server Error | `500` | `INTERNAL_ERROR`, `PROCESSING_FAILED` |
 | File Upload | `400`/`413`/`415` | `FILE_UPLOAD_ERROR`, `FILE_TOO_LARGE`, `INVALID_FILE_TYPE` |
 | Conflict | `409` | `EMAIL_ALREADY_EXISTS`, `DUPLICATE_RESOURCE` |
+
+`ACCESS_DENIED` remains a member of the `ErrorCode` enum for wire
+compatibility only; after the refusal-code normalization **no route emits it**.
+See [Error Format → Stable 403 Codes by Refusal Reason](error-format.md#stable-403-codes-by-refusal-reason).
 
 ---
 

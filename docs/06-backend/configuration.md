@@ -474,11 +474,11 @@ In development and test, default credentials are permitted but a warning is logg
 
 ### Temp Password TTL
 
-- `TEMP_PASSWORD_TTL_SECONDS` controls the Redis TTL for temporarily stored passwords (default: `86400` = 24 hours)
+- `TEMP_PASSWORD_TTL_SECONDS` bounds an outstanding temporary credential (default: `86400` = 24 hours)
 - A Pydantic `field_validator` enforces a minimum value of `60` seconds
-- Passwords are stored in Redis via `TempPasswordStore` and automatically expire after the configured TTL
+- The plaintext lives only in the issuing process's bounded holder; Redis holds an opaque `temp_pwd_locator:{token}` marker, and both expire after the configured TTL
 - This setting affects both admin password reset and registration approval flows
-- Passwords are also deleted immediately upon retrieval (single-use pattern)
+- Retrieval claims the locator atomically (`GETDEL`) and removes the local entry, so the handle is single-use; process exit invalidates outstanding handles earlier
 
 ## YAML Configuration
 

@@ -291,6 +291,7 @@ Log out the current user by clearing the refresh token cookie.
 **Side effects:**
 - Revokes the access token by adding its `jti` to a Redis-backed blacklist (auto-expiring after the token's remaining TTL)
 - Revokes the refresh token by adding its `jti` to a separate Redis-backed blacklist (auto-expiring after the refresh token's remaining TTL)
+- Both revocations are attempted even when the first one faults
 - Clears the `mkobi_refresh_token` cookie
 - The frontend also clears the in-memory access token
 
@@ -301,6 +302,13 @@ Log out the current user by clearing the refresh token cookie.
 | Status | Condition                    | Detail                       |
 | ------ | ---------------------------- | ---------------------------- |
 | `401`  | Invalid or missing token     | Unauthorized                 |
+| `503`  | Revocation store unreachable at either writer | `Logout revocation could not be confirmed because the token revocation store is unavailable. The refresh cookie has been expired; sign in again to obtain a fresh session.` (`SERVICE_UNAVAILABLE`) |
+
+> The `503` is a **dependency outage, not a credential verdict**. Its response
+> carries a `Set-Cookie` header that expires the refresh cookie, so the browser is
+> not left holding a credential the server could not revoke. The access token's
+> per-`jti` marker and the refresh token's marker are written independently; a
+> fault at either one produces the same response.
 
 ---
 

@@ -267,28 +267,30 @@ Admin-triggered password reset. Generates a temporary password for the target us
 | ------ | -------------------------------- | ----------------------------------------- |
 | `422`  | Admin attempts self-reset        | `Admin cannot reset own password` (`VALIDATION_ERROR`) |
 | `404`  | User not found                   | `User not found` (`USER_NOT_FOUND`)      |
+| `503`  | Revocation store unreachable after the reset committed | `Password was reset successfully, but revoking the user's sessions failed because the token revocation store is unavailable; a second reset is required.` (`SERVICE_UNAVAILABLE`) |
 | `500`  | Unexpected server error          | `Error resetting user password` (`INTERNAL_ERROR`) |
 
 **Side effects:**
 - Generates a 16-character cryptographically secure temporary password (letters + digits, at least one of each)
 - Stores the bcrypt hash of the temporary password in the `users` table
 - Sets `force_password_change=True` on the target user
-- Stores the **plaintext** temporary password in Redis via `TempPasswordStore` under the `retrieval_token`
+- Holds the **plaintext** temporary password in the issuing process's bounded in-memory holder and publishes only an opaque locator in Redis under the `retrieval_token`
 - Returns `retrieval_token` (UUID) in the response instead of `temp_password`
-- Returns `credential_stored`: `false` when the Redis write failed or no store was wired, in which case the returned `retrieval_token` is **not** a working handle and a second reset is required; the status stays `200` because the password change itself is committed and durable
+- Returns `credential_stored`: `false` when the holder was full, the locator publication failed, or no store was wired, in which case the returned `retrieval_token` is **not** a working handle and a second reset is required; the status stays `200` because the password change itself is committed and durable
 - **Revokes the target user's existing tokens.** Once the new password is committed every credential
   the target holds is stale, so a timestamped user-level marker is written **after** the commit —
   the same ordering, and the same non-transactional-write caveat, as
   `PATCH /admin/users/{id}/active`. A token issued before the reset is refused; the target logs in
   again with the new credential and works immediately. A Redis fault at this step is **guarded
-  separately**, exactly as it is on the deactivation path: the endpoint answers `500` with the
-  distinct detail `Password was reset successfully, but revoking the user's sessions failed; a
-  second reset is required.` rather than falling into the blanket handler, so the operator is told
-  the reset landed and must be repeated. This is **orthogonal** to `credential_stored`:
+  separately**, exactly as it is on the deactivation path: the endpoint answers `503
+  SERVICE_UNAVAILABLE` with the distinct detail `Password was reset successfully, but revoking the
+  user's sessions failed because the token revocation store is unavailable; a second reset is
+  required.` rather than falling into the blanket handler, so the operator is told the reset landed
+  and must be repeated. This is **orthogonal** to `credential_stored`:
   the reset landed either way, even when the temporary-password handoff did not. See
   [Authentication API → Change Password](../01-auth/auth-api.md#8-change-password).
 
-> **Security:** The temporary password is **never returned in the response**. Instead, a `retrieval_token` is returned. The admin retrieves the password via `POST /api/v1/admin/temp-passwords` with the handle in the body when needed. This ensures the plaintext password never appears in API response logs, and the handle stays out of the application access log. The password is stored in Redis with TTL (default: 24h, configurable via `TEMP_PASSWORD_TTL_SECONDS`) and is deleted upon retrieval (single-use). As with registration approval, that TTL is the **only** expiry — a token issued here has no revocation path, so the window is accepted as written in [Retrieve Temporary Password](#14-retrieve-temporary-password).
+> **Security:** The temporary password is **never returned in the response**. Instead, a `retrieval_token` is returned. The admin retrieves the password via `POST /api/v1/admin/temp-passwords` with the handle in the body when needed. This ensures the plaintext password never appears in API response logs, and the handle stays out of the application access log. The plaintext lives only in the issuing process's bounded memory; Redis holds an opaque locator with the configured TTL (default: 24h, configurable via `TEMP_PASSWORD_TTL_SECONDS`), and the handle is single-use. That TTL is the **only** expiry — a token issued here has no revocation path — and process exit invalidates outstanding handles earlier, so the window is accepted as written in [Retrieve Temporary Password](#14-retrieve-temporary-password).
 
 ---
 
@@ -478,8 +480,8 @@ Approve a pending registration request. Creates a new user account with a random
 - Sets the user's password to a cryptographically random temporary password
 - Sets `force_password_change=True` on the new user
 - Updates the `registration_requests` record: status → `approved`, `reviewed_by` → admin user ID, `reviewed_at` → current timestamp
-- **Commits**, and only then stores the plaintext temporary password in Redis via `TempPasswordStore` under the `retrieval_token`
-- The response also carries `credential_stored`, which is `false` when the Redis write faulted or no store was wired. The returned `retrieval_token` is then **not** a working handle. Recover with a **new admin reset** for the returned `user_id` — `POST /api/v1/admin/users/{user_id}/reset-password` — which issues a fresh handle. The approval cannot be repeated: the request is already `approved`, so a second call answers `409` (`Request already approved`).
+- **Commits**, and only then hands the plaintext temporary password to the issuer-local holder and publishes the opaque Redis locator under the `retrieval_token`
+- The response also carries `credential_stored`, which is `false` when the holder was full, the locator publication faulted, or no store was wired. The returned `retrieval_token` is then **not** a working handle. Recover with a **new admin reset** for the returned `user_id` — `POST /api/v1/admin/users/{user_id}/reset-password` — which issues a fresh handle. The approval cannot be repeated: the request is already `approved`, so a second call answers `409` (`Request already approved`).
 
 The same `409` covers a request that exists but is not `pending`, and a request that disappeared
 between the existence check and the service call; the detail interpolates the status the route
@@ -490,11 +492,11 @@ The first four steps happen inside a single transaction owned by
 roll back a transaction itself. The user row is created with the nested commit
 suppressed (`create_user(..., commit=False)`), so the whole three-row write
 commits **exactly once**, at the service's single commit, immediately before the
-temporary password is handed to the store. See
+temporary password is handed to the holder and its locator published. See
 [Registration Approval Flow](#registration-approval-flow)
-for why the Redis write is deliberately last.
+for why the credential hand-off is deliberately last.
 
-> **Security Note:** The `retrieval_token` (UUID) is returned instead of a plaintext `temp_password`. The admin retrieves the actual password via `POST /api/v1/admin/temp-passwords` with the handle in the body when needed. This ensures the plaintext password never appears in API response logs, and the handle stays out of the application access log. The password is stored in Redis with TTL (default: 24h) and is single-use.
+> **Security Note:** The `retrieval_token` (UUID) is returned instead of a plaintext `temp_password`. The admin retrieves the actual password via `POST /api/v1/admin/temp-passwords` with the handle in the body when needed. This ensures the plaintext password never appears in API response logs, and the handle stays out of the application access log. The plaintext is held only in the issuing process's memory; Redis holds an opaque locator with the configured TTL (default: 24h), and the handle is single-use.
 >
 > **Accepted risk — the TTL is the only expiry.** A retrieval token minted by this
 > endpoint has **no revocation path**. `TempPasswordStore` exposes no `revoke`,
@@ -556,7 +558,7 @@ Reject a pending registration request.
 
 ### 14. Retrieve Temporary Password
 
-Retrieve a one-time temporary password by its retrieval token. Admin only. The password is deleted from Redis upon retrieval (single-use). Two operations share the same retrieval logic, `404`/`403`/`503` behaviour, and admin guard.
+Retrieve a one-time temporary password by its retrieval token. Admin only. The Redis locator is claimed atomically with `GETDEL` and the local credential removed, so the handle is single-use. Two operations share the same retrieval logic, `404`/`403`/`503` behaviour, and admin guard.
 
 | Attribute      | Value                                              |
 | -------------- | -------------------------------------------------- |
@@ -585,18 +587,21 @@ Retrieve a one-time temporary password by its retrieval token. Admin only. The p
 | Status | Condition                                | Detail                                        |
 | ------ | ---------------------------------------- | --------------------------------------------- |
 | `403`  | Caller is not admin                       | Forbidden (`INSUFFICIENT_PERMISSIONS`)        |
-| `404`  | Token not found / expired / already used | `Temporary password not found or already retrieved` (`NOT_FOUND`) |
+| `404`  | Handle absent, expired, already claimed, or minted by a previous process | `Temporary password not found or already retrieved` (`NOT_FOUND`) |
 | `503`  | Temporary-password store unreachable     | Temporary password store is temporarily unavailable (`SERVICE_UNAVAILABLE`) |
 
-An expired, already-retrieved and never-existed token are indistinguishable by
-design and all answer `404`; a **store fault is not one of them** and answers
-`503`, so a retry loop against a `404` is never mistaken for an outage.
+An expired, already-claimed, never-existed and previous-process handle are
+indistinguishable by design and all answer `404`; a **store fault is not one of
+them** and answers `503`, so a retry loop against a `404` is never mistaken for
+an outage.
 
 **Accepted risk — no revocation path.** Collecting the credential is the only way to end
 it early. `TempPasswordStore` exposes no revocation method at all, so **user deletion,
-request rejection and a password change do not remove a live token**; the configured TTL
-(default `86400` s / 24 h) is its **sole** expiry. A token that is issued and never
-collected therefore remains retrievable by an admin until that window elapses, and no
+request rejection and a password change do not remove a live handle**; the configured TTL
+(default `86400` s / 24 h) is its **sole** time-based expiry. Process exit invalidates
+outstanding handles sooner, because the plaintext dies with the issuing process. A
+handle that is issued and never collected therefore remains claimable by an admin until
+that window elapses or the process restarts, and no
 caller is told it is gone in the meantime. This is an accepted risk, recorded in full in
 `src/mkobi/core/temp_password_store.py` and pinned by
 `tests/core/test_temp_password_store.py::test_store_exposes_no_revocation_method` — which
@@ -626,11 +631,11 @@ the point the token is minted.
 **Response** (`200 OK`): same as the `POST` operation above.
 
 **Side effects (both operations):**
-- The password is **deleted** from Redis (single-use via atomic GET+DELETE pipeline)
-- Subsequent requests with the same token return 404
-- The retrieval **token**'s first 8 characters are logged at INFO level; the plaintext password is **never** written to a log. The reset issuance route (`POST /admin/users/{user_id}/reset-password`) logs the same 8-character **prefix** — a prefix is not the handle and cannot be replayed. The approve route does **not**: it logs the request id, not a token prefix.
+- The Redis locator is **claimed atomically** with `GETDEL`, then the matching local holder entry is removed (single-use)
+- Subsequent requests with the same token, an expired token, or a handle minted by a previous process return `404`
+- Neither the plaintext password nor any fragment of the handle is logged. The retrieval path logs only the administrator identifier and an outcome token (`retrieved`, `not_found_or_retrieved`, `store_unavailable`); the issuance paths log the affected user and administrator identifiers.
 
-> **Security:** This is the **only** API operation that returns the plaintext `temp_password`. It requires admin authentication. The password is accessible only once — after retrieval, it is permanently deleted from Redis. Tokens auto-expire after `TEMP_PASSWORD_TTL_SECONDS` (default: 24h) if never retrieved. If Redis is unreachable the operation answers `503`, not `404`; the store's `GET`+`DELETE` run inside one Redis transaction.
+> **Security:** This is the **only** API operation that returns the plaintext `temp_password`. It requires admin authentication. The password is accessible only once — after retrieval, the locator is consumed and the local entry removed. Handles expire after `TEMP_PASSWORD_TTL_SECONDS` (default: 24h) if never retrieved, and process exit invalidates them sooner. If the store is unreachable the operation answers `503`, not `404`; the store claims the locator in one atomic Redis `GETDEL`.
 >
 > **Partially fixed.** Moving the handle to a request body removes it from the
 > **application's** request line and therefore from the application access log.
@@ -771,8 +776,11 @@ Browser (User)        FastAPI              Database
   │                     │────────────────────►│
   │                     │◄────────────────────│
   │                     │                     │
-  │                     │  SET temp_pwd:{     │
-  │                     │  {token} in Redis   │
+  │                     │  Hold plaintext in  │
+  │                     │  issuer memory;     │
+  │                     │  SET temp_pwd_      │
+  │                     │  locator:{token}    │
+  │                     │  = opaque marker    │
   │                     │  — AFTER the commit,│
   │                     │    non-transactional│
   │                     │                     │
@@ -807,17 +815,17 @@ update request status   ┘  opened and committed by the service
       ↓
 COMMIT  (exactly once — the create is called with commit suppressed)
       ↓
-store temp password in Redis   ← deliberately after the commit
+hold credential locally + publish opaque locator   ← deliberately after the commit
       ↓
 return { message, user_id, retrieval_token, credential_stored }
 ```
 
-The ordering is the point. Redis is not transactional, so a credential written
+The ordering is the point. Redis is not transactional, so a locator published
 before the commit becomes durable independently of the database. The old
-sequence wrote it in the middle of the transaction: a failure at the status
-update or at the commit rolled the database back but not Redis, leaving a live
-`retrieval_token` that unlocked a credential for a user that did not exist, for
-the full TTL. Writing after the commit inverts the failure mode — a store
+sequence wrote the plaintext in the middle of the transaction: a failure at the
+status update or at the commit rolled the database back but not Redis, leaving a
+live `retrieval_token` that unlocked a credential for a user that did not exist,
+for the full TTL. Writing after the commit inverts the failure mode — a store
 failure now leaves a real, committed user whose temporary password is not yet
 retrievable. That state is visible to an admin and recoverable; the old one was
 neither.
@@ -833,19 +841,20 @@ the flag — `POST /auth/register` and every direct `register_user` call — kee
 `commit=True` default and commit for themselves.
 
 `TempPasswordStore.store` still fails open and never raises: it catches every
-exception and returns. It now also **reports**: it returns `true` on a write that
-did not fault and `false` on a swallowed fault, and `AuthService` propagates that
-verdict twice — as `credential_stored` in the response body and as an `ERROR` log
-naming both the affected user and the administrator. The user is never rolled
-back, because a post-commit failure must not undo a committed account; a read of
-the same store does the opposite and raises, because there is nothing to protect
-there.
+exception and returns. It **reports** whether the hand-off completed: `true` when
+the credential entered the issuer-local holder and the opaque locator was
+published, `false` when the holder was full or the publication faulted.
+`AuthService` propagates that verdict twice — as `credential_stored` in the
+response body and as an `ERROR` log naming both the affected user and the
+administrator. The user is never rolled back, because a post-commit failure must
+not undo a committed account; a read of the same store does the opposite and
+raises, because there is nothing to protect there.
 
 The status code and every error code are unchanged by this move (still `200`).
 The body gains one key, `credential_stored`, which says whether the plaintext
-temporary password actually reached Redis under the returned `retrieval_token`.
-It is `false` whenever the store swallowed a Redis fault **or** no store was
-wired. A `false` value means the token is **not** a working handle — the account
+temporary password was actually held for the returned `retrieval_token`.
+It is `false` whenever the holder was full, the locator publication faulted
+**or** no store was wired. A `false` value means the token is **not** a working handle — the account
 exists with a new password nobody can read. The only recovery is a **new admin
 reset** for the returned `user_id`
 (`POST /api/v1/admin/users/{user_id}/reset-password`), which issues a fresh

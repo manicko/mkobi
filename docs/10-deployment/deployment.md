@@ -619,11 +619,15 @@ Compose network at `redis:6379` and publishes no host port. The test broker
 publishes `${TEST_REDIS_HOST_PORT:-6381}` (the test stack is reached from the
 host as `localhost:6381`).
 
-**Persistence (observed on the candidate).** The `redis` service declares no
-`command` or `redis.conf`, so the image defaults apply to the dev `redis8_data`
-volume mounted at `/data` (`test_redis_data` for the test stack). The dev
-override replaces the base volume list with `volumes: !override`, so the old
-`redis_data` is never reused for the 8.2 dev broker. Observed on 8.2.12:
+**Persistence and authentication (observed on the candidate).** The `redis`
+service starts from the generated per-stack server config
+(`docker/secrets/redis.conf`, mounted read-only at
+`/usr/local/etc/redis/redis.conf`), which supplies `dir /data` and
+`requirepass`; the raw password is mounted separately for every consumer. With
+no other command arguments, the remaining image defaults apply to the dev
+`redis8_data` volume mounted at `/data` (`test_redis_data` and `test-redis.conf`
+for the test stack). The dev override replaces the base volume list with `volumes: !override`,
+so the old `redis_data` is never reused for the 8.2 dev broker. Observed on 8.2.12:
 `save 3600 1 300 100 60 10000`, `appendonly no`, `appendfsync everysec`,
 `dir /data`, `dbfilename dump.rdb`, `maxmemory 0`,
 `maxmemory-policy noeviction`, `stop-writes-on-bgsave-error yes`. A `BGSAVE`
@@ -654,6 +658,23 @@ snapshots and volumes are outside the switch's scope.
 --profile production` resolves `redis:7.4-alpine@sha256:858f009f…` on
 `redis_data`; that is the production/current broker selection.
 
+**Provision the credential before `up`.** Redis authentication is wired through
+the local stack: the server reads `requirepass` from the generated config and the
+app, worker and test migration job read the same secret through
+`REDIS__PASSWORD_FILE`, as do the backup/restore helpers. The generated files (`docker/secrets/redis_password`,
+`docker/secrets/redis.conf`, and the `test_` variants) must exist **before** a
+raw `docker compose ... up`; `.\Makefile.ps1` generates them on start, and a
+missing secret file makes the affected path fail closed — Redis rejects the
+unauthenticated command — rather than run unauthenticated.
+
+**Pending release work (not delivered here).** The coordinated **production**
+Redis credential cutover (plan 15 step 3) and the **single-issuer topology**
+(plan 01) remain pending. Delegated credential issuance must not be enabled in a
+deployment that runs more than one API issuer process, because a handle minted by
+one process is unreadable by another. Retirement of the legacy credential `GET`
+route, its OpenAPI entry and its compatibility test is also pending with that
+cutover. Do not read this page as evidence that those releases have shipped.
+
 ### Development database: PostgreSQL 19
 
 The dev database is PostgreSQL 19 on a dedicated fresh volume. The base
@@ -682,7 +703,8 @@ PostgreSQL 18 on `postgres_data`**; the dev selection lives only in
   `db:5432`. The test database publishes `${TEST_DB_HOST_PORT:-15434}`.
 - **Bootstrap:** the init scripts create the least-privilege `mkobi_app` role;
   the `migrate` service runs `alembic upgrade head` from an empty cluster to
-  `000000000006`; `migration-check` reports no drift.
+  `000000000007` (the current single head; `000000000004` stays reserved);
+  `migration-check` reports no drift.
 - **Cleanup status:** the owner-authorised `fullclean` of `mkobi` and
   `mkobi-test` was executed. The old PG 18 containers and the
   `mkobi_postgres_data` / `mkobi-test_test_postgres_data` volumes are gone; the

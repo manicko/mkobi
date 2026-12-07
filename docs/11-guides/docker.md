@@ -481,6 +481,13 @@ aggregation). It is part of the base stack, not a production-only service.
   (`docker/secrets/redis.conf`). One secret per stack: the test stack uses
   `docker/secrets/test_redis_password` / `test-redis.conf`. The value is never a
   command argument, a Compose interpolation, a logged URL or healthcheck output.
+  **These files must exist before `up`**: `.\Makefile.ps1` generates or reuses
+  them on each start, so a raw `docker compose ... up` requires a prior
+  `.\Makefile.ps1 up`, `test`, or an equivalent provisioning step. A missing
+  secret fails the affected path closed — Redis rejects the unauthenticated
+  command — instead of silently running without authentication. The coordinated **production** cutover (plan 15 step 3) and the
+  single-issuer topology (plan 01) are still pending, as is retirement of the
+  legacy credential `GET` route.
 
 > **Note:** the RQ worker is the only execution path for background work. There
 > is no in-process fallback queue; `core/task_queue.py` is an RQ submission seam

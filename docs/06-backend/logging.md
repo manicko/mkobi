@@ -183,6 +183,13 @@ the standard formats and the console and rotating-file handlers all observe the
 same redacted text, and `uvicorn.access` (attached to the console handler) is
 covered too.
 
+Credential delivery adds no log content of its own: the temporary password is
+never logged, and no record carries the retrieval handle — not the whole value
+and not a prefix of it. Service and route paths log only the affected user or
+administrator identifier and an outcome token. On the store side, a publication
+or claim fault logs the exception **type only**, so a driver message cannot carry
+handle or credential material into a record.
+
 The rule is scoped to the route family, not to a value shape: it does not treat
 every UUID or number in a path as a secret, and it redacts an unknown handle
 exactly like a served one, so the record for a `404` is redacted too. The pure

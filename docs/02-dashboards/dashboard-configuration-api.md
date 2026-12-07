@@ -620,8 +620,8 @@ Returns distinct values for a specific filter/dimension of a dashboard. Values a
 
 | Status | Condition                    | Detail                       |
 | ------ | ---------------------------- | ---------------------------- |
-| `403`  | User lacks dashboard access  | `Access denied`              |
-| `500`  | Database error               | `Error getting filter values` |
+| `403`  | User lacks dashboard read access | `You do not have read access to this dashboard` (`PERMISSION_DENIED`) |
+| `500`  | Database error               | `Error getting filter values` (`INTERNAL_ERROR`) |
 
 ---
 

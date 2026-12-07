@@ -525,6 +525,27 @@ combined chain. Revision `000000000004` stays reserved and untouched. No
 functional index is added for either identity column: the existing byte-exact
 unique indexes over canonical values remain the concurrency guard.
 
+### 7.6 Transitional read-only lookup fallback
+
+Canonical writes and canonical lookups are the rule. Every identity writer
+stores the canonical address, and every lookup compares the canonical value
+**exactly** first, using the existing byte-exact unique index. A read-only
+case-insensitive fallback exists **only** to resolve a row written before the
+canonical writers and before revision `000000000007` reached that database: the
+same second statement, in the two user lookups and the registration-request
+lookup, matches `lower(email)` against the canonical value.
+
+- The fallback **never rewrites** a row, adds no index and is not a second
+  storage rule. It becomes a no-op once the migration has canonicalized every
+  row, and the intended end state is its removal.
+- A case-insensitive read can match two legacy rows that differ only by case.
+  The migration preflight refuses such a collision before any `UPDATE`; if one is
+  nevertheless present, the lookup **refuses to choose arbitrarily**, logs the
+  ambiguity and resolves to no account.
+- It is a **transitional** rule, not a permanent lookup contract: it stays only
+  until the `000000000007` migration is universal across the deployment, then it
+  must be removed or explicitly retained under one stated lookup rule.
+
 ---
 
 ## Cross-References

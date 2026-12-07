@@ -43,7 +43,9 @@ opt-in**, off by default:
 **The flag.** `VITE_DEV_SESSION_TOKEN_STORAGE` is read once, in
 `frontend/src/shared/config/env.ts::isDevelopmentTokenStorageEnabled()`, and only
 the exact string `true` enables persistence. Any other value (`1`, `TRUE`,
-`yes`, empty) keeps the token in memory. The default is off.
+`yes`, empty) keeps the token in memory. The default is off. The documented local
+template is `frontend/.env.example`, which ships the flag as `false`; copy it to
+`frontend/.env` only for a local development build.
 
 **Production is a hard negative.** The same predicate also requires
 `!import.meta.env.PROD`. Vite compiles `import.meta.env.PROD` to a literal `true`
