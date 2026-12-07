@@ -265,10 +265,10 @@ All lanes share the `scan` exit contract: `0` clean, `1` drift, `2` unavailable
   Docker engine, the `test-app` image and host Node 24 / npm 11 with the
   installed frontend dependencies.
 - `.\Makefile.ps1 config-check --guarded` forwards to
-  `.ai/tools/verify_deployment_config.py guarded`. It constructs the real
-  `Settings` object and the application factory for production and staging in
-  clean per-case subprocesses. A Python environment that can import the
-  application (including `libmagic`) is required; without it the lane is `2`,
+  `.ai/tools/verify_deployment_config.py` with the `guarded` mode. It constructs
+  the real `Settings` object and the application factory for production and
+  staging in clean per-case subprocesses. A Python environment that can import
+  the application (including `libmagic`) is required; without it the lane is `2`,
   never a pass.
 
 The products live in `.ai/tools/config_check.py` and
