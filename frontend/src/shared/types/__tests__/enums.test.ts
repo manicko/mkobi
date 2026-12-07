@@ -32,6 +32,7 @@ import {
   SERVER_ONLY_FAMILIES,
   CLIENT_ONLY_FAMILIES,
 } from '../enums'
+import { classifyIdentityFailure, IdentityFailureKind } from '../../auth/identityFailure'
 
 // ---------------------------------------------------------------------------
 // Cross-tier enum parity
@@ -197,6 +198,108 @@ describe('cross-tier enum parity', () => {
     const declared = [...mirroredBySource, ...SERVER_ONLY_FAMILIES]
     expect(declared).toHaveLength(new Set(declared).size)
     expect(declared.sort()).toEqual(Object.keys(backend).sort())
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Identity classification against the merged server vocabulary (FE-006)
+//
+// The classifier (`shared/auth/identityFailure.ts`) reads the typed problem
+// contract — the `ErrorCode` plus the HTTP status — so every claim it makes is
+// a claim about the server vocabulary. This assertion pins that claim set to
+// the merged server: each `ErrorCode` the server answers with 503 must be
+// transient for the identity path either because `TRANSIENT_CODES` names it or
+// because it is deliberately left to the "any other status -> TRANSIENT" arm
+// and recorded here with the reason. A code that is mapped to 503 but appears
+// in neither list fails the suite, so the next retryable-dependency code (for
+// example the queue-admission refusal) cannot arrive unclassified. The check is
+// scoped to the 503 family on purpose: a new conflict code (409) is not an
+// identity failure and must not fail this sign-off.
+// ---------------------------------------------------------------------------
+
+const BACKEND_ERROR_STATUS_PATH = resolve(process.cwd(), '../src/mkobi/utils/exceptions.py')
+const CLIENT_IDENTITY_FAILURE_PATH = resolve(process.cwd(), 'src/shared/auth/identityFailure.ts')
+
+/** Every `ErrorCode` the merged server maps to HTTP 503, parsed from the status map. */
+function parseServiceUnavailableCodes(source: string): string[] {
+  const block = /_ERROR_CODE_STATUS_MAP[^=]*=\s*\{([\s\S]*?)\n\}/.exec(source)
+  if (block === null) {
+    throw new Error('Could not locate _ERROR_CODE_STATUS_MAP in utils/exceptions.py')
+  }
+  const codes: string[] = []
+  for (const line of block[1].split('\n')) {
+    const match = /^\s*ErrorCode\.([A-Z][A-Z0-9_]*):\s*HTTP_503_SERVICE_UNAVAILABLE,?\s*$/.exec(line)
+    if (match !== null) codes.push(match[1])
+  }
+  return codes.sort()
+}
+
+/** The members of one `const <name>: ReadonlySet<ErrorCode> = new Set([...])` literal. */
+function parseClassifierCodeSet(source: string, name: string): string[] {
+  const block = new RegExp(`const ${name}[^=]*=\\s*new Set\\(\\[([\\s\\S]*?)\\]\\)`).exec(source)
+  if (block === null) {
+    throw new Error(`Could not locate ${name} in shared/auth/identityFailure.ts`)
+  }
+  return [...block[1].matchAll(/ErrorCode\.([A-Z][A-Z0-9_]*)/g)].map((match) => match[1]).sort()
+}
+
+/** An axios-shaped failure carrying a served problem document. */
+function servedFailure(status: number, code: string): Error {
+  return Object.assign(new Error(`Request failed with status code ${status}`), {
+    isAxiosError: true,
+    response: {
+      status, statusText: 'Error', headers: {}, config: {},
+      data: { code, detail: 'refused' },
+    },
+  })
+}
+
+describe('identity classification vocabulary', () => {
+  const classifierSource = readFileSync(CLIENT_IDENTITY_FAILURE_PATH, 'utf-8')
+  const serviceUnavailableCodes = parseServiceUnavailableCodes(
+    readFileSync(BACKEND_ERROR_STATUS_PATH, 'utf-8'),
+  )
+  const terminalCodes = parseClassifierCodeSet(classifierSource, 'TERMINAL_CODES')
+  const transientCodes = parseClassifierCodeSet(classifierSource, 'TRANSIENT_CODES')
+  const vocabulary = new Set<string>(Object.values(ErrorCode))
+
+  /**
+   * 503 codes `TRANSIENT_CODES` deliberately does not name. Each is a retryable
+   * dependency refusal that never reaches an identity read or a refresh, so the
+   * status-only arm already answers correctly and no identity-specific entry is
+   * warranted. The mapped reason is the documentation the sign-off requires.
+   */
+  const TRANSIENT_BY_STATUS_ONLY: Record<string, string> = {
+    UPLOAD_STORAGE_UNAVAILABLE:
+      'staging capacity refusal raised on upload intake; the identity read and the refresh never receive it',
+  }
+
+  it('parses the 503 family and both classifier sets from their sources', () => {
+    expect(serviceUnavailableCodes.length).toBeGreaterThan(0)
+    expect(serviceUnavailableCodes).toContain(ErrorCode.SERVICE_UNAVAILABLE)
+    expect(terminalCodes).toEqual(['AUTHENTICATION_FAILED', 'INVALID_TOKEN', 'TOKEN_REVOKED'])
+    expect(transientCodes).toEqual(['RATE_LIMIT_EXCEEDED', 'SERVICE_UNAVAILABLE'])
+  })
+
+  it('classifies or deliberately documents every 503-mapped code', () => {
+    for (const code of serviceUnavailableCodes) {
+      const documented = transientCodes.includes(code) || code in TRANSIENT_BY_STATUS_ONLY
+      expect(
+        documented,
+        `${code} is mapped to HTTP 503 but is neither in TRANSIENT_CODES nor documented as a deliberate status bound`,
+      ).toBe(true)
+      expect(terminalCodes).not.toContain(code)
+      expect(classifyIdentityFailure(servedFailure(503, code))).toBe(IdentityFailureKind.TRANSIENT)
+    }
+  })
+
+  it('assumes no code the merged vocabulary no longer contains', () => {
+    for (const code of [...terminalCodes, ...transientCodes, ...Object.keys(TRANSIENT_BY_STATUS_ONLY)]) {
+      expect(vocabulary.has(code), `${code} is not an ErrorCode in the merged vocabulary`).toBe(true)
+    }
+    // INSUFFICIENT_STORAGE/507 was retired upstream; no identity claim may name it.
+    expect(vocabulary.has('INSUFFICIENT_STORAGE')).toBe(false)
+    expect([...terminalCodes, ...transientCodes]).not.toContain('INSUFFICIENT_STORAGE')
   })
 })
 
