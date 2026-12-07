@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { useSyncExternalStore } from 'react'
+import { isDevelopmentTokenStorageEnabled } from '../config/env'
 
 // JWT payload schema for runtime validation
 // Access tokens contain user_id; refresh tokens contain sub
@@ -47,21 +48,25 @@ export function parseJWTPayload(token: string): JWTPayload {
   }
 }
 
-// Token storage with memory-first approach for security
+// Token storage is memory-first in every build.
 //
-// Production behavior (USE_MEMORY_STORAGE = true):
-//   Tokens are held only in a module-level JS variable (memoryToken).
-//   They are never written to disk or browser storage, which means:
-//   - Tokens survive page in-memory (same JS context) but are lost on full page reload/navigation.
-//   - Tokens are NOT vulnerable to XSS-based exfiltration via localStorage/sessionStorage.
-//   - This is the most secure option for storing JWTs in a SPA.
+// The credential is always held in a module-level JS variable (memoryToken).
+// Writing it to browser storage is an explicit development-only opt-in:
+// `VITE_DEV_SESSION_TOKEN_STORAGE=true` in a build that is not a production
+// build, resolved once by `isDevelopmentTokenStorageEnabled()`.
 //
-// Development behavior (USE_MEMORY_STORAGE = false):
-//   Tokens fall back to sessionStorage so that they persist across hot-reloads
-//   and page refreshes during local development. This is a convenience trade-off:
-//   - sessionStorage is accessible to any JS running on the page (XSS risk).
-//   - sessionStorage is cleared when the tab is closed.
-//   - This mode MUST NEVER be used in production builds.
+// With the opt-in off (the default, and always in production):
+//   - Tokens are never written to disk or browser storage, so injected script
+//     cannot exfiltrate them through localStorage/sessionStorage.
+//   - Tokens survive only in the current JS context and are lost on a full page
+//     reload; the silent refresh restores the session when the refresh cookie
+//     is still valid, otherwise the user stays signed out.
+//
+// With the opt-in on (local development convenience only):
+//   - Tokens also fall back to sessionStorage so they survive hot-reloads and
+//     page refreshes, and the storage listener keeps tabs in sync.
+//   - sessionStorage is cleared when the tab is closed, but any script on the
+//     page can read it, which is why a production build can never enable it.
 
 let memoryToken: string | null = null
 const TOKEN_KEY = 'access_token'
@@ -122,14 +127,32 @@ export function beginAuthenticatedSession(token?: string, seedIdentity?: (revisi
 // Check if we're in a browser environment
 const isBrowser = typeof window !== 'undefined'
 
-// When true (production build), tokens are stored in memory only.
-// When false (development), sessionStorage is used as a convenience fallback.
-const USE_MEMORY_STORAGE = import.meta.env.PROD
-let useDevelopmentStorage = !USE_MEMORY_STORAGE && isBrowser
+// The single development storage predicate: reads, writes, cleanup and the
+// cross-tab listener all consult this one value. It is a hard negative in a
+// production build, so supplying the flag there cannot enable persistence.
+let useDevelopmentStorage = isBrowser && isDevelopmentTokenStorageEnabled()
 
 // Subscriber list for reactive token updates
 type TokenListener = (token: string | null) => void
 const tokenListeners: Set<TokenListener> = new Set()
+
+/**
+ * Discard a development storage entry left behind by an earlier build.
+ *
+ * Runs once at module evaluation with the opt-in off. The entry is deleted and
+ * never restored into memory: the in-memory default is the only credential
+ * source. A storage denial is the same fallback the read and write paths use.
+ */
+function discardStaleDevelopmentEntry(): void {
+  if (useDevelopmentStorage || !isBrowser) return
+  try {
+    sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Storage unavailable: the in-memory default already applies.
+  }
+}
+
+discardStaleDevelopmentEntry()
 
 /**
  * Get the current token value for notifications.
@@ -151,22 +174,25 @@ function getCurrentToken(): string | null {
 /**
  * Subscribe to token changes. Returns an unsubscribe function.
  * Used by useSyncExternalStore to enable reactive token access in React hooks.
- * In development mode, also listens to storage events for cross-tab updates.
+ * The cross-tab storage listener is part of the development storage opt-in and
+ * is attached only while persistence is enabled.
  */
 export function subscribeToken(listener: TokenListener): () => void {
   tokenListeners.add(listener)
 
-  // In development mode, also listen for storage events (cross-tab sync)
+  // Capture the decision once so the listener is removed under the same
+  // premise it was added with, even if storage access later becomes denied.
+  const crossTabSync = useDevelopmentStorage
   const storageHandler = () => {
     listener(getCurrentToken())
   }
-  if (!USE_MEMORY_STORAGE && isBrowser) {
+  if (crossTabSync) {
     window.addEventListener('storage', storageHandler)
   }
 
   return () => {
     tokenListeners.delete(listener)
-    if (!USE_MEMORY_STORAGE && isBrowser) {
+    if (crossTabSync) {
       window.removeEventListener('storage', storageHandler)
     }
   }

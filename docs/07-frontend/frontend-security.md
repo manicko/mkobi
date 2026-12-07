@@ -30,21 +30,55 @@ This document describes the security measures implemented in the React frontend.
 
 ### Token Storage Strategy
 
-The frontend uses a dual storage strategy based on the build environment (`import.meta.env.PROD`):
+The access token is held in a module-level JavaScript variable (`memoryToken`) in
+every build. Writing it to browser storage is an **explicit development-only
+opt-in**, off by default:
 
-| Environment | Storage | Persistence | XSS Risk |
-| --- | --- | --- | --- |
-| **Production** | Module-level JS variable (`memoryToken`) | Lost on page reload/navigation | **Low** — not accessible via browser storage APIs |
-| **Development** | `sessionStorage` (key: `access_token`) | Survives page refresh; cleared on tab close | **Medium** — accessible to any JS on the page |
+| Build | `VITE_DEV_SESSION_TOKEN_STORAGE` | Storage | Persistence | XSS Risk |
+| --- | --- | --- | --- | --- |
+| **Production** | ignored (hard negative) | memory only | Lost on page reload | **Low** — not accessible via browser storage APIs |
+| **Development** | unset, empty, or any value other than `true` | memory only | Lost on page reload | **Low** |
+| **Development** | exactly `true` | `sessionStorage` (key: `access_token`) | Survives hot-reload and page refresh; cleared on tab close | **Medium** — accessible to any JS on the page |
+
+**The flag.** `VITE_DEV_SESSION_TOKEN_STORAGE` is read once, in
+`frontend/src/shared/config/env.ts::isDevelopmentTokenStorageEnabled()`, and only
+the exact string `true` enables persistence. Any other value (`1`, `TRUE`,
+`yes`, empty) keeps the token in memory. The default is off.
+
+**Production is a hard negative.** The same predicate also requires
+`!import.meta.env.PROD`. Vite compiles `import.meta.env.PROD` to a literal `true`
+in a production build, so the persistence branch folds away and **supplying the
+flag in a production build cannot persist an access token**.
+
+**One predicate, four behaviours.** Reads, writes, cleanup (logout, new session,
+failed refresh) and the cross-tab `storage` listener registration in
+`subscribeToken` are all gated by the same predicate, so a build with the opt-in
+off never touches `sessionStorage` and never subscribes to storage events.
+
+**Stale entry on initialization.** With the opt-in off, an `access_token` entry
+left behind by an earlier development build is **removed** on module
+initialization when storage is available; it is never restored into memory.
+
+**Storage denial.** If `sessionStorage` access throws, the store keeps using the
+in-memory token for the rest of the page lifetime and stops touching storage.
+
+**Reload behaviour.** With the opt-in off, a reload loses the in-memory token and
+the app relies on the silent refresh path: on mount it calls
+`POST /api/v1/auth/refresh` with the httpOnly refresh cookie. If a valid refresh
+cookie exists the session is restored silently; without one the user stays signed
+out and is sent to `/login`. With the opt-in on, the token is restored from
+`sessionStorage` before any refresh attempt.
 
 **Production behavior:**
-- Tokens are held only in a closure variable in `authToken.ts`.
+- Tokens are held only in a closure variable in `tokenStore.ts`.
 - They are never serialized to disk or browser storage.
 - This is the most secure option for a SPA as it mitigates XSS-based token theft.
 
 **Development behavior:**
-- Tokens fall back to `sessionStorage` for convenience during local development.
-- This mode **MUST NEVER** be used in production builds.
+- Tokens fall back to `sessionStorage` only when the opt-in above is explicitly
+  enabled for that local build.
+- This mode **MUST NEVER** be enabled in production builds, and structurally
+  cannot be.
 
 ### Token Expiration
 
