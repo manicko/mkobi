@@ -40,6 +40,8 @@ Plan 10: OPS-017, OPS-018, OPS-019 (code/template, activation-gated), OPS-020, O
 
 Status legend: `pending | in_progress | done | blocked`.
 
+The per-block `- Status:` lines record the initial planning state. The **Progress log** table at the end of this file is the authoritative signed status.
+
 ### Wave 1 — Plan 01 (foundation)
 
 #### Block 1.1 — Production process (TOPO-202 + VAL-001)
@@ -219,7 +221,7 @@ Status legend: `pending | in_progress | done | blocked`.
 | 2.4 | done | 51d6a65a | Missing/directory/unreadable secret warnings without path/secret; charts marked reserved/unused; credential doc corrected; catalog regenerated. |
 | 2.5 | done | d53b3703 | Guarded verifier mode (real Settings/create_app, clean subprocess, synthetic creds, +/− cases, exit 2 unavailable); CI + Makefile wired; existing modes preserved. |
 | 10.1 | pending | | |
-| 10.2 | pending | | |
+| 10.2 | done | e3cc40f8 | nginx `security_opt: [no-new-privileges:true]`; focused compose assertion added; guide false crash claim corrected; nginx booted with the posture and served 200. |
 | 10.3 | pending | | |
 | 10.4 | pending | | |
 | 10.5 | pending | | |
