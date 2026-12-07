@@ -82,7 +82,7 @@ CREATE TABLE users (
 > writer rule and compared exactly against the byte-exact unique index. A
 > read-only case-insensitive fallback still resolves a pre-migration mixed-case
 > row; it is transitional and ends once revision `000000000008` is universal.
-> See [Migration Index-DDL Policy → Transitional read-only lookup fallback](./migration-index-policy.md#76-transitional-read-only-lookup-fallback).
+> See [Migration Index-DDL Policy → Transitional read-only lookup fallback](./migration-index-policy.md#106-transitional-read-only-lookup-fallback).
 
 > The `force_password_change` column is set to `TRUE` when an admin resets a user's password or approves a registration request. The `change_password()` service method clears this flag (`force_password_change=False`) after a successful password change, preventing an infinite force-change loop. The frontend checks this field in the login response and redirects to `/profile/change-password?force=true` when set.
 
