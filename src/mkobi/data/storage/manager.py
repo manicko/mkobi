@@ -395,9 +395,11 @@ class StorageManager:
     ) -> dict[str, list[Any]]:
         """Read the distinct non-null values of each dimension key.
 
-        The read path's filter-value rebuild (the APPEND branch) needs only the
-        distinct values of each filter dimension, not every aggregate row. This
-        bounded, DISTINCT read serves that: per requested key it issues
+        This is the single filter-vocabulary read: the worker's filter-value
+        rebuild calls it in BOTH write modes (and its caller clears the
+        vocabulary unconditionally). The rebuild only needs the distinct values
+        of each filter dimension, not every aggregate row. This bounded,
+        DISTINCT read serves that: per requested key it issues
         ``SELECT DISTINCT dims ->> key`` with a non-null predicate, ordered for
         determinism and optionally limited. It reads the dimension key's stored
         scalar directly -- the write path (:func:`_canonicalize_dim_scalar`)

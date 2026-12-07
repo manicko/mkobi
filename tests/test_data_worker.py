@@ -2307,6 +2307,9 @@ class TestStoreAggregates:
 
             mock_manager_instance = AsyncMock()
             mock_manager_instance.save_aggregates = AsyncMock(return_value=5)
+            # Both write modes rebuild the filter vocabulary from the bounded
+            # DISTINCT read (DP-207), so OVERWRITE exercises it as well.
+            mock_manager_instance.get_distinct_dim_values = AsyncMock(return_value={})
             mock_storage.return_value = mock_manager_instance
 
             mock_repo_instance = AsyncMock()
@@ -2506,6 +2509,9 @@ class TestStoreAggregates:
 
             mock_manager_instance = AsyncMock()
             mock_manager_instance.save_aggregates = AsyncMock(return_value=1)
+            # OVERWRITE now reads the vocabulary through the same bounded
+            # DISTINCT path as APPEND (DP-207).
+            mock_manager_instance.get_distinct_dim_values = AsyncMock(return_value={})
             mock_storage.return_value = mock_manager_instance
 
             mock_repo_instance = AsyncMock()
@@ -2582,6 +2588,7 @@ class TestStoreAggregates:
 
             mock_manager_instance = AsyncMock()
             mock_manager_instance.save_aggregates = AsyncMock(return_value=3)
+            mock_manager_instance.get_distinct_dim_values = AsyncMock(return_value={})
             mock_storage.return_value = mock_manager_instance
 
             mock_repo_instance = AsyncMock()
@@ -3139,6 +3146,283 @@ class TestStoreAggregatesDtypeMatrix:
                 f"get_by_graph_id should match the stored dim for {read_value!r} "
                 f"through the read-path predicate"
             )
+
+
+# --- DP-206 / DP-207: one bounded vocabulary rebuild, cleared unconditionally ---
+
+
+@pytest.mark.asyncio
+class TestFilterVocabularyRebuild:
+    """The filter vocabulary is cleared unconditionally and rebuilt from one path.
+
+    DP-206: the clear used to sit inside the ``if filter_names`` guard, so a
+    dashboard whose filters were all removed kept its previous option list
+    forever and reusing a filter name later exposed those stale values.
+    DP-207: APPEND rebuilt from a bounded DISTINCT query while OVERWRITE rebuilt
+    from the in-memory record list, so the two modes could publish different
+    option membership for identical stored data.
+    """
+
+    @staticmethod
+    async def _create_dashboard_with_filter(
+        async_db_session, *, bind_filter: bool = True
+    ):
+        """Create a dashboard, a ``category`` graph and (optionally) its filter."""
+        from mkobi.db.repositories.dashboard_filter_repo import (
+            DashboardFilterRepository,
+        )
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.filter_repo import FilterRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import FilterType, GraphType
+
+        suffix = uuid4().hex[:8]
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"vocabulary_{suffix}",
+            description="filter vocabulary rebuild",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name=f"vocabulary_graph_{suffix}",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        category_filter = await FilterRepository().get_by_name(
+            "category", async_db_session
+        )
+        if category_filter is None:
+            category_filter = await FilterRepository().create(
+                db=async_db_session,
+                name="category",
+                type=FilterType.SELECT,
+                config={"field": "category"},
+            )
+        if bind_filter:
+            await DashboardFilterRepository().bind_filter(
+                dashboard_id=dashboard.id,
+                filter_id=category_filter.id,
+                db=async_db_session,
+            )
+        await async_db_session.commit()
+        return dashboard, graph, category_filter
+
+    @pytest.mark.parametrize(
+        ("cap", "expected"),
+        [
+            (4, ["alpha", "beta", "gamma"]),
+            (3, ["alpha", "beta", "gamma"]),
+            (2, ["alpha", "beta"]),
+        ],
+        ids=["under-cap", "at-cap", "over-cap"],
+    )
+    async def test_filter_value_list_is_identical_for_both_write_modes(
+        self, async_db_session, monkeypatch, cap, expected
+    ):
+        """APPEND and OVERWRITE publish the same bounded option membership.
+
+        The three cases cover a value count under, at and over the configured
+        per-filter cap: both modes read the same bounded, deterministic DISTINCT
+        path, so neither the mode nor the cap boundary can make them diverge.
+        """
+        from mkobi.config import get_config
+        from mkobi.db.repositories.dashboard_filter_values_repo import (
+            DashboardFilterValuesRepository,
+        )
+
+        # The rebuild is bounded by the configured per-filter cap; override the
+        # live setting for this test only.
+        monkeypatch.setattr(get_config().data, "max_filter_dim_values", cap)
+
+        frame = pl.DataFrame(
+            {"category": ["alpha", "beta", "gamma"], "sales": [1, 2, 3]}
+        )
+
+        overwrite_dashboard, _, _ = await self._create_dashboard_with_filter(
+            async_db_session
+        )
+        await _store_aggregates(
+            df=frame,
+            dashboard_id=overwrite_dashboard.id,
+            task_id=str(uuid4()),
+            mode="overwrite",
+            db_session=async_db_session,
+        )
+
+        append_dashboard, _, _ = await self._create_dashboard_with_filter(
+            async_db_session
+        )
+        await _store_aggregates(
+            df=frame,
+            dashboard_id=append_dashboard.id,
+            task_id=str(uuid4()),
+            mode="append",
+            db_session=async_db_session,
+        )
+
+        repo = DashboardFilterValuesRepository()
+        overwrite_values = await repo.get_filter_values(
+            dashboard_id=overwrite_dashboard.id,
+            filter_name="category",
+            db=async_db_session,
+        )
+        append_values = await repo.get_filter_values(
+            dashboard_id=append_dashboard.id,
+            filter_name="category",
+            db=async_db_session,
+        )
+
+        assert overwrite_values == expected, (
+            f"OVERWRITE must publish {expected}, got {overwrite_values}"
+        )
+        assert append_values == expected, (
+            f"APPEND must publish {expected}, got {append_values}"
+        )
+        assert overwrite_values == append_values, (
+            "identical stored data must publish identical option membership"
+        )
+        assert len(overwrite_values) <= cap, "the rebuild must stay capped"
+
+    async def test_upload_to_dashboard_without_filters_clears_stale_filter_values(
+        self, async_db_session
+    ):
+        """Removing every filter and uploading leaves zero stale option values.
+
+        The vocabulary clear must not be guarded by the presence of filters: a
+        dashboard with a previously populated option list, no bound filters and
+        a fresh upload ends with no values, and reusing the filter name later
+        does not resurrect the old list.
+        """
+        from mkobi.db.repositories.dashboard_filter_repo import (
+            DashboardFilterRepository,
+        )
+        from mkobi.db.repositories.dashboard_filter_values_repo import (
+            DashboardFilterValuesRepository,
+        )
+
+        dashboard, _, category_filter = await self._create_dashboard_with_filter(
+            async_db_session
+        )
+        repo = DashboardFilterValuesRepository()
+
+        # Stale option values from the previous filter configuration.
+        await repo.save_filter_values(
+            dashboard.id, "category", ["Legacy"], async_db_session
+        )
+        await async_db_session.commit()
+        assert await repo.get_filter_values(
+            dashboard.id, "category", async_db_session
+        ) == ["Legacy"]
+
+        # Remove every filter from the dashboard, then upload.
+        await DashboardFilterRepository().unbind_filter(
+            dashboard.id, category_filter.id, async_db_session
+        )
+        await async_db_session.commit()
+
+        await _store_aggregates(
+            df=pl.DataFrame({"category": ["alpha"], "sales": [1]}),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="overwrite",
+            db_session=async_db_session,
+        )
+
+        assert await repo.get_filter_values(
+            dashboard.id, "category", async_db_session
+        ) == [], "the stale option list must be cleared even with no filters"
+
+        # Reusing the filter name exposes zero stale values.
+        await DashboardFilterRepository().bind_filter(
+            dashboard_id=dashboard.id,
+            filter_id=category_filter.id,
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+        assert await repo.get_filter_values(
+            dashboard.id, "category", async_db_session
+        ) == [], "a reused filter name must not resurrect stale values"
+
+    async def test_option_rebuild_failure_rolls_back_aggregates_and_options(
+        self, async_db_session
+    ):
+        """A failure while rebuilding options rolls the aggregate write back too.
+
+        Aggregates, the option rebuild and the caller's terminal status share one
+        transaction, so an injected failure at the option-persist step must leave
+        the previously published aggregate row and option value exactly intact.
+        """
+        from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+        from mkobi.db.models.dashboard_filter_values import DashboardFilterValue
+        from mkobi.db.repositories.dashboard_filter_values_repo import (
+            DashboardFilterValuesRepository,
+        )
+
+        dashboard, graph, _ = await self._create_dashboard_with_filter(
+            async_db_session
+        )
+        # ``rollback()`` expires loaded instances; keep the plain identifiers so
+        # the assertions after the failure never trigger a lazy refresh.
+        dashboard_id = dashboard.id
+        graph_id = graph.id
+
+        # Previously published state that must survive the failed run.
+        async_db_session.add(
+            AggregatedData(
+                dashboard_id=dashboard_id,
+                graph_id=graph_id,
+                dims={"category": "Alpha"},
+                metrics={"sales_sum": 100},
+            )
+        )
+        async_db_session.add(
+            DashboardFilterValue(
+                dashboard_id=dashboard_id,
+                filter_name="category",
+                filter_value="Alpha",
+            )
+        )
+        await async_db_session.commit()
+
+        with patch.object(
+            DashboardFilterValuesRepository,
+            "save_filter_values",
+            AsyncMock(side_effect=RuntimeError("injected option rebuild failure")),
+        ):
+            with pytest.raises(RuntimeError, match="injected option rebuild failure"):
+                await _store_aggregates(
+                    df=pl.DataFrame({"category": ["beta"], "sales": [7]}),
+                    dashboard_id=dashboard_id,
+                    task_id=str(uuid4()),
+                    mode="overwrite",
+                    db_session=async_db_session,
+                )
+        # The caller owns the transaction boundary (``session.begin()`` in
+        # production); the failure rolls the whole unit back -- aggregate write,
+        # option clear/rebuild and the terminal status together.
+        await async_db_session.rollback()
+
+        stored = await async_db_session.execute(
+            select(AggregatedData).where(
+                AggregatedData.dashboard_id == dashboard_id
+            )
+        )
+        stored_rows = list(stored.scalars().all())
+        assert [(row.dims, row.metrics) for row in stored_rows] == [
+            ({"category": "Alpha"}, {"sales_sum": 100})
+        ], "the aggregate write must be rolled back with the option rebuild"
+
+        values = await DashboardFilterValuesRepository().get_filter_values(
+            dashboard_id=dashboard_id,
+            filter_name="category",
+            db=async_db_session,
+        )
+        assert values == ["Alpha"], "the option mutations must be rolled back too"
 
 
 # --- DP-004 empty-selection guard ---
@@ -4013,7 +4297,16 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
         mock_filter_result = MagicMock()
         mock_filter_result.scalars.return_value.all.return_value = []
 
-        mock_session.execute.side_effect = [mock_graph_result, mock_filter_result]
+        # The vocabulary clear is unconditional now (DP-206/DP-207), so a
+        # filter-less run issues one DELETE after the graph and filter reads.
+        mock_clear_result = MagicMock()
+        mock_clear_result.rowcount = 0
+
+        mock_session.execute.side_effect = [
+            mock_graph_result,
+            mock_filter_result,
+            mock_clear_result,
+        ]
 
         with patch(
             "mkobi.services.aggregation_service.AggregationService"
@@ -4095,7 +4388,11 @@ class TestAuthoritativeStoredRowsFigure:
             "mkobi.data.storage.manager.StorageManager"
         ) as mock_storage, patch(
             "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-        ):
+        ) as mock_filter_values_repository:
+            # The vocabulary clear is unconditional now (DP-206/DP-207).
+            mock_filter_values_repository.return_value.clear_dashboard_values = AsyncMock(
+                return_value=0
+            )
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
                 return_value=[
@@ -4178,7 +4475,11 @@ class TestAuthoritativeStoredRowsFigure:
                 "mkobi.data.storage.manager.StorageManager"
             ) as mock_storage, patch(
                 "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
-            ):
+            ) as mock_filter_values_repository:
+                # The vocabulary clear is unconditional now (DP-206/DP-207).
+                mock_filter_values_repository.return_value.clear_dashboard_values = (
+                    AsyncMock(return_value=0)
+                )
                 mock_manager_instance = AsyncMock()
                 mock_manager_instance.save_aggregates = AsyncMock(
                     return_value=stored_count

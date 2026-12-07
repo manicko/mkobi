@@ -1277,6 +1277,13 @@ async def _store_aggregates(
     update into two transactions; making the parameter required removes that
     hazard rather than documenting it.
 
+    The filter vocabulary (``dashboard_filter_values``) is cleared unconditionally
+    and then rebuilt from one bounded DISTINCT read in BOTH write modes, so a
+    dashboard with no bound filters drops its stale options and identical stored
+    data publishes identical option membership (DP-206/DP-207). Aggregates, the
+    vocabulary and the caller's terminal ``COMPLETED`` share the caller's
+    transaction, so any failure rolls all three back together.
+
     Args:
         df: Processed DataFrame.
         dashboard_id: Dashboard ID.
@@ -1450,35 +1457,42 @@ async def _store_aggregates(
         processed,
     )
 
-    # Extract and save filter values from ALL accumulated data
+    # --- Filter vocabulary rebuild (DP-206 / DP-207) -------------------------
+    # The vocabulary is cleared UNCONDITIONALLY, before the "has filters" guard.
+    # A dashboard whose filters were all removed and then re-uploaded would
+    # otherwise keep the option values of the previous configuration forever, and
+    # reusing a filter name later would expose those stale values. Clearing here
+    # sits in the caller's transaction (the aggregate write above and the
+    # terminal COMPLETED below), so a failure still rolls all three back together.
     filter_names = [f.name for f in filter_reads]
+    filter_values_repo = DashboardFilterValuesRepository()
+    await filter_values_repo.clear_dashboard_values(dashboard_id, db_session)
+
     if filter_names:
-        filter_values_repo = DashboardFilterValuesRepository()
-        # Clear all existing filter values before saving new ones (idempotent rebuild)
-        await filter_values_repo.clear_dashboard_values(dashboard_id, db_session)
+        # Both write modes rebuild from the SAME bounded, deterministic DISTINCT
+        # read over the dashboard's accumulated rows: the rows this run has
+        # already written in the caller's transaction (OVERWRITE replaced them,
+        # APPEND upserted into them). There is deliberately no second source --
+        # the previous OVERWRITE branch read the in-memory, unbounded ``records``
+        # list -- so identical stored data publishes identical option membership
+        # in either mode (DP-207). The read only needs each filter dimension's
+        # distinct values, so it stays bounded by ``max_filter_dim_values``
+        # instead of reading every aggregate row (DP-109). ``extract_filter_values``
+        # collates the per-(key, value) records back into sorted value sets.
+        distinct_values = await manager.get_distinct_dim_values(
+            dashboard_id,
+            [fields.get(name, name) for name in filter_names],
+            limit=get_config().data.max_filter_dim_values,
+        )
+        distinct_records = [
+            {"dims": {key: value}}
+            for key, values in distinct_values.items()
+            for value in values
+        ]
 
-        # In APPEND mode, rebuild filter values from the dashboard's whole
-        # accumulated dims history (save_aggregates already upserted the new
-        # data). The rebuild only needs each filter dimension's distinct values,
-        # so it reads them with a bounded DISTINCT query rather than every
-        # aggregate row (DP-109). ``extract_filter_values`` collates the
-        # per-(key, value) records back into sorted native-type value sets, so
-        # the value set matches the unbounded read while the read stays bounded.
-        if mode == UploadMode.APPEND:
-            distinct_values = await manager.get_distinct_dim_values(
-                dashboard_id,
-                [fields.get(name, name) for name in filter_names],
-                limit=get_config().data.max_filter_dim_values,
-            )
-            combined_records = [
-                {"dims": {key: value}}
-                for key, values in distinct_values.items()
-                for value in values
-            ]
-        else:
-            combined_records = records
-
-        filter_values = await agg_service.extract_filter_values(combined_records, filter_names, canonical_fields=fields)
+        filter_values = await agg_service.extract_filter_values(
+            distinct_records, filter_names, canonical_fields=fields
+        )
         for fname, fvalues in filter_values.items():
             if fvalues:
                 # Persist filter labels as text; the filter value column is
