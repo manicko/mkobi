@@ -234,7 +234,14 @@ jobs:
     name: daily-scan
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 3 * * *')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # OPS-028: the job owns the image-build cost before it scans, so the budget
+    # covers apt/npm/uv during the build plus the two Trivy image scans.
+    timeout-minutes: 35
+    env:
+      # The exact local references built below and handed to the scanner. They
+      # match the tags compose uses by default; nothing is pushed.
+      APP_IMAGE: 'mkobi/app:local'
+      NGINX_IMAGE: 'mkobi/nginx:local'
     steps:
       - name: Check out the repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -242,14 +249,59 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      - name: Verify the Docker toolchain
+        run: |
+          set -euo pipefail
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+
+      # The scan needs real image bytes in the local daemon. Both targets are
+      # built here; `prod` first so the edge build reuses `frontend-builder`.
+      - name: Build the deployable prod target
+        run: |
+          set -euo pipefail
+          docker build \
+            --file docker/Dockerfile \
+            --target prod \
+            --tag "${APP_IMAGE}" \
+            .
+
+      - name: Build the deployable frontend-nginx target
+        run: |
+          set -euo pipefail
+          docker build \
+            --file docker/Dockerfile \
+            --target frontend-nginx \
+            --tag "${NGINX_IMAGE}" \
+            .
+
+      # A build failure above fails the job before the scan. This step records
+      # the two references next to the report so a reader of the run knows
+      # exactly which images the summary's image rows describe.
+      - name: Record the scanned image references
+        run: |
+          set -euo pipefail
+          {
+            echo "## Scanned deployable images"
+            echo
+            echo "| Reference | Image ID |"
+            echo "| --- | --- |"
+            for reference in "${APP_IMAGE}" "${NGINX_IMAGE}"; do
+              image_id="$(docker image inspect --format '{{.Id}}' "${reference}")"
+              echo "| \`${reference}\` | \`${image_id}\` |"
+            done
+          } >> "${GITHUB_STEP_SUMMARY}"
+
       # Exit 0 (clean) and exit 1 (completed with findings) both pass: findings
-      # are report-only. Exit 2 (unavailable) and 3 (usage) fail the job.
-      - name: Scan the lockfiles
+      # are report-only. Exit 2 (unavailable) and 3 (usage) fail the job. An
+      # unbuilt or missing image is exit 2 inside the scanner, never a skip.
+      - name: Scan the lockfiles and the built deployable images
         run: |
           set -uo pipefail
           mkdir -p "${RUNNER_TEMP}/daily-scan"
           python3 .ai/tools/run_dependency_scan.py \
-            --output "${RUNNER_TEMP}/daily-scan" 2>&1 \
+            --output "${RUNNER_TEMP}/daily-scan" \
+            --images "${APP_IMAGE},${NGINX_IMAGE}" 2>&1 \
             | tee "${RUNNER_TEMP}/daily-scan.log"
           rc=${PIPESTATUS[0]}
           echo "daily scan exit: ${rc}"
