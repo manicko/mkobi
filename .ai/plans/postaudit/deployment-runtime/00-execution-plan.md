@@ -220,18 +220,18 @@ The per-block `- Status:` lines record the initial planning state. The **Progres
 | 2.3 | done | 9acb5754 | Template renamed `.env.production.example`; live path anchored-ignored; rotated log untracked; `*.log.*`/`data/logs/`; tests/docs updated. |
 | 2.4 | done | 51d6a65a | Missing/directory/unreadable secret warnings without path/secret; charts marked reserved/unused; credential doc corrected; catalog regenerated. |
 | 2.5 | done | d53b3703 | Guarded verifier mode (real Settings/create_app, clean subprocess, synthetic creds, +/− cases, exit 2 unavailable); CI + Makefile wired; existing modes preserved. |
-| 10.1 | pending | | |
+| 10.1 | done | a6344e4d | DB declares `max_connections=100`/`superuser_reserved_connections=3`; `ConnectionBudget` (single-process app + worker horses + startup/migration + headroom) enforced in rendered and runtime checks; default 72/97 fits, 2+2 rejected; booted PG18 evidence. |
 | 10.2 | done | e3cc40f8 | nginx `security_opt: [no-new-privileges:true]`; focused compose assertion added; guide false crash claim corrected; nginx booted with the posture and served 200. |
-| 10.3 | pending | | |
-| 10.4 | pending | | |
-| 10.5 | pending | | |
-| 10.6 | pending | | |
-| 10.7 | pending | | |
-| 10.8 | pending | | |
-| 10.9 | pending | | |
+| 10.3 | done | f1050c7f | Non-root-writable 256 MiB tmpfs at `/run/mkobi-upload-spool` (uid 100/gid 101) as `TMPDIR`, distinct from `/app/data`; `UploadSettings` spool dir/slots/capacity + capacity validator; catalog regenerated; runtime write proof. ASGI parser byte-limit/slots remain plan 07 (recorded). |
+| 10.4 | done | 9ec13e81 | Dedicated `edge` bridge (`EDGE_SUBNET` 172.30.0.0/24); nginx static `NGINX_EDGE_IP`; app `FORWARDED_ALLOW_IPS` derives from same value; only app+nginx on `edge`; dev stays default-only/loopback; rendered + tests. Subnet/host-route recreation operator-gated. |
+| 10.5 | done | 2e306b89 | `resolver 127.0.0.11 valid=10s` + variable upstream (API+health, original URI/query preserved); access log adds `$request_time`/`$upstream_response_time`, removes `$http_referer`, redacts temp-password path; live DNS-recovery + redaction verified; `nginx -t` ok. |
+| 10.6 | done | 82977db5, 18e5ef2b | `ci-deployable-images` builds `prod`+`frontend-nginx`, `nginx -t`, read-only serve, disposable full-stack `up --wait`; daily scan builds and passes both refs to `--images` (fail-visible); Dockerfile APT provenance corrected; docs gap removed. |
+| 10.7 | done | 39a914b1 | Migrator opts into structured logging via marker without full settings; JSON to stderr with timestamp/logger/service=`migrate`; SQL stdout kept clean; compose wiring; tests incl. offline parity. |
+| 10.8 | done | ceada102, ec100440, 38798e5e | Typed backup target profiles (dev/prod/test); prod requires private env + off-host root (no local fallback) and not dev admin password; verified set (manifest+sha256+`COMPLETE` + atomic rename publish); prune only verified, keeps newest; `backup-age-check` RPO signal; restore refuses unverified; rehearsals stay test-stack. Host scheduler/alert receiver operator-gated. |
+| 10.9 | done | 85d43705, 247da159, 2fff6ce7 | Dependency-free internal Prometheus-text exporter (queue depth, oldest age, live subscribers, scrape-up distinguishing healthy-empty vs unavailable), bounded probes, internal-only compose service; worker probe now requires the configured queue via `rq:workers:<queue>`. Alert receiver operator-gated; `/health` unchanged. |
 | 10.10 | done | c879ffd0 | Holder-bound short-TTL aggregate heartbeat: non-secret holder-identity key in lockstep with the lease (write/renew/release), owner-checked write, ownership-bound read; per-op outcomes + attempt/full-success times; `/health/detailed` publishes it additively beside the local replica component (unavailable on Redis outage, local diagnostics retained); `/health` unchanged. Two-replica/turnover/partial/unavailable tests green; real test-Redis round-trip verified. |
 | 10.11 | done | 1ef15ab0, 51aff1d7, 4749c27b | Active 443 (IPv4+IPv6) with HSTS + shared resolver/variable upstream + CSP/security headers; 80 returns 308 to `NGINX_PUBLIC_HOST` with `/health` kept on plain HTTP; entrypoint renders cert/key/public-host and fails fast (path-only, secret-free) when TLS is enabled and either file is absent/unreadable; compose publishes 443 and mounts operator cert/key read-only; secure refresh cookies unchanged (`APP__COOKIE_SECURE=true` prod, no HTTP session entry). Test-only self-signed cert: `nginx -t` + real TLS handshake + redirect + fail-fast verified in the pytest live tier and the CI smoke. Public cutover (real FQDN/certs/staging login-refresh rehearsal) operator-gated. |
-| 10.12 | pending | | |
-| 10.13 | pending | | |
+| 10.12 | done | cd9c9524, d9232f04, dcb2f74b | PG18 production-parity CI lane (production digest, tmpfs data, asserts 100/3 + version, runs migrations + asyncpg smoke; pin unchanged, gated on plan 09); disk-reserve preflight (4 GiB default, `UPLOAD__DATA_VOLUME_RESERVE_BYTES`) on legacy+managed admission with RFC 9457 507 `INSUFFICIENT_STORAGE`, contracts regenerated; final sizing gated on 06/11. |
+| 10.13 | done | (in docs pass) | OPS-029 rollback env-file and test-service-name corrections folded into the consolidated documentation pass below. |
 | Docs pass | pending | | |
 | Final validation | pending | | |
