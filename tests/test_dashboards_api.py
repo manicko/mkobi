@@ -13,6 +13,7 @@ from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepositor
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, UserRole
+from mkobi.models.list_pagination import MAX_LIST_LIMIT
 
 
 class TestGetMyDashboards:
@@ -41,7 +42,14 @@ class TestGetMyDashboards:
         )
         await async_db_session.flush()
 
-        response = await authenticated_client.get("/dashboards/my")
+        # The shared list contract pages 100 rows by default over an unordered
+        # select, so a created row can fall outside the default page once the
+        # session database holds more dashboards than that (other suites commit
+        # to the same database). Ask for the contract's maximum page instead of
+        # relying on the default window; the assertion itself is unchanged.
+        response = await authenticated_client.get(
+            "/dashboards/my", params={"limit": MAX_LIST_LIMIT}
+        )
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert isinstance(data, list)
@@ -969,7 +977,11 @@ class TestGetDashboardsAdmin:
         )
         await async_db_session.flush()
 
-        response = await authenticated_client.get("/dashboards/")
+        # The contract's maximum page, not the unordered default window: the
+        # shared session database holds dashboards committed by other suites.
+        response = await authenticated_client.get(
+            "/dashboards/", params={"limit": MAX_LIST_LIMIT}
+        )
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert isinstance(data, list)
@@ -1030,8 +1042,11 @@ class TestAdminBypass:
         )
         await async_db_session.flush()
 
-        # Admin requests their dashboards - should include dashboard they have no access to
-        response = await authenticated_client.get("/dashboards/my")
+        # Admin requests their dashboards - should include dashboard they have no access to.
+        # The contract's maximum page, not the unordered default window.
+        response = await authenticated_client.get(
+            "/dashboards/my", params={"limit": MAX_LIST_LIMIT}
+        )
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert isinstance(data, list)

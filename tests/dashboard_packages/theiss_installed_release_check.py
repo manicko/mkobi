@@ -1533,31 +1533,54 @@ def staged_handshake(staging_type, temp_dir, role, run_id=None, challenge=None):
     def locked():
         return staging.namespace_lock()
 
-    if role == "api":
-        with locked() as acquired:
-            if not acquired:
+    def under_lock(deadline, action):
+        # The other role takes this same lock per operation, so a refusal is
+        # contention with a holder that releases in microseconds, not a
+        # verdict. Wait for the holder until the deadline instead of reporting
+        # the namespace busy on the first refusal: a busy verdict that depends
+        # on the scheduler is not evidence about the deployment.
+        while True:
+            with locked() as acquired:
+                if acquired:
+                    return action()
+            if time.monotonic() >= deadline:
                 return {"ok": False, "detail": "the staging namespace is busy"}
+            time.sleep(unit)
+
+    if role == "api":
+        deadline = time.monotonic() + bound
+
+        def write_challenge():
             staging.remove(challenge_reference)
             staging.remove(response_reference)
-            challenge_path = staging.create_parent(challenge_reference)
-            challenge_path.write_text(challenge, encoding="utf-8")
+            staging.create_parent(challenge_reference).write_text(
+                challenge, encoding="utf-8"
+            )
+            return None
+
+        refused = under_lock(deadline, write_challenge)
+        if refused is not None:
+            return refused
         answered = ""
-        deadline = time.monotonic() + bound
         while time.monotonic() < deadline:
             with locked() as acquired:
                 if acquired and response_path.exists():
                     answered = response_path.read_text(encoding="utf-8")
                     break
             time.sleep(unit)
-        with locked() as acquired:
-            if not acquired:
-                return {"ok": False, "detail": "the staging namespace is busy"}
+
+        def verify():
             if not challenge_path.exists():
                 return {"ok": False, "detail": "the challenge vanished before verification"}
             if answered != expected:
                 return {"ok": False, "detail": "the worker answered the wrong challenge"}
             staging.remove(response_reference)
             staging.remove(challenge_reference)
+            return None
+
+        refused = under_lock(deadline, verify)
+        if refused is not None:
+            return refused
         return {"ok": True, "detail": "cross-role handshake verified and removed"}
 
     # The worker may start before the API's write lands, so it waits for the
@@ -1565,15 +1588,20 @@ def staged_handshake(staging_type, temp_dir, role, run_id=None, challenge=None):
     deadline = time.monotonic() + bound
     while not challenge_path.exists() and time.monotonic() < deadline:
         time.sleep(unit)
-    with locked() as acquired:
-        if not acquired:
-            return {"ok": False, "detail": "the staging namespace is busy"}
+
+    def answer():
         if not challenge_path.exists():
             return {"ok": False, "detail": "this run's challenge was never written"}
         if challenge_path.read_text(encoding="utf-8") != challenge:
             return {"ok": False, "detail": "the worker read a different run's challenge"}
-        response_path = staging.create_parent(response_reference)
-        response_path.write_text(expected, encoding="utf-8")
+        staging.create_parent(response_reference).write_text(expected, encoding="utf-8")
+        return None
+
+    # The answer gets its own bound: waiting for the challenge must not spend
+    # the time allowed for a contended lock, which is a different wait.
+    refused = under_lock(time.monotonic() + bound, answer)
+    if refused is not None:
+        return refused
     return {"ok": True, "detail": "challenge read and answered under the staging lock"}
 
 def migration_head():
