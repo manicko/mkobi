@@ -189,6 +189,25 @@ def test_zero_updates_after_completed_lookups(
     assert recorded["candidate_count"] == 0
 
 
+def test_zero_dependencies_is_named_not_a_normal_zero_update_week(
+    classifier: types.ModuleType, tmp_path: Path
+) -> None:
+    """Package files without dependencies stay advisory but say what happened."""
+    payload = _report(
+        [], package_files={"npm": [{"packageFile": "package.json", "deps": []}]}
+    )
+
+    exit_code, summary, recorded = _run(classifier, tmp_path, payload)
+
+    assert exit_code == classifier.EXIT_CLEAN == 0
+    assert recorded["verdict"] == "zero_updates"
+    assert recorded["dependency_count"] == 0
+    assert recorded["package_file_count"] == 1
+    assert "no dependencies were extracted from 1 package file(s)" in recorded["detail"]
+    assert "were looked up" not in recorded["detail"]
+    assert "no dependencies were extracted from 1 package file(s)" in summary
+
+
 def test_failed_lookup_is_unavailable_not_zero(
     classifier: types.ModuleType, tmp_path: Path
 ) -> None:

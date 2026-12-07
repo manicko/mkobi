@@ -252,6 +252,12 @@ def _decide(
             Verdict.CANDIDATES,
             f"{candidate_count} actionable update candidate(s)",
         )
+    if dependency_count == 0:
+        return (
+            Verdict.ZERO_UPDATES,
+            f"no dependencies were extracted from {package_file_count} package "
+            "file(s); review the report",
+        )
     return (
         Verdict.ZERO_UPDATES,
         f"all {dependency_count} dependencies were looked up and none has an update",
@@ -368,7 +374,7 @@ def render_markdown(classification: Classification, *, report_label: str) -> str
         lines.append("")
     lines.append(
         f"Verdict: `{classification.verdict}` (exit {classification.exit_code}) "
-        f"\u2014 {classification.detail}"
+        f"- {classification.detail}"
     )
     return "\n".join(lines) + "\n"
 
@@ -467,7 +473,10 @@ def _run(options: argparse.Namespace) -> int:
     if options.summary:
         _write_text(Path(options.summary).expanduser(), markdown)
     else:
-        print(markdown, end="")
+        # No logging call: the rendered report is this tool's product, and
+        # logging would prefix every line with a level name.
+        sys.stdout.write(markdown)
+        sys.stdout.flush()
     if options.json_out:
         document = render_json(classification, report_label=label)
         _write_text(
