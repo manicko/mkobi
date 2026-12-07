@@ -15,7 +15,7 @@ vi.mock('react-hot-toast', () => ({
 import type { Token } from '../../types/api.types'
 import { axiosInstance } from '../axiosInstance'
 import { ErrorCode } from '../../types/enums'
-import { getErrorMessage } from '../errorMessages'
+import { getErrorMessage, sharedErrorMessages } from '../errorMessages'
 import {
   registerFeatureErrorMessages,
   getFeatureErrorMessage,
@@ -193,6 +193,33 @@ describe('response interceptor — one error surface per context', () => {
     expect(messages[0]).toBe('Dashboard data validation error: boom')
     expect(messages[1]).toBe('Administrative data validation error: boom')
     expect(messages[2]).toBe('Validation error: boom')
+  })
+
+  it('publishes the chart-limit catalogue sentence and the served detail in one toast', async () => {
+    // D14's refusal reaches the user through this interceptor, which composes
+    // `${catalogue}: ${detail}` from the RFC 9457 body. Pin the rendered
+    // notification, not only the formatter seam: a scoped chart-limit refusal
+    // must produce exactly one toast, led by the catalogue sentence, and never
+    // the bare wire code as the message.
+    const detail = 'This dashboard holds 50 charts, the configured ceiling.'
+    installFailureAdapter(409, {
+      type: 'https://mkobi/errors/DASHBOARD_CHART_LIMIT_EXCEEDED',
+      title: 'Dashboard chart limit exceeded',
+      status: 409,
+      code: ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED,
+      detail,
+    })
+
+    await expect(
+      axiosInstance.post('/dashboards/d/graphs', {}, { errorScope: 'dashboards' }),
+    ).rejects.toThrow()
+
+    const sentence = sharedErrorMessages[ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED]
+    expect(toastError).toHaveBeenCalledTimes(1)
+    const message = toastError.mock.calls[0][0] as string
+    expect(message).toBe(`${sentence}: ${detail}`)
+    expect(message).not.toBe(detail)
+    expect(message).not.toContain(ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED)
   })
 
   it('exposes exactly one session-expired sentence', () => {

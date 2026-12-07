@@ -289,13 +289,15 @@ async def get_aggregated_data_endpoint(
         # serve it.
         data_service.refuse_managed_legacy_read(dashboard_config)
 
-        # One page statement serves both branches: the single-graph branch is
-        # the same statement narrowed to one chart, so its allocation is
-        # ``LEAST(per_graph, max_total - 0)`` -- exactly the pre-batch
-        # ``min(per_graph, total)`` -- and it is never chart-ceiling checked:
-        # it is the documented recovery path for a drifted dashboard. The
-        # global budget is passed, not the per-graph cap: naming one chart must
-        # never lift the dashboard's row budget.
+        # One page statement serves both branches. The single-graph branch is
+        # the same statement narrowed to one chart, so it allocates
+        # ``LEAST(per_graph, max_total - 0)``: the per-graph cap bounded by the
+        # dashboard's global ``data.max_rows_total`` budget (D1's
+        # ``min(per_graph, total)``), with no per-chart consumption to
+        # subtract. That is stricter than the pre-batch ``?graph_id=`` branch,
+        # which passed the per-graph cap alone and let one chart exceed the
+        # global budget. The branch is never chart-ceiling checked: it is the
+        # documented recovery path for a drifted dashboard.
         if graph_id is not None:
             assert single_graph is not None
             pages = await data_service.get_dashboard_aggregated_page(

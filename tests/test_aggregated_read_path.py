@@ -681,11 +681,15 @@ class TestAggregateResponseShape:
 class TestServedRowKeys:
     """R3 / ``CHTB-2``: the response names the served measure and dimension keys.
 
-    ``convertToPlotlyData`` guesses the measure column (``config.metrics?.[0]``)
-    and the axis column (``config.x``), and when the guess misses every point
-    renders as ``0`` under correct category labels. These tests pin the served
-    ``metrics`` / ``dimensions`` lists -- read off the stored rows -- as the
-    unambiguous description of the row's own shape. The lists are computed in
+    ``convertToPlotlyData`` no longer guesses the measure column from
+    ``config.metrics?.[0]``. The landed resolver
+    (``chartStates.ts``'s ``resolveMeasureColumns``) prefers the served
+    ``metrics`` list, then the configured metrics observed on the served rows,
+    then ``config.y``, then the observed literal ``y``; before that chain a
+    guess that missed every point rendered as ``0`` under correct category
+    labels. These tests pin the served ``metrics`` / ``dimensions`` lists --
+    read off the stored rows -- as the unambiguous description of the row's own
+    shape. The lists are computed in
     ``DataService.get_bounded_aggregated_data`` and passed through at both route
     construction sites; the derivation is never re-run from ``config``.
     """
