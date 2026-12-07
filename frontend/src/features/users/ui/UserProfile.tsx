@@ -8,6 +8,7 @@ import { toast } from 'react-hot-toast'
 import {
   getAuthenticatedSessionAuthority, isAuthenticatedSessionCurrent, isRevokedSessionCurrent, useAuthenticatedSessionAuthority,
 } from '../../../shared/auth/tokenStore'
+import { useRetainedQueryState } from '../../../shared/hooks/useRetainedQueryState'
 
 // getProfile is re-exported from authApi.ts to maintain backwards compatibility
 
@@ -18,11 +19,17 @@ export function UserProfile() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
-  const { data: profile, isLoading, error } = useQuery({
+  const { data, isLoading, error, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['profile', activeRevision],
     queryFn: ({ signal }) => getProfile(activeRevision, signal),
     enabled: !revoked,
   })
+  // A revoked session must not keep showing the previous profile: retention is
+  // disabled outright, and the session boundary gates every retained read.
+  const { data: profile, isInitialError, isStale, staleMessage } = useRetainedQueryState(
+    { data, error, dataUpdatedAt },
+    { retain: !revoked, boundary: activeRevision },
+  )
 
   const handleDeleteClick = () => {
     setDeleteDialogOpen(true)
@@ -62,10 +69,19 @@ export function UserProfile() {
     )
   }
 
-  if (error) {
+  if (isInitialError) {
     return (
       <Box sx={{ p: 3 }}>
-        <Alert severity="error">Failed to load profile</Alert>
+        <Alert
+          severity="error"
+          action={
+            <Button color="inherit" size="small" onClick={() => { void refetch() }}>
+              Retry
+            </Button>
+          }
+        >
+          Failed to load profile
+        </Alert>
       </Box>
     )
   }
@@ -77,6 +93,12 @@ export function UserProfile() {
       <Typography variant="h4" gutterBottom>
         User Profile
       </Typography>
+
+      {isStale && (
+        <Alert severity="warning" sx={{ mb: 3 }}>
+          {staleMessage}
+        </Alert>
+      )}
 
       <Box sx={{ mb: 3 }}>
         <Typography variant="subtitle2" color="text.secondary">

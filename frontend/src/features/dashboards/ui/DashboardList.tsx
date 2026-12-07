@@ -1,15 +1,28 @@
-import { useNavigate } from 'react-router-dom'
+import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { DataGrid, GridToolbar } from '@mui/x-data-grid'
 import type { GridColDef, GridRenderCellParams } from '@mui/x-data-grid'
-import { Stack, Typography, CircularProgress, Alert } from '@mui/material'
+import { Alert, Button, CircularProgress, Link, Stack, Typography } from '@mui/material'
 import { useMyDashboards } from '../api/dashboardApi'
+import { useAuthenticatedSessionAuthority } from '../../../shared/auth/tokenStore'
+import { useRetainedQueryState } from '../../../shared/hooks/useRetainedQueryState'
 import { shortUuid } from '../../../shared/utils/shortUuid'
 import { formatDateForGrid } from '../../../shared/utils/formatDate'
 import type { DashboardSummary } from '../../../shared/types/api.types'
 
+/** Shown when a dashboard list could not be loaded at all. */
+const DASHBOARDS_LOAD_FAILED_MESSAGE = 'Failed to load dashboards. Please try again.'
+
 export function DashboardList() {
   const navigate = useNavigate()
-  const { data: dashboards, isLoading, error } = useMyDashboards()
+  // The list key is shared across sessions, so retention is bound to the
+  // authenticated revision: a result read under one session is never kept after
+  // the session changes.
+  const { revision } = useAuthenticatedSessionAuthority()
+  const { data, isLoading, error, dataUpdatedAt, refetch } = useMyDashboards()
+  const { data: dashboards, isInitialError, isStale, staleMessage } = useRetainedQueryState(
+    { data, error, dataUpdatedAt },
+    { boundary: revision },
+  )
 
   if (isLoading) {
     return (
@@ -19,10 +32,18 @@ export function DashboardList() {
     )
   }
 
-  if (error) {
+  if (isInitialError) {
     return (
-      <Alert severity="error" sx={{ m: 2 }}>
-        Failed to load dashboards. Please try again.
+      <Alert
+        severity="error"
+        sx={{ m: 2 }}
+        action={
+          <Button color="inherit" size="small" onClick={() => { void refetch() }}>
+            Retry
+          </Button>
+        }
+      >
+        {DASHBOARDS_LOAD_FAILED_MESSAGE}
       </Alert>
     )
   }
@@ -42,6 +63,22 @@ export function DashboardList() {
       flex: 1,
       minWidth: 200,
       sortable: true,
+      // A real link, not a clickable cell: the grid's roving tab index hands the
+      // focusable result its own `tabIndex`, so Tab follows the grid convention
+      // and Enter follows the browser's link activation. Stopping the click here
+      // keeps pointer activation to one navigation instead of also firing
+      // `onRowClick`.
+      renderCell: (params: GridRenderCellParams<DashboardSummary>) => (
+        <Link
+          component={RouterLink}
+          to={`/dashboard/${params.row.id}`}
+          tabIndex={params.tabIndex}
+          underline="hover"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {params.row.name}
+        </Link>
+      ),
     },
     {
       field: 'created_at',
@@ -59,6 +96,11 @@ export function DashboardList() {
         <Typography variant="h4" gutterBottom>
           My Dashboards
         </Typography>
+        {isStale && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            {staleMessage}
+          </Alert>
+        )}
         <DataGrid
           rows={[]}
           columns={columns}
@@ -84,6 +126,11 @@ export function DashboardList() {
       <Typography variant="h4" gutterBottom>
         My Dashboards
       </Typography>
+      {isStale && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {staleMessage}
+        </Alert>
+      )}
       <DataGrid
         rows={dashboards}
         columns={columns}

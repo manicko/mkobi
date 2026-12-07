@@ -19,6 +19,8 @@ import { getLogs } from '../api/adminApi'
 import { useQuery } from '@tanstack/react-query'
 import type { LogFilters } from '../../../shared/types/api.types'
 import { ProcessingStatus } from '../../../shared/types/enums'
+import { useAuthenticatedSessionAuthority } from '../../../shared/auth/tokenStore'
+import { useRetainedQueryState } from '../../../shared/hooks/useRetainedQueryState'
 import { formatDate } from '../../../shared/utils/formatDate'
 
 const statusOptions = Object.values(ProcessingStatus)
@@ -47,10 +49,20 @@ export function LogViewer() {
   const [filters, setFilters] = useState<LogFilters>({})
   const [appliedFilters, setAppliedFilters] = useState<LogFilters>({})
 
-  const { data: logs = [], isLoading, error, isError } = useQuery({
+  // The logs key is shared across sessions, so retention is bound to the
+  // authenticated revision: a result read under one session is never kept after
+  // the session changes.
+  const { revision } = useAuthenticatedSessionAuthority()
+  const { data: logs, isLoading, error, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['admin', 'logs', appliedFilters],
     queryFn: () => getLogs(appliedFilters),
   })
+  const {
+    data: retainedLogs,
+    isInitialError,
+    isStale,
+    staleMessage,
+  } = useRetainedQueryState({ data: logs, error, dataUpdatedAt }, { boundary: revision })
 
   const handleApplyFilters = () => {
     setAppliedFilters(filters)
@@ -61,7 +73,7 @@ export function LogViewer() {
     setAppliedFilters({})
   }
 
-  const rows = logs.map((log) => ({
+  const rows = (retainedLogs ?? []).map((log) => ({
     id: log.id.slice(0, 8),
     dashboard_name: log.dashboard_name || 'N/A',
     status: log.status,
@@ -124,9 +136,23 @@ export function LogViewer() {
         </Stack>
       </LocalizationProvider>
 
-      {isError && (
-        <Alert severity="error" sx={{ mb: 2 }}>
+      {isInitialError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={() => { void refetch() }}>
+              Retry
+            </Button>
+          }
+        >
           Failed to load logs: {error instanceof Error ? error.message : 'Unknown error'}
+        </Alert>
+      )}
+
+      {isStale && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {staleMessage}
         </Alert>
       )}
 

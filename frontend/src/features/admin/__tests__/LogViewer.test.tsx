@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -8,14 +8,18 @@ vi.mock('../api/adminApi', () => ({
   getLogs: vi.fn(),
 }))
 
-// The grid does not lay out in jsdom and its rows are irrelevant to the filter
-// contract; replace only the DataGrid so the filter controls, Apply/Clear and
-// the error Alert (all outside the grid) are exercised for real.
+// The grid does not lay out in jsdom; replace only the DataGrid so the filter
+// controls, Apply/Clear and the error and stale Alerts (all outside the grid)
+// are exercised for real. The stand-in still publishes the row count so
+// retention is observable.
 vi.mock('@mui/x-data-grid', () => ({
-  DataGrid: () => <div data-testid="logs-grid" />,
+  DataGrid: (props: { rows?: unknown[] }) => (
+    <div data-testid="logs-grid" data-rows={props.rows?.length ?? 0} />
+  ),
 }))
 
 import { getLogs } from '../api/adminApi'
+import { beginAuthenticatedSession } from '../../../shared/auth/tokenStore'
 import { LogViewer } from '../ui/LogViewer'
 import type { ProcessingLog } from '../../../shared/types/api.types'
 
@@ -40,15 +44,22 @@ const completedLog: ProcessingLog = {
   finished_at: '2026-01-02T10:05:00Z',
 }
 
-function renderViewer() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
+function createClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+}
+
+function renderViewer(queryClient: QueryClient = createClient()) {
   return render(
     <QueryClientProvider client={queryClient}>
       <LogViewer />
     </QueryClientProvider>,
   )
+}
+
+function refetchLogs(queryClient: QueryClient) {
+  // Fire-and-forget: React Query schedules observer notifications on a timer, so
+  // each assertion waits for the rendered outcome instead of the fetch promise.
+  void queryClient.refetchQueries({ queryKey: ['admin', 'logs'] })
 }
 
 // The MUI Select renders an unnamed combobox (its InputLabel is not wired via
@@ -127,5 +138,55 @@ describe('LogViewer', { timeout: SUITE_TIMEOUT_MS }, () => {
     renderViewer()
 
     expect(await screen.findByText('Failed to load logs: backend offline')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('retains the last logs and marks them stale on a failed refetch, then clears the mark on success', async () => {
+    const queryClient = createClient()
+    mockGetLogs.mockResolvedValueOnce([completedLog])
+
+    renderViewer(queryClient)
+    await waitFor(() => {
+      expect(screen.getByTestId('logs-grid')).toHaveAttribute('data-rows', '1')
+    })
+
+    mockGetLogs.mockRejectedValueOnce(new Error('refetch failed'))
+    refetchLogs(queryClient)
+
+    await waitFor(() => {
+      expect(screen.getByText(/Data may be out of date — last updated/)).toBeInTheDocument()
+    })
+    expect(screen.getByTestId('logs-grid')).toHaveAttribute('data-rows', '1')
+    expect(screen.queryByText(/Failed to load logs/)).not.toBeInTheDocument()
+
+    mockGetLogs.mockResolvedValueOnce([])
+    refetchLogs(queryClient)
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Data may be out of date/)).not.toBeInTheDocument()
+    })
+    expect(screen.getByTestId('logs-grid')).toHaveAttribute('data-rows', '0')
+  })
+
+  it('does not retain logs after the authenticated session changes', async () => {
+    const queryClient = createClient()
+    mockGetLogs.mockResolvedValueOnce([completedLog])
+
+    renderViewer(queryClient)
+    await waitFor(() => {
+      expect(screen.getByTestId('logs-grid')).toHaveAttribute('data-rows', '1')
+    })
+
+    act(() => {
+      beginAuthenticatedSession('next-token')
+    })
+
+    mockGetLogs.mockRejectedValueOnce(new Error('refetch failed'))
+    refetchLogs(queryClient)
+
+    await waitFor(() => {
+      expect(screen.getByText('Failed to load logs: refetch failed')).toBeInTheDocument()
+    })
+    expect(screen.getByTestId('logs-grid')).toHaveAttribute('data-rows', '0')
   })
 })

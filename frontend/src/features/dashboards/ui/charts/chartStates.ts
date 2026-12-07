@@ -64,9 +64,6 @@ export const MEASURE_ABSENT_MESSAGE =
 export const DASHBOARD_MEASURE_ABSENT_MESSAGE =
   'One or more charts have a measure that is not in the served data. Those charts are drawn as gaps, not zeros.'
 
-/** Shown at dashboard scope when retained data could not be refreshed. */
-export const STALE_DATA_MESSAGE = 'Data may be out of date — last updated {time}'
-
 /** The table's counterpart of a chart gap. */
 export const ABSENT_CELL_MARKER = '—'
 

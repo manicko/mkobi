@@ -17,7 +17,6 @@ import {
   DASHBOARD_MEASURE_ABSENT_MESSAGE,
   MEASURE_ABSENT_MESSAGE,
   NO_CHARTS_MESSAGE,
-  STALE_DATA_MESSAGE,
   DashboardDataState,
   GraphRenderState,
   classifyDashboard,
@@ -25,6 +24,7 @@ import {
   hasAbsentMeasure,
   resolveMeasureColumns,
 } from './charts/chartStates'
+import { STALE_DATA_MESSAGE } from '../../../shared/hooks/useRetainedQueryState'
 import type { GraphDataWithConfig, FilterDetail } from '../../../shared/types/api.types'
 import type { FilterType } from '../../../shared/types/enums'
 import {
