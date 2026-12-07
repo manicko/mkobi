@@ -483,6 +483,38 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         assert str(missing_file) not in joined
         assert "not-mounted" not in joined
 
+    def test_env_value_wins_over_missing_secret_file(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """CFG-204: a missing *_FILE must not shadow a higher-priority env value.
+
+        Environment variables outrank the secret-file source. A configured but
+        missing ``DATABASE__PASSWORD_FILE`` must therefore leave the
+        env-supplied password intact rather than blanking it, while still
+        warning that the configured file was not loaded. The warning names the
+        variable and the condition only: neither the raw path nor the secret
+        may leak.
+        """
+        env_password = "env-priority-password"
+        missing_file = tmp_path / "not-mounted" / "db_password"
+        monkeypatch.setenv("DATABASE__PASSWORD", env_password)
+        monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(missing_file))
+
+        with caplog.at_level(logging.WARNING, logger="mkobi.config"):
+            settings = Settings()
+
+        assert settings.database.password == env_password
+
+        messages = [record.getMessage() for record in caplog.records if record.name == "mkobi.config"]
+        assert any(
+            "DATABASE__PASSWORD_FILE" in message and "missing" in message.lower()
+            for message in messages
+        ), messages
+        joined = "\n".join(messages)
+        assert str(missing_file) not in joined
+        assert "not-mounted" not in joined
+        assert env_password not in joined
+
     def test_configured_secret_file_directory_is_unreadable(
         self, tmp_path, monkeypatch, caplog
     ):
@@ -1434,12 +1466,16 @@ class TestDebugModeValidation(TestSettingsBase):
         assert settings.debug is True
 
     def test_debug_true_refused_in_staging(self, monkeypatch):
-        """CFG-112: debug=True is refused in staging, exactly as in production."""
+        """CFG-112: debug=True is refused in staging, exactly as in production.
+
+        The refusal names the resolved tier, so a staging operator is not told
+        the rule is production-only.
+        """
         monkeypatch.setenv("ENV", "staging")
         monkeypatch.setenv("DEBUG", "true")
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        with pytest.raises(ValueError, match="debug=True is not allowed in production"):
+        with pytest.raises(ValueError, match="debug=True is not allowed in staging"):
             Settings()
 
     def test_debug_default_false_in_development(self, monkeypatch):
@@ -1462,7 +1498,7 @@ class TestStagingParityWithProduction(TestSettingsBase):
     """
 
     def test_wildcard_refused_in_staging(self, monkeypatch):
-        """Under ENV=staging a wildcard is refused, not dropped, naming the wildcard."""
+        """Under ENV=staging a wildcard is refused, not dropped, naming staging."""
         monkeypatch.setenv("ENV", "staging")
         monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
@@ -1471,7 +1507,7 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("CORS_ORIGINS", '["*", "https://real.example.com"]')
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        with pytest.raises(ValueError, match=r"wildcard '\*' is not allowed in production"):
+        with pytest.raises(ValueError, match=r"wildcard '\*' is not allowed in staging"):
             Settings()
 
     def test_weak_credentials_refused_in_staging(self, monkeypatch):
@@ -1488,7 +1524,7 @@ class TestStagingParityWithProduction(TestSettingsBase):
             Settings()
 
     def test_placeholder_cors_refused_in_staging(self, monkeypatch):
-        """ENV=staging refuses a known placeholder CORS origin, as production does."""
+        """ENV=staging refuses a known placeholder CORS origin, naming staging."""
         monkeypatch.setenv("ENV", "staging")
         monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
@@ -1497,8 +1533,28 @@ class TestStagingParityWithProduction(TestSettingsBase):
         monkeypatch.setenv("CORS_ORIGINS", '["https://example.com", "https://real-domain.com"]')
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        with pytest.raises(ValueError, match="Placeholder CORS origins not allowed in production"):
+        with pytest.raises(ValueError, match="Placeholder CORS origins not allowed in staging"):
             Settings()
+
+    def test_database_url_requires_password_in_staging(self, monkeypatch):
+        """DATABASE_URL names staging when the guarded password is missing.
+
+        CFG-112 parity: the predicate covers staging, so the refusal must not
+        claim the rule is production-only.
+        """
+        monkeypatch.setenv("ENV", "staging")
+        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+        monkeypatch.setenv("DATABASE__PASSWORD", "")
+        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://staging.example.com"]')
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        settings = Settings()
+        with pytest.raises(
+            ValueError, match="DATABASE__PASSWORD is required in staging"
+        ):
+            _ = settings.DATABASE_URL
 
 
 class TestCreateAppCorsGuard(TestSettingsBase):

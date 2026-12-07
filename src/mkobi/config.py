@@ -1891,22 +1891,27 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_debug_mode(self) -> "Settings":
-        """Validate debug mode is disabled in production.
+        """Validate debug mode is disabled in every guarded tier.
 
         Debug mode exposes sensitive information and should never be enabled
-        in production environments for security reasons.
+        in a tier that carries the production guard set (production or staging)
+        for security reasons. The refusal names the resolved tier so an
+        operator in staging is not told the rule is production-only.
         """
         if self.debug and self.requires_production_guards:
-            raise ValueError("debug=True is not allowed in production environment")
+            raise ValueError(
+                f"debug=True is not allowed in {self.environment.value} environment"
+            )
         return self
 
     @model_validator(mode="after")
     def validate_cors_origins_not_placeholder(self) -> "Settings":
-        """Validate CORS origins do not contain placeholder values in production.
+        """Validate CORS origins do not contain placeholder values in guarded tiers.
 
-        In production, known placeholder values like '*' or example URLs would
-        lead to misconfigured CORS and should be rejected with an error.
-        Development and test environments allow these for local workflows.
+        In production and staging, known placeholder values like '*' or example
+        URLs would lead to misconfigured CORS and should be rejected with an
+        error naming the resolved tier. Development and test environments allow
+        these for local workflows.
         """
         if self.requires_production_guards:
             invalid_origins = [
@@ -1915,20 +1920,25 @@ class Settings(BaseSettings):
             ]
             if invalid_origins:
                 raise ValueError(
-                    f"Placeholder CORS origins not allowed in production: {invalid_origins}. "
-                    "Please set CORS_ORIGINS to your actual production domains."
+                    f"Placeholder CORS origins not allowed in {self.environment.value}: "
+                    f"{invalid_origins}. Please set CORS_ORIGINS to your actual "
+                    f"{self.environment.value} domains."
                 )
         return self
 
     @model_validator(mode="after")
     def validate_production_credentials(self) -> "Settings":
-        """Reject known-weak credentials when running in production.
+        """Reject known-weak credentials when running in a guarded tier.
 
         Extends the existing validate_admin_credentials pattern to cover
-        database passwords and JWT secrets. Fails fast on startup rather
-        than allowing a production deployment with compromised credentials.
+        database passwords and JWT secrets for every tier that carries the
+        production guard set (production and staging). Fails fast on startup
+        rather than allowing a guarded deployment with compromised credentials.
+        Messages name the resolved tier so staging is not told the rule is
+        production-only.
         """
         if self.requires_production_guards:
+            tier = self.environment.value
             # Check database password against known-weak values.
             # The exact-set membership test stays first so an exact weak member
             # keeps its established message.
@@ -1936,12 +1946,12 @@ class Settings(BaseSettings):
             if db_password and is_weak_credential(db_password, WEAK_PASSWORDS):
                 raise ValueError(
                     "DATABASE__PASSWORD is a known weak/placeholder value. "
-                    "Set a strong password for production."
+                    f"Set a strong password for {tier}."
                 )
             if db_password and is_placeholder_credential(db_password):
                 raise ValueError(
                     "DATABASE__PASSWORD is a known placeholder value. "
-                    "Set a strong password for production."
+                    f"Set a strong password for {tier}."
                 )
             # Check the database admin password against the same clauses the
             # sibling db_password field carries. The exact-set membership test
@@ -1954,22 +1964,22 @@ class Settings(BaseSettings):
                 if is_weak_credential(db_admin_password, WEAK_PASSWORDS):
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD is a known weak/placeholder value. "
-                        "Set a strong password for production."
+                        f"Set a strong password for {tier}."
                     )
                 if is_placeholder_credential(db_admin_password):
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD is a known placeholder value. "
-                        "Set a strong password for production."
+                        f"Set a strong password for {tier}."
                     )
                 if not db_admin_password.strip():
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD must not be empty. "
-                        "Set a strong password for production."
+                        f"Set a strong password for {tier}."
                     )
                 if len(db_admin_password) < ADMIN_PASSWORD_MIN_LENGTH:
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD is too short. "
-                        "Set a strong password for production."
+                        f"Set a strong password for {tier}."
                     )
             # Check JWT secret against known-weak values. The exact-set test
             # stays first for the same reason.
@@ -1977,12 +1987,12 @@ class Settings(BaseSettings):
             if jwt_secret and is_weak_credential(jwt_secret, JWTSettings.WEAK_SECRETS):
                 raise ValueError(
                     "JWT__SECRET_KEY is a known weak/placeholder value. "
-                    "Generate a strong secret for production."
+                    f"Generate a strong secret for {tier}."
                 )
             if jwt_secret and is_placeholder_credential(jwt_secret):
                 raise ValueError(
                     "JWT__SECRET_KEY is a known placeholder value. "
-                    "Generate a strong secret for production."
+                    f"Generate a strong secret for {tier}."
                 )
         return self
 
@@ -1992,8 +2002,8 @@ class Settings(BaseSettings):
         """Validate CORS origins are proper http(s) URLs.
 
         In production and staging a wildcard is refused outright, naming the
-        wildcard and how to remove it. Every other tier drops the wildcard and
-        non-http(s) entries with a warning, as before.
+        resolved tier, the wildcard and how to remove it. Every other tier
+        drops the wildcard and non-http(s) entries with a warning, as before.
 
         Args:
             value: List of CORS origins (already parsed by pydantic-settings).
@@ -2004,18 +2014,21 @@ class Settings(BaseSettings):
                 and a warning is logged.
 
         Raises:
-            ValueError: If the production or staging tier configures a wildcard origin.
+            ValueError: If a guarded tier (production or staging) configures a
+                wildcard origin.
         """
         if not isinstance(value, list):
             return []
-        if info.data.get("environment") in (
+        environment = info.data.get("environment")
+        if environment in (
             EnvironmentEnum.PRODUCTION,
             EnvironmentEnum.STAGING,
         ):
             if any(str(origin) == "*" for origin in value):
                 raise ValueError(
-                    "CORS wildcard '*' is not allowed in production. "
-                    "Remove '*' from CORS_ORIGINS and list your production domains explicitly."
+                    f"CORS wildcard '*' is not allowed in {environment.value}. "
+                    "Remove '*' from CORS_ORIGINS and list your "
+                    f"{environment.value} domains explicitly."
                 )
         validated: list[str] = []
         for origin in value:
@@ -2191,13 +2204,14 @@ class Settings(BaseSettings):
     def DATABASE_URL(self) -> str | None:
         """Build PostgreSQL connection URL.
 
-        Returns None in non-production if password is missing.
-        Raises ValueError in production if password is missing or is a placeholder.
+        Returns None outside the guarded tiers if password is missing.
+        Raises ValueError in a guarded tier (production or staging) if password
+        is missing or is a placeholder, naming the resolved tier.
         """
         if not self.database.password:
             if self.requires_production_guards:
                 raise ValueError(
-                    "DATABASE__PASSWORD is required in production. "
+                    f"DATABASE__PASSWORD is required in {self.environment.value}. "
                     "Set DATABASE__PASSWORD environment variable."
                 )
             return None
@@ -2205,7 +2219,7 @@ class Settings(BaseSettings):
             if is_weak_credential(self.database.password, WEAK_PASSWORDS):
                 raise ValueError(
                     "DATABASE__PASSWORD is a known placeholder value. "
-                    "Set a strong password for production."
+                    f"Set a strong password for {self.environment.value}."
                 )
         return str(self.database.database_url)
 
