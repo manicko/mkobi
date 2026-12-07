@@ -1061,17 +1061,21 @@ exception: the multipart spool.
   volume and hide the file the app admitted.
 - **Why it is not the artefact volume:** Starlette spills a multipart part that
   outgrows its in-memory threshold to a temporary file. On `app_data` an
-  abandoned body would compete with the 50 GB artefact-and-log budget, so the
+  abandoned body would compete with the 50 GiB artefact-and-log budget, so the
   spool is isolated from the artefacts.
 - **Non-root writability:** tmpfs mounts are root-owned by default, so this one
   carries `uid=100,gid=101,mode=0700` — the `app` user the Dockerfile creates —
   plus `noexec,nosuid,nodev`, because the spool only ever holds request bytes.
-- **The cap:** `size=` is `${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}` (256 MiB).
-  `UPLOAD__SPOOL_DIR`, `UPLOAD__SPOOL_CAPACITY_BYTES` and
+- **The cap:** `size=` is `${SPOOL_TMPFS_SIZE_BYTES:-268435456}` (256 MiB). The
+  mount size is independent of `UPLOAD__SPOOL_CAPACITY_BYTES`, which is the
+  ceiling the application declares and grades at startup: the B07 overlay sets
+  it to 50 GiB for its disk-backed spool on the `app_data` volume and does not
+  resize this mount. `UPLOAD__SPOOL_DIR`, `UPLOAD__SPOOL_CAPACITY_BYTES` and
   `UPLOAD__SPOOL_PARSER_SLOTS` (default 2) let `Settings` refuse at startup a
   spool smaller than `slots x (UPLOAD__MAX_FILE_SIZE_MB + 1 MiB of multipart
-  framing)`, i.e. 202 MiB at the shipped 100 MiB per-file ceiling. Raise the
-  mount size and the capacity setting together. tmpfs pages are charged to the
+  framing)`, i.e. 202 MiB at the shipped 100 MiB per-file ceiling. Raise
+  `SPOOL_TMPFS_SIZE_BYTES` and the declared capacity together for a spool that
+  is this tmpfs. tmpfs pages are charged to the
   container's memory cgroup, so the spool ceiling is inside the app's declared
   memory limit rather than extra headroom.
 - **Parser limits arrive with plan 07:** the route-level concurrent-parser

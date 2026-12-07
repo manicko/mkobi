@@ -346,7 +346,7 @@ them. `.env` is **not** committed; create it from `.env.example` and fill the
 five names (see [Required Production Variables](#required-production-variables)).
 
 ```bash
-# Production (default services only; does NOT create the nginx edge or the exporter)
+# Production (default services only; does NOT start the nginx service or the exporter)
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml up -d
 
 # Production with the production profile (nginx edge + queue-metrics; rq-worker starts either way)
@@ -355,6 +355,13 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile p
 # Development with hot reload and frontend dev server
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml up -d
 ```
+
+A base-only `up` still **declares and creates** the `edge` bridge, with `app` as
+its only member: `app` joins `edge` in the base file, while only `nginx` and
+`queue-metrics` are profile-gated. The network therefore exists without an nginx
+container on it — and because `edge` carries a fixed subnet, that creation is
+subject to the same host-route check described in
+[Operator gate: creating and recreating the `edge` network](#operator-gate-creating-and-recreating-the-edge-network).
 
 The Makefile targets (`.\Makefile.ps1 up`, `down`, `logs`, `psql`, …) already
 pass `--env-file .env` and both `-f` files; an explicit command line must repeat
@@ -826,8 +833,8 @@ This is configured in both `docker/docker-compose.yml` and `docker/docker-compos
 
 | Volume | Container Path | Purpose | Backup | Retention | Budget |
 |--------|---------------|---------|--------|-----------|--------|
-| `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals inside a verified recovery set, **daily** (`.\Makefile.ps1 backup --target production --offhost <mount>`; omit `--target` in development) | per `prune-backups` (7 days, newest verified set always kept) | bounded by the database, not the 50 GB artefact budget |
-| `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GB** artefact-and-log operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GB figure; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
+| `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals inside a verified recovery set, **daily** (`.\Makefile.ps1 backup --target production --offhost <mount>`; omit `--target` in development) | per `prune-backups` (7 days, newest verified set always kept) | bounded by the database, not the 50 GiB artefact budget |
+| `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GiB** artefact-and-log operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GiB figure; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
 | `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot inside the same verified recovery set (`.\Makefile.ps1 backup --target production --offhost <mount>`) | per `prune-backups` (7 days, newest verified set always kept) | small; RQ registries and the lease marker |
 | `redis8_data` | `/data` | Task queue + reconciler lease (dev broker, task 242) | No (dev scratch) | n/a | small; recreated on a dev reset |
 
@@ -846,18 +853,29 @@ The `app` service runs with `read_only: true`. Its only writable paths are the
 `/run/mkobi-upload-spool`, which the base file also exports as `TMPDIR`.
 Starlette spills a multipart part that outgrows its in-memory threshold to a
 temp file, and that file must not land on the artefact volume: an abandoned
-body would then compete with the 50 GB artefact-and-log budget. The mount is
-256 MiB (`size=${UPLOAD__SPOOL_CAPACITY_BYTES:-268435456}`), owned by the app
+body would then compete with the 50 GiB artefact-and-log budget. The mount is
+256 MiB (`size=${SPOOL_TMPFS_SIZE_BYTES:-268435456}`), owned by the app
 uid/gid (`uid=100,gid=101,mode=0700`, plus `noexec,nosuid,nodev`) and is a
 **distinct path** from `UPLOAD__TEMP_DIR` (`/app/data/tmp_uploads`); a tmpfs
 mounted over that path would mask the volume.
+
+The **mount size and the declared capacity are separate settings.**
+`SPOOL_TMPFS_SIZE_BYTES` sizes the physical tmpfs (256 MiB default);
+`UPLOAD__SPOOL_CAPACITY_BYTES` is the ceiling the application declares for the
+spool it grades at startup and does **not** resize the base mount. The B07
+overlay sets the declared capacity to 50 GiB (`53687091200`) because it spools
+on the disk-backed `app_data` volume instead (see
+[B07 managed-import profile](#b07-managed-import-profile)); it declares no tmpfs
+of its own, so the inherited base mount keeps its 256 MiB size and exporting the
+B07 value does not grow it.
 
 `UPLOAD__SPOOL_DIR` names the same path so the application can check the
 declared envelope at startup: `UPLOAD__SPOOL_CAPACITY_BYTES` must cover
 `UPLOAD__SPOOL_PARSER_SLOTS` (default `2`) parts at `UPLOAD__MAX_FILE_SIZE_MB`
 plus 1 MiB of multipart framing per slot — 202 MiB for the shipped 100 MiB
-per-file ceiling, inside the 256 MiB mount. Raise the mount size and the
-capacity setting together: raising `UPLOAD__MAX_FILE_SIZE_MB` alone fails
+per-file ceiling, inside the 256 MiB mount. For a spool that *is* the base
+tmpfs, raise `SPOOL_TMPFS_SIZE_BYTES` and `UPLOAD__SPOOL_CAPACITY_BYTES`
+together; raising `UPLOAD__MAX_FILE_SIZE_MB` alone fails
 startup with a message naming the required byte count. The spool is unset
 outside the app (the migrator, the worker and the test harness never parse a
 multipart body), and an unset spool is valid.
@@ -1155,10 +1173,10 @@ stack and confirm the restored `alembic_version` before re-enabling traffic.
 
 ### Artefact and log volume budget
 
-The `app_data` artefact-and-log volume carries a **50 GB** operating budget. It
+The `app_data` artefact-and-log volume carries a **50 GiB** operating budget. It
 is a **declared operating budget**, not a per-request admission ceiling: the
 upload free-space preflight enforces a configurable reserve (default **4 GiB**),
-never the 50 GB figure itself. Retention is **temporary files 24 hours** and
+never the 50 GiB figure itself. Retention is **temporary files 24 hours** and
 **processing logs 90 days** (the `logs_retention_days` setting). The figure is
 ruled (`DP-10-7` / `DP-11-H`, Product Owner, 2026-10-03); this is the derivation
 it is bound to, published beside it:
@@ -1186,11 +1204,11 @@ it is bound to, published beside it:
   `app_data` bytes — the compressed artefact is what sits on the volume until
   the job terminalises it. The expansion bounds the worker's 512 MiB ceiling,
   not the disk budget.
-- **Headroom.** The 50 GB figure is a conservative operating budget with
+- **Headroom.** The 50 GiB figure is a conservative operating budget with
   headroom above the sum of the retained terms as configured today. It is a
   **declared** budget, not an accounting balance: the admission preflight
   enforces only the free-space reserve, so an operator sizing this volume must
-  not treat the 50 GB figure as an admission-bounded ceiling.
+  not treat the 50 GiB figure as an admission-bounded ceiling.
 
 **Corrected arithmetic.** The original derivation added an unconditional 240 MB
 for four rotating handlers. The shipped configuration installs none, so the
@@ -1198,12 +1216,12 @@ default-case terms are: processing logs **0 MB** + upload scratch (24-hour horiz
 × accept rate) + headroom. The 240 MB term was tied to the historical
 four-process topology that no longer ships; the conditional `LOGGING__LOG_FILE`
 case installs one handler per opted-in process, which is smaller again and still
-a fraction of a gigabyte against a 50 GB budget, so the default-vs-conditional
+a fraction of a gigabyte against a 50 GiB budget, so the default-vs-conditional
 difference does not move the published figure — it moves the derivation. The
-50 GB ruling stands either way.
+50 GiB ruling stands either way.
 
 The budget is a ruling revised only if this derivation contradicts it; today it
-does not. **The 50 GB operating budget is not enforced as a per-request
+does not. **The 50 GiB operating budget is not enforced as a per-request
 ceiling.** What *is* enforced is the free-space preflight: `services/storage_budget.py`
 measures the filesystem that holds the configured upload directory (the
 `app_data` volume in the shipped topology) and refuses admission with an RFC 9457
@@ -1337,7 +1355,7 @@ Architecture rather than restated, so the register cannot drift from them.
 | Connection budget | `max_connections=100` with `superuser_reserved_connections=3` declared on `db`; shipped 1 app + 1 worker topology requires **72** and leaves **25** spare of **97** application capacity | **By reference** — [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) (owns the engine census) and [Store Connection Ceiling](../06-backend/architecture.md#store-connection-ceiling-prf-9) (owns the declared ceiling). Enforced by `.ai/tools/verify_deployment_config.py` |
 | Loader ceiling (memory) | `.csv.gz` peak ~192–195 MB at 400,000 × 6; worker ceiling 512 MiB | [Loader Memory Ceiling](../06-backend/architecture.md#loader-memory-ceiling-and-csvgz-expansion-prf-8) (`PRF-8`) |
 | Worker ceiling | one replica, 512 MiB / 0.5 CPU; no job timeout / result TTL / burst; throughput unbounded | [Worker Topology](../06-backend/architecture.md#worker-topology-and-throughput-ceiling-prf-7) (`PRF-7`) |
-| Artefact-and-log budget | **50 GB** operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GB figure; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
+| Artefact-and-log budget | **50 GiB** operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GiB figure; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
 | Database durability | RPO **24 h** / RTO **4 h**, daily verified off-host set; rehearsed restore is the gate and `backup-age-check` alarms on staleness | [Backup and Restore](#backup-and-restore) above |
 
 **Per-tier memory and CPU limits** (`deploy.resources`, from

@@ -444,7 +444,7 @@ and plan 11 (measured amplification). See [Deployment → B07 managed-import
 profile](../10-deployment/deployment.md#b07-managed-import-profile) for the
 approved precondition and [Artefact and log volume
 budget](../10-deployment/deployment.md#artefact-and-log-volume-budget) for the
-50 GB operating budget, which is declared rather than enforced per request.
+50 GiB operating budget, which is declared rather than enforced per request.
 
 **What the preflight does not guard.** FastAPI/Starlette parses and spools the
 multipart body to `TMPDIR` **before** the route function runs, so by the time
