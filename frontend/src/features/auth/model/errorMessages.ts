@@ -1,9 +1,11 @@
 import { ErrorCode } from '../../../shared/types/enums'
-import { registerFeatureErrorMessages } from '../../../shared/api/errorSurfaces'
 
 /**
  * Auth feature error message map with English strings.
  * Contains error codes specific to authentication flows.
+ *
+ * The pure map is registered under the `auth` scope by the auth API boundary
+ * (`api/authApi.ts`), so it is present exactly when the feature loads.
  */
 export const authErrorMessages: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.AUTHENTICATION_FAILED]: 'Invalid email or password',
@@ -14,5 +16,3 @@ export const authErrorMessages: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.INVALID_PASSWORD]: 'Invalid password',
   [ErrorCode.RATE_LIMIT_EXCEEDED]: 'Too many login attempts. Please try again later.',
 }
-
-registerFeatureErrorMessages('auth', authErrorMessages)

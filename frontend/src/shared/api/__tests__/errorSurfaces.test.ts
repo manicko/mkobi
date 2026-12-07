@@ -15,6 +15,7 @@ vi.mock('react-hot-toast', () => ({
 import type { Token } from '../../types/api.types'
 import { axiosInstance } from '../axiosInstance'
 import { ErrorCode } from '../../types/enums'
+import { getErrorMessage } from '../errorMessages'
 import {
   registerFeatureErrorMessages,
   getFeatureErrorMessage,
@@ -81,35 +82,121 @@ describe('response interceptor — one error surface per context', () => {
     expect(toastError).not.toHaveBeenCalled()
   })
 
-  it('resolves a feature-registered code to its feature message', async () => {
-    registerFeatureErrorMessages('test-dashboards', {
-      [ErrorCode.DASHBOARD_NOT_FOUND]: 'Dashboard not found or has been deleted',
+  /**
+   * The registry used to be a single insertion-ordered map swept on every
+   * lookup, so the last feature to load owned a shared code such as
+   * VALIDATION_ERROR. It is now keyed by scope; these cases register the same
+   * overlapping code for several scopes and prove each scope keeps its own
+   * sentence regardless of the order the maps arrived in.
+   */
+  it('resolves each scope to its own sentence for an overlapping code', () => {
+    registerFeatureErrorMessages('dashboards', {
+      [ErrorCode.VALIDATION_ERROR]: 'Dashboard data validation error',
+    })
+    registerFeatureErrorMessages('admin', {
+      [ErrorCode.VALIDATION_ERROR]: 'Administrative data validation error',
+      [ErrorCode.EMAIL_ALREADY_EXISTS]: 'A user with this email already exists',
+    })
+    registerFeatureErrorMessages('users', {
+      [ErrorCode.VALIDATION_ERROR]: 'Profile data validation error',
+    })
+    registerFeatureErrorMessages('auth', {
+      [ErrorCode.EMAIL_ALREADY_EXISTS]: 'A user with this email is already registered',
+    })
+    registerFeatureErrorMessages('upload', {
+      [ErrorCode.FILE_PROCESSING_ERROR]: 'File processing error. Please check the data format.',
     })
 
-    installFailureAdapter(404, {
+    expect(getFeatureErrorMessage(ErrorCode.VALIDATION_ERROR, 'dashboards'))
+      .toBe('Dashboard data validation error')
+    expect(getFeatureErrorMessage(ErrorCode.VALIDATION_ERROR, 'users'))
+      .toBe('Profile data validation error')
+    expect(getFeatureErrorMessage(ErrorCode.VALIDATION_ERROR, 'admin'))
+      .toBe('Administrative data validation error')
+    expect(getFeatureErrorMessage(ErrorCode.EMAIL_ALREADY_EXISTS, 'auth'))
+      .toBe('A user with this email is already registered')
+    expect(getFeatureErrorMessage(ErrorCode.EMAIL_ALREADY_EXISTS, 'admin'))
+      .toBe('A user with this email already exists')
+    expect(getFeatureErrorMessage(ErrorCode.FILE_PROCESSING_ERROR, 'upload'))
+      .toBe('File processing error. Please check the data format.')
+  })
+
+  it('keeps every scope’s answer when the maps are registered in the opposite order', () => {
+    registerFeatureErrorMessages('upload', {
+      [ErrorCode.FILE_PROCESSING_ERROR]: 'File processing error. Please check the data format.',
+    })
+    registerFeatureErrorMessages('auth', {
+      [ErrorCode.EMAIL_ALREADY_EXISTS]: 'A user with this email is already registered',
+    })
+    registerFeatureErrorMessages('users', {
+      [ErrorCode.VALIDATION_ERROR]: 'Profile data validation error',
+    })
+    registerFeatureErrorMessages('admin', {
+      [ErrorCode.VALIDATION_ERROR]: 'Administrative data validation error',
+      [ErrorCode.EMAIL_ALREADY_EXISTS]: 'A user with this email already exists',
+    })
+    registerFeatureErrorMessages('dashboards', {
+      [ErrorCode.VALIDATION_ERROR]: 'Dashboard data validation error',
+    })
+
+    expect(getFeatureErrorMessage(ErrorCode.VALIDATION_ERROR, 'dashboards'))
+      .toBe('Dashboard data validation error')
+    expect(getFeatureErrorMessage(ErrorCode.VALIDATION_ERROR, 'users'))
+      .toBe('Profile data validation error')
+    expect(getFeatureErrorMessage(ErrorCode.VALIDATION_ERROR, 'admin'))
+      .toBe('Administrative data validation error')
+    expect(getFeatureErrorMessage(ErrorCode.EMAIL_ALREADY_EXISTS, 'auth'))
+      .toBe('A user with this email is already registered')
+    expect(getFeatureErrorMessage(ErrorCode.EMAIL_ALREADY_EXISTS, 'admin'))
+      .toBe('A user with this email already exists')
+    expect(getFeatureErrorMessage(ErrorCode.FILE_PROCESSING_ERROR, 'upload'))
+      .toBe('File processing error. Please check the data format.')
+  })
+
+  it('leaves an unscoped lookup to the shared vocabulary', () => {
+    registerFeatureErrorMessages('dashboards', {
+      [ErrorCode.VALIDATION_ERROR]: 'Dashboard data validation error',
+    })
+
+    expect(getFeatureErrorMessage(ErrorCode.VALIDATION_ERROR)).toBeUndefined()
+    expect(getErrorMessage(ErrorCode.VALIDATION_ERROR)).toBe('Validation error')
+  })
+
+  it('selects the map by the typed request scope in the interceptor', async () => {
+    registerFeatureErrorMessages('dashboards', {
+      [ErrorCode.VALIDATION_ERROR]: 'Dashboard data validation error',
+    })
+    registerFeatureErrorMessages('admin', {
+      [ErrorCode.VALIDATION_ERROR]: 'Administrative data validation error',
+    })
+
+    installFailureAdapter(422, {
       type: 'about:blank',
-      title: 'Not found',
-      status: 404,
-      code: ErrorCode.DASHBOARD_NOT_FOUND,
+      title: 'Validation error',
+      status: 422,
+      detail: 'boom',
+      code: ErrorCode.VALIDATION_ERROR,
     })
 
-    await expect(axiosInstance.get('/dashboards/missing')).rejects.toThrow()
-    expect(toastError).toHaveBeenCalledTimes(1)
-    const [message] = toastError.mock.calls[0] as [string]
-    expect(message.startsWith('Dashboard not found or has been deleted')).toBe(true)
+    await expect(
+      axiosInstance.get('/dashboards/missing', { errorScope: 'dashboards' }),
+    ).rejects.toThrow()
+    await expect(
+      axiosInstance.get('/admin/users', { errorScope: 'admin' }),
+    ).rejects.toThrow()
+    await expect(axiosInstance.get('/unscoped')).rejects.toThrow()
+
+    // One surface per occurrence, and the scope — not the registration order —
+    // selected the wording. The unscoped call keeps the shared sentence.
+    expect(toastError).toHaveBeenCalledTimes(3)
+    const messages = toastError.mock.calls.map(([message]) => message as string)
+    expect(messages[0]).toBe('Dashboard data validation error: boom')
+    expect(messages[1]).toBe('Administrative data validation error: boom')
+    expect(messages[2]).toBe('Validation error: boom')
   })
 
   it('exposes exactly one session-expired sentence', () => {
     expect(SESSION_EXPIRED_MESSAGE).toBe('Session expired. Please login again.')
-  })
-
-  it('resolves a feature map previously registered for a known code', () => {
-    registerFeatureErrorMessages('regression', {
-      [ErrorCode.PERMISSION_DENIED]: 'You do not have permission to perform this action',
-    })
-    expect(getFeatureErrorMessage(ErrorCode.PERMISSION_DENIED)).toBe(
-      'You do not have permission to perform this action',
-    )
   })
 })
 

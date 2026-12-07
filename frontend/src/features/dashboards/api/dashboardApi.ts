@@ -16,6 +16,14 @@ import type {
   FilterValuesResponse,
   UserProfile,
 } from '../../../shared/types/api.types'
+import { registerFeatureErrorMessages } from '../../../shared/api/errorSurfaces'
+import { dashboardErrorMessages } from '../model/errorMessages'
+
+// The dashboards feature owns its error wording: register the pure map at this
+// API boundary so it is present exactly when the feature loads, never as a
+// global side effect. Every request below carries the same scope for the
+// interceptor.
+registerFeatureErrorMessages('dashboards', dashboardErrorMessages)
 
 export interface DashboardDetailAuthority {
   actorId: string
@@ -141,7 +149,9 @@ export interface DashboardDetailRequest {
 
 export const dashboardApi = {
   getMyDashboards: async (): Promise<DashboardSummary[]> => {
-    const response = await axiosInstance.get<DashboardSummary[]>('/dashboards/my')
+    const response = await axiosInstance.get<DashboardSummary[]>('/dashboards/my', {
+      errorScope: 'dashboards',
+    })
     return response.data
   },
 
@@ -153,6 +163,7 @@ export const dashboardApi = {
     if (revision !== undefined && !isAuthenticatedSessionCurrent(revision)) throw new AuthSessionSupersededError()
     const response = await axiosInstance.get<DashboardDetail>(`/dashboards/${id}`, {
       skipErrorToast: true,
+      errorScope: 'dashboards',
       ...(request ? { authSessionRevision: revision, signal: request.signal } : {}),
       ...(request?.singleSend ? { skipAuthRefresh: true } : {}),
     })
@@ -168,6 +179,7 @@ export const dashboardApi = {
     const response = await axiosInstance.get<AggregatedDataResponse>('/data/aggregated', {
       params,
       skipErrorToast: true,
+      errorScope: 'dashboards',
     })
     return response.data
   },
@@ -178,7 +190,7 @@ export const dashboardApi = {
   ): Promise<FilterValuesResponse> => {
     const response = await axiosInstance.get<FilterValuesResponse>(
       `/dashboards/${dashboardId}/filter-values`,
-      { params: { filter_name: filterName } }
+      { params: { filter_name: filterName }, errorScope: 'dashboards' }
     )
     return response.data
   },

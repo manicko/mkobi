@@ -127,7 +127,7 @@ axiosInstance.interceptors.response.use(
     if (revision !== undefined && revision !== getAuthenticatedSessionAuthority().revision) throw error
     if (status && status !== 429 && !config?.skipErrorToast && !isExactPost(config, '/auth/login')) {
       const { code, message } = extractApiError(error)
-      const localizedMessage = getFeatureErrorMessage(code) ?? getErrorMessage(code)
+      const localizedMessage = getFeatureErrorMessage(code, config?.errorScope) ?? getErrorMessage(code)
       toast.error(message ? `${localizedMessage}: ${message}` : localizedMessage)
     }
     throw error

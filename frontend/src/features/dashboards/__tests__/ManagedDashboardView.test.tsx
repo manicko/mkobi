@@ -1017,7 +1017,9 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     expect(get.mock.calls[0]?.[0]).toBe('/dashboards/managed-1')
     const { signal, ...refresh } = get.mock.calls[0][1]
     expect(signal).toBeInstanceOf(AbortSignal)
-    expect(refresh).toEqual({ skipErrorToast: true, authSessionRevision: view.authority.sessionRevision })
+    expect(refresh).toEqual({
+      skipErrorToast: true, authSessionRevision: view.authority.sessionRevision, errorScope: 'dashboards',
+    })
     expect(post).toHaveBeenCalledTimes(2)
     expect(post.mock.calls[1][1].expected_generation).toEqual({ published_revision: 5, reset_epoch: 1, definition_revision: 9, fingerprint: 'fp-next' })
     view.rerenderDashboard(refreshed)
@@ -1595,7 +1597,10 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     const [url, { signal, ...refresh }] = get.mock.calls[1]
     expect(url).toBe('/dashboards/managed-1')
     expect(signal).toBeInstanceOf(AbortSignal)
-    expect(refresh).toEqual({ skipErrorToast: true, authSessionRevision: authority.sessionRevision, skipAuthRefresh: true })
+    expect(refresh).toEqual({
+      skipErrorToast: true, authSessionRevision: authority.sessionRevision, skipAuthRefresh: true,
+      errorScope: 'dashboards',
+    })
     // Exactly the baseline's three exact-key cancellations of the detail query:
     // the recovery barrier, the validated-fetch pre-cancel, and the extra cancel
     // that stops a retryer created while the barrier settled. Restoring the exact

@@ -1,9 +1,12 @@
 import { ErrorCode } from '../../../shared/types/enums'
-import { registerFeatureErrorMessages } from '../../../shared/api/errorSurfaces'
 
 /**
  * Dashboards feature error message map with English strings.
  * Contains error codes specific to dashboard operations.
+ *
+ * The pure map is registered under the `dashboards` scope by the dashboards API
+ * boundary (`api/dashboardApi.ts`), so it is present exactly when the feature
+ * loads.
  */
 export const dashboardErrorMessages: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.DASHBOARD_NOT_FOUND]: 'Dashboard not found or has been deleted',
@@ -11,7 +14,3 @@ export const dashboardErrorMessages: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.ACCESS_DENIED]: 'Access to dashboard denied',
   [ErrorCode.VALIDATION_ERROR]: 'Dashboard data validation error',
 }
-
-// Feature→code registry consumed by the shared response interceptor, so an
-// error code maps to a sentence without every feature inventing a string.
-registerFeatureErrorMessages('dashboards', dashboardErrorMessages)

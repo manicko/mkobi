@@ -30,6 +30,7 @@ export async function listDashboardPackages(
   const response = await axiosInstance.get<DashboardPackageCatalogPage>(CATALOG_PATH, {
     params: { q: query.q, offset: query.offset, limit: query.limit },
     signal,
+    errorScope: 'admin',
   })
   return response.data
 }
@@ -111,6 +112,7 @@ export async function createDashboardFromPackage(
     response = await axiosInstance.post<unknown>(applyPath(packageKey), request, {
       skipAuthRefresh: true,
       authSessionRevision: authority.revision,
+      errorScope: 'admin',
     })
   } catch (error) {
     rejectCreation(authority, error)

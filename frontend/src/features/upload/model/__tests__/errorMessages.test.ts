@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { ErrorCode } from '../../../../shared/types/enums'
 import { getErrorMessage, sharedErrorMessages } from '../../../../shared/api/errorMessages'
+import { getFeatureErrorMessage } from '../../../../shared/api/errorSurfaces'
 import { uploadErrorCopy, uploadErrorMessages } from '../errorMessages'
+// Side-effect import: the upload API boundary registers the pure map under the
+// `upload` scope, which is the path production uses.
+import '../../api/uploadApi'
 
 /**
  * The upload feature names its own context, never a deployment limit.
@@ -45,5 +49,10 @@ describe('uploadErrorMessages', () => {
     expect(uploadErrorCopy(ErrorCode.INVALID_FILE_TYPE, 'Server detail')).toBe(
       'Invalid file type. Only CSV and GZIP files are allowed.',
     )
+  })
+
+  it('is registered under the upload scope at the upload API boundary', () => {
+    expect(getFeatureErrorMessage(ErrorCode.FILE_PROCESSING_ERROR, 'upload'))
+      .toBe('File processing error. Please check the data format.')
   })
 })

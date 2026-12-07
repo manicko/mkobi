@@ -1,6 +1,5 @@
 import { ErrorCode } from '../../../shared/types/enums'
 import { getErrorMessage } from '../../../shared/api/errorMessages'
-import { registerFeatureErrorMessages } from '../../../shared/api/errorSurfaces'
 
 /**
  * Upload feature error message map with English strings.
@@ -11,6 +10,10 @@ import { registerFeatureErrorMessages } from '../../../shared/api/errorSurfaces'
  * where it exists, and the neutral shared fallback ("File too large") is used
  * where it does not. The effective size bounds are read from the capability
  * and shown beside the file picker.
+ *
+ * The pure map is registered under the `upload` scope by the upload API
+ * boundary (`api/uploadApi.ts`), so it is present exactly when the feature
+ * loads.
  */
 export const uploadErrorMessages: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.FILE_UPLOAD_ERROR]: 'Failed to upload file. Please try again.',
@@ -37,5 +40,3 @@ export function uploadErrorCopy(code: ErrorCode, detail?: string | null): string
   }
   return getErrorMessage(code, uploadErrorMessages, reviewed ?? undefined)
 }
-
-registerFeatureErrorMessages('upload', uploadErrorMessages)

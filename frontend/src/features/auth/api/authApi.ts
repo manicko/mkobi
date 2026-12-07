@@ -1,11 +1,19 @@
 import { axiosInstance } from '../../../shared/api/axiosInstance'
+import type { AxiosRequestConfig } from 'axios'
 import type { AuthResponse, Token, UserProfile, RegistrationResponse, SuccessResponse } from '../../../shared/types/api.types'
 import type { LogoutContext } from '../../../shared/auth/actions'
 import {
   AuthSessionSupersededError, getAuthenticatedSessionAuthority, isAuthenticatedSessionCurrent,
   isRevokedSessionCurrent, isTokenExpired, removeToken, subscribeToken,
 } from '../../../shared/auth/tokenStore'
+import { registerFeatureErrorMessages } from '../../../shared/api/errorSurfaces'
 import { registerRefreshHandler } from '../../../shared/api/refreshHandler'
+import { authErrorMessages } from '../model/errorMessages'
+
+// The auth feature owns its error wording: register the pure map at this API
+// boundary so it is present exactly when the feature loads, never as a global
+// side effect. Every request below carries the same scope for the interceptor.
+registerFeatureErrorMessages('auth', authErrorMessages)
 
 const WRITER_TIMEOUT_MS = 15_000
 const RESERVATION_TIMEOUT_MS = 30_000
@@ -115,8 +123,11 @@ subscribeToken(() => {
   }
 })
 
-function writerConfig(authSessionRevision: number, signal: AbortSignal) {
-  return { authSessionRevision, signal, timeout: WRITER_TIMEOUT_MS, skipAuthRefresh: true, skipErrorToast: true }
+function writerConfig(authSessionRevision: number, signal: AbortSignal): AxiosRequestConfig {
+  return {
+    authSessionRevision, signal, timeout: WRITER_TIMEOUT_MS,
+    skipAuthRefresh: true, skipErrorToast: true, errorScope: 'auth',
+  }
 }
 
 export function login(
@@ -146,12 +157,16 @@ export function refreshToken(revision = getAuthenticatedSessionAuthority().revis
 }
 
 export async function registerRequest(email: string): Promise<RegistrationResponse> {
-  const response = await axiosInstance.post<RegistrationResponse>('/auth/register-request', { email })
+  const response = await axiosInstance.post<RegistrationResponse>(
+    '/auth/register-request', { email }, { errorScope: 'auth' },
+  )
   return response.data
 }
 
 export async function getProfile(revision = getAuthenticatedSessionAuthority().revision, signal?: AbortSignal): Promise<UserProfile> {
-  const response = await axiosInstance.get<UserProfile>('/auth/me', { authSessionRevision: revision, signal })
+  const response = await axiosInstance.get<UserProfile>('/auth/me', {
+    authSessionRevision: revision, signal, errorScope: 'auth',
+  })
   return response.data
 }
 
