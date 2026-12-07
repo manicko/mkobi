@@ -334,8 +334,14 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/d
 
 Before a live managed import, verify the operational preflight the overlay
 cannot express: the disk-backed `app_data` volume needs **at least 4 GiB free**
-(`minimum_free_bytes_before_live_run = 4294967296`). Nothing enforces this; it
-is an operator check.
+(`minimum_free_bytes_before_live_run = 4294967296`). Both multipart admission
+paths (the legacy `/upload/{dashboard_id}` route and the managed member upload)
+now run this free-space preflight themselves: they measure the filesystem that
+holds the configured upload directory and refuse with an RFC 9457
+`507 INSUFFICIENT_STORAGE` problem when free space is below the reserve. The
+reserve is configurable through `UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default
+`4294967296`, i.e. 4 GiB; `0` disables it). The final production number remains
+gated on plan 06 (artifact ceiling) and plan 11 (measured amplification).
 
 The overlay keeps the manifest's approved `infrastructure_overrides.api.tmpdir`
 (`/app/data/tmp_uploads`) as the app `TMPDIR`, so this profile spools request
@@ -673,7 +679,7 @@ This is configured in both `docker/docker-compose.yml` and `docker/docker-compos
 | Volume | Container Path | Purpose | Backup | Retention | Budget |
 |--------|---------------|---------|--------|-----------|--------|
 | `postgres_data` (production) / `postgres19_data` (dev) | `/var/lib/postgresql` | Database persistence | Yes — `pg_dump` + cluster globals inside a verified recovery set, **daily** (`.\Makefile.ps1 backup --target production --offhost <mount>`; omit `--target` in development) | per `prune-backups` (7 days, newest verified set always kept) | bounded by the database, not the 50 GB artefact budget |
-| `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GB** artefact-and-log budget, a **declared** ceiling — nothing currently admits against it; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
+| `app_data` | `/app/data` | Uploads, logs, temp files | No (scratch; see the note below) | temp files **24 h**; processing logs **90 days** | **50 GB** artefact-and-log operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GB figure; see [Artefact and log volume budget](#artefact-and-log-volume-budget) |
 | `redis_data` | `/data` | Task queue + reconciler lease (production broker) | Yes — `BGSAVE` snapshot inside the same verified recovery set (`.\Makefile.ps1 backup --target production --offhost <mount>`) | per `prune-backups` (7 days, newest verified set always kept) | small; RQ registries and the lease marker |
 | `redis8_data` | `/data` | Task queue + reconciler lease (dev broker, task 242) | No (dev scratch) | n/a | small; recreated on a dev reset |
 
@@ -989,12 +995,13 @@ stack and confirm the restored `alembic_version` before re-enabling traffic.
 
 ### Artefact and log volume budget
 
-The `app_data` artefact-and-log volume carries a **50 GB** budget. It is a
-**declared ceiling**: **nothing currently admits against it** (see the enforcement
-note below). Retention is **temporary files 24 hours** and **processing logs
-90 days** (the `logs_retention_days` setting). The figure is ruled (`DP-10-7` /
-`DP-11-H`, Product Owner, 2026-10-03); this is the derivation it is bound to,
-published beside it:
+The `app_data` artefact-and-log volume carries a **50 GB** operating budget. It
+is a **declared operating budget**, not a per-request admission ceiling: the
+upload free-space preflight enforces a configurable reserve (default **4 GiB**),
+never the 50 GB figure itself. Retention is **temporary files 24 hours** and
+**processing logs 90 days** (the `logs_retention_days` setting). The figure is
+ruled (`DP-10-7` / `DP-11-H`, Product Owner, 2026-10-03); this is the derivation
+it is bound to, published beside it:
 
 - **Processing logs (90-day retention, the dominant reclaimed term).** The log
   ceiling is expressed as rotating **file** handlers only when an operator
@@ -1016,10 +1023,11 @@ published beside it:
   `app_data` bytes — the compressed artefact is what sits on the volume until
   the job terminalises it. The expansion bounds the worker's 512 MiB ceiling,
   not the disk budget.
-- **Headroom.** The 50 GB figure is a conservative ceiling with headroom above
-  the sum of the retained terms as configured today. It is a **declared**
-  ceiling, not an accounting balance: **nothing currently admits against it**, so
-  an operator sizing this volume must not treat it as admission-bounded.
+- **Headroom.** The 50 GB figure is a conservative operating budget with
+  headroom above the sum of the retained terms as configured today. It is a
+  **declared** budget, not an accounting balance: the admission preflight
+  enforces only the free-space reserve, so an operator sizing this volume must
+  not treat the 50 GB figure as an admission-bounded ceiling.
 
 **Corrected arithmetic.** The original derivation added an unconditional 240 MB
 for four rotating handlers. The shipped configuration installs none, so the
@@ -1030,12 +1038,15 @@ default-vs-conditional difference does not move the published figure — it move
 the derivation. The 50 GB ruling stands either way.
 
 The budget is a ruling revised only if this derivation contradicts it; today it
-does not. **Nothing currently enforces the ceiling.** There is no `disk_usage`,
-`statvfs`, `free_space`, `budget_bytes` or `MAX_VOLUME` check anywhere in
-`src/mkobi`: the budget is **declared**, not enforced. The check that would
-close the gap — a pre-accept byte check expressed against the resolved upload
-directory — is phase 06's `FAB-5`; this section owns the **budget** figure and
-its derivation, per the ceiling-versus-budget separation (`C11-7`).
+does not. **The 50 GB operating budget is not enforced as a per-request
+ceiling.** What *is* enforced is the free-space preflight: `services/storage_budget.py`
+measures the filesystem that holds the configured upload directory (the
+`app_data` volume in the shipped topology) and refuses admission with an RFC 9457
+`507 INSUFFICIENT_STORAGE` problem when free space is below
+`UPLOAD__DATA_VOLUME_RESERVE_BYTES` (default `4294967296` bytes, i.e. 4 GiB;
+`0` disables the reserve). Both the legacy single-file route and the managed
+member upload run it before writing to disk. The final production reserve is
+gated on plan 06 (artifact ceiling) and plan 11 (measured amplification).
 
 ### Package artefact (installed release gate)
 
@@ -1158,7 +1169,7 @@ Architecture rather than restated, so the register cannot drift from them.
 | Connection budget | `max_connections=100` with `superuser_reserved_connections=3` declared on `db`; shipped 1 app + 1 worker topology requires **72** and leaves **25** spare of **97** application capacity | **By reference** — [Connection-Pool Budget](../06-backend/architecture.md#connection-pool-budget) (owns the engine census) and [Store Connection Ceiling](../06-backend/architecture.md#store-connection-ceiling-prf-9) (owns the declared ceiling). Enforced by `.ai/tools/verify_deployment_config.py` |
 | Loader ceiling (memory) | `.csv.gz` peak ~192–195 MB at 400,000 × 6; worker ceiling 512 MiB | [Loader Memory Ceiling](../06-backend/architecture.md#loader-memory-ceiling-and-csvgz-expansion-prf-8) (`PRF-8`) |
 | Worker ceiling | one replica, 512 MiB / 0.5 CPU; no job timeout / result TTL / burst; throughput unbounded | [Worker Topology](../06-backend/architecture.md#worker-topology-and-throughput-ceiling-prf-7) (`PRF-7`) |
-| Artefact-and-log budget | **50 GB**, a **declared** ceiling — nothing admits against it; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
+| Artefact-and-log budget | **50 GB** operating budget, a **declared** budget; the upload preflight enforces a configurable **4 GiB** free-space reserve, not the 50 GB figure; retention temp files **24 h**, processing logs **90 days** | [Artefact and log volume budget](#artefact-and-log-volume-budget) above (`PRF-11` derivation beside it) |
 | Database durability | RPO **24 h** / RTO **4 h**, daily verified off-host set; rehearsed restore is the gate and `backup-age-check` alarms on staleness | [Backup and Restore](#backup-and-restore) above |
 
 **Per-tier memory and CPU limits** (`deploy.resources`, from

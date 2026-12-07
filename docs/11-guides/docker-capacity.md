@@ -162,6 +162,7 @@ requires recreating the service, not restarting or rebuilding it.
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | 3.0 | `app` | managed-query teardown grace |
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | `app` | legacy upload admission |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | 10.0 | `rq-worker` | CSV loader builder selection |
+| `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | 4294967296 | `app` | upload free-space preflight (`services/storage_budget.py`); `0` disables the reserve |
 
 No service receives all host environment variables: a value crosses the boundary
 only through these explicit `${KEY:-default}` entries. The `migrate` service keeps
@@ -432,9 +433,16 @@ rendered document body and no capacity derived from a RAM ratio is recorded.
 ## Free-Space Preflight
 
 Before a full data run, confirm **at least 4 GiB free** on the disk-backed
-`app_data` volume. Nothing enforces this; it is an operator check. See
+`app_data` volume. This is no longer only an operator check: both multipart
+admission paths run a free-space preflight before writing a request body to
+disk and refuse with an RFC 9457 `507 INSUFFICIENT_STORAGE` problem when free
+space is below the reserve. The reserve is `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
+(default `4294967296`, i.e. 4 GiB; `0` disables it). The final production number
+is gated on plan 06 (artifact ceiling) and plan 11 (measured amplification). See
 [Deployment → B07 managed-import profile](../10-deployment/deployment.md#b07-managed-import-profile)
-for the approved precondition.
+for the approved precondition and [Artefact and log volume
+budget](../10-deployment/deployment.md#artefact-and-log-volume-budget) for the
+50 GB operating budget, which is declared rather than enforced per request.
 
 ```powershell
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec app df -h /app/data

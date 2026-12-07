@@ -125,6 +125,7 @@ response body schema remains a `$ref` to the shared `ErrorResponse` model.
 | --- | --- | --- | --- |
 | `INTERNAL_ERROR` | 500 | Internal server error | General |
 | `SERVICE_UNAVAILABLE` | 503 | Service unavailable | General |
+| `INSUFFICIENT_STORAGE` | 507 | Insufficient storage | General |
 | `RATE_LIMIT_EXCEEDED` | 429 | Rate limit exceeded | General |
 | `AUTHENTICATION_FAILED` | 401 | Authentication failed | Authentication |
 | `TOKEN_REVOKED` | 401 | Token revoked | Authentication |
