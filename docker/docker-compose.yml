@@ -613,22 +613,45 @@ services:
       app:
         condition: service_healthy
     ports:
+      # 80 redirects to TLS; 443 terminates TLS in the production edge
+      # (OPS-019). Both are published on the production profile only, because
+      # this service is profile-gated.
       - "80:80"
-    # Edge configuration is templated: the entrypoint renders
-    # ${NGINX_CLIENT_MAX_BODY_SIZE} from the environment into /tmp/nginx.conf
-    # (a tmpfs) at container start, then defers to the stock image entrypoint;
+      - "443:443"
+    # Edge configuration is templated: the entrypoint renders the upload ceiling
+    # and the TLS placeholders from the environment into /tmp/nginx.conf (a
+    # tmpfs) at container start, then defers to the stock image entrypoint;
     # nginx is started with `-c /tmp/nginx.conf` because the root filesystem is
     # read-only and the image-layer config path is not writable. The application
     # remains authoritative for the upload ceiling; the edge value only stops a
     # grossly oversized body and defaults deliberately above the application's
     # UPLOAD__MAX_FILE_SIZE_MB.
+    #
+    # TLS: the edge always terminates TLS. The certificate and private key are
+    # operator-supplied files mounted read-only below; NGINX_PUBLIC_HOST is the
+    # FQDN clients reach and the target of the HTTP->HTTPS redirect. The
+    # entrypoint refuses to start if a TLS input is absent or unreadable, so a
+    # broken certificate delivery fails at deploy instead of serving a
+    # half-working edge. Refresh cookies stay secure (APP__COOKIE_SECURE
+    # defaults True at the production tier), and there is no HTTP session entry
+    # point in production.
     environment:
       NGINX_CLIENT_MAX_BODY_SIZE: ${NGINX_CLIENT_MAX_BODY_SIZE:-512m}
+      NGINX_TLS_ENABLED: "true"
+      NGINX_TLS_CERTIFICATE: /etc/nginx/tls/cert.pem
+      NGINX_TLS_CERTIFICATE_KEY: /etc/nginx/tls/key.pem
+      NGINX_PUBLIC_HOST: ${NGINX_PUBLIC_HOST:-localhost}
     entrypoint: ["/etc/nginx/entrypoint-render.sh"]
     command: ["nginx", "-c", "/tmp/nginx.conf", "-g", "daemon off;"]
     volumes:
       - ../docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro
       - ../docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro
+      # Operator-supplied TLS material, mounted read-only. The default host paths
+      # are placeholders under docker/nginx/tls/ (git-ignored); a live edge
+      # refuses to start until real certificate and key files are supplied, so
+      # the defaults cannot silently serve a broken certificate.
+      - ${NGINX_TLS_CERTIFICATE_HOST_PATH:-./nginx/tls/cert.pem}:/etc/nginx/tls/cert.pem:ro
+      - ${NGINX_TLS_CERTIFICATE_KEY_HOST_PATH:-./nginx/tls/key.pem}:/etc/nginx/tls/key.pem:ro
     restart: unless-stopped
     # Security: read-only root filesystem with explicit writable tmpfs paths
     # nginx writes to these directories at runtime: cache and PID files.
@@ -644,16 +667,21 @@ services:
     # privilege *gained* through ``execve`` of a setuid binary; it does not deny
     # the root master calling ``setuid()`` to drop to the ``nginx`` user, which
     # is what nginx does (workers are forked, not exec'd). The capability
-    # posture is deliberately unchanged: the edge binds port 80, which needs
-    # ``CAP_NET_BIND_SERVICE``, so a ``cap_drop`` is a separate decision.
+    # posture is deliberately unchanged: the edge binds ports 80 and 443, which
+    # need ``CAP_NET_BIND_SERVICE``, so a ``cap_drop`` is a separate decision.
     security_opt:
       - no-new-privileges:true
     healthcheck:
       # Probe the IPv4 literal, never ``localhost``: inside this image
       # ``localhost`` resolves to ``::1`` first, so a hostname probe would pass
       # on the IPv6 listener and mask an edge that refuses IPv4 -- the exact
-      # regression the dual-stack listen above prevents.
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1/"]
+      # regression the dual-stack listen above prevents. The probe stays on
+      # plain HTTP at ``/health`` (kept off the HTTPS redirect) so it needs no
+      # TLS trust store, and it exercises the edge->app proxy the same way a
+      # client does. A GET (``-O /dev/null``) is used instead of ``--spider``
+      # because the health route is a proxied application route, not a static
+      # file. The TLS listener is validated separately by ``nginx -t`` in CI.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
       interval: 30s
       timeout: 10s
       retries: 3

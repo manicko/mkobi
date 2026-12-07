@@ -169,6 +169,10 @@ activemq-data/
 # Rotated runtime logs (app.json.log.1, .2, ...) and the generated log directory
 *.log.*
 data/logs/
+# Operator-supplied TLS material for the production edge (OPS-019). The default
+# compose mount paths live here, so a certificate or private key dropped in the
+# working tree can never be committed by accident.
+docker/nginx/tls/
 # MCP server config - local copy of .env for Docker Desktop Windows compatibility
 .ai/mcp/.env
 .envrc
