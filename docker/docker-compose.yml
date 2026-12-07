@@ -223,14 +223,17 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173"]}
       LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
       # uvicorn's ProxyHeadersMiddleware consults X-Forwarded-For only when the
-      # peer is in this trusted set. The value must be the compose network's
-      # subnet; the default is the subnet mkobi_default uses on the reference
-      # host and is operator-overridable without an image rebuild. A mismatched
-      # value fails safe (no peer trusted, no forwarding header read) and
-      # produces no log output, because the proxy-headers module does not log.
-      # Never set this to "*": wildcard trust returns the left-most,
-      # client-controlled forwarded entry with no untrusted-hop walk.
-      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-172.21.0.0/16}"
+      # direct peer is in this trusted set. Trust is tied to the dedicated
+      # ``edge`` network: nginx holds the fixed address NGINX_EDGE_IP (default
+      # 172.30.0.10) there, and this value names exactly that one peer, so no
+      # unrelated container on ``default`` can spoof a forwarding header. Both
+      # sides derive from the same variable, so the trusted address and nginx's
+      # declared address cannot drift. A mismatched value fails safe (no peer
+      # trusted, no forwarding header read) and produces no log output, because
+      # the proxy-headers module does not log. Never set this to "*": wildcard
+      # trust returns the left-most, client-controlled forwarded entry with no
+      # untrusted-hop walk.
+      FORWARDED_ALLOW_IPS: "${NGINX_EDGE_IP:-172.30.0.10}"
       # Security controls the production tier relies on; supplied with the
       # production defaults docker/.env.production declares.
       RATE_LIMITER_FAIL_CLOSED: ${RATE_LIMITER_FAIL_CLOSED:-true}
@@ -312,6 +315,13 @@ services:
           cpus: '1.0'
         reservations:
           memory: 512M
+    # `default` keeps the existing db/redis DNS and connectivity; `edge` is the
+    # dedicated app-to-edge bridge where nginx's fixed address lives (OPS-020).
+    # app is the only non-edge service that joins `edge`, because it is the
+    # forwarded-header target that must trust nginx's address there.
+    networks:
+      default:
+      edge:
 
   # Redis for task queue (RQ workers). This base file is the production
   # deployment, so it keeps the current 7.4 line; the development override
@@ -568,6 +578,14 @@ services:
           memory: 128M
         reservations:
           memory: 64M
+    # The edge is the other member of the dedicated `edge` network and holds the
+    # fixed address the app trusts for forwarded headers. It also stays on
+    # `default` so it resolves `app` and keeps existing connectivity; the edge
+    # address is pinned so FORWARDED_ALLOW_IPS can name exactly one peer.
+    networks:
+      default:
+      edge:
+        ipv4_address: ${NGINX_EDGE_IP:-172.30.0.10}
 
 volumes:
   postgres_data:
@@ -577,3 +595,15 @@ volumes:
 networks:
   default:
     driver: bridge
+  # Dedicated app-to-edge bridge for the forwarded-header trust boundary
+  # (OPS-020). Only `app` and `nginx` join it, so Uvicorn can trust nginx's
+  # single fixed address instead of the whole compose subnet, and no unrelated
+  # service sits on the trust path. Both values are operator-configurable and
+  # must not overlap a host route: Docker refuses to create a bridge whose
+  # subnet is already routed on the host. Confirm the host route table before
+  # the rollout that recreates this network (see docs/10-deployment/deployment.md).
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.30.0.0/24}

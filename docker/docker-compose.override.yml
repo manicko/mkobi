@@ -232,6 +232,13 @@ services:
     # signal; `up --wait` then waits for the app's boot instead of returning on start.
     # Override production security settings for development
     read_only: false
+    # The dedicated `edge` bridge exists to pin nginx's trusted address in
+    # production (OPS-020). Development runs no nginx and needs no forwarded-header
+    # trust, so the dev app stays on `default` alone. `!override` replaces the base
+    # network list outright instead of merging it, so the fixed edge subnet is not
+    # created on a developer machine where it might collide with a host route.
+    networks: !override
+      default:
 
   # Override rq-worker for development (RQ worker runs in the default profile).
   # The worker keeps the hardened boundary (read_only + tmpfs /tmp, cap_drop,

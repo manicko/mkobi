@@ -10,6 +10,7 @@ Tests:
 
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import logging
 import os
@@ -117,6 +118,21 @@ def _service_env_keys(service: dict) -> set:
     if isinstance(environment, dict):
         return set(environment.keys())
     return {entry.split("=", 1)[0] for entry in environment}
+
+
+def _interpolation_default(raw: str) -> str:
+    """Return the default half of a Compose ``${VAR:-default}`` value.
+
+    The compose parser keeps interpolations as plain strings (it does not run
+    Compose's own substitution), so a test that wants the value the stack
+    resolves by default reads it from the ``:-`` fallback here. A bare literal
+    (no interpolation) is returned unchanged, which lets the same helper read
+    either shape.
+    """
+    match = re.fullmatch(r"\$\{[A-Za-z0-9_]+:-(?P<default>.*)\}", str(raw))
+    if match is None:
+        return str(raw)
+    return match.group("default")
 
 
 def _validation_msg(exc_info: pytest.ExceptionInfo) -> str:
@@ -3485,6 +3501,85 @@ class TestEdgeNoNewPrivileges:
         """
         service = _service("base", "nginx")
         assert "no-new-privileges:true" in service.get("security_opt", [])
+
+
+class TestEdgeNetworkForwardedTrust:
+    """OPS-020: forwarded-header trust is tied to nginx on a dedicated bridge.
+
+    The risk this pins: ``FORWARDED_ALLOW_IPS`` used to trust the whole
+    ``default`` subnet (``172.21.0.0/16``), so any container on that network
+    could present a forged ``X-Forwarded-For`` and uvicorn would believe it. The
+    fix gives nginx a fixed address on a separate ``edge`` bridge and has the app
+    trust exactly that one address, so the trusted peer is named rather than
+    inferred from a broad subnet. The compose files are parsed so the assertions
+    read the values the stack resolves, and the two sides are asserted to be the
+    same expression so they cannot drift.
+    """
+
+    @staticmethod
+    def _edge_network() -> dict:
+        """Return the parsed top-level ``networks.edge`` mapping."""
+        return _load_compose("base")["networks"]["edge"]
+
+    def test_edge_network_declares_bridge_and_explicit_subnet(self) -> None:
+        """``edge`` is a bridge with one ipam subnet derived from ``EDGE_SUBNET``."""
+        edge = self._edge_network()
+        assert edge.get("driver") == "bridge"
+        ipam = edge.get("ipam", {})
+        config = ipam.get("config", [])
+        assert len(config) == 1, config
+        subnet = _interpolation_default(config[0]["subnet"])
+        assert subnet == "172.30.0.0/24"
+
+    def test_default_network_is_unchanged(self) -> None:
+        """``default`` keeps its bridge driver and gains no fixed subnet here."""
+        default = _load_compose("base")["networks"]["default"]
+        assert default.get("driver") == "bridge"
+        assert "ipam" not in default
+
+    def test_nginx_has_static_edge_address_inside_the_subnet(self) -> None:
+        """nginx's fixed address is declared and falls inside the edge subnet."""
+        networks = _service("base", "nginx").get("networks") or {}
+        edge = networks.get("edge") or {}
+        address = _interpolation_default(edge.get("ipv4_address", ""))
+        assert address == "172.30.0.10"
+        subnet = _interpolation_default(self._edge_network()["ipam"]["config"][0]["subnet"])
+        assert ipaddress.ip_address(address) in ipaddress.ip_network(subnet)
+
+    def test_app_forwarded_allow_ips_is_the_nginx_edge_address(self) -> None:
+        """The app trusts exactly nginx's edge address, from the same expression."""
+        app_environment = _service("base", "app")["environment"]
+        nginx_edge = _service("base", "nginx")["networks"]["edge"]
+        assert app_environment["FORWARDED_ALLOW_IPS"] == nginx_edge["ipv4_address"]
+        # The broad subnet default is gone; trust names one peer, not a /16.
+        assert "*" not in app_environment["FORWARDED_ALLOW_IPS"]
+
+    def test_only_app_and_nginx_join_edge(self) -> None:
+        """No unrelated service joins the trust bridge."""
+        services = _load_compose("base")["services"]
+        on_edge = {
+            name
+            for name, service in services.items()
+            if "edge" in (service.get("networks") or {})
+        }
+        assert on_edge == {"app", "nginx"}, on_edge
+        for utility in ("db", "redis", "rq-worker", "migrate"):
+            networks = services[utility].get("networks") or {}
+            assert "edge" not in networks, utility
+
+    def test_app_and_nginx_remain_on_default(self) -> None:
+        """Both edge members keep ``default`` for DNS and existing connectivity."""
+        for name in ("app", "nginx"):
+            networks = _service("base", name).get("networks") or {}
+            assert "default" in networks, name
+
+    def test_dev_override_keeps_loopback_and_stays_off_edge(self) -> None:
+        """Development trusts only loopback and joins no edge network."""
+        environment = _service("override", "app")["environment"]
+        assert environment["FORWARDED_ALLOW_IPS"] == "127.0.0.1"
+        networks = _service("override", "app").get("networks") or {}
+        assert "edge" not in networks
+        assert "default" in networks
 
 
 class TestLogsRetentionDefaultHasOneSource:

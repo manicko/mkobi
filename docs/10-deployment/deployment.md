@@ -487,11 +487,43 @@ only `nginx` publishes a port and proxies to `app:8000`, so without a trusted-pr
 declaration every external request arrives with the nginx container's address and the
 entire internet shares one `login:` bucket.
 
-The base compose file sets, on the `app` service:
+OPS-020 ties that trust to a **dedicated network** instead of the whole compose subnet.
+The base compose file creates an `edge` bridge and attaches **only** `app` and `nginx`
+to it. On `edge`, `nginx` holds a fixed address and `app` trusts exactly that address:
 
 ```yaml
-FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-172.21.0.0/16}"
+networks:
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.30.0.0/24}
+
+services:
+  nginx:
+    networks:
+      default:
+      edge:
+        ipv4_address: ${NGINX_EDGE_IP:-172.30.0.10}
+  app:
+    networks:
+      default:
+      edge:
+    environment:
+      FORWARDED_ALLOW_IPS: "${NGINX_EDGE_IP:-172.30.0.10}"
 ```
+
+Both values are operator-configurable and derive from the **same** variable, so the
+trusted address and nginx's declared address cannot drift:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EDGE_SUBNET` | `172.30.0.0/24` | The `edge` bridge subnet; must not overlap a host route. |
+| `NGINX_EDGE_IP` | `172.30.0.10` | nginx's fixed address on `edge`; the single trusted peer. |
+
+`app` and `nginx` are also kept on `default` for the existing db/redis DNS and
+connectivity. `db`, `redis`, `rq-worker`, `migrate` and every other service stay on
+`default` only, so no utility container sits on the forwarded-header trust path.
 
 uvicorn's `ProxyHeadersMiddleware` consults `X-Forwarded-For` only when the direct peer
 is in this trusted set; when it is, uvicorn walks the forwarded chain in reverse and
@@ -499,18 +531,60 @@ returns the first host **not** in the set — the correct, non-attacker-controll
 behaviour. The value is passed via the environment (not a `CMD` argument), so it is
 tier-scoped in compose and overridable without an image rebuild.
 
-- The value **must be the compose network's subnet**. The default
-  `172.21.0.0/16` is the subnet the `mkobi_default` network uses on the reference host
-  — a documented, overridable default, not a constant.
+- The trusted value names **one address**, not a subnet. An operator who moves nginx on
+  `edge` changes `NGINX_EDGE_IP` (and, if needed, `EDGE_SUBNET`) and recreates the two
+  members together; they stay in lockstep because they read the same variable.
 - The `docker-compose.override.yml` development tier sets `FORWARDED_ALLOW_IPS:
-  "127.0.0.1"`, i.e. trust nothing: no dev ingress path sets a forwarding header.
-- **A mismatched value fails safe.** If the value does not match the host's actual
-  subnet, no peer is trusted, `X-Forwarded-For` is never consulted, and behaviour
+  "127.0.0.1"`, i.e. trust nothing: no dev ingress path sets a forwarding header. The
+  dev app also stays on `default` alone (`networks: !override`) because development runs
+  no nginx, so the fixed `edge` subnet is never created on a developer machine.
+- **A mismatched value fails safe.** If the value does not match the peer's actual
+  address, no peer is trusted, `X-Forwarded-For` is never consulted, and behaviour
   degrades to the single-bucket state — no bypass. There is **no diagnostic signal**:
   uvicorn's `proxy_headers` module does not log, so a mismatch produces zero output.
 - **Never set this to `*`.** Wildcard trust returns the left-most,
   fully client-controlled forwarded entry with no untrusted-hop walk, converting this
   availability defect into a brute-force bypass at internet scale.
+- The `default` network is deliberately **left unchanged** (no `ipam`); only `edge`
+  carries a fixed subnet, so unrelated services do not depend on a pinned range.
+
+#### Operator gate: creating and recreating the `edge` network
+
+The `edge` bridge carries an explicit subnet, so Docker **refuses to create it when that
+subnet is already routed on the host** (a common collision is a corporate VPN that
+routes `172.30.0.0/24`). Before the rollout that first creates the network — or any
+change to `EDGE_SUBNET`/`NGINX_EDGE_IP` — confirm the host route table is free:
+
+```bash
+# Windows host: nothing may cover 172.30.0.0/24
+route print | findstr "172.30.0.0"
+# Linux host: nothing may resolve to that subnet
+ip route | grep "172.30.0.0/24"
+```
+
+If the default overlaps a host route, set a different non-overlapping `EDGE_SUBNET` (and
+a `NGINX_EDGE_IP` inside it) in the operator env file before recreating.
+
+Compose creates `edge` on the first `up`. After that, a **subnet or address change**
+requires recreating the network, because Compose reuses an existing network that still
+has the old definition. Only `app` and `nginx` join `edge`, so stop those two, drop the
+stale project network (`<project>_edge`, i.e. `mkobi_edge`), then start them again on the
+new definition:
+
+```bash
+# First rollout (edge does not exist yet): the network is created here.
+docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d
+
+# Later subnet/address change: detach the two members, drop the stale bridge,
+# then bring the same two back on the new definition.
+docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production stop nginx app
+docker network rm mkobi_edge
+docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d --force-recreate nginx app
+```
+
+This block establishes the **rendered contract** and this procedure; the production
+cutover (and any subnet change) stays **operator-gated** on confirming the host route
+table and rehearsing the recreation.
 
 ### Database Migrations
 
