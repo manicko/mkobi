@@ -1,18 +1,40 @@
 # =============================================================================
 # Optimized Multi-stage Dockerfile for mkobi
 # FASTER builds: stable base, minimal layers, optimized caching
-# Targets: dev (hot reload), test, prod (default)
+# Targets: dev (hot reload), test, prod (default), frontend-nginx (edge)
 # =============================================================================
+
+# -----------------------------------------------------------------------------
+# Build reproducibility (stated, not idealized)
+# -----------------------------------------------------------------------------
+# What is pinned: every ``FROM`` below is digest-pinned, and the uv installer is
+# downloaded to a file and checked against ``UV_INSTALLER_SHA256`` before it
+# runs. Neither is a floating input.
+#
+# What floats: the three ``apt-get install`` blocks resolve the Debian archive
+# as it exists at build time. The archive is signed and fetched over TLS, but
+# the package versions are not pinned, so two builds of the same commit can
+# carry different APT payload versions. Pinning them would require a maintained
+# snapshot policy and would churn on every Debian point release, so it is
+# deliberately not done here.
+#
+# Consequence: this file describes a reproducible *recipe*, not a bit-identical
+# artefact. Reproducibility is recorded per build instead: CI prints each built
+# image's ID to the run summary, and the dependency-maintenance workflow scans
+# those exact local references and uploads the reports as a per-run artefact.
+# A build is therefore identifiable and auditable after the fact even though it
+# cannot be re-derived byte-for-byte.
 
 # -----------------------------------------------------------------------------
 # Stage: frontend-builder - Build React SPA inside Docker
 # -----------------------------------------------------------------------------
 # Pinned by digest (resolved from the registry on 2026-12-04 with
 # ``docker buildx imagetools inspect node:24-alpine --format '{{.Manifest.Digest}}'``).
-# A floating tag is not a reproducible build input: the same Dockerfile would
-# resolve to a different image tomorrow and a rollback would not reproduce.
 # The tag is kept alongside the digest for human readability only; the digest
-# is what the build resolves. Node 24 is the supported LTS line; Node 20 is EOL.
+# is what the build resolves, so a floating tag can never silently change the
+# base. Digest pinning is not a bit-reproducible build: see the
+# "Build reproducibility" note at the top of this file.
+# Node 24 is the supported LTS line; Node 20 is EOL.
 FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS frontend-builder
 
 WORKDIR /app/frontend

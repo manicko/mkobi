@@ -6,8 +6,10 @@
 # target and the repository's frozen locks; the backend suite runs explicitly
 # because the `check` target deliberately omits it.
 #
-# Task 234 appends a third job (`ci-config`) for the configuration and contract
-# lanes. This file must keep the two jobs below unchanged when that happens.
+# Task 234 appended a third job (`ci-config`) for the configuration and contract
+# lanes. A fourth job (`ci-deployable-images`) builds and smokes the two
+# deployable Dockerfile targets. The original job names and triggers are stable
+# branch-protection handles and must not change.
 name: ci
 
 on:
@@ -268,3 +270,198 @@ jobs:
           # The rendered check only runs `docker compose config` under its
           # `mkobi-config-verify` project name; it starts no containers, so no
           # additional teardown is required.
+
+  # OPS-024: the three jobs above build the `dev`, `test` and `tools` stages,
+  # but never the two stages the deployment actually runs (`prod` and
+  # `frontend-nginx`). This job builds those exact targets from the checkout and
+  # smokes them without publishing anything: no registry login, no `docker
+  # push`, no image export. The repository is the local image store.
+  ci-deployable-images:
+    name: ci-deployable-images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      # The same local tag compose uses by default; dependency-maintenance
+      # builds the same two references and scans them.
+      IMAGE_TAG: local
+      # Project name used by the disposable production-stack smoke. It is
+      # distinct from `mkobi` and `mkobi-test` so this job cannot touch them.
+      SMOKE_PROJECT: mkobi-image-smoke
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify the toolchain contract
+        run: |
+          set -euo pipefail
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+
+      # The two targets share `frontend-builder` and `prod-base`, so building
+      # `prod` first lets the edge build reuse those layers from the build
+      # cache. Plain `docker build` is the repository's existing convention
+      # (compose build delegates to the same engine); no registry is involved.
+      - name: Build the deployable prod target
+        run: |
+          set -euo pipefail
+          docker build \
+            --file docker/Dockerfile \
+            --target prod \
+            --tag "mkobi/app:${IMAGE_TAG}" \
+            --tag "mkobi/migrate:${IMAGE_TAG}" \
+            --tag "mkobi/rq-worker:${IMAGE_TAG}" \
+            .
+
+      - name: Build the deployable frontend-nginx target
+        run: |
+          set -euo pipefail
+          docker build \
+            --file docker/Dockerfile \
+            --target frontend-nginx \
+            --tag "mkobi/nginx:${IMAGE_TAG}" \
+            .
+
+      - name: Record the built image identities
+        run: |
+          set -euo pipefail
+          {
+            echo "## Deployable images built from this revision"
+            echo
+            echo "| Reference | Image ID |"
+            echo "| --- | --- |"
+            for reference in "mkobi/app:${IMAGE_TAG}" "mkobi/nginx:${IMAGE_TAG}"; do
+              image_id="$(docker image inspect --format '{{.Id}}' "${reference}")"
+              echo "| \`${reference}\` | \`${image_id}\` |"
+            done
+            echo
+            echo "Nothing is pushed: these local references are the artefacts"
+            echo "the disposable smoke below starts."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      # Render the edge template through the image's own entrypoint, exactly as
+      # production does, then validate the rendered configuration. The
+      # read-only root filesystem and tmpfs paths mirror the compose posture, so
+      # a render path that needs an undeclared writable path fails here.
+      - name: Render the edge configuration and run nginx -t
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --read-only \
+            --tmpfs /tmp \
+            --tmpfs /var/cache/nginx \
+            --tmpfs /var/run \
+            --entrypoint /etc/nginx/entrypoint-render.sh \
+            --env NGINX_CLIENT_MAX_BODY_SIZE=512m \
+            --volume "${PWD}/docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
+            --volume "${PWD}/docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro" \
+            "mkobi/nginx:${IMAGE_TAG}" \
+            nginx -t -c /tmp/nginx.conf
+          # Ruling B6: the SPA bundle is the image's own content, not a host
+          # bind mount. An empty bundle must fail this smoke, not ship.
+          docker run --rm --entrypoint sh "mkobi/nginx:${IMAGE_TAG}" -c \
+            'test -f /usr/share/nginx/html/index.html'
+
+      - name: Start the edge image read-only and confirm it serves
+        run: |
+          set -euo pipefail
+          container="mkobi-edge-smoke"
+          docker rm -f "${container}" >/dev/null 2>&1 || true
+          cleanup() { docker rm -f "${container}" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run --detach --name "${container}" \
+            --read-only \
+            --tmpfs /tmp \
+            --tmpfs /var/cache/nginx \
+            --tmpfs /var/run \
+            --entrypoint /etc/nginx/entrypoint-render.sh \
+            --env NGINX_CLIENT_MAX_BODY_SIZE=512m \
+            --volume "${PWD}/docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
+            --volume "${PWD}/docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro" \
+            "mkobi/nginx:${IMAGE_TAG}" \
+            nginx -c /tmp/nginx.conf -g 'daemon off;'
+          for attempt in $(seq 1 30); do
+            if docker exec "${container}" wget --spider -q http://127.0.0.1/; then
+              break
+            fi
+            if [ "${attempt}" -eq 30 ]; then
+              echo "::error::the edge image did not answer HTTP within 30s"
+              docker logs "${container}" || true
+              exit 1
+            fi
+            sleep 1
+          done
+          body="$(docker exec "${container}" wget -qO- http://127.0.0.1/)"
+          if ! grep -q '<div id="root"' <<<"${body}"; then
+            echo "::error::the edge served a document without the SPA root element"
+            exit 1
+          fi
+
+      # The full deployable topology: db, redis, migrate, app and the edge. A
+      # synthetic env file supplies strong, unique throwaway credentials so the
+      # production guard set resolves; no real secret is used or recorded. The
+      # stack is bounded by --wait-timeout and torn down with `down -v`.
+      - name: Prepare the synthetic smoke environment
+        run: |
+          set -euo pipefail
+          env_file="${RUNNER_TEMP}/image-smoke.env"
+          override="${RUNNER_TEMP}/image-smoke.override.yml"
+          secret() { python3 -c 'import secrets; print(secrets.token_hex(32))'; }
+          {
+            echo "ENV=production"
+            echo "IMAGE_TAG=${IMAGE_TAG}"
+            echo "DATABASE__PASSWORD=$(secret)"
+            echo "MKOBI_APP_PASSWORD=$(secret)"
+            echo "JWT__SECRET_KEY=$(secret)"
+            echo "ADMIN_USERNAME=ci-smoke-operator"
+            echo "ADMIN_PASSWORD=$(secret)"
+            echo 'CORS_ORIGINS=["https://ci-smoke.invalid"]'
+          } > "${env_file}"
+          # The published host port is irrelevant to the smoke and could collide
+          # with a service already listening on the runner, so it is reset. The
+          # edge healthcheck still probes the container on 127.0.0.1, and the
+          # post-start checks exec into the container.
+          cat > "${override}" <<'EOF'
+          services:
+            nginx:
+              ports: !reset []
+          EOF
+
+      - name: Smoke the disposable production stack
+        run: |
+          set -euo pipefail
+          compose() {
+            docker compose -p "${SMOKE_PROJECT}" \
+              --env-file "${RUNNER_TEMP}/image-smoke.env" \
+              -f docker/docker-compose.yml \
+              -f "${RUNNER_TEMP}/image-smoke.override.yml" \
+              --profile production "$@"
+          }
+          cleanup() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          # `--no-build` grades the images built above, not a fresh build.
+          compose up --detach --wait --wait-timeout 300 --no-build \
+            db redis migrate app nginx
+          # The edge is the only externally exposed service. Prove it serves the
+          # SPA bundle and proxies /health to the application, in that order.
+          compose exec -T nginx wget --spider -q http://127.0.0.1/
+          health="$(compose exec -T nginx wget -qO- http://127.0.0.1/health)"
+          if ! grep -q 'healthy' <<<"${health}"; then
+            echo "::error::the edge did not proxy a healthy /health response"
+            exit 1
+          fi
+          compose down -v --remove-orphans
+
+      - name: Tear down the disposable image smoke stack
+        if: always()
+        run: |
+          env_file="${RUNNER_TEMP}/image-smoke.env"
+          override="${RUNNER_TEMP}/image-smoke.override.yml"
+          if [ -f "${env_file}" ] && [ -f "${override}" ]; then
+            docker compose -p "${SMOKE_PROJECT}" --env-file "${env_file}" \
+              -f docker/docker-compose.yml -f "${override}" \
+              --profile production down -v --remove-orphans || true
+          fi
+          docker rm -f mkobi-edge-smoke >/dev/null 2>&1 || true
