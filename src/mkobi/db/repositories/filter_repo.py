@@ -8,7 +8,7 @@ import logging
 from uuid import UUID
 from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
@@ -135,8 +135,11 @@ class FilterRepository(IFilterRepository):
         """Update filter data.
 
         The lookup refuses ``Filter.dashboards`` and the ``refresh`` after the
-        flush re-applies the loader options recorded on the instance, so the
-        write path keeps the back-reference refused (see ``_metadata_only``).
+        flush re-applies the loader options recorded on the instance, so this
+        update path keeps the back-reference refused (see ``_metadata_only``).
+        The refusal is an attribute-load strategy and does not extend to delete:
+        the unit of work loads the collection at flush regardless of it, which is
+        why ``delete`` is a Core statement and not an entity delete.
 
         Args:
             id: Filter identifier (UUID).
@@ -167,7 +170,22 @@ class FilterRepository(IFilterRepository):
             logger.error("Error updating filter id=%s: %s", id, e)
             raise
     async def delete(self, id: UUID, db: AsyncSession) -> bool:
-        """Delete filter.
+        """Delete filter through the deployed foreign key, without a cascade load.
+
+        The bound ``dashboard_filters`` rows are removed by the deployed
+        ``dashboard_filters.filter_id -> filters.id ON DELETE CASCADE`` rule, so
+        one set-based statement is the whole write.
+
+        An ORM entity delete cannot be used here, and ``_metadata_only()``
+        cannot make it bounded: ``raiseload`` is an attribute-load strategy, and
+        the unit of work ignores it when it clears the secondary table at flush.
+        The entity delete therefore loads ``Filter.dashboards`` through its own
+        flush-time path and, with it, every bound ``Dashboard`` and its retained
+        aggregate volume.
+
+        ``synchronize_session=False`` keeps the delete purely set-based. The
+        default ``auto`` strategy can fall back to ``fetch``, which would add a
+        ``SELECT`` and reintroduce the load this method exists to avoid.
 
         Args:
             id: Filter identifier (UUID).
@@ -178,16 +196,14 @@ class FilterRepository(IFilterRepository):
         """
         try:
             result = await db.execute(
-                select(filter_model.Filter).where(
-                    filter_model.Filter.id == id
-                ).options(*_metadata_only())
+                delete(filter_model.Filter)
+                .where(filter_model.Filter.id == id)
+                .execution_options(synchronize_session=False)
             )
-            filter_obj = result.scalar_one_or_none()
-            if not filter_obj:
+            await db.flush()
+            if not result.rowcount:
                 logger.warning("Filter not found for deletion: id=%s", id)
                 return False
-            await db.delete(filter_obj)
-            await db.flush()
             logger.info("Filter deleted: id=%s", id)
             return True
         except SQLAlchemyError as e:

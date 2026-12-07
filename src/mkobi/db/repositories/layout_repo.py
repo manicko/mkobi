@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from uuid import UUID
 from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import raiseload
 
@@ -181,8 +181,11 @@ class LayoutRepository(ILayoutRepository):
         """Update layout data.
 
         The lookup refuses ``Layout.dashboards`` and the ``refresh`` after the
-        flush re-applies the loader options recorded on the instance, so the
-        write path keeps the back-reference refused (see ``_metadata_only``).
+        flush re-applies the loader options recorded on the instance, so this
+        update path keeps the back-reference refused (see ``_metadata_only``).
+        The refusal is an attribute-load strategy and does not extend to delete:
+        the unit of work loads the collection at flush regardless of it, which is
+        why ``delete`` is a Core statement and not an entity delete.
 
         Args:
             id: Layout identifier (UUID).
@@ -217,7 +220,22 @@ class LayoutRepository(ILayoutRepository):
             raise
 
     async def delete(self, id: UUID, db: AsyncSession) -> bool:
-        """Delete layout.
+        """Delete layout through the deployed foreign key, without a cascade load.
+
+        Referencing dashboards keep their row and lose ``layout_id`` through the
+        deployed ``dashboards.layout_id -> layouts.id ON DELETE SET NULL`` rule,
+        so one set-based statement reproduces the current outcome.
+
+        An ORM entity delete cannot be used here, and ``_metadata_only()``
+        cannot make it bounded: ``raiseload`` is an attribute-load strategy, and
+        the unit of work ignores it when it clears the child foreign key at
+        flush. The entity delete therefore loads ``Layout.dashboards`` through
+        its own flush-time path and, with it, every referencing ``Dashboard``
+        and its retained aggregate volume.
+
+        ``synchronize_session=False`` keeps the delete purely set-based. The
+        default ``auto`` strategy can fall back to ``fetch``, which would add a
+        ``SELECT`` and reintroduce the load this method exists to avoid.
 
         Args:
             id: Layout identifier (UUID).
@@ -231,16 +249,14 @@ class LayoutRepository(ILayoutRepository):
         """
         try:
             result = await db.execute(
-                select(layout_model.Layout)
+                delete(layout_model.Layout)
                 .where(layout_model.Layout.id == id)
-                .options(*_metadata_only())
+                .execution_options(synchronize_session=False)
             )
-            layout_obj = result.scalar_one_or_none()
-            if not layout_obj:
+            await db.flush()
+            if not result.rowcount:
                 logger.warning("Layout not found for deletion: id=%s", id)
                 return False
-            await db.delete(layout_obj)
-            await db.flush()
             logger.info("Layout deleted: id=%s", id)
             return True
         except SQLAlchemyError as e:

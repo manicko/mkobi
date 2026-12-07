@@ -21,12 +21,16 @@ route:
 * shared package-owned globals survive and unreferenced ones are removed;
 * a failure before cleanup rolls the whole transaction back;
 * an unmanaged dashboard keeps its ordinary filter and layout;
+* deleting a bound filter or a referenced layout is one Core statement that
+  loads no related table; the deployed cascade / ``SET NULL`` action still
+  removes the link or clears the reference;
 * the deployed foreign keys and ``Base.metadata`` agree in both directions;
 * retained ingestion batches are detached, not orphaned;
 * a non-admin uploader of a detached in-flight batch sees ``PERMISSION_DENIED``.
 """
 
 from datetime import UTC, datetime, timedelta
+import re
 from uuid import UUID, uuid4
 
 import pytest
@@ -48,12 +52,16 @@ from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.db.models.user import User
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
+from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+from mkobi.db.repositories.layout_repo import LayoutRepository
 from mkobi.models.dashboard_package import DashboardPackageApplyRequest
 from mkobi.models.enums import (
     DashboardPermission,
     ErrorCode,
+    FilterType,
+    GraphType,
     IngestionBatchStatus,
     IngestionCleanupStatus,
     IngestionMemberStatus,
@@ -74,12 +82,43 @@ from mkobi.utils.exceptions import AppException
 KEEP_GRAPHS = 3
 ROWS_PER_GRAPH = 50
 
-#: Whole-request statement ceiling measured on the first passing composite run
+#: Row counts per related table for the globals-delete profiles below.
+SEEDED_CHILD_COUNTS = {
+    "graphs": 1,
+    "aggregated_data": ROWS_PER_GRAPH,
+    "processing_logs": 1,
+    "dashboard_filter_values": 1,
+    "processing_configs": 1,
+    "dashboard_access": 1,
+}
+
+#: Whole-request statement ceiling measured on the composite fixture
 #: (3 graphs, 150 rows, 4 owned filters, 1 owned layout, populated sibling). One
 #: statement per runtime id plus two deletes plus the fixed auth/lock/cleanup
 #: statements. A hidden ``synchronize_session='fetch'`` SELECT or a re-introduced
-#: eager load pushes the count past this value.
-STATEMENT_CEILING = 31
+#: eager load pushes the count past this value. Measured at 25 after the globals
+#: delete became a Core statement; the previous value was 31, which included the
+#: flush-time ``Filter.dashboards`` cascade load for each owned filter.
+STATEMENT_CEILING = 25
+
+#: Tables that hold only the retained aggregate volume or a delete cascade's
+#: materialised children. No statement after the advisory lock may read one.
+#: ``dashboard_filters``, ``dashboard_access`` and ``users`` are deliberately
+#: absent: the ownership guard reads one ``dashboard_filters.dashboard_id``
+#: scalar and authorization reads one permission or role scalar. Those are
+#: identifier/permission reads, not cascade loads; a statement that loads
+#: dashboards *through* them is rejected by the ``dashboards`` table-set check.
+RETAINED_TABLES = frozenset(
+    {
+        "aggregated_data",
+        "dashboard_filter_values",
+        "graphs",
+        "ingestion_batch_members",
+        "ingestion_batches",
+        "processing_configs",
+        "processing_logs",
+    }
+)
 
 FK_DELETE_ACTIONS = {b"c": "CASCADE", b"n": "SET NULL", b"a": "NO ACTION", b"r": "RESTRICT"}
 
@@ -131,6 +170,57 @@ def _find(statements: list[str], needle: str) -> int:
         if lowered in statement.lower():
             return index
     raise AssertionError(f"{needle!r} not found in {statements}")
+
+
+#: ``FROM`` clause of a normalised statement, up to the next clause keyword.
+_FROM_CLAUSE = re.compile(
+    r"\bfrom\b(.*?)(?:\bwhere\b|\bgroup\b|\border\b|\blimit\b|\bfor\b|\bunion\b|$)"
+)
+#: A bare identifier: not a column reference (``dashboards.id``) and not the
+#: tail of one, so only relation names in the clause remain.
+_TABLE_TOKEN = re.compile(r"(?<![.\w])([a-z_][a-z0-9_]*)(?![\w.])")
+#: ``_Recorder`` sees the raw statement, so aliases still carry SQLAlchemy's
+#: ``_1`` suffix.
+_ALIAS_SUFFIX = re.compile(r"_\d+$")
+_CLAUSE_KEYWORDS = frozenset(
+    {
+        "and",
+        "as",
+        "cross",
+        "distinct",
+        "full",
+        "inner",
+        "join",
+        "lateral",
+        "left",
+        "natural",
+        "on",
+        "only",
+        "or",
+        "outer",
+        "right",
+        "using",
+    }
+)
+
+
+def _read_tables(statement: str) -> set[str]:
+    """Relation names a statement reads in its ``FROM`` clause, aliases removed.
+
+    The trace is raw SQL, so the table set is the only alias-proof way to say
+    which relations a statement touches. A substring match such as
+    ``" from dashboards"`` cannot see a comma-join (``FROM dashboards,
+    dashboard_filters``) or a reordered selectin rendering, which is how a
+    cascade load slipped past this contract once already.
+    """
+    match = _FROM_CLAUSE.search(" ".join(statement.lower().split()))
+    if match is None:
+        return set()
+    clause = match.group(1).replace(",", " ")
+    return {
+        _ALIAS_SUFFIX.sub("", token)
+        for token in _TABLE_TOKEN.findall(clause)
+    } - _CLAUSE_KEYWORDS
 
 
 async def _make_user(db, *, role: UserRole) -> User:
@@ -645,13 +735,22 @@ async def test_bounded_deletion_capture(
     ):
         assert not any(statement.startswith(forbidden) for statement in statements), statements
 
-    # AC01: zero aggregate/graph SELECTs after the advisory lock, and every
-    # `FROM dashboards` read is the scalar lock read or the cleanup layout read.
+    # AC01: no statement after the advisory lock reads the retained aggregate
+    # volume, and every statement that reads ``dashboards`` reads that table
+    # alone. The table set, not a substring, is the assertion: the filter delete
+    # used to emit ``FROM dashboards, dashboard_filters`` (the unit-of-work
+    # cascade load) and the baseline selectin rendering loaded dashboards through
+    # ``FROM filters AS filters_1 JOIN ... JOIN dashboards``; both pass a
+    # ``" from dashboards"`` check and neither is bounded.
     lock_index = _find(statements, "pg_advisory_xact_lock")
     after_lock = statements[lock_index + 1:]
-    assert not any(" from aggregated_data" in statement.lower() for statement in after_lock), after_lock
-    assert not any(" from graphs" in statement.lower() for statement in after_lock), after_lock
-    dashboard_reads = [s for s in after_lock if " from dashboards" in s.lower()]
+    selects = [statement for statement in after_lock if statement.lower().startswith("select")]
+    for statement in selects:
+        tables = _read_tables(statement)
+        assert not (tables & RETAINED_TABLES), statement
+        if "dashboards" in tables:
+            assert tables == {"dashboards"}, statement
+    dashboard_reads = [statement for statement in selects if "dashboards" in _read_tables(statement)]
     assert dashboard_reads, "expected the lock read and the cleanup layout read"
     for statement in dashboard_reads:
         lowered = statement.lower()
@@ -758,6 +857,241 @@ async def test_bounded_deletion_capture(
             ).all()
             assert sorted(str(member.id) for member in members) == member_ids
             assert all(str(member.batch_id) == str(batch_id) for member in members)
+
+
+async def _seed_delete_target(db, *, tag: str) -> dict:
+    """A dashboard rich in children, with a bound filter and a referenced layout.
+
+    The children matter: a cascade load of ``Filter.dashboards`` or
+    ``Layout.dashboards`` re-fires the dashboard's nested ``selectin``
+    relationships and materialises them, so their presence is what makes the
+    statement profile of a globals delete meaningful.
+    """
+    owner = await _make_user(db, role=UserRole.ADMIN)
+    suffix = uuid4().hex[:8]
+    now = datetime.now(UTC)
+    layout = Layout(name=f"{tag}-layout-{suffix}", definition={"grid": []})
+    filter_obj = Filter(
+        name=f"{tag}_filter_{suffix}", type=FilterType.SELECT, config={}
+    )
+    db.add_all([layout, filter_obj])
+    await db.flush()
+    dashboard = Dashboard(
+        name=f"{tag}-{suffix}",
+        created_by=owner.id,
+        config={"graph_types": ["bar"]},
+        layout_id=layout.id,
+    )
+    db.add(dashboard)
+    await db.flush()
+    graph = Graph(
+        id=uuid4(),
+        dashboard_id=dashboard.id,
+        name=f"{tag}-graph",
+        type=GraphType.BAR,
+        config={"title": tag},
+        dimensions=["category"],
+        metrics=["value"],
+    )
+    db.add(graph)
+    await db.flush()
+    db.add_all(
+        [
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"category": f"{tag}-{index}"},
+                metrics={"value": index},
+            )
+            for index in range(ROWS_PER_GRAPH)
+        ]
+    )
+    db.add(
+        ProcessingLog(
+            id=uuid4(),
+            dashboard_id=dashboard.id,
+            status=ProcessingStatus.COMPLETED,
+            message=f"{tag} deletion profile log",
+            started_at=now - timedelta(minutes=2),
+            finished_at=now - timedelta(minutes=1),
+        )
+    )
+    db.add(
+        DashboardFilterValue(
+            dashboard_id=dashboard.id, filter_name=f"{tag}-f", filter_value="v"
+        )
+    )
+    db.add(ProcessingConfig(dashboard_id=dashboard.id, settings={}))
+    db.add(
+        DashboardAccess(
+            user_id=owner.id,
+            dashboard_id=dashboard.id,
+            permission=DashboardPermission.ADMIN,
+        )
+    )
+    await db.execute(
+        insert(dashboard_filters).values(
+            dashboard_id=dashboard.id, filter_id=filter_obj.id
+        )
+    )
+    seeded = {
+        "owner_id": owner.id,
+        "dashboard_id": dashboard.id,
+        "filter_id": filter_obj.id,
+        "layout_id": layout.id,
+    }
+    await db.commit()
+    return seeded
+
+
+async def _cleanup_delete_target(maker, seeded: dict) -> None:
+    """Remove the seeded dashboard (cascading its children) and the globals."""
+    async with maker() as db:
+        await db.execute(
+            delete(Dashboard).where(Dashboard.id == seeded["dashboard_id"])
+        )
+        await db.execute(delete(Filter).where(Filter.id == seeded["filter_id"]))
+        await db.execute(delete(Layout).where(Layout.id == seeded["layout_id"]))
+        await db.execute(delete(User).where(User.id == seeded["owner_id"]))
+        await db.commit()
+
+
+async def _child_counts(maker, dashboard_id: UUID) -> dict[str, int]:
+    """Row counts per related table, read as scalars (no ORM relationship).
+
+    The counts use scalar ``COUNT(*)`` selects so the assertion itself cannot
+    load a relationship and mask what the delete did.
+    """
+    async with maker() as db:
+        async def count(model, column) -> int:
+            return int(
+                await db.scalar(
+                    select(func.count()).select_from(model).where(column == dashboard_id)
+                )
+                or 0
+            )
+
+        return {
+            "graphs": await count(Graph, Graph.dashboard_id),
+            "aggregated_data": await count(AggregatedData, AggregatedData.dashboard_id),
+            "processing_logs": await count(ProcessingLog, ProcessingLog.dashboard_id),
+            "dashboard_filter_values": await count(
+                DashboardFilterValue, DashboardFilterValue.dashboard_id
+            ),
+            "processing_configs": await count(
+                ProcessingConfig, ProcessingConfig.dashboard_id
+            ),
+            "dashboard_access": await count(DashboardAccess, DashboardAccess.dashboard_id),
+        }
+
+
+async def test_bound_filter_delete_has_no_cascade_load(
+    async_session_maker,
+) -> None:
+    """A bound filter delete is one Core statement; only the FK cascade acts."""
+    async with async_session_maker() as db:
+        seeded = await _seed_delete_target(db, tag="filter-profile")
+    try:
+        async with async_session_maker() as db:
+            connection = (await db.connection()).sync_connection
+            with _Recorder(connection) as recorder:
+                deleted = await FilterRepository().delete(seeded["filter_id"], db)
+            await db.commit()
+
+        assert deleted is True
+        # One statement: no entity read, no flush-time ``Filter.dashboards``
+        # load, and therefore none of the bound dashboard's retained volume.
+        assert len(recorder.sql) == 1, recorder.sql
+        assert recorder.sql[0].startswith(
+            "DELETE FROM filters WHERE filters.id ="
+        ), recorder.sql
+        assert not any(
+            _read_tables(statement) & RETAINED_TABLES for statement in recorder.sql
+        ), recorder.sql
+
+        async with async_session_maker() as db:
+            link_count = await db.scalar(
+                select(func.count())
+                .select_from(dashboard_filters)
+                .where(dashboard_filters.c.filter_id == seeded["filter_id"])
+            )
+            filter_count = await db.scalar(
+                select(func.count()).select_from(Filter).where(
+                    Filter.id == seeded["filter_id"]
+                )
+            )
+            dashboard_count = await db.scalar(
+                select(func.count()).select_from(Dashboard).where(
+                    Dashboard.id == seeded["dashboard_id"]
+                )
+            )
+        # The deployed ``dashboard_filters.filter_id -> filters.id ON DELETE
+        # CASCADE`` rule drops the link; the filter row is gone.
+        assert int(link_count or 0) == 0
+        assert int(filter_count or 0) == 0
+        # The dashboard and every child survive: nothing cascaded from the filter.
+        assert int(dashboard_count or 0) == 1
+        assert await _child_counts(async_session_maker, seeded["dashboard_id"]) == SEEDED_CHILD_COUNTS
+
+        async with async_session_maker() as db:
+            assert await FilterRepository().delete(seeded["filter_id"], db) is False
+            await db.commit()
+    finally:
+        await _cleanup_delete_target(async_session_maker, seeded)
+
+
+async def test_referenced_layout_delete_has_no_cascade_load(
+    async_session_maker,
+) -> None:
+    """A referenced layout delete is one Core statement; ``SET NULL`` keeps the row."""
+    async with async_session_maker() as db:
+        seeded = await _seed_delete_target(db, tag="layout-profile")
+    try:
+        async with async_session_maker() as db:
+            connection = (await db.connection()).sync_connection
+            with _Recorder(connection) as recorder:
+                deleted = await LayoutRepository().delete(seeded["layout_id"], db)
+            await db.commit()
+
+        assert deleted is True
+        # One statement: no entity read, no flush-time ``Layout.dashboards``
+        # load, and therefore none of the referencing dashboard's retained volume.
+        assert len(recorder.sql) == 1, recorder.sql
+        assert recorder.sql[0].startswith(
+            "DELETE FROM layouts WHERE layouts.id ="
+        ), recorder.sql
+        assert not any(
+            _read_tables(statement) & RETAINED_TABLES for statement in recorder.sql
+        ), recorder.sql
+
+        async with async_session_maker() as db:
+            layout_count = await db.scalar(
+                select(func.count()).select_from(Layout).where(
+                    Layout.id == seeded["layout_id"]
+                )
+            )
+            dashboard_count = await db.scalar(
+                select(func.count()).select_from(Dashboard).where(
+                    Dashboard.id == seeded["dashboard_id"]
+                )
+            )
+            layout_reference = await db.scalar(
+                select(Dashboard.layout_id).where(
+                    Dashboard.id == seeded["dashboard_id"]
+                )
+            )
+        # The deployed ``dashboards.layout_id -> layouts.id ON DELETE SET NULL``
+        # rule keeps the dashboard row and only clears the reference.
+        assert int(layout_count or 0) == 0
+        assert int(dashboard_count or 0) == 1
+        assert layout_reference is None
+        assert await _child_counts(async_session_maker, seeded["dashboard_id"]) == SEEDED_CHILD_COUNTS
+
+        async with async_session_maker() as db:
+            assert await LayoutRepository().delete(seeded["layout_id"], db) is False
+            await db.commit()
+    finally:
+        await _cleanup_delete_target(async_session_maker, seeded)
 
 
 async def test_early_cleanup_failure_is_atomic(
