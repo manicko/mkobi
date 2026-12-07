@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 import polars as pl
+from redis.exceptions import RedisError
 
 from mkobi.models.enums import (
     AggregationFunctionEnum,
@@ -542,34 +543,42 @@ class TestReconcilerLoop:
         self, status, sweep_recorder
     ):
         """Consecutive renewal failures: the sweep count still increments and the task lives."""
-        lease = ReconcilerLease(FakeAsyncRedis())
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client)
+        # Elect this replica before the failure is injected, so the case under
+        # test is renewal, not the initial acquisition.
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
 
         with patch.object(lease, "renew", new=AsyncMock(return_value=False)):
-            task = asyncio.create_task(
-                start_stale_processing_cleanup_task(
-                    interval_seconds=0,
-                    lease=lease,
-                    status=status,
-                    sleep=_instant_sleep,
+            # A failed renewal re-elects with ``SET NX``. Leaving that probe
+            # reachable lets this replica re-take its own key and legitimately
+            # republish ``HOLDER``, so waiting for ``UNPROTECTED`` would be a
+            # race rather than a fail-open proof. Make only the re-election
+            # unreachable: ``renew_or_reelect`` then takes its documented
+            # Redis-error branch and returns ``UNPROTECTED`` on every attempt.
+            with patch.object(
+                client,
+                "set",
+                new=AsyncMock(side_effect=RedisError("redis unavailable")),
+            ):
+                task = asyncio.create_task(
+                    start_stale_processing_cleanup_task(
+                        interval_seconds=0,
+                        lease=lease,
+                        status=status,
+                        sleep=_instant_sleep,
+                    )
                 )
-            )
-            try:
-                assert await self._run_until(lambda: len(sweep_recorder) >= 3)
-                assert len(sweep_recorder) >= 3, "sweep must keep running after renewal failure"
-                assert not task.done(), "renewal failure must not kill the loop"
-                # The renewal job publishes UNPROTECTED on every failed renewal,
-                # while the loop republishes the position it last resolved
-                # (HOLDER right after the initial acquire). A bare read after a
-                # fixed number of sweeps races that publish. With ``renew``
-                # pinned to False the position can never be HOLDER again, so
-                # waiting for the fail-open state converges deterministically
-                # instead of observing a stale HOLDER.
-                assert await self._run_until(
-                    lambda: status.lease_state == ReconcilerLeaseState.UNPROTECTED
-                ), "renewal failure must publish the fail-open state"
-                assert status.lease_state == ReconcilerLeaseState.UNPROTECTED
-            finally:
-                await self._stop(task)
+                try:
+                    assert await self._run_until(lambda: len(sweep_recorder) >= 3)
+                    assert len(sweep_recorder) >= 3, "sweep must keep running after renewal failure"
+                    assert not task.done(), "renewal failure must not kill the loop"
+                    assert await self._run_until(
+                        lambda: status.lease_state == ReconcilerLeaseState.UNPROTECTED
+                    ), "renewal failure must publish the fail-open state"
+                    assert status.lease_state == ReconcilerLeaseState.UNPROTECTED
+                finally:
+                    await self._stop(task)
 
     async def test_lost_lease_returns_to_election_and_stops_sweeping(
         self, status, sweep_recorder
