@@ -7,11 +7,10 @@ These functions handle CSV processing, status updates, and database operations.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple
-
 from uuid import UUID
 
 import polars as pl
@@ -19,21 +18,15 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mkobi.data.loaders.loader import CSVLoader
-from mkobi.data.loaders.validator import DataValidator
-from mkobi.data.processing.transformations import (
-    _add_computed_fields,
-    apply_transformations,
-    calculate_aggregations,
-)
 from mkobi.config import Settings, get_config
 from mkobi.core.reconciler_lease import ReconcilerLease, ReconcilerStatus
 from mkobi.core.task_queue import legacy_delivery_status, legacy_job_id
+from mkobi.data.loaders.loader import CSVLoader
 from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock, is_lock_timeout_error
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.db.session import get_session
-from mkobi.models.data import LoaderConfig, ProcessingConfig
+from mkobi.models.data import LoaderConfig
 from mkobi.models.enums import (
     ErrorCode,
     LeaseAcquisitionResult,
@@ -41,9 +34,20 @@ from mkobi.models.enums import (
     ReconcilerLeaseState,
     ReconcilerOperation,
 )
-
 from mkobi.services.file_cleanup import CleanupResult, cleanup_stale_temp_files
 from mkobi.utils.exceptions import AppException
+
+# Both helpers moved into ``workers/csv_preparation`` and are re-exported by
+# name here: ``tests/test_data_worker.py::TestValidateProcessingConfig`` and the
+# direct imports in ``tests/test_data_transformations.py`` still read them from
+# this module, and importing them keeps ``data_worker -> csv_preparation``
+# one-way.
+from mkobi.workers.csv_preparation import (
+    CsvValidationFailure,
+    _apply_post_aggregation_limit,  # noqa: F401
+    _validate_processing_config,  # noqa: F401
+    prepare_csv_frame,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -273,154 +277,6 @@ def _compose_completion_message(
         return prefix + _TRUNCATION_MARKER[:budget]
     keep = budget - len(_TRUNCATION_MARKER)
     return prefix + summary[:keep] + _TRUNCATION_MARKER
-
-
-def _validate_processing_config(config: ProcessingConfig) -> None:
-    """Validate ProcessingConfig fields before processing.
-
-    Checks for invalid values in config fields that would cause errors
-    during processing. Raises AppException with VALIDATION_ERROR code
-    if any invalid values are found.
-
-    Args:
-        config: ProcessingConfig to validate.
-
-    Raises:
-        AppException: If any config field contains invalid values.
-    """
-    # Validate aggregations
-    if config.aggregations:
-        for agg in config.aggregations:
-            column = getattr(agg, "column", None)
-            if not column:
-                raise AppException(
-                    code=ErrorCode.VALIDATION_ERROR,
-                    detail="Processing config has invalid aggregation: column name is missing or empty",
-                )
-            function = getattr(agg, "function", None)
-            if not function:
-                raise AppException(
-                    code=ErrorCode.VALIDATION_ERROR,
-                    detail="Processing config has invalid aggregation: function is missing or empty",
-                )
-
-    # Validate groupby for empty strings
-    if config.groupby:
-        if any(not col for col in config.groupby):
-            raise AppException(
-                code=ErrorCode.VALIDATION_ERROR,
-                detail="Processing config has empty groupby column name",
-            )
-
-    # Validate sort_by for empty strings
-    if config.sort_by:
-        if any(not col for col in config.sort_by):
-            raise AppException(
-                code=ErrorCode.VALIDATION_ERROR,
-                detail="Processing config has empty sort_by column name",
-            )
-
-    # Validate yoy_config required fields
-    if config.yoy_config:
-        year_col = getattr(config.yoy_config, "year_column", None)
-        value_col = getattr(config.yoy_config, "value_column", None)
-        if not year_col:
-            raise AppException(
-                code=ErrorCode.VALIDATION_ERROR,
-                detail="Processing config yoy_config missing required field: year_column",
-            )
-        if not value_col:
-            raise AppException(
-                code=ErrorCode.VALIDATION_ERROR,
-                detail="Processing config yoy_config missing required field: value_column",
-            )
-
-    # Validate share_config required fields
-    if config.share_config:
-        value_col = getattr(config.share_config, "value_column", None)
-        if not value_col:
-            raise AppException(
-                code=ErrorCode.VALIDATION_ERROR,
-                detail="Processing config share_config missing required field: value_column",
-            )
-
-    # Validate custom_metrics required fields
-    if config.custom_metrics:
-        for metric in config.custom_metrics:
-            name = getattr(metric, "name", None)
-            expr = getattr(metric, "expr", None)
-            if not name:
-                raise AppException(
-                    code=ErrorCode.VALIDATION_ERROR,
-                    detail="Processing config has invalid custom_metric: name is missing or empty",
-                )
-            if not expr:
-                raise AppException(
-                    code=ErrorCode.VALIDATION_ERROR,
-                    detail=f"Processing config has invalid custom_metric '{name}': expression is missing or empty",
-                )
-
-    # Validate metrics
-    if config.metrics:
-        for metric_dict in config.metrics:
-            if not all(str(k) and str(v) for k, v in metric_dict.items()):
-                raise AppException(
-                    code=ErrorCode.VALIDATION_ERROR,
-                    detail="Processing config has invalid metric: both name and type are required",
-                )
-
-
-def _apply_post_aggregation_limit(
-    df: pl.DataFrame,
-    sort_by: list[str] | None,
-    descending: bool,
-    limit: int | None,
-) -> pl.DataFrame:
-    """Apply the configured ordering and row limit to the aggregated frame.
-
-    The truncation point for ``limit`` is here -- **after** aggregation -- and
-    the frame it truncates is the frame this function is handed, i.e. the one
-    returned by ``calculate_aggregations`` (or by ``apply_transformations`` when
-    the configuration runs no aggregation, which is the same frame). It is
-    intentionally not applied inside ``apply_transformations``: a limit there
-    truncated the raw input rows before any ``sum``/``mean`` was computed, so a
-    configured ``limit: 3`` aggregated three rows instead of aggregating all
-    rows and keeping three groups (DP-008), and the stored value depended on the
-    CSV row order.
-
-    ``sort_by`` orders the frame the limit is taken from, so the sort and the
-    limit describe one operation -- "top N by this metric". Ordering by an
-    aggregate column (e.g. ``revenue_sum``) is the common case, and such a
-    column exists only after aggregation, which is why the sort belongs here and
-    not in ``apply_transformations``.
-
-    The truncation is **global across the frame**: ``limit`` is a frame-level
-    settings field, not a per-graph one. The frame is truncated once and the
-    per-graph ``AggregationService`` then aggregates the surviving rows. Making
-    it per-graph would require the limit to be applied inside the per-graph
-    loop, which is a different layer and a different setting shape.
-
-    Args:
-        df: The frame to order and truncate (aggregated, when aggregation ran).
-        sort_by: Columns to order by. When None the frame's existing order is
-            kept; a bare ``limit`` over an unordered grouped frame keeps N groups
-            but does not define which -- the aggregate of every row is still
-            correct, which is what DP-008 is about.
-        descending: Whether to order descending.
-        limit: Maximum number of rows to keep. When None the frame is unchanged.
-
-    Returns:
-        pl.DataFrame: The ordered, truncated frame.
-    """
-    if sort_by:
-        logger.debug(
-            "Post-aggregation sort by: %s (desc=%s)", sort_by, descending
-        )
-        df = df.sort(sort_by, descending=descending)
-    if limit:
-        logger.debug("Post-aggregation row limit: %s", limit)
-        df = df.head(limit)
-    return df
 
 
 async def _update_processing_log_status(
@@ -1045,241 +901,40 @@ async def _process_csv_file_async(
         session: AsyncSession,
     ) -> dict[str, Any]:
         """Execute all processing and DB operations within the main transaction."""
-        # Extract CSV parsing config from processing_config
-        csv_parse_config: dict[str, Any] = {}
-        column_types: dict[str, str] = {}
-        settings: dict[str, Any] | None = None
-
-        if processing_config_dict:
-            settings = processing_config_dict.get("settings", processing_config_dict)
-            if settings.get("separator"):
-                csv_parse_config["separator"] = settings["separator"]
-            if settings.get("encoding"):
-                csv_parse_config["encoding"] = settings["encoding"]
-            if settings.get("column_types"):
-                column_types = settings["column_types"]
-
-        # Load and process CSV (run in thread since Polars is sync).
         # The byte ceiling is taken from configuration, not a literal: the
         # loader's LoaderConfig defaults max_file_size to a hard-coded 100 MiB
         # that the environment cannot move, while Settings.max_file_size derives
         # that same number from UploadSettings.max_file_size_mb. Passing it here
-        # makes the configured value the one door to the ceiling.
+        # makes the configured value the one door to the ceiling, and building
+        # the loader here keeps ``get_config`` this module's patch seam while
+        # keeping ``CSVLoader`` genuinely used.
         loader = CSVLoader(
             config=LoaderConfig(max_file_size=get_config().max_file_size)
         )
-        df = await asyncio.to_thread(
-            loader.load_csv, file_path, csv_parse_config if csv_parse_config else None
-        )
-        logger.info("File loaded: %d rows, %d columns", df.shape[0], df.shape[1])
 
-        # Apply decimal separator transformation for float columns with comma decimal
-        if settings and settings.get("decimal_separator") == ",":
-            for col_name, col_type in column_types.items():
-                if col_type == "float" and col_name in df.columns:
-                    # Only apply if column is still a string (not already parsed as float)
-                    if df[col_name].dtype == pl.Utf8:
-                        df = df.with_columns(
-                            pl.col(col_name).str.replace(",", ".").cast(pl.Float64).alias(col_name)
-                        )
-                        logger.debug("Applied decimal separator transformation to column: %s", col_name)
-
-        # Apply column type casting from processing config. A declared cast is a
-        # contract with the operator: when it cannot be honoured the run fails
-        # with the offending column and declared type named in the detail rather
-        # than silently leaving the column uncast and storing mis-typed rows
-        # (DP-208). The detail names the field only and never carries file
-        # contents; the raw exception text stays in the operator log.
-        if column_types:
-            date_format = settings.get("date_format") if settings else None
-            for col_name, col_type in column_types.items():
-                if col_name not in df.columns:
-                    logger.error(
-                        "column_types key '%s' (declared type '%s') matches no loaded column",
-                        col_name,
-                        col_type,
-                    )
-                    raise AppException(
-                        code=ErrorCode.VALIDATION_ERROR,
-                        detail=(
-                            f"Declared column type names column '{col_name}' "
-                            f"(declared type '{col_type}') which is not present in the data"
-                        ),
-                    )
-                if col_type == "date" and not date_format:
-                    logger.error(
-                        "column '%s' declared as date but no date_format configured",
-                        col_name,
-                    )
-                    raise AppException(
-                        code=ErrorCode.VALIDATION_ERROR,
-                        detail=(
-                            f"Column '{col_name}' is declared as date but no "
-                            "date_format is configured; a date format is required"
-                        ),
-                    )
-                try:
-                    if col_type == "date":
-                        # Parse date string with explicit format
-                        df = df.with_columns(
-                            pl.col(col_name).str.strptime(pl.Date, date_format).alias(col_name)
-                        )
-                        logger.debug("Cast column '%s' to Date with format '%s'", col_name, date_format)
-                    elif col_type == "float":
-                        # Cast declared floats so the validator's float check can
-                        # become true. The decimal-separator block above casts to
-                        # the same target (``pl.Float64``).
-                        df = df.with_columns(pl.col(col_name).cast(pl.Float64))
-                    elif col_type == "int":
-                        df = df.with_columns(pl.col(col_name).cast(pl.Int64))
-                    elif col_type == "str":
-                        df = df.with_columns(pl.col(col_name).cast(pl.Utf8))
-                    elif col_type == "bool":
-                        df = df.with_columns(pl.col(col_name).cast(pl.Boolean))
-                except Exception as e:
-                    logger.error(
-                        "Failed to cast column '%s' to declared type %s: %s",
-                        col_name,
-                        col_type,
-                        e,
-                    )
-                    raise AppException(
-                        code=ErrorCode.VALIDATION_ERROR,
-                        detail=(
-                            f"Failed to cast column '{col_name}' to declared "
-                            f"type '{col_type}'"
-                        ),
-                    ) from e
-
-        # Apply column renames from processing config
-        if settings and settings.get("renames"):
-            rename_map = settings["renames"]
-            logger.debug("Applying column renames: %s", rename_map)
-            df = df.rename(rename_map)
-
-        # Validate loaded data using DataValidator, AFTER the frame is cast and
-        # renamed. Validating the pre-rename, pre-cast frame made the validator
-        # inspect a namespace the frame no longer had: a configured
-        # ``required_columns`` naming a post-rename name failed, and a
-        # ``column_types`` check inspected Utf8 columns that are Int64 by
-        # aggregation time. One namespace, one order.
-        loader_config = LoaderConfig(
-            # ``or []`` (not ``.get(k, [])``): the producer builds
-            # ``dict(config_response.settings)``, which emits EVERY declared
-            # field, so an unset ``required_columns`` arrives as a PRESENT key
-            # carrying ``None``. ``.get``'s default only applies to an ABSENT
-            # key, so it would return the present ``None`` and ``LoaderConfig``
-            # (``list[str]``, non-nullable) would reject the whole run (DP-101).
-            # Truthiness coerces present ``None``, absent key and ``[]`` alike.
-            required_columns=(settings.get("required_columns") or []) if settings else [],
-            column_types=column_types,
-        )
-        validator = DataValidator(config=loader_config)
-        validation_result = validator.validate(df)
-        if not validation_result.is_valid:
-            error_msg = f"Data validation failed: {'; '.join(validation_result.errors)}"
-            logger.error(error_msg)
+        # Preparation is persistence-free: loading, casting, renaming,
+        # validation, computed fields, transformations, aggregations and the
+        # post-aggregation limit all happen inside one unit that touches no
+        # session. The single write it does not perform -- the validation arm's
+        # FAILED row -- is orchestration's, and only that arm has ever written
+        # before raising. Catching the typed failure (and nothing else) keeps
+        # the write scoped to it, and re-raising the same object leaves plan
+        # 05's code and detail intact for the classifier below.
+        try:
+            prepared = await prepare_csv_frame(
+                file_path, processing_config_dict, loader=loader
+            )
+        except CsvValidationFailure as exc:
             await _update_processing_log_status(
                 task_id=task_id,
                 status=ProcessingStatus.FAILED,
-                message=error_msg,
+                message=exc.detail,
                 finished_at=datetime.now(UTC),
                 session=session,
                 error_code=ErrorCode.VALIDATION_ERROR.value,
             )
-            # Typed at the source so the failure keeps one domain code through
-            # the boundary classifier (DP-209); the detail stays the validator's
-            # safe, identifier-only summary.
-            raise AppException(code=ErrorCode.VALIDATION_ERROR, detail=error_msg)
-
-        # Apply computed fields from processing config
-        if settings and settings.get("computed_fields"):
-            computed_fields = settings["computed_fields"]
-            logger.debug("Applying computed fields: %s", computed_fields)
-            df = await asyncio.to_thread(
-                _add_computed_fields, df, computed_fields
-            )
-
-        # Apply processing config if provided
-        if processing_config_dict:
-            # The producer builds ``dict(config_response.settings)``, which emits
-            # EVERY declared field, so an unset nullable field arrives as a
-            # PRESENT key carrying ``None`` (the DP-101 ``dict(model)`` shape).
-            # ``ProcessingConfig`` declares ``descending`` as a non-nullable
-            # ``bool``, so a present ``None`` reaches it and is rejected. Drop
-            # the ``None``-valued keys and let each field's own declared default
-            # apply -- the same read-side coercion the LoaderConfig and metric_agg
-            # reads take, applied once at this boundary instead of per key.
-            config = ProcessingConfig(
-                **{
-                    key: value
-                    for key, value in processing_config_dict.items()
-                    if value is not None
-                }
-            )
-            _validate_processing_config(config)
-
-            # Apply transformations in thread. ``sort_by`` is NOT passed here:
-            # ordering and the row limit are post-aggregation concerns (DP-008),
-            # applied by _apply_post_aggregation_limit below. A configured sort
-            # key is commonly an aggregate column (e.g. ``revenue_sum``) that
-            # does not exist until calculate_aggregations has run, so sorting
-            # here would raise rather than order the limit's candidates.
-            df = await asyncio.to_thread(
-                apply_transformations,
-                df=df,
-                filters=config.filters,
-                groupby=config.groupby if not config.aggregations else None,
-            )
-
-            # Apply aggregations in thread
-            if (
-                config.aggregations
-                or config.yoy_config
-                or config.share_config
-                or config.custom_metrics
-            ):
-                # calculate_aggregations unpacks yoy_config/share_config with
-                # ``**`` and passes custom_metrics to _add_computed_fields, which
-                # reads each field as a mapping. Hand it the model_dump of the
-                # Pydantic models, not the models themselves: a ``**`` on a model
-                # raises ``TypeError`` and ``.get`` on a model raises
-                # ``AttributeError``. exclude_none keeps unset fields out of the
-                # configuration the receiving functions read. mypy cannot see
-                # this: the asyncio.to_thread boundary erases the argument types.
-                df = await asyncio.to_thread(
-                    calculate_aggregations,
-                    df=df,
-                    groupby=config.groupby,
-                    aggregations=config.aggregations,
-                    yoy_config=(
-                        config.yoy_config.model_dump(exclude_none=True)
-                        if config.yoy_config
-                        else None
-                    ),
-                    share_config=(
-                        config.share_config.model_dump(exclude_none=True)
-                        if config.share_config
-                        else None
-                    ),
-                    custom_metrics=(
-                        [
-                            metric.model_dump(exclude_none=True)
-                            for metric in config.custom_metrics
-                        ]
-                        if config.custom_metrics
-                        else None
-                    ),
-                )
-
-            # Truncate after aggregation, not before (DP-008).
-            df = await asyncio.to_thread(
-                _apply_post_aggregation_limit,
-                df,
-                config.sort_by,
-                config.descending,
-                config.limit,
-            )
+            raise
+        df = prepared.frame
 
         # Save aggregated data to database
         result_data = {
@@ -1307,13 +962,15 @@ async def _process_csv_file_async(
         # Update status to completed (within same transaction). The completion
         # sentence a client renders is preserved; any validation warnings are
         # appended after an explicit separator under the column's length cap.
+        # ``validation_summary`` is None exactly when the verdict carried no
+        # warnings, so the branch states "no warnings" one way only.
         completion_message = (
             f"Processing completed successfully: {stored_rows} rows processed"
         )
-        if validation_result.warnings:
+        if prepared.validation_summary is not None:
             completion_message = _compose_completion_message(
                 completion_message,
-                validator.get_validation_summary(validation_result),
+                prepared.validation_summary,
             )
         await _update_processing_log_status(
             task_id=task_id,
@@ -1385,7 +1042,12 @@ async def _process_csv_file_async(
             # ``finally``, and the original exception is re-raised below.
             error_msg = str(e)
             error_code = _map_processing_error_to_code(e)
-            logger.exception("Processing failed: task_id=%s, error=%s, code=%s", task_id, error_msg, error_code)
+            logger.exception(
+                "Processing failed: task_id=%s, error=%s, code=%s",
+                task_id,
+                error_msg,
+                error_code,
+            )
 
             # Deletion site 2 of 4 (failure/rollback, test path). The run did not
             # produce durable aggregates, so the scratch artefact is removed.
@@ -1529,7 +1191,12 @@ async def _process_csv_file_async(
             # ``finally``, and the original exception is re-raised below.
             error_msg = str(e)
             error_code = _map_processing_error_to_code(e)
-            logger.exception("Processing failed: task_id=%s, error=%s, code=%s", task_id, error_msg, error_code)
+            logger.exception(
+                "Processing failed: task_id=%s, error=%s, code=%s",
+                task_id,
+                error_msg,
+                error_code,
+            )
 
             # Deletion site 4 of 4 (failure/rollback, production path). The run
             # produced no durable aggregates, so the scratch artefact is removed.
@@ -1742,17 +1409,18 @@ async def _store_aggregates(
             preserved rather than silently mixed with an empty rebuild.
     """
     from mkobi.data.storage.manager import StorageManager
+    from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+    from mkobi.db.repositories.dashboard_filter_values_repo import (
+        DashboardFilterValuesRepository,
+    )
     from mkobi.models.enums import UploadMode
     from mkobi.models.graph import GraphRead
     from mkobi.services.aggregation_service import (
         AggregationService,
         _resolve_metric_agg,
     )
-    from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
-    from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
     from mkobi.services.effective_filters import resolve_effective_filters
     from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
-
 
     guard = ManagedDashboardGuard()
     dashboard = await guard.legacy_upload(dashboard_id, db_session)
@@ -2392,6 +2060,7 @@ async def start_stale_processing_cleanup_task(
         timeout_minutes,
     )
     from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
+
     managed_reconciler = IngestionBatchReconciler()
 
     def start_renewal_job() -> asyncio.Task[None]:

@@ -6,9 +6,9 @@ than prose so ordinary wording edits do not break them.
 * **Key classification.** ``ProcessingSettingsModel`` declares every accepted
   settings key. The dashboard guide and the processing API document those keys,
   and three of them -- ``loader``, ``date_column`` and ``timezone`` -- are
-  accepted compatibility keys the worker never reads. The tests fail when the
-  model gains an unclassified field, when a compatibility key gains a reader in
-  ``src/``, or when a document stops naming one as inert.
+  accepted compatibility keys the worker pipeline never reads. The tests fail
+  when the model gains an unclassified field, when a compatibility key gains a
+  reader in ``src/``, or when a document stops naming one as inert.
 * **Example validity.** Every JSON example in the two documents that carries a
   ``settings`` object must validate against ``ProcessingSettingsModel``, whose
   ``extra="forbid"`` boundary rejects a key the DTO does not declare. The
@@ -41,10 +41,16 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _GUIDE = _REPO_ROOT / "docs" / "11-guides" / "create-dashboard.md"
 _API_DOC = _REPO_ROOT / "docs" / "03-processing" / "processing-api.md"
 _SRC_ROOT = _REPO_ROOT / "src" / "mkobi"
-_WORKER = _SRC_ROOT / "workers" / "data_worker.py"
+# The worker pipeline. Reading the settings and building the config used to sit
+# inline in ``data_worker.py``; preparation now lives in its own module, so the
+# census scans both halves rather than pinning one file.
+_WORKER_MODULES = (
+    _SRC_ROOT / "workers" / "data_worker.py",
+    _SRC_ROOT / "workers" / "csv_preparation.py",
+)
 
-#: Keys ``data_worker`` reads out of the settings mapping (or the top level for
-#: ``metric_agg``).
+#: Keys the worker pipeline reads out of the settings mapping (or the top level
+#: for ``metric_agg``).
 WORKER_READ_KEYS: frozenset[str] = frozenset({
     "separator",
     "encoding",
@@ -153,15 +159,18 @@ def test_documented_processing_keys_are_the_ones_the_worker_reads() -> None:
     assert WORKER_READ_KEYS.isdisjoint(TRANSFORM_KEYS | COMPATIBILITY_KEYS)
     assert TRANSFORM_KEYS.isdisjoint(COMPATIBILITY_KEYS)
 
-    worker_text = _WORKER.read_text(encoding="utf-8")
+    worker_text = "".join(
+        path.read_text(encoding="utf-8") for path in _WORKER_MODULES
+    )
     for key in sorted(WORKER_READ_KEYS):
         assert _is_read(worker_text, key), (
-            f"{key!r} is documented as worker-read but data_worker never reads it"
+            f"{key!r} is documented as worker-read but the worker pipeline never "
+            "reads it"
         )
     for key in sorted(TRANSFORM_KEYS):
         assert re.search(rf"\bconfig\.{key}\b", worker_text), (
             f"{key!r} is documented as reached through ProcessingConfig but the "
-            "worker never reads ``config." + key + "``"
+            "worker pipeline never reads ``config." + key + "``"
         )
 
     src_text = _src_text()
