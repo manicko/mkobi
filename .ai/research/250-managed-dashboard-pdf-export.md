@@ -55,21 +55,22 @@ candidate width:
 - If even `N = 1` cannot clear the ceiling the chart is unreadable and the command refuses with the
   new readability reason (not `render_failed`).
 
-Derived N at the accepted width **1184** (content plan after the job-pixel cap):
+Derived N from the committed deterministic builder at the accepted width **1106** (content plan
+after the job-pixel cap). Ten families exceed the ceiling; only the 2-trace YTD comparison fits.
 
 | chart | ceiling px | derived N | compiled height px |
 |---|---|---|---|
-| G01 annual-brand-volume | 1031 | 36 | 1024 |
-| G02 annual-brand-share | 1031 | 37 | 1024 |
+| G01 annual-brand-volume | 1031 | 23 | 1029 |
+| G02 annual-brand-share | 1031 | 23 | 1029 |
 | G03 brand-year-comparison | 1085 | — (fits) | 370 |
-| G04 weekly-brand-comparison | 1085 | 37 | 1074 |
-| G05 duration-mix | 1031 | 30 | 1030 |
-| G06 ad-type-mix | 1031 | 30 | 1030 |
-| G07 distribution-mix | 1085 | 31 | 1060 |
-| G08 prime-mix | 1085 | 31 | 1060 |
-| G09 position-mix | 1085 | 31 | 1060 |
-| G10 channel-mix | 1085 | — (fits) | 400 |
-| G11 weekly-weight-scatter | 1085 | 31 labels | 999 |
+| G04 weekly-brand-comparison | 1085 | 23 | 1054 |
+| G05 duration-mix | 1031 | 18 | 1030 |
+| G06 ad-type-mix | 1031 | 18 | 1030 |
+| G07 distribution-mix | 1085 | 19 | 1080 |
+| G08 prime-mix | 1085 | 19 | 1080 |
+| G09 position-mix | 1085 | 19 | 1080 |
+| G10 channel-mix | 1085 | 19 | 1062 |
+| G11 weekly-weight-scatter | 1085 | 30 labels (209 points kept) | 999 |
 
 The resulting document is **12 pages** (title/context + 11 chart pages), inside the frozen 24-page
 cap. Every image is at or below its ceiling and every placed image clears the 9 pt floor.
@@ -87,31 +88,39 @@ dependency-free geometry leaf needed no change. Every test that pinned the old m
 
 | | |
 |---|---|
-| Committed fixture | `frontend/src/test/managedExportDenseCapture.json` |
-| SHA-256 | `0c1de5101a2a30d190f60e3ef655caa1b55590836eda2b4aed83332ad654c445` |
-| Artifact capture | `.ai/tmp/250/reconstructed-capture-209.json` (same bytes) |
-| Source | `controlled-upload.csv` SHA-256 `97192713…d80f82` |
-| Population | 209 brands / 233 weekly rows / 12 dates |
+| Committed fixture | `frontend/src/test/managedExportDenseCapture.ts` (deterministic builder, ~9 KB) |
+| Reconstruction source | `.ai/tmp/250/reconstructed-capture-209.json` |
+| Source SHA-256 | `0c1de5101a2a30d190f60e3ef655caa1b55590836eda2b4aed83332ad654c445` |
+| Source CSV SHA-256 | `97192713f2886691d9465f5780f93d5d37c99c92d7ada36ba8d35fefd9d80f82` |
+| Population | 209 brands / 233 weekly observations / 12 ISO weeks |
 
-Correction vs the Phase-1 serialization: `JSON.stringify` rewrote G05's in-memory `NaN` duration
-value to `null`; the committed capture and the artifact restore it from the comma-decimal segment
-(`Number("20,0".replace(",", "."))`), so G05 stays drawable. The pre-fix refusal is unaffected — it
-is decided before any render and holds for the remaining families as well.
+The 1.33 MB serialized capture is **not** committed: it was replaced by the builder, which reuses
+`managedExportRealFixture`'s real layout, scopes and chart definitions and rebuilds only the
+population (209 distinct long-named brands in presented order, 233 weekly observations across 12
+weeks with one repeated brand, and deterministic values). The raw measured capture stays in
+`.ai/tmp/250/` and is referenced here by SHA-256 as the reconstruction source. A JSON
+`NaN → null` round-trip of G05's comma-decimal duration remains corrected in that source, so G05 is
+drawable; the builder uses real numeric duration segments directly.
 
 ## 6. Artifact and inspection
 
-- Command: `npm --prefix frontend run fixture:pdf -- --capture .ai/tmp/250/reconstructed-capture-209.json --out .ai/tmp/250/managed-dense.pdf --expect .ai/tmp/250/managed-dense.expect.json` → `bytes=41378 pages=12`.
+- Command: `npm --prefix frontend run fixture:pdf -- --capture .ai/tmp/250/dense-builder-capture.json --out .ai/tmp/250/managed-dense.pdf --expect .ai/tmp/250/managed-dense.expect.json` → `bytes=41442 pages=12` (the builder capture is written to `.ai/tmp` from `denseManagedCapture()`; the measured reconstruction source is recorded in §5).
 - Inspector (`inspect-managed-dashboard-pdf.mjs`, run from the repo root because it resolves paths
-  from its cwd): `outcome=pass … bytes=41378 pdf_version=1.3 measured_pages=12 measured_box=1190.55x841.89 checks=9`.
+  from its cwd): `outcome=pass … bytes=41442 pdf_version=1.3 measured_pages=12 measured_box=1190.55x841.89 checks=9`.
 - Poppler 26 (scoop): `pdfinfo` → 12 pages, 1190.55 × 841.89 pt (A3), PDF 1.3. `pdffonts` →
   `BZZZZZ+Roboto-Medium` and `CZZZZZ+Roboto-Regular`, CID TrueType, embedded/subset/Unicode.
-  `pdftotext -raw` → 12 form feeds and all population notes present, e.g.
-  `… — Top 36 of 209 brands (173 not shown)`, `… — Top 30 of 209 brands (179 not shown)`,
-  `… — Labels for top 31 of 209 brands (178 unlabelled)`. `pdftoppm -png -r 72` → 12 pages at
-  1191 × 842 px.
+  `pdftotext -raw` → 12 form feeds and all ten population notes present, e.g.
+  `… — Top 23 of 209 brands (186 not shown)`, `… — Top 18 of 209 brands (191 not shown)`,
+  `… — Top 19 of 209 brands (190 not shown)`, `… — Labels for top 30 of 209 brands (179 unlabelled)`.
+  `pdftoppm -png -r 72` → 12 pages at 1191 × 842 px.
 
 Paths: `.ai/tmp/250/managed-dense.pdf`, `.ai/tmp/250/managed-dense.expect.json`,
 `.ai/tmp/250/managed-dense.txt`, `.ai/tmp/250/png/page-01..12.png`.
+
+The regression also pins the properties, not only the observation: for one legend family and one
+row family, N's compiled height clears the ceiling while N+1 does not; each retained `ChartResult`
+holds exactly N groups in the chart's original order with no pooled "Others"; and the labelled cloud
+keeps all 209 points while its caption bounds labels only.
 
 ## 7. Codex-owned remainder
 
@@ -124,8 +133,9 @@ writer-side proof from the reconstructed capture, not a live capture.
 
 Within the bounded set: `model/managedDashboardExport.ts`, `model/managedExportRenderPlan.ts`, the
 figure compilation seam (`ui/charts/managedChartConversion.ts`, `ui/charts/managedChartV2Figure.ts`),
-`frontend/scripts/generate-managed-pdf-fixture.mjs`, the new test, the committed fixture, this
-receipt and the task move.
+`frontend/scripts/generate-managed-pdf-fixture.mjs`, the new test, the deterministic fixture builder
+`frontend/src/test/managedExportDenseCapture.ts`, this receipt and the task move. The one-off
+serialized capture is **removed**; the builder replaces it and reuses `managedExportRealFixture`.
 
 Outside the set, touched only because the task requires it: `managedExportRenderPlan.test.ts` and
 `managedExportRenderPlan.repair.test.ts` (the taxonomy split's old-message assertions). The frozen
