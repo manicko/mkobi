@@ -459,6 +459,31 @@ class TestLogging:
             assert password not in message
 
 
+class TestTempPasswordLifetime:
+    """Read the credential through the workload's only expiry: its deadline.
+
+    The holder applies the configured window to a monotonic deadline and the
+    class exposes no revocation path, so the deadline is the whole lifetime. A
+    controllable clock makes the boundary observable without sleeping; the
+    expired-eventual and single-use cases are covered by
+    ``TestMissingExpiredAndForeignHandles`` and ``TestLocatorOnlyRedisContent``.
+    """
+
+    @pytest.mark.asyncio
+    async def test_readable_immediately_before_the_configured_deadline(self) -> None:
+        """One second short of the window the credential is still collectable."""
+        clock = _FakeClock()
+        store = TempPasswordStore(
+            LocatorRedis(), ttl_seconds=3600, holder=TempPasswordHolder(clock=clock)
+        )
+        token = "token_before_deadline"
+
+        assert await store.store(token, "BeforePass1") is True
+
+        clock.advance(3599)
+        assert await store.retrieve(token) == "BeforePass1"
+
+
 @pytest.mark.asyncio
 async def test_concurrent_claim_single_winner_real_redis() -> None:
     """The single-use guarantee observed against a real, authenticated server.

@@ -1744,14 +1744,12 @@ async def _store_aggregates(
     from mkobi.data.storage.manager import StorageManager
     from mkobi.models.enums import UploadMode
     from mkobi.models.graph import GraphRead
-    from mkobi.services.aggregation_service import (
-        AggregationService,
-        _resolve_metric_agg,
-    )
+    from mkobi.services.aggregation_service import AggregationService
     from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
     from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
     from mkobi.services.effective_filters import resolve_effective_filters
     from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
 
     guard = ManagedDashboardGuard()
     dashboard = await guard.legacy_upload(dashboard_id, db_session)
@@ -1825,18 +1823,18 @@ async def _store_aggregates(
     # ``or "sum"`` (not ``.get(k, "sum")``): dict(model) emits EVERY declared
     # field, so an unset metric_agg arrives as a PRESENT key carrying ``None``;
     # ``.get``'s default applies only to an ABSENT key, so a present ``None``
-    # would reach the normalizer as ``str(None).strip().lower()`` and raise
-    # (DP-101). Truthiness also normalizes an empty-string value.
+    # would reach the service resolver and raise (DP-101). Truthiness also
+    # normalizes an empty-string value.
     #
-    # The normalizer is the aggregation service's own module-level
-    # ``_resolve_metric_agg`` (the symbol the plan calls
-    # ``AggregationService._resolve_metric_agg``), not a second inline
-    # ``AggregationFunctionEnum(...)``: the measure keys derived below and the
-    # measure columns ``aggregate_for_dashboard`` writes must be spelled from one
-    # resolved enum, or the APPEND contract would compare against a vocabulary
-    # the writer never emits (DP-212, QLT-009).
-    raw_metric_agg = (processing_config_dict or {}).get("metric_agg") or "sum"
-    metric_agg = _resolve_metric_agg(raw_metric_agg)
+    # The stored value is handed to the service unchanged. The service's
+    # module-level ``_resolve_metric_agg`` is the single normalization point: it
+    # strips, case-folds and resolves the name against
+    # ``AggregationFunctionEnum``, and raises ``AppException`` with
+    # ``VALIDATION_ERROR`` for an unrecognised value. The worker therefore
+    # neither inspects the type nor constructs the enum here, so the measure keys
+    # derived below and the measure columns ``aggregate_for_dashboard`` writes
+    # are spelled from one resolved enum (DP-212, QLT-009).
+    metric_agg = (processing_config_dict or {}).get("metric_agg") or "sum"
 
     # Use AggregationService for per-chart GROUP BY aggregation
     agg_service = AggregationService()
