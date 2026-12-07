@@ -6,7 +6,7 @@ import time
 from collections.abc import AsyncIterable
 from datetime import date
 from uuid import UUID, uuid4
-from typing import cast
+from typing import BinaryIO, cast
 
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import raiseload
@@ -76,7 +76,7 @@ from mkobi.services.managed_dashboard_guard import (
     package_binding,
     package_data_state,
 )
-from mkobi.services.storage_budget import require_storage_headroom
+from mkobi.utils import staging_capacity
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
 
@@ -136,6 +136,83 @@ async def install_timeouts(db: AsyncSession, config: Settings) -> None:
             text("SELECT set_config(:name, :value, true)"),
             {"name": name, "value": f"{value * 1000}ms"},
         )
+
+
+# Size of one capacity-admitted member write block. The volume lock is held only
+# for the capacity decision, this block's write and the flush that hands the
+# bytes to the kernel -- never across a client read. The managed route reads in
+# 8 KiB chunks, so one admitted block amortises the cross-process lock over many
+# reads while keeping the worst-case overshoot far below a sane reserve.
+_MEMBER_CAPACITY_BLOCK_SIZE = 1024 * 1024
+
+
+def _member_upload_required_bytes(
+    declared_size: int | None, budget_bytes: int
+) -> int:
+    """Return the byte count the managed member preflight must reserve.
+
+    A declared size is the honest figure; it is clamped to ``budget_bytes`` so a
+    member the byte limits would refuse anyway never reserves more than it could
+    legally write. Without a declared size the derivable budget is the ceiling.
+    """
+    if declared_size is not None and declared_size >= 0:
+        return min(declared_size, budget_bytes)
+    return budget_bytes
+
+
+async def _preflight_member_capacity(
+    staging_root: str, required_bytes: int, reserve_bytes: int
+) -> None:
+    """Refuse a managed member the volume cannot hold before its partial exists.
+
+    The caller already holds the per-batch namespace mutex, so the volume lock
+    nests inside it (strict batch -> volume order). A refusal therefore leaves
+    nothing to clean up.
+    """
+    try:
+        async with staging_capacity.async_volume_lock(staging_root):
+            await staging_capacity.async_require_capacity(
+                staging_root, required_bytes, reserve_bytes
+            )
+    except staging_capacity.VolumeLockTimeout as busy:
+        logger.warning("Staging volume busy; refusing the managed member upload")
+        raise staging_capacity.storage_unavailable_error(
+            "the staging volume is busy with other writers"
+        ) from busy
+
+
+async def _write_admitted_member_block(
+    output: BinaryIO,
+    staging_root: str,
+    block: bytes,
+    reserve_bytes: int,
+) -> None:
+    """Admit, write and flush one bounded member block under the volume lock.
+
+    The per-batch namespace mutex is already held, so this acquisition is the
+    inner batch -> volume step. The lock never spans a client read: only the
+    capacity decision, this block's write and the flush that pushes it to the
+    kernel. The flush is what lets the next admission observe these bytes.
+    """
+    try:
+        async with staging_capacity.async_volume_lock(staging_root):
+            await staging_capacity.async_require_capacity(
+                staging_root, len(block), reserve_bytes
+            )
+            output.write(block)
+            output.flush()
+    except staging_capacity.VolumeLockTimeout as busy:
+        logger.warning("Staging volume busy; refusing the managed member block")
+        raise staging_capacity.storage_unavailable_error(
+            "the staging volume is busy with other writers"
+        ) from busy
+    except OSError as error:
+        if not staging_capacity.is_storage_exhausted(error):
+            raise
+        logger.warning("Staging volume exhausted mid-write", exc_info=True)
+        raise staging_capacity.storage_unavailable_error(
+            "the staging volume is out of space"
+        ) from error
 
 
 class IngestionBatchService(IIngestionBatchService):
@@ -468,16 +545,27 @@ class IngestionBatchService(IIngestionBatchService):
         chunks: AsyncIterable[bytes],
         content_type: str | None,
         db: AsyncSession,
+        declared_size: int | None = None,
     ) -> BatchStatus:
+        """Stream one managed member into its owned partial under the reserve.
+
+        ``declared_size`` is the multipart part's declared size when the route
+        could observe one. The preflight reserves ``min(declared size, remaining
+        batch budget)`` above the configured free-space reserve before the
+        partial exists; every bounded block is re-admitted under the volume lock
+        with the per-batch namespace mutex already held (strict batch -> volume
+        order). The partial is removed on every failure path, so a refusal never
+        leaves a retained artefact and the DB rollback/commit contract is
+        unchanged.
+        """
         batch = await self._batch(dashboard_id, batch_id, db)
         # Authorization above is resolved first, so an unauthorized caller is
         # refused before the capacity check can disclose the volume's headroom.
         # Starlette has already spooled the multipart body to TMPDIR by the time
-        # the route runs, so this guards admission into the batch staging area,
-        # not the multipart spool: a spool that fills its filesystem surfaces as
-        # ENOSPC mid-request until the ASGI request bound (plan 07) lands. A zero
-        # reserve always passes (test harness).
-        require_storage_headroom(self.config)
+        # the route runs, so the reserve below guards admission into the batch
+        # staging area, not the multipart spool: a spool that fills its
+        # filesystem surfaces as ENOSPC mid-request until the ASGI request bound
+        # (plan 07) lands. A zero reserve always passes (test harness).
         policy = admitted_execution_policy(batch, self.config)
         # The resolver already applied the version rule: a version 2 snapshot is
         # authoritative, a version 1 or NULL row took the live legacy minimum
@@ -512,9 +600,14 @@ class IngestionBatchService(IIngestionBatchService):
                 headers={"Retry-After": str(retry)} if retry else None,
             )
         staging = BatchStaging(self.config.upload.temp_dir, batch_id)
+        # The staging root is the shared volume every managed member writes to,
+        # so the reserve and the cross-process lock are keyed by it.
+        staging_root = self.config.upload.temp_dir
+        reserve_bytes = self.config.upload.data_volume_reserve_bytes
         while True:
             with staging.namespace_lock() as acquired:
                 if acquired:
+                    partial: str | None = None
                     try:
                         await self._batch(dashboard_id, batch_id, db)
                         require_transition(
@@ -523,9 +616,27 @@ class IngestionBatchService(IIngestionBatchService):
                         current = await self.repo.members(batch_id, db)
                         total = sum(m.compressed_bytes or 0 for m in current)
                         await db.commit()
+                        # The only derivable budget is the per-member bound and
+                        # what remains of the batch total; a declared size is
+                        # clamped to it so a refusal for the byte limits never
+                        # reserves more than the member could legally write.
+                        budget = min(
+                            member_compressed_limit,
+                            policy.max_total_compressed_bytes - total,
+                        )
+                        required = _member_upload_required_bytes(
+                            declared_size, max(0, budget)
+                        )
+                        # The per-batch mutex is held, so this is the inner
+                        # batch -> volume acquisition. A refusal here leaves no
+                        # partial behind.
+                        await _preflight_member_capacity(
+                            staging_root, required, reserve_bytes
+                        )
                         partial = reference + ".partial"
                         path = staging.create_parent(partial)
                         size = 0
+                        block = bytearray()
                         with path.open("xb") as output:
                             async with asyncio.timeout(
                                 max(0.001, deadline.timestamp() - time.time())
@@ -546,7 +657,23 @@ class IngestionBatchService(IIngestionBatchService):
                                             ErrorCode.FILE_TOO_LARGE,
                                             detail="Managed batch compressed input limit exceeded",
                                         )
-                                    output.write(chunk)
+                                    block.extend(chunk)
+                                    if len(block) >= _MEMBER_CAPACITY_BLOCK_SIZE:
+                                        await _write_admitted_member_block(
+                                            output,
+                                            staging_root,
+                                            bytes(block),
+                                            reserve_bytes,
+                                        )
+                                        block.clear()
+                                if block:
+                                    await _write_admitted_member_block(
+                                        output,
+                                        staging_root,
+                                        bytes(block),
+                                        reserve_bytes,
+                                    )
+                                    block.clear()
                         # ``validate_file`` now raises typed ``AppException``
                         # codes instead of the bare ``ValueError`` this arm used
                         # to translate. The managed refusal class stays
@@ -596,6 +723,17 @@ class IngestionBatchService(IIngestionBatchService):
                         )
                         await db.commit()
                     except BaseException:
+                        # Every failure path removes the in-flight partial, not
+                        # only the success path's rename. A cleanup fault never
+                        # masks the original failure or the DB rollback.
+                        if partial is not None:
+                            try:
+                                staging.remove(partial)
+                            except (OSError, AppException):
+                                logger.warning(
+                                    "Failed to remove managed member partial",
+                                    exc_info=True,
+                                )
                         await db.rollback()
                         raise
                     break

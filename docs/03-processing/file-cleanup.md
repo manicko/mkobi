@@ -357,22 +357,32 @@ guess presented as a bound.
 
 ### Upload admission holds a free-space reserve
 
-Admission is bounded even though reclamation is not. When `UPLOAD__MIN_FREE_BYTES`
-(`upload.min_free_bytes`) is positive, the legacy upload route refuses a file the staging
+Admission is bounded even though reclamation is not. When `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
+(`upload.data_volume_reserve_bytes`) is positive, every staging writer refuses work the
 volume cannot hold while leaving that reserve free:
 
-- the declared part length is checked before the staging partial is created, and a part
-  that carries no length is checked against the per-file ceiling instead;
-- while streaming, every 1 MiB block is re-checked and written while holding a
-  cross-process volume lock, so two concurrent uploads cannot both consume the reserve;
-- the refusal is the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem with a finite
-  `Retry-After`, and it leaves no partial file and no accepted row. A retry after space is
-  freed needs no manual repair.
+- the legacy upload route checks the declared part length before the staging
+  partial is created, and a part that carries no length is checked against the
+  per-file ceiling instead;
+- a managed member reserves `min(member limit, remaining batch total)` -- or its
+  declared part size when the route could observe one -- before its partial
+  exists, and re-admits every bounded block under the same lock;
+- the cross-process volume lock is taken for the capacity decision and the
+  bounded write only, and a managed member always takes it *inside* its per-batch
+  mutex (strict batch -> volume order), so two concurrent writers on the volume
+  cannot both consume the reserve;
+- a managed worker reserves the bounded intermediate footprint before preparing,
+  so an exhausted volume fails the batch with the same retryable code instead of
+  disturbing the previously published generation;
+- the refusal is the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem with a
+  finite `Retry-After`, and it leaves no retained partial (and, on the legacy
+  route, no accepted row). A retry after space is freed needs no manual repair.
 
-The per-file byte limit, the upload rate limit and the format checks are unchanged: the
-reserve is additive to them, and with the setting at `0` only the per-file ceiling and the
-raw available space bound an upload. This bounds *what admission may add*; the directory's
-own size is still unmanaged, which is why C06-04 remains the owner of a real ceiling.
+The per-file byte limit, the per-member and per-batch managed limits, the upload
+rate limit and the format checks are unchanged: the reserve is additive to them,
+and with the setting at `0` only those quotas and the raw available space bound
+a write. This bounds *what admission may add*; the directory's own size is still
+unmanaged, which is why C06-04 remains the owner of a real ceiling.
 
 ## Retired Helpers
 

@@ -80,14 +80,14 @@ def route_config(
 ) -> Iterator[SimpleNamespace]:
     """Point the route's config at the test staging root.
 
-    A case may set ``config.upload.min_free_bytes``; the route reads the field
+    A case may set ``config.upload.data_volume_reserve_bytes``; the route reads the field
     per request, so the value it holds is the reserve the next upload sees.
     """
     config = SimpleNamespace(
         max_file_size=MOCK_MAX_FILE_SIZE,
         upload=SimpleNamespace(
             max_file_size_mb=MOCK_MAX_FILE_SIZE // MIB,
-            min_free_bytes=0,
+            data_volume_reserve_bytes=0,
         ),
         upload_temp_dir=str(capacity_tree),
         rate_limiter_fail_closed=False,
@@ -238,7 +238,7 @@ class TestDeclaredSizeIsPreflighted:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """The reserve is additive: raw free space alone does not admit an upload."""
-        route_config.upload.min_free_bytes = 8 * MIB
+        route_config.upload.data_volume_reserve_bytes = 8 * MIB
         _patch_free_bytes(monkeypatch, 4 * MIB)
 
         response = await _post_upload(
@@ -448,7 +448,7 @@ class TestRecoveryAndValidWork:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """An active reserve does not disturb an upload that fits above it."""
-        route_config.upload.min_free_bytes = 1 * MIB
+        route_config.upload.data_volume_reserve_bytes = 1 * MIB
         _patch_free_bytes(monkeypatch, 64 * MIB)
 
         response = await _post_upload(
@@ -502,7 +502,7 @@ class TestConcurrentWriters:
 
         total = 2 * MIB
         reserve = 1 * MIB
-        route_config.upload.min_free_bytes = reserve
+        route_config.upload.data_volume_reserve_bytes = reserve
         _patch_free_from_tree(monkeypatch, capacity_tree, total)
 
         # One 512 KiB+ body fits the 1 MiB headroom; two cannot both fit it.

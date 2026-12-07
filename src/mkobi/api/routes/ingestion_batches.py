@@ -179,7 +179,13 @@ async def upload_member(
 
     try:
         return await service.upload_member(
-            dashboard_id, batch_id, member_id, chunks(), file.content_type, db
+            dashboard_id,
+            batch_id,
+            member_id,
+            chunks(),
+            file.content_type,
+            db,
+            declared_size=file.size,
         )
     finally:
         await file.close()

@@ -59,6 +59,7 @@ from mkobi.services.managed_dashboard_guard import (
     owned_name,
     package_data_state,
 )
+from mkobi.utils import staging_capacity
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
 
@@ -395,6 +396,32 @@ def rebuild_admission(
         raise corrupt from exc
 
 
+def _preflight_intermediate_capacity(
+    config: Settings, required_bytes: int
+) -> None:
+    """Refuse preparation the staging volume cannot hold above the reserve.
+
+    Runs from the preparation thread while the caller already holds the per-batch
+    namespace mutex, so the volume lock is the inner lock (strict batch ->
+    volume order). A refusal maps to the same retryable capacity problem every
+    staging writer raises; ``run_ingestion_batch`` then settles it as a
+    ``BatchFailure`` with that code and never touches the previously published
+    generation.
+    """
+    staging_root = config.upload.temp_dir
+    reserve_bytes = config.upload.data_volume_reserve_bytes
+    try:
+        with staging_capacity.volume_lock(staging_root):
+            staging_capacity.require_capacity(
+                staging_root, required_bytes, reserve_bytes
+            )
+    except staging_capacity.VolumeLockTimeout as busy:
+        logger.warning("Staging volume busy; refusing managed preparation")
+        raise staging_capacity.storage_unavailable_error(
+            "the staging volume is busy with other writers"
+        ) from busy
+
+
 async def run_ingestion_batch(
     batch_id: UUID,
     generation: int,
@@ -513,14 +540,38 @@ async def run_ingestion_batch(
                 with staging.namespace_lock() as acquired:
                     if acquired:
                         bridge(progress(None))
-                        return prepare_batch(
-                            admission,
-                            claim,
-                            staging,
-                            config.managed_batch,
-                            on_member_prepared=lambda member: bridge(progress(member)),
-                            check_cancelled=check_cancelled,
+                        # The intermediate footprint is bounded per batch, but
+                        # the volume is shared. Refuse before preparing when the
+                        # derivable intermediate ceiling cannot fit above the
+                        # reserve; the namespace mutex is already held, so the
+                        # volume lock nests inside it (batch -> volume).
+                        _preflight_intermediate_capacity(
+                            config, policy.max_intermediate_bytes
                         )
+                        try:
+                            return prepare_batch(
+                                admission,
+                                claim,
+                                staging,
+                                config.managed_batch,
+                                on_member_prepared=lambda member: bridge(
+                                    progress(member)
+                                ),
+                                check_cancelled=check_cancelled,
+                            )
+                        except OSError as error:
+                            # A backstop for exhaustion the preparation writer
+                            # surfaced without mapping it itself: answer the same
+                            # retryable capacity code instead of a generic fault.
+                            if not staging_capacity.is_storage_exhausted(error):
+                                raise
+                            logger.warning(
+                                "Staging volume exhausted during managed preparation",
+                                exc_info=True,
+                            )
+                            raise staging_capacity.storage_unavailable_error(
+                                "the staging volume is out of space"
+                            ) from error
                 cancelled.wait(0.05)
 
         # The one effective deadline above, deliberately not widened: the RQ

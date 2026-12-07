@@ -51,6 +51,7 @@ from mkobi.models.ingestion_batch import (
     bounded_header,
     effective_chunk_rows,
 )
+from mkobi.utils import staging_capacity
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException, ManagedExpandedLimitError
 
@@ -558,6 +559,13 @@ def _write_parts(
                     staging.remove(partial)
                     if budget.failure is not None:
                         raise budget.failure from exc
+                    if staging_capacity.is_storage_exhausted(exc):
+                        # The shared staging volume filled while this part was
+                        # written: answer the same retryable capacity code the
+                        # upload paths publish instead of a generic fault.
+                        raise staging_capacity.storage_unavailable_error(
+                            "the staging volume is out of space"
+                        ) from exc
                     if isinstance(exc, _PolarsPanicException):
                         raise AppException(
                             code=ErrorCode.INVALID_FILE_TYPE,
