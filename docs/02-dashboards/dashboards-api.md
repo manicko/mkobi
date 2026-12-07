@@ -124,7 +124,8 @@ declared field is published even when no graph groups on it. `conflicts` reports
 a field an operator must reconcile — `reason` is one of
 `filter_type_not_evaluable`, `conflicting_declarations`, `conflicting_bindings`
 (a blocking conflict publishes no control) or `duplicate_bindings` (advisory,
-nested under the renderable control) — and never fails the read. The field is
+reported alongside the renderable definition) — and never fails the read. The
+field is
 `null` for a package-bound dashboard, whose controls come from the managed
 package binding, and on the admin dashboard list. `config` is served unchanged:
 the projection is derived, never stored, and
