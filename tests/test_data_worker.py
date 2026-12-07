@@ -19,6 +19,8 @@ from mkobi.models.enums import (
 from mkobi.models.data import ProcessingConfig
 from mkobi.models.types import ProcessingSettingsModel
 from mkobi.core.reconciler_lease import (
+    HEARTBEAT_KEY,
+    HOLDER_KEY,
     LEASE_KEY,
     MAX_OPERATION_ERROR_CATEGORY_LENGTH,
     ReconcilerLease,
@@ -77,16 +79,36 @@ class FakeAsyncRedis:
 
     async def eval(self, script, numkeys, *args):
         self._check()
-        key, token = args[0], args[1]
-        current = self._data.get(key)
-        if current != token:
-            return 0
+        keys = args[:numkeys]
+        argv = args[numkeys:]
         if "DEL" in script:
-            del self._data[key]
-            self._ttls.pop(key, None)
+            # release: token-checked, then delete lease, holder and heartbeat.
+            if self._data.get(keys[0]) != argv[0]:
+                return 0
+            for key in keys:
+                self._data.pop(key, None)
+                self._ttls.pop(key, None)
             return 1
-        ttl = int(args[2])
-        self._ttls[key] = ttl
+        if "EXISTS" in script:
+            # renew: extend the lease, (re)bind the holder id (a token match
+            # proves ownership), and extend the heartbeat only when it already
+            # belongs to this replica.
+            lease_key, holder_key, heartbeat_key = keys
+            if self._data.get(lease_key) != argv[0]:
+                return 0
+            self._ttls[lease_key] = int(argv[1])
+            previous_owner = self._data.get(holder_key)
+            self._data[holder_key] = argv[2]
+            self._ttls[holder_key] = int(argv[1])
+            if previous_owner == argv[2] and heartbeat_key in self._data:
+                self._ttls[heartbeat_key] = int(argv[3])
+            return 1
+        # heartbeat: owner-checked write of the aggregate payload.
+        holder_key, heartbeat_key = keys
+        if self._data.get(holder_key) != argv[0]:
+            return 0
+        self._data[heartbeat_key] = argv[1]
+        self._ttls[heartbeat_key] = int(argv[2])
         return 1
 
     async def aclose(self) -> None:
@@ -880,6 +902,66 @@ class TestReconcilerLeaseOwnership:
         assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
         client.fail_mode = True
         assert await lease.release() is False
+
+    async def test_acquire_publishes_a_non_secret_holder_identity(self):
+        """Winning the lease publishes a holder id distinct from the token."""
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client, holder_id="replica-a")
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+
+        assert client._data[HOLDER_KEY] == "replica-a"
+        assert client._data[HOLDER_KEY] != client._data[LEASE_KEY]
+        # The holder id is not the credential: it cannot renew the lease.
+        intruder = ReconcilerLease(client, holder_id="replica-a")
+        intruder._token = client._data[HOLDER_KEY]
+        assert await intruder.renew() is False
+
+    async def test_publish_heartbeat_requires_current_ownership(self):
+        """Only the current holder can write the heartbeat, and release clears it."""
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client, holder_id="replica-a")
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+
+        status = ReconcilerStatus()
+        status.record_success(0)
+        assert await lease.publish_heartbeat(status) is True
+        assert HEARTBEAT_KEY in client._data
+        assert client._ttls[HEARTBEAT_KEY] == lease.ttl_seconds
+
+        # Ownership turns over: another replica now owns the holder key.
+        client._data[HOLDER_KEY] = "replica-b"
+        assert await lease.publish_heartbeat(status) is False
+
+    async def test_release_removes_holder_and_heartbeat_together(self):
+        """Release deletes the lease, the holder id and the heartbeat as one unit."""
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client, holder_id="replica-a")
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+        status = ReconcilerStatus()
+        status.record_success(0)
+        assert await lease.publish_heartbeat(status) is True
+
+        assert await lease.release() is True
+        assert LEASE_KEY not in client._data
+        assert HOLDER_KEY not in client._data
+        assert HEARTBEAT_KEY not in client._data
+
+    async def test_renew_extends_heartbeat_ttl_with_the_lease(self):
+        """Renewal keeps the heartbeat alive in lockstep with the lease."""
+        client = FakeAsyncRedis()
+        lease = ReconcilerLease(client, ttl_seconds=90, holder_id="replica-a")
+        assert await lease.acquire() == LeaseAcquisitionResult.ACQUIRED
+        status = ReconcilerStatus()
+        status.record_success(0)
+        assert await lease.publish_heartbeat(status) is True
+
+        client._ttls[LEASE_KEY] = 5
+        client._ttls[HOLDER_KEY] = 5
+        client._ttls[HEARTBEAT_KEY] = 5
+        assert await lease.renew() is True
+        assert client._ttls[LEASE_KEY] == 90
+        assert client._ttls[HOLDER_KEY] == 90
+        assert client._ttls[HEARTBEAT_KEY] == 90
 
 
 @pytest.mark.asyncio

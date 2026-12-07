@@ -8,6 +8,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -27,8 +28,10 @@ from mkobi.core.request_body_admission import RequestBodyAdmissionMiddleware
 from mkobi.core.security_headers import SecurityHeadersMiddleware
 from mkobi.core.reconciler_lease import (
     DEFAULT_LEASE_TTL_SECONDS,
+    ReconcilerHeartbeatRead,
     ReconcilerLease,
     ReconcilerStatus,
+    read_reconciler_heartbeat,
 )
 from mkobi.models.enums import (
     EnvironmentEnum,
@@ -252,6 +255,56 @@ async def lifespan(app: FastAPI) -> Any:
         if startup_failed:
             logger.critical("Startup failed after teardown; terminating the process")
             _terminate_process()
+
+
+def _build_reconciler_heartbeat_component(
+    read: ReconcilerHeartbeatRead,
+) -> dict[str, Any]:
+    """Shape the aggregate heartbeat for the detailed health body.
+
+    The aggregate is a deployment-wide signal read from Redis and bound to the
+    replica that currently owns the lease. It is published *beside* the local
+    per-replica ``stale_processing_reconciler`` component, never instead of it:
+    on a Redis outage the caller keeps its own replica diagnostics and this
+    component reports ``unavailable`` rather than fabricating a healthy state.
+
+    Args:
+        read: The ownership-bound heartbeat read.
+
+    Returns:
+        dict[str, Any]: The ``reconciler_heartbeat`` component.
+    """
+    age_seconds: float | None = None
+    if read.written_at is not None:
+        age_seconds = round(
+            (datetime.now(UTC) - read.written_at).total_seconds(), 3
+        )
+    return {
+        "status": read.state.value,
+        "holder_id": read.holder_id,
+        "written_at": (
+            read.written_at.isoformat() if read.written_at is not None else None
+        ),
+        "age_seconds": age_seconds,
+        "last_tick_at": (
+            read.last_tick_at.isoformat() if read.last_tick_at is not None else None
+        ),
+        "last_success_at": (
+            read.last_success_at.isoformat()
+            if read.last_success_at is not None
+            else None
+        ),
+        "operations": {
+            outcome.operation.value: {
+                "ok": outcome.ok,
+                "count": outcome.count,
+                "failed_count": outcome.failed_count,
+                "observed_at": outcome.observed_at.isoformat(),
+                "error_category": outcome.error_category,
+            }
+            for outcome in read.operations.values()
+        },
+    }
 
 
 def create_app() -> FastAPI:
@@ -496,6 +549,20 @@ def create_app() -> FastAPI:
                 "sweep_count": status_snapshot.sweep_count,
                 "unprotected_ticks": status_snapshot.unprotected_ticks,
             }
+
+        # Publish the deployment-wide aggregate heartbeat beside the local
+        # per-replica diagnostics above. It is read from Redis and bound to the
+        # replica that currently owns the lease, so every replica answers with the
+        # same current holder and a previous holder's record cannot look live.
+        # When Redis is unreachable the reader reports ``unavailable`` and the
+        # local ``stale_processing_reconciler`` component above is retained - the
+        # aggregate is never fabricated as healthy.
+        heartbeat_read = await read_reconciler_heartbeat(
+            get_async_redis_client()
+        )
+        components["reconciler_heartbeat"] = (
+            _build_reconciler_heartbeat_component(heartbeat_read)
+        )
 
         health_status["components"] = components
         return health_status

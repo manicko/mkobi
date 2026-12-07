@@ -131,6 +131,24 @@ class ReconcilerOperation(StrEnum):
     RECONCILE_MANAGED_BATCHES = "reconcile_managed_batches"
 
 
+class ReconcilerHeartbeatState(StrEnum):
+    """State of the holder-bound aggregate reconciler heartbeat.
+
+    The heartbeat is a short-TTL record written only by the current lease
+    holder. ``live`` means the record is bound to the replica that currently
+    owns the lease, so it may be read as the deployment-wide signal. ``stale``
+    means a record exists but belongs to a previous holder (or cannot be
+    trusted), so it must never be read as a live signal. ``unknown`` means no
+    record has been published yet and ``unavailable`` means Redis could not be
+    reached to read it.
+    """
+
+    LIVE = "live"
+    STALE = "stale"
+    UNKNOWN = "unknown"
+    UNAVAILABLE = "unavailable"
+
+
 class HealthStatus(StrEnum):
     """Health vocabulary for the /health and /health/detailed surface.
 

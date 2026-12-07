@@ -1673,6 +1673,34 @@ def _record_operation_outcome(
     )
 
 
+async def _publish_reconciler_heartbeat(
+    lease: ReconcilerLease | None,
+    status: ReconcilerStatus | None,
+    *,
+    holding: bool,
+) -> None:
+    """Publish the holder-bound aggregate heartbeat for this tick.
+
+    Only the current lease holder writes; a non-holder, or a loop running
+    without a snapshot, publishes nothing. The write is owner-checked inside the
+    lease, so an expired or previous holder cannot refresh it. A Redis failure is
+    contained here: observability must never break the sweep.
+
+    Args:
+        lease: The lease guarding the loop, or ``None``.
+        status: The shared snapshot to publish, or ``None``.
+        holding: Whether this replica currently owns the lease.
+    """
+    if lease is None or status is None or not holding:
+        return
+    try:
+        await lease.publish_heartbeat(status)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.warning("Could not publish reconciler heartbeat: %s", e)
+
+
 async def start_stale_processing_cleanup_task(
     interval_seconds: int = 300,  # Run every 5 minutes by default
     timeout_minutes: int = DEFAULT_STALE_PROCESSING_TIMEOUT_MINUTES,
@@ -1953,6 +1981,13 @@ async def start_stale_processing_cleanup_task(
                     )
                 pending_swept = 0
                 pending_failed = 0
+
+            # Publish the aggregate heartbeat under the held lease. It carries
+            # the same attempt/full-success separation as the local snapshot, so
+            # a partial tick advances the attempt time without looking like full
+            # success. Only the current holder writes; a non-holder publishes
+            # nothing.
+            await _publish_reconciler_heartbeat(lease, status, holding=holding)
         except asyncio.CancelledError:
             raise
         except Exception as e:

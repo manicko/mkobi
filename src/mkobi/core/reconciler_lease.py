@@ -16,16 +16,20 @@ those two must never share a branch.
 """
 
 import asyncio
+import json
 import logging
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
 
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
 
 from mkobi.models.enums import (
     LeaseAcquisitionResult,
+    ReconcilerHeartbeatState,
     ReconcilerLeaseState,
     ReconcilerOperation,
 )
@@ -35,6 +39,20 @@ logger = logging.getLogger(__name__)
 # Key every replica contends for. A single well-known name is enough - there is
 # only one reconciler in the application.
 LEASE_KEY = "mkobi:reconciler:stale_processing:lease"
+
+# Non-secret identity of the replica that currently owns ``LEASE_KEY``. It is
+# kept in lockstep with the lease (written when the lease is won, renewed with
+# the same TTL, deleted on release), so a reader can prove which replica's
+# heartbeat is current. Its value is a random UUID, never the lease token, so
+# publishing it discloses no credential: knowing it grants no ability to renew
+# or release the lease, which the private token alone authorises.
+HOLDER_KEY = "mkobi:reconciler:stale_processing:holder"
+
+# Short-TTL aggregate snapshot written only by the current holder. Its value is
+# JSON; its TTL is refreshed together with the lease so a dead holder's record
+# expires on its own. Because the write is owner-checked against ``HOLDER_KEY``,
+# an expired or previous holder cannot refresh it or make it look live.
+HEARTBEAT_KEY = "mkobi:reconciler:stale_processing:heartbeat"
 
 # Default lease lifetime. Kept comfortably below the reconciler interval so a
 # crashed holder is replaced within one tick and a stale holder whose lease has
@@ -48,20 +66,47 @@ DEFAULT_LEASE_TTL_SECONDS = 90
 ACQUIRE_TIMEOUT_SECONDS = 2.0
 RENEW_TIMEOUT_SECONDS = 2.0
 RELEASE_TIMEOUT_SECONDS = 2.0
+HEARTBEAT_WRITE_TIMEOUT_SECONDS = 2.0
+HEARTBEAT_READ_TIMEOUT_SECONDS = 2.0
 
 # Compare-and-renew and compare-and-delete run as one server-side script so no
 # other command can interleave between the token read and the write. A holder
 # whose lease lapsed and was re-acquired by another replica must not renew or
 # delete that replica's lease.
+#
+# The holder identity and heartbeat are kept in lockstep with the lease by the
+# same scripts:
+#   * ``renew`` extends the lease and (re)binds the holder id to this replica -
+#     a successful token check proves ownership - and extends the heartbeat TTL
+#     only when the record already belongs to this replica, so a previous
+#     holder's record is never kept alive by the new owner.
+#   * ``release`` deletes the lease, the holder id and the heartbeat together,
+#     but only when this replica's token still owns the lease.
+#   * ``heartbeat`` writes the aggregate snapshot only when this replica's
+#     holder id is still the current owner, so an old holder can never refresh
+#     it.
 _LEASE_SCRIPTS: dict[str, str] = {
     "renew": (
         "if redis.call('GET', KEYS[1]) == ARGV[1] then "
-        "return redis.call('EXPIRE', KEYS[1], ARGV[2]) "
+        "redis.call('EXPIRE', KEYS[1], ARGV[2]) "
+        "local owner = redis.call('GET', KEYS[2]) "
+        "redis.call('SET', KEYS[2], ARGV[3], 'EX', ARGV[2]) "
+        "if owner == ARGV[3] and redis.call('EXISTS', KEYS[3]) == 1 then "
+        "redis.call('EXPIRE', KEYS[3], ARGV[4]) "
+        "end "
+        "return 1 "
         "else return 0 end"
     ),
     "release": (
         "if redis.call('GET', KEYS[1]) == ARGV[1] then "
-        "return redis.call('DEL', KEYS[1]) "
+        "redis.call('DEL', KEYS[1], KEYS[2], KEYS[3]) "
+        "return 1 "
+        "else return 0 end"
+    ),
+    "heartbeat": (
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+        "redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3]) "
+        "return 1 "
         "else return 0 end"
     ),
 }
@@ -245,6 +290,203 @@ class ReconcilerStatus:
         self.lease_error_category = None
 
 
+@dataclass(frozen=True)
+class ReconcilerHeartbeatRead:
+    """Decoded, ownership-bound aggregate reconciler heartbeat.
+
+    ``state`` is the only field a caller must branch on. When it is not
+    :attr:`ReconcilerHeartbeatState.LIVE` the timing fields are ``None`` (or, for
+    ``unknown``, carry no snapshot at all), so a previous holder's record can
+    never be read as a live signal even though its bytes may still exist in
+    Redis.
+    """
+
+    state: ReconcilerHeartbeatState
+    holder_id: str | None = None
+    written_at: datetime | None = None
+    last_tick_at: datetime | None = None
+    last_success_at: datetime | None = None
+    operations: dict[ReconcilerOperation, OperationOutcome] = field(
+        default_factory=dict
+    )
+
+
+def _isoformat(value: datetime | None) -> str | None:
+    """Return an ISO-8601 string for a timestamp, or ``None``."""
+    return value.isoformat() if value is not None else None
+
+
+def _parse_optional_datetime(value: Any) -> datetime | None:
+    """Parse an ISO-8601 timestamp from decoded heartbeat JSON, or ``None``."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _serialize_heartbeat(
+    holder_id: str,
+    status: ReconcilerStatus,
+    written_at: datetime,
+) -> str:
+    """Serialize the bounded aggregate snapshot written by the current holder.
+
+    Only safe, bounded data is retained: the non-secret holder id, the attempt
+    and full-success timestamps, and each operation's outcome (name, ok flag,
+    counts, tick time and - on failure - a value-free error category). Exception
+    text is never included.
+    """
+    payload = {
+        "holder_id": holder_id,
+        "written_at": written_at.isoformat(),
+        "last_tick_at": _isoformat(status.last_tick_at),
+        "last_success_at": _isoformat(status.last_success_at),
+        "operations": {
+            outcome.operation.value: {
+                "ok": outcome.ok,
+                "count": outcome.count,
+                "failed_count": outcome.failed_count,
+                "observed_at": outcome.observed_at.isoformat(),
+                "error_category": outcome.error_category,
+            }
+            for outcome in status.operations.values()
+        },
+    }
+    return json.dumps(payload, separators=(",", ":"))
+
+
+def _decode_operations(
+    raw_operations: Any,
+) -> dict[ReconcilerOperation, OperationOutcome]:
+    """Decode per-operation outcomes from heartbeat JSON, dropping bad entries.
+
+    An unknown operation name or a malformed entry is skipped rather than
+    failing the whole read: the aggregate is an observability signal and must
+    stay readable even if one entry was written by an older/newer build.
+    """
+    operations: dict[ReconcilerOperation, OperationOutcome] = {}
+    if not isinstance(raw_operations, dict):
+        return operations
+    for name, raw in raw_operations.items():
+        try:
+            operation = ReconcilerOperation(name)
+            if not isinstance(raw, dict):
+                continue
+            operations[operation] = OperationOutcome(
+                operation=operation,
+                ok=bool(raw.get("ok", False)),
+                count=int(raw.get("count", 0)),
+                failed_count=int(raw.get("failed_count", 0)),
+                observed_at=datetime.fromisoformat(str(raw["observed_at"])),
+                error_category=_bound_error_category(raw.get("error_category")),
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return operations
+
+
+async def _read_owner_and_payload(
+    client: aioredis.Redis,
+) -> tuple[Any, Any]:
+    """Read the current owner id and the raw heartbeat payload."""
+    owner = await client.get(HOLDER_KEY)
+    payload = await client.get(HEARTBEAT_KEY)
+    return owner, payload
+
+
+def _decode_text(value: Any) -> str | None:
+    """Decode a Redis value that may arrive as ``bytes`` or ``str``."""
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        return value.decode()
+    return str(value)
+
+
+async def read_reconciler_heartbeat(
+    client: aioredis.Redis,
+) -> ReconcilerHeartbeatRead:
+    """Read the aggregate heartbeat and bind it to the current lease owner.
+
+    The heartbeat is only reported ``live`` when the record's ``holder_id``
+    equals the current ``HOLDER_KEY``. That binding is what makes an expired or
+    previous holder unable to look live: when ownership turns over, the new
+    holder overwrites ``HOLDER_KEY`` and the old record no longer matches. A
+    missing owner or record is ``unknown``; a mismatched, unreadable or
+    owner-less record is ``stale``; an unreachable Redis is ``unavailable`` so
+    the caller can retain its own replica diagnostics rather than fabricate a
+    healthy aggregate.
+
+    Args:
+        client: The process-wide shared async Redis client.
+
+    Returns:
+        ReconcilerHeartbeatRead: The decoded, ownership-bound heartbeat.
+    """
+    try:
+        owner_raw, payload_raw = await asyncio.wait_for(
+            _read_owner_and_payload(client),
+            timeout=HEARTBEAT_READ_TIMEOUT_SECONDS,
+        )
+    except (RedisError, OSError, TimeoutError):
+        return ReconcilerHeartbeatRead(
+            state=ReconcilerHeartbeatState.UNAVAILABLE
+        )
+    except Exception as e:
+        # A health probe must never fail the endpoint. Anything else the client
+        # raises (e.g. a misconfigured client object) is reported as unavailable.
+        logger.warning("Reconciler heartbeat read failed: %s", e)
+        return ReconcilerHeartbeatRead(
+            state=ReconcilerHeartbeatState.UNAVAILABLE
+        )
+
+    owner = _decode_text(owner_raw)
+    payload = _decode_text(payload_raw)
+
+    if payload is None:
+        # No record yet: a fresh holder that has not ticked, or no holder at all.
+        return ReconcilerHeartbeatRead(
+            state=ReconcilerHeartbeatState.UNKNOWN, holder_id=owner
+        )
+    if owner is None:
+        # A record exists but no replica currently owns the lease: it is a
+        # previous holder's data and must not look live.
+        return ReconcilerHeartbeatRead(state=ReconcilerHeartbeatState.STALE)
+
+    try:
+        data = json.loads(payload)
+    except (TypeError, ValueError):
+        return ReconcilerHeartbeatRead(
+            state=ReconcilerHeartbeatState.STALE, holder_id=owner
+        )
+    if not isinstance(data, dict):
+        return ReconcilerHeartbeatRead(
+            state=ReconcilerHeartbeatState.STALE, holder_id=owner
+        )
+    if data.get("holder_id") != owner:
+        # Ownership turned over: the record belongs to a previous holder.
+        return ReconcilerHeartbeatRead(
+            state=ReconcilerHeartbeatState.STALE, holder_id=owner
+        )
+
+    written_at = _parse_optional_datetime(data.get("written_at"))
+    if written_at is None:
+        return ReconcilerHeartbeatRead(
+            state=ReconcilerHeartbeatState.STALE, holder_id=owner
+        )
+
+    return ReconcilerHeartbeatRead(
+        state=ReconcilerHeartbeatState.LIVE,
+        holder_id=owner,
+        written_at=written_at,
+        last_tick_at=_parse_optional_datetime(data.get("last_tick_at")),
+        last_success_at=_parse_optional_datetime(data.get("last_success_at")),
+        operations=_decode_operations(data.get("operations")),
+    )
+
+
 class ReconcilerLease:
     """Exclusive, TTL-bounded lease guarding a single reconciler replica.
 
@@ -263,10 +505,39 @@ class ReconcilerLease:
         self,
         client: aioredis.Redis,
         ttl_seconds: int = DEFAULT_LEASE_TTL_SECONDS,
+        holder_id: str | None = None,
     ) -> None:
         self._client = client
         self._ttl_seconds = ttl_seconds
+        # The heartbeat shares the lease TTL and is refreshed with it, so a dead
+        # holder's record expires on the same schedule as its lease.
+        self._heartbeat_ttl_seconds = ttl_seconds
         self._token: str | None = None
+        # A non-secret, per-instance identity published beside the lease so a
+        # reader can prove whose heartbeat is current. It is never the token and
+        # cannot renew or release the lease; the token alone authorises that.
+        self._holder_id = holder_id or uuid4().hex
+
+    async def _bind_holder_identity(self) -> None:
+        """Publish this replica's non-secret holder id in lockstep with the lease.
+
+        Called only after the lease ``SET NX`` has been won. A failure here does
+        not change the acquisition result: the lease is already held and the
+        sweep proceeds, but the heartbeat stays unbound (reported ``unknown``)
+        until a later renewal, rather than fabricating a live aggregate.
+        """
+        try:
+            await asyncio.wait_for(
+                self._client.set(
+                    HOLDER_KEY, self._holder_id, ex=self._ttl_seconds
+                ),
+                timeout=ACQUIRE_TIMEOUT_SECONDS,
+            )
+        except (RedisError, OSError, TimeoutError):
+            logger.warning(
+                "Could not publish reconciler holder identity; the aggregate "
+                "heartbeat will stay unbound until the next renewal"
+            )
 
     async def acquire(self) -> LeaseAcquisitionResult:
         """Try to take the lease for this replica.
@@ -290,6 +561,7 @@ class ReconcilerLease:
             return LeaseAcquisitionResult.UNREACHABLE
         if acquired:
             self._token = token
+            await self._bind_holder_identity()
             return LeaseAcquisitionResult.ACQUIRED
         self._token = None
         return LeaseAcquisitionResult.NOT_ACQUIRED
@@ -333,6 +605,7 @@ class ReconcilerLease:
             return ReconcilerLeaseState.UNPROTECTED
         if acquired:
             self._token = token
+            await self._bind_holder_identity()
             return ReconcilerLeaseState.HOLDER
 
         # NX lost because the key exists. Probe whether it is still ours.
@@ -365,10 +638,14 @@ class ReconcilerLease:
             result = await asyncio.wait_for(
                 self._client.eval(
                     _LEASE_SCRIPTS["renew"],
-                    1,
+                    3,
                     LEASE_KEY,
+                    HOLDER_KEY,
+                    HEARTBEAT_KEY,
                     self._token,
                     str(self._ttl_seconds),
+                    self._holder_id,
+                    str(self._heartbeat_ttl_seconds),
                 ),
                 timeout=RENEW_TIMEOUT_SECONDS,
             )
@@ -393,9 +670,51 @@ class ReconcilerLease:
         try:
             result = await asyncio.wait_for(
                 self._client.eval(
-                    _LEASE_SCRIPTS["release"], 1, LEASE_KEY, token
+                    _LEASE_SCRIPTS["release"],
+                    3,
+                    LEASE_KEY,
+                    HOLDER_KEY,
+                    HEARTBEAT_KEY,
+                    token,
                 ),
                 timeout=RELEASE_TIMEOUT_SECONDS,
+            )
+        except (RedisError, OSError, TimeoutError):
+            return False
+        return int(result) == 1
+
+    async def publish_heartbeat(self, status: ReconcilerStatus) -> bool:
+        """Publish the aggregate heartbeat, only while holding the lease.
+
+        The write is owner-checked server-side against ``HOLDER_KEY``: a replica
+        that no longer owns the lease (its holder id was replaced by the new
+        holder) writes nothing, so an expired or previous holder cannot refresh
+        the record or make it look live. Best-effort: any Redis failure returns
+        ``False`` and never raises into the reconciler loop.
+
+        Args:
+            status: The shared snapshot to serialize.
+
+        Returns:
+            bool: True when the owner-checked write succeeded.
+        """
+        if self._token is None:
+            return False
+        payload = _serialize_heartbeat(
+            self._holder_id, status, datetime.now(UTC)
+        )
+        try:
+            result = await asyncio.wait_for(
+                self._client.eval(
+                    _LEASE_SCRIPTS["heartbeat"],
+                    2,
+                    HOLDER_KEY,
+                    HEARTBEAT_KEY,
+                    self._holder_id,
+                    payload,
+                    str(self._heartbeat_ttl_seconds),
+                ),
+                timeout=HEARTBEAT_WRITE_TIMEOUT_SECONDS,
             )
         except (RedisError, OSError, TimeoutError):
             return False
@@ -405,6 +724,11 @@ class ReconcilerLease:
     def is_holder(self) -> bool:
         """Whether this replica currently holds the lease token."""
         return self._token is not None
+
+    @property
+    def holder_id(self) -> str:
+        """This replica's non-secret holder identity (never the lease token)."""
+        return self._holder_id
 
     @property
     def ttl_seconds(self) -> int:
