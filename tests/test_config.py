@@ -3443,13 +3443,21 @@ class TestEdgeLogStreamAndSizeBound:
         script = (
             self._docker_dir() / "nginx" / "entrypoint-render.sh"
         ).read_text(encoding="utf-8")
-        # The only envsubst invocation is the explicit-list form.
-        assert "envsubst '${NGINX_CLIENT_MAX_BODY_SIZE}'" in script
+        placeholders = (
+            "${NGINX_CLIENT_MAX_BODY_SIZE}",
+            "${NGINX_TLS_CERTIFICATE}",
+            "${NGINX_TLS_CERTIFICATE_KEY}",
+            "${NGINX_PUBLIC_HOST}",
+        )
+        # The only envsubst invocation is the explicit-list form and it must name
+        # every declared placeholder (OPS-019 adds the TLS and public-host ones).
+        assert "envsubst '" in script
         for line in script.splitlines():
             if "envsubst" not in line or line.strip().startswith("#"):
                 continue
             assert "envsubst '" in line, line
-            assert "${NGINX_CLIENT_MAX_BODY_SIZE}" in line, line
+            for placeholder in placeholders:
+                assert placeholder in line, (line, placeholder)
 
     def test_access_log_format_redacts_the_query_string(self) -> None:
         """AZ-14: a ``log_format`` exists, is attached, and logs ``$uri`` only.
@@ -3457,20 +3465,27 @@ class TestEdgeLogStreamAndSizeBound:
         Intentionally source-text: the log format's effect is only observable in a
         running nginx. ``$request_uri`` carries the query string, where a
         ``filters=`` payload can hold user-supplied filter values. The format must
-        use ``$uri`` (path only) and must not use ``$request_uri`` anywhere.
+        use ``$uri`` (path only) and must not use ``$request_uri``. The
+        ``$request_uri`` prohibition is scoped to the ``log_format`` body:
+        ``$request_uri`` is legitimate in the plaintext HTTP->HTTPS redirect
+        (OPS-019) because it preserves the original path and query for the
+        client, and a redirect target never enters the access log.
         """
         text = self._template_text()
         assert "log_format" in text
         # Attached to the access log by name.
         assert "access_log /dev/stdout mkobi_redacted;" in text
-        # The format logs the path only, and names no query-bearing variable in
-        # any active directive. Comment lines are allowed to name the forbidden
-        # variable while explaining the rule.
+        # The format logs the path only, and its body names no query-bearing
+        # variable. ``$uri`` (via the redaction map) is present; ``$request_uri``
+        # is not.
         assert "$uri" in text
-        for line in text.splitlines():
-            if line.strip().startswith("#"):
-                continue
-            assert "$request_uri" not in line, line
+        format_body = re.search(
+            r"log_format\s+mkobi_redacted\s+(?P<body>.*?);", text, re.DOTALL
+        )
+        assert format_body is not None
+        body = format_body.group("body")
+        assert "$loggable_uri" in body
+        assert "$request_uri" not in body, body
         for line in text.splitlines():
             if "access_log" not in line or line.strip().startswith("#"):
                 continue
