@@ -114,6 +114,64 @@ describe('resolveMeasureColumns', () => {
     expect(resolveMeasureColumns(graph)).toEqual(['b'])
   })
 
+  it('honours config.y as the single selected measure on a legacy payload', () => {
+    // CHT-012: `GraphConfigDict.y` documents a measure fallback that nothing
+    // read. It is honoured on the legacy path only, and it is a single column.
+    const graph = makeGraph({
+      data: [{ category: 'A', total: 5 }],
+      dimensions: ['category'],
+      config: { x: 'category', y: ' total ' },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['total'])
+    expect(classifyGraph(graph)).toBe(GraphRenderState.RENDERED)
+  })
+
+  it('prefers a configured metric observed on the rows over config.y', () => {
+    // The chain order: observed configured metrics, then `config.y`, then the
+    // literal `y`. A configured metric the rows carry always wins.
+    const graph = makeGraph({
+      data: [{ revenue: 5, total: 7 }],
+      config: { metrics: ['revenue'], y: 'total' },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['revenue'])
+  })
+
+  it('ignores config.y when the served measure metadata resolves', () => {
+    // A graph with served measures is untouched by the legacy fallback, even
+    // when the operator also filled in `config.y`.
+    const graph = makeGraph({
+      data: [{ a: 1, b: 2, total: 3 }],
+      metrics: ['a', 'b'],
+      config: { metrics: ['b'], y: 'total' },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['b', 'a'])
+  })
+
+  it('keeps an absent config.y as the gap diagnostic instead of falling through to y', () => {
+    // Neither the configured metrics nor `config.y` is on the rows. The named
+    // column is the diagnostic, so the chart reports a named gap rather than
+    // silently reading the unrelated literal `y` column.
+    const graph = makeGraph({
+      data: [{ category: 'A', y: 7 }],
+      dimensions: ['category'],
+      config: { x: 'category', y: 'total' },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['total'])
+    expect(classifyGraph(graph)).toBe(GraphRenderState.MEASURE_ABSENT)
+    expect(hasAbsentMeasure(graph)).toBe(true)
+  })
+
+  it('ignores a blank or non-string config.y on a legacy payload', () => {
+    // `config.y` is user-supplied input: only a non-blank string names a column.
+    const blank = makeGraph({ data: [{ y: 5 }], config: { y: '   ' } })
+    expect(resolveMeasureColumns(blank)).toEqual(['y'])
+    const nonString = makeGraph({
+      data: [{ y: 5 }],
+      config: { y: 42 as unknown as string },
+    })
+    expect(resolveMeasureColumns(nonString)).toEqual(['y'])
+  })
+
   it('falls back to the literal y on a legacy payload when no configured metric is observed', () => {
     const graph = makeGraph({
       data: [{ y: 5 }],

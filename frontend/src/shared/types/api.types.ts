@@ -250,11 +250,17 @@ export interface GraphDataWithConfig {
    * `x`, `color` and `metrics` here are the operator's PRE-ALIAS
    * input, and they resolve only when they appear among the served `dimensions` /
    * `metrics` lists. `orientation` and `barmode` are read directly.
+   *
+   * `y` is the documented legacy single-measure fallback
+   * (``GraphConfigDict.y``): it is consulted only on a graph without served
+   * measure metadata, after the configured metrics observed on the rows and
+   * before the literal `y` column.
    */
   config?: {
     x?: string
     color?: string
     metrics?: string[]
+    y?: string | null
     orientation?: string
     barmode?: BarmodeEnum
   }

@@ -73,10 +73,27 @@ export const ABSENT_CELL_MARKER = '—'
 /**
  * The literal axis key a legacy flat payload falls back to.
  *
- * A payload that carries no measure metadata and no observed configured metric
- * is the pre-contract shape, where the measure column was simply named `y`.
+ * A payload that carries no measure metadata, no observed configured metric and
+ * no configured `config.y` column is the pre-contract shape, where the measure
+ * column was simply named `y`.
  */
 const LEGACY_MEASURE_COLUMN = 'y'
+
+/**
+ * Reads the documented legacy `config.y` fallback defensively.
+ *
+ * `config` is user-supplied, so the value is narrowed at runtime instead of
+ * trusted: only a non-blank string names a column, and surrounding whitespace is
+ * not part of the name. The member is declared on the server contract
+ * (`GraphConfigDict.y`) and mirrors the generated schema; the legacy chain is
+ * its only reader.
+ */
+function readConfiguredLegacyMeasure(config: GraphDataWithConfig['config']): string | undefined {
+  const value: unknown = config?.y
+  if (typeof value !== 'string') return undefined
+  const column = value.trim()
+  return column.length === 0 ? undefined : column
+}
 
 /**
  * Resolves an operator-configured dimension name against the served names.
@@ -129,10 +146,14 @@ function isObservedColumn(records: GraphDataWithConfig['data'], column: string):
  * position, so no two traces can share a name.
  *
  * A legacy flat payload without measure metadata falls back to the configured
- * metrics observed on the rows, then to the literal `y` when it is observed. A
- * configured metric that is absent from every row is kept as the gap diagnostic
- * when no supported fallback resolves, so the chart reports a named gap instead
- * of claiming it has no rows.
+ * metrics observed on the rows, then to the documented `config.y` column, then
+ * to the literal `y` when it is observed. `config.y` names a single measure and
+ * is honoured only at that point, so a graph whose served measures or observed
+ * configured metrics already resolve never consults it. A configured column
+ * that is absent from every row — including `config.y` itself — is kept as the
+ * gap diagnostic when no supported fallback resolves, so the chart reports a
+ * named gap instead of claiming it has no rows or silently reading another
+ * column.
  */
 export function resolveMeasureColumns(graph: GraphDataWithConfig): string[] {
   const configured = graph.config?.metrics ?? []
@@ -152,6 +173,13 @@ export function resolveMeasureColumns(graph: GraphDataWithConfig): string[] {
     if (isObservedColumn(graph.data, column)) addOnce(columns, seen, column)
   }
   if (columns.length > 0) return columns
+
+  // The legacy single-measure fallback sits exactly here: after the configured
+  // metrics that the rows actually carry and before the literal `y`. A column
+  // the operator named but the rows do not carry stays the selection, so the gap
+  // diagnostic names that column rather than falling through to `y`.
+  const configuredLegacy = readConfiguredLegacyMeasure(graph.config)
+  if (configuredLegacy !== undefined) return [configuredLegacy]
 
   if (isObservedColumn(graph.data, LEGACY_MEASURE_COLUMN)) {
     addOnce(columns, seen, LEGACY_MEASURE_COLUMN)
