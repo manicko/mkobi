@@ -232,10 +232,15 @@ async def _handle_login(
 
     logger.info("Login successful", extra={"email": email})
 
-    # Create refresh token and set as httpOnly cookie
+    # Create refresh token and set as httpOnly cookie. The refresh token shares
+    # the exact origin the service already fixed for the access token; the
+    # route never reads the clock for the family origin, so a withdrawal marker
+    # cannot land between the two mints and leave the refresh token usable.
     user = token_data["user"]
+    session_started_at = int(token_data["session_started_at"])
     refresh_token = create_refresh_token(
-        data={"sub": str(user.id), "email": user.email, "role": user.role}
+        data={"sub": str(user.id), "email": user.email, "role": user.role},
+        session_started_at=session_started_at,
     )
     set_secure_cookie(
         response=response,

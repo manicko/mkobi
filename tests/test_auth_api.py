@@ -1206,10 +1206,10 @@ class TestAbsoluteSessionLifetime:
         assert payload is not None
         return payload
 
-    async def test_login_mints_an_origin_on_both_tokens(
+    async def test_login_mints_one_origin_for_both_tokens(
         self, async_client: AsyncClient, test_user: dict
     ) -> None:
-        """Initial login opens the family through the factory default."""
+        """Login reads the clock once; both tokens carry that single origin."""
         response = await async_client.post(
             "/auth/login",
             json={"email": test_user["email"], "password": "TestPass123!"},
@@ -1218,10 +1218,74 @@ class TestAbsoluteSessionLifetime:
         access = decode_token(response.json()["access_token"])
         assert access is not None
         refresh = self._refresh_payload(_extract_refresh_token(response))
-        assert isinstance(access[SESSION_STARTED_AT_CLAIM], int)
-        assert isinstance(refresh[SESSION_STARTED_AT_CLAIM], int)
-        assert access[SESSION_STARTED_AT_CLAIM] == access["iat"]
-        assert refresh[SESSION_STARTED_AT_CLAIM] == refresh["iat"]
+        access_origin = access[SESSION_STARTED_AT_CLAIM]
+        refresh_origin = refresh[SESSION_STARTED_AT_CLAIM]
+        assert isinstance(access_origin, int)
+        assert access_origin == refresh_origin
+        assert access["iat"] >= access_origin
+        assert refresh["iat"] >= refresh_origin
+
+    async def test_withdrawal_between_login_mints_withdraws_both_tokens(
+        self, async_client: AsyncClient, test_user: dict, monkeypatch
+    ) -> None:
+        """A marker written between the two mints cannot spare the refresh token."""
+        from mkobi.api.routes import auth as auth_routes
+
+        base = security.current_time_millis()
+        self._freeze(monkeypatch, base)
+        app = async_client._transport.app  # type: ignore[attr-defined]
+        marker_key = f"user_tokens_revoked:{test_user['id']}"
+        captured: dict[str, int] = {}
+        real_create_refresh_token = auth_routes.create_refresh_token
+
+        def _mint_after_withdrawal(
+            data,
+            *,
+            session_started_at=None,
+            absolute_expiry=None,
+            **kwargs,
+        ):
+            # The marker lands strictly between the access mint (inside
+            # AuthService) and this refresh mint.
+            captured["origin"] = session_started_at
+            app.state.mock_redis._data[marker_key] = str(base)
+            return real_create_refresh_token(
+                data,
+                session_started_at=session_started_at,
+                absolute_expiry=absolute_expiry,
+            )
+
+        monkeypatch.setattr(
+            "mkobi.api.routes.auth.create_refresh_token",
+            _mint_after_withdrawal,
+        )
+        response = await async_client.post(
+            "/auth/login",
+            json={"email": test_user["email"], "password": "TestPass123!"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        access = decode_token(response.json()["access_token"])
+        assert access is not None
+        refresh_token = _extract_refresh_token(response)
+        refresh = self._refresh_payload(refresh_token)
+        assert access[SESSION_STARTED_AT_CLAIM] == base
+        assert refresh[SESSION_STARTED_AT_CLAIM] == base
+        assert captured["origin"] == base
+
+        refused_access = await async_client.get(
+            "/auth/me",
+            headers={
+                "Authorization": f"Bearer {response.json()['access_token']}"
+            },
+        )
+        assert refused_access.status_code == status.HTTP_401_UNAUTHORIZED
+        assert refused_access.json()["code"] == "TOKEN_REVOKED"
+
+        refused_refresh = await async_client.post(
+            "/auth/refresh", cookies={COOKIE_NAME: refresh_token}
+        )
+        assert refused_refresh.status_code == status.HTTP_401_UNAUTHORIZED
+        assert refused_refresh.json()["code"] == "TOKEN_REVOKED"
 
     async def test_three_rotations_keep_one_origin_and_shrink_the_window(
         self, async_client: AsyncClient, test_user: dict, monkeypatch

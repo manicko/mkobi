@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mkobi.core import security
 from mkobi.core.logging_config import get_logger
 from mkobi.core.security import (
     create_access_token,
@@ -273,15 +274,22 @@ class AuthService(IAuthService):
 
         logger.info("User successfully authenticated", extra={"email": email})
         user_read = cast(UserRead, UserRead.model_validate(user_obj))
-        # The token factory mints the signed session origin itself, defaulting
-        # to the issuance time. Initial login therefore opens a new session
-        # family without any timestamp threading at this call site.
+        # A login opens exactly one session family, so the origin is read once
+        # here and shared by the access token minted below and the refresh token
+        # minted by the route. Reading it twice could place the refresh origin
+        # after a withdrawal marker that the access token precedes. The module
+        # attribute is read at call time so the one clock seam stays patchable.
+        session_started_at = security.current_time_millis()
         return {
-            "access_token": create_access_token({
-                "user_id": str(user_obj.id),
-                "email": email,
-                "role": user_obj.role,
-            }),
+            "access_token": create_access_token(
+                {
+                    "user_id": str(user_obj.id),
+                    "email": email,
+                    "role": user_obj.role,
+                },
+                session_started_at=session_started_at,
+            ),
+            "session_started_at": session_started_at,
             "token_type": "bearer",
             "user": user_read,
         }
