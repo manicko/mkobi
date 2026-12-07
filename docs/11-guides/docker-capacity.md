@@ -195,6 +195,15 @@ database container start. The development override does not redeclare the
 command, so the PG 19 development database inherits the same ceiling; the
 standalone test stack runs the same `100 / 3` values from its own image.
 
+The production coordinate is read back, not assumed: the CI job
+`ci-postgresql18-parity` starts the production PostgreSQL 18 digest with this
+same command on a disposable tmpfs cluster and asserts the running server
+reports `max_connections=100` and `superuser_reserved_connections=3` before it
+runs migrations. The PostgreSQL 19 suite remains the primary gate; the parity
+lane is evidence for the production ceiling, not a second suite. See
+[Testing → PostgreSQL 18 production-parity
+lane](../06-backend/testing.md#postgresql-18-production-parity-lane).
+
 The deployable budget in `.ai/tools/verify_deployment_config.py`
 (`ConnectionBudget`) is additive and uses declared counts only:
 

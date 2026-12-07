@@ -794,6 +794,14 @@ PostgreSQL 18 on `postgres_data`**; the dev selection lives only in
 - **Driver:** `asyncpg 0.32.0` is the first release that advertises PostgreSQL
   support *"9.5 to 19"* (0.31.0 states *"9.5 to 18"*). It was qualified against
   the PG 18 cluster first, then against 19.
+- **Production-parity evidence:** the `ci-postgresql18-parity` job runs the
+  Alembic chain and a bounded asyncpg smoke against the **production** digest
+  (`postgres:18-bookworm@sha256:3725f4e2…`) with `max_connections=100` and
+  `superuser_reserved_connections=3`, on a disposable tmpfs cluster. The primary
+  suite still runs on PostgreSQL 19. The lane changes no pin: `asyncpg` stays at
+  the `uv.lock` resolution, and changing the driver or image pin remains gated on
+  plan 09's scoped smoke. See [Testing → PostgreSQL 18 production-parity
+  lane](../06-backend/testing.md#postgresql-18-production-parity-lane).
 - **Volume (F1 guard):** the dev `db` mounts **`postgres19_data`**
   (`mkobi_postgres19_data`) at `/var/lib/postgresql`; PostgreSQL 19 stores its
   cluster at the version-scoped `/var/lib/postgresql/19/docker`. Reusing the old

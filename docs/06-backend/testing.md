@@ -597,6 +597,82 @@ for every module:
   opt-in offline release run below does. See
   [Installed release acceptance is explicit](#installed-release-acceptance-is-explicit).
 
+## PostgreSQL 18 production-parity lane
+
+The suite and every `test-*` target run on the PostgreSQL 19 test stack. The
+production database coordinate is graded separately by `ci-postgresql18-parity`,
+which uses `docker/docker-compose.parity.yml`:
+
+- The database image is the **production digest**,
+  `postgres:18-bookworm@sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650`,
+  with the production `command` (`max_connections=100`,
+  `superuser_reserved_connections=3`) and the production init scripts.
+- Its cluster is a **tmpfs mount**, not a named volume. The lane cannot reuse
+  `postgres_data`, `test_postgres19_data` or any other existing volume, and the
+  teardown leaves no data behind.
+- The job reads both settings back from the running server, proves the server is
+  the 18 major, runs `alembic upgrade head` with the same command as the
+  production `migrate` service, and then connects with the **locked** asyncpg
+  driver to run a basic query and read `alembic_version`.
+- It does not start the application or publish a port; the migration carrier
+  reaches the database over the project's private network.
+
+Run the same lane locally (it builds the `test` stage as the migration carrier,
+because that stage installs the frozen lock):
+
+```bash
+# 1. Start the disposable PostgreSQL 18 cluster and wait for healthy.
+docker compose -p mkobi-pg18-parity -f docker/docker-compose.parity.yml \
+  up -d --wait --wait-timeout 120 parity-db
+
+# 2. Read the two ceiling values from the server.
+docker compose -p mkobi-pg18-parity -f docker/docker-compose.parity.yml \
+  exec -T parity-db psql -U postgres -d bidb -tAc "SHOW max_connections"
+docker compose -p mkobi-pg18-parity -f docker/docker-compose.parity.yml \
+  exec -T parity-db psql -U postgres -d bidb -tAc "SHOW superuser_reserved_connections"
+
+# 3. Apply the Alembic chain, then run the locked asyncpg smoke.
+docker compose -p mkobi-pg18-parity -f docker/docker-compose.parity.yml \
+  run --rm --no-deps parity-migrate
+docker compose -p mkobi-pg18-parity -f docker/docker-compose.parity.yml \
+  run --rm --no-deps -T parity-migrate python - <<'PY'
+import asyncio
+import os
+
+import asyncpg
+
+
+async def main() -> None:
+    connection = await asyncpg.connect(
+        host=os.environ["DATABASE__HOST"],
+        port=int(os.environ["DATABASE__PORT"]),
+        user=os.environ["DATABASE__USER"],
+        password=os.environ["DATABASE__PASSWORD"],
+        database=os.environ["DATABASE__DBNAME"],
+        timeout=15,
+    )
+    try:
+        revision = await connection.fetchval("SELECT version_num FROM alembic_version")
+        print(f"asyncpg {asyncpg.__version__} alembic={revision}")
+        assert await connection.fetchval("SHOW max_connections") == "100"
+        assert revision
+    finally:
+        await connection.close()
+
+
+asyncio.run(main())
+PY
+
+# 4. Remove containers, network and the tmpfs cluster.
+docker compose -p mkobi-pg18-parity -f docker/docker-compose.parity.yml \
+  down -v --remove-orphans
+```
+
+The lane is evidence, not a second suite: it changes no test selection, no
+coverage floor and no image pin. `asyncpg` stays at the `uv.lock` resolution
+(0.32.0), and changing the asyncpg or image pin remains gated on the scoped
+smoke in plan 09.
+
 ## Coverage Areas
 
 | Area          | Description                                              |

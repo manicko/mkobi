@@ -8,8 +8,11 @@
 #
 # Task 234 appended a third job (`ci-config`) for the configuration and contract
 # lanes. A fourth job (`ci-deployable-images`) builds and smokes the two
-# deployable Dockerfile targets. The original job names and triggers are stable
-# branch-protection handles and must not change.
+# deployable Dockerfile targets. A fifth job (`ci-postgresql18-parity`) runs the
+# Alembic chain and a bounded asyncpg smoke against the production PostgreSQL 18
+# image on a disposable tmpfs cluster (TST-003); it does not replace the PG 19
+# suite. The original job names and triggers are stable branch-protection handles
+# and must not change.
 name: ci
 
 on:
@@ -183,6 +186,137 @@ jobs:
         run: |
           docker compose -p mkobi-test -f docker/docker-compose.test.yml \
             down -v --remove-orphans || true
+
+  # TST-003: production-parity database lane. The primary suite above runs on
+  # PostgreSQL 19. This job grades the production PostgreSQL 18 coordinate (the
+  # same digest docker/docker-compose.yml resolves) with its declared server
+  # settings, the Alembic chain and the locked asyncpg driver. The cluster is a
+  # tmpfs mount, so no named volume exists to reuse or migrate. Neither the
+  # asyncpg pin nor any image pin is changed here: a pin change stays gated on
+  # plan 09's scoped smoke.
+  ci-postgresql18-parity:
+    name: ci-postgresql18-parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # Distinct from `mkobi` and `mkobi-test`, so this job cannot touch either.
+      PARITY_PROJECT: mkobi-pg18-parity
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify the Docker toolchain and the parity definition
+        run: |
+          set -euo pipefail
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+          docker compose -p "${PARITY_PROJECT}" \
+            -f docker/docker-compose.parity.yml config --quiet
+
+      - name: Pull the pinned production PostgreSQL image
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml pull parity-db
+
+      - name: Build the pinned migration carrier
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml build parity-migrate
+
+      - name: Start PostgreSQL 18 with the production settings
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml
+          up --detach --wait --wait-timeout 120 parity-db
+
+      # The server, not the compose file, is the evidence: read both values from
+      # the running cluster and prove the major version is 18.
+      - name: Assert the production server settings
+        run: |
+          set -euo pipefail
+          compose() {
+            docker compose -p "${PARITY_PROJECT}" \
+              -f docker/docker-compose.parity.yml "$@"
+          }
+          setting() {
+            compose exec -T parity-db \
+              psql -U postgres -d bidb -tAc "SHOW $1" | tr -d '[:space:]'
+          }
+          server_version_num="$(setting server_version_num)"
+          max_connections="$(setting max_connections)"
+          reserved="$(setting superuser_reserved_connections)"
+          echo "server_version_num=${server_version_num} max_connections=${max_connections} superuser_reserved_connections=${reserved}"
+          if [ "${max_connections}" != "100" ]; then
+            echo "::error::expected max_connections=100, got ${max_connections}"
+            exit 1
+          fi
+          if [ "${reserved}" != "3" ]; then
+            echo "::error::expected superuser_reserved_connections=3, got ${reserved}"
+            exit 1
+          fi
+          if [ "${server_version_num}" -lt 180000 ] || [ "${server_version_num}" -ge 190000 ]; then
+            echo "::error::expected a PostgreSQL 18 server, got version num ${server_version_num}"
+            exit 1
+          fi
+
+      # Same command as the production `migrate` service, on the locked driver.
+      - name: Migrate the parity database to head
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml
+          run --rm --no-deps -T parity-migrate
+
+      # Bounded asyncpg smoke: connect, run a basic query, read the settings and
+      # prove the migration chain is present. No application process is started.
+      - name: Smoke the locked asyncpg pair against PostgreSQL 18
+        run: |
+          set -euo pipefail
+          docker compose -p "${PARITY_PROJECT}" \
+            -f docker/docker-compose.parity.yml \
+            run --rm --no-deps -T parity-migrate python -c '
+          import asyncio
+          import os
+
+          import asyncpg
+
+
+          async def main() -> None:
+              connection = await asyncpg.connect(
+                  host=os.environ["DATABASE__HOST"],
+                  port=int(os.environ["DATABASE__PORT"]),
+                  user=os.environ["DATABASE__USER"],
+                  password=os.environ["DATABASE__PASSWORD"],
+                  database=os.environ["DATABASE__DBNAME"],
+                  timeout=15,
+              )
+              try:
+                  assert await connection.fetchval("SELECT 1") == 1
+                  max_connections = await connection.fetchval("SHOW max_connections")
+                  revision = await connection.fetchval(
+                      "SELECT version_num FROM alembic_version"
+                  )
+                  print(
+                      f"asyncpg {asyncpg.__version__} -> PostgreSQL "
+                      f"max_connections={max_connections} alembic={revision}"
+                  )
+                  assert max_connections == "100"
+                  assert revision
+              finally:
+                  await connection.close()
+
+
+          asyncio.run(main())
+          '
+
+      - name: Tear down the parity database
+        if: always()
+        run: >-
+          docker compose -p "${PARITY_PROJECT}"
+          -f docker/docker-compose.parity.yml
+          down -v --remove-orphans || true
 
   ci-config:
     name: ci-config
