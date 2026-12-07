@@ -801,7 +801,8 @@ file is the build context for all of them; there is no `docker/.dockerignore`.
 | `db` | `pg_isready -U postgres -d bidb` | |
 | `app` | `curl -f http://localhost:8000/health` | `start_period: 40s`; inherited by the dev override, so `up --wait` gates on it in development too |
 | `redis` | `redis-cli ping` | |
-| `rq-worker` | Python one-liner: `from mkobi.rq_worker_wrapper import main; main()` | A registry probe against `rq:workers` with a fresh-heartbeat check, not a broker ping; window `interval 10s / timeout 10s / retries 3 / start_period 60s`. The timeout accommodates the full `mkobi` package import (~6.5s). Kept identically in the dev override — the override disables nothing. |
+| `rq-worker` | Python one-liner: `from mkobi.rq_worker_wrapper import main; main()` | A per-queue registry probe against `rq:workers:default` with a fresh-heartbeat check, not a broker ping; window `interval 10s / timeout 10s / retries 3 / start_period 60s`. The timeout accommodates the full `mkobi` package import (~6.5s). Kept identically in the dev override — the override disables nothing. |
+| `queue-metrics` | `/app/.venv/bin/python -c "…urlopen('http://127.0.0.1:9101/healthz')"` | Listener liveness only (production profile). Redis reachability is the scraped `mkobi_metrics_scrape_up` series, so a Redis outage does not restart a correctly-reporting exporter |
 | `nginx` | `wget --spider -q http://127.0.0.1/` | Verifies nginx is serving, not merely config-valid. The IPv4 literal is deliberate: `localhost` resolves to `::1` first inside the image, so the probe would pass on the IPv6 socket while IPv4 was refused, and an IPv6-only regression would never fail readiness |
 
 The dev override no longer disables the `app` healthcheck, so
@@ -811,8 +812,9 @@ before returning. See [Readiness and Start Order](#readiness-and-start-order).
 > **Note on the `rq-worker` probe:** it observes the worker registry, not the
 > broker. A Redis `ping` is green even when the worker is dead, wedged or in a
 > startup retry; the registry probe instead requires a live worker with a fresh
-> heartbeat. It does not inspect which queue the worker consumes — that
-> agreement is pinned by the shared `DEFAULT_QUEUE_NAME` constant.
+> heartbeat **subscribed to the configured queue** (`rq:workers:<queue>`), so a
+> fresh worker consuming a different queue is correctly unhealthy. The heartbeat
+> parser and TTL are shared with the queue exporter in `core/rq_registry`.
 
 ## PostgreSQL Locale Configuration
 

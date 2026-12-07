@@ -475,9 +475,10 @@ services:
     healthcheck:
       # Observe the worker registry, not the broker: a Redis ping is green even
       # when the worker is dead, wedged or in a startup retry. This checks that a
-      # live worker with a fresh heartbeat is registered; it does not verify which
-      # queue the worker consumes - that agreement is pinned by the shared
-      # DEFAULT_QUEUE_NAME constant in core/task_queue.py.
+      # live worker with a fresh heartbeat is subscribed to the configured queue
+      # (``rq:workers:<queue>``), so a fresh worker consuming a different queue
+      # is correctly unhealthy. The heartbeat parser and TTL live in
+      # ``core/rq_registry``; the command text stays a single wrapper import.
       test:
         - "CMD"
         - "/app/.venv/bin/python"
@@ -508,6 +509,77 @@ services:
           cpus: "${WORKER_CPUS:-0.5}"
         reservations:
           memory: 256M
+
+  # Internal Prometheus-format queue exporter (OPS-025). It reuses the
+  # ``mkobi/app`` image and the same ``RedisSettings``/RQ queue name as the
+  # producer and worker, so no second broker definition exists. The service
+  # publishes NO port and nginx has NO route to it: a scraper reaches it only
+  # from inside the Compose network. Alerting is operator-gated - this service
+  # collects; it does not ship a rule, a receiver or a dashboard.
+  queue-metrics:
+    image: mkobi/app:${IMAGE_TAG:-local}
+    command: ["/app/.venv/bin/python", "-m", "mkobi.queue_exporter"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      # The production tier is pinned, matching app/migrate/rq-worker. Settings
+      # construction validates the same guarded-tier credentials, so the
+      # exporter resolves the production configuration rather than a relaxed
+      # one. It never opens the database: only Redis is used.
+      ENV: production
+      JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY is required}
+      JWT__ALGORITHM: HS256
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173"]}
+      # Settings creation ensures this directory exists; /tmp is the tmpfs
+      # below, so a read-only root filesystem stays read-only.
+      UPLOAD__TEMP_DIR: /tmp/mkobi-queue-metrics
+      # Same store the producer enqueues to and the worker consumes.
+      REDIS__HOST: redis
+      REDIS__PORT: "6379"
+      REDIS__DB: "0"
+      LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
+      LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
+    # Container-network only. ``expose`` documents the scrape port; it is not a
+    # published mapping and must never become one.
+    expose:
+      - "9101"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      # Liveness of the listener only. It must not depend on Redis, or an
+      # outage would restart the exporter while it is correctly reporting
+      # ``mkobi_metrics_scrape_up 0``.
+      test:
+        - "CMD"
+        - "/app/.venv/bin/python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/healthz', timeout=2)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.25'
+        reservations:
+          memory: 64M
+    # Only the internal default network: no ``edge`` membership, so the
+    # forwarded-header trust path is unchanged.
+    networks:
+      default:
+    profiles:
+      - production
 
   # The production edge. Ruling B6 (OPS-003 / VAL-10-006): the client bundle
   # ships INSIDE this image, built from the ``frontend-nginx`` stage in

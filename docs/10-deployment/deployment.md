@@ -1162,24 +1162,39 @@ Architecture rather than restated, so the register cannot drift from them.
 | `app` | 1 GiB | 1.0 | 512 MiB |
 | `rq-worker` | 512 MiB | 0.5 | 256 MiB |
 | `redis` | 256 MiB | 0.5 | 128 MiB |
+| `queue-metrics` | 128 MiB | 0.25 | 64 MiB |
 | `nginx` | 128 MiB | — | 64 MiB |
 
 `migrate` declares no `deploy.resources` limits (it is a one-shot job). The
 `db` service's 1 GiB / 1.0 CPU limit is stated here because it is the service
 holding the largest index and is named by no other document.
 
-**Instrumentation gap (filed, not built).** There is an objective — observing
-queue depth, pool utilisation and per-tier memory headroom — that **nothing
-measures**: a search for prometheus, OpenTelemetry, Sentry, StatsD, Datadog,
-py-spy, cProfile or memory_profiler across `pyproject.toml` and `src/mkobi/**`
-returns no match. The deployment therefore has **no exported metrics series**;
-every figure above is a measured-at-a-point value or a configured limit, not a
-live signal. **What would close it:** an exporter that publishes, at minimum, the
-RQ queue depth (`rq:queue:default`) and worker registration count as a scraped
-series — which is also what would make the queue-depth alert (currently reading
-zero, see [Monitoring gaps](#monitoring-gaps)) real. Building that
-instrumentation is the operations layer's work and is **not done here**: the gap
-is filed so the flat-zero alert is never mistaken for an idle queue.
+**Queue telemetry (collected internally; alerting operator-gated).** The
+`queue-metrics` service runs `python -m mkobi.queue_exporter` from the
+`mkobi/app` image. It reads the same `RedisSettings` and configured RQ queue name
+as the producer and worker, and serves the Prometheus text format on container
+port `9101` (`/healthz` reports listener liveness). The service publishes **no
+host port**, and nginx has **no route** to it, so a scraper must run inside the
+Compose network. A production profile that starts this service must also
+provision that scraper; nothing in this tree scrapes it.
+
+| Metric | Meaning |
+| --- | --- |
+| `mkobi_metrics_scrape_up` | `1` when the scrape reached Redis, `0` when it did not |
+| `mkobi_metrics_scrape_duration_seconds` | Wall-clock duration of the Redis probe |
+| `mkobi_rq_queue_depth{queue}` | Jobs waiting in the configured queue |
+| `mkobi_rq_queue_oldest_job_age_seconds{queue}` | Age of the oldest waiting job; absent when the queue is empty or the job hash is gone |
+| `mkobi_rq_queue_live_subscribers{queue}` | Workers in `rq:workers:<queue>` with a fresh heartbeat |
+
+**Reading the series.** On a failed scrape the exporter emits
+`mkobi_metrics_scrape_up 0` and **no queue series**: an absent depth is not a
+zero. A healthy empty queue is `scrape_up 1` with depth `0` and a live-subscriber
+count. Only the oldest job id is fetched, never the whole queue, and every Redis
+round-trip is bounded, so a wedged socket cannot hold a scrape open. The
+exporter collects; it ships **no alert rule and no receiver**. Alerting is
+**operator-gated**: the deployment owner wires the scrape job and alerts on
+`mkobi_metrics_scrape_up == 0` (source unavailable) and on the queue depth or
+oldest-job age thresholds agreed for the environment.
 
 ### Health Checks
 
@@ -1188,6 +1203,9 @@ is filed so the flat-zero alert is never mistaken for an idle queue.
   readiness gate `nginx` starts behind (see [Start Order and
   Readiness](#start-order-and-readiness))
 - **redis**: `redis-cli ping` — verifies Redis availability
+- **queue-metrics**: HTTP GET `/healthz` — verifies the exporter listener is
+  alive; Redis reachability is the `mkobi_metrics_scrape_up` series, not the
+  container health, so an outage does not restart a correctly-reporting exporter
 
 The detailed component breakdown, including the reconciler-lease component on
 `/health/detailed` and the reason `/health` is deliberately left narrow, is in
@@ -1195,21 +1213,23 @@ The detailed component breakdown, including the reconciler-lease component on
 
 ### Monitoring gaps
 
-**The queue-depth alert reads zero, and that is a known gap, not a healthy
-signal.** No component emits a queue-depth metric: a search for prometheus,
-OpenTelemetry, Sentry, StatsD or any metrics exporter across `pyproject.toml`
-and `src/mkobi/**` returns no match, so the RQ queue depth (`rq:queue:default`)
-is observable only by connecting to Redis by hand, not by any exported series.
-An alert wired to that absent series evaluates against a constant zero — it is
-flat regardless of the real depth — so a **zero reading must never be read as an
-idle queue**. The gap is filed for the operations layer; closing it requires an
-exporter that publishes the queue depth (and the worker registration count) as a
-scraped series. Building such instrumentation is not this deployment's job, and
-none is shipped in this tree.
+**The queue-depth alert is no longer blind.** `queue-metrics` exports the RQ
+queue depth, oldest-job age and live-subscriber count as scraped series, with
+`mkobi_metrics_scrape_up` separating a healthy empty queue from an unavailable
+Redis. A zero depth with `scrape_up 1` is an idle queue; `scrape_up 0` (and the
+absence of every queue series) is an unavailable source. This closes the
+previous flat-zero instrumentation gap.
+
+What remains is **operator-provisioned**: this tree ships no scrape job, no
+dashboard and no alert receiver. Pool utilisation and per-tier memory headroom
+still have no exported series; those objectives remain unmeasured here. An
+operator wires the scraper and the alerts under the deployment's normal
+monitoring gate.
 
 The worker's own registry liveness **is** observable: the `rq-worker` healthcheck
-reads the RQ worker registry and the `last_heartbeat` age rather than pinging
-Redis, so a dead, wedged or still-retrying worker is reported unhealthy.
+reads the per-queue worker registry (`rq:workers:<queue>`) and the
+`last_heartbeat` age rather than pinging Redis, so a dead, wedged, still-retrying
+or wrong-queue worker is reported unhealthy.
 
 ### Common Operations
 

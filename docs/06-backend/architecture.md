@@ -639,7 +639,7 @@ each symbol:
 | --- | --- | --- |
 | `--burst` (drain and exit) | `--burst` | **absent** — the worker runs forever |
 | Result TTL | `result_ttl` | **absent** — results use rq's library default |
-| Queue-depth alert | `queue_depth`, `queue-depth`, `queue depth` | **absent** — no metric source (see [Monitoring gaps](../10-deployment/deployment.md#monitoring-gaps)) |
+| Queue-depth alert | `mkobi_rq_queue_depth` | **metric present** — the internal `queue-metrics` exporter collects depth, oldest-job age and live subscribers; the alert receiver is operator-gated (see [Monitoring gaps](../10-deployment/deployment.md#monitoring-gaps)) |
 | Rate limits | — | **absent** — nothing bounds the submission rate |
 
 **Job timeout.** A duration bound **is** present, applied at the managed delivery
@@ -717,17 +717,22 @@ hash during the executing path; the idle path still writes only
 **one replica** above, measured under the `rq-worker` container's applied limit
 of **512 MiB / 0.5 CPU**. There is **no measured throughput number**: the
 longest legitimate job duration is not measured here, and nothing in the
-repository bounds throughput — which is precisely the ceiling the ruling pairs
-with the queue-depth alert to make visible. The queue-depth alert **reads zero**
-because no component emits the metric; that gap is filed and is not built here.
+repository bounds throughput — which is precisely the ceiling the queue-depth
+metric makes visible. The internal `queue-metrics` service exports
+`mkobi_rq_queue_depth`, `mkobi_rq_queue_oldest_job_age_seconds` and
+`mkobi_rq_queue_live_subscribers`, plus `mkobi_metrics_scrape_up`; a healthy
+empty queue is `scrape_up 1` with depth `0`, while an unavailable Redis is
+`scrape_up 0` with no queue series. The exporter collects only; no alert
+receiver is shipped and wiring one remains operator-gated (see
+[Monitoring gaps](../10-deployment/deployment.md#monitoring-gaps)).
 
 **Observed registry state (transient, with conditions).** At the time of
 measurement, against the **test** cluster's Redis (`mkobi-test-test-redis-1`),
-the worker registry held **1** member
-(`rq:workers`) and the queue set held `rq:queue:default`. This is the test
-tier, not production, and the queue key is transient — the observation is
-recorded as a state with its conditions, not as a claim that the production
-worker is consuming work.
+the worker registry held **1** member in both the global `rq:workers` set and
+the per-queue `rq:workers:default` set, and the queue key held
+`rq:queue:default`. This is the test tier, not production, and the queue key is
+transient — the observation is recorded as a state with its conditions, not as a
+claim that the production worker is consuming work.
 
 ## Aggregate Rebuild Exclusion
 

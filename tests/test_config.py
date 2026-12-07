@@ -4867,3 +4867,46 @@ class TestConfigCheckMakefileEntry:
             "Invoke-MigrationCheck -PrepareWorktree:$Stack.Isolated",
         ]
         assert "config-check" not in body
+
+class TestQueueMetricsExporterService:
+    """OPS-025: the queue exporter is internal-only and reuses the app image.
+
+    The assertions read the parsed base service, so a comment cannot satisfy
+    them. The service must publish no host port, must not join the ``edge``
+    trust bridge, and must run the exporter module with the broker settings the
+    producer and worker use.
+    """
+
+    def _service(self) -> dict:
+        return _service("base", "queue-metrics")
+
+    def test_no_published_port_and_internal_network_only(self) -> None:
+        service = self._service()
+        assert "ports" not in service
+        assert service.get("expose") == ["9101"]
+        networks = service.get("networks") or {}
+        assert "edge" not in networks
+        assert "default" in networks
+
+    def test_reuses_the_app_image_and_runs_the_exporter_module(self) -> None:
+        service = self._service()
+        assert service.get("image") == "mkobi/app:${IMAGE_TAG:-local}"
+        command = " ".join(service.get("command", []))
+        assert "mkobi.queue_exporter" in command
+
+    def test_uses_the_producer_broker_settings(self) -> None:
+        environment = self._service().get("environment", {})
+        assert environment["REDIS__HOST"] == "redis"
+        assert environment["REDIS__PORT"] == "6379"
+        assert environment["REDIS__DB"] == "0"
+
+    def test_carries_the_hardened_boundary_and_production_profile(self) -> None:
+        service = self._service()
+        assert service.get("profiles") == ["production"]
+        assert service.get("read_only") is True
+        assert service.get("cap_drop") == ["ALL"]
+        assert "no-new-privileges:true" in service.get("security_opt", [])
+
+    def test_healthcheck_targets_listener_liveness_only(self) -> None:
+        rendered = str(self._service().get("healthcheck", {}))
+        assert "/healthz" in rendered
