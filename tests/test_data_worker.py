@@ -336,7 +336,7 @@ class _WorkUnitRecorder:
         recorder = self
 
         class _Reconciler:
-            async def tick(self, maker=None, should_continue=None):
+            async def tick(self, maker=None, should_continue=None, *, status=None):
                 recorder.managed_ticks += 1
                 for _ in range(3):
                     if should_continue is not None and not should_continue():
@@ -955,7 +955,9 @@ class TestReconcilerLoop:
             calls.append("files")
             return CleanupResult()
 
-        async def managed_tick(self_, maker=None, should_continue=None):
+        async def managed_tick(
+            self_, maker=None, should_continue=None, *, status=None
+        ):
             calls.append("managed")
             return (0, 0)
 
@@ -1040,7 +1042,9 @@ class TestReconcilerLoop:
                 return CleanupResult(deleted=3, failed=1)
             return CleanupResult()
 
-        async def managed_tick(self_, maker=None, should_continue=None):
+        async def managed_tick(
+            self_, maker=None, should_continue=None, *, status=None
+        ):
             managed_calls["n"] += 1
             call = managed_calls["n"]
             if call == 1:

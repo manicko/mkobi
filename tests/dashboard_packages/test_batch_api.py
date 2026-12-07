@@ -1774,7 +1774,7 @@ def _fake_disk_usage(free_bytes: int):
 
 
 async def test_managed_upload_refuses_below_the_disk_reserve(api_case, monkeypatch):
-    """Managed admission answers the stable RFC 9457 507 when free space is short."""
+    """Managed admission answers the retryable RFC 9457 503 when free space is short."""
     client, base, case = api_case
     config = case[3]
     config.upload.data_volume_reserve_bytes = 4 * 1024**3
@@ -1798,17 +1798,14 @@ async def test_managed_upload_refuses_below_the_disk_reserve(api_case, monkeypat
         files={"file": ("small.csv", input_bytes([source_row()]), "text/csv")},
     )
 
-    assert refused.status_code == 507, refused.text
+    assert refused.status_code == 503, refused.text
     assert refused.headers["content-type"] == "application/problem+json"
+    assert refused.headers["retry-after"].isdigit()
     problem = refused.json()
-    assert problem["code"] == ErrorCode.INSUFFICIENT_STORAGE.value
-    assert problem["status"] == 507
-    assert problem["type"] == "https://api.mkobi.com/errors/insufficient_storage"
-    assert problem["details"] == {
-        "required_reserve_bytes": 4 * 1024**3,
-        "available_free_bytes": 1024,
-    }
-    assert "4294967296" in problem["detail"]
+    assert problem["code"] == ErrorCode.UPLOAD_STORAGE_UNAVAILABLE.value
+    assert problem["status"] == 503
+    assert problem["type"] == "https://api.mkobi.com/errors/upload_storage_unavailable"
+    assert "Retry after" in problem["detail"]
 
 
 async def test_managed_upload_succeeds_with_room_above_the_reserve(
@@ -1845,7 +1842,7 @@ async def test_managed_upload_succeeds_with_room_above_the_reserve(
 async def test_legacy_upload_refuses_below_the_disk_reserve(
     legacy_upload_client, monkeypatch
 ):
-    """The legacy single-file route answers the same 507 before writing to disk."""
+    """The legacy single-file route answers the same retryable 503 before writing."""
     client, dashboard_id = legacy_upload_client
     monkeypatch.setattr(
         get_config().upload, "data_volume_reserve_bytes", 4 * 1024**3
@@ -1857,15 +1854,13 @@ async def test_legacy_upload_refuses_below_the_disk_reserve(
         files={"file": ("data.csv", b"measure,value\nrevenue,1\n", "text/csv")},
     )
 
-    assert refused.status_code == 507, refused.text
+    assert refused.status_code == 503, refused.text
     assert refused.headers["content-type"] == "application/problem+json"
+    assert refused.headers["retry-after"].isdigit()
     problem = refused.json()
-    assert problem["code"] == ErrorCode.INSUFFICIENT_STORAGE.value
-    assert problem["status"] == 507
-    assert problem["details"] == {
-        "required_reserve_bytes": 4 * 1024**3,
-        "available_free_bytes": 1024,
-    }
+    assert problem["code"] == ErrorCode.UPLOAD_STORAGE_UNAVAILABLE.value
+    assert problem["status"] == 503
+    assert problem["type"] == "https://api.mkobi.com/errors/upload_storage_unavailable"
 
 
 async def test_legacy_upload_succeeds_with_room_above_the_reserve(

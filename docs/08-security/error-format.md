@@ -162,7 +162,6 @@ error.
 | --- | --- | --- | --- |
 | `INTERNAL_ERROR` | 500 | Internal server error | General |
 | `SERVICE_UNAVAILABLE` | 503 | Service unavailable | General |
-| `INSUFFICIENT_STORAGE` | 507 | Insufficient storage | General |
 | `RATE_LIMIT_EXCEEDED` | 429 | Rate limit exceeded | General |
 | `METHOD_NOT_ALLOWED` | 405 | Method not allowed | General |
 | `AUTHENTICATION_FAILED` | 401 | Authentication failed | Authentication |

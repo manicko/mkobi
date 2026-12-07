@@ -1002,9 +1002,10 @@ DEFAULT_MULTIPART_PARSER_SLOTS: Final[int] = 2
 DEFAULT_MULTIPART_SPOOL_CAPACITY_BYTES: Final[int] = 256 * BYTES_PER_MIB
 
 # Free-space reserve kept on the data volume before an upload is admitted. The
-# preflight (``services/storage_budget.py``) measures the configured upload
-# directory and refuses admission with a 507 problem when free space is below
-# this floor. The 4 GiB default is the documented B07 approved value
+# staging capacity guard (``utils/staging_capacity.py``) measures the configured
+# upload directory and refuses admission with the retryable 503
+# ``UPLOAD_STORAGE_UNAVAILABLE`` problem (plus ``Retry-After``) when free space is
+# below this floor. The 4 GiB default is the documented B07 approved value
 # (``minimum_free_bytes_before_live_run`` = 4294967296); the final production
 # number is gated on plans 06 (artifact ceiling) and 11 (measured amplification).
 DEFAULT_DATA_VOLUME_RESERVE_BYTES: Final[int] = 4 * 1024**3
@@ -1133,9 +1134,10 @@ class UploadSettings(BaseModel):
         }),
     )
     # Free-space reserve the upload admission preflight keeps on the data
-    # volume. The preflight measures the filesystem that holds ``temp_dir``
-    # (the shared ``app_data`` volume in the shipped topology) and refuses an
-    # upload with a 507 problem when free space falls below this floor. The
+    # volume. ``utils/staging_capacity.py`` measures the filesystem that holds
+    # ``temp_dir`` (the shared ``app_data`` volume in the shipped topology) and
+    # refuses an upload with the retryable 503 ``UPLOAD_STORAGE_UNAVAILABLE``
+    # problem (plus ``Retry-After``) when free space falls below this floor. The
     # 4 GiB default is the documented B07 approved
     # ``minimum_free_bytes_before_live_run``; the final production number is
     # gated on plans 06 and 11. ``0`` disables the reserve, which is what the

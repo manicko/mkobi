@@ -397,12 +397,14 @@ class TestDetailedHealthReconcilerComponent:
         )
         assert response.status_code == 200
         components = response.json()["components"]
-        # The component set is unchanged: the counters extend the existing one.
+        # The component set is unchanged by the counters: they extend the
+        # existing reconciler component, beside the holder-bound heartbeat.
         assert set(components) == {
             "database",
             "static_files",
             "redis",
             "stale_processing_reconciler",
+            "reconciler_heartbeat",
         }
         component = components["stale_processing_reconciler"]
         assert component["locks_reclaimed_count"] == 4
@@ -436,6 +438,7 @@ class TestDetailedHealthCapacityObservation:
             "static_files",
             "redis",
             "stale_processing_reconciler",
+            "reconciler_heartbeat",
         }
         capacity_component = components["stale_processing_reconciler"]["capacity"]
         assert set(capacity_component) == {

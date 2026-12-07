@@ -259,7 +259,6 @@ export function DashboardForm() {
 |------|-------------|-------------|
 | `INTERNAL_ERROR` | 500 | Internal server error |
 | `SERVICE_UNAVAILABLE` | 503 | Service unavailable |
-| `INSUFFICIENT_STORAGE` | 507 | Insufficient storage |
 | `RATE_LIMIT_EXCEEDED` | 429 | Rate limit exceeded |
 | `METHOD_NOT_ALLOWED` | 405 | Method not allowed (known route, unsupported method; the `Allow` header is preserved) |
 

@@ -293,7 +293,6 @@ describe('ErrorCode', () => {
   it('has correct values for general errors', () => {
     expect(ErrorCode.INTERNAL_ERROR).toBe('INTERNAL_ERROR')
     expect(ErrorCode.SERVICE_UNAVAILABLE).toBe('SERVICE_UNAVAILABLE')
-    expect(ErrorCode.INSUFFICIENT_STORAGE).toBe('INSUFFICIENT_STORAGE')
     expect(ErrorCode.RATE_LIMIT_EXCEEDED).toBe('RATE_LIMIT_EXCEEDED')
     expect(ErrorCode.METHOD_NOT_ALLOWED).toBe('METHOD_NOT_ALLOWED')
   })
