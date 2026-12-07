@@ -61,6 +61,48 @@ function lastLineProps(): PlotProps {
   return (call?.[0] as PlotProps | undefined) ?? {}
 }
 
+/** The pie-trace members these tests inspect; `Data` is a union, so it is narrowed here. */
+interface PieTraceView {
+  name?: string
+  labels?: Array<string | number>
+  values?: number[]
+  domain?: { x: [number, number]; y: [number, number] }
+}
+
+function pieTraces(): PieTraceView[] {
+  return (lastPlotlyProps().data ?? []) as PieTraceView[]
+}
+
+/** Every pie series' domain, refusing a series that has none. */
+function pieDomains(traces: PieTraceView[]): Array<{ x: [number, number]; y: [number, number] }> {
+  return traces.map((trace) => {
+    if (trace.domain === undefined) {
+      throw new Error(`pie series "${trace.name ?? ''}" has no domain`)
+    }
+    return trace.domain
+  })
+}
+
+/** True when two plot-fraction boxes cover a shared area. */
+function boxesOverlap(
+  a: { x: [number, number]; y: [number, number] },
+  b: { x: [number, number]; y: [number, number] },
+): boolean {
+  const horizontallyShared = a.x[0] < b.x[1] && b.x[0] < a.x[1]
+  const verticallyShared = a.y[0] < b.y[1] && b.y[0] < a.y[1]
+  return horizontallyShared && verticallyShared
+}
+
+function expectOverlapFree(
+  domains: Array<{ x: [number, number]; y: [number, number] }>,
+): void {
+  for (let first = 0; first < domains.length; first += 1) {
+    for (let second = first + 1; second < domains.length; second += 1) {
+      expect(boxesOverlap(domains[first], domains[second])).toBe(false)
+    }
+  }
+}
+
 describe('ChartRenderer', () => {
   beforeEach(() => {
     plotlySpy.mockClear()
@@ -628,5 +670,227 @@ describe('ChartRenderer', () => {
       const y = (trace as { y?: Array<number | null> }).y ?? []
       expect(y).toEqual([null])
     }
+  })
+
+  // --- B15: plural measure series ---
+
+  it('renders every post-alias served measure as its own named series', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          data: [
+            { category: 'A', revenue_sum: 10, cost_sum: 4 },
+            { category: 'B', revenue_sum: 5, cost_sum: 6 },
+          ],
+          config: { x: 'category', metrics: ['revenue'] },
+          metrics: ['revenue_sum', 'cost_sum'],
+          dimensions: ['category'],
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data).toEqual([
+      { x: ['A', 'B'], y: [10, 5], type: 'bar', orientation: 'v', name: 'revenue_sum' },
+      { x: ['A', 'B'], y: [4, 6], type: 'bar', orientation: 'v', name: 'cost_sum' },
+    ])
+  })
+
+  it('renders every measure of a scatter as its own marker series', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          type: 'scatter',
+          data: [{ category: 'A', revenue_sum: 1, cost_sum: 2 }],
+          config: { x: 'category', metrics: ['revenue_sum', 'cost_sum'] },
+          metrics: ['revenue_sum', 'cost_sum'],
+          dimensions: ['category'],
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data).toEqual([
+      { x: ['A'], y: [1], type: 'scatter', mode: 'markers', name: 'revenue_sum' },
+      { x: ['A'], y: [2], type: 'scatter', mode: 'markers', name: 'cost_sum' },
+    ])
+  })
+
+  it('draws the configured measure first and the remaining served measures after it', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          data: [{ category: 'A', revenue_sum: 10, cost_sum: 4 }],
+          config: { x: 'category', metrics: ['cost_sum'] },
+          metrics: ['revenue_sum', 'cost_sum'],
+          dimensions: ['category'],
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data?.map((trace) => trace.name)).toEqual([
+      'cost_sum',
+      'revenue_sum',
+    ])
+  })
+
+  it('keeps a measure that appears only on a later row to its own series', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          data: [
+            { category: 'A', revenue_sum: 1 },
+            { category: 'B', cost_sum: 2 },
+          ],
+          config: { x: 'category', metrics: ['revenue_sum', 'cost_sum'] },
+          metrics: ['revenue_sum', 'cost_sum'],
+          dimensions: ['category'],
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    // The earlier position of each series is a gap, never a zero.
+    expect(lastPlotlyProps().data).toEqual([
+      { x: ['A', 'B'], y: [1, null], type: 'bar', orientation: 'v', name: 'revenue_sum' },
+      { x: ['A', 'B'], y: [null, 2], type: 'bar', orientation: 'v', name: 'cost_sum' },
+    ])
+  })
+
+  it('renders a repeated served measure once instead of twice', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          data: [{ category: 'A', revenue_sum: 1, cost_sum: 2 }],
+          config: { x: 'category', metrics: ['revenue_sum'] },
+          metrics: ['revenue_sum', 'revenue_sum', 'cost_sum'],
+          dimensions: ['category'],
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data?.map((trace) => trace.name)).toEqual([
+      'revenue_sum',
+      'cost_sum',
+    ])
+  })
+
+  it('names one series per measure and colour group without collisions', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          data: [
+            { category: 'A', year: '2023', revenue_sum: 10, cost_sum: 4 },
+            { category: 'A', year: '2024', revenue_sum: 15, cost_sum: 6 },
+          ],
+          config: {
+            x: 'category',
+            color: 'year',
+            metrics: ['revenue_sum', 'cost_sum'],
+          },
+          metrics: ['revenue_sum', 'cost_sum'],
+          dimensions: ['category', 'year'],
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data).toEqual([
+      { x: ['A'], y: [10], type: 'bar', orientation: 'v', name: 'revenue_sum: 2023' },
+      { x: ['A'], y: [15], type: 'bar', orientation: 'v', name: 'revenue_sum: 2024' },
+      { x: ['A'], y: [4], type: 'bar', orientation: 'v', name: 'cost_sum: 2023' },
+      { x: ['A'], y: [6], type: 'bar', orientation: 'v', name: 'cost_sum: 2024' },
+    ])
+  })
+
+  it('uses the configured metrics observed on a legacy payload without metadata', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          data: [{ category: 'A', revenue: 3 }],
+          config: { x: 'category', metrics: ['revenue'] },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data).toEqual([
+      { x: ['A'], y: [3], type: 'bar', orientation: 'v' },
+    ])
+  })
+
+  it('falls back to the literal y on a legacy payload when no configured metric is observed', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          data: [{ x: 'A', y: 5 }],
+          config: { x: 'x', metrics: ['revenue'] },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    expect(lastPlotlyProps().data).toEqual([
+      { x: ['A'], y: [5], type: 'bar', orientation: 'v' },
+    ])
+  })
+
+  it('gives each of several pie series an independent, non-overlapping domain', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          type: 'pie',
+          data: [
+            { category: 'A', revenue_sum: 3, cost_sum: 1 },
+            { category: 'B', revenue_sum: 7, cost_sum: 2 },
+          ],
+          config: { x: 'category', metrics: ['revenue_sum', 'cost_sum'] },
+          metrics: ['revenue_sum', 'cost_sum'],
+          dimensions: ['category'],
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    const traces = pieTraces()
+    expect(traces.map((trace) => trace.name)).toEqual(['revenue_sum', 'cost_sum'])
+    expect(traces.map((trace) => trace.labels)).toEqual([
+      ['A', 'B'],
+      ['A', 'B'],
+    ])
+    expect(traces.map((trace) => trace.values)).toEqual([
+      [3, 7],
+      [1, 2],
+    ])
+    for (const domain of pieDomains(traces)) {
+      expect(domain.x[0]).toBeGreaterThanOrEqual(0)
+      expect(domain.x[1]).toBeLessThanOrEqual(1)
+      expect(domain.y[0]).toBeGreaterThanOrEqual(0)
+      expect(domain.y[1]).toBeLessThanOrEqual(1)
+      expect(domain.x[0]).toBeLessThan(domain.x[1])
+      expect(domain.y[0]).toBeLessThan(domain.y[1])
+    }
+    expectOverlapFree(pieDomains(traces))
+  })
+
+  it('keeps three pie series apart so every one stays inspectable', async () => {
+    render(
+      <ChartRenderer
+        graph={makeGraph({
+          type: 'pie',
+          data: [{ category: 'A', one: 1, two: 2, three: 3 }],
+          config: { x: 'category', metrics: ['one', 'two', 'three'] },
+          metrics: ['one', 'two', 'three'],
+          dimensions: ['category'],
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('plotly')).toBeInTheDocument())
+    const domains = pieDomains(pieTraces())
+    expect(domains).toHaveLength(3)
+    expectOverlapFree(domains)
   })
 })

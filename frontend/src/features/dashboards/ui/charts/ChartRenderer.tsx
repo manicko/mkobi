@@ -3,7 +3,7 @@ import { LineChart } from './LineChart'
 import { TableChart } from './TableChart'
 import type { GraphDataWithConfig, ChartLayoutConfig } from '../../../../shared/types/api.types'
 import { BarmodeEnum } from '../../../../shared/types/enums'
-import type { Data, Layout } from 'plotly.js'
+import type { Data, Domain, Layout } from 'plotly.js'
 import {
   makeTrace,
   readScalar,
@@ -20,7 +20,7 @@ import {
 import {
   NO_ROWS_MESSAGE,
   resolveColumnName,
-  resolveMeasureColumn,
+  resolveMeasureColumns,
 } from './chartStates'
 
 interface ChartRendererProps {
@@ -99,16 +99,61 @@ function traceOptionsFor(graph: GraphDataWithConfig): ChartTraceOptions {
   }
 }
 
+/** The plot-fraction margin kept between two neighbouring pie domains. */
+const PIE_DOMAIN_GAP = 0.02
+
+/**
+ * The plot-fraction box of one of `count` pie series.
+ *
+ * Several pies in one plot otherwise stack on top of each other and only the
+ * last stays inspectable. Each series gets its own cell of a near-square grid,
+ * inset by {@link PIE_DOMAIN_GAP}; the cells are disjoint, so the domains can
+ * never overlap. A lone pie keeps Plotly's default full-plot domain.
+ */
+function pieDomainFor(index: number, count: number): Domain | undefined {
+  if (count <= 1) return undefined
+  const columns = Math.ceil(Math.sqrt(count))
+  const rows = Math.ceil(count / columns)
+  const cellWidth = 1 / columns
+  const cellHeight = 1 / rows
+  const column = index % columns
+  const row = Math.floor(index / columns)
+  const inset = PIE_DOMAIN_GAP / 2
+  return {
+    x: [column * cellWidth + inset, (column + 1) * cellWidth - inset],
+    // Rows are placed top-down: row 0 is the topmost cell.
+    y: [1 - (row + 1) * cellHeight + inset, 1 - row * cellHeight - inset],
+  }
+}
+
+/**
+ * The legend name of one (measure, colour group) series.
+ *
+ * A graph with several measures prefixes the measure, so two colour groups of
+ * different measures can never share a legend entry; with a lone measure the
+ * group names itself and an ungrouped series stays unnamed (the chart title
+ * names it). No two series collide: the measure columns are deduplicated before
+ * they reach here and the groups are keyed by their own distinct colour values.
+ */
+function seriesName(
+  measure: string,
+  color: string | undefined,
+  measureCount: number,
+): string | undefined {
+  if (color === undefined) return measureCount > 1 ? measure : undefined
+  return measureCount > 1 ? `${measure}: ${color}` : color
+}
+
 function collectSeries(
   records: Data[],
   xCol: string,
-  metricCol: string,
+  measureCol: string,
 ): { xVals: ChartLabel[]; yVals: ChartMeasure[] } {
   const xVals: ChartLabel[] = []
   const yVals: ChartMeasure[] = []
   for (const record of records) {
     xVals.push(toLabelValue(readScalar(record, xCol)))
-    yVals.push(toMeasureValue(readScalar(record, metricCol)))
+    yVals.push(toMeasureValue(readScalar(record, measureCol)))
   }
   return { xVals, yVals }
 }
@@ -117,7 +162,7 @@ function groupByColor(
   records: Data[],
   colorCol: string,
   xCol: string,
-  metricCol: string,
+  measureCol: string,
 ): Map<string, { x: ChartLabel[]; y: ChartMeasure[] }> {
   const groups = new Map<string, { x: ChartLabel[]; y: ChartMeasure[] }>()
   for (const record of records) {
@@ -125,10 +170,53 @@ function groupByColor(
     const color = colorValue === undefined || colorValue === null ? 'unknown' : String(colorValue)
     const group = groups.get(color) ?? { x: [], y: [] }
     group.x.push(toLabelValue(readScalar(record, xCol)))
-    group.y.push(toMeasureValue(readScalar(record, metricCol)))
+    group.y.push(toMeasureValue(readScalar(record, measureCol)))
     groups.set(color, group)
   }
   return groups
+}
+
+/** One plotted series: a measure, optionally split by a colour group. */
+interface MeasureSeries {
+  name?: string
+  x: ChartLabel[]
+  y: ChartMeasure[]
+}
+
+/**
+ * Builds one series per measure and colour group, in resolved measure order.
+ *
+ * Source-row order is preserved inside every series, so a gap stays on the row
+ * it came from. A measure that is served only on a later row still gets its own
+ * series — the earlier positions are gaps, never zeroes — and a wholly absent
+ * measure leaves its own series empty without disturbing the others.
+ */
+function buildMeasureSeries(
+  records: Data[],
+  measureColumns: string[],
+  xCol: string,
+  colorCol: string | undefined,
+): MeasureSeries[] {
+  const series: MeasureSeries[] = []
+  for (const measure of measureColumns) {
+    if (colorCol === undefined) {
+      const { xVals, yVals } = collectSeries(records, xCol, measure)
+      series.push({
+        name: seriesName(measure, undefined, measureColumns.length),
+        x: xVals,
+        y: yVals,
+      })
+      continue
+    }
+    for (const [color, group] of groupByColor(records, colorCol, xCol, measure)) {
+      series.push({
+        name: seriesName(measure, color, measureColumns.length),
+        x: group.x,
+        y: group.y,
+      })
+    }
+  }
+  return series
 }
 
 function convertToPlotlyData(graph: GraphDataWithConfig): Data[] {
@@ -139,30 +227,33 @@ function convertToPlotlyData(graph: GraphDataWithConfig): Data[] {
   // name rather than a column that is not on the rows.
   const xCol = resolveColumnName(config.x, graph.dimensions) ?? graph.dimensions?.[0] ?? 'x'
   const colorCol = resolveColumnName(config.color, graph.dimensions)
-  // The same resolution the state predicate reads, so the trace and the
-  // classification can never disagree about which column is the measure.
-  const metricCol = resolveMeasureColumn(graph) ?? 'y'
-  // One options bag per graph, consumed by the ungrouped trace and every
-  // colour-group trace below, so the two branches cannot drift apart.
+  // The same resolution the state predicate reads, so the traces and the
+  // classification can never disagree about which columns are the measures.
+  const measureColumns = resolveMeasureColumns(graph)
+  // One options bag per graph, consumed by every measure/colour series below,
+  // so no series can drift from its siblings' presentation.
   const traceType = traceTypeFor(graph.type)
   const traceOptions = traceOptionsFor(graph)
 
   if (graph.data.length === 0) return []
 
-  // Already Plotly-shaped: the server sent traces, not flat records.
+  // Already Plotly-shaped: the server sent traces, not flat records. There is
+  // no flat measure column to resolve here — the traces *are* the series — so
+  // this check precedes the column resolution instead of depending on it.
   if (isPlotlyShaped(graph.data) && !colorCol) {
     return graph.data
   }
 
-  if (colorCol) {
-    const groups = groupByColor(graph.data, colorCol, xCol, metricCol)
-    return [...groups.entries()].map(([name, series]) =>
-      makeTrace(traceType, series.x, series.y, { ...traceOptions, name }),
-    )
-  }
+  if (measureColumns.length === 0) return []
 
-  const { xVals, yVals } = collectSeries(graph.data, xCol, metricCol)
-  return [makeTrace(traceType, xVals, yVals, traceOptions)]
+  const series = buildMeasureSeries(graph.data, measureColumns, xCol, colorCol)
+  return series.map((slice, index) =>
+    makeTrace(traceType, slice.x, slice.y, {
+      ...traceOptions,
+      name: slice.name,
+      domain: traceType === 'pie' ? pieDomainFor(index, series.length) : undefined,
+    }),
+  )
 }
 
 /**
@@ -206,7 +297,11 @@ export function ChartRenderer({ graph }: ChartRendererProps) {
     return <TableChart data={{ rows: graph.data }} />
   }
 
-  if (graph.data.length === 0) {
+  const plotlyData = convertToPlotlyData(graph)
+
+  // No rows, or no measure column resolves at all: there is nothing to plot.
+  // The state predicate reports the same surface (`NO_ROWS`) for both cases.
+  if (plotlyData.length === 0) {
     return (
       <div className="flex items-center justify-center h-64 text-gray-500">
         {NO_ROWS_MESSAGE}
@@ -217,13 +312,11 @@ export function ChartRenderer({ graph }: ChartRendererProps) {
   if (graph.type === 'line') {
     return (
       <LineChart
-        data={convertToPlotlyData(graph)}
+        data={plotlyData}
         layout={convertChartLayoutToPlotly(graph.layout)}
       />
     )
   }
-
-  const plotlyData = convertToPlotlyData(graph)
 
   if (graph.type === 'bar') {
     const convertedLayout = convertChartLayoutToPlotly(graph.layout)

@@ -9,6 +9,7 @@ import {
   classifyDashboard,
   classifyGraph,
   hasAbsentMeasure,
+  resolveMeasureColumns,
 } from './chartStates'
 
 /**
@@ -36,6 +37,117 @@ function makeGraph(
 function makeResponse(graphs: GraphDataWithConfig[]): AggregatedDataResponse {
   return { graphs, total_rows: 0, truncated: false }
 }
+
+describe('resolveMeasureColumns', () => {
+  it('puts the configured keys that occur in the served list first, in configured order', () => {
+    const graph = makeGraph({
+      data: [{ a: 1, b: 2, c: 3 }],
+      metrics: ['a', 'b', 'c'],
+      config: { metrics: ['b'] },
+    })
+    // Operator intent survives: `b` is drawn first, the remaining served keys
+    // follow in served order.
+    expect(resolveMeasureColumns(graph)).toEqual(['b', 'a', 'c'])
+  })
+
+  it('keeps several configured keys in configured order, then the remaining served keys', () => {
+    const graph = makeGraph({
+      data: [{ a: 1, b: 2, c: 3 }],
+      metrics: ['c', 'a', 'b'],
+      config: { metrics: ['b', 'a'] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['b', 'a', 'c'])
+  })
+
+  it('renders every post-alias served key when the configured name is a pre-alias guess', () => {
+    // The defect this block fixes: the client resolved only the first column, so
+    // a post-alias measure the stored config never names was dropped.
+    const graph = makeGraph({
+      data: [{ category: 'A', revenue_sum: 10, cost_sum: 4 }],
+      metrics: ['revenue_sum', 'cost_sum'],
+      dimensions: ['category'],
+      config: { x: 'category', metrics: ['revenue'] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['revenue_sum', 'cost_sum'])
+  })
+
+  it('keeps a repeated configured or served key once, at its first position', () => {
+    const graph = makeGraph({
+      data: [{ a: 1, b: 2 }],
+      metrics: ['a', 'a', 'b'],
+      config: { metrics: ['b', 'b'] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['b', 'a'])
+  })
+
+  it('follows the served key order, not the row key order', () => {
+    const graph = makeGraph({
+      data: [{ a: 1, b: 2 }],
+      metrics: ['b', 'a'],
+      config: { metrics: [] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['b', 'a'])
+  })
+
+  it('uses the configured metrics observed on a legacy payload without measure metadata', () => {
+    const graph = makeGraph({
+      data: [{ revenue: 5 }],
+      config: { metrics: ['revenue'] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['revenue'])
+  })
+
+  it('treats an empty served list as no measure metadata', () => {
+    const graph = makeGraph({
+      data: [{ revenue: 5 }],
+      metrics: [],
+      config: { metrics: ['revenue'] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['revenue'])
+  })
+
+  it('drops an unobserved configured metric when another configured metric is observed', () => {
+    const graph = makeGraph({
+      data: [{ b: 2 }],
+      config: { metrics: ['a', 'b'] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['b'])
+  })
+
+  it('falls back to the literal y on a legacy payload when no configured metric is observed', () => {
+    const graph = makeGraph({
+      data: [{ y: 5 }],
+      config: { metrics: ['revenue'] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['y'])
+  })
+
+  it('falls back to the literal y when a legacy payload configures no metric', () => {
+    const graph = makeGraph({ data: [{ x: 'A', y: 5 }] })
+    expect(resolveMeasureColumns(graph)).toEqual(['y'])
+  })
+
+  it('keeps a configured-but-absent metric as the gap diagnostic when nothing resolves', () => {
+    const graph = makeGraph({
+      data: [{ category: 'A' }],
+      config: { metrics: ['revenue'] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['revenue'])
+  })
+
+  it('resolves no column when a legacy payload has neither a metric nor a literal y', () => {
+    const graph = makeGraph({ data: [{ category: 'A' }] })
+    expect(resolveMeasureColumns(graph)).toEqual([])
+  })
+
+  it('resolves a measure that is served only on a later row', () => {
+    const graph = makeGraph({
+      data: [{ a: 1 }, { b: 2 }],
+      metrics: ['a', 'b'],
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['a', 'b'])
+  })
+})
 
 describe('chartStates', () => {
   it('classifies an empty graph list as NO_CHARTS and no graph state applies', () => {
@@ -66,6 +178,52 @@ describe('chartStates', () => {
     expect(hasAbsentMeasure(graph)).toBe(true)
   })
 
+  it('does not classify an unresolved configured column as NO_ROWS', () => {
+    // Legacy payload without measure metadata: the configured metric is kept as
+    // the gap diagnostic, so the graph reports a named gap rather than claiming
+    // the server served no rows.
+    const graph = makeGraph({
+      data: [{ category: 'A' }],
+      dimensions: ['category'],
+      config: { x: 'category', metrics: ['revenue'] },
+    })
+    expect(resolveMeasureColumns(graph)).toEqual(['revenue'])
+    expect(classifyGraph(graph)).toBe(GraphRenderState.MEASURE_ABSENT)
+  })
+
+  it('classifies rows that resolve no measure at all as NO_ROWS', () => {
+    // Nothing to read and nothing to name: the same empty surface as a graph the
+    // server served no rows for, never the absent-measure warning with a blank
+    // column.
+    const graph = makeGraph({ data: [{ category: 'A' }], dimensions: ['category'] })
+    expect(resolveMeasureColumns(graph)).toEqual([])
+    expect(classifyGraph(graph)).toBe(GraphRenderState.NO_ROWS)
+  })
+
+  it('classifies a graph whose every measure is on the rows as RENDERED', () => {
+    const graph = makeGraph({
+      data: [{ category: 'A', revenue: 1, cost: 2 }],
+      metrics: ['revenue', 'cost'],
+      dimensions: ['category'],
+      config: { x: 'category', metrics: ['revenue', 'cost'] },
+    })
+    expect(classifyGraph(graph)).toBe(GraphRenderState.RENDERED)
+    expect(hasAbsentMeasure(graph)).toBe(false)
+  })
+
+  it('renders a measure that is served only on a later row and keeps the graph RENDERED', () => {
+    // Partial absence affects only its own series: the first series is a gap at
+    // row 0, the second is a gap at row 1, and neither blanks the other.
+    const graph = makeGraph({
+      data: [{ category: 'A', revenue: 1 }, { category: 'B', cost: 2 }],
+      metrics: ['revenue', 'cost'],
+      dimensions: ['category'],
+      config: { x: 'category', metrics: ['revenue', 'cost'] },
+    })
+    expect(classifyGraph(graph)).toBe(GraphRenderState.RENDERED)
+    expect(hasAbsentMeasure(graph)).toBe(false)
+  })
+
   it('classifies a present-zero measure as RENDERED, not MEASURE_ABSENT', () => {
     // The discriminator for the whole block: today this row is indistinguishable
     // from an absent one, because a `0` and a missing key both rendered as `0`.
@@ -77,6 +235,20 @@ describe('chartStates', () => {
     })
     expect(classifyGraph(graph)).toBe(GraphRenderState.RENDERED)
     expect(classifyGraph(graph)).not.toBe(GraphRenderState.MEASURE_ABSENT)
+    expect(hasAbsentMeasure(graph)).toBe(false)
+  })
+
+  it('classifies a served column whose every cell is null as RENDERED, not absent', () => {
+    // A present `null` is a gap in the series, but the column itself *is* in the
+    // served data, so the "not in the served data" warning would be a false
+    // claim. Absence is about the column, not about its values.
+    const graph = makeGraph({
+      data: [{ category: 'A', revenue: null }],
+      metrics: ['revenue'],
+      dimensions: ['category'],
+      config: { x: 'category', metrics: ['revenue'] },
+    })
+    expect(classifyGraph(graph)).toBe(GraphRenderState.RENDERED)
     expect(hasAbsentMeasure(graph)).toBe(false)
   })
 

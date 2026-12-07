@@ -23,7 +23,7 @@ import {
   classifyDashboard,
   classifyGraph,
   hasAbsentMeasure,
-  resolveMeasureColumn,
+  resolveMeasureColumns,
 } from './charts/chartStates'
 import type { GraphDataWithConfig, FilterDetail } from '../../../shared/types/api.types'
 import type { FilterType } from '../../../shared/types/enums'
@@ -307,7 +307,10 @@ export function UnmanagedDashboardView() {
                     >
                       {MEASURE_ABSENT_MESSAGE.replace(
                         '{column}',
-                        resolveMeasureColumn(graph) ?? '',
+                        // The graph is classified absent only when no resolved
+                        // measure is on the rows, so the resolved columns are
+                        // exactly the gap diagnostics to name.
+                        resolveMeasureColumns(graph).join(', '),
                       )}
                     </Typography>
                   )}

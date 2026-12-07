@@ -1,11 +1,16 @@
 /**
- * The dashboard chart state vocabulary and the served-column resolution.
+ * The dashboard chart state vocabulary and the served-measure resolution.
  *
- * The server serves a graph list whose rows may be non-empty while the measure
- * column the chart reads is *not* on those rows. Such a chart used to draw a
- * flat zero, indistinguishable from a genuine zero. This module names that
- * state, the state it is not, and the single resolution rule the predicate and
- * the trace must agree on — so a chart cannot claim one column and draw another.
+ * The server serves a graph list whose rows may be non-empty while every
+ * measure column the chart reads is *not* on those rows. Such a chart used to
+ * draw a flat zero, indistinguishable from a genuine zero. This module names
+ * that state, the state it is not, and the single resolution rule the predicate
+ * and the traces must agree on — so a chart cannot claim one column and draw
+ * another.
+ *
+ * A graph may serve several measures (the server publishes the full union of
+ * emitted keys), so resolution is plural: every served measure is its own
+ * series, and a measure that is absent affects only its own series.
  *
  * The definitions live here, in the dashboards feature, because only this
  * feature consumes them; `model/` cannot own them (the predicate needs the
@@ -13,22 +18,23 @@
  * speculative widening for a feature-local vocabulary.
  *
  * State families use the project's `as const` object idiom, matching
- * `shared/types/enums.ts`: TypeScript `enum` is banned by `erasableSyntaxOnly`.
+ * `shared/types/enums.ts`: TypeScript `enum` is banned by
+ * `erasableSyntaxOnly`.
  */
 
 import type {
   AggregatedDataResponse,
   GraphDataWithConfig,
 } from '../../../../shared/types/api.types'
-import { isChartRecord, readScalar } from './chartConversion'
+import { readScalar } from './chartConversion'
 
 /** The chart states a single graph can be in. */
 export const GraphRenderState = {
   /** The server served a graph but no rows for it. */
   NO_ROWS: 'NO_ROWS',
-  /** Rows exist, but the resolved measure column is absent from all of them. */
+  /** Rows exist, but no resolved measure column carries a value on them. */
   MEASURE_ABSENT: 'MEASURE_ABSENT',
-  /** Rows exist and at least one carries a value in the measure column. */
+  /** Rows exist and at least one measure column is on them. */
   RENDERED: 'RENDERED',
 } as const
 
@@ -50,7 +56,7 @@ export const NO_CHARTS_MESSAGE = 'This dashboard has no charts to display.'
 /** Shown when a graph exists but the server served no rows for it. */
 export const NO_ROWS_MESSAGE = 'No data available for this chart'
 
-/** Shown per graph when rows exist but the resolved measure is not among them. */
+/** Shown per graph when rows exist but no resolved measure is among them. */
 export const MEASURE_ABSENT_MESSAGE =
   'The measure "{column}" is not in the served data, so this chart shows a gap instead of a value.'
 
@@ -65,14 +71,21 @@ export const STALE_DATA_MESSAGE = 'Data may be out of date — last updated {tim
 export const ABSENT_CELL_MARKER = '—'
 
 /**
- * Resolves an operator-configured column name against the served column names.
+ * The literal axis key a legacy flat payload falls back to.
+ *
+ * A payload that carries no measure metadata and no observed configured metric
+ * is the pre-contract shape, where the measure column was simply named `y`.
+ */
+const LEGACY_MEASURE_COLUMN = 'y'
+
+/**
+ * Resolves an operator-configured dimension name against the served names.
  *
  * Precedence: the served names are keys on served rows by construction, while
  * the configured names are the operator's pre-alias guess — a guess that misses
- * zeroes the measure. So a configured name that is also served wins (operator
- * intent survives on a multi-measure graph), an absent/empty served list is no
- * authority at all and the configured name stands, and anything else is
- * unresolved.
+ * zeroes the dimension. So a configured name that is also served wins, an
+ * absent/empty served list is no authority at all and the configured name
+ * stands, and anything else is unresolved.
  */
 export function resolveColumnName(
   configured: string | undefined,
@@ -83,9 +96,69 @@ export function resolveColumnName(
   return undefined
 }
 
-/** The measure column the chart reads for one graph; `undefined` when none resolves. */
-export function resolveMeasureColumn(graph: GraphDataWithConfig): string | undefined {
-  return resolveColumnName(graph.config?.metrics?.[0], graph.metrics) ?? graph.metrics?.[0]
+/** Appends `column` once, at the position it was first seen. */
+function addOnce(columns: string[], seen: Set<string>, column: string): void {
+  if (seen.has(column)) return
+  seen.add(column)
+  columns.push(column)
+}
+
+/**
+ * True when `column` is a key on at least one served row.
+ *
+ * A present `null` is observed: the cell is a gap, but the column was served.
+ * An absent key and a non-record value are not observed.
+ */
+function isObservedColumn(records: GraphDataWithConfig['data'], column: string): boolean {
+  return records.some((record) => readScalar(record, column) !== undefined)
+}
+
+/**
+ * Resolves every measure column one graph renders, in series order.
+ *
+ * Ordering contract, exactly:
+ *
+ * 1. the exact configured keys that occur in the served measure list, in
+ *    configured order — the operator's own picks come first;
+ * 2. then every remaining served key in served (first-seen) order.
+ *
+ * Served keys are post-alias and are keys on the served rows by construction,
+ * so they are consumed directly: the client cannot infer an alias from the
+ * stored config or from a JSONB key position. Repetition — a configured metric
+ * listed twice, or a served key sent twice — is kept once at its first
+ * position, so no two traces can share a name.
+ *
+ * A legacy flat payload without measure metadata falls back to the configured
+ * metrics observed on the rows, then to the literal `y` when it is observed. A
+ * configured metric that is absent from every row is kept as the gap diagnostic
+ * when no supported fallback resolves, so the chart reports a named gap instead
+ * of claiming it has no rows.
+ */
+export function resolveMeasureColumns(graph: GraphDataWithConfig): string[] {
+  const configured = graph.config?.metrics ?? []
+  const served = graph.metrics
+  const columns: string[] = []
+  const seen = new Set<string>()
+
+  if (served !== undefined && served.length > 0) {
+    for (const column of configured) {
+      if (served.includes(column)) addOnce(columns, seen, column)
+    }
+    for (const column of served) addOnce(columns, seen, column)
+    return columns
+  }
+
+  for (const column of configured) {
+    if (isObservedColumn(graph.data, column)) addOnce(columns, seen, column)
+  }
+  if (columns.length > 0) return columns
+
+  if (isObservedColumn(graph.data, LEGACY_MEASURE_COLUMN)) {
+    addOnce(columns, seen, LEGACY_MEASURE_COLUMN)
+  } else if (configured.length > 0) {
+    addOnce(columns, seen, configured[0])
+  }
+  return columns
 }
 
 /** True when a value read off a row is absent (never a real `0` or `''`). */
@@ -99,22 +172,27 @@ export function classifyDashboard(response: AggregatedDataResponse): DashboardDa
 }
 
 /**
- * Classifies one graph by its served rows and resolved measure column.
+ * Classifies one graph by its served rows and resolved measure columns.
  *
  * A present-but-`0` measure is `RENDERED`, never `MEASURE_ABSENT`: the whole
- * point of the state is that a value is present, whatever it is.
+ * point of the state is that the column is served, whatever its value is. A
+ * measure that is absent affects only its own series: the graph is
+ * `MEASURE_ABSENT` only when *no* resolved measure is on the rows, which is
+ * exactly when the per-chart gap warning is shown.
+ *
+ * Rows that resolve no measure at all (no served metadata, no configured
+ * metric and no literal `y`) leave nothing to read or name, so they share the
+ * empty-chart surface with a graph the server served no rows for.
  */
 export function classifyGraph(graph: GraphDataWithConfig): GraphRenderState {
   if (graph.data.length === 0) return GraphRenderState.NO_ROWS
-  const measureColumn = resolveMeasureColumn(graph)
-  if (measureColumn === undefined) return GraphRenderState.NO_ROWS
-  const hasValue = graph.data.some(
-    (row) => isChartRecord(row) && readScalar(row, measureColumn) !== undefined,
-  )
+  const measureColumns = resolveMeasureColumns(graph)
+  if (measureColumns.length === 0) return GraphRenderState.NO_ROWS
+  const hasValue = measureColumns.some((column) => isObservedColumn(graph.data, column))
   return hasValue ? GraphRenderState.RENDERED : GraphRenderState.MEASURE_ABSENT
 }
 
-/** True when a graph has rows but its resolved measure is absent from all of them. */
+/** True when a graph has rows but none of its resolved measures is on them. */
 export function hasAbsentMeasure(graph: GraphDataWithConfig): boolean {
   return classifyGraph(graph) === GraphRenderState.MEASURE_ABSENT
 }

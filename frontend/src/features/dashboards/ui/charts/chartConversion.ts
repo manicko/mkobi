@@ -21,7 +21,7 @@
  */
 
 import type { Data, Layout } from 'plotly.js'
-import type { PieData } from 'plotly.js'
+import type { Domain, PieData } from 'plotly.js'
 import type { AxisType, Template } from 'plotly.js'
 
 /**
@@ -64,15 +64,17 @@ export type ChartTraceMode = 'lines' | 'markers' | 'lines+markers'
  * The presentation options one graph's traces carry.
  *
  * `name` distinguishes a trace from its siblings; `orientation` and `mode` are
- * the per-type presentation members, and each builder reads only the member its
- * own trace type declares. One bag therefore carries the options for every
- * trace of a graph — the single ungrouped trace and each colour group — so the
- * grouped and ungrouped paths cannot pass different options.
+ * the per-type presentation members, and `domain` is the pie-only plot-fraction
+ * box; each builder reads only the member its own trace type declares. One bag
+ * therefore carries the options for every trace of a graph — the single
+ * ungrouped trace and each measure/colour series — so the grouped and
+ * ungrouped paths cannot pass different options.
  */
 export interface ChartTraceOptions {
   name?: string
   orientation?: ChartOrientation
   mode?: ChartTraceMode
+  domain?: Domain
 }
 
 /**
@@ -212,20 +214,22 @@ export function toLayoutTemplate(value: string | undefined): Template | undefine
  *
  * A pie trace carries `labels`/`values`, never `x`/`y`: `PieData` declares no
  * top-level `x`/`y` — the only `x`/`y` in `lib/pie.d.ts` belong to `PieDomain`,
- * reachable solely through `domain`, which this code never sets — and it pins
- * its own `type` literal (`"pie"`), so only this builder can supply a pie
- * payload that its trace type accepts.
+ * reachable solely through `domain` — and it pins its own `type` literal
+ * (`"pie"`), so only this builder can supply a pie payload that its trace type
+ * accepts.
  *
  * A pie carries no gap: `PieData.values` is `Array<number | string>` and admits
  * no `null`, so a measure that is absent drops its paired label rather than
  * becoming a slice — the pie-honest equivalent of a cartesian gap, and never a
- * zero slice. Absent members are omitted, never emitted as explicit
- * `undefined`.
+ * zero slice. A `domain` is written only when the caller assigns one: a lone
+ * pie keeps Plotly's default full-plot domain, while several pies each receive
+ * their own cell so none is hidden behind its siblings. Absent members are
+ * omitted, never emitted as explicit `undefined`.
  */
 function makePieTrace(
   labels: ChartLabel[],
   values: ChartMeasure[],
-  options: { name?: string } = {},
+  options: { name?: string; domain?: Domain } = {},
 ): Partial<PieData> {
   const slices = values.flatMap((value, index) =>
     value === null ? [] : [{ label: labels[index] ?? '', value }],
@@ -236,6 +240,7 @@ function makePieTrace(
     type: 'pie',
   }
   if (options.name !== undefined) trace.name = options.name
+  if (options.domain !== undefined) trace.domain = options.domain
   return trace
 }
 
