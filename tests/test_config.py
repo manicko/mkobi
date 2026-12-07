@@ -5781,7 +5781,12 @@ class TestConfigCheckMakefileEntry:
         assert "docker" not in body.lower()
 
     def test_aggregate_check_composition_is_unchanged(self) -> None:
-        """``Invoke-Check`` keeps exactly its five deliberate gates."""
+        """``Invoke-Check`` keeps exactly its six deliberate gates.
+
+        ``Invoke-FeBuild`` belongs here: it is the production frontend build
+        (TypeScript and Vite), so a break only that build sees fails the local
+        aggregate exactly as it fails CI.
+        """
         body = _function_body(self._makefile_text(), "Invoke-Check")
         invocations = [
             line.strip()
@@ -5793,6 +5798,7 @@ class TestConfigCheckMakefileEntry:
             "Invoke-Typecheck",
             "Invoke-FeLint",
             "Invoke-FeTest",
+            "Invoke-FeBuild",
             "Invoke-MigrationCheck -PrepareWorktree:$Stack.Isolated",
         ]
         assert "config-check" not in body
