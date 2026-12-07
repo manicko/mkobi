@@ -147,6 +147,9 @@ class TestBuildRedisUrlCredentialParity:
         monkeypatch.setenv("REDIS__HOST", "redishost")
         monkeypatch.setenv("REDIS__PORT", "6380")
         monkeypatch.setenv("REDIS__DB", "2")
+        # The test stack exports REDIS__PASSWORD_FILE for its own consumers; this
+        # helper controls the password source explicitly.
+        monkeypatch.delenv("REDIS__PASSWORD_FILE", raising=False)
         if password is None:
             monkeypatch.delenv("REDIS__PASSWORD", raising=False)
         else:
@@ -284,6 +287,7 @@ class TestStartRQWorker:
         monkeypatch.setenv("REDIS__PORT", "6380")
         monkeypatch.setenv("REDIS__DB", "1")
         monkeypatch.setenv("ENV", "test")
+        monkeypatch.delenv("REDIS__PASSWORD_FILE", raising=False)
         monkeypatch.setenv("DATABASE__HOST", "localhost")
         monkeypatch.setenv("DATABASE__PORT", "5432")
         monkeypatch.setenv("DATABASE__DBNAME", "bidb_test")

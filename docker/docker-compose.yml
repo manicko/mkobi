@@ -181,6 +181,11 @@ services:
       # so it must be overridden to the compose service name.
       REDIS__HOST: redis
       REDIS__PORT: "6379"
+      # Redis authentication is delivered as a mounted file, never a URL or a
+      # command argument. The file is generated per stack by Makefile.ps1 and is
+      # git-ignored; the same file is mounted into the rq-worker and redis
+      # services, so every consumer authenticates with one deployment secret.
+      REDIS__PASSWORD_FILE: /run/secrets/redis_password
       # Default is a known placeholder origin: src/mkobi/config.py rejects it when
       # ENV=production, so a missing value fails closed at app startup instead of
       # silently serving a permissive policy.
@@ -237,6 +242,10 @@ services:
       # AUTO_MIGRATE removed - migrations handled by dedicated migrate service
     volumes:
       - app_data:/app/data
+      # The raw Redis password, read through REDIS__PASSWORD_FILE. Read-only and
+      # outside the writable data volume so the credential is never persisted in
+      # an application artefact.
+      - ./secrets/redis_password:/run/secrets/redis_password:ro
     restart: unless-stopped
     # Security: read-only root filesystem with explicit writable paths via app_data volume
     read_only: true
@@ -267,11 +276,24 @@ services:
     # Pinned by digest (resolved from the registry on 2026-10-05 with
     # ``docker buildx imagetools inspect redis:7.4-alpine --format '{{.Manifest.Digest}}'``).
     image: redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    # Authentication is enabled from a mounted server config generated at stack
+    # start (``dir /data`` plus ``requirepass``). Passing it as a command
+    # argument (``--requirepass``) would expose the secret in argv and in
+    # ``docker compose config`` output; the config file is not read by Compose.
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     volumes:
       - redis_data:/data
+      - ./secrets/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      # The raw password is mounted for the authenticated healthcheck below. It
+      # is never used to build a URL and never printed.
+      - ./secrets/redis_password:/run/secrets/redis_password:ro
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # redis-cli reads REDISCLI_AUTH from the environment, so the credential is
+      # neither an argv element (``-a``) nor healthcheck output. redis-cli exits
+      # 0 even on NOAUTH, so the probe requires the exact PONG reply: a wrong or
+      # missing secret fails the healthcheck instead of passing unauthenticated.
+      test: ["CMD-SHELL", 'test "$$(REDISCLI_AUTH="$$(cat /run/secrets/redis_password)" redis-cli ping 2>/dev/null)" = "PONG"']
       interval: 5s
       timeout: 3s
       retries: 3
@@ -332,6 +354,9 @@ services:
       REDIS__HOST: redis
       REDIS__PORT: "6379"
       REDIS__DB: "0"
+      # Same mounted secret as the app and the server; the worker derives its
+      # connection URL from these settings. Read from the file, never argv.
+      REDIS__PASSWORD_FILE: /run/secrets/redis_password
       # Security controls the production tier relies on; supplied with the
       # production defaults docker/.env.production declares.
       RATE_LIMITER_FAIL_CLOSED: ${RATE_LIMITER_FAIL_CLOSED:-true}
@@ -381,6 +406,7 @@ services:
       - app_data:/app/data
       - ../alembic:/app/alembic:ro
       - ../alembic.ini:/app/alembic.ini:ro
+      - ./secrets/redis_password:/run/secrets/redis_password:ro
     restart: unless-stopped
     # Security: read-only root filesystem. Every path the worker writes is either
     # the app_data volume (/app/data, shared with app so the uploaded file the

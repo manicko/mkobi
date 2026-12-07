@@ -39,16 +39,21 @@ def _foreign_queue_name() -> str:
 
 
 def _test_redis_connection(queue_name: str | None = None) -> rq.Queue:
-    """Build an RQ queue on the test broker from the test environment.
+    """Build an RQ queue on the test broker from the configured settings.
 
     The environment points at the test Redis (``localhost:6381`` on the host,
     ``test-redis:6379`` in the container) and never at a mock: this lane proves
-    the real broker path. ``queue_name`` defaults to this run's owned queue.
+    the real broker path. The credential is read through ``RedisSettings`` - the
+    same plumbing the app and worker use - so the lane authenticates against the
+    provisioned stack secret (``REDIS__PASSWORD_FILE``) instead of assuming an
+    open broker. ``queue_name`` defaults to this run's owned queue.
     """
+    redis_settings = get_config().redis
     connection = redis.Redis(
-        host=os.environ.get("REDIS__HOST", "localhost"),
-        port=int(os.environ.get("REDIS__PORT", "6379")),
-        db=int(os.environ.get("REDIS__DB", "0")),
+        host=redis_settings.host,
+        port=redis_settings.port,
+        db=redis_settings.db,
+        password=redis_settings.password,
     )
     return rq.Queue(queue_name or TEST_RUN_QUEUE_NAME, connection=connection)
 
@@ -614,16 +619,24 @@ def test_killed_consumer_leaves_the_other_runs_job_intact(coherent_config):
             host=os.environ.get("REDIS__HOST", "localhost"),
             port=int(os.environ.get("REDIS__PORT", "6379")),
             db=int(os.environ.get("REDIS__DB", "0")),
+            password=os.environ.get("REDIS__PASSWORD") or None,
         ))
         print("ready", flush=True)
         SimpleWorker([queue], connection=queue.connection).work(logging_level="CRITICAL")
         """
     )
+    child_env = dict(os.environ)
+    configured_password = get_config().redis.password
+    if configured_password:
+        # Hand the child the same credential the parent authenticated with,
+        # through the environment rather than its argv or a logged URL.
+        child_env["REDIS__PASSWORD"] = configured_password
     consumer = subprocess.Popen(
         [sys.executable, "-c", script],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        env=child_env,
     )
     try:
         assert consumer.stdout is not None

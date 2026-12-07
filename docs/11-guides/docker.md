@@ -474,6 +474,13 @@ aggregation). It is part of the base stack, not a production-only service.
 - **Redis target:** both tiers set `REDIS__HOST`, `REDIS__PORT` and `REDIS__DB`
   in the service environment; the worker derives its connection from those
   settings, the same settings the producer uses.
+- **Redis authentication:** the worker and the app read the stack credential
+  through `REDIS__PASSWORD_FILE=/run/secrets/redis_password`, backed by a
+  generated, git-ignored file (`docker/secrets/redis_password`). The Redis
+  server reads `requirepass` from the matching generated config
+  (`docker/secrets/redis.conf`). One secret per stack: the test stack uses
+  `docker/secrets/test_redis_password` / `test-redis.conf`. The value is never a
+  command argument, a Compose interpolation, a logged URL or healthcheck output.
 
 > **Note:** the RQ worker is the only execution path for background work. There
 > is no in-process fallback queue; `core/task_queue.py` is an RQ submission seam
@@ -489,10 +496,12 @@ The switch is a lock and image change only, so the queue must be empty first.
 1. Confirm no jobs are pending:
 
    ```powershell
-   docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec redis redis-cli LLEN rq:queue:default
+   docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml exec redis sh -c 'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" exec redis-cli LLEN rq:queue:default'
    ```
 
-   Let the worker drain any non-zero length before switching.
+   The credential is read from the mounted secret inside the container, so it
+   never appears in the command line or the output. Let the worker drain any
+   non-zero length before switching.
 
 2. Rebuild both Python services from the current `uv.lock` and recreate them:
 
@@ -774,7 +783,7 @@ file is the build context for all of them; there is no `docker/.dockerignore`.
 |---------|--------|-------|
 | `db` | `pg_isready -U postgres -d bidb` | |
 | `app` | `curl -f http://localhost:8000/health` | `start_period: 40s`; inherited by the dev override, so `up --wait` gates on it in development too |
-| `redis` | `redis-cli ping` | |
+| `redis` | `test "$(REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli ping 2>/dev/null)" = "PONG"` | Authenticated PING: the credential is read from the mounted secret inside the container and never appears in argv (`-a`) or the probe output. Because redis-cli exits 0 even on `NOAUTH`, the probe requires the exact `PONG` reply, so a wrong or missing credential fails closed. The command substitution is escaped as `$$(cat ...)` in Compose so the literal `$(cat ...)` reaches the shell. |
 | `rq-worker` | Python one-liner: `from mkobi.rq_worker_wrapper import main; main()` | A registry probe against `rq:workers` with a fresh-heartbeat check, not a broker ping; window `interval 10s / timeout 10s / retries 3 / start_period 60s`. The timeout accommodates the full `mkobi` package import (~6.5s). Kept identically in the dev override — the override disables nothing. |
 | `nginx` | `wget --spider -q http://127.0.0.1/` | Verifies nginx is serving, not merely config-valid. The IPv4 literal is deliberate: `localhost` resolves to `::1` first inside the image, so the probe would pass on the IPv6 socket while IPv4 was refused, and an IPv6-only regression would never fail readiness |
 

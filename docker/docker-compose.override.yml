@@ -324,8 +324,13 @@ services:
     # The dev broker starts on empty 8.2 storage, so ``!override`` replaces the
     # base data volume with the dev-specific `redis8_data`.
     image: redis:8.2-alpine@sha256:7bf99e749e708a74bdd2834487531700d2a5d60c0898bcafcdee48a5e7ad5571
+    # ``!override`` replaces the base list outright, so the authentication mounts
+    # the base redis service declares must be repeated here or the dev stack
+    # would start an unauthenticated server.
     volumes: !override
       - redis8_data:/data
+      - ./secrets/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./secrets/redis_password:/run/secrets/redis_password:ro
 
   db:
     # Development-only PostgreSQL 19. The base `docker-compose.yml` is the

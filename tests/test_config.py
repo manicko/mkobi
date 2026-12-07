@@ -413,6 +413,10 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         payload_file.write_text("csv")
         monkeypatch.setenv("UPLOAD__ALLOWED_EXTENSIONS_FILE", str(payload_file))
         monkeypatch.setenv("LOGGING__LOG_FILE", str(tmp_path / "logs.txt"))
+        # The stack may export REDIS__PASSWORD_FILE for its own consumers; this
+        # test asserts the source ignores every non-secret base, so it must be
+        # absent rather than contributing redis.password.
+        monkeypatch.delenv("REDIS__PASSWORD_FILE", raising=False)
 
         assert SecretsFileSource(Settings)() == {}
 
@@ -1993,6 +1997,9 @@ class TestSecretsFileFieldNameWarning(TestSettingsBase):
         payload_file.write_text("some_role")
         monkeypatch.setenv("DATABASE__USER_FILE", str(payload_file))
         monkeypatch.setenv("LOGGING__LOG_FILE", str(tmp_path / "logs.txt"))
+        # Isolate from the stack's ambient secret pointer so the assertion below
+        # measures only the non-secret *_FILE names under test.
+        monkeypatch.delenv("REDIS__PASSWORD_FILE", raising=False)
 
         target_logger, collector, captured, original_level, was_disabled = self._collect(
             "mkobi.config", logging.WARNING
@@ -2020,6 +2027,9 @@ class TestSecretsFileFieldNameWarning(TestSettingsBase):
         import logging
 
         monkeypatch.setenv("LOGGING__LOG_FILE", str(tmp_path / "logs.txt"))
+        # The stack's own REDIS__PASSWORD_FILE is a valid secret pointer; remove
+        # it so the only *_FILE name this test measures is the quiet one.
+        monkeypatch.delenv("REDIS__PASSWORD_FILE", raising=False)
 
         target_logger, collector, captured, original_level, was_disabled = self._collect(
             "mkobi.config", logging.DEBUG
@@ -2081,7 +2091,144 @@ class TestRqWorkerComposeWiring:
 
 
 
-class TestLocallyBuiltImageIdentity:
+class TestRedisAuthenticationWiring:
+    """B15: one mounted Redis secret per stack, never in argv or Compose output.
+
+    Redis, the app and the worker all consume the same secret: the server reads
+    ``requirepass`` from a generated config mounted at a fixed path, and the
+    Python processes read the raw password through ``REDIS__PASSWORD_FILE``. The
+    committed compose files carry only paths, so no generated value can appear in
+    ``docker compose config``. The healthcheck authenticates with
+    ``REDISCLI_AUTH`` (read from the mounted file inside the container), never
+    with ``-a`` in argv and never by echoing the secret.
+    """
+
+    _RAW_SECRET_PATH = "/run/secrets/redis_password"
+
+    @staticmethod
+    def _command(service: dict) -> list:
+        command = service.get("command")
+        if command is None:
+            return []
+        return command if isinstance(command, list) else [str(command)]
+
+    @staticmethod
+    def _volumes(service: dict) -> list:
+        return [str(entry) for entry in service.get("volumes", [])]
+
+    @staticmethod
+    def _healthcheck_text(service: dict) -> str:
+        return " ".join(str(part) for part in service.get("healthcheck", {}).get("test", []))
+
+    def test_server_requires_auth_from_a_mounted_config(self) -> None:
+        """Both stacks start redis-server on the generated config, never --requirepass."""
+        for name, service_name in (("base", "redis"), ("test", "test-redis")):
+            service = _service(name, service_name)
+            command = self._command(service)
+            assert command[:2] == ["redis-server", "/usr/local/etc/redis/redis.conf"], (
+                name,
+                command,
+            )
+            assert "--requirepass" not in " ".join(command), name
+            volumes = self._volumes(service)
+            assert any(
+                entry.endswith(":/usr/local/etc/redis/redis.conf:ro") for entry in volumes
+            ), f"{name}: server config mount missing: {volumes}"
+            assert any(
+                entry.endswith(f":{self._RAW_SECRET_PATH}:ro") for entry in volumes
+            ), f"{name}: raw secret mount missing: {volumes}"
+
+    def test_healthcheck_authenticates_without_argv_secret(self) -> None:
+        """The healthcheck uses REDISCLI_AUTH from the mounted file, not ``-a``."""
+        for name, service_name in (("base", "redis"), ("test", "test-redis")):
+            rendered = self._healthcheck_text(_service(name, service_name))
+            assert "REDISCLI_AUTH" in rendered, name
+            assert self._RAW_SECRET_PATH in rendered, name
+            assert " -a " not in rendered, name
+
+    def test_app_and_worker_consume_the_same_secret(self) -> None:
+        """Every Python consumer reads the mounted raw password by file path."""
+        base_services = _load_compose("base")["services"]
+        for service_name in ("app", "rq-worker"):
+            environment = base_services[service_name].get("environment", {})
+            assert environment.get("REDIS__PASSWORD_FILE") == self._RAW_SECRET_PATH, (
+                service_name,
+            )
+            assert any(
+                entry.endswith(f":{self._RAW_SECRET_PATH}:ro")
+                for entry in self._volumes(base_services[service_name])
+            ), service_name
+
+        test_services = _load_compose("test")["services"]
+        for service_name in ("test-app", "test-migrate"):
+            environment = test_services[service_name].get("environment", {})
+            assert environment.get("REDIS__PASSWORD_FILE") == self._RAW_SECRET_PATH, (
+                service_name,
+            )
+            assert any(
+                entry.endswith(f":{self._RAW_SECRET_PATH}:ro")
+                for entry in self._volumes(test_services[service_name])
+            ), service_name
+
+    def test_override_preserves_the_auth_mounts(self) -> None:
+        """The dev override's ``!override`` volume list repeats the secret mounts."""
+        volumes = self._volumes(_service("override", "redis"))
+        assert any(
+            entry.endswith(":/usr/local/etc/redis/redis.conf:ro") for entry in volumes
+        ), volumes
+        assert any(
+            entry.endswith(f":{self._RAW_SECRET_PATH}:ro") for entry in volumes
+        ), volumes
+
+    def test_committed_compose_carries_no_plaintext_secret_directive(self) -> None:
+        """No compose file embeds a password or an argv credential."""
+        for path in _COMPOSE_FILES.values():
+            text = path.read_text(encoding="utf-8")
+            assert re.search(r"(?m)^\s*requirepass\s+\S", text) is None, path.name
+            assert "redis-cli -a" not in text, path.name
+
+    def test_rendered_compose_contains_no_generated_secret(self) -> None:
+        """``docker compose config`` never prints the provisioned secret value.
+
+        Runs only where the Docker CLI and a generated stack secret are present
+        (the implementing host); the container lane skips because it has no
+        Docker socket. The value is read from the git-ignored files the Makefile
+        provisions, so the assertion fails if any of it leaks into the rendered
+        configuration or into stderr.
+        """
+        docker = shutil.which("docker")
+        if not docker:
+            pytest.skip("docker CLI not available in this lane")
+        secrets = []
+        for leaf in ("redis_password", "test_redis_password"):
+            candidate = _DOCKER_DIR / "secrets" / leaf
+            if candidate.exists():
+                value = candidate.read_text(encoding="utf-8").strip()
+                if value:
+                    secrets.append(value)
+        if not secrets:
+            pytest.skip("no generated stack secret present in docker/secrets/")
+
+        root_env = _REPO_ROOT / ".env"
+        extra_args = ["--env-file", str(root_env)] if root_env.exists() else []
+        for compose_file in ("docker-compose.yml", "docker-compose.test.yml"):
+            completed = subprocess.run(
+                [docker, "compose", *extra_args, "-f", str(_DOCKER_DIR / compose_file), "config"],
+                cwd=_REPO_ROOT,
+                capture_output=True,
+                text=True,
+            )
+            if completed.returncode != 0:
+                pytest.skip(
+                    f"compose config unavailable for {compose_file}: "
+                    f"{completed.stderr.strip()[:200]}"
+                )
+            for secret in secrets:
+                assert secret not in completed.stdout, compose_file
+                assert secret not in completed.stderr, compose_file
+
+
+
     """OPS-016/OPS-015(b): every locally-built service carries a real image tag.
 
     The compose files are parsed with ``yaml.safe_load`` and the assertions read

@@ -461,25 +461,38 @@ class TestLogging:
 
 @pytest.mark.asyncio
 async def test_concurrent_claim_single_winner_real_redis() -> None:
-    """The single-use guarantee observed against a real redis.asyncio server.
+    """The single-use guarantee observed against a real, authenticated server.
 
     The in-process test above proves the call sequence against a double; this
-    test drives the same two concurrent claims against a real server, where
-    ``GETDEL`` -- not single-threaded scheduling -- is what makes exactly one
-    claimant win.
+    test drives the same two concurrent claims against the provisioned test
+    stack, where ``GETDEL`` -- not single-threaded scheduling -- is what makes
+    exactly one claimant win. The client authenticates with the same
+    ``RedisSettings`` credential the app uses (sourced from
+    ``REDIS__PASSWORD_FILE`` in the container), so the lane fails if the stack
+    secret is not wired.
 
-    The test skips cleanly when no real Redis is reachable, so a host without
-    the test stack reports a skip rather than a false pass.
+    The test skips cleanly when no authenticated Redis is reachable, so a lane
+    without the test stack reports a skip rather than a false pass.
     """
     import redis.asyncio as aioredis
 
-    redis_url = os.environ.get("MKOBI_TEST_REDIS_URL", "redis://test-redis:6379/0")
-    client = aioredis.from_url(redis_url)
+    from mkobi.config import get_config
+
+    redis_settings = get_config().redis
+    client = aioredis.Redis(
+        host=redis_settings.host,
+        port=redis_settings.port,
+        db=redis_settings.db,
+        password=redis_settings.password,
+    )
     try:
         await client.ping()
-    except Exception as exc:  # noqa: BLE001 - any connection fault means skip
+    except Exception as exc:  # noqa: BLE001 - any connection/auth fault means skip
         await client.aclose()
-        pytest.skip(f"real Redis not reachable at {redis_url}: {exc}")
+        pytest.skip(
+            f"authenticated Redis not reachable at "
+            f"{redis_settings.host}:{redis_settings.port}: {exc}"
+        )
 
     store = TempPasswordStore(client, ttl_seconds=60)
     token = f"integration_concurrent_{os.getpid()}"

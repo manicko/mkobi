@@ -927,7 +927,10 @@ is filed so the flat-zero alert is never mistaken for an idle queue.
 - **app**: HTTP GET `/health` — verifies the application responds; this is the
   readiness gate `nginx` starts behind (see [Start Order and
   Readiness](#start-order-and-readiness))
-- **redis**: `redis-cli ping` — verifies Redis availability
+- **redis**: authenticated `redis-cli ping` — the probe reads
+  `REDISCLI_AUTH` from the mounted stack secret (`/run/secrets/redis_password`)
+  inside the container and requires the exact `PONG` reply, so it verifies an
+  authenticated Redis and never exposes the credential in argv or output
 
 The detailed component breakdown, including the reconciler-lease component on
 `/health/detailed` and the reason `/health` is deliberately left narrow, is in

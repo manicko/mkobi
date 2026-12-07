@@ -143,6 +143,10 @@ celerybeat.pid
 # Backup files
 *.bak
 
+# Generated per-stack Redis authentication material (Makefile.ps1 provisions it
+# at stack start; never commit a secret).
+/docker/secrets/
+
 # RabbitMQ
 mnesia/
 rabbitmq/
