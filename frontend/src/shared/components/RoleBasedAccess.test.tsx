@@ -18,6 +18,7 @@ const createMockUser = (role: string) => ({
     display_name: role.charAt(0).toUpperCase() + role.slice(1),
     created_at: '',
     force_password_change: false,
+    is_active: true,
   },
   isLoading: false,
 })

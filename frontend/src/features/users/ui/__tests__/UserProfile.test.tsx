@@ -38,6 +38,7 @@ describe('account deletion authority', { timeout: SUITE_TIMEOUT_MS }, () => {
     logoutMock.mockImplementation(logout)
     vi.mocked(getProfile).mockResolvedValue({
       id: 'same-user', email: 'user@example.com', display_name: 'User', role: 'viewer', created_at: '', force_password_change: false,
+      is_active: true,
     })
   })
 

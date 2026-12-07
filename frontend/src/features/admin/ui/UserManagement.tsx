@@ -17,7 +17,9 @@ import { toast } from 'react-hot-toast'
 import type { AdminUser } from '../../../shared/types/api.types'
 import { UserRole } from '../../../shared/types/enums'
 
-const ROLE_OPTIONS = [UserRole.ADMIN, UserRole.EDITOR, UserRole.VIEWER]
+// Exhaustive by construction: every role member of the shared vocabulary
+// appears in the editor, so a new generated role cannot silently go missing.
+const ROLE_OPTIONS = Object.values(UserRole)
 
 // Row type for DataGrid - same as AdminUser since is_active was removed
 type UserRow = AdminUser

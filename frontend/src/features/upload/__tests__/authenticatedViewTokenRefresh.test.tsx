@@ -284,6 +284,7 @@ const PROFILE: UserProfile = {
   display_name: 'Actor',
   created_at: '2026-01-01T00:00:00.000Z',
   force_password_change: false,
+  is_active: true,
 }
 
 // ---------------------------------------------------------------------------

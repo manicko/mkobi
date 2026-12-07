@@ -57,7 +57,7 @@ describe('useDashboard actor and revision detail key', () => {
   it('waits for identity, deduplicates subscribers, aborts old reads and ignores their same-actor relogin results', async ({ onTestFinished }) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     const actor: UserProfile = { id: 'same-actor', email: 'actor@example.test', display_name: 'Actor', role: UserRole.VIEWER,
-      created_at: '', force_password_change: false }
+      created_at: '', force_password_change: false, is_active: true }
     const oldRevision = beginAuthenticatedSession('old')
     const detail = (name: string): DashboardDetail => ({ id: 'dash-1', name, description: '', config: { graph_types: [] },
       permission: 'view', layout_id: null, layout: null, created_at: '', updated_at: '' })

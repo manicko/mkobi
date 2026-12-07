@@ -49,6 +49,7 @@ const profile = {
   display_name: 'Test User',
   created_at: '',
   force_password_change: false,
+  is_active: true,
 }
 
 function acceptLogin(user = profile, token = 'new-token') {

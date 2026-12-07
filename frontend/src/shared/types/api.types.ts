@@ -2,6 +2,7 @@ import type { PackageDataStatus, PackageDiffAction, PackageEntityKind } from './
 import type { UserRole, DashboardPermission, GraphType, FilterType, ProcessingStatus, RegistrationStatus, BarmodeEnum } from './enums'
 import type { Data } from 'plotly.js'
 import { ErrorCode } from './enums'
+import type { components } from '../api/generated/api'
 
 // Re-export ErrorCode type for external use
 export type { ErrorCode }
@@ -45,14 +46,18 @@ export interface LayoutRead {
   updated_at: string
 }
 
-export interface UserProfile {
-  id: string
-  email: string
-  role: UserRole
-  display_name: string
-  created_at: string
-  force_password_change: boolean
-}
+/**
+ * The signed-in user, derived verbatim from the generated ``UserRead`` wire
+ * component. The wire contract is the single authority: no hand mirror is
+ * allowed here, because the generated-drift check only compares the generated
+ * modules to the committed document and cannot see a re-typed copy. The
+ * required ``is_active`` flag and the optional ``updated_at`` /
+ * ``force_password_change`` members come straight from the schema.
+ *
+ * A UI-only projection must be a distinct, named mapping with its own test —
+ * never a second shape under this wire name.
+ */
+export type UserProfile = components['schemas']['UserRead']
 
 export interface DashboardSummary {
   id: string
@@ -67,16 +72,14 @@ export interface LoginRequest {
   password: string
 }
 
-export interface Token {
-  access_token: string
-  token_type: string
-}
+/** Access token pair, derived verbatim from the generated ``Token`` component. */
+export type Token = components['schemas']['Token']
 
-export interface AuthResponse {
-  access_token: string
-  token_type: string
-  user: UserProfile
-}
+/**
+ * Sign-in response, derived verbatim from the generated ``TokenWithUser``
+ * component so the embedded user is always the wire ``UserRead``.
+ */
+export type AuthResponse = components['schemas']['TokenWithUser']
 
 export interface Dashboard {
   id: string
@@ -92,14 +95,8 @@ export interface Filter {
   options?: Record<string, unknown>
 }
 
-export interface UploadResponse {
-  task_id: string
-  filename: string
-  dashboard_id: string
-  status: string
-  message: string
-  uploaded_at: string
-}
+/** Upload acknowledgement, derived verbatim from the generated ``UploadResponse`` component. */
+export type UploadResponse = components['schemas']['UploadResponse']
 
 export interface DashboardConfig {
   package_binding?: DashboardPackageBinding | null
@@ -266,20 +263,13 @@ export interface GraphDataWithConfig {
 // Upload types
 // UploadMode is now imported from './enums'
 
-export interface ProcessingStatusResponse {
-  task_id: string
-  filename: string
-  dashboard_id: string
-  status: ProcessingStatus
-  progress: number
-  message?: string
-  started_at: string | null
-  finished_at: string | null
-  // Error code for RFC 7807 compliant error reporting when processing fails
-  error_code?: ErrorCode | null
-  // Structured, client-facing detail (e.g. names of skipped charts); no raw exception text
-  detail?: string | null
-}
+/**
+ * Processing status, derived verbatim from the generated
+ * ``ProcessingStatusResponse`` component: the finite ``status`` vocabulary is
+ * the generated enum, ``progress`` / ``started_at`` / ``finished_at`` /
+ * ``message`` are optional, and the timestamps may be null.
+ */
+export type ProcessingStatusResponse = components['schemas']['ProcessingStatusResponse']
 
 export interface ProcessingResult {
   success: boolean

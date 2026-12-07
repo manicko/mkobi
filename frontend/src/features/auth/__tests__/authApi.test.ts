@@ -153,7 +153,7 @@ function credential(actor: string): string {
 function signedIn(actor: string): AuthResponse {
   return {
     access_token: credential(actor), token_type: 'bearer',
-    user: { id: actor, email: `${actor}@example.com`, role: 'viewer', created_at: '', display_name: actor, force_password_change: false },
+    user: { id: actor, email: `${actor}@example.com`, role: 'viewer', created_at: '', display_name: actor, force_password_change: false, is_active: true },
   }
 }
 

@@ -32,6 +32,7 @@ function renderHeader(role: UserRole | null = UserRole.ADMIN) {
       display_name: 'Dashboard user',
       created_at: '',
       force_password_change: false,
+      is_active: true,
     },
     isLoading: false,
   })
