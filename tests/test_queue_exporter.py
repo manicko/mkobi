@@ -165,11 +165,11 @@ class TestListener:
     """The liveness endpoint does not depend on Redis."""
 
     class _Reader:
-        def __init__(self, request: bytes) -> None:
-            self.request = request
+        def __init__(self, *lines: bytes) -> None:
+            self.lines = list(lines)
 
         async def readline(self) -> bytes:
-            return self.request
+            return self.lines.pop(0) if self.lines else b""
 
     class _Writer:
         def __init__(self) -> None:
@@ -193,7 +193,10 @@ class TestListener:
         )
         writer = self._Writer()
 
-        await _handle_client(self._Reader(b"GET /healthz HTTP/1.1\r\n"), writer)
+        await _handle_client(
+            self._Reader(b"GET /healthz HTTP/1.1\r\n", b"Host: test\r\n", b"\r\n"),
+            writer,
+        )
 
         assert b"200 OK" in writer.payload
         assert b"ok\n" in writer.payload

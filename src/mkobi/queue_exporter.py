@@ -62,6 +62,7 @@ PLAIN_TEXT_CONTENT_TYPE: Final = "text/plain; charset=utf-8"
 PROBE_TIMEOUT_SECONDS: Final = 2.0
 SCRAPE_TIMEOUT_SECONDS: Final = 5.0
 HTTP_REQUEST_TIMEOUT_SECONDS: Final = 5.0
+MAX_REQUEST_HEADER_LINES: Final = 64
 
 # One queue today. Reading the shared constant keeps the exporter on the same
 # queue the producer enqueues to and the worker consumes.
@@ -113,7 +114,7 @@ async def _oldest_job_age_seconds(
     enqueued_at = parse_rq_timestamp(raw_enqueued_at)
     if enqueued_at is None:
         return None
-    return max(0.0, (now - enqueued_at).total_seconds())
+    return float(max(0.0, (now - enqueued_at).total_seconds()))
 
 
 async def _live_subscriber_count(
@@ -272,6 +273,23 @@ def _http_response(
     return headers + (b"" if head_only else body)
 
 
+async def _discard_request_headers(reader: asyncio.StreamReader) -> None:
+    """Consume the request headers so the response is not lost to a TCP reset.
+
+    Only the request line is needed. Closing with unread bytes in the receive
+    buffer can turn the close into a reset and discard the response, so the
+    remaining header block is drained under the same bounded budget.
+    """
+    try:
+        async with asyncio.timeout(HTTP_REQUEST_TIMEOUT_SECONDS):
+            for _ in range(MAX_REQUEST_HEADER_LINES):
+                line = await reader.readline()
+                if line in (b"\r\n", b"\n", b""):
+                    return
+    except TimeoutError:
+        return
+
+
 async def _handle_client(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 ) -> None:
@@ -284,6 +302,7 @@ async def _handle_client(
         parts = request_line.decode("latin-1", errors="replace").split()
         method = parts[0] if parts else ""
         path = parts[1].split("?", 1)[0] if len(parts) >= 2 else ""
+        await _discard_request_headers(reader)
 
         if method not in ("GET", "HEAD"):
             response = _http_response(
