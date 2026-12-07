@@ -1031,6 +1031,7 @@ class UploadSettings(BaseModel):
             "classification": SettingClassification.INFRASTRUCTURE,
             "unit": "path",
             "consumers": (
+                "api/routes/upload.py",
                 "services/file_cleanup.py",
                 "workers/ingestion_batch_worker.py",
             ),

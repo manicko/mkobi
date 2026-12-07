@@ -127,6 +127,7 @@ class TestConfiguredReserve:
         field = config_module.UploadSettings.model_fields["data_volume_reserve_bytes"]
         assert field.default == config_module.DEFAULT_DATA_VOLUME_RESERVE_BYTES
         metadata = field.json_schema_extra[config_module.SETTING_METADATA_KEY]
+        assert "api/routes/upload.py" in metadata["consumers"]
         assert "utils/staging_capacity.py" in metadata["consumers"]
 
     def test_configured_reserve_reads_upload_settings(

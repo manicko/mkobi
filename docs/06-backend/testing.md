@@ -148,6 +148,7 @@ tests/
 ├── test_time_utils.py                   # Time utilities
 ├── test_token_revocation.py             # Token revocation
 ├── test_upload_api.py                   # Upload API endpoints
+├── test_upload_capacity.py              # Upload storage-capacity admission
 ├── test_upload_error_classification.py  # Upload error classification
 ├── test_user_service.py                 # UserService unit tests
 ├── test_user_token_revocation_marker.py # User token-revocation marker

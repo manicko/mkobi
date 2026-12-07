@@ -266,7 +266,7 @@ relation so a reader does not have to find it.
 | `upload.spool_capacity_bytes` | `upload.spool_parser_slots`, `upload.max_file_size_mb` | — |
 | `upload.spool_dir` | `upload.spool_capacity_bytes` | — |
 | `upload.spool_parser_slots` | `upload.max_file_size_mb`, `upload.spool_capacity_bytes` | — |
-| `upload.temp_dir` | — | `services/file_cleanup.py`, `workers/ingestion_batch_worker.py` |
+| `upload.temp_dir` | — | `api/routes/upload.py`, `services/file_cleanup.py`, `workers/ingestion_batch_worker.py` |
 <!-- END GENERATED: configuration-coherence -->
 
 ## Derived Values

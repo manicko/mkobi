@@ -8,7 +8,7 @@ All operations require authentication and appropriate permissions.
 """
 
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, Protocol
 from uuid import UUID, uuid4
 
 import aiofiles
@@ -44,7 +44,7 @@ from mkobi.models.data import (
 )
 from mkobi.models.enums import ErrorCode, FileExtensionEnum, UploadMode
 from mkobi.services.data_service import DataService
-from mkobi.services.storage_budget import require_storage_headroom
+from mkobi.utils import staging_capacity
 from mkobi.utils.exceptions import AppException, get_error_title
 from mkobi.utils.file_utils import get_user_temp_dir
 
@@ -52,8 +52,25 @@ router = APIRouter(prefix="/upload", tags=["upload"])
 
 logger = get_logger(__name__)
 
-# Chunk size for streaming file uploads (8KB)
+# Chunk size for reading the client's multipart stream (8KB)
 CHUNK_SIZE = 8192
+
+# Size of one capacity-admitted write block. The volume lock is held only for
+# the capacity decision, this block's write and the flush that hands the bytes
+# to the kernel -- never across a client-controlled read, because a stalled
+# client would otherwise wedge every writer on the volume. One lock interval can
+# therefore overshoot a passing check by at most this many bytes, while an 8 KiB
+# read would need 128 acquisitions per MiB. 1 MiB keeps the lock traffic at one
+# acquisition per MiB and the worst-case overshoot far below any sane reserve.
+CAPACITY_BLOCK_SIZE = 1024 * 1024
+
+
+class _AsyncWritable(Protocol):
+    """The two async operations one admitted block needs from the staging file."""
+
+    async def write(self, data: bytes) -> object: ...
+
+    async def flush(self) -> None: ...
 
 
 def _handle_value_error(error: Exception) -> NoReturn:
@@ -117,6 +134,88 @@ def _staging_extension(filename: str) -> str:
     return f".{FileExtensionEnum.CSV.value}"
 
 
+def _preflight_required_bytes(file: UploadFile, max_file_size: int) -> int:
+    """Return the byte count the pre-upload capacity preflight must reserve.
+
+    A declared part length is the honest figure. When the part arrives without
+    one (a chunked transfer), the existing per-file ceiling stands in for it: the
+    ceiling is the most this upload may legally write, so reserving it is what
+    stops an unknown-length stream from consuming the reserve.
+    """
+    declared = file.size
+    if isinstance(declared, int):
+        return declared
+    return max_file_size
+
+
+async def _preflight_staging_capacity(
+    staging_root: Path, required_bytes: int, reserve_bytes: int
+) -> None:
+    """Refuse an upload the staging volume cannot hold before a partial exists.
+
+    Runs before the staging partial is opened, so a refusal leaves nothing to
+    clean up. The check is deliberately not lock-protected: it is an early,
+    best-effort answer, while every write below is re-admitted under the volume
+    lock, which is what actually protects the reserve.
+
+    Args:
+        staging_root: The configured staging root the upload will land on.
+        required_bytes: Bytes the upload needs above the reserve.
+        reserve_bytes: Free bytes that must remain after the upload.
+
+    Raises:
+        AppException: ``UPLOAD_STORAGE_UNAVAILABLE`` with ``Retry-After`` when
+            the volume cannot hold ``required_bytes`` above the reserve.
+    """
+    await staging_capacity.async_require_capacity(
+        staging_root, required_bytes, reserve_bytes
+    )
+
+
+async def _write_admitted_block(
+    handle: _AsyncWritable, staging_root: Path, block: bytes, reserve_bytes: int
+) -> None:
+    """Admit, write and flush one bounded block under the cross-process lock.
+
+    The lock covers only the capacity decision, the write of this block and the
+    flush that pushes userspace buffers to the kernel, so no other volume writer
+    can interleave an admission between this check and this write. It is never
+    held across ``UploadFile.read``: a slow client would otherwise block every
+    writer on the volume. The flush is what lets the next check observe the bytes
+    this block consumed.
+
+    Args:
+        handle: The open staging-file handle to write to.
+        staging_root: The configured staging root that carries the volume lock.
+        block: The bounded byte block admitted by this interval.
+        reserve_bytes: Free bytes that must remain after the block.
+
+    Raises:
+        AppException: ``UPLOAD_STORAGE_UNAVAILABLE`` with ``Retry-After`` when
+            the volume cannot hold the block above the reserve, the volume lock
+            stays busy past the bound, or the write reports a full filesystem.
+    """
+    try:
+        async with staging_capacity.async_volume_lock(staging_root):
+            await staging_capacity.async_require_capacity(
+                staging_root, len(block), reserve_bytes
+            )
+            await handle.write(block)
+            await handle.flush()
+    except staging_capacity.VolumeLockTimeout as busy:
+        logger.warning("Staging volume busy; refusing the upload block")
+        raise staging_capacity.storage_unavailable_error(
+            "the staging volume is busy with other writers"
+        ) from busy
+    except OSError as error:
+        if not staging_capacity.is_storage_exhausted(error):
+            raise
+        logger.warning("Staging volume exhausted mid-write", exc_info=True)
+        raise staging_capacity.storage_unavailable_error(
+            "the staging volume is out of space"
+        ) from error
+
+
 @router.post(
     "/{dashboard_id}",
     response_model=UploadResponse,
@@ -143,7 +242,16 @@ async def upload_file_endpoint(
     db: AsyncSession = Depends(get_db_dependency),
     data_service: DataService = Depends(get_data_service),
 ) -> UploadResponse:
-    """Upload file for dashboard."""
+    """Upload file for dashboard.
+
+    Storage admission is staged: the declared size is preflighted before the
+    staging partial is created, and every bounded block is re-admitted against
+    the configured free-space reserve under the cross-process volume lock. A
+    volume that cannot hold the upload therefore answers the retryable
+    ``UPLOAD_STORAGE_UNAVAILABLE`` problem and leaves no partial behind, while
+    the existing byte, rate and format limits are unchanged -- the reserve is
+    additive to them.
+    """
     logger.info(
         "File upload started",
         extra={
@@ -155,15 +263,6 @@ async def upload_file_endpoint(
 
     try:
         config = get_config()
-
-        # Refuse admission when the shared data volume is below its configured
-        # free-space reserve. FastAPI has already spooled the multipart body to
-        # TMPDIR before this handler runs, so this guards the application upload
-        # directory, not the multipart spool: a spool that fills its filesystem
-        # surfaces as ENOSPC mid-request until the ASGI request bound (plan 07)
-        # lands. The refusal is the central RFC 9457 507 problem, never an
-        # ad-hoc body.
-        require_storage_headroom(config)
 
         # Enforce file size limit before reading into memory
         if file.size is not None and file.size > config.max_file_size:
@@ -218,9 +317,26 @@ async def upload_file_endpoint(
             f"upload_{uuid4()}{_staging_extension(filename)}"
         )
 
+        # The configured staging root is the shared volume every legacy upload
+        # writes to (the per-user tree above lives on it). Both the reserve and
+        # the cross-process lock are keyed by this root, so two users' uploads
+        # contend on one budget instead of each getting a private one.
+        staging_root = Path(config.upload_temp_dir)
+        reserve_bytes = config.upload.data_volume_reserve_bytes
+
         try:
-            # Stream file in chunks to reduce memory pressure
+            # Refuse a declared size the volume cannot hold before the partial
+            # exists, so a refusal has nothing to clean up.
+            await _preflight_staging_capacity(
+                staging_root,
+                _preflight_required_bytes(file, config.max_file_size),
+                reserve_bytes,
+            )
+
+            # Stream in bounded blocks: the client read stays at CHUNK_SIZE, and
+            # one capacity admission covers each CAPACITY_BLOCK_SIZE piece of it.
             total_bytes = 0
+            block = bytearray()
             async with aiofiles.open(temp_file_path, "wb") as f:
                 while chunk := await file.read(CHUNK_SIZE):
                     total_bytes += len(chunk)
@@ -241,7 +357,17 @@ async def upload_file_endpoint(
                             code=ErrorCode.FILE_TOO_LARGE,
                             detail=f"File size exceeds maximum limit of {config.upload.max_file_size_mb}MB",
                         )
-                    await f.write(chunk)
+                    block.extend(chunk)
+                    if len(block) >= CAPACITY_BLOCK_SIZE:
+                        await _write_admitted_block(
+                            f, staging_root, bytes(block), reserve_bytes
+                        )
+                        block.clear()
+                if block:
+                    await _write_admitted_block(
+                        f, staging_root, bytes(block), reserve_bytes
+                    )
+                    block.clear()
 
             await file.close()
 

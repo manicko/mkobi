@@ -14,6 +14,7 @@ Two outcomes are pinned, and they are opposites:
 """
 
 import asyncio
+import errno
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -167,6 +168,52 @@ class TestDefiniteRefusalIsCompensated:
         assert rows[0]["error_code"] == ErrorCode.FILE_PROCESSING_ERROR.value
         assert rows[0]["finished_at"] is not None
         # The staged file was the artefact at that point, and it is gone.
+        assert not staged_csv.exists()
+        assert _admitted_files(acceptance_tree, user_id) == []
+
+    async def test_capacity_exhaustion_on_the_move_maps_to_the_retryable_refusal(
+        self,
+        async_db_session,
+        async_session_maker,
+        legacy_dashboard,
+        staged_csv,
+        acceptance_tree,
+        monkeypatch,
+    ) -> None:
+        """A move refused for lack of space is a capacity refusal, not a fault.
+
+        The move never happened, so this is still a definite refusal: the row is
+        compensated and the staged artefact removed exactly like any other
+        refused move. What changes is the error the caller receives -- a full
+        staging volume is temporary, so it must answer the retryable
+        ``UPLOAD_STORAGE_UNAVAILABLE`` problem instead of a generic 500.
+        """
+
+        def refuse_move(self, target):  # noqa: ANN001 - patched Path.replace
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(Path, "replace", refuse_move)
+        user_id = uuid4()
+
+        with pytest.raises(AppException) as exc_info:
+            await _accept(
+                async_db_session,
+                staged=staged_csv,
+                dashboard_id=legacy_dashboard.id,
+                user_id=user_id,
+            )
+
+        assert exc_info.value.code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE
+        assert exc_info.value.status_code == 503
+        assert exc_info.value.headers is not None
+        assert int(exc_info.value.headers["Retry-After"]) >= 1
+
+        rows = await _committed_rows(async_session_maker, legacy_dashboard.id)
+        assert len(rows) == 1, f"expected exactly one accepted row, saw {rows}"
+        assert rows[0]["status"] == ProcessingStatus.FAILED
+        assert rows[0]["message"] == LEGACY_ACCEPTANCE_REFUSAL_MESSAGE
+        assert rows[0]["finished_at"] is not None
+        # No usable artefact survives the refusal.
         assert not staged_csv.exists()
         assert _admitted_files(acceptance_tree, user_id) == []
 

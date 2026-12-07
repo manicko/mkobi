@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T18:48:20Z",
+  "generated_at": "2026-12-07T18:50:19Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -3365,6 +3365,7 @@
       ],
       "dependencies": [],
       "consumers": [
+        "api/routes/upload.py",
         "services/file_cleanup.py",
         "workers/ingestion_batch_worker.py"
       ],

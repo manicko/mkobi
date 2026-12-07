@@ -51,6 +51,7 @@ through a lazy import inside :func:`configured_reserve_bytes`.
 from __future__ import annotations
 
 import asyncio
+import errno
 import importlib
 import logging
 import os
@@ -172,6 +173,46 @@ def lock_file_path(root: str | Path) -> Path:
     return Path(root) / VOLUME_LOCK_FILE_NAME
 
 
+def storage_unavailable_error(
+    reason: str, *, retry_after_seconds: int = RETRY_AFTER_SECONDS
+) -> AppException:
+    """Build the retryable capacity refusal every staging writer raises.
+
+    One constructor keeps the code, the HTTP status and the finite
+    ``Retry-After`` interval identical wherever the staging volume refuses a
+    write. A caller that discovers exhaustion from the filesystem (``ENOSPC``)
+    instead of from a probe answers with exactly the code the routes publish, so
+    a temporary storage condition is never reported as a generic fault.
+
+    Args:
+        reason: A path-free, content-free sentence fragment naming why the write
+            cannot be admitted (a byte-count accounting or a filesystem verdict).
+        retry_after_seconds: Finite interval published in ``Retry-After``.
+
+    Returns:
+        AppException: ``UPLOAD_STORAGE_UNAVAILABLE`` (HTTP 503) carrying a
+            ``Retry-After`` header.
+    """
+    return AppException(
+        code=ErrorCode.UPLOAD_STORAGE_UNAVAILABLE,
+        detail=(
+            "Upload storage cannot currently accept the upload: "
+            f"{reason}. Retry after {retry_after_seconds} seconds."
+        ),
+        headers={"Retry-After": str(retry_after_seconds)},
+    )
+
+
+def is_storage_exhausted(error: BaseException) -> bool:
+    """Report whether ``error`` is the filesystem reporting a full volume.
+
+    ``ENOSPC`` is the portable spelling: POSIX raises it directly and Windows
+    maps ``ERROR_DISK_FULL``/``ERROR_HANDLE_DISK_FULL`` onto it, so one check
+    covers both lanes without inspecting a localized message.
+    """
+    return isinstance(error, OSError) and error.errno == errno.ENOSPC
+
+
 def require_capacity(
     path: str | Path,
     required_bytes: int,
@@ -217,15 +258,11 @@ def require_capacity(
             snapshot.reserve_bytes,
             snapshot.deficit_bytes,
         )
-        raise AppException(
-            ErrorCode.UPLOAD_STORAGE_UNAVAILABLE,
-            detail=(
-                "Upload storage cannot currently accept the requested bytes. "
-                f"Available {snapshot.available_bytes} bytes, required "
-                f"{snapshot.required_bytes} bytes above a "
-                f"{snapshot.reserve_bytes} byte reserve."
-            ),
-            headers={"Retry-After": str(retry_after_seconds)},
+        raise storage_unavailable_error(
+            f"available {snapshot.available_bytes} bytes, required "
+            f"{snapshot.required_bytes} bytes above a "
+            f"{snapshot.reserve_bytes} byte reserve",
+            retry_after_seconds=retry_after_seconds,
         )
     return snapshot
 
@@ -448,7 +485,9 @@ __all__ = [
     "async_volume_lock",
     "available_bytes",
     "configured_reserve_bytes",
+    "is_storage_exhausted",
     "lock_file_path",
     "require_capacity",
+    "storage_unavailable_error",
     "volume_lock",
 ]

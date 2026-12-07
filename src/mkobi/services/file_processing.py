@@ -29,6 +29,7 @@ from mkobi.models.enums import (
     ProcessingStatus,
     UploadMode,
 )
+from mkobi.utils import staging_capacity
 from mkobi.utils.exceptions import AppException
 from mkobi.utils.file_utils import get_user_temp_dir
 
@@ -227,6 +228,37 @@ def validate_file(
     return file_size, detected_mime
 
 
+def _classify_move_failure(error: Exception) -> BaseException:
+    """Return the error the acceptance path re-raises for a refused final move.
+
+    Exhaustion of the staging volume is a capacity refusal, not an internal
+    fault. The move did not happen, so the upload is refused exactly like any
+    other refused move -- the same compensation applies -- but the caller must be
+    told to retry once the volume frees space, which is the retryable
+    ``UPLOAD_STORAGE_UNAVAILABLE`` the upload routes publish, instead of a
+    generic ``INTERNAL_ERROR`` for a condition that clears itself.
+
+    Args:
+        error: The exception the final move raised.
+
+    Returns:
+        BaseException: The capacity refusal for an exhausted volume, otherwise
+            the original error unchanged.
+    """
+    if staging_capacity.is_storage_exhausted(error):
+        logger.warning(
+            "Staging volume exhausted while finalizing a committed upload",
+            exc_info=True,
+        )
+        return cast(
+            BaseException,
+            staging_capacity.storage_unavailable_error(
+                "the staging volume is out of space while finalizing the upload"
+            ),
+        )
+    return error
+
+
 async def process_upload_with_session(
     file_path: Path,
     dashboard_id: UUID,
@@ -264,8 +296,11 @@ async def process_upload_with_session(
         AppException: If file validation fails; the raised exception carries
             the typed code decided by :func:`validate_file` (for example
             ``INVALID_FILE_TYPE`` or ``FILE_TOO_LARGE``). A delivery refusal
-            after the commit is reported with ``FILE_PROCESSING_ERROR``.
-        OSError: If file cannot be moved to final location.
+            after the commit is reported with ``FILE_PROCESSING_ERROR``, and a
+            final move refused because the staging volume is full is reported
+            with the retryable ``UPLOAD_STORAGE_UNAVAILABLE``.
+        OSError: If file cannot be moved to final location for any reason other
+            than an exhausted staging volume.
     """
     # Validate file at temp path. The detector's verdict is returned so the
     # stored extension below is derived from the bytes, not the caller's name.
@@ -309,10 +344,11 @@ async def process_upload_with_session(
     # retracted by a rollback (RQ submission is out-of-process).
     #
     # The two residual directions after the commit are resolved explicitly:
-    #   - a DEFINITE refusal -- the move is refused, or the broker conclusively
-    #     never accepted the job -- is compensated on its own session by a
-    #     conditional QUEUED -> FAILED transition, and the artefact left behind
-    #     is removed only when that transition was won;
+    #   - a DEFINITE refusal -- the move is refused (including because the
+    #     staging volume is full), or the broker conclusively never accepted the
+    #     job -- is compensated on its own session by a conditional
+    #     QUEUED -> FAILED transition, and the artefact left behind is removed
+    #     only when that transition was won;
     #   - an UNVERIFIABLE delivery -- a present job, an unreachable broker, a
     #     transport timeout, or a cancellation that may still publish -- keeps
     #     both the row and the artefact, so the worker or the reconciler can
@@ -398,7 +434,9 @@ async def _deliver_committed_upload(
             ``QUEUED`` or another transaction holds its lock; nothing was moved
             and nothing was submitted.
         _AcceptanceRefused: A definite refusal, carrying the artefact to remove
-            and the exception to re-raise.
+            and the exception to re-raise. That exception is the move's own error,
+            except when the staging volume reported exhaustion: then it is the
+            retryable ``UPLOAD_STORAGE_UNAVAILABLE`` capacity refusal.
         LegacyDeliveryAmbiguous: The submission could not be verified.
     """
     try:
@@ -422,7 +460,7 @@ async def _deliver_committed_upload(
                     raise _AcceptanceRefused(
                         log_id=task_id,
                         artefact_path=file_path,
-                        original=move_error,
+                        original=_classify_move_failure(move_error),
                     ) from move_error
                 logger.info(
                     "File moved to final location: path=%s, mode=%s",
