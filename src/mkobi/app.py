@@ -25,6 +25,7 @@ from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
 from mkobi.core.redis_client import get_async_redis_client, close_async_redis_client
 from mkobi.core.request_body_admission import RequestBodyAdmissionMiddleware
+from mkobi.core.request_duration import RequestDurationMiddleware
 from mkobi.core.security_headers import SecurityHeadersMiddleware
 from mkobi.core.temp_password_store import (
     DEFAULT_EXPIRY_CLEANUP_INTERVAL_SECONDS,
@@ -450,6 +451,12 @@ def create_app() -> FastAPI:
 
     # Configure security headers middleware
     application.add_middleware(SecurityHeadersMiddleware)
+
+    # Measure every request by route template and status. Registered last so it
+    # is the outermost user middleware and records the status the client finally
+    # receives, including the error layer's 500. It never logs the path, query
+    # string, headers, body, credentials or a user-supplied identifier.
+    application.add_middleware(RequestDurationMiddleware)
 
     # Register routers under the shared API prefix (declared once above).
     application.include_router(routes.auth.router, prefix=API_PREFIX)

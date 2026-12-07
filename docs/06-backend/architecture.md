@@ -259,6 +259,72 @@ The route's `await db.rollback()` in its `except Exception` handler **stays** an
 for the pre-commit window (a failure inside `update_user_active_status`, where the session does need
 one). It can no longer undo the write, and its docstring says so.
 
+## Request Observability
+
+Every HTTP request emits exactly one structured log record from
+`core/request_duration.py::RequestDurationMiddleware`. The middleware is
+registered in `app.py::create_app` after `SecurityHeadersMiddleware`, which
+makes it the outermost user middleware, so the record carries the status the
+client finally receives, including the error layer's `500`.
+
+The record has four fields and no others:
+
+| Field | Source | Notes |
+| --- | --- | --- |
+| `route` | `request.scope["route"].path` (FastAPI stamps the matched `APIRoute`) | The router template, e.g. `/api/v1/dashboards/{dashboard_id}`. An unmatched request logs the stable placeholder `unmatched`. |
+| `method` | `request.method` | The HTTP method token. |
+| `status` | `response.status_code`, or `500` when the handler raises | The status the client receives. |
+| `duration_ms` | `time.perf_counter()` around `call_next` | Rounded to microseconds. Covers handling up to the response start; a streamed body is not awaited. |
+
+The concrete path, query string, headers, body, credentials and user-supplied
+identifiers are never read. This is the application half of the rule the edge
+access log already follows: `docker/nginx/nginx.conf.template` logs `$uri` and
+never `$request_uri`, so a `filters=` payload cannot reach a log line. Naming the
+router template keeps the same guarantee for path segments that carry an
+identifier. `tests/test_request_duration.py` pins the exact field set, proves
+that a request with a bearer token, cookie, query value, header and body leaves
+none of them in the record, and reads the edge template to confirm the
+`$request_uri` redaction rule is still in force. Emitting the record is
+exception-safe: a logging failure cannot turn a served response into a failed
+one.
+
+The application record deliberately does **not** carry edge timing. Adding
+`$request_time` / `$upstream_response_time` to the single redacted
+`log_format` is plan 10's change; this middleware exists so latency evidence is
+available before that lands.
+
+### Load profile
+
+`.ai/tools/load_profile.py` is the reproducible, sanitized workload behind the
+latency and capacity numbers. It drives layout metadata, legacy upload status,
+aggregate reads, a bounded single-worker upload burst and managed staging
+capability reads against an explicit `--base-url`, using synthetic identifiers
+and a synthetic CSV. A bearer token is read from `MKOBI_PROFILE_TOKEN` and never
+printed.
+
+```powershell
+$env:MKOBI_PROFILE_TOKEN = '<editor-bearer-token>'
+docker compose -p mkobi-test-<name> -f docker/docker-compose.test.yml `
+  run --rm --no-deps test-app python /app/.ai/tools/load_profile.py `
+  --base-url http://host.docker.internal:8000 `
+  --database-url "$env:MKOBI_PROFILE_DATABASE_URL" `
+  --redis-url "$env:MKOBI_PROFILE_REDIS_URL"
+```
+
+The report prints `Measured <UTC date> revision <rev>` and one p50/p95 line per
+route template and status, so a row joins the middleware's `route` field in the
+application log. Each metric names a real source: returned rows from the served
+aggregate response bodies; scanned rows from `pg_stat_user_tables` deltas;
+PostgreSQL connection high-water from `pg_stat_activity` sampled during the run;
+queue depth and oldest-job wait from the `rq:queue:<name>` list and the job's
+`enqueued_at`; storage headroom from `shutil.disk_usage` on `--storage-path`;
+resident memory from `docker stats` when `--container` is supplied; refusals from
+the observed `429`/`503`/`413` statuses. A metric that cannot be read prints
+`unavailable: <reason>` (for example `pg_stat_statements is not installed`, or
+`no --database-url supplied`) and is never estimated. The report is
+reproducible: re-running it regenerates the numbers, and the header records the
+date and revision the run belongs to.
+
 ## Application Startup Lifecycle
 
 On startup, FastAPI runs initialization through `DatabaseStarter` (lifespan context manager, `src/mkobi/db/starter.py`):
