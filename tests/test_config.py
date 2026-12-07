@@ -488,6 +488,11 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         missing_file = tmp_path / "not-mounted" / "db_password"
         monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(missing_file))
         monkeypatch.delenv("DATABASE__PASSWORD", raising=False)
+        # The test stack exports REDIS__PASSWORD_FILE for its own consumers. This
+        # case is about the DATABASE__PASSWORD_FILE diagnosis alone, so an
+        # ambient Redis secret must not contribute a second source and turn the
+        # empty-result assertion red for the wrong reason.
+        monkeypatch.delenv("REDIS__PASSWORD_FILE", raising=False)
 
         from mkobi.config import SecretsFileSource
 
@@ -549,6 +554,11 @@ class TestSettingsDockerSecrets(TestSettingsBase):
         directory.mkdir()
         monkeypatch.setenv("DATABASE__PASSWORD_FILE", str(directory))
         monkeypatch.delenv("DATABASE__PASSWORD", raising=False)
+        # The test stack exports REDIS__PASSWORD_FILE for its own consumers. This
+        # case is about the DATABASE__PASSWORD_FILE diagnosis alone, so an
+        # ambient Redis secret must not contribute a second source and turn the
+        # empty-result assertion red for the wrong reason.
+        monkeypatch.delenv("REDIS__PASSWORD_FILE", raising=False)
 
         from mkobi.config import SecretsFileSource
 
@@ -1565,7 +1575,7 @@ class TestSettingsInputRedaction(TestSettingsBase):
         submitted_password = "change_me_synthetic_after_validator_secret"
         result = self._construct_settings({
             "ENV": "production",
-            "ADMIN_USERNAME": "secureoperator",
+            "ADMIN_USERNAME": "secureoperator@example.com",
             "ADMIN_PASSWORD": "StrongAdm1nPass!",
             "DATABASE__PASSWORD": submitted_password,
             "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
@@ -1583,7 +1593,7 @@ class TestSettingsInputRedaction(TestSettingsBase):
         """A fully valid production configuration still constructs successfully."""
         result = self._construct_settings({
             "ENV": "production",
-            "ADMIN_USERNAME": "secureoperator",
+            "ADMIN_USERNAME": "secureoperator@example.com",
             "ADMIN_PASSWORD": "StrongAdm1nPass!",
             "DATABASE__PASSWORD": "StrongDbP@ssw0rd123!",
             "DATABASE__ADMIN_PASSWORD": "Str0ngDbAdm1n!",
@@ -1711,7 +1721,7 @@ class TestStagingParityWithProduction(TestSettingsBase):
         claim the rule is production-only.
         """
         monkeypatch.setenv("ENV", "staging")
-        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
+        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin@example.com")
         monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
@@ -1744,7 +1754,7 @@ class TestCreateAppCorsGuard(TestSettingsBase):
         "DATABASE__PASSWORD": "StrongDbP@ssw0rd123!",
         "DATABASE__ADMIN_PASSWORD": "StrongAdminP@ss123!",
         "JWT__SECRET_KEY": "strong-jwt-secret-key-32-characters-long!",
-        "ADMIN_USERNAME": "prodadmin",
+        "ADMIN_USERNAME": "prodadmin@example.com",
         "ADMIN_PASSWORD": "StrongP@ss1",
     }
 
