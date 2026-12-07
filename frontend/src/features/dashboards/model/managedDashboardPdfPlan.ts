@@ -408,6 +408,20 @@ function wrapText(text: string, widthPt: number, sizePt: number): string[] {
   )
 }
 
+/**
+ * The number of lines the planner reserves for one caption or heading.
+ *
+ * This is the planner's own greedy wrap ({@link wrapText}) at the page's content
+ * width, exported so a caller that derives a page metric — the export's 9 pt
+ * image-height ceiling reserves the caption it will print — measures the exact
+ * text block this planner places instead of keeping a second estimate that can
+ * drift from it. It is a metric read, not a new rule: the planner's own height
+ * arithmetic ({@link textHeightPt}) reads the same function.
+ */
+export function managedPdfTextLines(text: string, sizePt: number): number {
+  return wrapText(text, contentWidthPt(), sizePt).length
+}
+
 function textHeightPt(text: string, sizePt: number): number {
   return wrapText(text, contentWidthPt(), sizePt).length * sizePt * MANAGED_PDF_TYPE.lineHeight
 }

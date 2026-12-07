@@ -35,7 +35,7 @@ import {
   MANAGED_PDF_PAGE,
   MANAGED_PDF_TYPE,
   managedFigureSmallestTextPx,
-  managedPdfLineWidthPt,
+  managedPdfTextLines,
 } from './managedDashboardPdfPlan'
 import {
   CAPTION_CSS_PX_TO_PT,
@@ -690,66 +690,17 @@ export function planManagedExportRender(input: ManagedRenderPlanInput): ManagedR
 // Bounded population (task 250)
 // ---------------------------------------------------------------------------
 
-/** The logical line width the page planner wraps captions to, in points. */
-function pdfContentWidthPt(): number {
-  return MANAGED_PDF_PAGE.widthPt - 2 * MANAGED_PDF_PAGE.marginPt
-}
-
-/** Split one overlong word into maximal runs, exactly as the page planner does. */
-function splitOverlongWord(word: string, sizePt: number): string[] {
-  const runs: string[] = []
-  let current = ''
-  for (const character of Array.from(word)) {
-    if (current.length > 0 && managedPdfLineWidthPt(current + character, sizePt) > pdfContentWidthPt()) {
-      runs.push(current)
-      current = character
-    } else {
-      current += character
-    }
-  }
-  if (current.length > 0) runs.push(current)
-  return runs
-}
-
-/**
- * Wrapped line count of one page-planner caption or heading at `sizePt`.
- *
- * The page planner reserves a caption/heading as `lines x size x lineHeight`
- * plus one inter-block gap, and wraps it greedily on whitespace (an overlong word
- * is split by code point). A plain `ceil(totalWidth / contentWidth)` is a lower
- * bound and would under-reserve a caption whose words break early, so this
- * reproduces the planner's wrap exactly using the planner's own width estimator.
- * The ceiling below is therefore the same height the planner will reserve.
- */
-function pdfTextLines(text: string, sizePt: number): number {
-  const words = text.split(/\s+/).filter((word) => word.length > 0)
-  if (words.length === 0) return 0
-  const widthPt = pdfContentWidthPt()
-  const lines: string[] = []
-  let current = ''
-  for (const word of words) {
-    const candidate = current.length === 0 ? word : `${current} ${word}`
-    if (current.length > 0 && managedPdfLineWidthPt(candidate, sizePt) > widthPt) {
-      lines.push(current)
-      current = word
-    } else {
-      current = candidate
-    }
-  }
-  if (current.length > 0) lines.push(current)
-  return lines
-    .reduce((count, line) => count + (managedPdfLineWidthPt(line, sizePt) > widthPt ? splitOverlongWord(line, sizePt).length : 1), 0)
-}
-
 /**
  * The tallest source image a single chart may be while keeping the 9 pt floor.
  *
  * Derived from the page planner's own geometry: one A3 landscape page, its
  * margins, the section heading and the chart caption it reserves, and the
  * uniform scale at which a figure's own text reaches `chartLabelFloorPt`. The
- * width term never binds at or below the export width (`1142.55 / 1600 = 0.714`
- * already exceeds the `9 / 12.75 = 0.706` floor ratio), so the ceiling is the
- * height only.
+ * caption/heading line counts come from the planner's own exported wrap
+ * ({@link managedPdfTextLines}), so this ceiling and the planner's reservation
+ * can never disagree about how many lines a caption takes. The width term never
+ * binds at or below the export width (`1142.55 / 1600 = 0.714` already exceeds
+ * the `9 / 12.75 = 0.706` floor ratio), so the ceiling is the height only.
  */
 export function managedPdfImageHeightCeilingPx(
   label: string,
@@ -757,10 +708,10 @@ export function managedPdfImageHeightCeilingPx(
   typography: ManagedFigureTypography,
 ): number {
   const contentHeightPt = MANAGED_PDF_PAGE.heightPt - 2 * MANAGED_PDF_PAGE.marginPt
-  const captionPt = pdfTextLines(label, MANAGED_PDF_TYPE.chartLabelPt)
+  const captionPt = managedPdfTextLines(label, MANAGED_PDF_TYPE.chartLabelPt)
     * MANAGED_PDF_TYPE.chartLabelPt * MANAGED_PDF_TYPE.lineHeight + MANAGED_PDF_CHART_GAP_PT
   const headingPt = heading === null ? 0
-    : pdfTextLines(heading, MANAGED_PDF_TYPE.titlePt)
+    : managedPdfTextLines(heading, MANAGED_PDF_TYPE.titlePt)
       * MANAGED_PDF_TYPE.titlePt * MANAGED_PDF_TYPE.lineHeight + MANAGED_PDF_CHART_GAP_PT
   const availablePt = contentHeightPt - headingPt - captionPt
   const floorRatio = MANAGED_PDF_TYPE.chartLabelFloorPt
