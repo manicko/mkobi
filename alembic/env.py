@@ -8,14 +8,39 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from alembic import context
 
+from mkobi.core.logging_config import (
+    MIGRATE_LOGGING_OPT_IN_ENV,
+    parse_env_flag,
+    setup_migrator_logging,
+)
+
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
 
-# Interpret the config file for Python logging.
-# This line sets up loggers basically.
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+
+def _configure_logging() -> None:
+    """Install the deployed migrator's logging without reconfiguring host runs.
+
+    Only the deployed ``migrate`` service sets ``MKOBI_MIGRATE_STRUCTURED_LOGGING``.
+    The opt-in is explicit because ``LOGGING__*`` is also present in the app and
+    worker services, where ``DatabaseStarter`` re-enters this file through
+    ``alembic.command`` in-process and must keep the logging it already
+    configured.
+
+    With the opt-in, events go to stderr as structured records tagged
+    ``service="migrate"``, while ``alembic upgrade --sql`` keeps rendering SQL to
+    stdout, so an offline run stays consumable. Without it, a host or offline
+    invocation keeps the ``alembic.ini`` logging it has always used.
+    """
+    if parse_env_flag(MIGRATE_LOGGING_OPT_IN_ENV, default=False):
+        setup_migrator_logging()
+        return
+    if config.config_file_name is not None:
+        fileConfig(config.config_file_name)
+
+
+_configure_logging()
 
 # Import all models to ensure they're registered with Base metadata
 from mkobi.db.models import (  # noqa: F401, E402

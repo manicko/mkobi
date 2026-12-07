@@ -640,7 +640,8 @@ are allowed.
 | `ENV` | Environment tier. A literal `production` in the base compose file — not interpolated, so an env file cannot change it. The development override declares `development` for `migrate`, `app` and `rq-worker` |
 | `DOCKER_TARGET` | Build target for `app` (default `prod`). `migrate` and `rq-worker` are pinned to `prod` in the base file, and the development override hard-codes `dev` for `migrate` and `app` — so this variable changes the `app` image only |
 | `DATABASE__HOST` | Database host |
-| `LOGGING__LEVEL` | Logging level (`DEBUG`/`INFO`/`WARNING`/`ERROR`) |
+| `LOGGING__LEVEL` | Logging level (`DEBUG`/`INFO`/`WARNING`/`ERROR`). Governs `app`, `rq-worker` and the `migrate` service |
+| `MKOBI_MIGRATE_STRUCTURED_LOGGING` | Set to `"true"` on the base `migrate` service only. The explicit opt-in `alembic/env.py` reads before routing migration events through structured logging on stderr; unset keeps host `alembic` invocations on `alembic.ini` logging |
 | `RECREATE_TEST_DB` | Recreate the test database on startup. Supplied only by the test compose (`test-app`); the base and dev stacks leave it at `false`. See the note below |
 | `APP__COOKIE_SECURE` | Cookie `Secure` attribute. Defaults to `true`; the dev override sets `false` |
 | `REDIS__HOST`, `REDIS__PORT` | Redis address. Must be `redis` inside a container, since the default `localhost` resolves to the container itself |

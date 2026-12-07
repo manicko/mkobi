@@ -197,8 +197,8 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `ENV` | `environment` | `development` | tier | service | app, migrate, rq-worker, test-app, test-migrate, tools |
 | `JWT__ALGORITHM` | `jwt.algorithm` | `HS256` | algorithm | service | app, migrate, rq-worker, test-app, test-migrate |
 | `JWT__SECRET_KEY` | `jwt.secret_key` | [redacted] | secret | service | app, migrate, rq-worker, test-app, test-migrate |
-| `LOGGING__JSON_LOGGING` | `logging.json_logging` | `true` | boolean | service | app, rq-worker |
-| `LOGGING__LEVEL` | `logging.level` | `INFO` | level | service | app, rq-worker, test-app |
+| `LOGGING__JSON_LOGGING` | `logging.json_logging` | `true` | boolean | service | app, migrate, rq-worker |
+| `LOGGING__LEVEL` | `logging.level` | `INFO` | level | service | app, migrate, rq-worker, test-app |
 | `LOGGING__LOG_FILE` | `logging.log_file` | `null` | path | service | app |
 | `MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS` | `managed_batch.admission_timeout_seconds` | `120` | seconds | service | app, rq-worker |
 | `MANAGED_BATCH__CHUNK_ROWS` | `managed_batch.chunk_rows` | `2000` | rows | service | app, rq-worker |

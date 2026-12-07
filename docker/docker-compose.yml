@@ -122,6 +122,15 @@ services:
       # alembic needs a writable absolute path. HOME is /nonexistent in the prod
       # image, which makes the platformdirs default uncreatable for the app user.
       UPLOAD__TEMP_DIR: /app/data/tmp_uploads
+      # Structured logging for the deployed migration run (OPS-026). The marker
+      # is the explicit opt-in `alembic/env.py` reads; only this service sets it,
+      # so a host `alembic` invocation and the app's in-process migration path
+      # keep the logging they already have. The CLI writes JSON events to
+      # stderr, which keeps `alembic upgrade --sql` stdout consumable as SQL.
+      # LOGGING__LOG_FILE is intentionally not set, matching app and rq-worker.
+      MKOBI_MIGRATE_STRUCTURED_LOGGING: "true"
+      LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
+      LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
     depends_on:
       db:
         condition: service_healthy

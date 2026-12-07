@@ -125,8 +125,8 @@ from this document.
 | `jwt.algorithm` | `JWT__ALGORITHM` | operational | string | algorithm | `HS256` | — | operator | service | app, migrate, rq-worker, test-app, test-migrate |
 | `jwt.refresh_token_expire_minutes` | `JWT__REFRESH_TOKEN_EXPIRE_MINUTES` | operational | integer | minutes | `10080` | — | operator | process | — |
 | `jwt.secret_key` | `JWT__SECRET_KEY` | secret | string (optional) | secret | [redacted] | — | secret | service | app, migrate, rq-worker, test-app, test-migrate |
-| `logging.json_logging` | `LOGGING__JSON_LOGGING` | operational | boolean | boolean | `true` | — | operator | service | app, rq-worker |
-| `logging.level` | `LOGGING__LEVEL` | operational | string | level | `INFO` | — | operator | service | app, rq-worker, test-app |
+| `logging.json_logging` | `LOGGING__JSON_LOGGING` | operational | boolean | boolean | `true` | — | operator | service | app, migrate, rq-worker |
+| `logging.level` | `LOGGING__LEVEL` | operational | string | level | `INFO` | — | operator | service | app, migrate, rq-worker, test-app |
 | `logging.log_file` | `LOGGING__LOG_FILE` | operational | string (optional) | path | `null` | — | operator | service | app |
 | `logs_retention_days` | `LOGS_RETENTION_DAYS` | operational | integer | days | `90` | — | operator | process | — |
 | `managed_batch.admission_timeout_seconds` | `MANAGED_BATCH__ADMISSION_TIMEOUT_SECONDS` | operational | integer | seconds | `120` | > 0 | public | service | app, rq-worker |
