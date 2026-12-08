@@ -528,10 +528,11 @@ class AggregatedDataRepository(IAggregatedDataRepository):
     ) -> tuple[bool, bool, bool]:
         """Answer ``(has_rows, key_present, legacy_key_present)`` in one statement.
 
-        This is the readiness predicate's degraded arm: it runs only when the
-        published option vocabulary is silent for ``field``. One statement
-        answers all three questions with three ``EXISTS`` subqueries, so a
-        filtered read never grows by more than the single degraded statement:
+        This is the readiness predicate's degraded arm: it runs once for each
+        field the request's single grouped vocabulary statement left silent. One
+        statement answers all three questions with three ``EXISTS`` subqueries, so
+        a filtered read pays one presence statement per vocabulary-silent field
+        and nothing more:
 
         * ``has_rows`` -- the dashboard stores any aggregate row at all;
           ``False`` is the ordinary zero-row answer, never an unavailability.

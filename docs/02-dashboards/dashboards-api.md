@@ -140,9 +140,11 @@ when unavailable, `unavailable_reason`:
 | `unavailable` | Stored rows exist but the field cannot be addressed yet. `unavailable_reason` is `dimension_absent` or `generation_mixed`. | A filtered read is refused with `409 DASHBOARD_FILTER_DIMENSION_UNAVAILABLE`. |
 | `no_data` | The dashboard has no stored rows at all. | Ordinary zero-row answer; never a conflict. |
 
-Readiness is derived per request — the published option vocabulary first (one
-indexed seek), and a single aggregate presence statement only when the
-vocabulary is silent — so no rebuild-invalidation protocol exists on the server.
+Readiness is derived per request — the published option vocabulary first, as one
+grouped `filter_name IN (...)` statement served for every submitted field from
+the index-only `idx_dashboard_filter_values_lookup` path (flat in the number of
+controls), then one aggregate presence statement for each field that vocabulary
+is silent about — so no rebuild-invalidation protocol exists on the server.
 The detail projection and the aggregate boundary are one rule: the
 `availability` a client renders is exactly the answer a direct API client
 receives. The unfiltered read of the same dashboard is never affected, and a
