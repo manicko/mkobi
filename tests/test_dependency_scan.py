@@ -13,6 +13,21 @@ stderr)``, replaces Docker and Trivy. Every other path stays real: the wrapper
 reads real lockfiles, parses real report files and writes a real ``summary.json``
 in a temporary workspace. The final case spawns the script as a process to prove
 the CLI contract without the seam.
+
+The Trivy report fed to the seam is a **recorded capture**, not a hand-authored
+payload. ``tests/fixtures/dependency_scan/uv-lock-trivy-0.77.0.json`` is the
+unmodified output of the pinned scanner for a minimal uv project whose
+``uv.lock`` carries ``jinja2==2.11.2`` and ``setuptools==65.0.0`` as direct
+dependencies and ``pytest`` in ``[dependency-groups].dev``. It was captured
+with::
+
+    docker run --rm -v <project>:/scan:ro -v <cache>:/cache -v <out>:/out \
+      ghcr.io/aquasecurity/trivy:0.77.0 fs --cache-dir /cache --scanners vuln \
+      --format json --output /out/uv-lock.json --include-dev-deps /scan/uv.lock
+
+Because the shape is the scanner's own, the projection assertions below fail if
+the wrapper stops mapping a finding field, stops reading the ``Packages``
+inventory, or filters by the wrong severity floor.
 """
 
 from __future__ import annotations
@@ -30,6 +45,12 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCANNER_PATH = _REPO_ROOT / ".ai" / "tools" / "run_dependency_scan.py"
+_RECORDED_REPORT = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "dependency_scan"
+    / "uv-lock-trivy-0.77.0.json"
+)
 
 ProcessRunner = Callable[[Sequence[str]], tuple[int, str, str]]
 
@@ -101,38 +122,13 @@ class Workspace:
         return json.loads((self.out / "summary.json").read_text(encoding="utf-8"))
 
 
-def _report(
-    *,
-    vulnerabilities: list[dict[str, Any]] | None = None,
-    packages: list[str] | None = None,
-) -> dict[str, Any]:
-    """Build a minimal Trivy JSON report with optional findings and packages."""
-    result: dict[str, Any] = {
-        "Target": "uv.lock",
-        "Class": "lang-pkgs",
-        "Type": "uv",
-        "Packages": [{"Name": name} for name in (packages or [])],
-    }
-    if vulnerabilities:
-        result["Vulnerabilities"] = vulnerabilities
-    return {
-        "SchemaVersion": 2,
-        "Trivy": {"Version": "0.77.0"},
-        "ArtifactName": "uv.lock",
-        "Results": [result],
-    }
+def _report() -> dict[str, Any]:
+    """Load the recorded Trivy 0.77.0 report captured for the fixture project.
 
-
-def _vulnerability(severity: str) -> dict[str, Any]:
-    """Return one Trivy vulnerability record at ``severity``."""
-    return {
-        "VulnerabilityID": "CVE-2026-0001",
-        "PkgName": "example",
-        "InstalledVersion": "1.0.0",
-        "FixedVersion": "1.0.1",
-        "Severity": severity,
-        "Title": "example vulnerability",
-    }
+    The file is the scanner's own output; nothing in it is written to satisfy a
+    test, so a report the wrapper misreads cannot silently look correct.
+    """
+    return json.loads(_RECORDED_REPORT.read_text(encoding="utf-8"))
 
 
 def _fake_process(
@@ -223,23 +219,47 @@ class TestDependencyScanExitContract:
         self, scanner: types.ModuleType, tmp_path: Path
     ) -> None:
         workspace = Workspace(tmp_path)
-        runner = _fake_process(
-            workspace, report=_report(vulnerabilities=[_vulnerability("HIGH")])
-        )
+        runner = _fake_process(workspace, report=_report())
         assert _run(scanner, workspace, runner) == 1
         summary = workspace.summary()
         assert summary["verdict"] == "findings"
         assert summary["exit_code"] == 1
-        assert all(t["status"] == "findings" for t in summary["targets"])
+        target = summary["targets"][0]
+        assert target["status"] == "findings"
+        assert target["finding_count"] == 3
+        # Only the HIGH findings clear the default floor; the capture also holds
+        # MEDIUM and LOW records that must not become findings.
+        assert {finding["vulnerability_id"] for finding in target["findings"]} == {
+            "CVE-2022-40897",
+            "CVE-2024-6345",
+            "CVE-2025-47273",
+        }
+        first = target["findings"][0]
+        assert first["severity"] == "HIGH"
+        assert first["vulnerability_id"] == "CVE-2022-40897"
+        assert first["package"] == "setuptools"
+        assert first["installed_version"] == "65.0.0"
+        assert first["fixed_version"] == "65.5.1"
+        assert first["title"]
+        # The package inventory is projected from the same recorded report; the
+        # declared dev dependency is proved detected, not assumed.
+        assert target["dev_dependency"] == {
+            "manifest": "pyproject.toml",
+            "candidate": "pytest",
+            "detected": True,
+            "declared_count": 1,
+        }
 
-    def test_medium_only_is_clean_with_db_metadata(
+    def test_findings_below_the_severity_floor_are_clean(
         self, scanner: types.ModuleType, tmp_path: Path
     ) -> None:
         workspace = Workspace(tmp_path)
-        runner = _fake_process(
-            workspace, report=_report(vulnerabilities=[_vulnerability("MEDIUM")])
-        )
-        assert _run(scanner, workspace, runner) == 0
+        recorded = _report()
+        # The capture carries nine findings; "clean" must come from the floor,
+        # never from an empty report.
+        assert recorded["Results"][0]["Vulnerabilities"]
+        runner = _fake_process(workspace, report=recorded)
+        assert _run(scanner, workspace, runner, "-Severity", "CRITICAL") == 0
         summary = workspace.summary()
         assert summary["verdict"] == "clean"
         assert summary["exit_code"] == 0
@@ -247,7 +267,11 @@ class TestDependencyScanExitContract:
         assert summary["daemon"]["driver_type"] == "io.containerd.snapshotter.v1"
         assert summary["git_worktree_clean"] is True
         assert summary["release_identity_note"]
-        assert all(t["status"] == "clean" for t in summary["targets"])
+        target = summary["targets"][0]
+        assert target["status"] == "clean"
+        assert target["findings"] == []
+        assert target["finding_count"] == 0
+        assert target["dev_dependency"]["detected"] is True
 
     def test_scanner_failure_exits_two(
         self, scanner: types.ModuleType, tmp_path: Path

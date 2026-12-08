@@ -178,11 +178,24 @@ class TestRegistrationFlow:
             headers={"Authorization": f"Bearer {user_token}"},
         )
 
-        # Should return 200 with empty data (no data uploaded yet) or 404 for no data
-        assert data_response.status_code in (
-            status.HTTP_200_OK,
-            status.HTTP_404_NOT_FOUND,
-        )
+        # The published contract for this endpoint is 200 OK with an
+        # AggregatedDataResponse (docs/03-processing/processing-api.md). The
+        # graph exists and is readable, but no rows were uploaded yet, so its
+        # entry carries empty data; 404 is reserved for a missing dashboard or
+        # graph and would be a contract violation here.
+        assert data_response.status_code == status.HTTP_200_OK
+        payload = data_response.json()
+        assert payload["total_rows"] == 0
+        assert payload["truncated"] is False
+        assert len(payload["graphs"]) == 1
+        graph_entry = payload["graphs"][0]
+        assert graph_entry["graph_id"] == str(graph.id)
+        assert graph_entry["data"] == []
+        assert graph_entry["metrics"] == []
+        assert graph_entry["dimensions"] == []
+        assert graph_entry["returned_rows"] == 0
+        assert graph_entry["total_rows"] == 0
+        assert graph_entry["rows_truncated"] is False
 
 
 class TestRegistrationFlowEdgeCases:

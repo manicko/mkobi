@@ -67,8 +67,8 @@ Accepts error details from the frontend for server-side logging.
 | `timestamp`      | `string` (ISO 8601)   | Yes      | 32768 chars                      | Client-side timestamp of the error                |
 
 The whole body is bounded by a scoped ASGI admission middleware
-(`mkobi.core.request_body_admission`), which runs **before FastAPI parses the
-body**. For this route it refuses with **`413 CONTENT_TOO_LARGE`**
+(`mkobi.core.request_body_admission`), which runs **before and during parsing
+of the body**. For this route it refuses with **`413 CONTENT_TOO_LARGE`**
 (`application/problem+json`, code `FILE_TOO_LARGE`) when a request **declares** a
 `Content-Length` above 262 144 bytes, and it aborts a streamed/chunked body as
 soon as the bytes actually delivered exceed the same 262 144-byte ceiling

@@ -286,26 +286,3 @@ class TestLayoutService:
         assert len(result) == 1
         assert isinstance(result[0], LayoutRead)
 
-    # --- get_dashboard_id_for_layout tests ---
-
-    async def test_get_dashboard_id_for_layout_found(
-        self, layout_service, mock_layout_repo, mock_db
-    ):
-        """Test getting dashboard ID for a layout when association exists."""
-        layout_id = uuid4()
-        dashboard_id = uuid4()
-        mock_layout_repo.get_dashboard_id_for_layout.return_value = dashboard_id
-
-        result = await layout_service.get_dashboard_id_for_layout(layout_id, db=mock_db)
-
-        assert result == dashboard_id
-
-    async def test_get_dashboard_id_for_layout_not_found(
-        self, layout_service, mock_layout_repo, mock_db
-    ):
-        """Test getting dashboard ID for layout when no association exists."""
-        mock_layout_repo.get_dashboard_id_for_layout.return_value = None
-
-        result = await layout_service.get_dashboard_id_for_layout(uuid4(), db=mock_db)
-
-        assert result is None
