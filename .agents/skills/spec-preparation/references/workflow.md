@@ -59,7 +59,7 @@ Collect answers for the the specification.
    - problem statement
    - confirmed requirements
    - conceptual development tasks
-   - Product Owner decisions
+   - Product Owner decisions — a decision that constrains future work also gets a row in [the decision register](../../../../docs/00-overview/decision-register.md) before the spec is accepted
    - research summary
    - assumptions
    - constraints

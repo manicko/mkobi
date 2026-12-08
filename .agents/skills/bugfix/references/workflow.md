@@ -28,7 +28,7 @@ Use the host's native delegation tool to launch a `researcher` agent to assess r
 
 - **4.1** Delegate to `researcher` to deepen analysis of risks and modern practices under the current architecture
 - **4.2** Delegate to `planner` to produce a fix plan (including tests and docs) and save it to  
-  `.ai/plans/{Number}_{problem_name}_fix_plan.md`
+  `.ai/plans/{Number}_{problem_name}_fix_plan.md`. The plan follows the [plan contract](../../../../docs/00-overview/development-process.md#plan-authoring) and states the milestone it serves, or states that it is not milestone work.
 - **4.3** Delegate to `validator` to review the plan for modern practices, maintainability, and long-term quality (goal: solid foundation, not a quick patch)
 - **4.4** Repeat 4.2 if the plan needs refinement
 

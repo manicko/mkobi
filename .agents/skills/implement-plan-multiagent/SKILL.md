@@ -15,6 +15,7 @@ Planning, status and validation rules live in [the development process](../../..
 
 1. Launch an auditor with the plan path and project rules to verify existing behavior, architectural fit, dependencies, constraints, discrepancies, and risks. The auditor must not change code or audit definitions.
 2. If the input plan is not already implementation-ready, launch a planner to create the next-numbered execution plan under `.ai/plans`. Decompose it into dependency-ordered blocks, assess implementation, rollout, regression, and compatibility risks, and identify the agents each block requires. Preserve the original plan and avoid speculative redesign.
+   The plan follows the [plan contract](../../../docs/00-overview/development-process.md#plan-authoring), which includes registering or confirming the `.ai/roadmap.yaml` row with `accepts_when` and `review_by`, or stating that the work is not milestone work.
    For meaningful design choices, use the [design boundary check](../validate-implementation/references/findings-and-tasks.md#design-boundary-check) before finalizing task boundaries.
 3. Ask the user only about unresolved product or business behavior. Do not ask them to decide technical implementation. Offer concise options with a recommended choice, then incorporate the answer into the execution plan.
 4. Align any new implementation task with its roadmap milestone, acceptance evidence, and `.ai/tasks/templates/task_template.yaml`.

@@ -42,6 +42,7 @@ Provide:
 <original_prompt>
 
 Save the result as `Execution plan`: `.ai\plans\{next-number}-{plan-name}.md`.
+The plan follows the [plan contract](../../../../docs/00-overview/development-process.md#plan-authoring), and its header names the milestone id it serves.
 ----------------------------------
 
 ## 2. Ask the user as the Product Owner

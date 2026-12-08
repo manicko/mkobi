@@ -4,8 +4,10 @@ title: Add audit logging for user creation
 
 status: pending
 
-# Required for roadmap work. Use the exact milestone ID and link this task from its row.
-# roadmap_milestone: <milestone ID>
+# Required for roadmap work: the value must name an existing row in .ai/roadmap.yaml.
+# A task that is deliberately not milestone work states that in its description
+# instead of leaving this field silently empty.
+roadmap_milestone:
 
 # ── Risk assessment (for potentially disruptive tasks) ──
 # If the task is capable of breaking existing behavior, set status to blocked
@@ -24,8 +26,14 @@ depends_on:
   - task_007
 
 # ── Plan/Audit report source (REQUIRED when task originates from a plan or audit) ──
-# source_reference: C:\py_dev\mkobi\.ai\plans\PLAN_XX.md
-# source_section: TX — Task Title
+# source_reference names the plan, audit or validation report that asked for the task.
+# source_section names the section or finding id inside it. Every task created from a
+# finding sets both.
+source_reference:
+source_section:
+# The finding ids inside that source that this task resolves, for example [DP-204, ART-203].
+source_findings:
+
 # source_file: .kilo/commands/audit/...           # if extracting from existing file
 # source_blocks:                                  # if extracting specific blocks
 #   - "BLOCK N — Block Name"
@@ -81,7 +89,19 @@ acceptance_criteria:
   - audit log created
   - no transaction rollback issues
   - tests pass
-# For roadmap work, identify the acceptance evidence this task contributes.
+
+# Names, per acceptance criterion, the command, report or commit that proves it.
+acceptance_evidence:
+
+# The commands that prove the criteria, taken from .ai/context/commands.md.
+# Fill the list with block items, one command per line, for example:
+#   - uv run pytest tests/test_user_service.py -v
+#   - uv run ruff check app/services/user_service.py
+tests_to_run: []
+
+# The adjacent findings the task deliberately does not fix, so it cannot silently
+# absorb them.
+out_of_scope:
 
 # For simple tasks (single function, trivial/small effort, low risk):
 # verification is INLINE — implementor runs tests_to_run and checks
@@ -103,8 +123,10 @@ type: verification
 
 status: pending
 
-# Required for roadmap work. Use the exact milestone ID and link this task from its row.
-# roadmap_milestone: <milestone ID>
+# Required for roadmap work: the value must name an existing row in .ai/roadmap.yaml.
+# A task that is deliberately not milestone work states that in its description
+# instead of leaving this field silently empty.
+roadmap_milestone:
 
 depends_on:
   - task_XXX_implementation_task

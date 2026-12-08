@@ -461,6 +461,7 @@ Avoid:
 - Proportional: more structure and gates for higher risk; leaner plans for low-risk, well-understood changes
 
 ## Key Constraints
+- Plans follow the [plan contract](../../docs/00-overview/development-process.md#plan-authoring); a plan without a registered milestone is not executable.
 - Never use line numbers — always use semantic anchors (functions, classes, modules, contracts, tables, indexes, config keys)
 - Never merge conflicting recommendations into a single task
 - Never split work unless it improves dependency isolation, risk containment, parallel execution, or independent reviewability

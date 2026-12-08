@@ -166,6 +166,8 @@ Do not modify tests, production code, or configuration.
 Output path:
 
 `.ai/plans`
+
+Task plans written here follow the [plan contract](../../../../docs/00-overview/development-process.md#plan-authoring): recommendations that become tasks must name the milestone row they will register, or be marked advisory and unregistered.
  DO NOT CHANGE CODE
 ---
 

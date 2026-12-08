@@ -18,7 +18,7 @@ Auditor, Researcher, Validator, and Planner use read-only code and Git access. K
 
 The Auditor reports current behavior, architecture, constraints, dependencies, and discrepancies. For each selected task record `done / blocked / pending`, complexity `simple / complex`, risk `low / high`, research need, meaningful test need with reason, and whether planning is needed. Check Docker, services, dependencies, tools, and commands as applicable. Record cheap read-only evidence for critical premises, such as image identity or digest, named code seams, and the actual test execution mode. Signed reports identify the agent and evidence.
 
-The Planner creates `.ai/plans/<next-number>-<name>.md` with order, dependencies, risks, constraints and decisions for every selected task, and no status column. For complex work, specify required agents and why, sequence semantic code units (files, classes, and functions), and define constraints and behavior or integration tests. Investigate uncertain seams with the Auditor, credible alternatives with the Researcher, and disputed or high-risk decisions with the Validator.
+The Planner creates `.ai/plans/<next-number>-<name>.md` with order, dependencies, risks, constraints and decisions for every selected task, and no status column, following the [plan contract](../../../../docs/00-overview/development-process.md#plan-authoring). For complex work, specify required agents and why, sequence semantic code units (files, classes, and functions), and define constraints and behavior or integration tests. Investigate uncertain seams with the Auditor, credible alternatives with the Researcher, and disputed or high-risk decisions with the Validator.
 
 ## Implementor handoff and acceptance
 
