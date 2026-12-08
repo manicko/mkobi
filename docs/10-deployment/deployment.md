@@ -1428,12 +1428,19 @@ provision that scraper; nothing in this tree scrapes it.
 | `mkobi_rq_queue_admission_limit{queue}` | The derived admission depth for the live config |
 | `mkobi_rq_queue_admission_refusals_total{queue}` | Cumulative intake refusals by the admission gate (monotone across restarts) |
 
-**Admission envelope.** Intake is bounded to
-`waiting (depth) + admission permits + at most 1 running job <= admission limit`,
-where the limit is derived as
+**Admission envelope.** The gate refuses iff
+`waiting (depth) + live admission permits >= admission limit`, so the admitted
+state is `waiting + admission permits <= admission limit`, where the limit is
+derived as
 `max(1, floor(QUEUE__WAITING_BUDGET_SECONDS / MANAGED_BATCH__JOB_TIMEOUT_SECONDS))`
-(shipped defaults `3600 / 900 => 4`). `mkobi_rq_queue_depth` keeps its exact
-"jobs waiting" meaning: permits and the single running job are never folded into
+(shipped defaults `3600 / 900 => 4`). A job that has already been dequeued is in
+neither term, and the decision script cannot observe it, so the single active
+worker may additionally hold one running job: at most `admission limit + 1` units
+of admitted work exist, and the derived worst case is
+`(admission limit + 1) * MANAGED_BATCH__JOB_TIMEOUT_SECONDS` of wall clock (the
+shipped defaults admit four waiting-or-permit-holding units plus that one running
+job). `mkobi_rq_queue_depth` keeps its exact
+"jobs waiting" meaning: permits and the running job are never folded into
 it, so the operator reads the envelope from the three series. Ungated recovery
 (the reconciler redelivering already-admitted work) can transiently exceed the
 envelope by one unit per recovering batch; the envelope is an intake bound, not a
