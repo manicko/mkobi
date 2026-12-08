@@ -85,9 +85,9 @@ designs require (section B) and what section C names.
    setting key, error code or Redis key family.
 10. **No migration.** No block authors DDL or an index. A schema need discovered during execution stops the
     block and is handed to plan 14; PERF-203's digest index stays deferred (B.3, F.1).
-11. **Plan 86 is preserved untouched.** Its blocked register remains the historical record; this plan's
-    section G is the live progress log. No block edits plan 86, and §H.2 follow-ups are closed here instead
-    of retro-edited there.
+11. **Plan 86 is preserved as the historical record.** No block edits it; §H.2 follow-ups are closed here
+    instead of retro-edited there. The only plan-86 change after its validation is the merge-time
+    unblocking assessment in §D.1 (commit `d6ccd0e2`), authored by the Tech Lead, not by a block.
 
 ---
 
@@ -883,10 +883,10 @@ changes:
       readiness work. Payload per D6, denied detail free of row counts and limits.
   - action: statement_budget
     description: >
-      A filtered request adds exactly one statement (vocabulary presence); the degraded
-      path adds one more (aggregate presence); the aggregate page statement count is
-      unchanged; unfiltered adds none. Add the admission-side counts beside B18's read
-      pins; never widen an existing assertion.
+      A filtered request adds one grouped vocabulary statement for all submitted fields; the
+      degraded path adds one aggregate presence probe per silent field; the aggregate page
+      statement count is unchanged; unfiltered adds none. Add the admission-side counts beside
+      B18's read pins; never widen an existing assertion.
   - action: contract_and_invalidation
     description: >
       Register the 409 in both maps and the aggregate route's declaration (reusing the
@@ -1294,7 +1294,7 @@ is the signed set. What remains is technical risk and documented bounds.
 | 6 | **`rebuild_options` hard-fails** ("Imported option has no retained base") when a mapped field is not a dimension of any chart, while the projection publishes declaration-only fields. | Compatible only because the resolver is fenced out of managed dashboards (D3). Any future reuse of the resolver on the managed path re-opens it; U05's fence is explicit, not incidental. |
 | 7 | **Statement budget drift.** Readiness adds one statement on the filtered path and one more on the degraded path. | U06 adds an admission-side count beside B18's read pins (2 aggregate statements) and never widens them; a regression shows as a failed assertion, not as a re-baseline. |
 | 8 | **Readiness on a read path.** The negative branch scans the dashboard's rows, so a genuinely absent field makes every detail read pay that scan until a rebuild. | Accepted because the alternative (learn by failing a chart) contradicts plan 16; the normal path stays one indexed seek. Record it if a monitoring signal appears. |
-| 9 | **Admission envelope is `depth + permits + 1`.** The single worker's in-flight job leaves the list on dequeue. | Stated in the deployment docs; the derived depth includes the head-room. |
+| 9 | **Admission envelope is `waiting + permits <= depth`**, plus one running job (the single worker's in-flight job leaves the list on dequeue), so the worst case is `depth + 1` units. | Stated in the deployment docs (corrected after validation); the derived depth does not reserve the running slot, so the bound is explicit. |
 | 10 | **Ungated recovery can transiently exceed the envelope** by one unit per recovering batch, and a mass recovery can overshoot. | Plan 11 mandates ungated recovery; the envelope is an intake bound, not a hard ceiling. `recovery_candidates_per_tick` is the only limiter. |
 | 11 | **`admission_timeout_seconds` (120 s) versus the waiting budget (3600 s).** A refused `finalize` is retryable only inside the admission window. | U04 asserts `admission_timeout_seconds >= 3 × queue.retry_after_seconds` for the shipped defaults and documents the relation. |
 | 12 | **Redis is now on the acceptance hot path twice**, and a fail-closed gate makes upload availability track Redis availability. | Plan 11's rule and strictly better than a committed row with a failed enqueue; recorded as an operator-facing consequence in the deployment docs. |
@@ -1339,7 +1339,15 @@ Evidence must include the command and its result, closing plan 86 §H.2 R1 for t
 | # | Finding | Raised by | Disposition |
 | --- | --- | --- | --- |
 | G1 | U01's 503-vocabulary assertion is armed: U04 adds a 503 code (`UPLOAD_QUEUE_UNAVAILABLE`), which makes the assertion red until it is added to `TRANSIENT_BY_STATUS_ONLY` (not `TRANSIENT_CODES`) in the same commit; U06's new 409 must not touch it | U01 | Recorded in U04's task note; not an unrelated parity break |
+| G2 | Deployment docs stated the envelope as `waiting + permits + 1 <= depth`, while the script enforces `waiting + permits <= depth` plus one running job | final validation F1 | Corrected in docs (`ff4ce6c3`) and §F risk 9; no code change |
+| G3 | Readiness performed one vocabulary seek per submitted field, not the grouped check plan 16 asked for | final validation F2 | One grouped `filter_name IN (...)` statement per request plus a presence probe per silent field; pins prove one seek for two controls (`825ecfaa`) |
+| G4 | The test harness set the queue waiting budget with `setdefault`, so an ambient value could defeat isolation | final validation F3 | Assigned unconditionally (`957393ce`); dedicated admission fixtures still pin `3600 / 900 => 4` and the refusal boundaries |
 
 ### G.2 Validator verdict
 
-Not yet recorded. Filled at the end of E.3.
+**Validator verdict (initial):** PASS-WITH-FINDINGS at `0b78272a` — gates green (`check` passed; `test-all`
+4691 passed / 132 skipped / 1 deselected in 1622.71 s; `config-check` both modes clean). Findings: the
+deployment envelope sentence contradicted the enforced rule (F1), readiness ran one vocabulary seek per
+submitted field although plan 16 asked for grouped checks (F2), `tests/conftest.py` set the test-tier queue
+budget with `setdefault` (F3), and record-keeping gaps (F4/F5). F1-F3 are being remediated in dedicated
+commits; the record-keeping corrections are applied here. Final verdict recorded after re-validation.
