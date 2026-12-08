@@ -4000,6 +4000,22 @@ function Invoke-WorktreeFinish {
     }
 }
 
+function Get-WorktreeContainedSourceTree {
+    # Squash integration rewrites commit identities, so ancestry can fail even
+    # when the target holds the source content. Prove it with exact objects: the
+    # recorded source tip's tree id must appear in the recorded target's history.
+    # Returns that tree id when it does, so the caller can print the proof.
+    param([string] $Root, [string] $SourceTip, [string] $TargetAfter)
+    if (-not $SourceTip -or -not $TargetAfter) { return $null }
+    $sourceTree = & git -C $Root rev-parse --verify --quiet "$SourceTip^{tree}" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $sourceTree) { return $null }
+    $sourceTree = ([string]$sourceTree).Trim()
+    $targetTrees = & git -C $Root log --format=%T $TargetAfter 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    if (-not (@($targetTrees) -contains $sourceTree)) { return $null }
+    return $sourceTree
+}
+
 function Invoke-WorktreePurge {
     # Delete a temporary local branch after its worktree directory is gone, but
     # only when the exact integrated tip is recorded. Runs from a checkout that
@@ -4078,17 +4094,20 @@ function Invoke-WorktreePurge {
     }
 
     # Squash and rebase integration rewrite commit identities, so the source tip
-    # is not an ancestor. Force-delete only under recorded target movement.
-    if ($evidence.TargetAfter -and $evidence.TargetBefore -and
-        $evidence.TargetAfter -ne $evidence.TargetBefore) {
-        Write-Host "Justification: target '$($evidence.Target)' moved from $($evidence.TargetBefore) to $($evidence.TargetAfter) after integrating '$branch' at $tip; the recorded evidence proves a squash/rebase integration, so the rewritten source branch is safe to delete." -ForegroundColor Yellow
+    # is not an ancestor. Accept the purge only under an exact content proof: the
+    # recorded source tip's tree must appear in the recorded target's history.
+    # Recorded target movement alone says nothing about what the target holds.
+    $sourceTree = Get-WorktreeContainedSourceTree -Root $CheckoutRoot `
+        -SourceTip $evidence.SourceTip -TargetAfter $evidence.TargetAfter
+    if ($sourceTree) {
+        Write-Host "Justification: the tree of '$branch' at $tip ($sourceTree) appears in the recorded target '$($evidence.Target)' history at $($evidence.TargetAfter), so the rewritten source branch is safe to delete." -ForegroundColor Yellow
         & git -C $CheckoutRoot branch -D $branch
         if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
         Write-Host "Deleted squash-integrated branch '$branch'." -ForegroundColor Green
         return
     }
 
-    throw "Refusing to purge '$branch': integration into '$($evidence.Target)' cannot be proven."
+    throw "Refusing to purge '$branch': the recorded source tree is absent from recorded target '$($evidence.Target)' history, so integration cannot be proven."
 }
 
 # ---------------------------------------------------------------------------

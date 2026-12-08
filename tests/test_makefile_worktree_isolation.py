@@ -395,8 +395,7 @@ def _commit_file(path: Path, name: str, message: str) -> str:
     return _git(path, "rev-parse", "HEAD").stdout.strip()
 
 
-def _commit_on(repo: Path, parent: str, message: str) -> str:
-    tree = _git(repo, "rev-parse", f"{parent}^{{tree}}").stdout.strip()
+def _commit_tree(repo: Path, tree: str, parent: str, message: str) -> str:
     return _git(
         repo,
         "-c",
@@ -410,6 +409,11 @@ def _commit_on(repo: Path, parent: str, message: str) -> str:
         "-m",
         message,
     ).stdout.strip()
+
+
+def _commit_on(repo: Path, parent: str, message: str) -> str:
+    tree = _git(repo, "rev-parse", f"{parent}^{{tree}}").stdout.strip()
+    return _commit_tree(repo, tree, parent, message)
 
 
 def _write_evidence(
@@ -667,16 +671,48 @@ def test_worktree_purge_treats_missing_branch_as_success(tmp_path: Path) -> None
     assert "already gone" in output
 
 
-def test_worktree_purge_force_deletes_with_squash_evidence(tmp_path: Path) -> None:
+def test_worktree_purge_refuses_rewritten_target_without_source_content(
+    tmp_path: Path,
+) -> None:
     repo = tmp_path / "main-repo"
     _init_repo(repo)
     base = _git(repo, "rev-parse", "main").stdout.strip()
     _git(repo, "branch", "feature")
-    # A source commit outside the target plus an independent target commit mimic
-    # Worktrunk's squash path, where ancestry alone cannot prove integration.
-    feature_tip = _commit_on(repo, base, "feature work")
-    _git(repo, "update-ref", "refs/heads/feature", feature_tip)
-    target_tip = _commit_on(repo, base, "squashed target")
+    _git(repo, "checkout", "-q", "feature")
+    feature_tip = _commit_file(repo, "feature.txt", "feature work")
+    _git(repo, "checkout", "-q", "main")
+    # The target was rewritten without the source content: its tree is the base
+    # tree, so the recorded source tree is absent from the target's history even
+    # though the target tip moved. Movement alone must not authorize the purge.
+    target_tip = _commit_on(repo, base, "unrelated target rewrite")
+    _git(repo, "update-ref", "refs/heads/main", target_tip)
+    _write_evidence(
+        repo, "feature", feature_tip, target="main", before=base, after=target_tip
+    )
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode != 0, output
+    assert "cannot be proven" in output
+    assert "Justification" not in output
+    assert _branch_exists(repo, "feature")
+
+
+def test_worktree_purge_deletes_squash_commit_with_matching_tree(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "main").stdout.strip()
+    _git(repo, "branch", "feature")
+    _git(repo, "checkout", "-q", "feature")
+    feature_tip = _commit_file(repo, "feature.txt", "feature work")
+    _git(repo, "checkout", "-q", "main")
+    source_tree = _git(repo, "rev-parse", f"{feature_tip}^{{tree}}").stdout.strip()
+    # A squash rewrites the commit identity but keeps the content, so the target
+    # commit's tree is exactly the source tip's tree.
+    target_tip = _commit_tree(repo, source_tree, base, "squash feature")
     _git(repo, "update-ref", "refs/heads/main", target_tip)
     _write_evidence(
         repo, "feature", feature_tip, target="main", before=base, after=target_tip
@@ -687,6 +723,7 @@ def test_worktree_purge_force_deletes_with_squash_evidence(tmp_path: Path) -> No
 
     assert result.returncode == 0, output
     assert "Justification" in output
+    assert source_tree in output
     assert not _branch_exists(repo, "feature")
 
 

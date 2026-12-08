@@ -245,15 +245,16 @@ Post-removal, `Makefile.ps1 worktree-purge <branch>` runs after the directory is
 gone; it resolves the primary checkout itself, so any checkout of the repository
 works. It refuses protected branches, branches still checked out in any worktree,
 and any branch whose tip changed since integration was recorded. It prefers
-`git branch -d`; it force-deletes with `git branch -D` only when the recorded
-evidence proves the branch's tip is an ancestor of the recorded target, or, when
-ancestry cannot be proven, when the recorded evidence shows the target moved
-after integration. The second rule is a heuristic for history rewritten outside
-`worktree-finish`; because `worktree-finish` itself rebases and fast-forwards, a
-target rewritten later for an unrelated reason also satisfies it. The evidence
-ref keeps the tip recoverable, and task 259 replaces this heuristic with a
-tree-based proof. A branch that is already gone is a successful no-op, so the
-command is retryable.
+`git branch -d`. When ancestry into the recorded target cannot be proven, it
+force-deletes with `git branch -D` only under an exact content proof: the tree id
+of the recorded `source_tip` (`git rev-parse <source_tip>^{tree}`) must appear in
+the history of the recorded `target_after` (`git log --format=%T
+<target_after>`). A squash or rebase that keeps the source content therefore
+purges; a target rewritten without that content is refused and the branch is
+preserved, because recorded target movement alone says nothing about what the
+rewritten target holds. The evidence ref keeps the tip recoverable, and task 259
+replaced this heuristic with the tree-based proof above. A branch that is
+already gone is a successful no-op, so the command is retryable.
 
 Integration evidence lives in two places, both outside the worktree:
 
@@ -262,8 +263,8 @@ Integration evidence lives in two places, both outside the worktree:
 | Durable Git ref | `refs/mkobi/integrated/<sanitized-branch>` |
 | JSON record | `<primary-checkout>/.ai/tmp/worktree-integration/<sanitized-branch>.json` |
 
-`<sanitized-branch>` replaces `/` with `-`. The JSON record carries the branch,
-the exact `source_tip`, and the `target_before`/`target_after` tips. Protected
+`<sanitized-branch>` replaces `/` with `-`. The JSON record carries `branch`,
+`source_tip`, `target`, `target_before`, `target_after` and `recorded_at`. Protected
 branches (`feat/react`, `main`, `codex/*` and the preserved evidence branch
 `worktree/mkobi-lucky-circuit-68f39df0`) are never purged. Never force-delete a
 branch on the mere absence or cleanliness of its worktree. If a branch or commit
