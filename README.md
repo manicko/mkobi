@@ -1,162 +1,162 @@
 # mkobi - BI Dashboard System
 
-Веб-приложение для загрузки, обработки и визуализации данных с системой управления доступом.
+A web application for uploading, processing and visualizing data with an access control system.
 
-## Возможности
+## Features
 
-- Загрузка CSV и CSV.gz файлов с автоматической обработкой через Polars
-- Создание интерактивных дашбордов с графиками (bar, line, pie, table)
-- Гибкая система фильтрации данных (year, category, brand)
-- Управление пользователями с ролями (admin, editor, viewer)
-- Настраиваемые дашборды через конфигурацию
-- JWT аутентификация с bcrypt хешированием
-- Асинхронная обработка данных с использованием SQLAlchemy и asyncpg
+- Uploading CSV and CSV.gz files with automatic processing via Polars
+- Creating interactive dashboards with charts (bar, line, pie, table)
+- Flexible data filtering system (year, category, brand)
+- User management with roles (admin, editor, viewer)
+- Configurable dashboards through configuration
+- JWT authentication with bcrypt hashing
+- Asynchronous data processing using SQLAlchemy and asyncpg
 
-## Технологический стек
+## Technology Stack
 
 ### Backend
-- **FastAPI** - веб-фреймворк
-- **Polars** - обработка данных (pandas не используется)
-- **SQLAlchemy** (async) + **asyncpg** - работа с PostgreSQL
-- **Pydantic** - валидация данных
-- **JWT + bcrypt** - аутентификация
-- **Alembic** - миграции БД
-- **uv** - управление зависимостями
-- **pytest** - тестирование
+- **FastAPI** - web framework
+- **Polars** - data processing (pandas is not used)
+- **SQLAlchemy** (async) + **asyncpg** - PostgreSQL access
+- **Pydantic** - data validation
+- **JWT + bcrypt** - authentication
+- **Alembic** - database migrations
+- **uv** - dependency management
+- **pytest** - testing
 
 ### Frontend
 - **React 18+** (TypeScript) + **Vite**
 - **Material UI v5** / **Ant Design**
-- **TanStack Query** - управление состоянием
-- **React Hook Form + Zod** - формы
-- **Plotly.js React** - графики
-- **Axios** - HTTP клиент
+- **TanStack Query** - state management
+- **React Hook Form + Zod** - forms
+- **Plotly.js React** - charts
+- **Axios** - HTTP client
 
-## Структура проекта
+## Project Structure
 
 ```
 mkobi/
-├── alembic/              # Миграции БД
-├── frontend/             # React SPA приложение
+├── alembic/              # Database migrations
+├── frontend/             # React SPA application
 │   ├── src/
-│   │   ├── app/         # Провайдеры и маршруты
-│   │   ├── features/    # Фичи (auth, dashboards, upload, users, admin)
-│   │   └── shared/      # Общие компоненты и API
+│   │   ├── app/         # Providers and routes
+│   │   ├── features/    # Features (auth, dashboards, upload, users, admin)
+│   │   └── shared/      # Shared components and API
 │   └── package.json
 ├── src/mkobi/           # Python backend
 │   ├── api/             # FastAPI routes
-│   ├── core/            # Базовые компоненты (security, permissions, logging)
-│   ├── dashboards/      # Дашборды и компоненты
-│   ├── data/            # Загрузка, обработка, хранение данных
-│   ├── db/              # Модели БД, репозитории, сессии
-│   ├── models/          # Pydantic модели
-│   ├── services/        # Бизнес-логика
-│   ├── settings/        # Конфигурация (app.yaml, .env)
-│   ├── utils/           # Утилиты
-│   └── workers/         # Фоновые задачи
-├── tests/               # Тесты
-├── nginx/               # Nginx конфигурация
-├── docker-compose.yml   # Docker Compose конфиг
-├── Dockerfile           # Docker образ
-└── pyproject.toml      # Зависимости Python
+│   ├── core/            # Core components (security, permissions, logging)
+│   ├── dashboards/      # Dashboards and components
+│   ├── data/            # Upload, processing, data storage
+│   ├── db/              # Database models, repositories, sessions
+│   ├── models/          # Pydantic models
+│   ├── services/        # Business logic
+│   ├── settings/        # Configuration (app.yaml, .env)
+│   ├── utils/           # Utilities
+│   └── workers/         # Background tasks
+├── tests/               # Tests
+├── nginx/               # Nginx configuration
+├── docker-compose.yml   # Docker Compose config
+├── Dockerfile           # Docker image
+└── pyproject.toml      # Python dependencies
 ```
 
-## Быстрый старт
+## Quick Start
 
-### Предварительные требования
+### Prerequisites
 - Python 3.12+
-- uv (менеджер пакетов Python)
-- Docker и Docker Compose
-- Node.js 18+ (для frontend)
+- uv (Python package manager)
+- Docker and Docker Compose
+- Node.js 18+ (for the frontend)
 
-### Локальная разработка
+### Local Development
 
-1. Клонируйте репозиторий:
+1. Clone the repository:
 ```bash
 git clone <repository-url>
 cd mkobi
 ```
 
-2. Установите зависимости:
+2. Install dependencies:
 ```bash
 uv sync
 ```
 
-3. Настройте переменные окружения:
+3. Configure the environment variables:
 ```bash
 cp .env.example .env
-# Отредактируйте .env под ваши настройки
+# Edit .env to match your settings
 ```
 
-4. Запустите PostgreSQL и Redis (через Docker):
+4. Start PostgreSQL and Redis (via Docker):
 ```bash
 docker-compose up -d postgres redis
 ```
 
-5. Примените миграции:
+5. Apply migrations:
 ```bash
 uv run alembic upgrade head
 ```
 
-6. Запустите backend:
+6. Start the backend:
 ```bash
 uv run uvicorn src.mkobi.app:app --reload --host 0.0.0.0 --port 8010
 ```
 
-7. Запустите frontend (в другом терминале):
+7. Start the frontend (in another terminal):
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-### Запуск через Docker
+### Running via Docker
 
 ```bash
 docker-compose up -d --build
 ```
 
-Приложение будет доступно по адресу: http://localhost:8010
+The application will be available at: http://localhost:8010
 
-## Конфигурация
+## Configuration
 
-Конфигурация загружается из нескольких источников (приоритет):
-1. Переменные окружения (`DATABASE__HOST`, `DATABASE__PORT`)
+Configuration is loaded from several sources (in priority order):
+1. Environment variables (`DATABASE__HOST`, `DATABASE__PORT`)
 2. Docker secrets (`DATABASE__PASSWORD_FILE`)
-3. `.env` файл
-4. `app.yaml` (нечувствительные настройки)
-5. Значения по умолчанию
+3. `.env` file
+4. `app.yaml` (non-sensitive settings)
+5. Default values
 
-Чувствительные данные (пароли, JWT ключи) хранятся только в переменных окружения.
+Sensitive data (passwords, JWT keys) is stored only in environment variables.
 
-## Роли и доступ
+## Roles and Access
 
-- **Admin**: полный доступ - CRUD дашбордов, управление пользователями, настройка доступов
-- **Editor**: загрузка CSV файлов, инициирование пересчёта данных
-- **Viewer**: только просмотр дашбордов
+- **Admin**: full access - dashboard CRUD, user management, granting access
+- **Editor**: uploading CSV files, triggering data recalculation
+- **Viewer**: dashboard viewing only
 
 ## API Endpoints
 
 ### Auth
-- `POST /api/v1/auth/login` - вход в систему
-- `POST /api/v1/auth/register-request` - заявка на регистрацию
-- `GET /api/v1/auth/me` - профиль текущего пользователя
+- `POST /api/v1/auth/login` - log in to the system
+- `POST /api/v1/auth/register-request` - registration request
+- `GET /api/v1/auth/me` - current user profile
 
 ### Dashboards
-- `GET /api/v1/dashboards/my` - список доступных дашбордов
-- `GET /api/v1/dashboards/:id` - детали дашборда
-- `POST /api/v1/dashboards` - создание (admin)
-- `PUT /api/v1/dashboards/:id` - обновление (admin)
-- `DELETE /api/v1/dashboards/:id` - удаление (admin)
+- `GET /api/v1/dashboards/my` - list of available dashboards
+- `GET /api/v1/dashboards/:id` - dashboard details
+- `POST /api/v1/dashboards` - create (admin)
+- `PUT /api/v1/dashboards/:id` - update (admin)
+- `DELETE /api/v1/dashboards/:id` - delete (admin)
 
 ### Data
-- `GET /api/v1/data/aggregated` - агрегированные данные для графиков
-- `POST /api/v1/upload/:dashboard_id` - загрузка файлов данных
+- `GET /api/v1/data/aggregated` - aggregated data for charts
+- `POST /api/v1/upload/:dashboard_id` - data file upload
 
 ### Admin
-- `GET /api/v1/admin/users` - управление пользователями
-- `GET /api/v1/admin/registration-requests` - заявки на регистрацию
-- `GET /api/v1/admin/logs` - логи обработки
+- `GET /api/v1/admin/users` - user management
+- `GET /api/v1/admin/registration-requests` - registration requests
+- `GET /api/v1/admin/logs` - processing logs
 
 ## Testing
 
@@ -176,6 +176,6 @@ Before handing off a candidate, run `test-all` for the full backend coverage gat
 `npm --prefix frontend run build` for the production build. See the
 [testing guide](docs/06-backend/testing.md#running-tests) for prerequisites and scope.
 
-## Лицензия
+## License
 
 MIT License
