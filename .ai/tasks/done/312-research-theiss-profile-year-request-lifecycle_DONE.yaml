@@ -44,7 +44,7 @@ research_gate:
   verdicts:
     go: A traced route uses the existing request and generation protections, with a concrete regression fixture for dirty main filters, retry and stale arrivals.
     go-with-changes: Update task 306 with the verified state boundary, compatible request assumptions and exact affected modules before dispatch.
-    no-go: Withdraw tasks 306 and 315 if no candidate meets the approved behavior. Release the file-ordering edge to task 304 when the shared file has no pending edits.
+    no-go: Withdraw tasks 306 and 315 if no candidate meets the approved behavior. Tasks 304 and 305 are withdrawn (plan 87 §9; .ai/research/303-theiss-partial-metric-coverage.md §8), so no file-ordering edge to task 304 remains to release.
 acceptance_criteria:
   - Show the current request sequence and which existing expectation pins deferred year application.
   - Trace effective year and eligibility from the accepted main scope through structure-only request, response, export and retry, including Apply, Discard, invalid year and out-of-order responses.
