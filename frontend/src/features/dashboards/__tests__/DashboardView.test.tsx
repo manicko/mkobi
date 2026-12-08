@@ -112,9 +112,13 @@ let mockEffectiveFilters: DashboardEffectiveFilters | null = null
 // The stored declaration. Present in every fixture on purpose: the client must
 // read the projection and never rebuild controls from this list.
 let mockConfigFilters: Array<{ field: string; type: string }> = []
-// The `filters` argument of every `useAggregatedData` call, so the submitted key
-// can be observed without a network spy.
+// The `filters` and `enabled` arguments of every `useAggregatedData` call, so the
+// submitted key and the first-request gate can be observed without a network spy.
 let capturedAggregatedFilters: Array<Record<string, unknown> | undefined> = []
+let capturedAggregatedEnabled: boolean[] = []
+// The `filterName`/`enabled` arguments of every `useFilterValues` call, so a
+// static-option control's zero request is observable.
+let capturedFilterValueQueries: Array<{ filterName: string; enabled: boolean }> = []
 
 // Mock dashboard API
 vi.mock('../api/dashboardApi', () => ({
@@ -135,8 +139,14 @@ vi.mock('../api/dashboardApi', () => ({
     isLoading: false,
     error: mockDashboardError,
   }),
-  useAggregatedData: (_dashboardId: string, filters?: Record<string, unknown>) => {
+  useAggregatedData: (
+    _dashboardId: string,
+    filters?: Record<string, unknown>,
+    _graphId?: string,
+    enabled = true,
+  ) => {
     capturedAggregatedFilters.push(filters)
+    capturedAggregatedEnabled.push(enabled)
     return {
       data:
         mockAggregatedError && !mockRetainedOnError ? undefined : mockAggregatedData,
@@ -145,7 +155,10 @@ vi.mock('../api/dashboardApi', () => ({
       dataUpdatedAt: mockDataUpdatedAt,
     }
   },
-  useFilterValues: () => ({ data: { values: [], total_values: 0 } }),
+  useFilterValues: (_dashboardId: string, filterName: string, enabled = true) => {
+    capturedFilterValueQueries.push({ filterName, enabled })
+    return { data: { values: [], total_values: 0 } }
+  },
   useInvalidateDashboard: () => ({
     invalidateDashboard: vi.fn(),
     invalidateAggregatedData: vi.fn(),
@@ -197,6 +210,19 @@ const createWrapper = () => {
   )
 }
 
+interface StoredEnvelope {
+  v: number
+  cleared: boolean
+  values: Record<string, unknown>
+}
+
+const setStoredEnvelope = (dashboardId: string, envelope: StoredEnvelope) => {
+  sessionStorage.setItem(
+    `dashboard-filters-${dashboardId}`,
+    JSON.stringify(envelope),
+  )
+}
+
 const defaultGraphs = (): typeof mockAggregatedData => ({
   graphs: [
     {
@@ -234,6 +260,7 @@ const defaultGraphs = (): typeof mockAggregatedData => ({
 describe('DashboardView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    sessionStorage.clear()
     mockAggregatedData = defaultGraphs()
     mockDashboardError = null
     mockAggregatedError = null
@@ -242,6 +269,8 @@ describe('DashboardView', () => {
     mockEffectiveFilters = null
     mockConfigFilters = []
     capturedAggregatedFilters = []
+    capturedAggregatedEnabled = []
+    capturedFilterValueQueries = []
   })
 
   it('renders dashboard title', async () => {
@@ -793,5 +822,187 @@ describe('DashboardView', () => {
     expect(
       screen.getByText(/Filter "region" is bound more than once with the same definition/),
     ).toBeInTheDocument()
+  })
+
+  // --- CHT-014: defaults, initialization, unavailable controls, numeric zero ---
+
+  it('seeds the first aggregated request from the cached detail with no unfiltered request', async () => {
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({
+          options: [{ label: 'North', value: 'north' }],
+          default: ['north'],
+        }),
+      ],
+      conflicts: [],
+    }
+
+    await renderDashboard()
+
+    expect(capturedAggregatedFilters.length).toBeGreaterThan(0)
+    // The very first call already carries the default and the gate is open:
+    // the detail projection is served synchronously, so no preliminary
+    // unfiltered (or disabled) request is ever issued.
+    expect(capturedAggregatedFilters[0]).toEqual({ region: 'north' })
+    expect(capturedAggregatedEnabled[0]).toBe(true)
+    for (const [index, filters] of capturedAggregatedFilters.entries()) {
+      if (capturedAggregatedEnabled[index]) {
+        expect(filters).toEqual({ region: 'north' })
+      }
+    }
+  })
+
+  it('lets a valid restored selection beat the declared default', async () => {
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({
+          options: [
+            { label: 'North', value: 'north' },
+            { label: 'South', value: 'south' },
+          ],
+          default: ['north'],
+        }),
+      ],
+      conflicts: [],
+    }
+    setStoredEnvelope('test-dashboard-id', {
+      v: 2,
+      cleared: false,
+      values: { region: 'south' },
+    })
+
+    await renderDashboard()
+
+    expect(capturedAggregatedFilters[0]).toEqual({ region: 'south' })
+  })
+
+  it('drops an invalid restored selection and falls back to the default', async () => {
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({
+          options: [{ label: 'North', value: 'north' }],
+          default: ['north'],
+        }),
+      ],
+      conflicts: [],
+    }
+    // A number[] is the retired slider's output; it is not a wire value.
+    setStoredEnvelope('test-dashboard-id', {
+      v: 2,
+      cleared: false,
+      values: { region: [0, 100] },
+    })
+
+    await renderDashboard()
+
+    expect(capturedAggregatedFilters[0]).toEqual({ region: 'north' })
+    expect(screen.getByRole('combobox', { name: 'Region' })).toHaveTextContent('North')
+  })
+
+  it('does not resurrect a default when reloading after an explicit reset', async () => {
+    mockEffectiveFilters = {
+      definitions: [effectiveDefinition({ default: ['north'] })],
+      conflicts: [],
+    }
+    setStoredEnvelope('test-dashboard-id', { v: 2, cleared: true, values: {} })
+
+    await renderDashboard()
+
+    // The seeded state is an explicit empty selection, not the default.
+    expect(capturedAggregatedFilters[0]).toEqual({})
+    expect(capturedAggregatedEnabled[0]).toBe(true)
+  })
+
+  it('disables an unavailable field and keeps its key out of the request', async () => {
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({
+          options: [{ label: 'North', value: 'north' }],
+          default: ['north'],
+        }),
+        effectiveDefinition({
+          field: 'campaign',
+          name: 'Campaign',
+          source: 'data',
+          options: [{ label: 'Spring', value: 'spring' }],
+          default: ['spring'],
+          availability: 'unavailable',
+          unavailable_reason: 'dimension_absent',
+        }),
+      ],
+      conflicts: [],
+    }
+
+    await renderDashboard()
+
+    // The chart still serves rows because the unavailable key is simply absent
+    // from the request, not because an error was swallowed.
+    expect(screen.getByText('Sales by Category')).toBeInTheDocument()
+    const campaign = screen.getByRole('combobox', { name: 'Campaign' })
+    expect(campaign).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getByText(/unavailable pending a rebuild of the stored data/),
+    ).toBeInTheDocument()
+
+    expect(capturedAggregatedFilters[0]).toEqual({ region: 'north' })
+    expect(capturedAggregatedFilters[0]).not.toHaveProperty('campaign')
+  })
+
+  it('queries options for a data-backed control and none for a static one', async () => {
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({ field: 'region', name: 'Region', source: 'data' }),
+        effectiveDefinition({
+          field: 'status',
+          name: 'Status',
+          source: null,
+          filter_id: null,
+          origins: ['binding'],
+          options: [{ label: 'Active', value: 'active' }],
+        }),
+      ],
+      conflicts: [],
+    }
+
+    await renderDashboard()
+
+    const regionQuery = capturedFilterValueQueries.find((query) => query.filterName === 'region')
+    const statusQuery = capturedFilterValueQueries.find((query) => query.filterName === 'status')
+    expect(regionQuery?.enabled).toBe(true)
+    expect(statusQuery?.enabled).toBe(false)
+    // No render ever asks for the static control's options.
+    expect(
+      capturedFilterValueQueries.some((query) => query.filterName === 'status' && query.enabled),
+    ).toBe(false)
+  })
+
+  it('survives a numeric zero and an empty string as selection values', async () => {
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({
+          field: 'region',
+          options: [{ label: 'Zero', value: 0 }],
+        }),
+        effectiveDefinition({
+          field: 'segment',
+          name: 'Segment',
+          options: [{ label: 'None', value: '' }],
+        }),
+      ],
+      conflicts: [],
+    }
+    setStoredEnvelope('test-dashboard-id', {
+      v: 2,
+      cleared: false,
+      values: { region: 0, segment: '' },
+    })
+
+    await renderDashboard()
+
+    // The control renders the zero selection instead of collapsing it to "".
+    expect(screen.getByRole('combobox', { name: 'Region' })).toHaveTextContent('Zero')
+    // Both operands reach the request unchanged, in the closed wire union.
+    expect(capturedAggregatedFilters[0]).toHaveProperty('region', 0)
+    expect(capturedAggregatedFilters[0]).toHaveProperty('segment', '')
   })
 })

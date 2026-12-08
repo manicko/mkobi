@@ -3,11 +3,13 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Suspense } from 'react'
 
-// Mock react-router-dom
+// Mock react-router-dom. The location state is mutable so a test can drive a
+// deliberate no-restore navigation (`preserveFilters: false`).
 const mockNavigate = vi.fn()
+let mockLocationState: Record<string, unknown> = {}
 vi.mock('react-router-dom', () => ({
    useParams: () => ({ id: 'test-dashboard-id' }),
-   useLocation: () => ({ state: {} }),
+   useLocation: () => ({ state: mockLocationState }),
    useNavigate: () => mockNavigate,
 }))
 
@@ -56,6 +58,9 @@ vi.mock('../ui/DashboardFilters', () => ({
   ),
 }))
 
+// The served default, driven per test. `null` means no default is declared.
+let mockDefault: string[] | null = null
+
 // Mock dashboard API
 vi.mock('../api/dashboardApi', () => ({
   useDashboard: () => ({
@@ -82,7 +87,8 @@ vi.mock('../api/dashboardApi', () => ({
             filter_id: 'f-region',
             origins: ['config'],
             options: [],
-            default: null,
+            default: mockDefault,
+            availability: 'ready',
           },
         ],
         conflicts: [],
@@ -106,9 +112,11 @@ vi.mock('../api/dashboardApi', () => ({
     isLoading: false,
     error: null,
   }),
+  useFilterValues: () => ({ data: { values: [], total_values: 0 } }),
   useInvalidateDashboard: () => ({
     invalidateDashboard: vi.fn(),
     invalidateAggregatedData: vi.fn(),
+    invalidateFilterValues: vi.fn(),
   }),
 }))
 
@@ -131,14 +139,25 @@ const createWrapper = () => {
   )
 }
 
-// Helper to setup sessionStorage
-const setStoredFilters = (dashboardId: string, filters: Record<string, unknown>) => {
-  sessionStorage.setItem(`dashboard-filters-${dashboardId}`, JSON.stringify(filters))
+interface StoredEnvelope {
+  v: number
+  cleared: boolean
+  values: Record<string, unknown>
 }
 
-const getStoredFilters = (dashboardId: string): Record<string, unknown> | null => {
+// The storage contract is the explicit envelope, so a helper that wrote a raw
+// value map would test a shape the production reader rejects.
+const setStoredEnvelope = (dashboardId: string, envelope: StoredEnvelope) => {
+  sessionStorage.setItem(`dashboard-filters-${dashboardId}`, JSON.stringify(envelope))
+}
+
+const setStoredFilters = (dashboardId: string, values: Record<string, unknown>) => {
+  setStoredEnvelope(dashboardId, { v: 2, cleared: false, values })
+}
+
+const getStoredEnvelope = (dashboardId: string): StoredEnvelope | null => {
   const stored = sessionStorage.getItem(`dashboard-filters-${dashboardId}`)
-  return stored ? (JSON.parse(stored) as Record<string, unknown>) : null
+  return stored ? (JSON.parse(stored) as StoredEnvelope) : null
 }
 
 const clearStoredFilters = (dashboardId: string) => {
@@ -149,6 +168,8 @@ describe('DashboardView - Filter Persistence', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
+    mockLocationState = {}
+    mockDefault = null
   })
 
   it('renders dashboard with filters component', async () => {
@@ -181,13 +202,16 @@ describe('DashboardView - Filter Persistence', () => {
     const setFilterBtn = screen.getByTestId('set-filter-btn')
     fireEvent.click(setFilterBtn)
 
-    // Verify it persists to sessionStorage
-    const stored = getStoredFilters('test-dashboard-id')
-    expect(stored).toEqual({ region: 'North' })
+    // A user change writes the explicit envelope, never a bare value map.
+    expect(getStoredEnvelope('test-dashboard-id')).toEqual({
+      v: 2,
+      cleared: false,
+      values: { region: 'North' },
+    })
   })
 
   it('restores filter values from sessionStorage on mount', async () => {
-    // Pre-populate sessionStorage with saved filters
+    // Pre-populate sessionStorage with a valid envelope
     setStoredFilters('test-dashboard-id', { region: 'South' })
 
     const Wrapper = createWrapper()
@@ -210,8 +234,11 @@ describe('DashboardView - Filter Persistence', () => {
     unmount()
   })
 
-  it('clears filter values from sessionStorage on explicit reset', async () => {
-    // Pre-populate sessionStorage with saved filters
+  it('persists an explicit cleared state on reset and keeps the key', async () => {
+    // Plan 16 requires the distinction between "reset" and "never saved":
+    // removing the key would let a reload resurrect the default. The old
+    // expectation asserted removal; this pins the explicit-cleared-state
+    // contract instead.
     setStoredFilters('test-dashboard-id', { region: 'East' })
 
     const Wrapper = createWrapper()
@@ -229,19 +256,84 @@ describe('DashboardView - Filter Persistence', () => {
     const resetFilterBtn = screen.getByTestId('reset-filter-btn')
     fireEvent.click(resetFilterBtn)
 
-    // Verify sessionStorage is cleared
-    const stored = getStoredFilters('test-dashboard-id')
-    expect(stored).toBeNull()
+    // The key is present and records the explicit clear.
+    expect(getStoredEnvelope('test-dashboard-id')).toEqual({
+      v: 2,
+      cleared: true,
+      values: {},
+    })
+  })
+
+  it('does not resurrect a default on reload after a reset', async () => {
+    mockDefault = ['north']
+    setStoredEnvelope('test-dashboard-id', { v: 2, cleared: true, values: {} })
+
+    const Wrapper = createWrapper()
+    render(
+      <Wrapper>
+        <DashboardView />
+      </Wrapper>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Test Dashboard')).toBeInTheDocument()
+    })
+
+    const filterValues = screen.getByTestId('filter-values')
+    expect(JSON.parse(filterValues.textContent || '{}')).toEqual({})
+  })
+
+  it('seeds fresh defaults on a deliberate no-restore navigation', async () => {
+    mockDefault = ['north']
+    mockLocationState = { preserveFilters: false }
+    setStoredFilters('test-dashboard-id', { region: 'South' })
+
+    const Wrapper = createWrapper()
+    render(
+      <Wrapper>
+        <DashboardView />
+      </Wrapper>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Test Dashboard')).toBeInTheDocument()
+    })
+
+    // The saved selection is discarded, the key is removed and the served
+    // default seeds the control instead.
+    expect(getStoredEnvelope('test-dashboard-id')).toBeNull()
+    const filterValues = screen.getByTestId('filter-values')
+    expect(JSON.parse(filterValues.textContent || '{}')).toEqual({ region: 'north' })
+  })
+
+  it('ignores a stale key written for another dashboard id', async () => {
+    setStoredFilters('other-dashboard-id', { region: 'South' })
+
+    const Wrapper = createWrapper()
+    render(
+      <Wrapper>
+        <DashboardView />
+      </Wrapper>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Test Dashboard')).toBeInTheDocument()
+    })
+
+    const filterValues = screen.getByTestId('filter-values')
+    expect(JSON.parse(filterValues.textContent || '{}')).toEqual({})
+    // The other dashboard's entry is left untouched.
+    expect(getStoredEnvelope('other-dashboard-id')?.values).toEqual({ region: 'South' })
   })
 
   it('preserves separate filter state for different dashboards', () => {
-    // Set filters for first dashboard
+    // Set filters for two dashboards, each under its own key and envelope.
     setStoredFilters('dashboard-1', { region: 'North' })
     setStoredFilters('dashboard-2', { region: 'South' })
 
-    // Verify both are stored separately
-    expect(getStoredFilters('dashboard-1')).toEqual({ region: 'North' })
-    expect(getStoredFilters('dashboard-2')).toEqual({ region: 'South' })
+    // Verify both are stored separately.
+    expect(getStoredEnvelope('dashboard-1')?.values).toEqual({ region: 'North' })
+    expect(getStoredEnvelope('dashboard-2')?.values).toEqual({ region: 'South' })
 
     // Clean up
     clearStoredFilters('dashboard-1')

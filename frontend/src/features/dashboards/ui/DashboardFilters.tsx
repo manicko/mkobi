@@ -34,6 +34,28 @@ const UNEVALUABLE_FILTER_MESSAGE =
   'has a declared type that is not supported by the filters panel and sends no value'
 
 /**
+ * The one sentence an `unavailable` control is rendered with.
+ *
+ * A declared field the stored rows do not carry is disabled rather than allowed
+ * to fail a chart: its selection contributes no key, so the chart keeps serving
+ * rows while the control explains why it cannot be used until the data is
+ * rebuilt.
+ */
+const FILTER_UNAVAILABLE_MESSAGE =
+  'This filter is unavailable pending a rebuild of the stored data, so it sends no value.'
+
+/**
+ * Normalizes one selection once to the closed wire union.
+ *
+ * The payload branch for a list is `list[str]`, so an array is mapped to its
+ * string form here and nowhere else. Scalars — including a numeric zero and an
+ * empty string — pass through unchanged.
+ */
+function normalizeFilterValue(value: FilterValue): FilterValue {
+  return Array.isArray(value) ? value.map((entry) => String(entry)) : value
+}
+
+/**
  * The one sentence each published conflict is shown with.
  *
  * The map is keyed by the generated conflict vocabulary, so a new reason cannot
@@ -101,7 +123,7 @@ export function DashboardFilters({
   // stored dimension and the read predicate use.
   const handleFilterChange = useCallback(
     (field: string, value: FilterValue) => {
-      const newFilters = { ...localFilters, [field]: value }
+      const newFilters = { ...localFilters, [field]: normalizeFilterValue(value) }
       setLocalFilters(newFilters)
 
       // Debounce the parent onChange to avoid re-renders on every keystroke/drag
@@ -202,9 +224,14 @@ function FilterField({
   advisory,
 }: FilterFieldProps) {
   // The option list is queried under the canonical field, the same key the
-  // server publishes the option vocabulary under. A control without data-backed
-  // options renders the projection's static list and needs no query.
-  const { data: filterValuesData } = useFilterValues(dashboardId, filter.field)
+  // server publishes the option vocabulary under. Only a data-backed control
+  // queries it: a static-option control renders the projection's list and
+  // issues no request whose answer would be discarded.
+  const { data: filterValuesData } = useFilterValues(
+    dashboardId,
+    filter.field,
+    filter.source === 'data',
+  )
   const dynamicValues =
     filter.source === 'data' ? (filterValuesData?.values ?? []) : []
   const options: DashboardEffectiveFilterOption[] =
@@ -231,12 +258,17 @@ function FilterField({
 
   // A declared default is the control's initial selection: `null` means "no
   // default declared" and `[]` an explicit clear, so both select nothing. A
-  // restored or chosen value always wins over the default.
+  // restored or chosen value always wins over the default. An unavailable
+  // control shows no default, because it contributes no key to the request.
   const declaredDefault = filter.default ?? []
-  const applied = value ?? (filter.type === 'multiselect' ? undefined : declaredDefault[0])
-  // A scalar control renders its selection as text. The falsy-to-empty operand
-  // fallback is the panel's existing behaviour and is left untouched here.
-  const scalarText = (applied as string) || ''
+  const unavailable = filter.availability === 'unavailable'
+  const applied = unavailable
+    ? value
+    : value ?? (filter.type === 'multiselect' ? undefined : declaredDefault[0])
+  // A scalar control renders its selection as text. The fallback is a
+  // null/undefined test, not a truthiness test: a numeric zero and an empty
+  // string are legitimate selections and must survive unchanged.
+  const scalarText = applied === undefined || applied === null ? '' : String(applied)
 
   function renderControl() {
     switch (filter.type) {
@@ -248,6 +280,7 @@ function FilterField({
               labelId={labelId}
               value={scalarText}
               label={filter.name}
+              disabled={unavailable}
               onChange={(e) => onChange(e.target.value)}
             >
               {options.map((opt) => (
@@ -261,10 +294,15 @@ function FilterField({
 
       case 'multiselect': {
         // Multiselect selections travel as `list[str]`, so a declared default
-        // arrives as its text form.
-        const selectedValues = Array.isArray(applied)
-          ? applied
-          : declaredDefault.map((entry) => String(entry))
+        // arrives as its text form. An unavailable control shows only a real
+        // selection, never a default it will not send.
+        const selectedValues = unavailable
+          ? Array.isArray(value)
+            ? value
+            : []
+          : Array.isArray(applied)
+            ? applied
+            : declaredDefault.map((entry) => String(entry))
         return (
           <FormControl fullWidth size="small">
             <InputLabel id={labelId}>{filter.name}</InputLabel>
@@ -273,6 +311,7 @@ function FilterField({
               multiple
               value={selectedValues}
               label={filter.name}
+              disabled={unavailable}
               onChange={(e) => onChange(e.target.value)}
               renderValue={(selected) => (
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
@@ -300,6 +339,7 @@ function FilterField({
             label={filter.name}
             type="date"
             value={scalarText}
+            disabled={unavailable}
             onChange={(e) => onChange(e.target.value)}
             slotProps={{ inputLabel: { shrink: true } }}
           />
@@ -310,6 +350,7 @@ function FilterField({
   return (
     <Stack spacing={1}>
       {renderControl()}
+      {unavailable && <Alert severity="warning">{FILTER_UNAVAILABLE_MESSAGE}</Alert>}
       {advisory !== null && <Alert severity="info">{advisory}</Alert>}
     </Stack>
   )

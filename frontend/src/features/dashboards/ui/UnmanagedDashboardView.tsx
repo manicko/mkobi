@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, lazy, Suspense, useEffect } from 'react'
+import { useCallback, useMemo, useState, lazy, Suspense } from 'react'
 import { useParams, useLocation } from 'react-router-dom'
 import {
   Typography,
@@ -42,6 +42,29 @@ const UploadModal = lazy(() =>
 )
 
 const FILTER_STORAGE_KEY_PREFIX = 'dashboard-filters-'
+const FILTER_STORAGE_VERSION = 2
+
+/**
+ * The persisted filter envelope, stored under one key per dashboard id.
+ *
+ * A bare value map cannot distinguish "nothing was ever saved" from "the user
+ * pressed Reset", so the envelope records the distinction explicitly:
+ *
+ * - absent (no entry) means "no restore was requested" — a first visit or a
+ *   deliberate no-restore navigation — and seeds the served defaults;
+ * - ``cleared: true`` means the user reset the panel and no default may be
+ *   resurrected on reload;
+ * - ``cleared: false`` restores the recorded ``values`` (valid entries only),
+ *   then fills any remaining eligible field from its declared default.
+ *
+ * The version guard means an entry written by an older shape is treated as
+ * absent rather than misread as a selection map.
+ */
+interface PersistedFilters {
+  v: typeof FILTER_STORAGE_VERSION
+  cleared: boolean
+  values: FilterState
+}
 
 // Helper to get filter storage key for a dashboard
 function getFilterStorageKey(dashboardId: string | undefined): string | null {
@@ -119,49 +142,134 @@ function toFilterControls(
     default: definition.default,
     origins: definition.origins,
     filterId: definition.filter_id,
+    // The readiness verdict is served per definition. A definition published
+    // without one is ready by the wire default, never re-derived here.
+    availability: definition.availability ?? 'ready',
+    unavailableReason: definition.unavailable_reason ?? null,
   }))
 }
 
 /**
- * Loads persisted filters for a dashboard.
+ * Reads the persisted envelope for a dashboard.
  *
- * Used as a `useState` initializer so the restore happens once at mount rather
- * than via a synchronous `setState` inside an effect, which React warns against.
- * When `preserveFilters` is false the saved entry is removed and no filters are
- * restored.
+ * When `preserveFilters` is false the entry is discarded and nothing is
+ * restored; a deliberate no-restore navigation therefore seeds fresh defaults.
+ * Anything that is not a valid v2 envelope — including an entry for another
+ * dashboard id, a legacy raw value map, or malformed JSON — is treated as
+ * "absent", so it can neither resurrect defaults nor leak another dashboard's
+ * selection.
  */
-function loadPersistedFilters(dashboardId: string | undefined, preserve: boolean): FilterState {
+function readPersistedFilters(
+  dashboardId: string | undefined,
+  preserve: boolean
+): PersistedFilters | null {
   const storageKey = getFilterStorageKey(dashboardId)
-  if (!storageKey) return {}
+  if (!storageKey) return null
   try {
     if (!preserve) {
       sessionStorage.removeItem(storageKey)
-      return {}
+      return null
     }
     const saved = sessionStorage.getItem(storageKey)
-    if (!saved) return {}
+    if (!saved) return null
     const parsed: unknown = JSON.parse(saved)
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {}
-    const restored: FilterState = {}
-    for (const [key, value] of Object.entries(parsed)) {
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+    const envelope = parsed as { v?: unknown; cleared?: unknown; values?: unknown }
+    if (envelope.v !== FILTER_STORAGE_VERSION) return null
+    if (typeof envelope.cleared !== 'boolean') return null
+    if (typeof envelope.values !== 'object' || envelope.values === null || Array.isArray(envelope.values)) {
+      return null
+    }
+    const values: FilterState = {}
+    for (const [key, value] of Object.entries(envelope.values)) {
       if (isRestorableFilterValue(value)) {
-        restored[key] = value
+        values[key] = value
       }
     }
-    return restored
+    return { v: FILTER_STORAGE_VERSION, cleared: envelope.cleared, values }
   } catch {
-    // Ignore JSON parse errors - continue with empty filters
-    return {}
+    // Ignore JSON parse errors - continue with no restore requested.
+    return null
   }
+}
+
+/** Writes the explicit envelope. Only a user interaction reaches this. */
+function writePersistedFilters(
+  dashboardId: string | undefined,
+  cleared: boolean,
+  values: FilterState
+): void {
+  const storageKey = getFilterStorageKey(dashboardId)
+  if (!storageKey) return
+  try {
+    const envelope: PersistedFilters = { v: FILTER_STORAGE_VERSION, cleared, values }
+    sessionStorage.setItem(storageKey, JSON.stringify(envelope))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Derives the applied selection from the served projection and the restore
+ * snapshot.
+ *
+ * Order: a valid restored entry for an available field wins; then each
+ * remaining non-unavailable definition contributes its declared default. A
+ * restored entry for an unavailable field is dropped so no key is sent, and an
+ * unavailable definition never contributes a default. `default === []` is an
+ * explicit clear (contributes nothing and is never replaced) and
+ * `default === null` means no default is declared. A restored entry for a field
+ * with no published definition is kept: the aggregate boundary stays permissive
+ * for legacy keys, so dropping it would silently change a saved selection.
+ *
+ * The result is the *initial* request value; it is never written back until the
+ * user changes something.
+ */
+function deriveFilterSeed(
+  filters: FilterDetail[],
+  restored: PersistedFilters | null
+): FilterState {
+  const seed: FilterState = {}
+  if (restored?.cleared) return seed
+  if (restored) {
+    const definitions = new Map(filters.map((filter) => [filter.field, filter]))
+    for (const [field, value] of Object.entries(restored.values)) {
+      const definition = definitions.get(field)
+      if (definition && isUnavailableFilter(definition)) continue
+      seed[field] = value
+    }
+  }
+  for (const filter of filters) {
+    if (isUnavailableFilter(filter)) continue
+    if (Object.prototype.hasOwnProperty.call(seed, filter.field)) continue
+    const declared = filter.default
+    if (declared === null || declared.length === 0) continue
+    seed[filter.field] =
+      filter.type === 'multiselect'
+        ? declared.map((entry) => String(entry))
+        : declared[0]
+  }
+  return seed
+}
+
+/** A definition the server published as unavailable: disabled, and never sent. */
+function isUnavailableFilter(filter: FilterDetail): boolean {
+  return filter.availability === 'unavailable'
 }
 
 export function UnmanagedDashboardView() {
   const { id } = useParams()
   const location = useLocation()
 
-  const [filters, setFilters] = useState<FilterState>(() =>
-    loadPersistedFilters(id, shouldPreserveFilters(location.state)),
+  // The restore snapshot is read once at mount. It is the record of what the
+  // user chose; the applied selection is derived from it and is never written
+  // back until the user changes something.
+  const [restored] = useState<PersistedFilters | null>(() =>
+    readPersistedFilters(id, shouldPreserveFilters(location.state)),
   )
+  // `null` means the user has not touched the controls yet, so the derived seed
+  // applies. An explicit `{}` after Reset must not fall back to the seed.
+  const [userFilters, setUserFilters] = useState<FilterState | null>(null)
   const [uploadModalOpen, setUploadModalOpen] = useState(false)
 
   const {
@@ -169,26 +277,6 @@ export function UnmanagedDashboardView() {
     isLoading: dashboardLoading,
     error: dashboardError,
   } = useDashboard(id || '')
-  const {
-    data: aggregatedData,
-    isLoading: dataLoading,
-    error: dataError,
-    dataUpdatedAt,
-  } = useAggregatedData(id || '', filters)
-  const { invalidateDashboard, invalidateAggregatedData, invalidateFilterValues } =
-    useInvalidateDashboard()
-
-  // Save filters to sessionStorage whenever they change
-  useEffect(() => {
-    const storageKey = getFilterStorageKey(id)
-    if (storageKey && Object.keys(filters).length > 0) {
-      try {
-        sessionStorage.setItem(storageKey, JSON.stringify(filters))
-      } catch {
-        // Ignore storage errors
-      }
-    }
-  }, [id, filters])
 
   // Derive the standalone control set from the served effective-filter
   // projection.
@@ -209,19 +297,64 @@ export function UnmanagedDashboardView() {
   )
   const hasFilterPanel = filterDetails.length > 0 || filterConflicts.length > 0
 
-  const handleFilterChange = useCallback(
-    (newFilters: FilterState) => {
-      setFilters(newFilters)
-    },
-    []
+  // The first request is gated on the detail projection and on the derived
+  // seed. `detailReady` is true the moment a detail exists, which on warm
+  // navigation is synchronous from the cache, so the gate costs no extra round
+  // trip and no preliminary unfiltered request is ever issued.
+  const detailReady = dashboard !== undefined
+  const seed = useMemo(
+    () => (detailReady ? deriveFilterSeed(filterDetails, restored) : null),
+    [detailReady, filterDetails, restored],
+  )
+  const seeded = seed !== null
+
+  // Applied selection: the user's choice once they have touched the controls,
+  // otherwise the derived seed. Both branches are memoised so the query key is
+  // stable across renders.
+  const appliedFilters = useMemo<FilterState>(
+    () => userFilters ?? seed ?? {},
+    [userFilters, seed],
   )
 
-  const handleResetFilters = useCallback(() => {
-    setFilters({})
-    const storageKey = getFilterStorageKey(id)
-    if (storageKey) {
-      sessionStorage.removeItem(storageKey)
+  // An unavailable definition contributes no key. Stripping here, in addition to
+  // disabling the control, keeps a restored or seeded value for that field out
+  // of the payload while the chart keeps serving rows: the key is simply absent.
+  const requestFilters = useMemo(() => {
+    if (!filterDetails.some(isUnavailableFilter)) return appliedFilters
+    const unavailable = new Set(
+      filterDetails.filter(isUnavailableFilter).map((filter) => filter.field),
+    )
+    const filtered: FilterState = {}
+    for (const [field, value] of Object.entries(appliedFilters)) {
+      if (!unavailable.has(field)) filtered[field] = value
     }
+    return filtered
+  }, [appliedFilters, filterDetails])
+
+  const {
+    data: aggregatedData,
+    isLoading: dataLoading,
+    error: dataError,
+    dataUpdatedAt,
+  } = useAggregatedData(id || '', requestFilters, undefined, detailReady && seeded)
+  const { invalidateDashboard, invalidateAggregatedData, invalidateFilterValues } =
+    useInvalidateDashboard()
+
+  // A user change is the only thing that persists: the derived seed never is.
+  const handleFilterChange = useCallback(
+    (newFilters: FilterState) => {
+      setUserFilters(newFilters)
+      writePersistedFilters(id, false, newFilters)
+    },
+    [id]
+  )
+
+  // Reset keeps the chart unfiltered in the current view and records the
+  // explicit cleared state, so a reload cannot resurrect a default. The key
+  // stays present; removal is no longer the contract.
+  const handleResetFilters = useCallback(() => {
+    setUserFilters({})
+    writePersistedFilters(id, true, {})
   }, [id])
 
   if (dashboardLoading) {
@@ -289,7 +422,7 @@ export function UnmanagedDashboardView() {
             <DashboardFilters
               filters={filterDetails}
               conflicts={filterConflicts}
-              values={filters}
+              values={appliedFilters}
               onChange={handleFilterChange}
               onReset={handleResetFilters}
               dashboardId={id || ''}

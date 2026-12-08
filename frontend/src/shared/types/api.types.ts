@@ -167,6 +167,21 @@ export type DashboardEffectiveFilterOrigin = components['schemas']['EffectiveFil
 /** The closed evaluable filter-type vocabulary, derived from the generated enum. */
 export type EvaluableFilterType = components['schemas']['EvaluableFilterType']
 
+/**
+ * The published readiness verdict for one filter definition, derived from the
+ * generated enum.
+ *
+ * ``ready`` is a usable dimension, ``unavailable`` is a declared dimension the
+ * stored rows do not carry (the aggregate boundary refuses a selection with the
+ * named conflict) and ``no_data`` is an ordinary zero-row dashboard. Only
+ * ``unavailable`` disables the control and removes it from the request payload;
+ * ``no_data`` keeps today's empty-chart answer.
+ */
+export type FilterAvailability = components['schemas']['FilterAvailability']
+
+/** The reason a definition is unavailable, derived from the generated enum. */
+export type FilterUnavailableReason = components['schemas']['FilterUnavailableReason']
+
 /** One selection value the aggregate request can carry for a single control. */
 export type FilterSelectionValue = string | number | boolean
 
@@ -193,6 +208,11 @@ export type FilterState = Record<string, FilterValue>
  * are the server's normalized answers and are never re-normalized here — the
  * server already collapsed scalar and labeled entries into one model and
  * deduped it.
+ *
+ * ``availability`` and ``unavailableReason`` are the served readiness verdict.
+ * Only ``unavailable`` disables the control and keeps its key out of the
+ * aggregate request; the chart stays readable because the key is absent, not
+ * because an error was swallowed.
  */
 export interface FilterDetail {
   field: string
@@ -204,6 +224,8 @@ export interface FilterDetail {
   default: FilterSelectionValue[] | null
   origins: DashboardEffectiveFilterOrigin[]
   filterId: string | null
+  availability: FilterAvailability
+  unavailableReason: FilterUnavailableReason | null
 }
 
 export interface FilterValuesResponse {

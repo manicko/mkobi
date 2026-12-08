@@ -112,7 +112,10 @@ const createWrapper = () => {
 }
 
 const setStoredFilters = (dashboardId: string, filters: Record<string, unknown>) => {
-  sessionStorage.setItem(`dashboard-filters-${dashboardId}`, JSON.stringify(filters))
+  sessionStorage.setItem(
+    `dashboard-filters-${dashboardId}`,
+    JSON.stringify({ v: 2, cleared: false, values: filters }),
+  )
 }
 
 describe('DashboardView - range control removal', () => {

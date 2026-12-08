@@ -248,10 +248,20 @@ export function useDashboard(id: string) {
   return { ...query, data: owned ? query.data : undefined, isLoading: identityLoading || query.isLoading, authority }
 }
 
+/**
+ * Loads one dashboard's aggregated data under a filter selection.
+ *
+ * ``enabled`` is the first-request gate: the unmanaged view passes
+ * ``detailReady && seeded`` so a dashboard with active defaults never issues a
+ * preliminary unfiltered request. The query key still names the exact filters,
+ * so the seeded first read and a later user-selected read are distinct cache
+ * entries rather than one entry mutated in place.
+ */
 export function useAggregatedData(
   dashboardId: string,
   filters?: FilterState,
-  graphId?: string
+  graphId?: string,
+  enabled = true
 ) {
   const accessToken = useAuthToken()
   return useQuery({
@@ -265,7 +275,7 @@ export function useAggregatedData(
         graph_id: graphId,
         filters: filters ? JSON.stringify(filters) : undefined,
       }),
-    enabled: !!dashboardId && !!accessToken,
+    enabled: !!dashboardId && !!accessToken && enabled,
   })
 }
 
@@ -317,12 +327,20 @@ export function useInvalidateDashboard() {
   }
 }
 
-export function useFilterValues(dashboardId: string, filterName: string) {
+/**
+ * Loads the dynamic option vocabulary for one canonical filter field.
+ *
+ * ``enabled`` is the control's own gate: only a data-backed control
+ * (``source === 'data'``) queries options. A static-option control renders the
+ * projection's served options and issues no request, because its answer would
+ * be discarded anyway.
+ */
+export function useFilterValues(dashboardId: string, filterName: string, enabled = true) {
   const accessToken = useAuthToken()
   return useQuery({
     queryKey: filterValuesQueryKey(dashboardId, filterName),
     queryFn: () => dashboardApi.getFilterValues(dashboardId, filterName),
-    enabled: !!dashboardId && !!filterName && !!accessToken,
+    enabled: !!dashboardId && !!filterName && !!accessToken && enabled,
     // D-16-7 option (b): the option list is a function of the uploaded file, so
     // it changes only on upload and there is no other producer of change. Pin
     // it for the process lifetime and invalidate the key explicitly on upload;
