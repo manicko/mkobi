@@ -53,3 +53,40 @@ out_of_scope:
   - Tasks 310 and 316 own implementation and acceptance. Palette, date filters, query shape and storage changes belong to separate findings.
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast managedWeeklyDisplayLabels.test.ts managedChartConversion.test.ts'
+amendments:
+  - date: '2026-12-08'
+    attributed: 'Tech Lead, Theiss wave planning; evidence .ai/tmp/audit-312-313.md findings M3, M4 and M6'
+    evidence_scope: >-
+      "Rendered measurements" are not producible with this toolchain: frontend/
+      has no Playwright, Puppeteer, Storybook or @vitest/browser, jsdom has no
+      layout, PlotlyChart is stubbed in every test, and no dashboard is served
+      from this worktree. Read acceptance criterion 1 and the "rendered
+      evidence" clause as logical geometry computed from the figure config
+      (plot width, tick pitch, bounding extents, drawn count, bottom band) for
+      the declared surfaces, optionally confirmed by a throwaway host `vite`
+      page driven with `agent-browser` (0.45.0 is installed). Pixel proof and
+      real-render overlap or clipping stay with task 316; the report must state
+      which claims are arithmetic and which are rendered.
+    width_surfaces: >-
+      "The wide reference width" is not a number in the repository. Read the
+      width surfaces from the docs and design standards first (candidates: the
+      measured screen surface, the 1600 px PDF source width and the 960x540 PNG
+      viewport), then fix the wide and the narrow values explicitly in the
+      report instead of restating "the wide reference width"; state the
+      promised tick count at each fixed width for the 130-week fixture and for
+      the short fitting range.
+    reversed_pin: >-
+      Near-vertical labels reverse a pinned expectation: managedChartV2Figure.ts
+      sets `tickangle: 0` deliberately and managedWeeklyDisplayLabels.test.ts
+      asserts it for screen and PDF. The task must state the replacement pin -
+      the new angle assertion plus the capacity inequality that replaces the
+      width-based budget - and record that task 168 rejected unbudgeted
+      auto-rotation, which the 168-repair total budget has since supplied.
+    date_semantics: >-
+      The report must settle a `week_start`-primary date source with a UTC-safe
+      ISO-week fallback: `weekly_periods[].week_start` is primary and the ISO
+      key is the fallback, but the existing civil-date helpers use local
+      getters, so reusing them shifts a Monday across the date line. Name a
+      pure/UTC formatter, pin ISO week 53 and a negative-offset timezone case,
+      and keep the ISO key as the sort and join key so ordering and the
+      prior-year line do not move.
