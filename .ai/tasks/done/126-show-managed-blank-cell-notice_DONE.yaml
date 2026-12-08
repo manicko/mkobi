@@ -2,7 +2,7 @@ id: '126'
 title: Show numeric-blank notices from batch status
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 depends_on: []
 priority: high
 source_reference: .ai/plans/codex/55-managed-import-blank-cells.md

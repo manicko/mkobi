@@ -2,7 +2,7 @@ id: "053"
 title: "Exercise engine wiring with a real lazy AsyncEngine"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: []
 source_reference: .ai/problems/03_f11_remediation_residual_problems.md

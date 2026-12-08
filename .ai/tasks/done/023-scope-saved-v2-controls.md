@@ -3,7 +3,7 @@ id: "023"
 title: "Scope saved v2 controls"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on: ["022"]
 blocked_by: ["022"]

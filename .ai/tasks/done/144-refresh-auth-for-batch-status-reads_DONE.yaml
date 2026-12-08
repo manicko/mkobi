@@ -2,7 +2,7 @@ id: '144'
 title: Refresh expired credentials for managed batch status reads
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['141']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md

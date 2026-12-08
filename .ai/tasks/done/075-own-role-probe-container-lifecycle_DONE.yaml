@@ -2,7 +2,7 @@ id: "075"
 title: "Stop and verify owned role containers at the run deadline"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: critical
 depends_on:
   - "069"

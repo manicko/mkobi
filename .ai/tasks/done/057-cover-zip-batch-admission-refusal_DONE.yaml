@@ -2,7 +2,7 @@ id: "057"
 title: "Verify managed batch admission rejects ZIP member names"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on:
   - "041"

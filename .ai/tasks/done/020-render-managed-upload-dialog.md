@@ -3,7 +3,7 @@ id: "020"
 title: "Render managed upload dialog"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: normal
 depends_on: ["018"]
 blocked_by: ["018"]

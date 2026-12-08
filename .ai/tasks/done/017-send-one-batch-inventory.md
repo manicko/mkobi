@@ -3,7 +3,7 @@ id: "017"
 title: "Send one batch inventory"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on: ["016"]
 blocked_by: ["016"]

@@ -2,7 +2,7 @@ id: '035'
 title: Make installed release acceptance reproducible offline
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['030']
 priority: normal
 depends_on: ['030']

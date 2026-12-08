@@ -3,7 +3,7 @@ id: "018"
 title: "Handle overlap and cancel"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on: ["017"]
 blocked_by: ["017"]

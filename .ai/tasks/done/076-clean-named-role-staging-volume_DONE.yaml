@@ -2,7 +2,7 @@ id: "076"
 title: "Clean failed role handshakes on owned named volumes"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on:
   - "075"

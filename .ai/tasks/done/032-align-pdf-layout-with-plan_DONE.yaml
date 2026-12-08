@@ -2,7 +2,7 @@ id: '032'
 title: Measure and render the same PDF content
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['031']
 priority: high
 depends_on: ['031']

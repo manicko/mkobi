@@ -3,7 +3,7 @@ id: "007"
 title: "Render offscreen chart png"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on: ["005"]
 blocked_by: ["005"]

@@ -3,7 +3,7 @@ id: "015"
 title: "Create single owner batch lane"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on: ["012","013","014"]
 blocked_by: ["012","013","014"]

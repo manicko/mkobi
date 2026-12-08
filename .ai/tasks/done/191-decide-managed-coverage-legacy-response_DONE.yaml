@@ -4,7 +4,7 @@ roadmap_milestone: P05
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: research
-status: blocked
+status: done
 validate_gate: pending
 priority: normal
 depends_on:

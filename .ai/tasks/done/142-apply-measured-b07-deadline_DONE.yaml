@@ -2,7 +2,7 @@ id: '142'
 title: Apply the approved 2400-second B07 execution deadline
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['028', '141']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md

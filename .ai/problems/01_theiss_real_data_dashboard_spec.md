@@ -59,9 +59,9 @@ Confirmed measure labels and default: **TVR** = `RtgPerSum`; **TVR 20 seconds** 
 
 Durable supporting reports:
 
-- [Architecture and implementation seams](../researches/theiss-dashboard-architecture-research.md).
-- [PDF inventory, input structure, calculation examples](../researches/theiss-dashboard-data-template-research.md).
-- [Incremental-period ingestion, overlap and data-only reset](../researches/theiss-dashboard-incremental-ingestion-research.md), superseding early full-replacement-only proposals.
+- [Architecture and implementation seams](../research/theiss-dashboard-architecture-research.md).
+- [PDF inventory, input structure, calculation examples](../research/theiss-dashboard-data-template-research.md).
+- [Incremental-period ingestion, overlap and data-only reset](../research/theiss-dashboard-incremental-ingestion-research.md), superseding early full-replacement-only proposals.
 
 | Existing capability / gap | Verified production evidence | Development consequence |
 |---|---|---|

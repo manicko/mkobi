@@ -3,7 +3,7 @@ title: Measure full B07 publication under a finite diagnostic deadline
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
 type: verification
-status: pending
+status: done
 priority: high
 depends_on: ['138', '140']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md

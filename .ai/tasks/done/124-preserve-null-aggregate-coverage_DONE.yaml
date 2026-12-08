@@ -2,7 +2,7 @@ id: '124'
 title: Preserve null measures and observation counts through publication
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['123']
 depends_on: ['123']
 priority: high

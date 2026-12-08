@@ -2,7 +2,7 @@ id: '133'
 title: Count G04 coverage in source facts across both weekly windows
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['130']
 source_reference: .ai/plans/codex/55-managed-import-blank-cells.md

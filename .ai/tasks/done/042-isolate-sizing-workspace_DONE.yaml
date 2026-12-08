@@ -2,7 +2,7 @@ id: '042'
 title: Isolate scratch ownership for Theiss capacity probes
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['027']
 source_reference: .ai/plans/29-theiss-b07-sizing-gate.md

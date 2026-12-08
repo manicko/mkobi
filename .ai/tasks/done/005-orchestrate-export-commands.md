@@ -3,7 +3,7 @@ id: "005"
 title: "Orchestrate export commands"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on: ["004"]
 blocked_by: ["004"]

@@ -2,7 +2,7 @@ id: "056"
 title: "Prove the concrete HTTPX transport normalizes failures"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: normal
 depends_on:
   - "041"

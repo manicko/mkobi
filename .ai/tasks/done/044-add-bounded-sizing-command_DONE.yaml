@@ -2,7 +2,7 @@ id: '044'
 title: Expose the worker sizing run through a bounded CLI
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['043']
 priority: high
 depends_on: ['043']

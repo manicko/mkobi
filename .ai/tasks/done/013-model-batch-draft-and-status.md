@@ -3,7 +3,7 @@ id: "013"
 title: "Model batch draft and status"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: normal
 depends_on: ["012"]
 blocked_by: ["012"]

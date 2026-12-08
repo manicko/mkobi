@@ -3,7 +3,7 @@ id: "001"
 title: "Finish v2 figure patch"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: []
 source_reference: ../plans/26-theiss-dashboard-design-v2-execution.md

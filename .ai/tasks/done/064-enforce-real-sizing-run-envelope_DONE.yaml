@@ -2,7 +2,7 @@ id: '064'
 title: Enforce the approved isolation envelope for a sizing run
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['063']
 priority: high
 depends_on: ['063']

@@ -3,7 +3,7 @@ id: "021"
 title: "Render batch progress and recovery"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: normal
 depends_on: ["020"]
 blocked_by: ["020"]

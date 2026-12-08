@@ -2,7 +2,7 @@ id: "080"
 title: "Record container memory high-water with sizing evidence"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on:
   - "073"

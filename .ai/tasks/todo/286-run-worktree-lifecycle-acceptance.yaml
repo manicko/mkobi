@@ -1,4 +1,5 @@
-id: '260'
+id: '286'
+former_id: '260'
 title: Run the worktree lifecycle acceptance end to end
 executor: Operator for Desktop steps, agent for CLI steps
 verification_owner: Codex
@@ -43,7 +44,7 @@ execution:
     Negative cases: a clean-but-unmerged linked worktree must be refused by
     `fullclean --yes --worktree-only` before any Docker query and preserved by
     Desktop removal only under an explicit operator decision; a dirty worktree
-    must be refused. After task 259 lands, repeat the rewritten-target case.
+    must be refused. After task 285 lands, repeat the rewritten-target case.
 
 acceptance_criteria:
   - Every stage is evidenced, with operator Desktop steps recorded separately from CLI output.

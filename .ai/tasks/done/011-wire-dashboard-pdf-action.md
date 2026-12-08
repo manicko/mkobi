@@ -3,7 +3,7 @@ id: "011"
 title: "Wire dashboard pdf action"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: normal
 depends_on: ["008","010"]
 blocked_by: ["008","010"]

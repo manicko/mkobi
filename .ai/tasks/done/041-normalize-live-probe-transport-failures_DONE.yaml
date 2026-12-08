@@ -2,7 +2,7 @@ id: '041'
 title: Return bounded sanitized live probe transport verdicts
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['040']
 priority: high
 depends_on: ['040']

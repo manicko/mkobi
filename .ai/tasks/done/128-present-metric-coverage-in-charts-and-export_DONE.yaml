@@ -2,7 +2,7 @@ id: '128'
 title: Present metric coverage in charts, PNG and PDF
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['127']
 depends_on: ['127']
 priority: high

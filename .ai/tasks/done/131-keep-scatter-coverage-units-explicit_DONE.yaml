@@ -2,7 +2,7 @@ id: '131'
 title: Present source facts and rating weeks separately
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['128']
 source_reference: .ai/plans/codex/55-managed-import-blank-cells.md

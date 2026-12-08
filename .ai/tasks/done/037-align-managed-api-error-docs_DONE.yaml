@@ -2,7 +2,7 @@ id: '037'
 title: Align Theiss API error references with RFC 9457
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: normal
 depends_on: []
 source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md

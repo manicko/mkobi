@@ -2,7 +2,7 @@ id: '039'
 title: Compare the installed API and worker candidate identities
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['035']
 priority: high
 depends_on: ['035']

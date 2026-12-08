@@ -2,7 +2,7 @@ id: '062'
 title: Reserve a private sizing evidence directory before writing
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['061']
 priority: critical
 depends_on: ['061']

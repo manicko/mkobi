@@ -2,7 +2,7 @@ id: '036'
 title: Separate pure batch observation policy from controller orchestration
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: normal
 depends_on: ['024']
 source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md

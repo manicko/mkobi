@@ -2,7 +2,7 @@ id: '132'
 title: Count G03 coverage over the comparable YTD window
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['130']
 source_reference: .ai/plans/codex/55-managed-import-blank-cells.md

@@ -2,7 +2,7 @@ id: '067'
 title: Wire approved candidate inputs into the role parity command
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['066']
 priority: high
 depends_on: ['066']

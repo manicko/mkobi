@@ -2,7 +2,7 @@ id: '060'
 title: Move Compose PostgreSQL host bindings off the common ports
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: normal
 depends_on: []
 source_reference: .ai/plans/32-theiss-runtime-gate-followups.md

@@ -3,7 +3,7 @@ id: "016"
 title: "Observe known batch safely"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on: ["015"]
 blocked_by: ["015"]

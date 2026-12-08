@@ -2,7 +2,7 @@ id: '061'
 title: Bind the sizing manifest to the bytes the worker prepares
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: critical
 depends_on: ['044']
 source_reference: .ai/plans/32-theiss-runtime-gate-followups.md

@@ -2,15 +2,17 @@
 
 Use one branch and worktree per row. Plan numbers and filenames match the validated audit reports. Branch names below are proposed.
 
+**Archived 2026-12-08.** Nine of the plans below, plus `00-execution-plan.md`, `07a-execution-plan.md` and `14a-execution-plan.md`, moved to [`../archive/2026/`](../archive/2026/). Their links point there. An archived plan is history, not current authorization.
+
 | Worktree folder | Branch | Plans | Implementation scope |
 | --- | --- | --- | --- |
-| Deployment and runtime | `postaudit/deployment-runtime` | [01](deployment-runtime/01-process-architecture-remediation-plan.md), [02](deployment-runtime/02-configuration-secrets-remediation-plan.md), [10](deployment-runtime/10-production-ops-remediation-plan.md) | Production process model, settings guard and redaction, Compose and nginx, backups, and capacity. |
-| Identity and access | `postaudit/identity-access` | [03](identity-access/03-db-concurrency-remediation-plan.md), [04](identity-access/04-authentication-remediation-plan.md), [12](identity-access/12-authorization-remediation-plan.md), [15](identity-access/15-security-baseline-remediation-plan.md) | Shared database lock and auth session, account identity, authorization, credential delivery, and Redis authentication. |
+| Deployment and runtime | `postaudit/deployment-runtime` | [01](../archive/2026/01-process-architecture-remediation-plan.md), [02](../archive/2026/02-configuration-secrets-remediation-plan.md), [10](../archive/2026/10-production-ops-remediation-plan.md) | Production process model, settings guard and redaction, Compose and nginx, backups, and capacity. |
+| Identity and access | `postaudit/identity-access` | [03](../archive/2026/03-db-concurrency-remediation-plan.md), [04](identity-access/04-authentication-remediation-plan.md), [12](identity-access/12-authorization-remediation-plan.md), [15](../archive/2026/15-security-baseline-remediation-plan.md) | Shared database lock and auth session, account identity, authorization, credential delivery, and Redis authentication. |
 | Ingestion and artifacts | `postaudit/ingestion-artifacts` | [05](ingestion-artifacts/05-data-pipeline-remediation-plan.md), [06](ingestion-artifacts/06-file-artifacts-remediation-plan.md) | Upload acceptance, queue delivery, staging, cleanup, and atomic publication. |
 | HTTP boundaries | `postaudit/http-boundaries` | [07](http-boundaries/07-external-boundary-remediation-plan.md) | Shared rate limiter and body admission. This branch owns the small-body policy and the shared admission machinery. |
-| Quality and verification | `postaudit/quality-verification` | [08](quality-verification/08-code-quality-remediation-plan.md), [09](quality-verification/09-test-coverage-remediation-plan.md) | DTO rules, worker cleanup work after the lifecycle changes, registry and tooling checks, and test fixtures. |
-| Dashboard, charts, and performance | `postaudit/dashboard-chart-performance` | [11](dashboard-chart-performance/11-performance-remediation-plan.md), [13](dashboard-chart-performance/13-client-tier-remediation-plan.md), [16](dashboard-chart-performance/16-chart-presentation-contract-remediation-plan.md) | Bounded dashboard reads, frontend contracts, filter bindings, chart rendering, and performance measurements. |
-| Schema migrations | `postaudit/schema-migrations` | [14](schema-migrations/14-schema-migrations-remediation-plan.md) | Reconciler index, migration-chain safeguards, and rehearsal. |
+| Quality and verification | `postaudit/quality-verification` | [08](../archive/2026/08-code-quality-remediation-plan.md), [09](../archive/2026/09-test-coverage-remediation-plan.md) | DTO rules, worker cleanup work after the lifecycle changes, registry and tooling checks, and test fixtures. |
+| Dashboard, charts, and performance | `postaudit/dashboard-chart-performance` | [11](../archive/2026/11-performance-remediation-plan.md), [13](dashboard-chart-performance/13-client-tier-remediation-plan.md), [16](dashboard-chart-performance/16-chart-presentation-contract-remediation-plan.md) | Bounded dashboard reads, frontend contracts, filter bindings, chart rendering, and performance measurements. |
+| Schema migrations | `postaudit/schema-migrations` | [14](../archive/2026/14-schema-migrations-remediation-plan.md) | Reconciler index, migration-chain safeguards, and rehearsal. |
 
 ## Integration order
 

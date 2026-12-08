@@ -2,7 +2,7 @@ id: '038'
 title: Restore screen typography while retaining the PDF text floor
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['032']
 priority: high
 depends_on: ['032']

@@ -2,7 +2,7 @@ id: '125'
 title: Report structured numeric-blank diagnostics in batch status
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['124']
 depends_on: ['124']
 priority: high

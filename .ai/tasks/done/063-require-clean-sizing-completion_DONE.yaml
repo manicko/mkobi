@@ -2,7 +2,7 @@ id: '063'
 title: Require successful scratch cleanup for sizing completion
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 blocked_by: ['062']
 priority: high
 depends_on: ['062']

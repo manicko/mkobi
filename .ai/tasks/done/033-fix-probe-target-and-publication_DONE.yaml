@@ -2,7 +2,7 @@ id: '033'
 title: Bind the live probe to its authorized V2 dashboard and publication
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['003']
 source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
