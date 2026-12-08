@@ -468,22 +468,24 @@ def _assert_binding_projection(statement: str) -> None:
 
 
 def _assert_vocabulary_probe(statement: str) -> None:
-    """The readiness rule's first arm: one existence seek on the lookup index.
+    """The readiness rule's first arm: one grouped seek for the whole request.
 
-    ``SELECT 1 FROM dashboard_filter_values WHERE dashboard_id = ... AND
-    filter_name = ... LIMIT 1`` -- served by
-    ``idx_dashboard_filter_values_lookup``. No value and no count is selected, so
-    the probe cannot materialise the option vocabulary it is only testing for.
+    ``SELECT DISTINCT dashboard_filter_values.filter_name FROM
+    dashboard_filter_values WHERE dashboard_id = ... AND filter_name IN (...)``
+    reads only the ``(dashboard_id, filter_name)`` prefix that
+    ``idx_dashboard_filter_values_lookup`` serves. No option value and no count is
+    selected, so the probe cannot materialise the vocabulary it is only testing
+    for, and one statement answers every submitted field: the cost is flat in the
+    number of controls.
     """
     assert statement.startswith("SELECT "), statement
-    selected = _select_list(statement)
-    assert len(selected) == 1, statement
-    # A constant expression, never a table column: no option value is read.
-    assert "dashboard_filter_values.filter_value" not in statement, statement
+    assert _select_list(statement) == [
+        "DISTINCT dashboard_filter_values.filter_name"
+    ], statement
     assert _tables_read(statement) == {"dashboard_filter_values"}, statement
     assert "dashboard_id = " in statement, statement
-    assert "filter_name = " in statement, statement
-    assert "LIMIT " in statement, statement
+    assert "filter_name IN " in statement, statement
+    assert "LIMIT " not in statement, statement
 
 
 def _assert_dimension_presence_probe(statement: str) -> None:
@@ -674,7 +676,7 @@ class TestAggregateReadStatementCount:
     async def test_filtered_admissibility_adds_exactly_one_statement(
         self, async_db_session, test_user: dict
     ) -> None:
-        """The normal filtered arm pays one indexed vocabulary seek.
+        """The normal filtered arm pays one grouped vocabulary statement.
 
         The published option vocabulary answers readiness, so the degraded
         aggregate statement is never issued: the admission side of the read adds
@@ -726,6 +728,86 @@ class TestAggregateReadStatementCount:
                     s
                     for s in counter.statements
                     if "from dashboard_filter_values" in s.lower()
+                )
+            )
+        )
+
+    async def test_two_filtered_fields_share_one_vocabulary_statement(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """A two-control request pays one grouped seek, not one seek per control.
+
+        Both fields are submitted by the same request. ``region`` has a published
+        option vocabulary; ``category`` has none published, so it is silent and
+        must still be answered by its own aggregate presence statement rather than
+        inferred from ``region``'s vocabulary. The vocabulary count is pinned at
+        **one for the request** -- the budget the single-field pin cannot see --
+        so a per-field seek regression fails here, and the presence count is
+        pinned at one, so a silent field can never borrow another field's answer.
+        """
+        from mkobi.db.repositories.aggregated_data_repo import (
+            AggregatedDataRepository,
+        )
+        from mkobi.db.repositories.dashboard_filter_values_repo import (
+            DashboardFilterValuesRepository,
+        )
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.services.data_service import DataService
+
+        dashboard_id, _graph_id = await _setup_dashboard_with_declared_filter(
+            async_db_session,
+            test_user["id"],
+            filters=[
+                {"field": "region", "type": "select"},
+                {"field": "category", "type": "select"},
+            ],
+        )
+        await DashboardFilterValuesRepository().save_filter_values(
+            dashboard_id, "region", ["North"], async_db_session
+        )
+        await async_db_session.flush()
+
+        service = DataService(
+            agg_repo=AggregatedDataRepository(),
+            log_repo=ProcessingLogRepository(),
+            graph_repo=GraphRepository(),
+        )
+        connection = (await async_db_session.connection()).sync_connection
+
+        with _StatementCounter(connection) as baseline_counter:
+            await service.validate_filter_values(dashboard_id, None, async_db_session)
+        baseline = len(baseline_counter.statements)
+
+        with _StatementCounter(connection) as counter:
+            config = await service.validate_filter_values(
+                dashboard_id,
+                {"region": "North", "category": "cat-0"},
+                async_db_session,
+            )
+
+        assert config is not None
+        # The rows carry ``category``, so the silent field resolves as ready and
+        # the request is permitted; only the probe cost is under test here.
+        assert counter.count_matching("from dashboard_filter_values") == 1, (
+            counter.statements
+        )
+        assert counter.count_matching("from aggregated_data") == 1, counter.statements
+        assert len(counter.statements) == baseline + 2, counter.statements
+        _assert_vocabulary_probe(
+            _normalize(
+                next(
+                    s
+                    for s in counter.statements
+                    if "from dashboard_filter_values" in s.lower()
+                )
+            )
+        )
+        _assert_dimension_presence_probe(
+            _normalize(
+                next(
+                    s
+                    for s in counter.statements
+                    if "from aggregated_data" in s.lower()
                 )
             )
         )
@@ -1823,11 +1905,11 @@ class TestDashboardMetadataReads:
         a named table, asserted by shape below.
 
         The readiness probes are new here (CHT-015), and this pin is corrected
-        rather than widened: the vocabulary seek (one) and, because this
-        dashboard published no option vocabulary for ``region``, the aggregate
-        presence statement (one) are each asserted by shape, and the total is the
-        exact sum. The previous expectation of four statements held while the
-        detail read published availability without probing anything.
+        rather than widened: the grouped vocabulary seek (one for the request)
+        and, because this dashboard published no option vocabulary for ``region``,
+        the aggregate presence statement (one) are each asserted by shape, and the
+        total is the exact sum. The previous expectation of four statements held
+        while the detail read published availability without probing anything.
         """
         from mkobi.db.repositories.dashboard_filter_repo import (
             DashboardFilterRepository,
@@ -1894,6 +1976,93 @@ class TestDashboardMetadataReads:
         # relationship statement or a cascaded entity load would fail here.
         assert counter.count_matching("from dashboards ") == 1, statements
         assert counter.count_matching("from layouts") == 1, statements
+        assert counter.count_matching("from dashboard_access") == 1, statements
+        assert len(statements) == 6, statements
+
+    async def test_detail_read_groups_readiness_probes_for_two_definitions(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """Two published definitions cost one grouped seek, exactly as one does.
+
+        This is the same seam the aggregate boundary uses: ``publish_filter_readiness``
+        stamps every definition from one readiness batch. ``region`` has a
+        published option vocabulary while ``category`` is silent about it (the
+        rows carry the key but no options were published), so the vocabulary
+        statement answers the pair in one statement and ``category`` alone pays
+        the aggregate presence statement. The total stays at six -- the exact
+        composition the one-definition pin measures -- which is what makes the
+        detail read's readiness cost flat in the number of controls instead of
+        one seek per definition.
+        """
+        from mkobi.db.repositories.dashboard_filter_repo import (
+            DashboardFilterRepository,
+        )
+        from mkobi.db.repositories.dashboard_filter_values_repo import (
+            DashboardFilterValuesRepository,
+        )
+        from mkobi.db.repositories.filter_repo import FilterRepository
+        from mkobi.models.dashboard import FilterAvailability
+        from mkobi.models.enums import FilterType
+
+        dashboard_id, service = await self._service(async_db_session, test_user["id"])
+        region_filter = await FilterRepository().create(
+            db=async_db_session,
+            name=f"grouped-region-{uuid4().hex[:8]}",
+            type=FilterType.SELECT,
+            config={"field": "region"},
+        )
+        category_filter = await FilterRepository().create(
+            db=async_db_session,
+            name=f"grouped-category-{uuid4().hex[:8]}",
+            type=FilterType.SELECT,
+            config={"field": "category"},
+        )
+        assert region_filter is not None
+        assert category_filter is not None
+        for filter_obj in (region_filter, category_filter):
+            await DashboardFilterRepository().bind_filter(
+                dashboard_id=dashboard_id, filter_id=filter_obj.id, db=async_db_session
+            )
+        await DashboardFilterValuesRepository().save_filter_values(
+            dashboard_id, "region", ["North"], async_db_session
+        )
+        await async_db_session.flush()
+
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            detail = await service.get_dashboard(
+                dashboard_id, test_user["id"], async_db_session, user_role="user"
+            )
+
+        assert detail is not None
+        assert detail.effective_filters is not None
+        definitions = {
+            definition.field: definition
+            for definition in detail.effective_filters.definitions
+        }
+        assert set(definitions) == {"region", "category"}, definitions
+        # ``region`` is answered by its published vocabulary, ``category`` by the
+        # presence probe over rows that carry the key.
+        assert all(
+            definition.availability is FilterAvailability.READY
+            for definition in definitions.values()
+        ), definitions
+
+        statements = [_normalize(statement) for statement in counter.statements]
+        vocabulary = [
+            s
+            for s in statements
+            if " from dashboard_filter_values " in f" {s.lower()} "
+        ]
+        assert len(vocabulary) == 1, statements
+        _assert_vocabulary_probe(vocabulary[0])
+        presence = [
+            s for s in statements if " from aggregated_data " in f" {s.lower()} "
+        ]
+        assert len(presence) == 1, statements
+        _assert_dimension_presence_probe(presence[0])
+
+        assert counter.count_matching("from dashboards ") == 1, statements
         assert counter.count_matching("from dashboard_access") == 1, statements
         assert len(statements) == 6, statements
 

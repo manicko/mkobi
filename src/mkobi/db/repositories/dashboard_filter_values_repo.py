@@ -5,10 +5,11 @@ All methods use contextual session management and handle errors.
 """
 
 import logging
+from collections.abc import Sequence
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, literal, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -107,56 +108,67 @@ class DashboardFilterValuesRepository(IDashboardFilterValuesRepository):
             )
             raise
 
-    async def has_values_for(
-        self, dashboard_id: UUID, filter_name: str, db: AsyncSession
-    ) -> bool:
-        """Whether the dashboard published any option value for one filter.
+    async def present_filter_names(
+        self, dashboard_id: UUID, filter_names: Sequence[str], db: AsyncSession
+    ) -> set[str]:
+        """Return the filter names that published at least one option value.
 
-        One existence seek, ``SELECT 1 ... LIMIT 1``, over the
-        ``(dashboard_id, filter_name)`` pair already served by
-        ``idx_dashboard_filter_values_lookup``: no value is materialised and no
-        count is taken, so the readiness predicate's normal arm costs one
-        indexed probe. It answers only "the vocabulary is not empty"; the
-        absence of rows is not the absence of the dimension, which is why the
-        caller needs the aggregate probe on silence.
+        One grouped statement for the whole request, regardless of how many
+        fields it names: ``SELECT DISTINCT filter_name ... WHERE dashboard_id =
+        :dashboard_id AND filter_name IN (...)`` reads only the
+        ``(dashboard_id, filter_name)`` prefix, which
+        ``idx_dashboard_filter_values_lookup`` serves as an index-only path, so
+        the readiness rule's first arm costs one statement for a request with any
+        number of submitted fields.
+
+        No value is materialised and no count is taken. The returned set is
+        consumed as membership only: the caller issues the aggregate presence
+        probe for every name it does not contain. The absence of rows is not the
+        absence of the dimension, which is why silence is answered by the second
+        arm rather than by this probe.
 
         Args:
             dashboard_id: Dashboard identifier (UUID).
-            filter_name: Canonical filter field to look up.
+            filter_names: Canonical filter fields to look up in one statement.
             db: Async database session.
 
         Returns:
-            bool: ``True`` when at least one option value is published.
+            set[str]: The subset of ``filter_names`` with a published value.
         """
+        names = list(dict.fromkeys(filter_names))
+        if not names:
+            return set()
         try:
-            result = await db.scalar(
-                self.values_presence_statement(dashboard_id, filter_name)
+            result = await db.execute(
+                self.present_filter_names_statement(dashboard_id, names)
             )
-            return result is not None
+            return {name for name in result.scalars().all()}
         except SQLAlchemyError as e:
             logger.error(
                 "Error checking filter values presence: dashboard_id=%s, "
-                "filter_name=%s: %s",
+                "filter_names=%s: %s",
                 dashboard_id,
-                filter_name,
+                names,
                 e,
             )
             raise
 
     @staticmethod
-    def values_presence_statement(dashboard_id: UUID, filter_name: str) -> Any:
-        """Build the exact existence statement ``has_values_for`` executes.
+    def present_filter_names_statement(
+        dashboard_id: UUID, filter_names: Sequence[str]
+    ) -> Any:
+        """Build the exact grouped statement ``present_filter_names`` executes.
 
         Kept separate so a real-PostgreSQL plan check compiles and explains the
         statement the read actually runs, never a hand-written lookalike.
         """
         return (
-            select(literal(1))
+            select(DashboardFilterValue.filter_name)
             .where(
                 DashboardFilterValue.dashboard_id == dashboard_id,
-                DashboardFilterValue.filter_name == filter_name,
+                DashboardFilterValue.filter_name.in_(list(filter_names)),
             )
-            .limit(1)
+            .distinct()
         )
 
     async def save_filter_values(

@@ -588,14 +588,17 @@ class IDashboardFilterValuesRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def has_values_for(
-        self, dashboard_id: UUID, filter_name: str, db: AsyncSession
-    ) -> bool:
-        """Whether the dashboard published any option value for one filter.
+    async def present_filter_names(
+        self, dashboard_id: UUID, filter_names: Sequence[str], db: AsyncSession
+    ) -> set[str]:
+        """Which of ``filter_names`` published at least one option value.
 
-        One existence seek over ``(dashboard_id, filter_name)``, served by
-        ``idx_dashboard_filter_values_lookup``; no value is materialised and no
-        count is taken. This is the readiness predicate's first arm.
+        One grouped read over the ``(dashboard_id, filter_name)`` prefix served
+        by ``idx_dashboard_filter_values_lookup``, so a request with any number of
+        submitted fields costs the readiness predicate one vocabulary statement.
+        No value is materialised and no count is taken; the result is consumed as
+        membership only, and every name it omits is answered by the aggregate
+        presence arm.
         """
         pass
 

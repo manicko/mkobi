@@ -35,9 +35,12 @@ Resolution contract (deterministic, total):
   never trimmed, case-folded or passed through the value renderer.
 
 Readiness (CHT-015) is the second half of the same rule. :func:`filter_readiness`
-is the pure verdict; :func:`filter_field_readiness` applies it to the two
+is the pure verdict; :func:`filter_fields_readiness` applies it to the two
 bounded probes declared as protocols below, and
 :func:`publish_filter_readiness` stamps the verdict onto published definitions.
+One grouped vocabulary statement answers the whole request, so the readiness
+cost does not grow with the number of submitted or published fields; only a
+field the vocabulary is silent about pays its own aggregate presence statement.
 The module still issues no query of its own and imports no ``mkobi.db.*``
 module: the probe implementations are passed in by the service that owns the
 session, so the detail read and the aggregate boundary share one rule without
@@ -190,11 +193,15 @@ class FilterVocabularyProbe(Protocol):
 
     Implemented by ``db.repositories.dashboard_filter_values_repo`` and typed
     structurally here so this module keeps its "no ``mkobi.db.*`` import" rule.
+    One call answers the whole request: the returned set names every field whose
+    published option vocabulary is not empty, so a request with any number of
+    fields costs the rule one statement. The set is consumed as membership only;
+    ordering never reaches a verdict.
     """
 
-    async def has_values_for(
-        self, dashboard_id: UUID, filter_name: str, db: Any
-    ) -> bool: ...
+    async def present_filter_names(
+        self, dashboard_id: UUID, filter_names: Sequence[str], db: Any
+    ) -> set[str]: ...
 
 
 class DimensionPresenceProbe(Protocol):
@@ -240,9 +247,10 @@ def filter_readiness(
     The order is the rule, and it is the mechanism that keeps four answers
     distinct:
 
-    0. the option vocabulary is not empty -> **ready**. One indexed seek was
-       enough; the aggregate probe is never issued on this arm, which is why a
-       filtered read normally adds exactly one statement.
+    0. the option vocabulary is not empty -> **ready**. One grouped indexed seek
+       was enough for the whole request; the aggregate probe is never issued on
+       this arm, which is why a filtered read normally adds exactly one
+       statement however many fields it submits.
     1. otherwise the degraded evidence decides:
        - no stored rows -> **no_data**: the chart's ordinary zero-row answer
          stands and nothing is refused;
@@ -312,32 +320,63 @@ def legacy_storage_keys(
     return tuple(keys)
 
 
-async def filter_field_readiness(
-    field: str,
+async def filter_fields_readiness(
+    fields: Sequence[str],
     *,
     dashboard_id: UUID,
-    legacy_fields: Sequence[str],
+    bound_filters: Sequence[FilterRead],
     vocabulary: FilterVocabularyProbe,
     presence: DimensionPresenceProbe,
     db: Any,
-) -> FilterReadiness:
-    """Apply the readiness rule to one field through its two bounded probes.
+) -> dict[str, FilterReadiness]:
+    """Apply the readiness rule to a whole request through its two bounded probes.
 
-    Vocabulary first (one indexed seek). Only when it is silent is the one
-    aggregate presence statement issued, so the normal filtered read adds a
-    single statement and the degraded read adds exactly one more.
+    The vocabulary arm is **one grouped statement for the request**, however many
+    fields it carries: the probe answers which of them have a non-empty published
+    option vocabulary, and only the fields it does not name pay the one aggregate
+    presence statement. Batching changes the cost of a filtered read, never its
+    answer -- every verdict comes from the same pure :func:`filter_readiness` the
+    rule has always applied.
+
+    Fields are deduplicated in first-seen order and the returned mapping keeps
+    that order, so the caller's refusal (or publication) is deterministic. An
+    empty request issues no statement at all.
+
+    Args:
+        fields: The canonical fields the request submits or publishes.
+        dashboard_id: Dashboard identifier.
+        bound_filters: The dashboard's bound filters, used to derive the known
+            pre-cutover storage keys of a field whose vocabulary is silent.
+        vocabulary: The grouped published-option probe.
+        presence: The aggregate presence probe (degraded arm only).
+        db: Async database session.
+
+    Returns:
+        dict[str, FilterReadiness]: One verdict per input field, in first-seen
+        order.
     """
-    if await vocabulary.has_values_for(dashboard_id, field, db):
-        return filter_readiness(vocabulary_present=True)
-    has_rows, key_present, legacy_key_present = await presence.dimension_presence(
-        dashboard_id, field, db, legacy_fields=legacy_fields
-    )
-    return filter_readiness(
-        vocabulary_present=False,
-        has_rows=has_rows,
-        key_present=key_present,
-        legacy_key_present=legacy_key_present,
-    )
+    ordered = list(dict.fromkeys(fields))
+    if not ordered:
+        return {}
+    present = await vocabulary.present_filter_names(dashboard_id, ordered, db)
+    verdicts: dict[str, FilterReadiness] = {}
+    for field in ordered:
+        if field in present:
+            verdicts[field] = filter_readiness(vocabulary_present=True)
+            continue
+        has_rows, key_present, legacy_key_present = await presence.dimension_presence(
+            dashboard_id,
+            field,
+            db,
+            legacy_fields=legacy_storage_keys(field, bound_filters),
+        )
+        verdicts[field] = filter_readiness(
+            vocabulary_present=False,
+            has_rows=has_rows,
+            key_present=key_present,
+            legacy_key_present=legacy_key_present,
+        )
+    return verdicts
 
 
 async def publish_filter_readiness(
@@ -352,30 +391,31 @@ async def publish_filter_readiness(
     """Stamp every definition with its readiness verdict for this request.
 
     This is the detail read's publication seam (D7): the same
-    :func:`filter_field_readiness` call the aggregate boundary makes, applied to
+    :func:`filter_fields_readiness` call the aggregate boundary makes, applied to
     every published definition, so the control the UI renders and the answer a
-    direct API client receives can never disagree. Probes are per definition and
-    never cached.
+    direct API client receives can never disagree. The vocabulary probe is issued
+    once for the whole publication -- not once per definition, which would make
+    the detail read's cost grow with the number of controls -- and a definition
+    whose vocabulary is silent still pays its own aggregate presence statement.
+    Nothing is cached.
     """
-    published: list[EffectiveFilterDefinition] = []
-    for definition in definitions:
-        verdict = await filter_field_readiness(
-            definition.field,
-            dashboard_id=dashboard_id,
-            legacy_fields=legacy_storage_keys(definition.field, bound_filters),
-            vocabulary=vocabulary,
-            presence=presence,
-            db=db,
+    verdicts = await filter_fields_readiness(
+        [definition.field for definition in definitions],
+        dashboard_id=dashboard_id,
+        bound_filters=bound_filters,
+        vocabulary=vocabulary,
+        presence=presence,
+        db=db,
+    )
+    return [
+        definition.model_copy(
+            update={
+                "availability": verdicts[definition.field].availability,
+                "unavailable_reason": verdicts[definition.field].reason,
+            }
         )
-        published.append(
-            definition.model_copy(
-                update={
-                    "availability": verdict.availability,
-                    "unavailable_reason": verdict.reason,
-                }
-            )
-        )
-    return published
+        for definition in definitions
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -854,8 +854,9 @@ class DashboardService(IDashboardService):
 
         The standalone path publishes the readiness verdict per definition from
         the one rule in ``services.effective_filters``: the option vocabulary is
-        probed first (one indexed seek) and the aggregate presence statement
-        only when it is silent. Nothing is cached, so a rebuild needs no
+        probed once for every published definition (one grouped statement) and
+        the aggregate presence statement is issued only for a definition the
+        vocabulary is silent about. Nothing is cached, so a rebuild needs no
         invalidation protocol on the server; the client still invalidates the
         cached detail on upload completion, because it would otherwise keep
         rendering the availability the previous generation published.

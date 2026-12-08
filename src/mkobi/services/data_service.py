@@ -37,8 +37,7 @@ from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, Proce
 from mkobi.models.filters import FilterRead
 from mkobi.services.effective_filters import (
     canonical_filter_field,
-    filter_field_readiness,
-    legacy_storage_keys,
+    filter_fields_readiness,
     resolve_effective_filters,
 )
 from mkobi.services.managed_dashboard_guard import (
@@ -552,6 +551,7 @@ class DataService(IDataService):
            This step is skipped entirely for a package-bound dashboard (the
            route's package refusal owns that answer) and only a field with a
            published definition is checked, so an unknown key stays permissive.
+           Every checked field is probed in one grouped vocabulary statement.
         6. otherwise -> permit.
 
         The canonical key is written back into ``filters`` so the repository
@@ -652,33 +652,37 @@ class DataService(IDataService):
 
         Step 5 of :meth:`validate_filter_values`. The readiness rule is the one
         owned by ``services.effective_filters``: the published option vocabulary
-        first (one indexed seek), and the aggregate presence statement only when
-        it is silent, so a filtered read adds exactly one statement and the
-        degraded read exactly one more.
+        is probed once for the whole request (one grouped statement, however many
+        fields are submitted), and each field it is silent about pays one
+        aggregate presence statement. That keeps a filtered read's cost flat in
+        the number of submitted fields instead of one seek per field, while the
+        verdicts stay byte-identical to the detail read's publication.
 
         A package-bound dashboard is skipped entirely: its answer is the route's
         package refusal, and this check runs before it, so it must not pre-empt
         that answer. Only a submitted field that publishes a definition is
         checked, which keeps the permissive arm for an unknown key and leaves an
-        unevaluable declaration to its own refusal.
+        unevaluable declaration to its own refusal -- and when no submitted field
+        publishes a definition, no probe statement is issued at all.
         """
         if package_binding(config) is not None:
             return
         by_field = {definition.field: definition for definition in definitions}
-        for field, submitted_key in submitted_keys.items():
-            definition = by_field.get(field)
-            if definition is None:
-                continue
-            verdict = await filter_field_readiness(
-                field,
-                dashboard_id=dashboard_id,
-                legacy_fields=legacy_storage_keys(field, bound_filters),
-                vocabulary=self.filter_values_repo,
-                presence=self.agg_repo,
-                db=db,
-            )
+        checked = [field for field in submitted_keys if field in by_field]
+        verdicts = await filter_fields_readiness(
+            checked,
+            dashboard_id=dashboard_id,
+            bound_filters=bound_filters,
+            vocabulary=self.filter_values_repo,
+            presence=self.agg_repo,
+            db=db,
+        )
+        for field in checked:
+            verdict = verdicts[field]
             if verdict.availability is not FilterAvailability.UNAVAILABLE:
                 continue
+            definition = by_field[field]
+            submitted_key = submitted_keys[field]
             state = verdict.reason.value if verdict.reason is not None else ""
             details: dict[str, Any] = {
                 "dashboard_id": str(dashboard_id),

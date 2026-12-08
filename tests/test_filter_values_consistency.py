@@ -1357,8 +1357,8 @@ class TestReadinessProbePlans:
             return json.dumps(explained.scalar_one())
 
         vocabulary_plan = await _explain(
-            DashboardFilterValuesRepository.values_presence_statement(
-                dashboard_id, subject["field"]
+            DashboardFilterValuesRepository.present_filter_names_statement(
+                dashboard_id, [subject["field"]]
             )
         )
         presence_plan = await _explain(
