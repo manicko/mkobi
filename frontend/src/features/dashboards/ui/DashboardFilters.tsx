@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useId, useState, useRef } from 'react'
 import {
   FormControl,
   InputLabel,
@@ -14,7 +14,14 @@ import {
   Alert,
 } from '@mui/material'
 import { useFilterValues } from '../api/dashboardApi'
-import type { FilterDetail } from '../../../shared/types/api.types'
+import type {
+  DashboardEffectiveFilterConflict,
+  DashboardEffectiveFilterConflictReason,
+  DashboardEffectiveFilterOption,
+  FilterDetail,
+  FilterState,
+  FilterValue,
+} from '../../../shared/types/api.types'
 
 /**
  * Message shown when a declared filter type has no evaluable control.
@@ -26,24 +33,58 @@ import type { FilterDetail } from '../../../shared/types/api.types'
 const UNEVALUABLE_FILTER_MESSAGE =
   'has a declared type that is not supported by the filters panel and sends no value'
 
+/**
+ * The one sentence each published conflict is shown with.
+ *
+ * The map is keyed by the generated conflict vocabulary, so a new reason cannot
+ * arrive without a sentence. A conflict whose field has no published definition
+ * is shown as a panel notice (`filter_type_not_evaluable`,
+ * `conflicting_declarations`, `conflicting_bindings` — the server publishes no
+ * control for those); a conflict whose field *does* have a definition is shown
+ * as an advisory under that control (`duplicate_bindings`). The split is derived
+ * from the served projection, never from a second client-side reason list.
+ */
+const CONFLICT_SENTENCES: Record<
+  DashboardEffectiveFilterConflictReason,
+  (conflict: DashboardEffectiveFilterConflict) => string
+> = {
+  filter_type_not_evaluable: (conflict) => {
+    const declaredType = conflict.sources.find((source) => source.type !== null)?.type
+    const typedSuffix =
+      declaredType === undefined ? '' : ` Declared type is "${declaredType}".`
+    return `Filter "${conflict.field}" ${UNEVALUABLE_FILTER_MESSAGE}.${typedSuffix}`
+  },
+  conflicting_declarations: (conflict) =>
+    `Filter "${conflict.field}" is declared more than once with different types, so no control is rendered and no value is sent.`,
+  conflicting_bindings: (conflict) =>
+    `Filter "${conflict.field}" is bound more than once with conflicting definitions, so no control is rendered and no value is sent.`,
+  duplicate_bindings: (conflict) =>
+    `Filter "${conflict.field}" is bound more than once with the same definition; the extra binding is redundant.`,
+}
+
 interface DashboardFiltersProps {
   filters: FilterDetail[]
-  values: Record<string, string | string[] | number | number[]>
-  onChange: (filters: Record<string, string | string[] | number | number[]>) => void
+  /**
+   * The projection's conflicts, in the server's order. The panel renders each
+   * one either as a notice (a field with no control) or as the advisory under the
+   * control published for that field.
+   */
+  conflicts: DashboardEffectiveFilterConflict[]
+  values: FilterState
+  onChange: (filters: FilterState) => void
   onReset?: () => void
   dashboardId: string
 }
 
 export function DashboardFilters({
   filters,
+  conflicts,
   values,
   onChange,
   onReset,
   dashboardId,
 }: DashboardFiltersProps) {
-  const [localFilters, setLocalFilters] = useState<
-    Record<string, string | string[] | number | number[]>
-  >(() => values || {})
+  const [localFilters, setLocalFilters] = useState<FilterState>(() => values || {})
 
   // Sync local state when external values prop changes
   // This is required for the filter reset behavior when dashboard data reloads
@@ -55,9 +96,12 @@ export function DashboardFilters({
   // Debounce timer ref for filter changes (300ms delay)
   const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // `field` is the canonical selection key: it is the local state key and the
+  // aggregate request key, so a selection round-trips under the same string the
+  // stored dimension and the read predicate use.
   const handleFilterChange = useCallback(
-    (filterName: string, value: string | string[] | number | number[]) => {
-      const newFilters = { ...localFilters, [filterName]: value }
+    (field: string, value: FilterValue) => {
+      const newFilters = { ...localFilters, [field]: value }
       setLocalFilters(newFilters)
 
       // Debounce the parent onChange to avoid re-renders on every keystroke/drag
@@ -82,7 +126,7 @@ export function DashboardFilters({
   }, [localFilters, onChange])
 
   const handleResetFilters = useCallback(() => {
-    const emptyFilters: Record<string, string | string[] | number | number[]> = {}
+    const emptyFilters: FilterState = {}
     setLocalFilters(emptyFilters)
     if (debounceTimeoutRef.current) {
       clearTimeout(debounceTimeoutRef.current)
@@ -92,7 +136,18 @@ export function DashboardFilters({
     onReset?.()
   }, [onChange, onReset])
 
-  if (!filters || filters.length === 0) {
+  const controlFields = new Set(filters.map((filter) => filter.field))
+  const advisoryByField = new Map<string, string>()
+  const notices: DashboardEffectiveFilterConflict[] = []
+  for (const conflict of conflicts) {
+    if (controlFields.has(conflict.field)) {
+      advisoryByField.set(conflict.field, CONFLICT_SENTENCES[conflict.reason](conflict))
+    } else {
+      notices.push(conflict)
+    }
+  }
+
+  if (filters.length === 0 && notices.length === 0) {
     return null
   }
 
@@ -101,14 +156,20 @@ export function DashboardFilters({
       <Typography variant="h6" gutterBottom>
         Filters
       </Typography>
-<Stack spacing={2}>
+      <Stack spacing={2}>
+        {notices.map((conflict) => (
+          <Alert key={`${conflict.field}:${conflict.reason}`} severity="warning">
+            {CONFLICT_SENTENCES[conflict.reason](conflict)}
+          </Alert>
+        ))}
         {filters.map((filter) => (
           <FilterField
-            key={filter.id}
+            key={filter.field}
             filter={filter}
-            value={localFilters[filter.name]}
-            onChange={(value) => handleFilterChange(filter.name, value)}
+            value={localFilters[filter.field]}
+            onChange={(value) => handleFilterChange(filter.field, value)}
             dashboardId={dashboardId}
+            advisory={advisoryByField.get(filter.field) ?? null}
           />
         ))}
         <Stack direction="row" spacing={1}>
@@ -126,84 +187,130 @@ export function DashboardFilters({
 
 interface FilterFieldProps {
   filter: FilterDetail
-  value: string | string[] | number | number[] | undefined
-  onChange: (value: string | string[] | number | number[]) => void
+  value: FilterValue | undefined
+  onChange: (value: FilterValue) => void
   dashboardId: string
+  /** The advisory sentence this control's field carries, or null when it is clean. */
+  advisory: string | null
 }
 
-function FilterField({ filter, value, onChange, dashboardId }: FilterFieldProps) {
-  const config = filter.config
-  const { data: filterValuesData } = useFilterValues(dashboardId, filter.name)
-  const dynamicValues = config.source === 'data' ? (filterValuesData?.values || []) : []
-  const options = config.source === 'data'
-    ? dynamicValues.map(v => ({ label: v, value: v }))
-    : (config.options || [])
+function FilterField({
+  filter,
+  value,
+  onChange,
+  dashboardId,
+  advisory,
+}: FilterFieldProps) {
+  // The option list is queried under the canonical field, the same key the
+  // server publishes the option vocabulary under. A control without data-backed
+  // options renders the projection's static list and needs no query.
+  const { data: filterValuesData } = useFilterValues(dashboardId, filter.field)
+  const dynamicValues =
+    filter.source === 'data' ? (filterValuesData?.values ?? []) : []
+  const options: DashboardEffectiveFilterOption[] =
+    filter.source === 'data'
+      ? dynamicValues.map((entry) => ({ label: entry, value: entry }))
+      : filter.options
 
-  switch (filter.type) {
-    case 'select':
-      return (
-        <FormControl fullWidth size="small">
-          <InputLabel>{filter.name}</InputLabel>
-          <Select
-            value={(value as string) || ''}
-            label={filter.name}
-            onChange={(e) => onChange(e.target.value)}
-          >
-            {options.map((opt) => (
-              <MenuItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-      )
+  // The value is the selection key; the label is display text. A multiselect
+  // renders its chips from the served label, falling back to the value for a
+  // selection the projection no longer offers.
+  const labelFor = (value: string): string =>
+    options.find((opt) => String(opt.value) === value)?.label ?? value
 
-    case 'multiselect': {
-      const selectedValues = Array.isArray(value) ? value : []
-      return (
-        <FormControl fullWidth size="small">
-          <InputLabel>{filter.name}</InputLabel>
-          <Select
-            multiple
-            value={selectedValues}
+  // The label and the select share one id, so the control's display name is also
+  // its accessible name.
+  const labelId = useId()
+
+  // MUI's MenuItem narrows `value` to string | number, while a served option
+  // value is the declared JSON scalar and must reach the request unchanged. The
+  // panel therefore widens the framework's typing and never converts the value:
+  // a boolean selection stays a boolean in the payload.
+  const menuValue = (option: DashboardEffectiveFilterOption): string | number =>
+    option.value as string | number
+
+  // A declared default is the control's initial selection: `null` means "no
+  // default declared" and `[]` an explicit clear, so both select nothing. A
+  // restored or chosen value always wins over the default.
+  const declaredDefault = filter.default ?? []
+  const applied = value ?? (filter.type === 'multiselect' ? undefined : declaredDefault[0])
+  // A scalar control renders its selection as text. The falsy-to-empty operand
+  // fallback is the panel's existing behaviour and is left untouched here.
+  const scalarText = (applied as string) || ''
+
+  function renderControl() {
+    switch (filter.type) {
+      case 'select':
+        return (
+          <FormControl fullWidth size="small">
+            <InputLabel id={labelId}>{filter.name}</InputLabel>
+            <Select
+              labelId={labelId}
+              value={scalarText}
+              label={filter.name}
+              onChange={(e) => onChange(e.target.value)}
+            >
+              {options.map((opt) => (
+                <MenuItem key={String(opt.value)} value={menuValue(opt)}>
+                  {opt.label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )
+
+      case 'multiselect': {
+        // Multiselect selections travel as `list[str]`, so a declared default
+        // arrives as its text form.
+        const selectedValues = Array.isArray(applied)
+          ? applied
+          : declaredDefault.map((entry) => String(entry))
+        return (
+          <FormControl fullWidth size="small">
+            <InputLabel id={labelId}>{filter.name}</InputLabel>
+            <Select
+              labelId={labelId}
+              multiple
+              value={selectedValues}
+              label={filter.name}
+              onChange={(e) => onChange(e.target.value)}
+              renderValue={(selected) => (
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                  {selected.map((val) => (
+                    <Chip key={val} label={labelFor(val)} size="small" />
+                  ))}
+                </Box>
+              )}
+            >
+              {options.map((opt) => (
+                <MenuItem key={String(opt.value)} value={menuValue(opt)}>
+                  {opt.label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )
+      }
+
+      case 'date':
+        return (
+          <TextField
+            fullWidth
+            size="small"
             label={filter.name}
+            type="date"
+            value={scalarText}
             onChange={(e) => onChange(e.target.value)}
-            renderValue={(selected) => (
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                {(selected as string[]).map((val) => (
-                  <Chip key={val} label={val} size="small" />
-                ))}
-              </Box>
-            )}
-          >
-            {options.map((opt) => (
-              <MenuItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-      )
+            slotProps={{ inputLabel: { shrink: true } }}
+          />
+        )
     }
-
-    case 'date':
-      return (
-        <TextField
-          fullWidth
-          size="small"
-          label={filter.name}
-          type="date"
-          value={(value) || ''}
-          onChange={(e) => onChange(e.target.value)}
-          slotProps={{ inputLabel: { shrink: true } }}
-        />
-      )
-
-    default:
-      return (
-        <Alert severity="warning">
-          {`Filter "${filter.name}" ${UNEVALUABLE_FILTER_MESSAGE}. Declared type is "${filter.type}".`}
-        </Alert>
-      )
   }
+
+  return (
+    <Stack spacing={1}>
+      {renderControl()}
+      {advisory !== null && <Alert severity="info">{advisory}</Alert>}
+    </Stack>
+  )
 }

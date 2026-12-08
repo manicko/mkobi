@@ -35,6 +35,22 @@ let mockDashboardConfig: {
   filters: [{ field: 'price', type: 'range' }],
 }
 
+// The served projection for the same declaration. A `range` type is not
+// evaluable, so the server publishes no definition for it and reports the
+// blocking conflict instead — which is what the panel renders.
+const RANGE_PROJECTION = {
+  definitions: [],
+  conflicts: [
+    {
+      field: 'price',
+      reason: 'filter_type_not_evaluable',
+      sources: [
+        { origin: 'config', filter_id: null, name: 'price', type: 'range' },
+      ],
+    },
+  ],
+}
+
 // Captures the `filters` argument of every `useAggregatedData` call, so the
 // submitted filters can be observed without a network spy.
 let capturedFilters: Array<Record<string, unknown> | undefined> = []
@@ -46,6 +62,7 @@ vi.mock('../api/dashboardApi', () => ({
       name: 'Test Dashboard',
       description: null,
       config: mockDashboardConfig,
+      effective_filters: RANGE_PROJECTION,
       permission: 'edit',
     },
     isLoading: false,

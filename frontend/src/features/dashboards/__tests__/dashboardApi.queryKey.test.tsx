@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { AggregatedDataResponse, DashboardDetail, DashboardSummary, FilterValuesResponse, UserProfile } from '../../../shared/types/api.types'
+import type { AggregatedDataResponse, DashboardDetail, DashboardSummary, FilterState, FilterValuesResponse, UserProfile } from '../../../shared/types/api.types'
 import { authIdentityQueryKey, getIdentityLoader, registerIdentityLoader } from '../../../shared/auth/identity'
 import { beginAuthenticatedSession } from '../../../shared/auth/tokenStore'
 import { UserRole } from '../../../shared/types/enums'
@@ -104,7 +104,7 @@ function AggregatedProbe({
   graphId,
 }: {
   dashboardId: string
-  filters: Record<string, string | string[] | number | number[]>
+  filters: FilterState
   graphId: string
 }) {
   useAggregatedData(dashboardId, filters, graphId)
@@ -116,7 +116,7 @@ function NoGraphProbe({
   filters,
 }: {
   dashboardId: string
-  filters: Record<string, string | string[] | number | number[]>
+  filters: FilterState
 }) {
   useAggregatedData(dashboardId, filters)
   return null

@@ -25,8 +25,12 @@ import {
   resolveMeasureColumns,
 } from './charts/chartStates'
 import { STALE_DATA_MESSAGE } from '../../../shared/hooks/useRetainedQueryState'
-import type { GraphDataWithConfig, FilterDetail } from '../../../shared/types/api.types'
-import type { FilterType } from '../../../shared/types/enums'
+import type {
+  DashboardEffectiveFilters,
+  FilterDetail,
+  FilterState,
+  GraphDataWithConfig,
+} from '../../../shared/types/api.types'
 import {
   CHART_DATA_LOAD_FAILED_MESSAGE,
   DASHBOARD_LOAD_FAILED_MESSAGE,
@@ -38,8 +42,6 @@ const UploadModal = lazy(() =>
 )
 
 const FILTER_STORAGE_KEY_PREFIX = 'dashboard-filters-'
-
-type FilterState = Record<string, string | string[] | number | number[]>
 
 // Helper to get filter storage key for a dashboard
 function getFilterStorageKey(dashboardId: string | undefined): string | null {
@@ -84,6 +86,40 @@ function isRestorableFilterValue(
     typeof value === 'number' ||
     typeof value === 'boolean'
   )
+}
+
+/**
+ * Maps the served effective-filter projection into the control set the filter
+ * panel renders.
+ *
+ * The mapping is 1:1 with `definitions`: the server already normalized scalar
+ * and labeled options into one model, deduped them, derived `multi` from the
+ * declared type and ordered the result, so re-normalizing here would create a
+ * second authority. `field` is the canonical selection key and `name` is
+ * display text only; an absent name falls back to the field so a control always
+ * has a label, and never changes which key the selection uses.
+ *
+ * A `null` projection means "no standalone control set" — a package-bound
+ * dashboard, or a detail read that does not compute the projection. It is not a
+ * signal to rebuild a control set from `config.filters`: that stored declaration
+ * is unvalidated input, and rebuilding from it is how a second control set would
+ * re-enter the client.
+ */
+function toFilterControls(
+  projection: DashboardEffectiveFilters | null | undefined,
+): FilterDetail[] {
+  if (!projection) return []
+  return projection.definitions.map((definition) => ({
+    field: definition.field,
+    name: definition.name ?? definition.field,
+    type: definition.type,
+    multi: definition.multi,
+    source: definition.source,
+    options: definition.options,
+    default: definition.default,
+    origins: definition.origins,
+    filterId: definition.filter_id,
+  }))
 }
 
 /**
@@ -153,33 +189,27 @@ export function UnmanagedDashboardView() {
     }
   }, [id, filters])
 
-  // Derive filterDetails from dashboard config.
+  // Derive the standalone control set from the served effective-filter
+  // projection.
   //
-  // This remap reshapes the served filter config into the `FilterDetail[]` the
-  // filter panel consumes. Built on every render it would hand the panel a fresh
-  // array of fresh objects each time, defeating any memoisation downstream, so it
-  // is memoised at its own boundary on the served filter list — the only input it
-  // reads.
-  const configuredFilters = dashboard?.config?.filters
-  const filterDetails: FilterDetail[] = useMemo(
-    () =>
-      configuredFilters && configuredFilters.length > 0
-        ? configuredFilters.map((filterConfig, index) => ({
-            id: `filter-${index}-${filterConfig.field}`,
-            name: filterConfig.field,
-            type: filterConfig.type as FilterType,
-            config: {
-              field: filterConfig.field,
-              source: filterConfig.source,
-              multi: filterConfig.multi,
-            },
-          }))
-        : [],
-    [configuredFilters],
+  // Built on every render this would hand the panel a fresh array of fresh
+  // objects each time, defeating any memoisation downstream, so it is memoised
+  // at its own boundary on the served projection — the only input it reads.
+  // Conflicts travel beside the controls because a blocking conflict publishes
+  // no definition at all, so it cannot ride on a control.
+  const filterProjection: DashboardEffectiveFilters | null =
+    dashboard?.effective_filters ?? null
+  const { controls: filterDetails, conflicts: filterConflicts } = useMemo(
+    () => ({
+      controls: toFilterControls(filterProjection),
+      conflicts: filterProjection === null ? [] : filterProjection.conflicts,
+    }),
+    [filterProjection],
   )
+  const hasFilterPanel = filterDetails.length > 0 || filterConflicts.length > 0
 
   const handleFilterChange = useCallback(
-    (newFilters: Record<string, string | string[] | number | number[]>) => {
+    (newFilters: FilterState) => {
       setFilters(newFilters)
     },
     []
@@ -253,10 +283,11 @@ export function UnmanagedDashboardView() {
       )}
 
       <Grid container spacing={2}>
-        {dashboard.config.filters && dashboard.config.filters.length > 0 && (
+        {hasFilterPanel && (
           <Grid size={{ xs: 12, md: 3 }}>
             <DashboardFilters
               filters={filterDetails}
+              conflicts={filterConflicts}
               values={filters}
               onChange={handleFilterChange}
               onReset={handleResetFilters}
@@ -268,7 +299,7 @@ export function UnmanagedDashboardView() {
         <Grid
           size={{
             xs: 12,
-            md: dashboard.config.filters && dashboard.config.filters.length > 0 ? 9 : 12,
+            md: hasFilterPanel ? 9 : 12,
           }}
         >
           {dataLoading && (

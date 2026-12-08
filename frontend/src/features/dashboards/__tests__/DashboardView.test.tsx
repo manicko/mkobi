@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Suspense } from 'react'
 
@@ -35,9 +36,10 @@ vi.mock('../ui/charts/TableChart', () => ({
 }))
 
 // Mock DashboardFilters
-vi.mock('../ui/DashboardFilters', () => ({
-  DashboardFilters: () => <div data-testid="dashboard-filters">Filters Component</div>,
-}))
+// The panel is deliberately NOT mocked here: this suite drives the projection's
+// controls end to end (labels, options, defaults, conflict notices and the
+// submitted key), so the real `DashboardFilters` renders against the served
+// projection.
 
 // Mock UploadModal with lazy/suspense-compatible mock
 vi.mock('../../upload/ui/UploadModal', () => ({
@@ -104,6 +106,16 @@ let mockAggregatedError: Error | null = null
 let mockRetainedOnError = false
 let mockDataUpdatedAt = 0
 
+// The served effective-filter projection. `null` by default, which is "no
+// standalone control set".
+let mockEffectiveFilters: DashboardEffectiveFilters | null = null
+// The stored declaration. Present in every fixture on purpose: the client must
+// read the projection and never rebuild controls from this list.
+let mockConfigFilters: Array<{ field: string; type: string }> = []
+// The `filters` argument of every `useAggregatedData` call, so the submitted key
+// can be observed without a network spy.
+let capturedAggregatedFilters: Array<Record<string, unknown> | undefined> = []
+
 // Mock dashboard API
 vi.mock('../api/dashboardApi', () => ({
   useDashboard: () => ({
@@ -115,26 +127,58 @@ vi.mock('../api/dashboardApi', () => ({
           description: 'A test dashboard for unit tests',
           config: {
             graph_types: ['bar', 'line'],
+            filters: mockConfigFilters,
           },
+          effective_filters: mockEffectiveFilters,
           permission: 'edit',
         },
     isLoading: false,
     error: mockDashboardError,
   }),
-  useAggregatedData: () => ({
-    data:
-      mockAggregatedError && !mockRetainedOnError ? undefined : mockAggregatedData,
-    isLoading: false,
-    error: mockAggregatedError,
-    dataUpdatedAt: mockDataUpdatedAt,
-  }),
+  useAggregatedData: (_dashboardId: string, filters?: Record<string, unknown>) => {
+    capturedAggregatedFilters.push(filters)
+    return {
+      data:
+        mockAggregatedError && !mockRetainedOnError ? undefined : mockAggregatedData,
+      isLoading: false,
+      error: mockAggregatedError,
+      dataUpdatedAt: mockDataUpdatedAt,
+    }
+  },
+  useFilterValues: () => ({ data: { values: [], total_values: 0 } }),
   useInvalidateDashboard: () => ({
     invalidateDashboard: vi.fn(),
     invalidateAggregatedData: vi.fn(),
+    invalidateFilterValues: vi.fn(),
   }),
 }))
 
 import { DashboardView } from '../ui/DashboardView'
+import type {
+  DashboardEffectiveFilterDefinition,
+  DashboardEffectiveFilters,
+} from '../../../shared/types/api.types'
+
+/**
+ * One served definition with every member the wire requires, so a test names
+ * only the members its case is about.
+ */
+function effectiveDefinition(
+  overrides: Partial<DashboardEffectiveFilterDefinition>,
+): DashboardEffectiveFilterDefinition {
+  return {
+    field: 'region',
+    name: 'Region',
+    type: 'select',
+    multi: false,
+    source: null,
+    filter_id: 'f-region',
+    origins: ['config'],
+    options: [],
+    default: null,
+    ...overrides,
+  }
+}
 
 const createWrapper = () => {
   const queryClient = new QueryClient({
@@ -195,6 +239,9 @@ describe('DashboardView', () => {
     mockAggregatedError = null
     mockRetainedOnError = false
     mockDataUpdatedAt = 0
+    mockEffectiveFilters = null
+    mockConfigFilters = []
+    capturedAggregatedFilters = []
   })
 
   it('renders dashboard title', async () => {
@@ -578,5 +625,173 @@ describe('DashboardView', () => {
       expect(screen.getByText('Failed to load chart data.')).toBeInTheDocument()
     })
     expect(screen.queryByText(/Data may be out of date/)).not.toBeInTheDocument()
+  })
+
+  // --- CHT-013: the served projection is the control set ---
+
+  function renderDashboard() {
+    const Wrapper = createWrapper()
+    render(
+      <Wrapper>
+        <DashboardView />
+      </Wrapper>
+    )
+    return waitFor(() => {
+      expect(screen.getByText('Test Dashboard')).toBeInTheDocument()
+    })
+  }
+
+  it('renders one control per published definition with its options and default', async () => {
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({
+          options: [
+            { label: 'North', value: 'north' },
+            { label: 'South', value: 'south' },
+          ],
+          default: ['north'],
+        }),
+        effectiveDefinition({
+          field: 'campaign',
+          name: 'Campaign',
+          type: 'multiselect',
+          multi: true,
+          filter_id: null,
+          origins: ['binding'],
+          options: [
+            { label: 'Spring', value: 'spring' },
+            { label: 'Autumn', value: 'autumn' },
+          ],
+          default: ['spring'],
+        }),
+      ],
+      conflicts: [],
+    }
+    const user = userEvent.setup()
+
+    await renderDashboard()
+
+    // The declared default is the control's initial selection...
+    expect(screen.getByRole('combobox', { name: 'Region' })).toHaveTextContent('North')
+    // ...and a multiselect default arrives as its text form.
+    expect(screen.getByText('Spring')).toBeInTheDocument()
+
+    // The projection's static options are the menu's options.
+    await user.click(screen.getByRole('combobox', { name: 'Campaign' }))
+    expect(screen.getByRole('option', { name: 'Autumn' })).toBeInTheDocument()
+  })
+
+  it('keeps a filter-only field that no graph axis mentions as a control', async () => {
+    // The definition set comes from the projection, not from the served charts:
+    // a declared filter whose field is not a plotted dimension still renders.
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({
+          field: 'campaign',
+          name: 'Campaign',
+          options: [{ label: 'Spring', value: 'spring' }],
+        }),
+      ],
+      conflicts: [],
+    }
+
+    await renderDashboard()
+
+    expect(screen.getByRole('combobox', { name: 'Campaign' })).toBeInTheDocument()
+    // The charts still render, and none of them carries a `campaign` dimension.
+    expect(screen.getByText('Sales by Category')).toBeInTheDocument()
+    for (const graph of mockAggregatedData.graphs) {
+      expect(graph.dimensions ?? []).not.toContain('campaign')
+    }
+  })
+
+  it('keys the aggregate request on the definition field, not its display name', async () => {
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({
+          field: 'region',
+          name: 'Sales region',
+          options: [
+            { label: 'North', value: 'north' },
+            { label: 'South', value: 'south' },
+          ],
+        }),
+      ],
+      conflicts: [],
+    }
+    const user = userEvent.setup()
+
+    await renderDashboard()
+
+    await user.click(screen.getByRole('combobox', { name: 'Sales region' }))
+    await user.click(screen.getByRole('option', { name: 'South' }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      expect(capturedAggregatedFilters.at(-1)).toEqual({ region: 'south' })
+    })
+  })
+
+  it('renders no standalone control set when the projection is null', async () => {
+    // The stored declaration is present, the projection is not. The client must
+    // not rebuild a control set from `config.filters`.
+    mockConfigFilters = [{ field: 'region', type: 'select' }]
+    mockEffectiveFilters = null
+
+    await renderDashboard()
+
+    expect(screen.queryByText('Filters')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  })
+
+  it('renders no control and a notice for a blocking conflict', async () => {
+    // A non-evaluable declared type publishes no definition, only a conflict.
+    mockConfigFilters = [{ field: 'price', type: 'range' }]
+    mockEffectiveFilters = {
+      definitions: [],
+      conflicts: [
+        {
+          field: 'price',
+          reason: 'filter_type_not_evaluable',
+          sources: [
+            { origin: 'config', filter_id: null, name: 'price', type: 'range' },
+          ],
+        },
+      ],
+    }
+
+    await renderDashboard()
+
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Filter "price".*Declared type is "range"/),
+    ).toBeInTheDocument()
+  })
+
+  it('renders both the control and an advisory for an advisory conflict', async () => {
+    mockEffectiveFilters = {
+      definitions: [
+        effectiveDefinition({
+          options: [{ label: 'North', value: 'north' }],
+        }),
+      ],
+      conflicts: [
+        {
+          field: 'region',
+          reason: 'duplicate_bindings',
+          sources: [
+            { origin: 'binding', filter_id: 'f-1', name: 'Region', type: 'select' },
+            { origin: 'binding', filter_id: 'f-2', name: 'Region', type: 'select' },
+          ],
+        },
+      ],
+    }
+
+    await renderDashboard()
+
+    expect(screen.getByRole('combobox', { name: 'Region' })).toBeInTheDocument()
+    expect(
+      screen.getByText(/Filter "region" is bound more than once with the same definition/),
+    ).toBeInTheDocument()
   })
 })

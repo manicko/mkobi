@@ -65,9 +65,27 @@ vi.mock('../api/dashboardApi', () => ({
       description: 'A test dashboard for filter persistence tests',
       config: {
         graph_types: ['bar', 'line'],
+        // The stored declaration is present, but it is not the control set: the
+        // panel is driven by the projection below.
         filters: [
           { field: 'region', type: 'select', source: 'data' },
         ],
+      },
+      effective_filters: {
+        definitions: [
+          {
+            field: 'region',
+            name: 'Region',
+            type: 'select',
+            multi: false,
+            source: 'data',
+            filter_id: 'f-region',
+            origins: ['config'],
+            options: [],
+            default: null,
+          },
+        ],
+        conflicts: [],
       },
       permission: 'edit',
     },

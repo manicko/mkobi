@@ -4,7 +4,18 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { components } from '../../api/generated/api'
-import type { AuthResponse, ProcessingStatusResponse, Token, UploadResponse, UserProfile } from '../api.types'
+import type {
+  AuthResponse,
+  DashboardDetail,
+  DashboardEffectiveFilterConflict,
+  DashboardEffectiveFilterDefinition,
+  DashboardEffectiveFilters,
+  DashboardEffectiveFilterOption,
+  ProcessingStatusResponse,
+  Token,
+  UploadResponse,
+  UserProfile,
+} from '../api.types'
 import { ProcessingStatus, UserRole } from '../enums'
 
 // ---------------------------------------------------------------------------
@@ -54,6 +65,20 @@ describe('generated wire DTO derivation', () => {
     expectTypeOf<ProcessingStatusResponse>().toEqualTypeOf<components['schemas']['ProcessingStatusResponse']>()
   })
 
+  it('derives the effective-filter projection and its nested parts, never a hand mirror', () => {
+    expectTypeOf<DashboardEffectiveFilters>().toEqualTypeOf<components['schemas']['EffectiveFilters']>()
+    expectTypeOf<DashboardEffectiveFilterDefinition>()
+      .toEqualTypeOf<components['schemas']['EffectiveFilterDefinition']>()
+    expectTypeOf<DashboardEffectiveFilterOption>()
+      .toEqualTypeOf<components['schemas']['EffectiveFilterOption']>()
+    expectTypeOf<DashboardEffectiveFilterConflict>()
+      .toEqualTypeOf<components['schemas']['EffectiveFilterConflict']>()
+    // The detail read carries the projection itself, or null when it is not
+    // applicable/not computed. A second shape under this name would fail here.
+    expectTypeOf<DashboardDetail['effective_filters']>()
+      .toEqualTypeOf<DashboardEffectiveFilters | null | undefined>()
+  })
+
   it('pins the required and optional members the wire publishes', () => {
     const document = readOpenApiDocument()
 
@@ -78,6 +103,47 @@ describe('generated wire DTO derivation', () => {
     expect([...(upload.required ?? [])].sort()).toEqual(
       ['dashboard_id', 'filename', 'message', 'status', 'task_id', 'uploaded_at'],
     )
+  })
+
+  it('pins the effective-filter projection the dashboard detail read publishes', () => {
+    const document = readOpenApiDocument()
+
+    // Both lists are required and never null: an empty list is a fact, and
+    // `null` is the projection's own "not applicable / not computed" answer.
+    const projection = document.components.schemas.EffectiveFilters
+    expect([...(projection.required ?? [])].sort()).toEqual(['conflicts', 'definitions'])
+    expect(projection.properties?.definitions).toBeDefined()
+    expect(projection.properties?.conflicts).toBeDefined()
+
+    // Every control member the panel reads is published, so nothing is
+    // reconstructed from the stored `config.filters` declaration.
+    const definition = document.components.schemas.EffectiveFilterDefinition
+    expect([...(definition.required ?? [])].sort()).toEqual([
+      'default',
+      'field',
+      'filter_id',
+      'multi',
+      'name',
+      'options',
+      'origins',
+      'source',
+      'type',
+    ])
+
+    // The conflict vocabulary the panel's sentences are keyed by.
+    const reasons = document.components.schemas.EffectiveFilterConflictReason
+    expect([...(reasons.enum ?? [])].sort()).toEqual([
+      'conflicting_bindings',
+      'conflicting_declarations',
+      'duplicate_bindings',
+      'filter_type_not_evaluable',
+    ])
+
+    // Optional on the wire: a detail read may omit it, which the client reads
+    // as "no standalone control set".
+    const detail = document.components.schemas.DashboardRead
+    expect(detail.properties?.effective_filters).toBeDefined()
+    expect(detail.required).not.toContain('effective_filters')
   })
 
   it('keeps the finite status and role vocabularies equal to the generated enums', () => {

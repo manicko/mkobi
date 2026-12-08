@@ -13,6 +13,7 @@ import type {
   DashboardDetail,
   AggregatedDataRequest,
   AggregatedDataResponse,
+  FilterState,
   FilterValuesResponse,
   UserProfile,
 } from '../../../shared/types/api.types'
@@ -249,7 +250,7 @@ export function useDashboard(id: string) {
 
 export function useAggregatedData(
   dashboardId: string,
-  filters?: Record<string, string | string[] | number | number[]>,
+  filters?: FilterState,
   graphId?: string
 ) {
   const accessToken = useAuthToken()

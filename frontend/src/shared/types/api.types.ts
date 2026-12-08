@@ -131,20 +131,79 @@ export interface DashboardChartConfig {
   config?: Record<string, unknown>
 }
 
-export interface FilterDetail {
-  id: string
-  name: string
-  type: FilterType
-  config: FilterConfig
-}
+/**
+ * The effective-filter projection, derived verbatim from the generated
+ * ``EffectiveFilters`` component.
+ *
+ * The wire contract is the single authority for the canonical ``field``, the
+ * normalized ``options``/``default`` and the conflict vocabulary. A hand mirror
+ * is forbidden here for the same reason as every other wire DTO: the
+ * generated-drift check only compares the generated modules to the committed
+ * document and cannot see a re-typed copy.
+ */
+export type DashboardEffectiveFilters = components['schemas']['EffectiveFilters']
 
-export interface FilterConfig {
+/** One published filter control, derived from the generated definition component. */
+export type DashboardEffectiveFilterDefinition =
+  components['schemas']['EffectiveFilterDefinition']
+
+/**
+ * One normalized static option. ``label`` is display text only; ``value`` is the
+ * selection key the aggregate request carries.
+ */
+export type DashboardEffectiveFilterOption = components['schemas']['EffectiveFilterOption']
+
+/** One field an operator must reconcile, derived from the generated conflict component. */
+export type DashboardEffectiveFilterConflict =
+  components['schemas']['EffectiveFilterConflict']
+
+/** The closed conflict vocabulary, derived from the generated enum. */
+export type DashboardEffectiveFilterConflictReason =
+  components['schemas']['EffectiveFilterConflictReason']
+
+/** Which input produced a definition, derived from the generated enum. */
+export type DashboardEffectiveFilterOrigin = components['schemas']['EffectiveFilterOrigin']
+
+/** The closed evaluable filter-type vocabulary, derived from the generated enum. */
+export type EvaluableFilterType = components['schemas']['EvaluableFilterType']
+
+/** One selection value the aggregate request can carry for a single control. */
+export type FilterSelectionValue = string | number | boolean
+
+/**
+ * An applied selection: one scalar, or the string list a multiselect sends.
+ *
+ * This is the client twin of the server's wire union
+ * ``FilterValue = str | int | float | bool | list[str]``; the list branch is
+ * text-only because the aggregate payload's array branch is ``list[str]``.
+ */
+export type FilterValue = FilterSelectionValue | string[]
+
+/** Applied selections keyed by each control's canonical ``field``. */
+export type FilterState = Record<string, FilterValue>
+
+/**
+ * One renderable filter control, mapped 1:1 from an
+ * ``EffectiveFilterDefinition``.
+ *
+ * ``field`` is the canonical selection key: it is the local state key, the
+ * aggregate request key and the dynamic-option query key, because the server
+ * made it the one key the stored dimension, the option vocabulary and the read
+ * predicate share. ``name`` is display text only. ``options`` and ``default``
+ * are the server's normalized answers and are never re-normalized here — the
+ * server already collapsed scalar and labeled entries into one model and
+ * deduped it.
+ */
+export interface FilterDetail {
   field: string
-  source?: string
-  multi?: boolean
-  min?: number
-  max?: number
-  options?: Array<{ label: string; value: string }>
+  name: string
+  type: EvaluableFilterType
+  multi: boolean
+  source: string | null
+  options: DashboardEffectiveFilterOption[]
+  default: FilterSelectionValue[] | null
+  origins: DashboardEffectiveFilterOrigin[]
+  filterId: string | null
 }
 
 export interface FilterValuesResponse {
@@ -171,6 +230,16 @@ export interface DashboardDetail {
   permission: DashboardPermission
   layout_id: string | null
   layout: LayoutRead | null
+  /**
+   * The additive effective-filter projection published on the detail read.
+   *
+   * ``null`` (or absent) means "no standalone control set": the projection is
+   * not applicable to a package-bound dashboard and is not computed for the
+   * admin list. It is never a signal to rebuild a control set from
+   * ``config.filters``, which is the stored declaration, not the validated
+   * projection.
+   */
+  effective_filters?: DashboardEffectiveFilters | null
   created_at: string
   updated_at: string
 }
