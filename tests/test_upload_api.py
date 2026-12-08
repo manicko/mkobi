@@ -18,7 +18,14 @@ from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.models.enums import DashboardPermission, MimeTypeEnum, UploadMode
+from mkobi.models.enums import (
+    DashboardPermission,
+    ErrorCode,
+    MimeTypeEnum,
+    UploadMode,
+)
+from mkobi.utils.exceptions import AppException, get_error_title
+from mkobi.workers.data_worker import _map_processing_error_to_code
 
 
 @pytest.fixture(autouse=True)
@@ -232,6 +239,17 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
             body = response.json()
             assert body["code"] == "INVALID_FILE_TYPE"
             assert body["status"] == status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
+
+            # Route-level DP-209 proof, not a direct unit call: a typed source
+            # failure reaches the client with the same code the background
+            # boundary derives from that class. The admission helper never sees
+            # this exception -- the route re-raises it -- so the source's detail
+            # survives instead of the code's fixed title.
+            assert body["code"] == _map_processing_error_to_code(
+                AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="")
+            )
+            assert body["detail"].startswith("Detected MIME type ")
+            assert body["detail"] != get_error_title(ErrorCode.INVALID_FILE_TYPE)
         finally:
             fake_csv_path.unlink(missing_ok=True)
 

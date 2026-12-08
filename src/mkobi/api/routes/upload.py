@@ -45,7 +45,7 @@ from mkobi.models.data import (
 from mkobi.models.enums import ErrorCode, FileExtensionEnum, UploadMode
 from mkobi.services.data_service import DataService
 from mkobi.utils import staging_capacity
-from mkobi.utils.exceptions import AppException, get_error_title
+from mkobi.utils.exceptions import AppException
 from mkobi.utils.file_utils import get_user_temp_dir
 
 router = APIRouter(prefix="/upload", tags=["upload"])
@@ -74,39 +74,24 @@ class _AsyncWritable(Protocol):
 
 
 def _handle_value_error(error: Exception) -> NoReturn:
-    """Raise a classified ``AppException`` for an upload admission failure.
+    """Raise the generic 422 for a code-less upload admission failure.
 
-    Classification is type-first, never text-first (DP-209): every known failure
-    site now raises a typed ``AppException``, so the code that site decided is
-    raised here. The caller gets the code's fixed title, never the exception's
-    text, which can carry a path or other internal state (the text is already in
-    the log line below via ``exc_info``). A code-less exception -- a driver or
-    library fault the admission boundary cannot classify -- degrades to the one
-    generic ``VALIDATION_ERROR`` fallback. No substring table remains.
+    A typed ``AppException`` never reaches this helper: the route's ``except
+    AppException`` arm re-raises it with its own code, detail and headers, so the
+    verdict the source decided is the one the client sees. This helper therefore
+    classifies only code-less exceptions -- a driver or library fault the
+    admission boundary cannot type -- into the one generic ``VALIDATION_ERROR``
+    fallback. No substring table remains (DP-209), and the exception's text is
+    never copied into the response: it can carry a path or other internal state
+    and is already in the log line below via ``exc_info``.
 
     Args:
-        error: The exception raised during upload admission.
+        error: The code-less exception raised during upload admission.
 
     Raises:
-        AppException: Always, carrying the classified error code.
+        AppException: Always, carrying ``VALIDATION_ERROR``.
     """
     logger.warning("Validation error during upload", exc_info=True)
-
-    # Type-first: an exception carrying a usable ErrorCode is classified by it.
-    code = getattr(error, "code", None)
-    if isinstance(code, ErrorCode):
-        raise AppException(code=code, detail=get_error_title(code)) from error
-    if isinstance(code, str):
-        try:
-            resolved = ErrorCode(code)
-        except ValueError:
-            pass
-        else:
-            raise AppException(
-                code=resolved, detail=get_error_title(resolved)
-            ) from error
-
-    # One generic contextual fallback for every code-less exception.
     raise AppException(
         code=ErrorCode.VALIDATION_ERROR,
         detail="Validation error",
