@@ -30,8 +30,8 @@ Execution rules for every block:
    `verification` section has been run and recorded in §F.
 2. Semantic anchors only: modules, classes, functions, methods, DTOs, config keys, check
    ids. No line numbers anywhere in a task description, a commit body or the log.
-3. Behaviour edits precede the mechanical formatting sweep (B17 is the last executable code
-   block; B15 is blocked on plans 05/06 and is not part of this batch).
+3. Behaviour edits precede the mechanical formatting sweep (B17 closed the first pass; B15 was
+   completed after the feat/react sync, and the sync re-applied the formatter in 925e3981).
 4. Contracts are regenerated inside the bump commit that changes the DTOs, never in a
    later "fix drift" commit. Order is fixed:
    edit Python DTOs → `.ai/tools/export_openapi.py` in the pinned `test-app` image
@@ -71,57 +71,44 @@ only `JWT__SECRET_KEY` set; a block that cannot is a planning defect, not a flak
 
 ## A. Preconditions and cross-plan dependency status
 
-### A.1 Plan 05 typed worker-error classification is ABSENT
+### A.1 Plan 05 typed worker-error classification (LANDED via feat/react)
 
-Evidence: `data_worker::_map_processing_error_to_code` is code-first for exceptions that
-carry an `ErrorCode` and falls back to a substring table for code-less exceptions. Plan 05
-step 2 (DP-209) would replace that substring table with typed mappings; only plan
-documents are committed, no 05 code.
+The first pass found the worker classifier still falling back to a substring table. Plan 05
+landed on feat/react and was integrated by the sync merge (98fa0129): the classifier is now
+type-first, `_map_processing_error_to_code` reads the typed `ErrorCode`, and no substring
+table remains.
 
 Consequences recorded in this plan:
 
-- QLT-009 is split. B08 implements the part that is executable here: delete the worker's
-  redundant `metric_agg` normalisation and pass the raw stored value to
-  `AggregationService.aggregate_for_dashboard`, whose module-level `_resolve_metric_agg`
-  is the single normalisation point and raises
-  `AppException(code=ErrorCode.VALIDATION_ERROR)`.
-- QLT-009's acceptance clause *"An invalid stored metric aggregation receives the typed
-  classification defined by plan 05"* is **GATED — pending plan 05**, not weakened and
-  not faked. B08 records the gate in §F. The evidence B08 can produce today is the
-  code-first path already returning `validation_error` for the service's `AppException`.
-- README integration order ("land the metric-normalizer change in 08 as a focused commit
-  before DP-212 consumes it in 05") is why B08 is a standalone early commit, not part of
-  B15's extraction.
+- B08 removed the worker's redundant `metric_agg` normalisation and passes the raw stored
+  value to `AggregationService.aggregate_for_dashboard`, whose module-level
+  `_resolve_metric_agg` is the single normalisation point and raises
+  `AppException(code=ErrorCode.VALIDATION_ERROR)`. The sync merge had to reapply this because
+  feat/react's DP-212 work reintroduced worker-side normalisation; 785e0788/8f85ed39 fixed it.
+- QLT-009's acceptance clause is **CLOSED**: ee682b4e drives a real worker run and asserts the
+  durable FAILED row carries `VALIDATION_ERROR` and the resolver detail, not the generic
+  `PROCESSING_FAILED` fallback.
 - No `avg` alias exists: `AggregationFunctionEnum` has `MEAN = "mean"`. "Verify old
-  supported aliases" therefore means verifying stored values that are enum values,
-  including case/whitespace forms the resolver already accepts — not a code alias.
+  supported aliases" therefore means verifying stored enum values, including case/whitespace
+  forms the resolver already accepts — not a code alias.
 
-### A.2 Plan 07 final limiter surface is ABSENT
+### A.2 Plan 07 final limiter surface (LANDED; B03 scope unchanged)
 
-Evidence: the limiter is still the two in-process implementations in `mkobi.core.security`
-driven by `pipeline.incr` / `pipeline.expire`. Plan 07 (document only) will replace them
-with one shared server-side operation.
+Plan 07 landed on feat/react (fixed-window admission with server-side expiry), so the
+limiter contract the fake models is now the shipped one. B03 still asserts only the **double's**
+TTL/deadline semantics; plan 07 owns the real-Redis fixed-window/reset assertions. The fake's
+command surface stayed additive, and zero-argument construction still works. No B03 change
+was required by the sync.
 
-Consequences:
+### A.3 Plan 10 PG18/PG19 parity and image/driver pins (LANDED; TST-003 CLOSED)
 
-- B03 models TTL/expiry semantics for **today's command surface** (`get`, `set`, `setex`,
-  `expire`, `ttl`, `exists`, `incr`, `delete`, and the pipeline's queued variants). Tests
-  assert the **double**, never production limiter correctness. The plan's "both fake paths
-  honor deadlines" is read exactly this way.
-- Plan 07 owns the real-Redis fixed-window / reset assertions. B03 must not add them.
-- B03 must not close the door on plan 07: keep the fake's command surface additive (a new
-  final command becomes one more method), and keep zero-argument construction.
+Plan 10 landed on feat/react (`ci-postgresql18-parity`, `docker/docker-compose.parity.yml`,
+PG18/PG19 pinned digests, asyncpg 0.32.0 unchanged, docs).
 
-### A.3 Plan 10 owns PG18/PG19 parity and image/driver pins
-
-`asyncpg 0.32.0` is already locked; PG18/PG19 parity and any pin change belong to plan 10.
-
-- B06 delivers only the **database harness smoke** plus the documented, already-supported
-  covered entry point (`test-all` with `--cov=src/mkobi`). No PG18 or PG19 lane, no pin
-  edit, no Compose image edit.
-- TST-003's paired compatibility clause names **both** versions: the locked
-  Python/asyncpg pair under an isolated PG18 *and* an isolated PG19 smoke. Both halves are
-  **GATED — pending plan 10**. B06 adds neither lane; it records the gate in §F.
+- B06 delivered the database harness smoke and the documented covered entry point.
+- TST-003's paired compatibility clause names both versions. Both halves are **CLOSED**: the
+  parity lane reproduced PG18 180006 / 100 / 3 / alembic head 000000000008 and PG19 190000 /
+  100 / head 000000000008 with a clean teardown. No pin or image change was made by this plan.
 
 ### A.4 Cross-plan file ownership
 
@@ -130,7 +117,7 @@ Consequences:
 | `src/mkobi/services/user_service.py` (locks, refusal codes, last-admin) | plan 12 | B14 deletes only the dead module-level `_validate_role`. No other edit to this file. Rebase and re-read the file before deleting; if plan 12 changed the module, delete only that symbol. |
 | `frontend/src/shared/types/formSchemas.ts` (FE-009) | plan 13 | B09 edits only the dashboard name schemas and the shared code-point helper. `frontend/src/shared/types/api.types.ts` is **untouched** by this plan. |
 | layout/config presentation (`LayoutCreate`, `LayoutUpdate`, `DashboardConfig`, chart presentation) | plan 16 | B10 adds `extra="forbid"` to the *write model only* and never touches nested `definition` / `config` maps. Plan 16 owns every presentation field. |
-| typed worker errors / DP-212 | plan 05 | B08 lands before plan 05 consumes it; QLT-009 acceptance gated (A.1). |
+| typed worker errors / DP-212 | plan 05 | B08 landed before plan 05 consumed it; QLT-009 is now CLOSED (plan 05 landed + ee682b4e durable-row evidence; see A.1). |
 | PG18 / image pins | plan 10 | B06 stops at documentation + smoke (A.3). |
 
 One writer per contract field: if a listed neighbouring plan has landed on this branch,
@@ -175,17 +162,18 @@ blocks never edit the same contract field in different commits.
 | B12 | QLT-006 | SPA route-declaration / backend fallback parity guard in the offline lane | B09 | `feat` |
 | B13 | QLT-004 + QLT-010 | Atomic mypy suppression removal and stale-ignore cleanup | B12 | `fix` |
 | B14 | QLT-005 + QLT-011 | One typed raising role validator; delete dead helpers and dead tests | B13 | `refactor` |
-| B15 | QLT-008 | Extract typed CSV preparation from the worker transaction body (**BLOCKED**: plan 05 typed worker errors and plan 06 artifact lifecycle are not on this baseline) | B08 (design only) + plan 05 + plan 06 | `refactor` |
+| B15 | QLT-008 | Extract typed CSV preparation from the worker transaction body (done after the feat/react sync) | B08, plans 05/06 | `refactor` |
 | B16 | QLT-007 | Production frontend build inside the aggregate local check | B05 | `ci` |
 | B17 | QLT-002 + QLT-003 | Mechanical import sort + formatter gate (last executable code block) | B16 | `style` |
-| B18 | TST-005 + docs debt | Documentation refresh by a docs specialist | every executable block B01–B14, B16, B17 (B15 remains blocked and is described as future work) | `docs` |
+| B18 | TST-005 + docs debt | Documentation refresh by a docs specialist | every executable block B01–B18 | `docs` |
 
 Block status summary:
 
-- **Executable in this batch:** B01–B14, B16, B17, B18.
-- **Blocked:** B15 (QLT-008). Recorded as blocked, not deferred silently, because the
-  post-audit integration order forbids executing it before plans 05 and 06 (see the B15
-  brief and §F).
+- **First pass:** B01–B14, B16, B17, B18.
+- **Completed after the feat/react sync:** B15 (QLT-008), plus the QLT-009 and TST-003 gate
+  closures. B15 was blocked in the first pass because plans 05/06 were absent; the sync
+  merge 98fa0129 brought them in and the block then landed with the typed design (see the
+  B15 brief, §D.5 and §F).
 
 Ordering rationale: see §G. Final acceptance sweep: see §I.
 
@@ -866,7 +854,7 @@ title: Delete the worker's redundant metric_agg normalisation
 priority: high
 status: pending
 source_reference: .ai/plans/postaudit/quality-verification/08-code-quality-remediation-plan.md
-source_section: QLT-009 — worker metric_agg normalisation (partial; typed classification gated on plan 05)
+source_section: QLT-009 — worker metric_agg normalisation (delivered; typed acceptance closed after plan 05 landed)
 depends_on: []
 description: >
   _store_aggregates re-implements normalisation that AggregationService._resolve_metric_agg
@@ -930,7 +918,7 @@ constraints:
   - this is a focused commit; do not fold the extraction (B15) into it
   - do not add an "avg" alias; no alias exists and none is in scope
   - the unset/empty default stays "sum"
-  - acceptance clause "typed classification defined by plan 05" is gated; record it
+  - acceptance clause "typed classification defined by plan 05" is CLOSED after plan 05 landed; ee682b4e pins the durable row
 out_of_scope:
   - plan 05 typed error mappings and DP-212
   - frame-preparation extraction (B15)
@@ -955,8 +943,7 @@ verification:
 Commit: `refactor(worker): use the aggregation service resolver for metric_agg`
 Staging: `src/mkobi/workers/data_worker.py`, `tests/test_data_worker.py`.
 
-§F record: QLT-009 acceptance status = `gated (plan 05 DP-209/DP-212)` with the
-`validation_error` evidence attached.
+§F record: QLT-009 acceptance status = `CLOSED (plan 05 DP-209/DP-212 + ee682b4e durable-row evidence)` with the `validation_error` evidence attached.
 
 ---
 
@@ -1803,29 +1790,22 @@ Staging: `src/mkobi/utils/validators.py`, `src/mkobi/services/auth_service.py`,
 id: B15_qlt008_frame_preparation
 title: Extract CSV load/normalise/validate/transform/aggregate preparation
 priority: high
-status: blocked
-blocked_by:
-  - plan 05 (typed worker errors)
-  - plan 06 (artifact lifecycle)
+status: pending
 depends_on: [B08]
 depends_on_reason: >
-  B08 is a design precondition only (it removes the worker's metric_agg normalisation from
-  the same module); executing B15 also requires plans 05 and 06 to have landed.
+  B08 removed the worker's metric_agg normalisation from the same module. The former
+  blockers landed on feat/react (plan 05 typed worker errors, plan 06 artifact lifecycle,
+  plus plan 10 for the TST-003 gate) and were merged into this branch by the sync merge
+  98fa0129 (feat/react tip 6f0a6b78).
 source_reference: .ai/plans/postaudit/quality-verification/08-code-quality-remediation-plan.md
 source_section: QLT-008 — worker frame preparation
-blocked_rationale: |
-  Post-audit integration order (.ai/plans/postaudit/README.md) says:
-    "Plan 05's typed worker errors precede 08's worker refactor."
-  Plan 08 step 6 says:
-    "After worker lifecycle changes land, extract the CSV-load/normalize/validate/transform/
-     aggregate preparation from workers/data_worker.py::_process_csv_file_async."
-  Plans 05 and 06 are not on this baseline (document-only). Therefore B15 is NOT executed in
-  this batch. It remains a blocked block, to be re-validated after the two plans merge.
 description: >
-  The preparation half of _process_csv_file_async sits inline in a 269-line nested
-  transaction body. Extract it behind one typed result while every persistence,
-  transition, filter-rebuild and unlink decision stays in orchestration, preserving
-  transaction and commit order. BLOCKED: see blocked_rationale.
+  The preparation half of the legacy processing flow sits inline in the transaction body.
+  Extract it behind one typed result while every persistence, transition, filter-rebuild,
+  legacy-delivery and unlink decision stays in orchestration, preserving transaction and
+  commit order. Plan 05's typed failure codes must travel unchanged: preparation raises one
+  typed CsvValidationFailure and orchestration persists its code/detail without re-wrapping
+  or text classification.
 goals:
   - one focused preparation unit with a typed result
   - identical frames, identical aggregates, identical payloads for a known CSV
@@ -1850,7 +1830,9 @@ files:
         - validation
         - validation_summary (None when there are no warnings)
       error_type:
-        - "a ValueError subclass carrying the composed validation message"
+        - "CsvValidationFailure(AppException) carrying code=VALIDATION_ERROR and detail=<the composed validation message>"
+      loader_injection:
+        - "prepare_csv_frame(..., *, loader: CSVLoader) receives the loader constructed in orchestration, preserving the get_config patch seam used by TestCeilingComesFromConfiguration and keeping CSVLoader used in data_worker"
       import_direction:
         - "csv_preparation imports the two helpers from its own module; data_worker imports csv_preparation, never the reverse (avoids the cycle)"
   - path: src/mkobi/workers/data_worker.py
@@ -1880,46 +1862,64 @@ files:
 changes:
   - action: add_code
     description: >
-      Add prepare_csv_frame(file_path, processing_config_dict) returning the typed result.
-      It owns, in this order: settings extraction (separator, encoding, column_types,
+      Add prepare_csv_frame(file_path, processing_config_dict, *, loader) returning the typed
+      result. It owns, in this order: settings extraction (separator, encoding, column_types,
       decimal_separator, date_format, renames, required_columns, computed_fields),
-      CSVLoader.load_csv through asyncio.to_thread with the configured max_file_size,
-      decimal-separator replacement, declared column-type casting (including the
-      absent-column warning and the per-column cast warning), renames, DataValidator
-      construction and validate, computed fields, ProcessingConfig construction with the
-      None-dropping coercion plus _validate_processing_config, apply_transformations,
-      calculate_aggregations, and the post-aggregation limit. It raises the typed
-      preparation error instead of writing status, and returns no frame on failure.
+      loader.load_csv through asyncio.to_thread with the configured max_file_size,
+      decimal-separator replacement, declared column-type casting (absent-column failure and
+      per-column cast failure, both typed per plan 05), renames, DataValidator construction
+      and validate, computed fields, ProcessingConfig construction with the None-dropping
+      coercion plus _validate_processing_config, apply_transformations (no sort_by),
+      conditional calculate_aggregations, and the post-aggregation limit. A validation
+      failure raises CsvValidationFailure(code=VALIDATION_ERROR, detail=<composed message>);
+      it never writes status and returns no frame on failure.
   - action: move_symbols
     description: >
       Move _validate_processing_config and _apply_post_aggregation_limit into the new
-      preparation module and import them back into data_worker by name (re-export). This
-      keeps the direction one-way (data_worker -> csv_preparation) and preserves the existing
-      test imports of data_worker._validate_processing_config. Do not duplicate either
-      helper and do not import data_worker from csv_preparation.
+      preparation module and import them back into data_worker by name (re-export with the
+      package's noqa convention if needed). This keeps the direction one-way
+      (data_worker -> csv_preparation) and preserves the existing test imports of
+      data_worker._validate_processing_config. Do not duplicate either helper and do not
+      import data_worker from csv_preparation.
   - action: refactor
     description: >
-      In the transaction body, call the preparation unit at the same position it occupies
-      today, then continue with the payload build, _store_aggregates, the filter rebuild,
-      the terminal status and the return value. Catch the preparation error, write the
-      FAILED row with the same message and VALIDATION_ERROR code, then raise ValueError
-      with the same text, so the failure classification and the stored message are
-      unchanged. Do not reorder any write relative to the commit.
+      In the transaction body, build the loader where it is built today and call the
+      preparation unit at the same position, then continue with the payload build,
+      _store_aggregates, the filter rebuild, the terminal status and the return value. Catch
+      ONLY CsvValidationFailure, write the pre-existing FAILED row with message=exc.detail
+      and error_code=VALIDATION_ERROR.value in the same session/arguments, then bare-raise
+      the SAME exception so plan 05's typed code and detail survive. Every other exception
+      passes through untouched. Do not reorder any write relative to the commit.
   - action: add_tests
     description: >
       Add focused tests for prepare_csv_frame: a known CSV produces the expected columns,
-      dtypes, warnings and ordering; a validation failure raises the typed error with the
-      composed message and touches no session; column_types naming an absent column warns
-      and continues; present-None required_columns still loads. Keep the existing
-      end-to-end worker tests as the parity gate.
+      dtypes, warnings and ordering; a validation failure raises CsvValidationFailure with
+      code VALIDATION_ERROR and the composed detail and touches no session; column_types
+      naming an absent column is a hard typed failure (plan 05 DP-208, not the old warning);
+      present-None required_columns still loads; computed fields and the post-aggregation
+      limit keep their position. Keep the existing end-to-end worker tests as the parity
+      gate.
+  - action: update_tests
+    description: >
+      tests/test_documented_processing_examples.py scans data_worker.py as a text blob for
+      settings keys and config.<field> reads. After the move it must scan the worker pipeline
+      (data_worker.py plus csv_preparation.py). This is the only deliberate test edit; its
+      intent (documented settings are read) is preserved and named in the commit body.
 constraints:
   - preparation is pure with respect to persistence: no session parameter, no commit, no
-    status write, no unlink, no logging of a durable message
+    status write, no unlink, no durable-message logging
   - preserve the accepted-artefact rule and every unlink edge exactly as documented in the
     worker docstring
-  - plan 05 owns transaction and failure semantics; this block changes structure only
+  - plan 05 typed classification travels unchanged: never convert a typed failure to
+    ValueError and never key a write on a code (the cast/config/loader arms share codes and
+    never wrote pre-raise); catch only CsvValidationFailure
+  - untyped pydantic.ValidationError from ProcessingConfig must stay untyped (its mapping is
+    plan 05's)
+  - preserve the get_config patch seam by constructing the loader in orchestration
   - plan 06 owns artifact lifecycle; the deletion sites must not move relative to the
     commit
+  - legacy delivery claims, the claim-refusal early return, DP-212 append resolution and
+    the accepted-artifact docstring stay in orchestration
   - import direction is one-way; re-export preserves the existing test imports
   - _store_aggregates is untouched (B08 owns it)
 out_of_scope:
@@ -1930,21 +1930,24 @@ acceptance_criteria:
   - a known CSV yields identical frame shape, warnings, aggregates and response payload
     before and after extraction
   - existing worker and artifact tests cover success, rollback, terminal classifications
-    and commit-before-delete without edits
+    and commit-before-delete without edits (except the documented examples scan)
+  - an invalid processing config still yields the same typed AppException, the same
+    validation_error row and the same detail through the orchestrator
   - preparation performs no database write and no unlink
   - no import cycle exists and data_worker still exposes both moved helper names
-revalidation_required_after_unblock:
-  - plan 05 typed worker errors merged
-  - plan 06 artifact lifecycle merged
-  - tests/test_data_worker.py, tests/test_file_cleanup.py, tests/test_validation_warning_logging.py, tests/test_e2e_upload.py, tests/test_upload_api.py, tests/test_data_transformations.py all green
+unblock_evidence:
+  - plans 05, 06 and 10 landed on feat/react; sync merge 98fa0129 integrated 6f0a6b78
+  - full suite green on the synced tree: 4565 passed, exit 0
 tests_to_run:
   container:
-    - .\Makefile.ps1 test-select tests/test_data_worker.py tests/test_file_cleanup.py tests/test_validation_warning_logging.py -q
-    - .\Makefile.ps1 test-select tests/test_e2e_upload.py tests/test_upload_api.py tests/test_data_transformations.py -q
+    - .\Makefile.ps1 test-select tests/test_data_worker.py tests/test_file_cleanup.py tests/test_validation_warning_logging.py tests/test_processing_config_boundary.py -q
+    - .\Makefile.ps1 test-select tests/test_e2e_upload.py tests/test_upload_api.py tests/test_data_transformations.py tests/test_aggregated_read_path.py -q
+    - .\Makefile.ps1 test-select tests/test_processing_logs.py tests/test_legacy_delivery_claim.py tests/test_upload_error_classification.py tests/test_data_csv_loader.py tests/test_package_data_boundaries.py tests/test_documented_processing_examples.py -q
+  baseline: 508 collected / 505 passed / 1 skipped across the 14 parity modules on the synced tree
 verification:
-  - .\Makefile.ps1 test-select tests/test_aggregated_read_path.py -q
   - .\Makefile.ps1 typecheck
   - .\Makefile.ps1 lint
+  - .\Makefile.ps1 test-all
 ```
 
 Evidence for §F: before/after aggregates and payload for one named CSV fixture (same
@@ -1953,12 +1956,13 @@ values), plus the unchanged test counts for `tests/test_data_worker.py`,
 `tests/test_e2e_upload.py`, `tests/test_upload_api.py` and
 `tests/test_data_transformations.py`.
 
-Status: **BLOCKED**. Do not execute in this batch. The block stays in the plan so the
-extraction is not lost and the post-merge implementor inherits the design decisions above.
+Status: **DONE** after the feat/react sync. Commits: b28190f1 (extraction),
+f44766f7 (mechanical format), b90230fd (doc references + regenerated contracts). Parity:
+14 modules 508/505/1; test-all 4575 passed, 86.64%, exit 0.
 
-Commit (once unblocked): `refactor(worker): extract typed CSV preparation from the transaction body`
-Staging (once unblocked): the new module, `src/mkobi/workers/data_worker.py`, the
-new/updated worker tests.
+Commit: `refactor(worker): extract typed CSV preparation from the transaction body`
+Staging: `src/mkobi/workers/csv_preparation.py`, `src/mkobi/workers/data_worker.py`,
+`tests/test_csv_preparation.py`, `tests/test_documented_processing_examples.py`.
 
 ---
 
@@ -2097,9 +2101,8 @@ changes:
 constraints:
   - one mechanical commit; it must land after every executable behaviour edit (this is the
     last executable code block before documentation)
-  - B15 (QLT-008) is blocked on plans 05/06 and is not a dependency of this commit; when it
-    unblocks it lands as its own behaviour commit and, if it needs reformatting, the format
-    step is re-run rather than the sweep being reopened
+  - B15 (QLT-008) landed after the feat/react sync as its own behaviour commits; the sync
+    re-ran the format step (925e3981) rather than reopening this sweep
   - do not reformat `.ai/tools` (outside the gate path set) and do not add a new path
   - do not change line-length, quote style, indent style, magic trailing comma or preview
   - `tests/*` E731 and the db-models F821/E402 per-file ignores stay
@@ -2143,12 +2146,11 @@ priority: medium
 status: pending
 source_reference: .ai/plans/postaudit/quality-verification/09-test-coverage-remediation-plan.md
 source_section: TST-005 — testing guide inventory (with the documentation debt from B05..B17)
-depends_on: [B01, B02, B03, B04, B05, B06, B07, B08, B09, B10, B11, B12, B13, B14, B16, B17]
+depends_on: [B01, B02, B03, B04, B05, B06, B07, B08, B09, B10, B11, B12, B13, B14, B15, B16, B17]
 depends_on_note: >
-  B15 (QLT-008) is BLOCKED on plans 05 and 06 and is not an executable dependency of this
-  commit. The docs commit describes the worker extraction as pending upstream work and does
-  not claim it landed; if B15 unblocks later, its documentation is a follow-up edit, not a
-  condition of this commit.
+  B15 (QLT-008) is an executable dependency: it landed after the feat/react sync and its
+  references/contracts were updated in b90230fd. The first-pass docs commit described the
+  extraction as pending; that text is superseded by the post-sync follow-up.
 description: >
   Every behaviour this plan changed is documented in two SSOT documents plus the dashboard
   API page. Update them in one docs commit written by a docs specialist, preserving the
@@ -2393,24 +2395,27 @@ Decisions:
    are added, not updated: `tests/test_pydantic_models.py` (model matrix) and
    `tests/test_dashboards_api.py` (route-level explicit-null/omitted-name/legacy-row cases).
 
-### D.5 QLT-008 extraction boundary (BLOCKED — design recorded for post-merge execution)
+### D.5 QLT-008 extraction boundary (UNBLOCKED by the feat/react sync)
 
-Status: blocked on plan 05 (typed worker errors) and plan 06 (artifact lifecycle). The design
-below is the decision set the post-merge implementor inherits; nothing here is executed in
-this batch.
+Status: unblocked. Plans 05 (typed worker errors), 06 (artifact lifecycle) and 10
+(PG18/PG19 parity) landed on `feat/react` and were integrated by merge `98fa0129`
+(feat/react tip `6f0a6b78`). The design below is the post-merge decision set.
 
 Decision: a new focus module `src/mkobi/workers/csv_preparation.py` exports one typed
-result (`frame`, `validation`, `validation_summary`) and one preparation function that
-performs settings extraction, loading, decimal-separator replacement, casting, renaming,
+result (`frame`, `validation`, `validation_summary`) and one async preparation function that
+performs settings extraction, loading (through an injected `CSVLoader` built in orchestration,
+preserving the `get_config` patch seam), decimal-separator replacement, casting, renaming,
 validation, computed fields, `ProcessingConfig` construction with the None-dropping
 coercion, `_validate_processing_config`, transformations, aggregations and the
 post-aggregation limit.
 
 The preparation unit is persistence-free: no session, no commit, no status write, no unlink.
-A validation failure raises a `ValueError` subclass carrying the composed message; the
-orchestration catches it, writes the FAILED row with the same message and
-`VALIDATION_ERROR`, then raises `ValueError` with the same text, so the stored message, the
-exception text and the substring classifier's verdict are unchanged.
+A validation failure raises `CsvValidationFailure(AppException)` with
+`code=VALIDATION_ERROR` and `detail=<composed message>`; orchestration catches only that
+type, writes the pre-existing FAILED row with the same detail and code, then bare-raises the
+same exception. Plan 05's type-first classifier therefore sees the same code and detail;
+no `ValueError` re-wrap and no text matching are used. Every other exception passes through
+untouched (including an untyped `pydantic.ValidationError`, whose mapping belongs to plan 05).
 
 Import direction: `_validate_processing_config` and `_apply_post_aggregation_limit` move into
 the preparation module and are re-exported by name from `data_worker`, so
@@ -2418,15 +2423,19 @@ the preparation module and are re-exported by name from `data_worker`, so
 and `data_worker -> csv_preparation` stays one-way (no cycle).
 
 Everything else stays: both commits and the PROCESSING transition, `_store_aggregates` (which
-B08 owns and B15 does not edit), the filter rebuild, COMPLETED, failure handling, unlink
-ordering and every deletion site, plus the preview payload built from the prepared frame.
+B08 owns and B15 does not edit, including the DP-212 append measure resolution), the filter
+rebuild, COMPLETED, failure handling, legacy-delivery claims and the claim-refusal early
+return, unlink ordering and every deletion site, the accepted-artifact docstring, plus the
+preview payload built from the prepared frame.
 
-Behaviour parity is proven by `tests/test_data_worker.py` (success, present-None settings,
-dtype matrix, computed fields, post-aggregation limit, aggregations, stored-row figure),
-`tests/test_file_cleanup.py` (commit-before-delete, rollback, terminal removal),
-`tests/test_validation_warning_logging.py`, `tests/test_e2e_upload.py`,
-`tests/test_upload_api.py` and `tests/test_data_transformations.py`, plus the new focused
-preparation tests and the recorded before/after payload comparison.
+Behaviour parity is proven by 14 modules (508 collected / 505 passed / 1 skipped on the
+synced tree): `test_data_worker`, `test_file_cleanup`, `test_validation_warning_logging`,
+`test_processing_config_boundary`, `test_e2e_upload`, `test_upload_api`,
+`test_data_transformations`, `test_aggregated_read_path`, `test_processing_logs`,
+`test_legacy_delivery_claim`, `test_upload_error_classification`, `test_data_csv_loader`,
+`test_package_data_boundaries`, `test_documented_processing_examples`. The last module scans
+the worker pipeline text and is the single deliberate edit: it must include the new module so
+the documented-settings intent survives the move.
 
 ### D.6 QLT-005 role validation
 
@@ -2470,9 +2479,9 @@ is documented in the dashboard API page (B18) because no release-notes artifact 
 | R7 | Windows CI cost / reliability | new required Windows job | 25-minute timeout; a local equivalence run is recorded first; the job fails fast on a missing pwsh/git; the POSIX-recorder port is documented as the fallback rather than the default. | B07 |
 | R8 | Windows path length blocks git worktrees | `test_makefile_worktree_isolation` on the runner | Contingency: a job-step `git config --system core.longpaths true`; applied only if the runner actually fails. | B07 |
 | R9 | Docker image build needed for contract regeneration | DTO changes in B09/B10/B11 | Build `test-app` once per session, run the documented export command, then the host generate/check steps; all three bumps record the same sequence. | B09–B11 |
-| R10 | `data_worker` extraction changes behaviour | 269-line body reshaped | **Not executed in this batch**: B15 is blocked on plans 05/06 per the integration order. The design (persistence-free preparation, one-way import via re-export, and the six parity gates) is recorded for the post-merge implementor. | B15 (blocked) |
-| R11 | QLT-009 acceptance cannot be met | plan 05 absent | Acceptance recorded as gated in §F with the `validation_error` evidence produced today; the plan never claims the typed classifier exists. | B08 |
-| R12 | TST-003 PG18/PG19 acceptance cannot be met | plan 10 absent | Delivered as documentation plus smoke; PG18 **and** PG19 parity recorded as gated to plan 10. No pin or image change, no new lane. | B06 |
+| R10 | `data_worker` extraction changes behaviour | 269-line body reshaped | **Resolved after the feat/react sync**: B15 landed with a persistence-free preparation unit, typed `CsvValidationFailure` preservation, one-way import via re-export, and 14 parity modules; test-all 4575 passed. | B15 (done) |
+| R11 | QLT-009 acceptance cannot be met | plan 05 absent | **Closed**: plan 05 landed and the durable-row test (ee682b4e) proves VALIDATION_ERROR plus the resolver detail through a real worker run. | B08 + ee682b4e |
+| R12 | TST-003 PG18/PG19 acceptance cannot be met | plan 10 absent | **Closed**: plan 10 landed the `ci-postgresql18-parity` lane, parity compose, and pins; the paired run reproduced PG18 180006 / PG19 190000 at the same alembic head with a clean teardown. | B06 + plan 10 |
 | R13 | Testing guide exceeds the 1,000-line hard split and is parsed by installed-release tests | B18 edits it | Update in place, add no `bash` fence containing the release module and `docker run`, record the pre-existing length violation as doc debt, and run the installed-release contract module as a gate. | B18 |
 | R14 | Contract drift after a DTO bump | forgetting one of the two projections | The regeneration order is mandatory and includes both `config-check --offline` (which compares the Python projection) and `npm --prefix frontend run check`; the container fixture assertion also guards the expected export set. | B09–B11 |
 | R15 | Cross-plan edit collision | plans 12/13/16 land in the same files | Rebase before editing, touch only the symbols named in the brief, re-run projections and record the rebase. | B09, B10, B14 |
@@ -2495,16 +2504,16 @@ the recorded command outputs in the block's notes.
 | B03 | TST-001 | done | f440c15f | host 30 passed; container 50+53+25 passed; fake semantics 15 tests | shared fake, no production change |
 | B04 | TST-004 | done | 3650a39f | 375 + 62 container tests; 18 staging tests; own root removed, siblings survive | guard + visible log |
 | B05 | TST-002 | done | 63208e1f | test-all 3869 passed 85.55%; test 3869 passed 85.56%; partial floor 24.78% fails; opt-in passes | single config authority |
-| B06 | TST-003 (partial) | done | d0a22677 | focused smoke passed; test-all collected+passed smoke; floor 85.55% | pre-existing batch-recovery timing flake in 2 full runs; PG18 and PG19 gated → plan 10 |
+| B06 | TST-003 (partial) | done | d0a22677 | focused smoke passed; test-all collected+passed smoke; floor 85.55% | pre-existing batch-recovery flake; PG18/PG19 CLOSED by plan 10 + parity run |
 | B07 | TST-008 (+ VAL-09-001 evidence) | done | 5fe16e11 | Windows job; local 84/84 executed 0 skipped; YAML parsed; negative proof exit 1 | per-module split 14/24/31/15; ruleset action pending (external) |
-| B08 | QLT-009 (partial) | done | 92000fb1 | 40 + 8 + 109 tests; typecheck/lint green; invalid agg → VALIDATION_ERROR + validation_error | typed classification gated → plan 05 |
+| B08 | QLT-009 (partial) | done | 92000fb1, ee682b4e | 40 + 8 + 109 tests; invalid agg → VALIDATION_ERROR + validation_error; durable-row proof | typed classification CLOSED by plan 05 landing + ee682b4e |
 | B09 | QLT-001 | done | c754cdb3 | 50 model; 102 frontend; 379+23 container; projections agree; offline+check clean | shared annotation; explicit null refused; lenient edit form |
 | B10 | EXT-015 / VAL-07-006 | done | 810e3e67 | 79+55 tests; 422 field naming; additionalProperties asserted; contracts clean | 6 envelopes strict incl UserCreateRequest; producers clean |
 | B11 | QLT-012 | done | 6e100d62 | 71 tests; enum-derived examples; offline+check clean; no avg/success status | 3 TypedDicts removed |
 | B12 | QLT-006 | done | 175a450d | 19 host + 377 container; 4 negative proofs; offline clean 8 checks | pure-Python guard; includes the `test-app` frontend mount |
 | B13 | QLT-004 + QLT-010 | done | bc9e5cba | mypy clean 152 files host+container; negative proof exit 1; 46 tests | both overrides removed; TYPE_CHECKING refs |
 | B14 | QLT-005 + QLT-011 | done | 63ecd107 | 24 host + 97 + 34 container; lint/typecheck green; no dead refs | validate_user_role; plan-12 rebase: file had no plan-12 work |
-| B15 | QLT-008 | **blocked** | — | — | blocked_by plan 05 (typed worker errors) + plan 06 (artifact lifecycle); not executed in this batch |
+| B15 | QLT-008 | done | b28190f1, f44766f7, b90230fd | 14 parity modules 508/505/1; test-all 4575 passed 86.64%; typed codes unchanged; 9 preparation tests | executed after the feat/react sync; docs refs + contracts regenerated |
 | B16 | QLT-007 | done | 6a9c0ffd | check pass lists fe-build; negative proof fails check; 1976 fe tests | aggregate gate includes production build |
 | B17 | QLT-002 + QLT-003 | done | 21d18cb6 | 303 files (124 src / 172 tests / 5 alembic + 2 intent); final gate green; AST+string parity | import/format only; negative proofs for I001 and format |
 | B18 | TST-005 + doc debt | done | 1f21f06c | inventory 160 (103/55/1/1); 280 installed-release + 5 filter tests; docs updated | testing.md length pre-existing debt; follow-up fixes F1–F4 below |
@@ -2517,6 +2526,16 @@ Follow-up fixes found during final validation (each a scoped commit):
 | F2 | B16 added `Invoke-FeBuild`; the aggregate-composition contract still pinned five gates | 3237f103 | exact six-gate assertion; host 357 passed, container 358 passed |
 | F3 | B18 left the obsolete "run npm build separately" workaround in the testing guide | 7bb4ddd3 | check now documents lint, typecheck, fe-lint, fe-test, fe-build, migration-check; installed-release 280 passed |
 | F4 | B17 formatter wrapped the oracle's vocabulary imports; a source-text assertion failed (final-validation BLK-1) | 0f85e797 | structural ast exact-set assertion; oracle 34 passed; full `test-all` 3891 passed, 85.52%, exit 0 |
+
+Post-sync integration and unblocked work (feat/react tip `6f0a6b78`; plans 05/06/10):
+
+| Work | Commit(s) | Evidence |
+| --- | --- | --- |
+| Sync merge of feat/react | 98fa0129 (merge), 925e3981 (formatter reapply), 785e0788, 8f85ed39 (merge repairs) | 58 conflicting files resolved; 10 dropped imports repaired; typed worker mapping, raw metric_agg, role validator, SPA guard, strict envelopes, coverage/format gates verified; full suite 4565 passed at 8f85ed39 |
+| B15 extraction on the typed worker | b28190f1, f44766f7 | preparation persistence-free; CsvValidationFailure(VALIDATION_ERROR/detail) only-arm catch + bare raise; loader injection; helpers re-exported; unlink/legacy/DP-212 untouched; parity 508/505/1; test-all 4575 passed 86.64% |
+| QLT-009 durable classification | ee682b4e | real worker run; durable row FAILED, error_code VALIDATION_ERROR ≠ PROCESSING_FAILED, resolver detail; negative proof on the old fallback returns PROCESSING_FAILED |
+| B15 doc references + regenerated contracts | b90230fd | `csv_preparation.py::prepare_csv_frame` referenced from models/types.py and transformations.py; OpenAPI/TS regenerated |
+| TST-003 closure evidence | feat/react 1639b4f9 (plan 10) | `ci-postgresql18-parity` + `docker-compose.parity.yml`; PG18 180006/100/3/head 000000000008; PG19 190000/100/head 000000000008; asyncpg 0.32.0; clean teardown |
 
 Final validation evidence (`§I`, validator verdict **PASS-WITH-NOTES**):
 
@@ -2538,26 +2557,43 @@ environment: python 3.13.14 | ruff 0.15.17 | mypy 2.1.0 | node 24.15.0 | pwsh 7 
 scope note: container for suite-wide claims; host for pure modules
 ```
 
-B15 re-validation requirement (record exactly this when the block is unblocked):
+Post-sync final validation evidence (validator verdict **PASS-WITH-NOTES**, no blocking
+findings; HEAD b90230fd):
+
+```
+test-all: 4575 passed, 132 skipped, 1 deselected, 86.64% vs fail_under 65, exit 0 (28:44)
+check: lint (370 formatted), typecheck (158 files), fe-lint/fe-test (1999), fe-build,
+       migration-check clean, exit 0
+config-check --offline: clean, 8 checks incl. spa-route-segments (6 segments)
+config-check --contracts: OpenAPI export + TS projection current
+worker modules (test_data_worker + test_processing_config_boundary): 141 passed, 1 skipped
+filter integration: 5 passed; host split (offline or route_parity): 18 passed
+frontend contract: both generated modules current
+host-only libmagic limitation: 6 CORS-guard cases fail on the host and pass in the container
+```
+
+B15 completion record (previously blocked; executed after the feat/react sync):
 
 ```
 block: B15 (QLT-008)
-unblock condition: plan 05 typed worker errors merged AND plan 06 artifact lifecycle merged
-on the integrated branch
-re-validation: rebase; re-run .\Makefile.ps1 test-select tests/test_data_worker.py
-  tests/test_file_cleanup.py tests/test_validation_warning_logging.py -q, then
-  .\Makefile.ps1 test-select tests/test_e2e_upload.py tests/test_upload_api.py
-  tests/test_data_transformations.py -q, then .\Makefile.ps1 test-select
-  tests/test_aggregated_read_path.py -q, then typecheck + lint + test-all
-owner: plan 05 / plan 06 integration owner (then this worktree)
+unblock evidence: plans 05, 06 and 10 landed on feat/react; sync merge 98fa0129
+  integrated feat/react tip 6f0a6b78
+delivered: b28190f1 (typed CSV preparation), f44766f7 (mechanical format),
+  b90230fd (doc references + regenerated contracts)
+re-validation: 14 parity modules 508 collected / 505 passed / 1 skipped;
+  test-all 4575 passed, 132 skipped, 86.64% vs floor 65, exit 0; check,
+  config-check --offline and --contracts clean
+typed-code proof: CsvValidationFailure(VALIDATION_ERROR, resolver detail) is written
+  to the durable FAILED row unchanged; only that type is caught; pydantic
+  ValidationError passes through untyped
 ```
 
 External prerequisites (not solvable in the repository):
 
 | Prerequisite | Owner | Record |
 | --- | --- | --- |
-| `ci-host-contracts` marked required | repository ruleset / branch protection | state "done" or "pending" here after B07 merges |
-| `test-app` image built for this worktree | executor | `docker compose -p mkobi-test -f docker/docker-compose.test.yml build test-app` before the first contract regeneration |
+| `ci-host-contracts` marked required | repository ruleset / branch protection | pending; include `ci-postgresql18-parity` in the same ruleset decision |
+| `test-app` image built for this worktree | executor | done for this worktree (used for every contract regeneration) |
 
 Evidence format per entry (append under the table or in the notes column):
 
@@ -2568,14 +2604,14 @@ environment: python <x.y.z> | ruff <x.y.z> | mypy <x.y.z> | node <x.y.z> | pwsh 
 scope note: host | container
 ```
 
-Gated / blocked acceptance ledger (must stay visible until the owning plan lands):
+Gated / blocked acceptance ledger (closed by the feat/react sync and the follow-up work):
 
-| Finding | Acceptance clause | Status | Owning plan |
+| Finding | Acceptance clause | Status | Evidence / owner |
 | --- | --- | --- | --- |
-| QLT-009 | "An invalid stored metric aggregation receives the typed classification defined by plan 05" | GATED | plan 05 (DP-209 / DP-212) |
-| QLT-008 | "A known CSV yields identical aggregation and payload results before and after extraction" and the whole extraction | **BLOCKED** | plan 05 (typed worker errors) + plan 06 (artifact lifecycle); block B15 |
-| TST-003 | PG18 **and** PG19 paired compatibility parity, image/driver pin decisions, and the native crash mechanism | GATED | plan 10 |
-| VAL-09-001 | pasted execution fences in the phase report | EVIDENCE SUPPLIED by B07; report owner copies it | report owner |
+| QLT-009 | "An invalid stored metric aggregation receives the typed classification defined by plan 05" | **CLOSED** | ee682b4e: real worker run + durable FAILED row with error_code VALIDATION_ERROR (not PROCESSING_FAILED) and the resolver detail; negative proof on the old fallback returns PROCESSING_FAILED |
+| QLT-008 | "A known CSV yields identical aggregation and payload results before and after extraction" and the whole extraction | **CLOSED** | b28190f1 + f44766f7 + b90230fd: extraction with prepersistence-free preparation, typed codes unchanged, 14 parity modules 508/505/1, test-all 4575 passed |
+| TST-003 | PG18 **and** PG19 paired compatibility parity, image/driver pin decisions, and the native crash mechanism | **CLOSED** | plan 10 landed: 1639b4f9 `ci-postgresql18-parity` + `docker-compose.parity.yml`; local parity PG18 180006 / PG19 190000 at alembic head 000000000008; asyncpg 0.32.0; clean teardown |
+| VAL-09-001 | pasted execution fences in the phase report | EVIDENCE SUPPLIED by B07 | report owner copies the 84/84 host-lane run |
 
 Doc-debt ledger (deliberately not closed here):
 
@@ -2584,7 +2620,11 @@ Doc-debt ledger (deliberately not closed here):
 | `docs/06-backend/testing.md` above the 1,000-line hard split (2,087 lines) | pre-existing; splitting would disturb the installed-release contract and is out of scope | documentation owner |
 | Pre-existing load-sensitive `tests/dashboard_packages/test_batch_recovery.py` timeout off-by-one | reproduces only under full-suite load; passes 24/24 in isolation; unrelated to this batch | dashboard-packages owner |
 | Accumulated empty `mkobi_test_uploads_*` roots from killed runs | this run's root is now removed; historical roots need scoped manual recovery (no reliable liveness signal) | harness owner |
-| `ci-host-contracts` marked required | repository ruleset / branch-protection action outside the workflow file | repository owner |
+| `ci-host-contracts` marked required | repository ruleset / branch-protection action outside the workflow file; include `ci-postgresql18-parity` in the same decision | repository owner |
+| feat/react advanced by docs-only `a9fd9075` after the sync (finish command/guide) | docs/tooling only; no acceptance impact; a follow-up sync is trivial | integration owner |
+| Stale test docstring `tests/test_data_transformations.py` naming `data_worker._run_with_transaction` as the post-aggregation limit site | the limit now lives in `csv_preparation.py::prepare_csv_frame`; cosmetic docstring only | worker owner |
+| Host `libmagic` absence fails the six `TestCreateAppCorsGuard` cases on the host | container is the authority and passes them; documented host limitation | harness owner |
+| Advisories: worker imports `aggregation_service._resolve_metric_agg` (plan 05 DP-212); no test pins the untyped `pydantic.ValidationError` pass-through arm; `CsvPreparationResult.validation` is currently unused in production | plan 05 owns the resolver; parity arms are covered indirectly | plan 05 / worker owner |
 | mypy scope, formatter and coverage-floor documentation | CLOSED by B18 | B18 |
 | unknown-key rejection and name policy announcement | CLOSED by B18 (dashboard API page; no release-notes artifact exists) | B18 |
 
@@ -2609,10 +2649,16 @@ Signed findings (validator appends; do not sign a block whose gates were not re-
 [x] B17 verified — 303 files, AST/string parity, final gate green — pass (21d18cb6)
 [x] B18 verified — inventory 160, installed-release 280, filter 5 — pass (1f21f06c)
 [x] F1–F4 verified — focused proofs green; full test-all 3891 passed, 85.52%, exit 0 — pass (f4e8c2f7, 3237f103, 7bb4ddd3, 0f85e797)
-[ ] B15 NOT SIGNED — status blocked on plans 05/06; no commit exists to verify
+[x] Sync merge verified — feat/react tip 6f0a6b78; parents ab218c26 + 6f0a6b78; 10 dropped imports repaired; formatter reapply AST-identical; full suite 4565 passed — pass (98fa0129, 925e3981, 785e0788, 8f85ed39)
+[x] B15 verified — persistence-free typed preparation, only CsvValidationFailure caught with the unchanged pre-raise write and bare raise, helpers re-exported, unlink/legacy/DP-212 untouched, 14 parity modules 508/505/1, test-all 4575 passed 86.64% — pass (b28190f1, f44766f7, b90230fd)
+[x] QLT-009 verified — real worker run + durable row with VALIDATION_ERROR and the resolver detail; negative proof on the old fallback returns PROCESSING_FAILED — CLOSED (ee682b4e)
+[x] TST-003 verified — plan 10 lane and pins; PG18 180006 / PG19 190000 at alembic head 000000000008; clean teardown — CLOSED (plan 10, 1639b4f9)
 [x] Final validation (all blocks, §I) — test-all, check, config-check --offline,
     config-check --contracts, filter integration module, host set, frontend check —
-    verdict: PASS-WITH-NOTES (independent validator)
+    verdict: PASS-WITH-NOTES (first pass)
+[x] Post-sync final validation — test-all 4575 passed 86.64%, check, offline, contracts,
+    worker modules 141/1, filter integration 5, host split 18, frontend check — verdict:
+    PASS-WITH-NOTES (independent validator; no blocking findings, ledger text only)
 ```
 
 ---
@@ -2642,23 +2688,22 @@ Signed findings (validator appends; do not sign a block whose gates were not re-
    the fixture lists exist in one shape.
 6. **Atomic type gate (B13), then role validation (B14).** mypy is independent but cheap to
    park between two contract blocks; role validation is independent and needs a plan-12
-   rebase. **The batch intentionally stops before QLT-008 (B15).** The post-audit integration
-   order states "Plan 05's typed worker errors precede 08's worker refactor", and plan 08
-   step 6 says "After worker lifecycle changes land". Plans 05 and 06 are not on this
-   baseline, so B15 cannot be executed honestly: doing it now would reshape the exact
-   transaction body those plans own, then force a second reshape after they merge. B15 stays
-   in the plan as a **blocked** block with its design, import direction and six parity gates
-   recorded for the post-merge implementor, and QLT-008's acceptance is added to the
-   blocked/gated ledger rather than claimed.
+   rebase. **B15 was deferred in the first pass** because plans 05/06 were absent: reshaping
+   the transaction body before those plans landed would have forced a second reshape. After
+   they landed on feat/react, the sync merge (98fa0129) brought them in and B15 was executed
+   with the updated typed design (b28190f1, f44766f7, b90230fd): persistence-free
+   preparation, `CsvValidationFailure` with plan 05's code/detail, one-way import via
+   re-export, and 14 parity modules.
 7. **Frontend build gate (B16), then the mechanical sweep last (B17).** B17 depends on B16
-   only, because the blocked extraction no longer precedes it; the formatting commit must be
-   the final executable code change so it cannot collide with a behaviour diff.
-8. **Documentation last (B18), one commit, docs specialist.** It can only be truthful once
-   the host lane executes, the coverage behaviour is final, the fixtures are stable and the
-   DTO policy is published. It depends on every executable block and describes the worker
-   extraction as pending upstream work, never as landed. Holding every doc edit to this
-   commit also honours the "do not update for cosmetic commentary" rule and keeps the debt
-   ledger honest.
+   only; the formatting commit was the last mechanical change of the first pass, and the
+   feat/react sync re-applied the formatter in 925e3981 so the merged tree stays formatted
+   without rewriting the original sweep.
+8. **Documentation last (B18), one commit, docs specialist.** It could only be truthful once
+   the host lane executed, the coverage behaviour was final, the fixtures were stable and the
+   DTO policy was published. The first-pass docs described the worker extraction as upstream
+   work; after the sync, B15's own references and regenerated contracts landed in b90230fd.
+   Holding every doc edit to one commit honours the "no cosmetic commentary" rule and keeps
+   the debt ledger honest.
 9. **Final validation (§I) after B18.** One sweep re-runs the full gates and the filter
    extension point so the batch closes on evidence, not on per-block green runs alone.
 
@@ -2706,8 +2751,8 @@ block: no commit, no source change. Run it with the batch fully merged on the br
    Docker: `tests/test_time_utils.py`, `tests/test_validators.py`, `tests/test_pydantic_models.py`,
    `tests/test_graph_service.py`, `tests/test_layout_service.py` (the `test-fast` set) plus
    `tests/core/test_temp_password_store.py` and the new fake-semantics module.
-7. Confirm the working tree is clean, the execution log has every row (B15 recorded as
-   blocked, not done), and the gated/blocked ledger matches what was actually delivered.
+7. Confirm the working tree is clean, the execution log has every row (B15 done via the
+   feat/react sync), and the gated/blocked ledger matches what was actually delivered.
 
 Pass criteria: all seven steps succeed; a failure returns the offending block to rework
 rather than being recorded as a batch-level exception.
