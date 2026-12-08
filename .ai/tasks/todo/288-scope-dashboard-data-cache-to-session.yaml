@@ -1,0 +1,27 @@
+id: '288'
+title: Isolate dashboard and data caches by authenticated session
+executor: Dashboard and client implementer
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/postaudit/dashboard-chart-performance/13-client-tier-remediation-plan.md
+source_section: Client identity and dashboard query boundaries
+source_findings: [Q3-01]
+
+description: >-
+  Q3-01 blocks acceptance. Audit dashboard and data query keys against the
+  existing dashboard-detail authority key. A session transition must never
+  present a result from the previous authenticated session.
+
+execution:
+  - Reuse the existing client authority and session revision to scope protected dashboard and data queries, including list, aggregate, filter and managed queries.
+  - Align prefetch, invalidation and cache removal with the protected scopes and prevent old in-flight responses from populating the new session.
+  - Retain same-session cache reuse and normal refresh behavior.
+
+acceptance_criteria:
+  - Browser integration coverage with synthetic accounts confirms dashboard and data results belong to the current session after sign-out and sign-in.
+  - A late response from the previous session cannot update the new session's view or cache.
+  - Same-session refresh, cache reuse and mutation invalidation remain functional.

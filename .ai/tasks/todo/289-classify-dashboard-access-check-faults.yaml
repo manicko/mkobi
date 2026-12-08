@@ -1,0 +1,29 @@
+id: '289'
+title: Classify dashboard access check faults at the API boundary
+roadmap_milestone: IA-01
+executor: Identity and access implementer
+verification_owner: Codex
+type: implementation
+status: pending
+validate_gate: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/postaudit/identity-access/12-authorization-remediation-plan.md
+source_section: Access reporting and outage semantics
+source_findings: [Q1-02]
+
+description: >-
+  Q1-02 blocks acceptance. core/permissions.py currently returns False on an
+  unexpected exception, causing the dashboard access dependency to report 403.
+  Keep explicit permission decisions at the service boundary and let the API
+  classify operational failures through the central problem response.
+
+execution:
+  - Remove the catch-all false verdict in core/permissions.py and review direct callers as well as read, write and admin dependencies in api/deps.py.
+  - Map classified dependency availability failures to the existing service-unavailable response and let unexpected faults reach the central server-error handler.
+  - Update API response coverage and the access-control documentation.
+
+acceptance_criteria:
+  - Real grant refusals still return RFC 9457 403 PERMISSION_DENIED.
+  - A simulated dependency outage returns RFC 9457 503 and an unrelated unexpected fault returns the central 500.
+  - On either fault, the protected action does not run. Valid grants and the documented global-admin behavior continue to work.
