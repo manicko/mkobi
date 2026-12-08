@@ -193,6 +193,8 @@
 
 **D — Spectrum Clear** задаётся по умолчанию. Палитра меняет **только** `trace.marker.color`, цвет линии, цвет текста на барах при необходимости для контраста, экспортный стиль. Графики 1/2/4 используют **одно и то же** соответствие `entity_id → color_slot`, независимо от фильтра/ранга/года. Смена `brand ↔ advertiser` использует независимое стабильное отображение ID в слоты. Не связывать цвет с порядком после сортировки. `Others` — нейтральный серый.
 
+> **Qualifier (2026-12-08, register row `P14`):** for managed Theiss V2 charts this `entity_id → color_slot` mapping permits a neighbour-aware, prefix-stable series assignment with the reservations and overflow rule recorded in decision-register row `P14`; the requirement paragraph above is unchanged.
+
 | № основного слота | A Calm Blue | B Editorial | C Soft Spectrum | **D Spectrum Clear** | E Spectrum Deep |
 |---:|---|---|---|---|---|
 | 1 | `#4B89BF` | `#275B85` | `#387FC0` | `#236CB7` | `#1C5E9A` |

@@ -3,11 +3,45 @@ title: Apply Theiss profile-year selection without the main Apply button
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: blocked
+status: pending
 validate_gate: pending
 priority: high
 depends_on: ['301', '312']
-blocked_by: ['301', '312']
+unblocked:
+  date: '2026-12-08'
+  attributed: 'Tech lead; .ai/research/312-theiss-profile-year-request-lifecycle.md (go-with-changes); deps 301 done and 312 research complete'
+  handoff:
+    state_boundary: >-
+      Add one scoped commit to `useManagedV2DashboardControls` (`commitProfileYear`)
+      that promotes only the `profile_year` slot into `applied`, constructed from
+      `stateRef.current.applied` and never from `draft`, so the applied main filters
+      are preserved by construction; the year leaves the dirty diff and is written
+      through `writeManagedV2Selections`. `apply` stays the only path for every
+      other control, and the existing `applyValidity` prune clears the applied year
+      in the same update. Do not add a second year mechanism: `displayYear` stays
+      the first-load fallback.
+    civil_year: >-
+      Keep the existing civil-year transition and the existing prune cascade
+      unchanged, including the retained-year rule when a new main scope is applied
+      and the discard rule for already-applied years.
+    request_identity: >-
+      The unchanged query-key identity dispatches exactly one structure read with
+      the last applied main filters: no Apply click and no market read, because the
+      market key does not carry `profile_year`. Option pages stay keyed by the
+      draft; the commit may act while `optionStoreCurrent` is false for the year
+      slot only, and `applyAction.disabled` stays as-is for dirty main filters.
+    replacement_assertions: >-
+      Rewrite, do not delete, the four pinned assertions in
+      `ManagedDashboardView.test.tsx`: the year click case (one structure read, one
+      market read, no Apply), the structure-lease case, the renamed
+      "refreshes exactly one structure body and no market body" case, and the
+      dirty-main-filter case split from the retained-year Apply case.
+    fixture_cases: >-
+      Add the six focused cases: dirty main filters, rapid switch, scoped retry,
+      invalid or unobserved year, Discard keeps the committed year, and export
+      coherence across the structure refresh. `makeV2Response` must set the
+      structure `date_start`/`date_end` from the year and the request interval so
+      "year applied" is distinguishable from "interval intersected".
 source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
 source_section: '4. Apply profile-year switches immediately'
 source_findings: [THEISS-04]
@@ -45,9 +79,10 @@ changes:
   - >-
     Keep year-specific request changes confined to the structure scope.
     Use the existing generation and request identity protections when
-    accepting responses, retrying or capturing exports. Task 304 follows
-    this task for docs/07-frontend/pages.md. If task 306 is withdrawn,
-    the planner releases the file-ordering edge for the independent 304.
+    accepting responses, retrying or capturing exports. Tasks 304 and 305 are
+    withdrawn (plan 87 §9; .ai/research/303-theiss-partial-metric-coverage.md
+    §8), so no file-ordering edge to task 304 remains; this task owns the
+    docs/07-frontend/pages.md update for the profile-year behaviour.
 acceptance_criteria:
   - >-
     Selecting an available year immediately updates the year-dependent charts

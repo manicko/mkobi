@@ -7,7 +7,39 @@ status: blocked
 validate_gate: pending
 priority: high
 depends_on: ['302', '313']
-blocked_by: ['302', '313']
+blocked_by: ['302']
+handoff:
+  date: '2026-12-08'
+  attributed: 'Tech lead; .ai/research/313-theiss-weekly-label-geometry.md (go-with-changes); 313 complete, 302 outstanding'
+  note: >-
+    Adopted surfaces: wide 1838 px (65 dates promised) and narrow 390 px (7);
+    export surfaces reported separately (1600x650 PDF, 960x540 PNG, 1151 PDF pair
+    slot). Angle `tickangle: -90` on the weekly axis only, both typographies.
+    Rotated footprint `ceil(1.3 * axisPx)` (16 screen / 23 PDF, Plotly
+    `LINE_SPACING = 1.3`), `ROTATED_TICK_CLEARANCE_PX = 8`, and a weekly-only
+    bottom band of 92 px screen / 127 px PDF; `VERTICAL_LEGEND_BOTTOM_BAND_PX = 54`
+    stays for the other families. Pin the weekly category axis with
+    `xaxis.range = [-0.5, N - 0.5]` and `autorange: false`, because Plotly's
+    autorange pads the axis (~10% tighter drawn pitch). Capacity must use the
+    realised stride, not the average:
+    `stride = max(1, ceil((footprint + clearance) / (plotWidth / N)))`,
+    `capacity = min(N, floor((N - 1) / stride) + 1)`; the average formula
+    over-packs (66 labels overlap at a 1610 px plot). Keep two independent
+    budgets: axis capacity from the rotated footprint, totals on the existing
+    width budget via `totalStride` over the drawn ticks. Dates: `week_start`
+    primary, `isoWeekStartUtc` + `ddMmYyyyUtc` fallback in
+    `managedChartPlotValues.ts`, never `parseCivilDate`/`formatCivilDate` or
+    `effective_start`; pin `2026-W53 -> 28/12/2026` and a `TZ=America/New_York`
+    case. `tickvals` stay the ISO keys (order, join, `stackTotals`, prior line)
+    and `ticktext` becomes the date. Replace, do not delete, the pinned
+    `tickangle: 0` and the coupled width budget (the 168 history is that
+    unbudgeted auto-rotation was rejected, which the 168-repair total budget now
+    supplies); add the bars/hover/prior alignment half to
+    `ManagedChartRenderer.test.tsx`; rewrite the two-budget policy in
+    `docs/07-frontend/architecture.md`. Task 316 inherits the pixel proof and the
+    replay contract: fixtures `denseWeeks(130)` plus 6/12/52-week truncations, the
+    surface table, constants 16/23, 8, 92/127, promised counts 65/44/26/33/26/7 and
+    the `.ai/tmp/313_host` host replay.
 source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
 source_section: '6. Label the weekly axis with start dates'
 source_findings: [THEISS-06]

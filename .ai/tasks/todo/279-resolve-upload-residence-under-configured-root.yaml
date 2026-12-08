@@ -4,10 +4,24 @@ roadmap_milestone: PA-ING-06
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: pending
+status: blocked
 validate_gate: pending
 priority: high
 depends_on: ['270']
+blocked_by: ['283']
+blocker:
+  date: '2026-12-08'
+  attributed: 'Tech lead; .ai/tmp/audit-279.md'
+  note: >-
+    The helper is shipped and pinned, but it has no production consumer:
+    `services/file_cleanup.py` still builds its per-user base from
+    `platformdirs.user_cache_dir`, and the flat sweep globs `*.csv*`
+    non-recursively, so `<temp_dir>/users` is unreachable by every reclaimer until
+    task 283 re-points the sweep and the harness. 283 is itself blocked on plan 09
+    harness ownership (X-7); plan 11 PERF-205 (X-1) is satisfied. Consequence to
+    record, not fix here: an abandoned accepted upload under the new residence is
+    not reclaimed for that interval. The declared `depends_on: ['270']` is a B07
+    lane artifact (the file sets are disjoint) and may be relaxed.
 source_reference: .ai/plans/postaudit/ingestion-artifacts/06-file-artifacts-remediation-plan.md
 source_section: Step 1 — ART-201 residence, helper (block B15, .ai/plans/86-ingestion-artifacts-execution-plan.md)
 source_findings: [ART-201, TOPO-201]

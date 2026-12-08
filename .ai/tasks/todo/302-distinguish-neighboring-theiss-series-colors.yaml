@@ -3,11 +3,26 @@ title: Distinguish neighboring entity series in Theiss charts
 executor: DeepSeek V4.1 Flash
 verification_owner: Codex
 type: implementation
-status: blocked
+status: pending
 validate_gate: pending
 priority: high
 depends_on: ['311']
-blocked_by: ['311']
+unblocked:
+  date: '2026-12-08'
+  attributed: 'Tech Lead; register row P14 (docs/00-overview/decision-register.md); .ai/research/311-theiss-series-color-collisions.md'
+  note: >-
+    Prerequisite 311 is complete with verdict `go-with-changes`, and the
+    maintainer approved the neighbour-aware, prefix-stable assignment as
+    register row `P14`, which qualifies MKOBI_REQUIREMENTS_V2.md:194 for
+    managed Theiss V2 charts only. Implement the P14 shape: walk the rendered
+    entities in server order and keep each identity's hash slot unless an
+    earlier rendered entity that physically touches it in any period already
+    holds that colour, then take the next catalogue slot, keeping the
+    assignment prefix-stable so the PDF's truncated population matches the
+    screen; reserve `palette.others` for `kind: 'others'`; keep a literal brand
+    named `OTHERS` in the brand pool; and fall back to a deterministic solid
+    derived colour when the ten slots are exhausted - never a pattern, opacity,
+    reorder or new marker key. Task 314 verifies the result.
 source_reference: .ai/problems/04_theiss_dashboard_followup_problems.md
 source_section: '2. Give neighboring chart series distinct colors'
 source_findings: [THEISS-02]
@@ -61,7 +76,7 @@ acceptance_evidence:
   - Figure assertions cover all supported palettes, a separate category and the sparse adjacency fixture. Compare series colors and legend swatches for both full and Others variants.
   - Task 314 captures the real figure or representative fixture and compares screen and exports for the same chart snapshot.
 out_of_scope:
-  - Weekly axis geometry belongs to task 310. Data coverage and group membership belong to task 304.
+  - Weekly axis geometry belongs to task 310. Data coverage and group membership were scoped to task 304, which is withdrawn (plan 87 §9; .ai/research/303-theiss-partial-metric-coverage.md §8); this task changes no coverage accounting.
 tests_to_run:
   - '.\Makefile.ps1 fe-test-fast managedChartConversion.test.ts ManagedChartRenderer.test.tsx'
   - 'npm --prefix frontend run build'
