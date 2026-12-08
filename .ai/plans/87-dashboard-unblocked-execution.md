@@ -27,8 +27,8 @@ plus the two designs' newly surfaced defects and the deferred couplings that are
 ### A.2 Scope (product owner)
 
 Continue the previously blocked set of batch 86 — B25, B26, B27, B28, B29, B30, B31 and the deferred
-couplings — now that plans 03/04/05/07/10/12/14 have landed on `feat/react` and the merge into this
-worktree is in progress.
+couplings — now that plans 03/04/05/07/10/12/14 have landed on `feat/react`. The upstream integration
+merge landed as `1a0e4497` (tree `d6ccd0e2`), with the full gate green.
 
 No product behaviour is chosen here. Every rule below quotes the authorizing sentence from plan 11,
 plan 13, plan 16, plan 05 DP-201/DP-205/DP-206/DP-207, plan 07, plan 10 OPS-025, the plan-86 signed
@@ -64,12 +64,11 @@ designs require (section B) and what section C names.
    that cannot land atomically is reported back, not split silently.
 3. **No history rewrite.** No `rebase -i`, no `commit --amend` of landed blocks, no force-push, no squash.
 4. **Only explicit paths are staged.** Never `git add -A` / `git add .`. Stage the files named by the
-   block's `files` list plus its declared generated artifacts. In particular the worktree currently carries
-   an unrelated unstaged edit to `.ai/plans/86-dashboard-chart-performance-execution.md`; no block may stage
-   it.
-5. **Baseline first.** Before U01, record `<merge-commit>` in this header and re-run U01 and U02 against it,
-   because they are the cheapest way to detect a merge regression in `api/deps`, the generated contract and
-   the metadata read family.
+   block's `files` list plus its declared generated artifacts. A block must not stage plan files as part of
+   a code or test commit.
+5. **Baseline first.** The merge baseline is `1a0e4497` (tree `d6ccd0e2`); U01 and U02 run against it
+   before any other block, because they are the cheapest way to detect a merge regression in `api/deps`,
+   the generated contract and the metadata read family.
 6. **Readiness is not a blocker.** No external plan remains open (section C says so per block). A newly
    discovered external dependency is a new planning input: report it, do not improvise.
 7. **Tests follow production behaviour (AGENTS rule 2).** Where an existing test pins superseded behaviour,
@@ -290,7 +289,7 @@ acceptance_criteria:
   - the 403 bound is documented with the exemption list and cannot loop on the identity read
   - no production code is changed; a discovered defect is reported as a new finding, not fixed here
 tests_to_run:
-  - npm --prefix frontend run test -- src/features/auth src/shared/components/ProtectedRoute.test.tsx src/shared/api/__tests__/axiosInstance.test.ts
+  - npm --prefix frontend run test -- src/features/auth src/shared/auth/__tests__/identityFailure.test.ts src/shared/components/ProtectedRoute.test.tsx src/shared/api/__tests__/axiosInstance.test.ts
   - npm --prefix frontend run check
 out_of_scope:
   - server authentication/authorization contract changes (plans 04/12)
@@ -1287,7 +1286,7 @@ is the signed set. What remains is technical risk and documented bounds.
 
 | # | Risk / bound | Mitigation or disposition |
 | --- | --- | --- |
-| 1 | **Evidence base drift.** The designs were written against `feat/react` at `6f0a6b78`; the ref now resolves to `a9fd9075`, and the merge is still in progress. | U01/U02 run first against `<merge-commit>`; any anchor that moved is re-verified, and a materially changed contract is reported as a new planning input rather than absorbed. |
+| 1 | **Evidence base drift.** The designs were written against `feat/react` at `6f0a6b78`, and the ref has since advanced to `a9fd9075` (docs/tooling only). | The merge landed as `1a0e4497` from `6f0a6b78`; U01/U02 ran first against it, no anchor moved, and the one-commit delta contains no code. |
 | 2 | **Append-mode mixed generations are undetectable for declaration-only renames.** A key-existence probe cannot see rows under an old name when the new field is also present unless the old key is knowable (a bound filter whose name differs from its field). | D5 reports `generation_mixed` exactly where the old key is knowable; the rest is covered only by plan 16 step 4's rollout census. Recorded as a bound, not a hole. |
 | 3 | **The null identity is not selectable on the wire.** `FilterValue` excludes `None`. | Readiness can observe and distinguish an all-null field; submission of `None` is out of scope. The documentation must not claim otherwise. |
 | 4 | **Cardinality growth from declaration-only fields.** Including a declared field in every chart's group-by multiplies rows per plotted point. | B18's per-chart allocation bounds the read and `rows_truncated` reports the truth; U05's acceptance records the observed effect as rollout evidence instead of silently accepting it. |
@@ -1305,6 +1304,8 @@ is the signed set. What remains is technical risk and documented bounds.
 | 16 | **PERF-203's digest index / persisted dimension type** remains deferred. Plan 14 added only `ix_ingestion_paging`; `(dashboard_id, graph_id, id)` was not built and no measurement justifies it. | U08 records the non-action. B18's D7 measurement is the only legitimate trigger, and it is a separate plan-14 request. |
 | 17 | **Plan-86 A.4 rule 8 is amended, not repealed.** U04 adds a settings group and a Redis key family but no module; design §9.2 item 8 explains why module constants would contradict the operator's per-tier decision. | A.5 rule 8 states the sanctioned list; the validator's E.3 item 10 checks it. |
 | 18 | **Hand-mirror merge hazard.** `INSUFFICIENT_STORAGE`/507 were retired upstream and `UPLOAD_STORAGE_UNAVAILABLE` was added; batch 86 added `DASHBOARD_CHART_LIMIT_*`. | Every mirror is regenerated once per producing block (U04, U06); no mirror is hand-merged; the vocabulary guard and the enum-parity tests are the gate. |
+| 19 | **PERF-209's edge half and PERF-206 are owned by plan 10.** The Nginx `log_format mkobi_redacted` (now `$loggable_uri` via the upstream map), the `queue-metrics` exporter and the pool envelope (`DatabaseSettings.validate_pool_size_not_unbounded`) shipped on `feat/react`. | U08 records the ownership; no B11/B26 work item remains beyond the operator's values and the B23 measured evidence, which plan 10 consumes. |
+| 20 | **PERF-203's digest index stays deferred with no evidence.** Plan 14 added only `ix_ingestion_paging`. | U08 records the non-action; B18's D7 measurement is the only legitimate trigger and any cutover is a separate plan-14 request. |
 
 ### F.2 Technical decisions taken (no product impact)
 
@@ -1323,21 +1324,21 @@ Evidence must include the command and its result, closing plan 86 §H.2 R1 for t
 
 | Block | Status | Commit | Command evidence | Date |
 | --- | --- | --- | --- | --- |
-| U01 | pending | — | — | — |
-| U02 | pending | — | — | — |
-| U04 | pending | — | — | — |
-| U05 | pending | — | — | — |
-| U03 | pending | — | — | — |
-| U06 | pending | — | — | — |
-| U07 | pending | — | — | — |
-| U08 | pending | — | — | — |
-| U09 | pending | — | — | — |
+| U01 | done | `5e51621d`, `ff7eee01` | Verdict PASS; classifier suite 11/11; auth/identity suites 7 files / 72 tests; vocabulary assertion fails on a new 503 and passes on a new 409 (both proven by injection); 403 bound documented in both guides; `check` + `lint` clean | 2026-12-08 |
+| U02 | done | `e929c33e` | `test-select` five metadata suites → 162 passed; gate session metered separately (request 0 / gate 1); eight reads flat at 1 statement, 1 vs 40 rows; B02 ceiling 25 untouched | 2026-12-08 |
+| U04 | done | `40d0e04a` | Lua permit protocol + fail-closed refusal; seats legacy/managed leave nothing durable; depth 4 from 3600 s / 900 s; 503 `UPLOAD_QUEUE_UNAVAILABLE` with bounded Retry-After; client definite-refusal fix; exporter series; vocabulary bound updated; lanes 133 / 112 / 481 passed; `check`, config-check clean | 2026-12-08 |
+| U05 | done | `b127c643` | One canonical field end to end (dims key, option key, submitted key, predicate); resolved once per publication in the caller transaction; `canonical_filter_fields` retired with the reversal recorded; managed keys byte-identical and legacy upload still 403; lane 206 passed, packages 1765 passed, `check` clean | 2026-12-08 |
+| U03 | done | `556b2228` | Projection type derived from `components['schemas']['EffectiveFilters']` with parity test; control model keyed on `field`; conflicts split into notice vs advisory; null projection renders no panel and never falls back to `config.filters`; 2164 frontend tests pass | 2026-12-08 |
+| U06 | done | `93053129` | One readiness rule with two bounded probes; detail availability and aggregate 409 proven to agree; `DASHBOARD_FILTER_DIMENSION_UNAVAILABLE` (409, `dimension_absent`/`generation_mixed`) with statement budget added not widened; upload completion invalidates the detail; no migration/index; 209 backend and 138 frontend tests | 2026-12-08 |
+| U07 | done | `bf30eb9c` | Envelope `{v:2, cleared, values}`; derived seed (restored ∩ ready → defaults, `[]` is explicit clear); gated first request carries defaults with zero unfiltered requests; reset persists `cleared: true`; unavailable control disabled and contributes no key; numeric zero and empty string survive; 2174 frontend tests | 2026-12-08 |
+| U08 | done | `a2dff6ef` | DP-205 certified: one `render_dimension_scalar`, byte budget measured over its output, five spelling fixtures re-derived and the census doc's false `str()`/mirror claims corrected; long-tick lease test re-opened (not skipped, proven to fail against an inline sweep); 228 tests, migration-check clean | 2026-12-08 |
+| U09 | done | `08a9c73e`, `c41bec18` | Total order `(created_at, id)` for both dashboard list arms and `(started_at DESC, id DESC)` for the three log reads; duplicate-key paging walks each record exactly once and repeats identically, with a negative control proving the tiebreak is load-bearing; 103 + 188 tests; the second commit only normalises LF blobs | 2026-12-08 |
 
 ### G.1 Cross-block findings
 
 | # | Finding | Raised by | Disposition |
 | --- | --- | --- | --- |
-| — | none yet | — | — |
+| G1 | U01's 503-vocabulary assertion is armed: U04 adds a 503 code (`UPLOAD_QUEUE_UNAVAILABLE`), which makes the assertion red until it is added to `TRANSIENT_BY_STATUS_ONLY` (not `TRANSIENT_CODES`) in the same commit; U06's new 409 must not touch it | U01 | Recorded in U04's task note; not an unrelated parity break |
 
 ### G.2 Validator verdict
 
